@@ -16,7 +16,7 @@ needs attention. It also drives patching with each platform's own tools.
   APIs. It keeps only operational state: job history, the audit log, and
   recent check results.
 - **API first, SSH as fallback.** If a platform has a management API, Majakka
-  uses it. Otherwise it connects over SSH, with host-key verification enforced.
+  uses it, otherwise it connects over SSH.
 - **Modular by design.** Everything specific to one platform lives in a
   plugin. The core stays small: plugin system, inventory, secrets,
   transports, job engine, events, API/UI, and auth.
@@ -26,18 +26,18 @@ needs attention. It also drives patching with each platform's own tools.
 ## Architecture at a glance
 
 ```
-            ┌────────────────────────── Majakka container ──────────────────────────┐
+             ┌────────────────────────── Majakka container   ──────────────────────────┐
  Browser ──▶│  Web UI / REST API (FastAPI)                                          │
-            │        │                                                              │
-            │  Core: Runtime ─ PluginManager ─ Inventory ─ JobEngine ─ EventBus     │
-            │        │          SecretStore ─ TransportFactory (SSH / HTTPS)        │
-            │        ▼                                                              │
-            │  Plugins (capabilities):                                              │
-            │   InventorySource · PatchProvider · HealthChecker · Notifier · …      │
-            └────────┬──────────────────────────────┬───────────────────────────────┘
-                     │ SSH (asyncssh)               │ HTTPS APIs
-                     ▼                              ▼
-               Linux / BSD hosts         Proxmox, NAS, firewalls, services
+             │        │                                                              │
+             │  Core: Runtime ─ PluginManager ─ Inventory ─ JobEngine ─ EventBus     │
+             │        │          SecretStore ─ TransportFactory (SSH / HTTPS)        │
+             │        ▼                                                              │
+             │  Plugins (capabilities):                                              │
+             │   InventorySource · PatchProvider · HealthChecker · Notifier · …      │
+             └────────┬──────────────────────────────┬───────────────────────────────┘
+                      │ SSH (asyncssh)               │ HTTPS APIs
+                      ▼                              ▼
+                Linux / BSD hosts         Proxmox, NAS, firewalls, services
 ```
 
 See [docs/architecture.md](docs/architecture.md) and [docs/plugins.md](docs/plugins.md).
@@ -92,7 +92,6 @@ Completed items move to [CHANGELOG.md](CHANGELOG.md).
 | 📋 | core | Pre/post hooks per job (snapshot, drain, health gate) |
 | 📋 | core | Dashboard: pending updates, reboot-required, last patched, failures |
 | 📋 | modular | `dnf` / `yum` patch provider (RHEL, Rocky, Alma, Fedora) |
-| 📋 | modular | Proxmox VE API: inventory source (nodes, VMs, LXCs), snapshot-before-patch hook |
 | 📋 | modular | Notifiers: email (SMTP), ntfy, Gotify, Discord/Slack webhooks |
 
 ### v0.3: Monitoring and oversight
@@ -107,6 +106,18 @@ Completed items move to [CHANGELOG.md](CHANGELOG.md).
 ### Later / ideas
 | Status | Tier | Feature |
 |---|---|---|
+| 💡 | modular | Proxmox: VE API inventory source (nodes, VMs, LXCs), snapshot-before-patch hook |
+| 💡 | modular | Nginx UI |
+| 💡 | modular | Docker |
+| 💡 | modular | Ubuntu |
+| 💡 | modular | Namecheap DNS |
+| 💡 | modular | Active Directory DNS |
+| 💡 | modular | Authentik |
+| 💡 | modular | Active Directory DHCP |
+| 💡 | modular | Home Assistant |
+| 💡 | modular | GitHub |
+| 💡 | modular | Windows Server |
+| 💡 | modular | Windows 11 |
 | 💡 | modular | TrueNAS, pfSense/OPNsense, UniFi, Synology appliance plugins |
 | 💡 | modular | Secret backends: HashiCorp Vault, 1Password, Bitwarden |
 | 💡 | modular | Inventory sources: NetBox, DHCP leases, Tailscale |
