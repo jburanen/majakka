@@ -1,23 +1,34 @@
 """Secret resolution.
 
-Config and inventory files only ever contain secret *references* (names).
-Values are resolved at runtime from, in order:
+Config, inventory and database records only ever contain secret *references*
+(names). Values are resolved at runtime from, in order:
 
   1. A file ``<secrets_dir>/<name>`` (Docker/compose secrets, mounted read-only)
-  2. An environment variable ``MAJAKKA_SECRET_<NAME>`` (upper-cased)
+  2. The encrypted vault in ``<data_dir>/vault/`` (secrets entered in the web UI)
+  3. An environment variable ``MAJAKKA_SECRET_<NAME>`` (upper-cased)
 
-Secret values are never logged, never returned by the API, and never persisted
-to the database. Future backends (Vault, 1Password, Bitwarden) can be added
-as plugins implementing a SecretBackend capability.
+Vault entries are encrypted with a key derived from the master key
+(see :func:`load_master_key`). Secret values are never logged, never returned
+by the API, and never stored in the database.
 """
 
 from __future__ import annotations
 
+import base64
 import os
 import re
+import secrets as pysecrets
 from pathlib import Path
 
-_NAME_RE = re.compile(r"^[A-Za-z0-9_.-]{1,128}$")
+from cryptography.fernet import Fernet, InvalidToken
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+
+from majakka.log import get_logger
+
+_NAME_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$")
+MASTER_KEY_SECRET = "majakka_secret_key"  # noqa: S105 - a secret name
+log = get_logger(__name__)
 
 
 class SecretNotFoundError(KeyError):
@@ -41,16 +52,100 @@ class SecretValue:
     __str__ = __repr__
 
 
+def _check_name(name: str) -> None:
+    if not _NAME_RE.match(name):
+        raise ValueError("invalid secret name")
+
+
+def load_master_key(secrets_dir: Path, data_dir: Path) -> bytes:
+    """Return the master key material.
+
+    Sources, in order: Docker secret ``majakka_secret_key``, the environment
+    variable ``MAJAKKA_SECRET_KEY``, then ``<data_dir>/.secret_key``. If none
+    exists, a key is generated into ``<data_dir>/.secret_key`` with a warning:
+    a key stored next to the data it protects only guards against leaks of
+    the database or vault files alone.
+    """
+    docker = secrets_dir / MASTER_KEY_SECRET
+    if docker.is_file():
+        value = docker.read_text(encoding="utf-8").strip()
+    else:
+        value = os.environ.get("MAJAKKA_SECRET_KEY", "").strip()
+    if not value:
+        key_file = data_dir / ".secret_key"
+        if key_file.is_file():
+            value = key_file.read_text(encoding="utf-8").strip()
+        else:
+            data_dir.mkdir(parents=True, exist_ok=True)
+            value = pysecrets.token_urlsafe(48)
+            key_file.write_text(value + "\n", encoding="utf-8")
+            os.chmod(key_file, 0o600)
+            log.warning(
+                "secrets.generated_master_key",
+                hint="Provide MAJAKKA_SECRET_KEY or the majakka_secret_key Docker secret "
+                "and keep it out of the data volume backups.",
+            )
+    if len(value) < 32:
+        raise ValueError("master key must be at least 32 characters")
+    return value.encode()
+
+
+def derive_key(master: bytes, purpose: str) -> bytes:
+    """Derive an independent 32-byte key for one purpose (vault, sessions, ...)."""
+    return HKDF(
+        algorithm=hashes.SHA256(), length=32, salt=None, info=f"majakka:{purpose}".encode()
+    ).derive(master)
+
+
+class SecretVault:
+    """Encrypted, writable secret storage for values entered through the web UI."""
+
+    def __init__(self, directory: Path, master_key: bytes) -> None:
+        self._dir = directory
+        self._fernet = Fernet(base64.urlsafe_b64encode(derive_key(master_key, "vault")))
+
+    def _path(self, name: str) -> Path:
+        _check_name(name)
+        return self._dir / f"{name}.enc"
+
+    def put(self, name: str, value: str) -> None:
+        path = self._path(name)
+        self._dir.mkdir(parents=True, exist_ok=True)
+        os.chmod(self._dir, 0o700)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_bytes(self._fernet.encrypt(value.encode()))
+        os.chmod(tmp, 0o600)
+        tmp.replace(path)
+
+    def get(self, name: str) -> SecretValue | None:
+        path = self._path(name)
+        if not path.is_file():
+            return None
+        try:
+            return SecretValue(self._fernet.decrypt(path.read_bytes()).decode())
+        except InvalidToken as exc:
+            raise ValueError(
+                f"vault entry {name!r} cannot be decrypted (master key changed?)"
+            ) from exc
+
+    def delete(self, name: str) -> None:
+        self._path(name).unlink(missing_ok=True)
+
+
 class SecretStore:
-    def __init__(self, secrets_dir: Path) -> None:
+    def __init__(self, secrets_dir: Path, vault: SecretVault | None = None) -> None:
         self._dir = secrets_dir
+        self.vault = vault
 
     def get(self, name: str) -> SecretValue:
-        if not _NAME_RE.match(name):
-            raise ValueError("invalid secret name")
+        _check_name(name)
         path = self._dir / name
         if path.is_file():
             return SecretValue(path.read_text(encoding="utf-8").rstrip("\n"))
+        if self.vault is not None:
+            value = self.vault.get(name)
+            if value is not None:
+                return value
         env_val = os.environ.get(
             f"MAJAKKA_SECRET_{name.upper().replace('-', '_').replace('.', '_')}"
         )
@@ -60,8 +155,7 @@ class SecretStore:
 
     def path(self, name: str) -> Path:
         """Return the on-disk path of a file-based secret (e.g. an SSH key)."""
-        if not _NAME_RE.match(name):
-            raise ValueError("invalid secret name")
+        _check_name(name)
         path = self._dir / name
         if not path.is_file():
             raise SecretNotFoundError(name)

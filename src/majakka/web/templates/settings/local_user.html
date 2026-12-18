@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block title %}{{ user.username }} · Majakka{% endblock %}
+{% block content %}
+<section class="card narrow">
+  <h2>Local account: {{ user.username }}</h2>
+  <form method="post" action="/settings/auth/users/{{ user.username }}">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <div class="field"><label>Role</label>
+      <select name="role">
+        {% for r in ('read-only', 'read-write') %}
+        <option {% if Role(user.role).label == r %}selected{% endif %}>{{ r }}</option>
+        {% endfor %}
+      </select></div>
+    <div class="field bool"><label><input type="checkbox" name="break_glass" {% if user.break_glass %}checked{% endif %}> Break-glass account</label></div>
+    <div class="field bool"><label><input type="checkbox" name="disabled" {% if user.disabled %}checked{% endif %}> Disabled</label></div>
+    <div class="field"><label>New password</label>
+      <input type="password" name="password" minlength="12" autocomplete="new-password" placeholder="leave empty to keep"></div>
+    <p class="actions"><button type="submit">Save</button> <a href="/settings/auth">Cancel</a></p>
+  </form>
+  <form method="post" action="/settings/auth/users/{{ user.username }}/delete" class="danger-zone"
+        onsubmit="return confirm('Delete {{ user.username }}?')">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <button type="submit" class="danger">Delete account</button>
+  </form>
+</section>
+{% endblock %}

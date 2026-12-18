@@ -8,20 +8,36 @@ from sqlalchemy import select
 
 from majakka import __version__
 from majakka.api.deps import current_actor, get_runtime
+from majakka.core.auth.models import Principal
 from majakka.core.db import JobRecord
 from majakka.core.jobs import JobKind
 from majakka.core.models import Target
 from majakka.core.plugins.base import PLUGIN_API_VERSION
 from majakka.core.runtime import Runtime
+from majakka.web.security import authorize_api
 
-router = APIRouter(prefix="/api")
+# Unauthenticated: container health checks only.
+public_router = APIRouter(prefix="/api")
+# Everything else: GET needs read-only, other methods need read-write.
+router = APIRouter(prefix="/api", dependencies=[Depends(authorize_api)])
 RuntimeDep = Annotated[Runtime, Depends(get_runtime)]
 ActorDep = Annotated[str, Depends(current_actor)]
+PrincipalDep = Annotated[Principal, Depends(authorize_api)]
 
 
-@router.get("/health")
+@public_router.get("/health")
 async def health() -> dict[str, str]:
     return {"status": "ok", "version": __version__}
+
+
+@router.get("/auth/me")
+async def me(principal: PrincipalDep) -> dict[str, str]:
+    return {
+        "username": principal.username,
+        "display_name": principal.display_name,
+        "role": principal.role.label,
+        "provider": principal.provider_name or principal.provider,
+    }
 
 
 @router.get("/plugins")

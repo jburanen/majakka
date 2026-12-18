@@ -1,0 +1,208 @@
+"""The login-method form, shared by the first-run wizard and the settings pages."""
+
+from __future__ import annotations
+
+import asyncio
+from typing import Any, Literal
+
+from fastapi import HTTPException, Request
+from fastapi.responses import RedirectResponse, Response
+from pydantic import ValidationError
+
+from majakka.core.auth.models import RoleMapping
+from majakka.core.auth.providers import SPECS, ProviderType
+from majakka.core.auth.providers import saml as saml_provider
+from majakka.core.auth.providers.ldap import LdapConfig, TestReport
+from majakka.core.auth.service import AuthError
+from majakka.core.db import AuthProviderRecord
+from majakka.web import render
+from majakka.web.forms import error_messages, fields_for, lines, parse_form
+from majakka.web.security import flash, verify_csrf
+
+Mode = Literal["setup", "settings"]
+
+
+def _urls(mode: Mode, provider_id: int | None) -> dict[str, str]:
+    if mode == "setup":
+        return {"action": "/setup/provider", "cancel": "/setup/method", "done": "/setup/finish"}
+    target = (
+        f"/settings/auth/providers/{provider_id}" if provider_id else "/settings/auth/providers/new"
+    )
+    return {"action": target, "cancel": "/settings/auth", "done": "/settings/auth"}
+
+
+def endpoints(base_url: str, type_: ProviderType, provider_id: int | None) -> dict[str, str]:
+    if provider_id is None:
+        return {}
+    base = base_url.rstrip("/")
+    if type_ is ProviderType.OIDC:
+        return {"Redirect URI": f"{base}/auth/oidc/{provider_id}/callback"}
+    if type_ is ProviderType.SAML:
+        urls = saml_provider.sp_urls(base, provider_id)
+        return {
+            "SP entity ID / metadata URL": urls["metadata"],
+            "Assertion consumer service (ACS) URL": urls["acs"],
+        }
+    return {}
+
+
+async def provider_form(
+    request: Request,
+    *,
+    mode: Mode,
+    record: AuthProviderRecord | None = None,
+    type_: str | None = None,
+    preset_id: str | None = None,
+    values: dict[str, Any] | None = None,
+    name: str | None = None,
+    enabled: bool = True,
+    mapping: RoleMapping | None = None,
+    errors: list[str] | None = None,
+    report: TestReport | None = None,
+    report_role: str | None = None,
+    status_code: int = 200,
+) -> Response:
+    rt = request.app.state.runtime
+    try:
+        ptype = ProviderType(record.type if record else type_ or "")
+    except ValueError as exc:
+        raise HTTPException(404, "unknown login method type") from exc
+    spec = SPECS[ptype]
+    preset = spec.preset(preset_id or (record.preset if record else None))
+    if values is None:
+        values = dict(record.config) if record else dict(preset.values)
+    if mapping is None:
+        mapping = RoleMapping.model_validate(record.role_mapping) if record else RoleMapping()
+    return await render(
+        request,
+        "auth/provider_form.html",
+        status_code=status_code,
+        mode=mode,
+        urls=_urls(mode, record.id if record else None),
+        spec=spec,
+        preset=preset,
+        record=record,
+        name=name if name is not None else (record.name if record else preset.label),
+        enabled=enabled if record is None else (record.enabled if name is None else enabled),
+        fields=fields_for(spec.config_model, values),
+        mapping=mapping,
+        endpoints=endpoints(rt.settings.base_url, ptype, record.id if record else None),
+        errors=errors or [],
+        report=report,
+        report_role=report_role,
+    )
+
+
+async def handle_provider_post(
+    request: Request, *, mode: Mode, record: AuthProviderRecord | None
+) -> Response:
+    await verify_csrf(request)
+    rt = request.app.state.runtime
+    form = await request.form()
+    try:
+        ptype = ProviderType(record.type if record else str(form.get("type", "")))
+    except ValueError as exc:
+        raise HTTPException(400, "unknown login method type") from exc
+    spec = SPECS[ptype]
+    preset_id = str(form.get("preset") or "") or None
+    name = str(form.get("name", "")).strip()
+    enabled = "enabled" in form
+    mapping = RoleMapping(
+        read_only_groups=lines(str(form.get("read_only_groups", ""))),
+        read_write_groups=lines(str(form.get("read_write_groups", ""))),
+    )
+    config, new_secrets = parse_form(spec.config_model, form)
+    again: dict[str, Any] = {
+        "mode": mode,
+        "record": record,
+        "type_": ptype.value,
+        "preset_id": preset_id,
+        "name": name,
+        "enabled": enabled,
+        "mapping": mapping,
+        # Keep secret references of the saved record so "(set)" still shows.
+        "values": {**(record.config if record else {}), **config},
+    }
+
+    if not spec.available:
+        return await provider_form(
+            request, errors=[spec.unavailable_reason], status_code=400, **again
+        )
+
+    if form.get("action") == "test" and ptype is ProviderType.LDAP:
+        report, role = await _test_ldap(
+            rt, record, config, new_secrets, mapping, str(form.get("test_username", ""))
+        )
+        return await provider_form(request, report=report, report_role=role, **again)
+
+    if ptype is ProviderType.SAML and config.get("idp_metadata_url"):
+        try:
+            cfg = saml_provider.SamlConfig.model_validate({**config, "sp_private_key": ""})
+            filled = await asyncio.to_thread(saml_provider.fill_from_metadata, cfg)
+            config.update(filled.model_dump(exclude={"sp_private_key"}))
+            again["values"] = {**again["values"], **config}
+        except Exception as exc:  # noqa: BLE001 - shown to the admin
+            return await provider_form(
+                request,
+                errors=[f"Could not read the IdP metadata: {exc}"],
+                status_code=400,
+                **again,
+            )
+
+    try:
+        saved = await rt.auth.save_provider(
+            record.id if record else None,
+            type_=ptype,
+            name=name,
+            preset=preset_id,
+            enabled=enabled,
+            config=config,
+            new_secrets=new_secrets,
+            mapping=mapping,
+        )
+    except ValidationError as exc:
+        return await provider_form(
+            request, errors=error_messages(spec.config_model, exc), status_code=400, **again
+        )
+    except AuthError as exc:
+        return await provider_form(request, errors=[str(exc)], status_code=400, **again)
+
+    flash(request, f"Saved login method {saved.name!r}.", "success")
+    if mode == "setup":
+        request.session["setup_provider"] = saved.id  # finish page shows its URLs
+        return RedirectResponse(_urls(mode, saved.id)["done"], 303)
+    if record is None and ptype is not ProviderType.LDAP:
+        # Show the redirect/ACS URLs the IdP needs.
+        flash(request, "Copy the URLs below into your identity provider.", "info")
+        return RedirectResponse(f"/settings/auth/providers/{saved.id}", 303)
+    return RedirectResponse(_urls(mode, saved.id)["done"], 303)
+
+
+async def _test_ldap(
+    rt: Any,
+    record: AuthProviderRecord | None,
+    config: dict[str, Any],
+    new_secrets: dict[str, str],
+    mapping: RoleMapping,
+    username: str,
+) -> tuple[TestReport, str | None]:
+    report = TestReport()
+    try:
+        cfg = LdapConfig.model_validate({**config, "bind_password": ""})
+    except ValidationError as exc:
+        report.steps += error_messages(LdapConfig, exc)
+        return report, None
+    password = new_secrets.get("bind_password", "")
+    if password.startswith("secret:"):
+        try:
+            password = rt.auth.secrets.get(password[len("secret:") :].strip()).reveal()
+        except (KeyError, ValueError):
+            report.steps.append("The referenced secret was not found.")
+            return report, None
+    elif not password and record is not None:
+        password = rt.auth.secret(record, "bind_password")
+    report = await rt.auth.make_ldap_authenticator(cfg, password).test(username.strip())
+    role = None
+    if report.identity is not None:
+        role = mapping.resolve(report.identity.groups).label
+    return report, role

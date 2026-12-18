@@ -1,0 +1,87 @@
+{% extends "base.html" %}
+{% from "_macros.html" import field, errors as show_errors %}
+{% block title %}{{ spec.label }} · Majakka{% endblock %}
+{% block content %}
+{% if mode == 'setup' %}<p class="steps">Setup &rsaquo; Step 3 of 4: configure sign-in</p>{% endif %}
+<section class="card">
+  <h2>{% if record %}Edit {{ record.name }}{% else %}New {{ spec.label }} login method{% endif %}</h2>
+  <p>{{ spec.description }}</p>
+
+  {% if not record and spec.presets | length > 1 %}
+  <p class="presets">Preset:
+    {% for p in spec.presets %}
+    {% set href = ('/setup/provider' if mode == 'setup' else '/settings/auth/providers/new') ~ '?type=' ~ spec.type.value ~ '&preset=' ~ p.id %}
+    {% if p.id == preset.id %}<strong>{{ p.label }}</strong>{% else %}<a href="{{ href }}">{{ p.label }}</a>{% endif %}{% if not loop.last %} &middot; {% endif %}
+    {% endfor %}
+  </p>
+  {% endif %}
+  {% if preset.description %}<p class="help">{{ preset.description }}</p>{% endif %}
+
+  {% if endpoints %}
+  <div class="info">
+    <p>Give your identity provider these values:</p>
+    <dl>{% for k, v in endpoints.items() %}<dt>{{ k }}</dt><dd><code>{{ v }}</code></dd>{% endfor %}</dl>
+  </div>
+  {% elif spec.type.value != 'ldap' %}
+  <p class="help">The redirect / ACS URLs for your identity provider are shown after saving.</p>
+  {% endif %}
+
+  {{ show_errors(errors) }}
+
+  <form method="post" action="{{ urls.action }}">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="type" value="{{ spec.type.value }}">
+    <input type="hidden" name="preset" value="{{ preset.id }}">
+
+    <div class="field"><label for="f-name">Name <span class="req">*</span></label>
+      <input id="f-name" name="name" value="{{ name }}" required></div>
+    <div class="field bool"><label><input type="checkbox" name="enabled" {% if enabled %}checked{% endif %}> Enabled</label></div>
+
+    <fieldset>
+      <legend>Connection</legend>
+      {% for f in fields %}{{ field(f) }}{% endfor %}
+    </fieldset>
+
+    <fieldset>
+      <legend>Role mapping</legend>
+      <p class="help">One group per line. A user in groups for both roles gets <strong>read-write</strong>
+        (the higher role wins). Users in neither cannot sign in.
+        {% if spec.type.value == 'ldap' %}Use the group's name (CN) or full DN.{% endif %}</p>
+      <div class="field lines"><label for="f-ro">Read-only groups</label>
+        <textarea id="f-ro" name="read_only_groups" rows="3">{{ mapping.read_only_groups | join('\n') }}</textarea></div>
+      <div class="field lines"><label for="f-rw">Read-write groups</label>
+        <textarea id="f-rw" name="read_write_groups" rows="3">{{ mapping.read_write_groups | join('\n') }}</textarea></div>
+    </fieldset>
+
+    {% if spec.type.value == 'ldap' %}
+    <fieldset>
+      <legend>Test</legend>
+      <p class="help">Checks the connection with the values above (unsaved changes included).
+        Optionally look up a user to see their groups and resulting role.</p>
+      <div class="field"><label for="f-tu">Username to look up</label>
+        <input id="f-tu" name="test_username" autocomplete="off"></div>
+      <button type="submit" name="action" value="test" class="secondary">Test connection</button>
+      {% if report %}
+      <div class="flash {{ 'success' if report.ok else 'error' }}">
+        <ul>{% for s in report.steps %}<li>{{ s }}</li>{% endfor %}</ul>
+        {% if report_role %}<p>Resulting role: <strong>{{ report_role }}</strong></p>{% endif %}
+      </div>
+      {% endif %}
+    </fieldset>
+    {% endif %}
+
+    <p class="actions">
+      <button type="submit" name="action" value="save">Save</button>
+      <a href="{{ urls.cancel }}">Cancel</a>
+    </p>
+  </form>
+
+  {% if record and mode == 'settings' %}
+  <form method="post" action="/settings/auth/providers/{{ record.id }}/delete" class="danger-zone"
+        onsubmit="return confirm('Delete this login method? Its users will no longer be able to sign in.')">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <button type="submit" class="danger">Delete login method</button>
+  </form>
+  {% endif %}
+</section>
+{% endblock %}

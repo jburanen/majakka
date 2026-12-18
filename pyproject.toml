@@ -23,10 +23,19 @@ dependencies = [
     "httpx>=0.27",
     "jinja2>=3.1",
     "structlog>=24.4",
+    # --- authentication ---
+    "python-multipart>=0.0.12",  # HTML form posts
+    "itsdangerous>=2.2",         # signed session cookies
+    "argon2-cffi>=23.1",         # local-user password hashing
+    "cryptography>=43",          # encrypted secret vault
+    "ldap3>=2.9",                # LDAP / Active Directory
+    "authlib>=1.3",              # OpenID Connect
 ]
 
 [project.optional-dependencies]
 postgres = ["asyncpg>=0.30"]
+# SAML needs the native xmlsec1 library; the Docker image installs it.
+saml = ["python3-saml>=1.16"]
 dev = [
     "pytest>=8.3",
     "pytest-asyncio>=0.24",
@@ -65,12 +74,18 @@ ignore = [
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S"]
+"tests/test_saml.py" = ["S", "E402", "E501"]  # imports after importorskip; inline SAML XML
 
 [tool.mypy]
 python_version = "3.12"
 strict = true
 packages = ["majakka"]
 mypy_path = "src"
+
+[[tool.mypy.overrides]]
+# Third-party libraries without type information.
+module = ["ldap3.*", "authlib.*", "onelogin.*"]
+ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

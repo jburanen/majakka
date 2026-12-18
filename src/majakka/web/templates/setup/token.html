@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block title %}Setup · Majakka{% endblock %}
+{% block content %}
+<section class="card narrow">
+  <h2>Welcome to Majakka</h2>
+  <p>This instance has not been set up yet. To prove you run it, enter the one-time
+    <strong>setup token</strong> from the container log:</p>
+  <pre>docker compose logs majakka | grep setup_token</pre>
+  <form method="post" action="/setup">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <div class="field"><label for="t">Setup token</label>
+      <input id="t" name="token" autocomplete="off" autofocus required></div>
+    <button type="submit">Continue</button>
+  </form>
+</section>
+{% endblock %}

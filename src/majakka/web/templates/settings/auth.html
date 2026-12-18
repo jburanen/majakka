@@ -1,0 +1,87 @@
+{% extends "base.html" %}
+{% block title %}Authentication · Majakka{% endblock %}
+{% block content %}
+<h2>Authentication</h2>
+
+<section class="card">
+  <h3>Login methods</h3>
+  <p class="help">Password sign-ins try local accounts first, then each enabled LDAP directory in order.
+    OIDC and SAML appear as buttons on the sign-in page.</p>
+  {% if providers %}
+  <table>
+    <thead><tr><th>Name</th><th>Type</th><th>Status</th><th>Read-only groups</th><th>Read-write groups</th></tr></thead>
+    <tbody>
+    {% for p in providers %}
+      {% set spec = specs[p.type] %}
+      <tr>
+        <td><a href="/settings/auth/providers/{{ p.id }}">{{ p.name }}</a></td>
+        <td>{{ spec.label }}{% if p.preset %} <small>({{ spec.preset(p.preset).label }})</small>{% endif %}</td>
+        <td>{% if not spec.available %}<span class="warn">unavailable</span>{% elif p.enabled %}enabled{% else %}disabled{% endif %}</td>
+        <td>{{ p.role_mapping.get('read_only_groups', []) | join(', ') }}</td>
+        <td>{{ p.role_mapping.get('read_write_groups', []) | join(', ') }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="warn">No login methods yet. Local accounts are the only way in.</p>
+  {% endif %}
+  <p class="add">Add:
+    {% for spec in specs.values() %}
+      {% if spec.available %}
+        {% for preset in spec.presets %}
+        <a class="button secondary" href="/settings/auth/providers/new?type={{ spec.type.value }}&preset={{ preset.id }}">{{ preset.label if spec.presets | length > 1 else spec.label }}</a>
+        {% endfor %}
+      {% endif %}
+    {% endfor %}
+  </p>
+</section>
+
+<section class="card">
+  <h3>Local accounts</h3>
+  <p class="help">A fallback for labs without a directory, plus break-glass access when the directory
+    or identity provider is down. At least one enabled read-write break-glass account always remains.</p>
+  <table>
+    <thead><tr><th>Username</th><th>Name</th><th>Role</th><th>Flags</th><th>Last sign-in</th></tr></thead>
+    <tbody>
+    {% for u in users %}
+      <tr>
+        <td><a href="/settings/auth/users/{{ u.username }}">{{ u.username }}</a></td>
+        <td>{{ u.display_name }}</td>
+        <td>{{ Role(u.role).label }}</td>
+        <td>{% if u.break_glass %}break-glass {% endif %}{% if u.disabled %}<span class="warn">disabled</span>{% endif %}</td>
+        <td>{{ u.last_login_at.strftime('%Y-%m-%d %H:%M') if u.last_login_at else 'never' }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+
+  <details>
+    <summary>Add a local account</summary>
+    <form method="post" action="/settings/auth/users" class="grid">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <div class="field"><label>Username</label><input name="username" required></div>
+      <div class="field"><label>Display name</label><input name="display_name"></div>
+      <div class="field"><label>Password (12+ characters)</label>
+        <input type="password" name="password" minlength="12" autocomplete="new-password" required></div>
+      <div class="field"><label>Role</label>
+        <select name="role"><option>read-only</option><option>read-write</option></select></div>
+      <div class="field bool"><label><input type="checkbox" name="break_glass"> Break-glass account</label></div>
+      <button type="submit">Add account</button>
+    </form>
+  </details>
+
+  <form method="post" action="/settings/auth/local-mode" class="local-mode">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <fieldset>
+      <legend>Local sign-in</legend>
+      <label><input type="radio" name="mode" value="enabled" {% if local_mode == 'enabled' %}checked{% endif %}>
+        All local accounts can sign in</label>
+      <label><input type="radio" name="mode" value="break_glass_only" {% if local_mode == 'break_glass_only' %}checked{% endif %}
+        {% if not has_external %}disabled{% endif %}>
+        Only break-glass accounts (recommended once a login method is enabled)</label>
+      <button type="submit" class="secondary">Save</button>
+    </fieldset>
+  </form>
+</section>
+{% endblock %}

@@ -5,7 +5,10 @@
 # deploy/dev-host.env. Configuration (.env, config/*.yaml, secrets/) is
 # provisioned ON the dev host once and is never synced from here.
 #
-# Usage: scripts/deploy-dev.sh [up|down|logs|ps|test]
+# Usage: scripts/deploy-dev.sh [up|down|logs|ps|test|build]
+#   test   lint, types and tests in a throwaway Python container
+#   build  build the Docker image, then run the tests that need its native
+#          libraries (SAML/xmlsec) inside it
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -40,8 +43,15 @@ case "$ACTION" in
       sh -c 'cp -a /src /work && cd /work && pip install -q --root-user-action=ignore -e .[dev] \
         && ruff check . && ruff format --check . && mypy && pytest -q -p no:cacheprovider'"
     ;;
+  build)
+    sync_tree
+    ssh "$DEV_SSH_HOST" "cd '$DEV_DEPLOY_DIR' && docker build -q -t majakka:dev . \
+      && docker run --rm --user root -v \"\$PWD/tests\":/src/tests:ro --entrypoint sh majakka:dev \
+        -c 'pip install -q --root-user-action=ignore pytest pytest-asyncio \
+          && cp -r /src/tests /tmp/tests && cd /tmp && python -m pytest -q -p no:cacheprovider tests/test_saml.py'"
+    ;;
   down) ssh "$DEV_SSH_HOST" "$REMOTE down" ;;
   logs) ssh "$DEV_SSH_HOST" "$REMOTE logs --tail=200 -f" ;;
   ps)   ssh "$DEV_SSH_HOST" "$REMOTE ps" ;;
-  *) echo "usage: $0 [up|down|logs|ps|test]" >&2; exit 2 ;;
+  *) echo "usage: $0 [up|down|logs|ps|test|build]" >&2; exit 2 ;;
 esac

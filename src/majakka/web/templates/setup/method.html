@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block title %}Setup · Majakka{% endblock %}
+{% block content %}
+<p class="steps">Setup &rsaquo; Step 2 of 4: how will people sign in?</p>
+<section class="card">
+  <h2>Connect your directory or identity provider</h2>
+  <p><strong>Recommended.</strong> Users sign in with the accounts they already have, and
+    group membership decides who gets <em>read-only</em> or <em>read-write</em> access.
+    You can add more login methods later under <em>Authentication</em>.</p>
+  <div class="choices">
+    {% for spec in specs %}
+    <div class="choice {% if not spec.available %}disabled{% endif %}">
+      <h3>{{ spec.label }}</h3>
+      <p>{{ spec.description }}</p>
+      {% if spec.available %}
+        {% for p in spec.presets %}
+        <a class="button" href="/setup/provider?type={{ spec.type.value }}&preset={{ p.id }}">{{ p.label }}</a>
+        {% endfor %}
+      {% else %}
+        <p class="help">{{ spec.unavailable_reason }}</p>
+      {% endif %}
+    </div>
+    {% endfor %}
+  </div>
+</section>
+<section class="card">
+  <h3>No directory or identity provider?</h3>
+  <p>You can run with local accounts only and add users under <em>Authentication</em>.
+    Local accounts are a fallback: they don't follow your organisation's joiners and leavers,
+    password policy or MFA.</p>
+  <a class="button secondary" href="/setup/finish">Skip: use local accounts only</a>
+</section>
+{% endblock %}

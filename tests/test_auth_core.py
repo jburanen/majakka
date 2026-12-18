@@ -1,0 +1,126 @@
+from __future__ import annotations
+
+import time
+from pathlib import Path
+
+import pytest
+
+from majakka.core.auth.models import Principal, Role, RoleMapping
+from majakka.core.auth.passwords import hash_password, validate_password, verify_password
+from majakka.core.auth.providers.oidc import OidcConfig, identity_from_claims
+from majakka.core.auth.providers.saml import SamlConfig, identity_from_assertion
+from majakka.core.auth.service import LoginThrottle
+from majakka.core.secrets import SecretStore, SecretVault, load_master_key
+
+# ------------------------------------------------------------------ roles
+
+
+def test_higher_role_wins() -> None:
+    m = RoleMapping(read_only_groups=["Staff"], read_write_groups=["Lab Admins"])
+    assert m.resolve(["staff", "lab admins"]) is Role.READ_WRITE
+    assert m.resolve(["STAFF"]) is Role.READ_ONLY
+    assert m.resolve(["guests"]) is Role.NONE
+    assert m.resolve([]) is Role.NONE
+
+
+def test_group_dn_or_cn_matches() -> None:
+    m = RoleMapping(read_write_groups=["CN=Lab Admins,OU=Groups,DC=example,DC=lan"])
+    assert m.resolve(["cn=lab admins,ou=groups,dc=example,dc=lan"]) is Role.READ_WRITE
+
+
+def test_principal_permissions() -> None:
+    ro = Principal(username="a", role=Role.READ_ONLY, provider="local")
+    rw = Principal(username="b", role=Role.READ_WRITE, provider="local")
+    assert ro.can_read() and not ro.can_write()
+    assert rw.can_read() and rw.can_write("apt")
+
+
+# ------------------------------------------------------------------ passwords
+
+
+def test_password_hashing() -> None:
+    h = hash_password("a-long-password-123")
+    assert verify_password(h, "a-long-password-123")
+    assert not verify_password(h, "wrong")
+    assert not verify_password(None, "anything")
+    assert validate_password("short") is not None
+    assert validate_password("long enough password") is None
+
+
+def test_throttle_locks_after_failures() -> None:
+    t = LoginThrottle(max_failures=3, window=60, lockout=60)
+    for _ in range(3):
+        assert not t.locked("bob", "198.51.100.7")
+        t.failure("bob", "198.51.100.7")
+    assert t.locked("bob", "198.51.100.7")
+    assert t.locked("bob", "198.51.100.8")  # per-username lock
+    assert not t.locked("carol", "198.51.100.8")
+
+
+# ------------------------------------------------------------------ vault
+
+
+def test_vault_roundtrip_and_store_lookup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("MAJAKKA_SECRET_KEY", raising=False)
+    key = load_master_key(tmp_path / "secrets", tmp_path)  # generated into data dir
+    assert (tmp_path / ".secret_key").is_file()
+    assert load_master_key(tmp_path / "secrets", tmp_path) == key  # stable
+
+    vault = SecretVault(tmp_path / "vault", key)
+    vault.put("auth.provider.1.bind_password", "hunter2-but-longer")
+    raw = (tmp_path / "vault" / "auth.provider.1.bind_password.enc").read_bytes()
+    assert b"hunter2" not in raw  # encrypted at rest
+
+    store = SecretStore(tmp_path / "secrets", vault)
+    assert store.get("auth.provider.1.bind_password").reveal() == "hunter2-but-longer"
+    other = SecretVault(tmp_path / "vault", b"another-master-key-" + b"y" * 32)
+    with pytest.raises(ValueError, match="cannot be decrypted"):
+        other.get("auth.provider.1.bind_password")
+    with pytest.raises(ValueError):
+        vault.put("../escape", "x")
+
+
+# ------------------------------------------------------------------ OIDC / SAML mapping
+
+
+def test_oidc_claims() -> None:
+    cfg = OidcConfig(
+        discovery_url="https://idp.example.lan/.well-known/openid-configuration",
+        client_id="majakka",
+        groups_claim="realm_access.roles",
+        scopes="profile",
+    )
+    assert cfg.scopes.startswith("openid")
+    ident = identity_from_claims(
+        cfg,
+        {
+            "sub": "123",
+            "preferred_username": "alice",
+            "name": "Alice",
+            "realm_access": {"roles": ["lab-admins"]},
+        },
+    )
+    assert ident is not None
+    assert ident.username == "alice" and ident.groups == ["lab-admins"]
+    single = identity_from_claims(
+        cfg.model_copy(update={"groups_claim": "groups"}), {"sub": "9", "groups": "ops"}
+    )
+    assert single is not None and single.username == "9" and single.groups == ["ops"]
+
+
+def test_saml_assertion_mapping() -> None:
+    cfg = SamlConfig()
+    ident = identity_from_assertion(
+        cfg,
+        "alice@example.lan",
+        {"http://schemas.xmlsoap.org/claims/Group": ["Lab Admins", "Staff"]},
+    )
+    assert ident is not None
+    assert ident.username == "alice@example.lan"
+    assert ident.groups == ["Lab Admins", "Staff"]
+    assert identity_from_assertion(cfg, None, {}) is None
+
+
+def test_session_expiry_field() -> None:
+    p = Principal(username="a", role=Role.READ_ONLY, provider="local", auth_time=time.time() - 10)
+    assert p.auth_time < time.time()

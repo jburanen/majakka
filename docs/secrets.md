@@ -15,18 +15,41 @@ range `192.0.2.0/24`, and `CHANGEME`.
 
 ## How secrets reach the app
 
-Config and inventory files point to a secret by **name** (`credential_ref`).
-At runtime `SecretStore` looks the name up in two places, in this order:
+Config files, inventory files and database records point to a secret by
+**name** (for example `credential_ref`). At runtime `SecretStore` looks the
+name up in this order:
 
 1. The file `/run/secrets/<name>`. Docker Compose secrets are mounted here
    read-only from `./secrets/<name>` next to your `docker-compose.yml`.
-2. The environment variable `MAJAKKA_SECRET_<NAME>`.
+2. The **encrypted vault** in `/data/vault/`. Secrets typed into the web UI
+   go here, such as an LDAP service account password or an OIDC client
+   secret. Each one is encrypted with a key derived from the master key.
+   Only the auth service can read the vault. Plugins can't.
+3. The environment variable `MAJAKKA_SECRET_<NAME>`.
 
 Secret values are wrapped in `SecretValue`, which redacts itself when printed.
-They are never logged, never returned by the API, and never stored in the database.
+They are never logged, never returned by the API, never shown again in the UI,
+and never stored in the database. Local-user passwords are stored only as
+Argon2id hashes.
+
+### Master key
+
+`majakka_secret_key` signs session cookies and encrypts the vault. Provide it
+as a Docker secret (preferred) or through `MAJAKKA_SECRET_KEY`. It must be at
+least 32 characters:
+
+```sh
+openssl rand -base64 48 > secrets/majakka_secret_key && chmod 600 secrets/majakka_secret_key
+```
+
+If you provide neither, Majakka generates one into `/data/.secret_key` and
+logs a warning. That works, but the key then sits in the same volume as the
+data it protects. **Back the key up separately.** If it is lost or changed,
+vault secrets can't be decrypted and everyone has to sign in again.
 
 | Secret name         | Contents |
 |---------------------|----------|
+| `majakka_secret_key` | Master key: session signing and vault encryption |
 | `ssh_key_lab`       | Private SSH key used to reach targets (`chmod 600`) |
 | `postgres_password` | Only needed with the `postgres` compose profile |
 | `proxmox_api_token` | Example API token for a future plugin |

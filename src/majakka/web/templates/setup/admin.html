@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% from "_macros.html" import errors as show_errors %}
+{% block title %}Setup · Majakka{% endblock %}
+{% block content %}
+<p class="steps">Setup &rsaquo; Step 1 of 4: local administrator</p>
+<section class="card narrow">
+  <h2>Create the local administrator</h2>
+  <p>This <strong>break-glass</strong> account always works, even if your directory or identity
+    provider is down. Use a long password, store it somewhere safe, and sign in day to day with
+    your normal account once you have connected one.</p>
+  {{ show_errors(errors) }}
+  <form method="post" action="/setup/admin">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <div class="field"><label for="u">Username</label>
+      <input id="u" name="username" value="{{ username }}" autocomplete="username" required></div>
+    <div class="field"><label for="d">Display name</label>
+      <input id="d" name="display_name" value="{{ display_name }}"></div>
+    <div class="field"><label for="p">Password (12+ characters)</label>
+      <input id="p" type="password" name="password" autocomplete="new-password" minlength="12" required></div>
+    <div class="field"><label for="p2">Confirm password</label>
+      <input id="p2" type="password" name="password_confirm" autocomplete="new-password" minlength="12" required></div>
+    <button type="submit">Create administrator</button>
+  </form>
+</section>
+{% endblock %}

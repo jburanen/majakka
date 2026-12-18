@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block title %}Setup · Majakka{% endblock %}
+{% block content %}
+<p class="steps">Setup &rsaquo; Step 4 of 4: finish</p>
+<section class="card">
+  <h2>Ready to go</h2>
+  <ul>
+    {% for u in users %}<li>Local account <strong>{{ u.username }}</strong> ({{ Role(u.role).label }}{% if u.break_glass %}, break-glass{% endif %})</li>{% endfor %}
+    {% if provider %}<li>Login method <strong>{{ provider.name }}</strong> ({{ provider.type | upper }})</li>{% endif %}
+  </ul>
+  {% if provider_urls %}
+  <div class="info">
+    <p>Give your identity provider these values before signing in with it:</p>
+    <dl>{% for k, v in provider_urls.items() %}<dt>{{ k }}</dt><dd><code>{{ v }}</code></dd>{% endfor %}</dl>
+  </div>
+  {% endif %}
+  {% if not provider %}
+  <div class="flash warn">No directory or identity provider is connected, so only local accounts can sign in.
+    You can connect one at any time under <em>Authentication</em>.</div>
+  {% endif %}
+  <form method="post" action="/setup/finish">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <button type="submit">Finish setup</button>
+    <a href="/setup/method">Back</a>
+  </form>
+</section>
+{% endblock %}

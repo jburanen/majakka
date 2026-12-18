@@ -6,8 +6,11 @@ Precedence (highest first):
   3. Defaults below
 
 Secrets are NEVER read from the YAML file. They are resolved by reference via
-:mod:`majakka.core.secrets` from files in ``MAJAKKA_SECRETS_DIR`` (Docker secrets)
-or from environment variables.
+:mod:`majakka.core.secrets` from files in ``MAJAKKA_SECRETS_DIR`` (Docker secrets),
+the encrypted vault, or environment variables.
+
+Login methods and users are not configured here: the first-run wizard and the
+web UI manage them (stored in the database, secrets in the vault).
 """
 
 from __future__ import annotations
@@ -54,6 +57,10 @@ class Settings(BaseSettings):
     ssh_known_hosts: Path = Path("/config/known_hosts")
     # Max targets operated on concurrently by the job engine.
     max_concurrency: int = 5
+
+    # Sign-in sessions expire after this many hours. External users' roles are
+    # resolved at sign-in, so group changes apply at the next sign-in.
+    session_hours: int = 8
 
     plugins: PluginSettings = Field(default_factory=PluginSettings)
 

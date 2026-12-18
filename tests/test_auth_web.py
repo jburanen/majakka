@@ -1,0 +1,288 @@
+"""End-to-end: first-run wizard, sign-in, RBAC, settings pages."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+from ldap3 import MOCK_SYNC, Server
+
+from conftest import ADMIN_PASSWORD, BASE, READER_PASSWORD, SERVICE_DN, csrf_from, login
+from majakka.core.auth.models import Role, RoleMapping
+from majakka.core.auth.providers import ProviderType
+from majakka.core.auth.providers.ldap import GENERIC, LdapAuthenticator, LdapConfig
+from majakka.core.auth.service import AuthError, AuthService, LocalAuthMode
+
+
+def _auth(client: TestClient) -> AuthService:
+    return client.app.state.runtime.auth  # type: ignore[attr-defined,no-any-return]
+
+
+def _post(client: TestClient, path: str, form_page: str, data: dict[str, Any]) -> Any:
+    return client.post(
+        path, data={**data, "csrf": csrf_from(client, form_page)}, follow_redirects=False
+    )
+
+
+# ------------------------------------------------------------------ first-run wizard
+
+
+def test_first_run_wizard(fresh_client: TestClient) -> None:
+    c = fresh_client
+    assert c.get("/", follow_redirects=False).headers["location"] == "/setup"
+    assert c.get("/api/targets").status_code == 503
+    assert c.get("/api/health").status_code == 200
+    assert c.get("/setup/admin", follow_redirects=False).headers["location"] == "/setup"
+
+    r = _post(c, "/setup", "/setup", {"token": "wrong"})
+    assert r.headers["location"] == "/setup"
+    r = _post(c, "/setup", "/setup", {"token": "test-setup-token"})
+    assert r.headers["location"] == "/setup/admin"
+
+    weak = _post(
+        c,
+        "/setup/admin",
+        "/setup/admin",
+        {"username": "admin", "password": "short", "password_confirm": "short"},
+    )
+    assert weak.status_code == 400 and "at least 12" in weak.text
+    ok = _post(
+        c,
+        "/setup/admin",
+        "/setup/admin",
+        {"username": "Admin", "password": ADMIN_PASSWORD, "password_confirm": ADMIN_PASSWORD},
+    )
+    assert ok.headers["location"] == "/setup/method"
+
+    method = c.get("/setup/method").text
+    assert "Active Directory" in method and "Generic LDAP" in method
+    assert "local accounts only" in method
+    form = c.get("/setup/provider?type=ldap&preset=active_directory").text
+    assert "sAMAccountName" in form  # AD preset values prefilled
+
+    done = _post(c, "/setup/finish", "/setup/finish", {})
+    assert done.headers["location"] == "/login"
+    assert _auth(c).setup_complete
+    login(c, "admin", ADMIN_PASSWORD)  # username was lower-cased
+    users = c.portal.call(_auth(c).list_local_users)  # type: ignore[union-attr]
+    assert users[0].break_glass and users[0].role == Role.READ_WRITE
+    # The wizard is closed for good.
+    assert c.get("/setup", follow_redirects=False).headers["location"] == "/"
+
+
+# ------------------------------------------------------------------ RBAC
+
+
+def test_api_requires_sign_in(setup_client: TestClient) -> None:
+    assert setup_client.get("/api/targets").status_code == 401
+    r = setup_client.get("/settings/auth", follow_redirects=False)
+    assert r.headers["location"].startswith("/login?next=/settings/auth")
+
+
+def test_read_only_user(reader_client: TestClient) -> None:
+    c = reader_client
+    assert c.get("/api/targets").status_code == 200
+    assert c.get("/api/auth/me").json()["role"] == "read-only"
+    assert c.post("/api/targets/refresh").status_code == 403
+    assert c.post("/api/jobs", json={"kind": "patch.check", "targets": ["t1"]}).status_code == 403
+    assert c.get("/settings/auth").status_code == 403
+
+
+def test_read_write_user(client: TestClient) -> None:
+    assert client.post("/api/targets/refresh").status_code == 200
+    assert client.get("/settings/auth").status_code == 200
+    # The "use an identity provider" nudge shows while only local accounts exist.
+    assert "set up LDAP / Active Directory, OIDC or SAML" in client.get("/").text
+
+
+def test_open_redirect_and_csrf(setup_client: TestClient) -> None:
+    c = setup_client
+    token = csrf_from(c, "/login")
+    r = c.post(
+        "/login",
+        data={
+            "username": "admin",
+            "password": ADMIN_PASSWORD,
+            "csrf": token,
+            "next": "//evil.example",
+        },
+        follow_redirects=False,
+    )
+    assert r.headers["location"] == "/"
+    assert c.post("/logout", data={}, follow_redirects=False).status_code == 400  # no CSRF token
+    r = _post(c, "/logout", "/", {})
+    assert r.headers["location"] == "/login"
+    assert c.get("/api/auth/me").status_code == 401
+
+
+def test_deleted_local_user_loses_session(reader_client: TestClient) -> None:
+    c = reader_client
+    c.portal.call(_auth(c).delete_local_user, "reader")  # type: ignore[union-attr]
+    assert c.get("/api/auth/me").status_code == 401
+
+
+def test_last_break_glass_admin_is_protected(client: TestClient) -> None:
+    auth = _auth(client)
+    with pytest.raises(AuthError):
+        client.portal.call(auth.delete_local_user, "admin")  # type: ignore[union-attr]
+    with pytest.raises(AuthError):
+        client.portal.call(lambda: auth.update_local_user("admin", role=Role.READ_ONLY))  # type: ignore[union-attr]
+
+
+def test_login_throttle(setup_client: TestClient) -> None:
+    c = setup_client
+    for _ in range(5):
+        token = csrf_from(c, "/login")
+        c.post("/login", data={"username": "admin", "password": "nope-nope-nope", "csrf": token})
+    token = csrf_from(c, "/login")
+    r = c.post("/login", data={"username": "admin", "password": ADMIN_PASSWORD, "csrf": token})
+    assert "Too many failed attempts" in r.text
+
+
+# ------------------------------------------------------------------ LDAP via the web UI
+
+
+@pytest.fixture
+def ldap_client(
+    client: TestClient, ldap_server: Server, monkeypatch: pytest.MonkeyPatch
+) -> TestClient:
+    """Admin signed in; one LDAP login method backed by the mock directory."""
+
+    def patched(self: AuthService, cfg: LdapConfig, bind_password: str) -> LdapAuthenticator:
+        return LdapAuthenticator(
+            cfg, bind_password, server_factory=lambda _uri: ldap_server, strategy=MOCK_SYNC
+        )
+
+    monkeypatch.setattr(AuthService, "make_ldap_authenticator", patched)
+    data = {
+        "type": "ldap",
+        "preset": "generic",
+        "name": "Lab directory",
+        "enabled": "on",
+        **{k: v for k, v in GENERIC.values.items() if isinstance(v, str)},
+        "servers": "ldap://mock",
+        "encryption": "none",
+        "base_dn": BASE,
+        "bind_dn": SERVICE_DN,
+        "bind_password": "service-password",
+        "read_only_groups": "staff",
+        "read_write_groups": "lab-admins",
+    }
+    r = _post(
+        client, "/settings/auth/providers/new", "/settings/auth/providers/new?type=ldap", data
+    )
+    assert r.status_code == 303, r.text
+    return client
+
+
+def test_provider_secret_is_vaulted(ldap_client: TestClient) -> None:
+    c = ldap_client
+    rec = c.portal.call(_auth(c).list_providers)[0]  # type: ignore[union-attr]
+    assert rec.config["bind_password"] == f"auth.provider.{rec.id}.bind_password"
+    assert "service-password" not in str(rec.config)
+    page = c.get(f"/settings/auth/providers/{rec.id}").text
+    assert "service-password" not in page and "saved: leave empty to keep" in page
+    # Saving again without re-entering the password keeps it.
+    data = {
+        "name": "Lab directory",
+        "enabled": "on",
+        "servers": "ldap://mock",
+        "encryption": "none",
+        "base_dn": BASE,
+        "bind_dn": SERVICE_DN,
+        **{k: v for k, v in GENERIC.values.items() if isinstance(v, str) and k != "encryption"},
+        "read_only_groups": "staff",
+        "read_write_groups": "lab-admins",
+    }
+    r = _post(c, f"/settings/auth/providers/{rec.id}", f"/settings/auth/providers/{rec.id}", data)
+    assert r.status_code == 303
+    assert (
+        _auth(c).secret(c.portal.call(_auth(c).get_provider, rec.id), "bind_password")
+        == "service-password"
+    )  # type: ignore[union-attr]
+
+
+def test_ldap_test_button(ldap_client: TestClient) -> None:
+    c = ldap_client
+    rec = c.portal.call(_auth(c).list_providers)[0]  # type: ignore[union-attr]
+    data = {
+        "action": "test",
+        "test_username": "bob",
+        "name": rec.name,
+        "enabled": "on",
+        **{k: v for k, v in rec.config.items() if isinstance(v, str)},
+        "servers": "ldap://mock",
+        "bind_password": "",
+        "read_only_groups": "staff",
+        "read_write_groups": "lab-admins",
+    }
+    page = _post(
+        c, f"/settings/auth/providers/{rec.id}", f"/settings/auth/providers/{rec.id}", data
+    )
+    assert page.status_code == 200
+    assert "Resulting role: <strong>read-only</strong>" in page.text
+
+
+@pytest.mark.parametrize(
+    ("username", "password", "role"),
+    [
+        ("alice", "alice-password-1", "read-write"),  # staff + lab-admins: higher wins
+        ("bob", "bob-password-123", "read-only"),
+    ],
+)
+def test_ldap_sign_in_roles(
+    ldap_client: TestClient, username: str, password: str, role: str
+) -> None:
+    c = ldap_client
+    _post(c, "/logout", "/", {})
+    login(c, username, password)
+    me = c.get("/api/auth/me").json()
+    assert me["role"] == role and me["provider"] == "Lab directory"
+
+
+def test_ldap_user_without_groups_is_refused(ldap_client: TestClient) -> None:
+    c = ldap_client
+    _post(c, "/logout", "/", {})
+    token = csrf_from(c, "/login")
+    r = c.post("/login", data={"username": "carol", "password": "carol-password-1", "csrf": token})
+    assert "not in any group allowed" in r.text
+
+
+def test_break_glass_only_mode(ldap_client: TestClient) -> None:
+    c = ldap_client
+    r = _post(c, "/settings/auth/local-mode", "/settings/auth", {"mode": "break_glass_only"})
+    assert r.status_code == 303
+    assert c.portal.call(_auth(c).local_auth_mode) is LocalAuthMode.BREAK_GLASS_ONLY  # type: ignore[union-attr]
+    _post(c, "/logout", "/", {})
+    token = csrf_from(c, "/login")
+    r = c.post("/login", data={"username": "reader", "password": READER_PASSWORD, "csrf": token})
+    assert "restricted to break-glass" in r.text
+    login(c, "admin", ADMIN_PASSWORD)  # break-glass still works
+
+
+def test_mapping_required(client: TestClient) -> None:
+    with pytest.raises(AuthError, match="at least one group"):
+        client.portal.call(
+            lambda: _auth(client).save_provider(  # type: ignore[union-attr]
+                None,
+                type_=ProviderType.OIDC,
+                name="x",
+                preset="generic",
+                enabled=True,
+                config={
+                    "discovery_url": "https://idp.example.lan/.well-known/openid-configuration",
+                    "client_id": "majakka",
+                },
+                new_secrets={},
+                mapping=RoleMapping(),
+            )
+        )
+
+
+def test_providers_table_lists_types(ldap_client: TestClient) -> None:
+    page = ldap_client.get("/settings/auth").text
+    assert "Lab directory" in page and "LDAP / Active Directory" in page
+    rec = ldap_client.portal.call(_auth(ldap_client).list_providers)[0]  # type: ignore[union-attr]
+    _post(ldap_client, f"/settings/auth/providers/{rec.id}/delete", "/settings/auth", {})
+    assert not ldap_client.portal.call(_auth(ldap_client).list_providers)  # type: ignore[union-attr]

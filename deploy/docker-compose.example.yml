@@ -4,9 +4,11 @@
 #   cp env.example .env                                        # untracked
 #   cp config/majakka.example.yaml   config/majakka.yaml       # untracked
 #   cp config/inventory.example.yaml config/inventory.yaml     # untracked
-#   mkdir -p secrets && cp ~/.ssh/<lab-key> secrets/ssh_key_lab && chmod 600 secrets/*
+#   mkdir -p secrets && cp ~/.ssh/<lab-key> secrets/ssh_key_lab
+#   openssl rand -base64 48 > secrets/majakka_secret_key && chmod 600 secrets/*
 #   ssh-keyscan <hosts...> > config/known_hosts
 #   docker compose up -d
+#   docker compose logs majakka | grep setup_token   # then open the web UI
 #
 # Only this *.example.yml file is tracked in git. Your real compose file is ignored.
 
@@ -29,8 +31,9 @@ services:
       - ./config:/config:ro            # majakka.yaml, inventory.yaml, known_hosts
       - ./plugins:/plugins:ro          # optional drop-in plugins
     secrets:
+      - majakka_secret_key   # master key: signs sessions, encrypts the secret vault
       - ssh_key_lab
-      # - proxmox_api_token
+      # - ldap_bind_password  # optional: reference as secret:ldap_bind_password in the UI
     read_only: true
     tmpfs:
       - /tmp
@@ -61,9 +64,11 @@ volumes:
 # File-based secrets. These files live in ./secrets/ (git-ignored) and are
 # mounted read-only at /run/secrets/<name> inside the container.
 secrets:
+  majakka_secret_key:
+    file: ./secrets/majakka_secret_key
   ssh_key_lab:
     file: ./secrets/ssh_key_lab
   postgres_password:
     file: ./secrets/postgres_password
-  # proxmox_api_token:
-  #   file: ./secrets/proxmox_api_token
+  # ldap_bind_password:
+  #   file: ./secrets/ldap_bind_password

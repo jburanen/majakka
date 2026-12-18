@@ -1,0 +1,30 @@
+{% macro field(f) %}
+<div class="field {{ f.kind }}">
+  {% if f.kind == 'bool' %}
+  <label><input type="checkbox" name="{{ f.name }}" {% if f.value %}checked{% endif %}> {{ f.label }}</label>
+  {% else %}
+  <label for="f-{{ f.name }}">{{ f.label }}{% if f.required %} <span class="req">*</span>{% endif %}</label>
+  {% if f.kind == 'select' %}
+  <select id="f-{{ f.name }}" name="{{ f.name }}">
+    {% for c in f.choices %}<option value="{{ c }}" {% if c == f.value %}selected{% endif %}>{{ c }}</option>{% endfor %}
+  </select>
+  {% elif f.kind in ('lines', 'textarea') %}
+  <textarea id="f-{{ f.name }}" name="{{ f.name }}" rows="{{ 3 if f.kind == 'lines' else 6 }}" placeholder="{{ f.placeholder }}">{{ f.value }}</textarea>
+  {% elif f.kind == 'secret_textarea' %}
+  <textarea id="f-{{ f.name }}" name="{{ f.name }}" rows="4" autocomplete="off" placeholder="{{ '(saved: leave empty to keep)' if f.secret_set else '' }}"></textarea>
+  {% elif f.kind == 'secret' %}
+  <input id="f-{{ f.name }}" type="password" name="{{ f.name }}" autocomplete="new-password" placeholder="{{ '(saved: leave empty to keep)' if f.secret_set else '' }}">
+  {% elif f.kind == 'int' %}
+  <input id="f-{{ f.name }}" type="number" name="{{ f.name }}" value="{{ f.value }}">
+  {% else %}
+  <input id="f-{{ f.name }}" type="text" name="{{ f.name }}" value="{{ f.value }}" placeholder="{{ f.placeholder }}">
+  {% endif %}
+  {% endif %}
+  {% if f.kind.startswith('secret') %}<p class="help">Stored encrypted. Or enter <code>secret:&lt;name&gt;</code> to use a Docker secret.</p>{% endif %}
+  {% if f.help %}<p class="help">{{ f.help }}</p>{% endif %}
+</div>
+{% endmacro %}
+
+{% macro errors(list) %}
+{% if list %}<div class="flash error"><ul>{% for e in list %}<li>{{ e }}</li>{% endfor %}</ul></div>{% endif %}
+{% endmacro %}

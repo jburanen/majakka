@@ -1,6 +1,10 @@
-"""Persistence for operational state only: job history, audit log, last-seen
-check results. Majakka does not store inventories as source of truth,
-packages, or code. Secrets are never written here.
+"""Persistence for operational state: job history, audit log, last-seen check
+results, and the platform's own settings (login methods, local users).
+
+Majakka does not store inventories as source of truth, packages, or code.
+Secret values are never written here: records hold secret *references*
+(see :mod:`majakka.core.secrets`). Local-user passwords are stored only as
+Argon2id hashes.
 """
 
 from __future__ import annotations
@@ -8,7 +12,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import JSON, DateTime, String, Text
+from sqlalchemy import JSON, Boolean, DateTime, Integer, String, Text
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -45,6 +49,49 @@ class AuditRecord(Base):
     action: Mapped[str] = mapped_column(String(128))
     target_id: Mapped[str | None] = mapped_column(String(128))
     detail: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+
+
+class AuthProviderRecord(Base):
+    """A configured external login method (LDAP, OIDC or SAML)."""
+
+    __tablename__ = "auth_providers"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    type: Mapped[str] = mapped_column(String(16))  # ldap | oidc | saml
+    name: Mapped[str] = mapped_column(String(128))
+    preset: Mapped[str | None] = mapped_column(String(32))
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    position: Mapped[int] = mapped_column(Integer, default=0)
+    # Non-secret settings; secret fields hold a secret reference name.
+    config: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    role_mapping: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_now, onupdate=_now
+    )
+
+
+class LocalUserRecord(Base):
+    __tablename__ = "local_users"
+
+    username: Mapped[str] = mapped_column(String(64), primary_key=True)
+    display_name: Mapped[str] = mapped_column(String(128), default="")
+    password_hash: Mapped[str] = mapped_column(String(255))
+    role: Mapped[int] = mapped_column(Integer)
+    # Break-glass accounts can still sign in when local login is restricted.
+    break_glass: Mapped[bool] = mapped_column(Boolean, default=False)
+    disabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class SettingRecord(Base):
+    """Small key/value store for platform settings edited in the web UI."""
+
+    __tablename__ = "settings"
+
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    value: Mapped[Any] = mapped_column(JSON)
 
 
 class Database:

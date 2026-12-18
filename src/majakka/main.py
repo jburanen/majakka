@@ -2,22 +2,32 @@
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
-from pathlib import Path
+from urllib.parse import quote
 
-from fastapi import FastAPI, Request
-from fastapi.responses import HTMLResponse
+from fastapi import Depends, FastAPI, Request
+from fastapi.responses import JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
-from fastapi.templating import Jinja2Templates
+from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.middleware.sessions import SessionMiddleware
 
 from majakka import __version__
+from majakka.api.routes import public_router
 from majakka.api.routes import router as api_router
 from majakka.config import Settings, get_settings
 from majakka.core.runtime import Runtime
+from majakka.core.secrets import derive_key
 from majakka.log import configure_logging
+from majakka.web import WEB_DIR, auth_routes, pages, render, setup_routes
+from majakka.web.security import Forbidden, LoginRequired, authorize_api
 
-WEB_DIR = Path(__file__).parent / "web"
+SETUP_ALLOWED = ("/setup", "/static/", "/api/health")
+SECURITY_HEADERS = {
+    "X-Frame-Options": "DENY",
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "same-origin",
+}
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -31,21 +41,61 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         for loaded in runtime.plugins.plugins.values():
             plugin_router = loaded.instance.router()
             if plugin_router is not None:
-                app.include_router(plugin_router, prefix=f"/api/plugins/{loaded.id}")
+                app.include_router(
+                    plugin_router,
+                    prefix=f"/api/plugins/{loaded.id}",
+                    dependencies=[Depends(authorize_api)],
+                )
         yield
         await runtime.stop()
 
     app = FastAPI(title="Majakka", version=__version__, lifespan=lifespan)
     app.state.runtime = runtime
-    app.include_router(api_router)
 
-    templates = Jinja2Templates(directory=WEB_DIR / "templates")
-    app.mount("/static", StaticFiles(directory=WEB_DIR / "static"), name="static")
+    async def setup_gate(
+        request: Request, call_next: Callable[[Request], Awaitable[Response]]
+    ) -> Response:
+        path = request.url.path
+        if not runtime.auth.setup_complete and not path.startswith(SETUP_ALLOWED):
+            if path.startswith("/api/"):
+                response: Response = JSONResponse({"detail": "first-run setup required"}, 503)
+            else:
+                response = RedirectResponse("/setup", 303)
+        else:
+            response = await call_next(request)
+        for name, value in SECURITY_HEADERS.items():
+            response.headers.setdefault(name, value)
+        return response
 
-    @app.get("/", response_class=HTMLResponse, include_in_schema=False)
-    async def index(request: Request) -> HTMLResponse:
-        return templates.TemplateResponse(
-            request, "index.html", {"version": __version__, "runtime": runtime}
+    # Added first = runs inside the session middleware.
+    app.add_middleware(BaseHTTPMiddleware, dispatch=setup_gate)
+    app.add_middleware(
+        SessionMiddleware,
+        secret_key=derive_key(runtime.master_key, "session").hex(),
+        session_cookie="majakka_session",
+        max_age=settings.session_hours * 3600,
+        same_site="lax",
+        https_only=settings.base_url.startswith("https://"),
+    )
+
+    @app.exception_handler(LoginRequired)
+    async def _login_required(request: Request, exc: LoginRequired) -> Response:
+        return RedirectResponse(f"/login?next={quote(exc.next_url, safe='/')}", 303)
+
+    @app.exception_handler(Forbidden)
+    async def _forbidden(request: Request, exc: Forbidden) -> Response:
+        return await render(
+            request,
+            "error.html",
+            status_code=403,
+            title="Not allowed",
+            message="Your role does not allow this page.",
         )
 
+    app.include_router(public_router)
+    app.include_router(api_router)
+    app.include_router(auth_routes.router)
+    app.include_router(setup_routes.router)
+    app.include_router(pages.router)
+    app.mount("/static", StaticFiles(directory=WEB_DIR / "static"), name="static")
     return app

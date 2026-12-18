@@ -1,17 +1,27 @@
 from __future__ import annotations
 
+import re
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from ldap3 import MOCK_SYNC, OFFLINE_SLAPD_2_4, Connection, Server
 
 from majakka.config import PluginSettings, Settings
+from majakka.core.auth.models import Role
 from majakka.main import create_app
+
+ADMIN_PASSWORD = "correct-horse-battery"
+READER_PASSWORD = "read-only-reader-pw"
+_CSRF_RE = re.compile(r'name="csrf" value="([^"]+)"')
 
 
 @pytest.fixture
 def settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Settings:
     monkeypatch.setenv("MAJAKKA_CONFIG_FILE", str(tmp_path / "missing.yaml"))
+    monkeypatch.setenv("MAJAKKA_SECRET_KEY", "test-master-key-" + "x" * 32)
+    monkeypatch.setenv("MAJAKKA_SETUP_TOKEN", "test-setup-token")
     inventory = tmp_path / "inventory.yaml"
     inventory.write_text(
         """
@@ -38,7 +48,117 @@ targets:
     )
 
 
+def csrf_from(client: TestClient, path: str) -> str:
+    html = client.get(path).text
+    match = _CSRF_RE.search(html)
+    assert match, f"no csrf token on {path}"
+    return match.group(1)
+
+
+def login(client: TestClient, username: str, password: str) -> None:
+    token = csrf_from(client, "/login")
+    r = client.post(
+        "/login",
+        data={"username": username, "password": password, "csrf": token, "next": "/"},
+        follow_redirects=False,
+    )
+    assert r.status_code == 303
+    assert r.headers["location"] == "/", f"login failed for {username}"
+
+
 @pytest.fixture
-def client(settings: Settings) -> TestClient:
+def fresh_client(settings: Settings) -> Iterator[TestClient]:
+    """An instance that has not been set up yet."""
     with TestClient(create_app(settings)) as c:
-        yield c  # type: ignore[misc]
+        yield c
+
+
+@pytest.fixture
+def setup_client(fresh_client: TestClient) -> TestClient:
+    """Set up (break-glass admin + a read-only local user), not signed in."""
+    auth = fresh_client.app.state.runtime.auth  # type: ignore[attr-defined]
+
+    async def prepare() -> None:
+        await auth.create_local_user("admin", ADMIN_PASSWORD, Role.READ_WRITE, break_glass=True)
+        await auth.create_local_user("reader", READER_PASSWORD, Role.READ_ONLY)
+        await auth.complete_setup()
+
+    fresh_client.portal.call(prepare)  # type: ignore[union-attr]
+    return fresh_client
+
+
+@pytest.fixture
+def client(setup_client: TestClient) -> TestClient:
+    """Signed in as the read-write admin."""
+    login(setup_client, "admin", ADMIN_PASSWORD)
+    return setup_client
+
+
+@pytest.fixture
+def reader_client(setup_client: TestClient) -> TestClient:
+    login(setup_client, "reader", READER_PASSWORD)
+    return setup_client
+
+
+# ------------------------------------------------------------------ mock directory
+BASE = "dc=example,dc=lan"
+SERVICE_DN = f"cn=svc-majakka,ou=services,{BASE}"
+ALICE_DN = f"uid=alice,ou=people,{BASE}"  # lab-admins + staff
+BOB_DN = f"uid=bob,ou=people,{BASE}"  # staff
+CAROL_DN = f"uid=carol,ou=people,{BASE}"  # no groups
+
+
+@pytest.fixture
+def ldap_server() -> Server:
+    srv = Server("mock", get_info=OFFLINE_SLAPD_2_4)
+    add = Connection(srv, client_strategy=MOCK_SYNC).strategy.add_entry
+    add(
+        SERVICE_DN,
+        {
+            "objectClass": ["person"],
+            "cn": "svc-majakka",
+            "sn": "svc",
+            "userPassword": "service-password",
+        },
+    )
+    add(
+        ALICE_DN,
+        {
+            "objectClass": ["inetOrgPerson"],
+            "uid": "alice",
+            "cn": "Alice Admin",
+            "sn": "Admin",
+            "mail": "alice@example.lan",
+            "userPassword": "alice-password-1",
+            "memberOf": [f"cn=lab-admins,ou=groups,{BASE}"],
+        },
+    )
+    add(
+        BOB_DN,
+        {
+            "objectClass": ["inetOrgPerson"],
+            "uid": "bob",
+            "cn": "Bob",
+            "sn": "B",
+            "userPassword": "bob-password-123",
+        },
+    )
+    add(
+        CAROL_DN,
+        {
+            "objectClass": ["inetOrgPerson"],
+            "uid": "carol",
+            "cn": "Carol",
+            "sn": "C",
+            "userPassword": "carol-password-1",
+        },
+    )
+    add(
+        f"cn=lab-admins,ou=groups,{BASE}",
+        {"objectClass": ["groupOfNames"], "cn": "lab-admins", "member": [ALICE_DN]},
+    )
+    add(
+        f"cn=staff,ou=groups,{BASE}",
+        {"objectClass": ["groupOfNames"], "cn": "staff", "member": [ALICE_DN, BOB_DN]},
+    )
+    return srv

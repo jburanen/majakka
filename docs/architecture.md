@@ -16,12 +16,20 @@ src/majakka/
 │   ├── inventory.py     Combines targets from InventorySource plugins
 │   ├── jobs.py          Job engine: concurrency, results, events
 │   ├── events.py        Async pub/sub event bus
-│   ├── secrets.py       SecretStore (Docker secrets / env), redacted values
+│   ├── secrets.py       SecretStore (Docker secrets / vault / env), encrypted vault
+│   ├── auth/            Login methods (LDAP, OIDC, SAML, local), RBAC, AuthService
 │   ├── transport/       SSH (and later HTTPS/WinRM) transports
 │   └── db.py            Operational state only: jobs, audit
 ├── plugins/             MODULAR (bundled): static_inventory, apt, ...
-└── web/                 Jinja templates and static assets for the UI
+└── web/                 UI: pages, first-run wizard, sign-in routes, sessions/CSRF, templates
 ```
+
+## Access control
+
+Every page and API call needs a signed-in user, except `/api/health`. Until
+first-run setup is complete, everything else redirects to `/setup`. API reads
+need the **read-only** role, and changes need **read-write**. Plugin routers are
+mounted behind the same check. See [authentication.md](authentication.md).
 
 ## Request and job flow
 
