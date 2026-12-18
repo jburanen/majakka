@@ -24,8 +24,9 @@ services:
     env_file: .env
     environment:
       MAJAKKA_DATABASE_URL: ${MAJAKKA_DATABASE_URL:-sqlite+aiosqlite:////data/majakka.db}
+      MAJAKKA_PORT: "8080"   # port inside the container; publish elsewhere via MAJAKKA_PUBLISH_PORT
     ports:
-      - "${MAJAKKA_BIND:-127.0.0.1}:${MAJAKKA_PORT:-8080}:8080"
+      - "${MAJAKKA_PUBLISH_ADDR:-127.0.0.1}:${MAJAKKA_PUBLISH_PORT:-8080}:8080"
     volumes:
       - majakka-data:/data
       - ./config:/config:ro            # majakka.yaml, inventory.yaml, known_hosts

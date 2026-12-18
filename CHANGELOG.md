@@ -39,4 +39,6 @@ Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 - [core] Sign-in throttling, CSRF tokens on every form, signed sessions, security headers.
 
 ### Fixed
-- _Nothing yet._
+- [core] The compose example's published-port variable (`MAJAKKA_PORT`) also moved the app's
+  listen port inside the container, so the port mapping pointed at nothing. It is now
+  `MAJAKKA_PUBLISH_PORT` (and `MAJAKKA_PUBLISH_ADDR`), and the internal port is pinned to 8080.
