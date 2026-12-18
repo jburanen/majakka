@@ -137,6 +137,11 @@ cp .git-blocklist.example .git-blocklist   # list your private hostnames/IPs
 pytest
 ```
 
+## Contributors
+
+- [@jburanen](https://github.com/jburanen): creator and maintainer
+- [Claude](https://claude.com/claude-code) (Anthropic): AI pair programmer, via Claude Code
+
 ## License
 
 [MIT](LICENSE)
