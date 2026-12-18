@@ -25,19 +25,37 @@ needs attention. It also drives patching with each platform's own tools.
 
 ## Architecture at a glance
 
-```
-             +-------------------------- Majakka container --------------------------+
- Browser --->|  Web UI / REST API (FastAPI)                                          |
-             |        |                                                              |
-             |  Core: Runtime - PluginManager - Inventory - JobEngine - EventBus     |
-             |        |          SecretStore - TransportFactory (SSH / HTTPS)        |
-             |        v                                                              |
-             |  Plugins (capabilities):                                              |
-             |   InventorySource, PatchProvider, HealthChecker, Notifier, ...        |
-             +--------+------------------------------+-------------------------------+
-                      | SSH (asyncssh)               | HTTPS APIs
-                      v                              v
-                Linux / BSD hosts         Proxmox, NAS, firewalls, services
+```mermaid
+flowchart TB
+    browser([Browser])
+
+    subgraph container["Majakka container"]
+        ui["Web UI / REST API (FastAPI)"]
+
+        subgraph core["Core"]
+            direction LR
+            runtime[Runtime] --- plugmgr[PluginManager] --- inventory[Inventory] --- jobs[JobEngine] --- events[EventBus]
+            secrets[SecretStore] --- transports["TransportFactory (SSH / HTTPS)"]
+        end
+
+        subgraph plugins["Plugins (capabilities)"]
+            direction TB
+            invsrc[InventorySource]
+            patch[PatchProvider]
+            health[HealthChecker]
+            notify[Notifier]
+        end
+
+        ui --> core
+        core --> plugins
+    end
+
+    hosts["Linux / BSD hosts"]
+    apis["Proxmox, NAS, firewalls, services"]
+
+    browser --> ui
+    plugins -- "SSH (asyncssh)" --> hosts
+    plugins -- "HTTPS APIs" --> apis
 ```
 
 See [docs/architecture.md](docs/architecture.md) and [docs/plugins.md](docs/plugins.md).
