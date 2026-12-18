@@ -13,6 +13,7 @@ from majakka.core.auth.models import RoleMapping
 from majakka.core.auth.providers import SPECS, ProviderType
 from majakka.core.auth.providers import saml as saml_provider
 from majakka.core.auth.providers.ldap import LdapConfig, TestReport
+from majakka.core.auth.providers.ldap_discovery import DiscoveryReport
 from majakka.core.auth.service import AuthError
 from majakka.core.db import AuthProviderRecord
 from majakka.web import render
@@ -60,6 +61,8 @@ async def provider_form(
     errors: list[str] | None = None,
     report: TestReport | None = None,
     report_role: str | None = None,
+    discovery: DiscoveryReport | None = None,
+    discover_target: str = "",
     status_code: int = 200,
 ) -> Response:
     rt = request.app.state.runtime
@@ -90,6 +93,8 @@ async def provider_form(
         errors=errors or [],
         report=report,
         report_role=report_role,
+        discovery=discovery,
+        discover_target=discover_target,
     )
 
 
@@ -128,6 +133,18 @@ async def handle_provider_post(
         return await provider_form(
             request, errors=[spec.unavailable_reason], status_code=400, **again
         )
+
+    if form.get("action") == "discover" and ptype is ProviderType.LDAP:
+        target = str(form.get("discover_target", "")).strip()
+        timeout = config.get("timeout")
+        discovery = await rt.auth.discover_ldap(
+            target,
+            verify_tls=bool(config.get("verify_tls", True)),
+            ca_cert_file=str(config.get("ca_cert_file") or ""),
+            timeout=timeout if isinstance(timeout, int) and 0 < timeout <= 60 else 10,
+        )
+        again["values"] = {**again["values"], **discovery.values}
+        return await provider_form(request, discovery=discovery, discover_target=target, **again)
 
     if form.get("action") == "test" and ptype is ProviderType.LDAP:
         report, role = await _test_ldap(

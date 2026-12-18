@@ -73,6 +73,35 @@ Two presets fill in sensible defaults. You can then change any field.
 | Disabled accounts | Refused (`userAccountControl` bit) | n/a |
 | Groups | Nested groups, via `LDAP_MATCHING_RULE_IN_CHAIN` | `groupOfNames` / `groupOfUniqueNames` |
 
+### Discover
+
+Enter your domain (`example.lan`) under **Discover** and Majakka fills in the
+connection settings:
+
+1. **Servers** come from DNS: the SRV records Active Directory publishes for its
+   domain controllers (`_ldap._tcp.dc._msdcs.<domain>`), or `_ldap._tcp.<domain>`
+   for other directories. They are listed in the order DNS prefers, up to five.
+2. **Base DN** comes from the server's RootDSE (`defaultNamingContext`, or
+   `namingContexts` for other directories). Anyone may read it, so no account is
+   needed. If it can't be read, Majakka derives it from the domain name.
+3. **Encryption:** Majakka tries LDAPS with the form's certificate settings. If that
+   fails and the server offers StartTLS, it uses StartTLS. It never chooses
+   *none* on its own.
+
+You can also enter a server URI (`ldap://ldap.example.lan`) to skip DNS.
+Discovery only fills in the form. Review the values, add the service account,
+then use **Test connection** before saving. DNS answers aren't authenticated, so
+keep **Verify server certificate** on.
+
+The Majakka container must be able to resolve your domain. If the Docker host
+doesn't use your domain's DNS servers, add them in the compose file:
+
+```yaml
+services:
+  majakka:
+    dns: [192.0.2.53]
+```
+
 How a sign-in works:
 
 1. Majakka binds with the **service account**. Leave it blank for an

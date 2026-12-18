@@ -29,6 +29,7 @@ dependencies = [
     "argon2-cffi>=23.1",         # local-user password hashing
     "cryptography>=43",          # encrypted secret vault
     "ldap3>=2.9",                # LDAP / Active Directory
+    "dnspython>=2.6",            # LDAP discovery (DNS SRV records)
     "authlib>=1.3",              # OpenID Connect
 ]
 

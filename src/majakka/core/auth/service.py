@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
 import re
 import secrets as pysecrets
@@ -23,7 +24,7 @@ from majakka.core.auth.passwords import (
     validate_password,
     verify_password,
 )
-from majakka.core.auth.providers import SPECS, ProviderSpec, ProviderType
+from majakka.core.auth.providers import SPECS, ProviderSpec, ProviderType, ldap_discovery
 from majakka.core.auth.providers.ldap import LdapAuthenticator, LdapConfig
 from majakka.core.db import AuthProviderRecord, Database, LocalUserRecord, SettingRecord
 from majakka.core.secrets import SecretNotFoundError, SecretStore
@@ -366,6 +367,19 @@ class AuthService:
     def make_ldap_authenticator(self, cfg: LdapConfig, bind_password: str) -> LdapAuthenticator:
         """Single construction point (tests swap in ldap3's mock server here)."""
         return LdapAuthenticator(cfg, bind_password)
+
+    async def discover_ldap(
+        self, target: str, *, verify_tls: bool, ca_cert_file: str, timeout: int
+    ) -> ldap_discovery.DiscoveryReport:
+        """Suggest server URIs, encryption and base DN (tests replace this)."""
+        log.info("auth.ldap_discover", target=target)
+        return await asyncio.to_thread(
+            ldap_discovery.discover,
+            target,
+            verify_tls=verify_tls,
+            ca_cert_file=ca_cert_file,
+            timeout=timeout,
+        )
 
     def ldap_authenticator(self, rec: AuthProviderRecord) -> LdapAuthenticator:
         cfg = self.config(rec)

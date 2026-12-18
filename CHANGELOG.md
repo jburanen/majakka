@@ -27,6 +27,8 @@ Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 - [core] Authentication: every page and API call now needs a signed-in user (`/api/health` excepted).
 - [core] LDAP sign-in with **Active Directory** (sAMAccountName/UPN, nested groups, disabled
   accounts refused) and **Generic LDAP** presets, server failover, and a *Test connection* tool.
+- [core] LDAP **Discover**: finds domain controllers from DNS SRV records, reads the base DN from
+  the RootDSE, and picks LDAPS or StartTLS, pre-filling the form for review.
 - [core] OpenID Connect sign-in (code flow + PKCE) with Generic, Authentik and Entra ID presets.
 - [core] SAML 2.0 sign-in (signed assertions, IdP metadata import, SP metadata endpoint) with
   Generic, Authentik and Entra ID presets;

@@ -37,6 +37,24 @@
       <input id="f-name" name="name" value="{{ name }}" required></div>
     <div class="field bool"><label><input type="checkbox" name="enabled" {% if enabled %}checked{% endif %}> Enabled</label></div>
 
+    {% if spec.type.value == 'ldap' %}
+    <fieldset>
+      <legend>Discover</legend>
+      <p class="help">Enter your domain to find its domain controllers in DNS, or a server URI.
+        Majakka reads the base DN and checks LDAPS and StartTLS, then fills in the fields below
+        for you to review. Nothing is saved until you press Save.</p>
+      <div class="field"><label for="f-dt">Domain or server</label>
+        <input id="f-dt" name="discover_target" value="{{ discover_target }}" autocomplete="off"
+               placeholder="example.lan or ldap://ldap.example.lan"></div>
+      <button type="submit" name="action" value="discover" class="secondary" formnovalidate>Discover</button>
+      {% if discovery %}
+      <div class="flash {{ 'success' if discovery.ok else 'error' }}">
+        <ul>{% for s in discovery.steps %}<li>{{ s }}</li>{% endfor %}</ul>
+      </div>
+      {% endif %}
+    </fieldset>
+    {% endif %}
+
     <fieldset>
       <legend>Connection</legend>
       {% for f in fields %}{{ field(f) }}{% endfor %}
@@ -60,7 +78,7 @@
         Optionally look up a user to see their groups and resulting role.</p>
       <div class="field"><label for="f-tu">Username to look up</label>
         <input id="f-tu" name="test_username" autocomplete="off"></div>
-      <button type="submit" name="action" value="test" class="secondary">Test connection</button>
+      <button type="submit" name="action" value="test" class="secondary" formnovalidate>Test connection</button>
       {% if report %}
       <div class="flash {{ 'success' if report.ok else 'error' }}">
         <ul>{% for s in report.steps %}<li>{{ s }}</li>{% endfor %}</ul>

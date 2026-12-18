@@ -11,7 +11,13 @@ from ldap3 import MOCK_SYNC, Server
 from conftest import ADMIN_PASSWORD, BASE, READER_PASSWORD, SERVICE_DN, csrf_from, login
 from majakka.core.auth.models import Role, RoleMapping
 from majakka.core.auth.providers import ProviderType
-from majakka.core.auth.providers.ldap import GENERIC, LdapAuthenticator, LdapConfig
+from majakka.core.auth.providers.ldap import (
+    ACTIVE_DIRECTORY,
+    GENERIC,
+    LdapAuthenticator,
+    LdapConfig,
+)
+from majakka.core.auth.providers.ldap_discovery import DiscoveryReport
 from majakka.core.auth.service import AuthError, AuthService, LocalAuthMode
 
 
@@ -286,3 +292,51 @@ def test_providers_table_lists_types(ldap_client: TestClient) -> None:
     rec = ldap_client.portal.call(_auth(ldap_client).list_providers)[0]  # type: ignore[union-attr]
     _post(ldap_client, f"/settings/auth/providers/{rec.id}/delete", "/settings/auth", {})
     assert not ldap_client.portal.call(_auth(ldap_client).list_providers)  # type: ignore[union-attr]
+
+
+def test_ldap_discover_button_fills_the_form(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[tuple[str, bool]] = []
+
+    async def fake(
+        self: AuthService, target: str, *, verify_tls: bool, ca_cert_file: str, timeout: int
+    ) -> DiscoveryReport:
+        calls.append((target, verify_tls))
+        return DiscoveryReport(
+            ok=True,
+            steps=["DNS lists 2 Active Directory domain controller server(s)."],
+            values={
+                "servers": ["ldaps://dc01.example.lan", "ldaps://dc02.example.lan"],
+                "encryption": "ldaps",
+                "base_dn": "DC=example,DC=lan",
+            },
+        )
+
+    monkeypatch.setattr(AuthService, "discover_ldap", fake)
+    page = "/settings/auth/providers/new?type=ldap&preset=active_directory"
+    r = _post(
+        client,
+        "/settings/auth/providers/new",
+        page,
+        {
+            "action": "discover",
+            "type": "ldap",
+            "preset": "active_directory",
+            "name": "Corp AD",
+            "enabled": "on",
+            "discover_target": "example.lan",
+            # A browser posts every field, including the preset's values.
+            **{k: v for k, v in ACTIVE_DIRECTORY.values.items() if isinstance(v, str)},
+            "verify_tls": "on",
+            "timeout": "10",
+        },
+    )
+    assert r.status_code == 200
+    assert calls == [("example.lan", True)]
+    assert "ldaps://dc01.example.lan\nldaps://dc02.example.lan" in r.text
+    assert 'value="DC=example,DC=lan"' in r.text
+    assert "domain controller server(s)" in r.text
+    assert 'value="example.lan"' in r.text  # the target stays in the box
+    assert "(&amp;(objectCategory=person)" in r.text  # preset values kept
+    assert client.portal.call(_auth(client).list_providers) == []  # type: ignore[union-attr]
