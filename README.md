@@ -26,17 +26,17 @@ needs attention. It also drives patching with each platform's own tools.
 ## Architecture at a glance
 
 ```
-             ┌────────────────────────── Majakka container ──────────────────────────┐
- Browser ───▶│  Web UI / REST API (FastAPI)                                          │
-             │        │                                                              │
-             │  Core: Runtime ─ PluginManager ─ Inventory ─ JobEngine ─ EventBus     │
-             │        │          SecretStore ─ TransportFactory (SSH / HTTPS)        │
-             │        ▼                                                              │
-             │  Plugins (capabilities):                                              │
-             │   InventorySource · PatchProvider · HealthChecker · Notifier · …      │
-             └────────┬──────────────────────────────┬───────────────────────────────┘
-                      │ SSH (asyncssh)               │ HTTPS APIs
-                      ▼                              ▼
+             +-------------------------- Majakka container --------------------------+
+ Browser --->|  Web UI / REST API (FastAPI)                                          |
+             |        |                                                              |
+             |  Core: Runtime - PluginManager - Inventory - JobEngine - EventBus     |
+             |        |          SecretStore - TransportFactory (SSH / HTTPS)        |
+             |        v                                                              |
+             |  Plugins (capabilities):                                              |
+             |   InventorySource, PatchProvider, HealthChecker, Notifier, ...        |
+             +--------+------------------------------+-------------------------------+
+                      | SSH (asyncssh)               | HTTPS APIs
+                      v                              v
                 Linux / BSD hosts         Proxmox, NAS, firewalls, services
 ```
 
