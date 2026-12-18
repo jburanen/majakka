@@ -34,8 +34,11 @@ case "$ACTION" in
     ;;
   test)
     sync_tree
-    ssh "$DEV_SSH_HOST" "cd '$DEV_DEPLOY_DIR' && docker run --rm -v \"\$PWD\":/src -w /src python:3.12-slim \
-      sh -c 'pip install -q -e .[dev] && ruff check . && pytest -q'"
+    # Source is mounted read-only and copied inside the container, so the run
+    # never leaves root-owned caches in the deploy directory.
+    ssh "$DEV_SSH_HOST" "cd '$DEV_DEPLOY_DIR' && docker run --rm -v \"\$PWD\":/src:ro python:3.12-slim \
+      sh -c 'cp -a /src /work && cd /work && pip install -q --root-user-action=ignore -e .[dev] \
+        && ruff check . && ruff format --check . && mypy && pytest -q -p no:cacheprovider'"
     ;;
   down) ssh "$DEV_SSH_HOST" "$REMOTE down" ;;
   logs) ssh "$DEV_SSH_HOST" "$REMOTE logs --tail=200 -f" ;;
