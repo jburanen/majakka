@@ -7,6 +7,7 @@ on:
 
 permissions:
   contents: read
+  pull-requests: read  # gitleaks-action lists PR commits
 
 jobs:
   secrets-scan:
