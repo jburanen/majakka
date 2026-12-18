@@ -16,7 +16,7 @@ ENV_FILE="$ROOT/deploy/dev-host.env"
 [[ -f "$ENV_FILE" ]] || { echo "missing $ENV_FILE (copy from dev-host.env.example)" >&2; exit 1; }
 # shellcheck disable=SC1090
 source "$ENV_FILE"
-: "${DEV_SSH_HOST:?}" "${DEV_DEPLOY_DIR:?}" "${DEV_COMPOSE_PROJECT:=majakka-dev}" "${DEV_SSH_BIN:=ssh}"
+: "${DEV_SSH_HOST:?}" "${DEV_DEPLOY_DIR:?}" "${DEV_COMPOSE_PROJECT:=majakka}" "${DEV_SSH_BIN:=ssh}"
 ssh() { "$DEV_SSH_BIN" "$@"; }
 
 ACTION="${1:-up}"
