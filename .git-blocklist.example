@@ -1,0 +1,19 @@
+# Copy to `.git-blocklist` (git-ignored) and list every private value that must
+# never appear in a committed file. One entry per line, case-insensitive.
+# Prefix with `re:` for a regular expression.
+#
+# The pre-commit hook `majakka-private-strings` fails the commit if any staged
+# file contains one of these.
+
+# Dev / lab hostnames
+devhost01
+devhost01.example.lan
+
+# Internal DNS domain
+example.lan
+
+# Lab subnets (regex)
+re:\b10\.99\.\d{1,3}\.\d{1,3}\b
+
+# Usernames that should not be published
+labadmin

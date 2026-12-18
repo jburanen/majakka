@@ -1,0 +1,52 @@
+# Development
+
+## Local setup
+
+```sh
+python3.12 -m venv .venv
+. .venv/bin/activate            # Windows: .venv\Scripts\activate
+pip install -e ".[dev]"
+pre-commit install
+cp .git-blocklist.example .git-blocklist   # list your real private strings
+pytest -q
+```
+
+Run locally with a config in development mode:
+
+```sh
+export MAJAKKA_ENV=development MAJAKKA_CONFIG_FILE=./config/majakka.yaml \
+       MAJAKKA_DATA_DIR=./data MAJAKKA_SECRETS_DIR=./secrets \
+       MAJAKKA_DATABASE_URL=sqlite+aiosqlite:///./data/majakka.db
+majakka serve
+```
+
+## Dev host workflow
+
+The dev host is a Docker host reached over SSH. Its identity lives only in
+untracked files.
+
+1. Add a host alias to `~/.ssh/config` (outside the repo):
+   ```
+   Host majakka-dev
+       HostName <real hostname>
+       User <user>
+       IdentityFile ~/.ssh/<key>
+   ```
+2. `cp deploy/dev-host.env.example deploy/dev-host.env` and set `DEV_SSH_HOST=majakka-dev`.
+3. Set up the dev host once, in `$DEV_DEPLOY_DIR`. Create `.env`,
+   `docker-compose.yml`, `config/` and `secrets/` from the examples. These
+   files are created on the host and are never synced from your workstation.
+4. Deploy and test:
+   ```sh
+   scripts/deploy-dev.sh up     # sync tracked files, build and start
+   scripts/deploy-dev.sh test   # ruff + pytest in a throwaway container
+   scripts/deploy-dev.sh logs
+   ```
+
+`deploy-dev.sh` ships only the files git would track (`git ls-files -co
+--exclude-standard`), so ignored local secrets never leave your machine.
+
+## Release flow (planned)
+
+Tag `vX.Y.Z` → CI builds the image and pushes it to GHCR. In CHANGELOG,
+`[Unreleased]` becomes the version heading.

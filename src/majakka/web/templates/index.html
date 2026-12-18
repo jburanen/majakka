@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Majakka</title>
+  <link rel="stylesheet" href="{{ url_for('static', path='majakka.css') }}">
+</head>
+<body>
+  <header>
+    <h1>Majakka <small>v{{ version }}</small></h1>
+    <nav><a href="/docs">API</a></nav>
+  </header>
+  <main>
+    <section>
+      <h2>Targets</h2>
+      <p>{{ runtime.inventory.all() | length }} target(s) in inventory.</p>
+    </section>
+    <section>
+      <h2>Plugins</h2>
+      <ul>
+        {% for pid, p in runtime.plugins.plugins.items() %}
+        <li><strong>{{ p.instance.manifest.name }}</strong> ({{ pid }} {{ p.instance.manifest.version }},
+          {{ p.instance.manifest.tier }}) &mdash; {{ p.capabilities | sort | join(', ') }}</li>
+        {% else %}
+        <li>No plugins loaded.</li>
+        {% endfor %}
+      </ul>
+      {% if runtime.plugins.errors %}
+      <p class="warn">{{ runtime.plugins.errors | length }} plugin(s) failed to load. See <code>/api/plugins</code>.</p>
+      {% endif %}
+    </section>
+  </main>
+</body>
+</html>

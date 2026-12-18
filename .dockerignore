@@ -1,0 +1,36 @@
+# Keep the build context small and free of secrets.
+.git
+.github
+.claude
+.vscode
+.idea
+**/__pycache__
+**/*.pyc
+.venv
+venv
+.pytest_cache
+.mypy_cache
+.ruff_cache
+htmlcov
+.coverage
+data
+logs
+*.log
+*.db
+*.sqlite*
+
+# Never bake secrets or local config into an image
+.env
+.env.*
+secrets
+**/secrets
+*.pem
+*.key
+*.local
+*.local.*
+.git-blocklist
+config/*.yaml
+!config/*.example.yaml
+deploy/dev-host.env
+docker-compose.yml
+compose.yml

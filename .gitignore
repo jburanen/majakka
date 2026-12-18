@@ -1,0 +1,120 @@
+# =============================================================================
+# majakka .gitignore
+#
+# RULE: nothing environment-specific is ever committed. That means no
+# secrets, credentials, keys, real inventories, hostnames, IPs, or usernames
+# of real machines. Only *.example.* files with placeholder values are tracked.
+# =============================================================================
+
+# --- Secrets & credentials ---------------------------------------------------
+.env
+.env.*
+!.env.example
+*.env
+!*.env.example
+secrets/
+!env.example
+*.pem
+*.key
+*.crt
+*.p12
+*.pfx
+*.kdbx
+*.gpg
+*.asc
+id_rsa*
+id_ed25519*
+id_ecdsa*
+*.ppk
+known_hosts*
+authorized_keys
+.netrc
+*.token
+*credentials*.json
+*credentials*.yaml
+*credentials*.yml
+vault-password*
+.vault_pass*
+
+# --- Local / environment-specific config --------------------------------------
+# Anything ending in .local.* or *.local is local-only by convention.
+*.local
+*.local.*
+.local/
+# Real config & inventory files (only the .example versions are tracked)
+config/*.yaml
+config/*.yml
+config/*.toml
+!config/*.example.yaml
+!config/*.example.yml
+!config/*.example.toml
+docker-compose.yml
+docker-compose.yaml
+compose.yml
+compose.yaml
+docker-compose.override.yml
+compose.override.yml
+!deploy/docker-compose.example.yml
+# Private-string blocklist (dev hostnames, IPs, usernames) used by pre-commit
+.git-blocklist
+# Dev-host deployment settings
+deploy/dev-host.env
+
+# --- Runtime data -------------------------------------------------------------
+data/
+*.db
+*.sqlite
+*.sqlite3
+*.log
+logs/
+backups/
+
+# --- Python -------------------------------------------------------------------
+__pycache__/
+*.py[cod]
+*.egg-info/
+*.egg
+build/
+dist/
+.eggs/
+.venv/
+venv/
+env/
+.python-version
+pip-wheel-metadata/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
+.tox/
+.nox/
+
+# --- Node (future frontend) -----------------------------------------------------
+node_modules/
+.npm/
+.pnpm-store/
+
+# --- Editors / OS ---------------------------------------------------------------
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# --- Claude Code ------------------------------------------------------------------
+# Shared project settings (.claude/settings.json) are tracked; personal ones are not.
+.claude/settings.local.json
+.claude/*.local.*
+CLAUDE.local.md
+
+# --- Drop-in plugins (local only) -----------------------------------------------------
+plugins/*
+!plugins/README.md

@@ -1,0 +1,16 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "majakka-example"
+version = "0.1.0"
+description = "Example Majakka plugin"
+requires-python = ">=3.12"
+dependencies = ["majakka"]
+
+[project.entry-points."majakka.plugins"]
+example = "majakka_example:ExamplePlugin"
+
+[tool.hatch.build.targets.wheel]
+packages = ["majakka_example"]

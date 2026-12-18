@@ -1,0 +1,69 @@
+# Example Docker Compose deployment for Majakka.
+#
+#   cp deploy/docker-compose.example.yml docker-compose.yml   # untracked
+#   cp env.example .env                                        # untracked
+#   cp config/majakka.example.yaml   config/majakka.yaml       # untracked
+#   cp config/inventory.example.yaml config/inventory.yaml     # untracked
+#   mkdir -p secrets && cp ~/.ssh/<lab-key> secrets/ssh_key_lab && chmod 600 secrets/*
+#   ssh-keyscan <hosts...> > config/known_hosts
+#   docker compose up -d
+#
+# Only this *.example.yml file is tracked in git. Your real compose file is ignored.
+
+name: majakka
+
+services:
+  majakka:
+    image: ${MAJAKKA_IMAGE:-ghcr.io/OWNER/majakka:latest}
+    build:
+      context: ${MAJAKKA_BUILD_CONTEXT:-.}
+    container_name: majakka
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      MAJAKKA_DATABASE_URL: ${MAJAKKA_DATABASE_URL:-sqlite+aiosqlite:////data/majakka.db}
+    ports:
+      - "${MAJAKKA_BIND:-127.0.0.1}:${MAJAKKA_PORT:-8080}:8080"
+    volumes:
+      - majakka-data:/data
+      - ./config:/config:ro            # majakka.yaml, inventory.yaml, known_hosts
+      - ./plugins:/plugins:ro          # optional drop-in plugins
+    secrets:
+      - ssh_key_lab
+      # - proxmox_api_token
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+
+  # Optional: PostgreSQL instead of SQLite. Enable with:
+  #   docker compose --profile postgres up -d
+  # and set MAJAKKA_DATABASE_URL=postgresql+asyncpg://majakka:<pw>@db/majakka in .env
+  db:
+    profiles: [postgres]
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: majakka
+      POSTGRES_DB: majakka
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+    secrets:
+      - postgres_password
+    volumes:
+      - majakka-db:/var/lib/postgresql/data
+
+volumes:
+  majakka-data:
+  majakka-db:
+
+# File-based secrets. These files live in ./secrets/ (git-ignored) and are
+# mounted read-only at /run/secrets/<name> inside the container.
+secrets:
+  ssh_key_lab:
+    file: ./secrets/ssh_key_lab
+  postgres_password:
+    file: ./secrets/postgres_password
+  # proxmox_api_token:
+  #   file: ./secrets/proxmox_api_token

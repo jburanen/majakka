@@ -1,0 +1,28 @@
+# Static inventory. Copy to config/inventory.yaml (git-ignored).
+# Use only placeholder names/addresses in the example: *.example.lan and the
+# RFC 5737 documentation range 192.0.2.0/24.
+
+defaults:
+  connection:
+    transport: ssh
+    username: majakka
+    credential_ref: ssh_key_lab     # file /run/secrets/ssh_key_lab
+  tags: [lab]
+
+targets:
+  - id: web01
+    name: web01.example.lan
+    kind: host
+    connection:
+      address: 192.0.2.10
+    tags: [apt]
+    groups: [web]
+
+  - id: pve01
+    name: pve01.example.lan
+    kind: hypervisor
+    connection:
+      address: 192.0.2.20
+      port: 22
+    tags: [apt, proxmox]
+    groups: [hypervisors]

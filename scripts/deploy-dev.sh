@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# Sync the working tree to the dev host, then build and start the stack there.
+#
+# Reads DEV_SSH_HOST / DEV_DEPLOY_DIR / DEV_COMPOSE_PROJECT from the untracked
+# deploy/dev-host.env. Configuration (.env, config/*.yaml, secrets/) is
+# provisioned ON the dev host once and is never synced from here.
+#
+# Usage: scripts/deploy-dev.sh [up|down|logs|ps|test]
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ENV_FILE="$ROOT/deploy/dev-host.env"
+[[ -f "$ENV_FILE" ]] || { echo "missing $ENV_FILE (copy from dev-host.env.example)" >&2; exit 1; }
+# shellcheck disable=SC1090
+source "$ENV_FILE"
+: "${DEV_SSH_HOST:?}" "${DEV_DEPLOY_DIR:?}" "${DEV_COMPOSE_PROJECT:=majakka-dev}" "${DEV_SSH_BIN:=ssh}"
+ssh() { "$DEV_SSH_BIN" "$@"; }
+
+ACTION="${1:-up}"
+REMOTE="cd '$DEV_DEPLOY_DIR' && docker compose -p '$DEV_COMPOSE_PROJECT'"
+
+sync_tree() {
+  # Ship tracked + new-but-not-ignored files only (git decides what is safe).
+  ssh "$DEV_SSH_HOST" "mkdir -p '$DEV_DEPLOY_DIR'"
+  (cd "$ROOT" && git ls-files -co --exclude-standard -z) \
+    | tar --null -C "$ROOT" -czf - -T - \
+    | ssh "$DEV_SSH_HOST" "tar -xzf - -C '$DEV_DEPLOY_DIR'"
+}
+
+case "$ACTION" in
+  up)
+    sync_tree
+    ssh "$DEV_SSH_HOST" "$REMOTE up -d --build --remove-orphans && $REMOTE ps"
+    ;;
+  test)
+    sync_tree
+    ssh "$DEV_SSH_HOST" "cd '$DEV_DEPLOY_DIR' && docker run --rm -v \"\$PWD\":/src -w /src python:3.12-slim \
+      sh -c 'pip install -q -e .[dev] && ruff check . && pytest -q'"
+    ;;
+  down) ssh "$DEV_SSH_HOST" "$REMOTE down" ;;
+  logs) ssh "$DEV_SSH_HOST" "$REMOTE logs --tail=200 -f" ;;
+  ps)   ssh "$DEV_SSH_HOST" "$REMOTE ps" ;;
+  *) echo "usage: $0 [up|down|logs|ps|test]" >&2; exit 2 ;;
+esac

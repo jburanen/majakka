@@ -1,0 +1,47 @@
+# Files Claude Code should not read into context.
+# NOTE: Claude Code enforces read restrictions through permission deny rules in
+# .claude/settings.json, which mirror this list. This file documents intent
+# and is honored by tooling that supports .claudeignore.
+
+# Secrets & credentials
+.env
+.env.*
+!.env.example
+secrets/
+**/secrets/**
+*.pem
+*.key
+*.p12
+*.pfx
+*.kdbx
+id_rsa*
+id_ed25519*
+id_ecdsa*
+*.ppk
+*.token
+
+# Real (non-example) configuration and inventories
+config/*.yaml
+!config/*.example.yaml
+*.local
+*.local.*
+.git-blocklist
+
+# Runtime data
+data/
+*.db
+*.sqlite
+*.sqlite3
+logs/
+*.log
+
+# Noise
+.venv/
+node_modules/
+__pycache__/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+htmlcov/
+dist/
+build/
