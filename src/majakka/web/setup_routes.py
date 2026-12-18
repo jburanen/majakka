@@ -10,14 +10,20 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
 from majakka.core.auth.models import Role
 from majakka.core.auth.providers import SPECS, ProviderType
 from majakka.core.auth.service import AuthError
 from majakka.web import render
-from majakka.web.provider_forms import endpoints, handle_provider_post, provider_form
+from majakka.web.provider_forms import (
+    blueprint_info,
+    blueprint_response,
+    endpoints,
+    handle_provider_post,
+    provider_form,
+)
 from majakka.web.security import flash, verify_csrf
 
 router = APIRouter(prefix="/setup", include_in_schema=False)
@@ -140,7 +146,20 @@ async def setup_finish(request: Request) -> Response:
         users=await rt.auth.list_local_users(),
         provider=provider,
         provider_urls=urls,
+        blueprint=blueprint_info(rt, provider, "/setup/authentik-blueprint", setup=True),
     )
+
+
+@router.get("/authentik-blueprint")
+async def setup_blueprint(request: Request) -> Response:
+    if redirect := _gate(request):
+        return redirect
+    rt = _rt(request)
+    pid = request.session.get("setup_provider")
+    provider = await rt.auth.get_provider(int(pid)) if pid else None
+    if provider is None:
+        raise HTTPException(404, "no login method configured yet")
+    return blueprint_response(rt, provider)
 
 
 @router.post("/finish")

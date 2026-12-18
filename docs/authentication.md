@@ -159,6 +159,49 @@ library. The Docker image includes it; for a plain `pip install`, use
 `majakka[saml]`. SAML needs HTTPS (`MAJAKKA_BASE_URL=https://…`) so the
 sign-in request can be matched to the response.
 
+## Authentik blueprints
+
+With the **Authentik** preset, Majakka can generate an Authentik
+[blueprint](https://docs.goauthentik.io/docs/customize/blueprints/) that
+creates the provider and the application for you. Majakka needs no Authentik
+API token for this, and the file holds no secrets.
+
+1. Add an OIDC or SAML login method with the Authentik preset. Enter the
+   **Authentik host**, as `host` or `host:port` (HTTPS is assumed; put
+   `http://` in front to override). Map your groups to roles and save.
+   Majakka builds the IdP URL from the host:
+   - OIDC discovery URL:
+     `https://<host>/application/o/majakka/.well-known/openid-configuration`.
+     Keep the client ID `majakka` and leave the client secret empty.
+   - SAML metadata URL: `https://<host>/application/saml/majakka-saml/metadata/`.
+     Leave the IdP fields empty. Authentik does not serve the metadata until the
+     blueprint is imported, so Majakka saves the method anyway and reminds you
+     to save again.
+2. Click **Download Authentik blueprint**. You can find it on the login
+   method's page, and on the last page of the setup wizard.
+3. In the Authentik admin interface, open **Customization › Blueprints**,
+   click **Import**, choose **File upload**, select the file, and click
+   **Import**. Authentik applies it right away, creating the
+   **Majakka (OIDC)** or **Majakka (SAML)** provider and the **Majakka**
+   application. Authentik's guide,
+   [Working with blueprints](https://docs.goauthentik.io/docs/customize/blueprints/working_with_blueprints/),
+   covers the other ways to apply a blueprint (a monitored blueprint, or a file
+   in the `/blueprints` folder).
+4. Finish in Majakka:
+   - OIDC: copy the provider's **Client Secret** from Authentik into the
+     login method and save.
+   - SAML: open the login method and click **Save** again. Majakka reads the
+     entity ID, SSO URL and signing certificate from Authentik's metadata.
+5. Optional: in Authentik, bind the mapped groups to the **Majakka**
+   application so nobody else sees its tile. Majakka refuses users outside
+   the mapped groups either way.
+
+The blueprint needs Authentik 2024.10 or newer. It uses Authentik's default
+authorization and invalidation flows, the *authentik Self-signed Certificate*
+and the built-in property mappings. Importing it again updates the same
+objects and keeps the OIDC client secret. Import it again whenever
+Majakka's address changes.
+
 ## Local accounts
 
 - Passwords are at least 12 characters and stored as Argon2id hashes.

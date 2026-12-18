@@ -1,0 +1,41 @@
+{# Download link and steps for an Authentik blueprint.
+   bp = {url, type, setup, admin_url, docs_url, idp_url, metadata_pending} #}
+{% macro authentik_blueprint(bp) %}
+{% set back %}{% if bp.setup %}After you finish setup, sign in with the local administrator account, open <em>Authentication</em> and edit this login method.{% else %}Back on this page,{% endif %}{% endset %}
+<div class="info blueprint">
+  <p><strong>Set up Authentik with a blueprint.</strong> This file creates the
+    {{ 'OAuth2/OpenID' if bp.type == 'oidc' else 'SAML' }} provider and the <em>Majakka</em>
+    application in Authentik, with this login method's URLs already filled in. It holds no
+    secrets, and you can import it again safely.</p>
+  <p><a class="button secondary" href="{{ bp.url }}" download>Download Authentik blueprint</a></p>
+  <ol>
+    <li>Open the {% if bp.admin_url %}<a href="{{ bp.admin_url }}" target="_blank" rel="noopener">Authentik
+      admin interface</a>{% else %}Authentik admin interface{% endif %} and go to
+      <em>Customization &rsaquo; Blueprints</em>.</li>
+    <li>Click <em>Import</em>, choose <em>File upload</em>, select the downloaded file, and click
+      <em>Import</em>. Authentik checks the blueprint and creates the provider and the application
+      right away.</li>
+    {% if bp.type == 'oidc' %}
+    <li>Open <em>Applications &rsaquo; Providers &rsaquo; Majakka (OIDC)</em> and copy the
+      <em>Client Secret</em>.</li>
+    <li>{{ back }} Paste the secret into <em>Client secret</em> and save.</li>
+    {% else %}
+    <li>{{ back }} Click <em>Save</em> again. Majakka then reads Authentik's metadata
+      (entity ID, SSO URL and signing certificate).
+      {% if not bp.metadata_pending %}<span class="help">Done: the metadata has been read.</span>{% endif %}</li>
+    {% endif %}
+    <li>Make sure the Authentik groups you mapped to roles in Majakka exist and contain the right
+      users. To hide the <em>Majakka</em> tile from everyone else, bind those groups to the
+      application under <em>Applications &rsaquo; Applications &rsaquo; Majakka</em>, on the
+      <em>Policy / Group / User Bindings</em> tab.</li>
+  </ol>
+  {% if bp.idp_url %}<p class="help">{{ 'Discovery URL' if bp.type == 'oidc' else 'Metadata URL' }}
+    built from the Authentik host: <code>{{ bp.idp_url }}</code></p>{% endif %}
+  <p class="help">Needs Authentik 2024.10 or newer, with its default provider flows and the
+    <em>authentik Self-signed Certificate</em>. If you change Majakka's address, download the
+    blueprint again and import it again.
+    See <a href="{{ bp.docs_url }}" target="_blank" rel="noopener">Authentik's guide to working with
+    blueprints</a> for other ways to apply it, such as a monitored blueprint or a file in the
+    <code>/blueprints</code> folder.</p>
+</div>
+{% endmacro %}

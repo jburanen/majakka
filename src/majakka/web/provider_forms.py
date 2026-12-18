@@ -10,7 +10,7 @@ from fastapi.responses import RedirectResponse, Response
 from pydantic import ValidationError
 
 from majakka.core.auth.models import RoleMapping
-from majakka.core.auth.providers import SPECS, ProviderType
+from majakka.core.auth.providers import SPECS, ProviderType, authentik
 from majakka.core.auth.providers import saml as saml_provider
 from majakka.core.auth.providers.ldap import LdapConfig, TestReport
 from majakka.core.auth.providers.ldap_discovery import DiscoveryReport
@@ -45,6 +45,46 @@ def endpoints(base_url: str, type_: ProviderType, provider_id: int | None) -> di
             "Assertion consumer service (ACS) URL": urls["acs"],
         }
     return {}
+
+
+def blueprint_info(
+    rt: Any, record: AuthProviderRecord | None, url: str, *, setup: bool = False
+) -> dict[str, Any] | None:
+    """What the Authentik blueprint box needs, or None when it does not apply."""
+    if record is None or not authentik.supports(record.type, record.preset):
+        return None
+    cfg = rt.auth.config(record)
+    try:
+        admin = authentik.admin_url(cfg.authentik_host)
+    except ValueError:  # saved before the host field existed
+        admin = ""
+    return {
+        "url": url,
+        "type": record.type,
+        "setup": setup,
+        "admin_url": admin,
+        "docs_url": authentik.DOCS_URL,
+        "idp_url": cfg.discovery_url if record.type == ProviderType.OIDC else cfg.idp_metadata_url,
+        # SAML: the IdP fields fill in once Authentik serves the metadata.
+        "metadata_pending": record.type == ProviderType.SAML and not cfg.idp_entity_id,
+    }
+
+
+def blueprint_response(rt: Any, record: AuthProviderRecord) -> Response:
+    """The Authentik blueprint for a saved OIDC or SAML login method, as a download."""
+    if not authentik.supports(record.type, record.preset):
+        raise HTTPException(404, "no Authentik blueprint for this login method")
+    base = rt.settings.base_url
+    if record.type == ProviderType.OIDC:
+        body = authentik.oidc_blueprint(rt.auth.config(record), base, record.id)
+    else:
+        body = authentik.saml_blueprint(base, record.id)
+    name = authentik.filename(record.type, record.id)
+    return Response(
+        body,
+        media_type="application/yaml",
+        headers={"Content-Disposition": f'attachment; filename="{name}"'},
+    )
 
 
 async def provider_form(
@@ -87,9 +127,16 @@ async def provider_form(
         record=record,
         name=name if name is not None else (record.name if record else preset.label),
         enabled=enabled if record is None else (record.enabled if name is None else enabled),
-        fields=fields_for(spec.config_model, values),
+        fields=fields_for(spec.config_model, values, preset.id),
         mapping=mapping,
         endpoints=endpoints(rt.settings.base_url, ptype, record.id if record else None),
+        blueprint=blueprint_info(
+            rt,
+            record,
+            f"/settings/auth/providers/{record.id}/authentik-blueprint" if record else "",
+        )
+        if mode == "settings"
+        else None,
         errors=errors or [],
         report=report,
         report_role=report_role,
@@ -152,6 +199,13 @@ async def handle_provider_post(
         )
         return await provider_form(request, report=report, report_role=role, **again)
 
+    with_blueprint = authentik.supports(ptype, preset_id)
+    try:
+        config = authentik.apply_host(ptype, preset_id, config)
+    except ValueError as exc:
+        return await provider_form(request, errors=[str(exc)], status_code=400, **again)
+
+    metadata_pending = False
     if ptype is ProviderType.SAML and config.get("idp_metadata_url"):
         try:
             cfg = saml_provider.SamlConfig.model_validate({**config, "sp_private_key": ""})
@@ -159,12 +213,16 @@ async def handle_provider_post(
             config.update(filled.model_dump(exclude={"sp_private_key"}))
             again["values"] = {**again["values"], **config}
         except Exception as exc:  # noqa: BLE001 - shown to the admin
-            return await provider_form(
-                request,
-                errors=[f"Could not read the IdP metadata: {exc}"],
-                status_code=400,
-                **again,
-            )
+            if not with_blueprint:
+                return await provider_form(
+                    request,
+                    errors=[f"Could not read the IdP metadata: {exc}"],
+                    status_code=400,
+                    **again,
+                )
+            # Expected before the blueprint is imported: the Authentik
+            # application does not exist yet. Save, and ask for a second save.
+            metadata_pending = True
 
     try:
         saved = await rt.auth.save_provider(
@@ -185,6 +243,13 @@ async def handle_provider_post(
         return await provider_form(request, errors=[str(exc)], status_code=400, **again)
 
     flash(request, f"Saved login method {saved.name!r}.", "success")
+    if metadata_pending:
+        flash(
+            request,
+            "Authentik's SAML metadata is not available yet. Import the blueprint, then "
+            "save this login method again so Majakka can read it.",
+            "warn",
+        )
     if mode == "setup":
         request.session["setup_provider"] = saved.id  # finish page shows its URLs
         return RedirectResponse(_urls(mode, saved.id)["done"], 303)

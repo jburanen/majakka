@@ -23,10 +23,18 @@ BINDING_POST = "urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST"
 
 
 class SamlConfig(BaseModel):
+    authentik_host: str = setting(
+        "",
+        title="Authentik host[:port]",
+        help="Where Authentik runs. Majakka builds the metadata URL and the blueprint from it.",
+        placeholder="authentik.example.lan or authentik.example.lan:9443",
+        only_presets=("authentik",),
+    )
     idp_metadata_url: str = setting(
         "",
         title="IdP metadata URL",
         help="If set, the IdP entity ID, SSO URL and certificate are read from it on save.",
+        hide_presets=("authentik",),
     )
     idp_entity_id: str = setting("", title="IdP entity ID")
     idp_sso_url: str = setting("", title="IdP single sign-on URL")
@@ -69,10 +77,10 @@ GENERIC = Preset(
 AUTHENTIK = Preset(
     "authentik",
     "Authentik",
-    "In Authentik, create a SAML provider and application, then paste its metadata URL "
-    "(https://<host>/api/v3/providers/saml/<provider id>/metadata/?download). Authentik's "
-    "default SAML property mappings send the username and groups attributes set below. "
-    "After saving, give Authentik this provider's ACS URL and entity ID.",
+    "Enter the Authentik host, leave the IdP fields empty, and save. Majakka then offers a "
+    "blueprint that creates the SAML provider and application in Authentik; after importing "
+    "it, save this form again so Majakka reads Authentik's metadata. Authentik's default "
+    "SAML property mappings send the username and groups attributes set below.",
     {
         "username_attribute": "http://schemas.goauthentik.io/2021/02/saml/username",
         "display_name_attribute": "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/name",

@@ -11,7 +11,7 @@ from majakka.core.auth.models import Principal, Role
 from majakka.core.auth.providers import SPECS
 from majakka.core.auth.service import AuthError, LocalAuthMode
 from majakka.web import render
-from majakka.web.provider_forms import handle_provider_post, provider_form
+from majakka.web.provider_forms import blueprint_response, handle_provider_post, provider_form
 from majakka.web.security import flash, require_page, verify_csrf
 
 router = APIRouter(include_in_schema=False)
@@ -84,6 +84,11 @@ async def update_provider(request: Request, provider_id: int, _: Writer) -> Resp
     return await handle_provider_post(
         request, mode="settings", record=await _record(request, provider_id)
     )
+
+
+@router.get("/settings/auth/providers/{provider_id}/authentik-blueprint")
+async def provider_blueprint(request: Request, provider_id: int, _: Writer) -> Response:
+    return blueprint_response(_rt(request), await _record(request, provider_id))
 
 
 @router.post("/settings/auth/providers/{provider_id}/delete")

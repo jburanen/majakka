@@ -44,10 +44,23 @@ def _kind(annotation: Any, extra: dict[str, Any]) -> tuple[str, list[str]]:
     return "text", []
 
 
-def fields_for(model: type[BaseModel], values: dict[str, Any]) -> list[FormField]:
+def _shown(extra: dict[str, Any], preset: str | None) -> bool:
+    only = extra.get("only_presets")
+    if isinstance(only, list) and preset not in only:
+        return False
+    hide = extra.get("hide_presets")
+    return not (isinstance(hide, list) and preset in hide)
+
+
+def fields_for(
+    model: type[BaseModel], values: dict[str, Any], preset: str | None = None
+) -> list[FormField]:
+    """Form fields for ``model``. With ``preset``, only the fields that preset shows."""
     out = []
     for name, f in model.model_fields.items():
         extra = f.json_schema_extra if isinstance(f.json_schema_extra, dict) else {}
+        if preset is not None and not _shown(extra, preset):
+            continue
         kind, choices = _kind(f.annotation, extra)
         default = None if f.default is PydanticUndefined else f.default
         value = values.get(name, default)

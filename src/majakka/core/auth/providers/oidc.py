@@ -12,10 +12,18 @@ from majakka.core.auth.providers.base import Preset, ProviderSpec, ProviderType,
 
 
 class OidcConfig(BaseModel):
+    authentik_host: str = setting(
+        "",
+        title="Authentik host[:port]",
+        help="Where Authentik runs. Majakka builds the discovery URL and the blueprint from it.",
+        placeholder="authentik.example.lan or authentik.example.lan:9443",
+        only_presets=("authentik",),
+    )
     discovery_url: str = setting(
         title="Discovery URL",
         help="The issuer's .well-known/openid-configuration URL.",
         placeholder="https://auth.example.lan/.well-known/openid-configuration",
+        hide_presets=("authentik",),
     )
     client_id: str = setting(title="Client ID")
     client_secret: str = setting("", title="Client secret", secret=True)
@@ -51,9 +59,11 @@ GENERIC = Preset("generic", "Generic OIDC", "Any OpenID Connect provider (Keyclo
 AUTHENTIK = Preset(
     "authentik",
     "Authentik",
-    "Discovery URL looks like https://<host>/application/o/<app slug>/.well-known/"
-    "openid-configuration. The default 'profile' scope includes the groups claim.",
-    {"scopes": "openid profile email", "groups_claim": "groups"},
+    "Enter the Authentik host, leave the client secret empty, and save. Majakka then offers "
+    "a blueprint that creates the provider and application in Authentik; after importing "
+    "it, copy the client secret from Authentik into this form. The default 'profile' scope "
+    "includes the groups claim.",
+    {"client_id": "majakka", "scopes": "openid profile email", "groups_claim": "groups"},
 )
 ENTRA_ID = Preset(
     "entra_id",

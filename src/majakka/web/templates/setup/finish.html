@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "auth/_authentik_blueprint.html" import authentik_blueprint %}
 {% block title %}Setup · Majakka{% endblock %}
 {% block content %}
 <p class="steps">Setup &rsaquo; Step 4 of 4: finish</p>
@@ -14,6 +15,7 @@
     <dl>{% for k, v in provider_urls.items() %}<dt>{{ k }}</dt><dd><code>{{ v }}</code></dd>{% endfor %}</dl>
   </div>
   {% endif %}
+  {% if blueprint %}{{ authentik_blueprint(blueprint) }}{% endif %}
   {% if not provider %}
   <div class="flash warn">No directory or identity provider is connected, so only local accounts can sign in.
     You can connect one at any time under <em>Authentication</em>.</div>

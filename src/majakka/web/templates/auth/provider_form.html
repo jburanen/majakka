@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% from "_macros.html" import field, errors as show_errors %}
+{% from "auth/_authentik_blueprint.html" import authentik_blueprint %}
 {% block title %}{{ spec.label }} · Majakka{% endblock %}
 {% block content %}
 {% if mode == 'setup' %}<p class="steps">Setup &rsaquo; Step 3 of 4: configure sign-in</p>{% endif %}
@@ -25,6 +26,7 @@
   {% elif spec.type.value != 'ldap' %}
   <p class="help">The redirect / ACS URLs for your identity provider are shown after saving.</p>
   {% endif %}
+  {% if blueprint %}{{ authentik_blueprint(blueprint) }}{% endif %}
 
   {{ show_errors(errors) }}
 

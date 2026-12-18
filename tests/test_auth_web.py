@@ -18,6 +18,7 @@ from majakka.core.auth.providers.ldap import (
     LdapConfig,
 )
 from majakka.core.auth.providers.ldap_discovery import DiscoveryReport
+from majakka.core.auth.providers.oidc import AUTHENTIK as OIDC_AUTHENTIK
 from majakka.core.auth.service import AuthError, AuthService, LocalAuthMode
 
 
@@ -340,3 +341,97 @@ def test_ldap_discover_button_fills_the_form(
     assert 'value="example.lan"' in r.text  # the target stays in the box
     assert "(&amp;(objectCategory=person)" in r.text  # preset values kept
     assert client.portal.call(_auth(client).list_providers) == []  # type: ignore[union-attr]
+
+
+# ------------------------------------------------------------------ Authentik blueprints
+
+
+def _save_oidc(client: TestClient, preset: str) -> int:
+    rec = client.portal.call(  # type: ignore[union-attr]
+        lambda: _auth(client).save_provider(
+            None,
+            type_=ProviderType.OIDC,
+            name="Authentik",
+            preset=preset,
+            enabled=True,
+            config={
+                "discovery_url": "https://auth.example.lan/application/o/majakka/"
+                ".well-known/openid-configuration",
+                "client_id": "majakka",
+            },
+            new_secrets={},
+            mapping=RoleMapping(read_write_groups=["lab-admins"]),
+        )
+    )
+    return int(rec.id)
+
+
+def test_authentik_blueprint_download(client: TestClient) -> None:
+    pid = _save_oidc(client, "authentik")
+    page = client.get(f"/settings/auth/providers/{pid}").text
+    assert "Download Authentik blueprint" in page and "Back on this page," in page
+    r = client.get(f"/settings/auth/providers/{pid}/authentik-blueprint")
+    assert r.status_code == 200
+    assert "attachment" in r.headers["content-disposition"]
+    assert f"/auth/oidc/{pid}/callback" in r.text
+    assert "client_secret" not in r.text
+
+    other = _save_oidc(client, "generic")
+    other_page = client.get(f"/settings/auth/providers/{other}").text
+    assert "Download Authentik blueprint" not in other_page
+    assert client.get(f"/settings/auth/providers/{other}/authentik-blueprint").status_code == 404
+
+
+def test_authentik_blueprint_needs_read_write(reader_client: TestClient) -> None:
+    r = reader_client.get("/settings/auth/providers/1/authentik-blueprint", follow_redirects=False)
+    assert r.status_code == 403
+
+
+def test_authentik_blueprint_in_setup(fresh_client: TestClient) -> None:
+    c = fresh_client
+    r = c.get("/setup/authentik-blueprint", follow_redirects=False)
+    assert r.headers["location"] == "/setup"
+    _post(c, "/setup", "/setup", {"token": "test-setup-token"})
+    _post(
+        c,
+        "/setup/admin",
+        "/setup/admin",
+        {"username": "admin", "password": ADMIN_PASSWORD, "password_confirm": ADMIN_PASSWORD},
+    )
+    page = "/setup/provider?type=oidc&preset=authentik"
+    form = c.get(page).text
+    assert "offers a blueprint" in form and "Authentik host" in form
+    assert "f-discovery_url" not in form  # built from the host instead
+    assert "Authentik host" not in c.get("/setup/provider?type=oidc&preset=generic").text
+    missing = _post(
+        c,
+        "/setup/provider",
+        page,
+        {"type": "oidc", "preset": "authentik", "name": "A", "read_write_groups": "x"},
+    )
+    assert missing.status_code == 400 and "Authentik host" in missing.text
+    r = _post(
+        c,
+        "/setup/provider",
+        page,
+        {
+            "type": "oidc",
+            "preset": "authentik",
+            "name": "Authentik",
+            "enabled": "on",
+            "authentik_host": "auth.example.lan:9443",
+            **OIDC_AUTHENTIK.values,
+            "read_write_groups": "lab-admins",
+        },
+    )
+    assert r.headers["location"] == "/setup/finish"
+    finish = c.get("/setup/finish").text
+    assert "Download Authentik blueprint" in finish and "After you finish setup" in finish
+    bp = c.get("/setup/authentik-blueprint")
+    assert bp.status_code == 200 and "authentik_providers_oauth2.oauth2provider" in bp.text
+    assert "/auth/oidc/" in bp.text
+    assert "https://auth.example.lan:9443/if/admin/" in finish
+    rec = c.portal.call(_auth(c).list_providers)[0]  # type: ignore[union-attr]
+    assert rec.config["discovery_url"] == (
+        "https://auth.example.lan:9443/application/o/majakka/.well-known/openid-configuration"
+    )

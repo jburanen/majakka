@@ -22,17 +22,25 @@ def setting(
     secret: bool = False,
     widget: str | None = None,
     placeholder: str | None = None,
+    only_presets: tuple[str, ...] = (),
+    hide_presets: tuple[str, ...] = (),
 ) -> Any:
     """A config field with the metadata the web UI needs to render it.
 
     ``secret`` fields are never shown back to the browser. The stored config
     holds a secret reference name; the value lives in the secret vault.
+    ``only_presets`` / ``hide_presets`` limit the presets whose form shows the
+    field (for example a value the preset derives from another field).
     """
     extra: dict[str, Any] = {"secret": secret}
     if widget:
         extra["widget"] = widget
     if placeholder:
         extra["placeholder"] = placeholder
+    if only_presets:
+        extra["only_presets"] = list(only_presets)
+    if hide_presets:
+        extra["hide_presets"] = list(hide_presets)
     return Field(default, title=title, description=help, json_schema_extra=extra)
 
 

@@ -33,6 +33,10 @@ Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 - [core] SAML 2.0 sign-in (signed assertions, IdP metadata import, SP metadata endpoint) with
   Generic, Authentik and Entra ID presets;
   the Docker image ships the native xmlsec library.
+- [core] Authentik blueprints: OIDC and SAML login methods made with the Authentik preset
+  ask for the Authentik host, build the discovery or metadata URL from it, and offer a
+  downloadable blueprint that creates the Authentik provider and application. It holds no
+  secrets and needs no API token. The page also shows the admin how to import it.
 - [core] RBAC: read-only and read-write roles mapped from groups; the higher role wins.
 - [core] Local accounts as fallback, with break-glass accounts and a "break-glass only" mode.
   At least one read-write break-glass account always remains.
