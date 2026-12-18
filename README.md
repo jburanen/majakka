@@ -26,8 +26,8 @@ needs attention. It also drives patching with each platform's own tools.
 ## Architecture at a glance
 
 ```
-             ┌────────────────────────── Majakka container   ──────────────────────────┐
- Browser ──▶│  Web UI / REST API (FastAPI)                                          │
+             ┌────────────────────────── Majakka container ──────────────────────────┐
+ Browser ───▶│  Web UI / REST API (FastAPI)                                          │
              │        │                                                              │
              │  Core: Runtime ─ PluginManager ─ Inventory ─ JobEngine ─ EventBus     │
              │        │          SecretStore ─ TransportFactory (SSH / HTTPS)        │
