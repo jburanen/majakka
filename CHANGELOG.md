@@ -28,7 +28,8 @@ Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 - [core] LDAP sign-in with **Active Directory** (sAMAccountName/UPN, nested groups, disabled
   accounts refused) and **Generic LDAP** presets, server failover, and a *Test connection* tool.
 - [core] OpenID Connect sign-in (code flow + PKCE) with Generic, Authentik and Entra ID presets.
-- [core] SAML 2.0 sign-in (signed assertions, IdP metadata import, SP metadata endpoint);
+- [core] SAML 2.0 sign-in (signed assertions, IdP metadata import, SP metadata endpoint) with
+  Generic, Authentik and Entra ID presets;
   the Docker image ships the native xmlsec library.
 - [core] RBAC: read-only and read-write roles mapped from groups; the higher role wins.
 - [core] Local accounts as fallback, with break-glass accounts and a "break-glass only" mode.

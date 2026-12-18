@@ -7,6 +7,11 @@
   <p><strong>Recommended.</strong> Users sign in with the accounts they already have, and
     group membership decides who gets <em>read-only</em> or <em>read-write</em> access.
     You can add more login methods later under <em>Authentication</em>.</p>
+  <p class="help"><strong>Which one?</strong> Choose <em>LDAP</em> if you run Active Directory
+    or another directory and want people to type their directory password here. If you have an
+    identity provider such as Authentik or Entra ID, choose <em>OIDC</em> (the simpler setup)
+    or <em>SAML</em> (when your provider or policy calls for it). With either, people sign in at
+    the provider, so its MFA and single sign-on apply.</p>
   <div class="choices">
     {% for spec in specs %}
     <div class="choice {% if not spec.available %}disabled{% endif %}">

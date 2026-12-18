@@ -63,8 +63,37 @@ class SamlConfig(BaseModel):
 GENERIC = Preset(
     "generic",
     "Generic SAML 2.0",
-    "Authentik, Keycloak, AD FS, Entra ID and others. Give the IdP this "
+    "Keycloak, AD FS and other SAML 2.0 identity providers. Give the IdP this "
     "provider's metadata URL (shown after saving).",
+)
+AUTHENTIK = Preset(
+    "authentik",
+    "Authentik",
+    "In Authentik, create a SAML provider and application, then paste its metadata URL "
+    "(https://<host>/api/v3/providers/saml/<provider id>/metadata/?download). Authentik's "
+    "default SAML property mappings send the username and groups attributes set below. "
+    "After saving, give Authentik this provider's ACS URL and entity ID.",
+    {
+        "username_attribute": "http://schemas.goauthentik.io/2021/02/saml/username",
+        "display_name_attribute": "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/name",
+        "email_attribute": "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/emailaddress",
+        "groups_attribute": "http://schemas.xmlsoap.org/claims/Group",
+    },
+)
+ENTRA_ID = Preset(
+    "entra_id",
+    "Microsoft Entra ID",
+    "Create an Enterprise application with SAML single sign-on, then paste its App "
+    "Federation Metadata URL (https://login.microsoftonline.com/<tenant id>/"
+    "federationmetadata/2007-06/federationmetadata.xml?appid=<app id>). Add a group claim "
+    "to the app; Entra sends group object IDs, so map those IDs to roles. After saving, "
+    "set the app's Identifier to this provider's entity ID and its Reply URL to the ACS URL.",
+    {
+        "username_attribute": "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/name",
+        "display_name_attribute": "http://schemas.microsoft.com/identity/claims/displayname",
+        "email_attribute": "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/emailaddress",
+        "groups_attribute": "http://schemas.microsoft.com/ws/2008/06/identity/claims/groups",
+    },
 )
 
 SPEC = ProviderSpec(
@@ -72,7 +101,7 @@ SPEC = ProviderSpec(
     label="SAML 2.0",
     description="Users are redirected to your identity provider to sign in.",
     config_model=SamlConfig,
-    presets=(GENERIC,),
+    presets=(GENERIC, AUTHENTIK, ENTRA_ID),
     interactive=False,
     available=AVAILABLE,
     unavailable_reason="" if AVAILABLE else "This build lacks the SAML library (majakka[saml]).",

@@ -112,6 +112,10 @@ groups claim, it also asks the IdP's userinfo endpoint.
 
 ## SAML 2.0
 
+Presets: **Generic SAML 2.0**, **Authentik** and **Microsoft Entra ID**. The
+Authentik and Entra ID presets fill in the right attribute names for username,
+email and groups.
+
 1. In Majakka, add a SAML login method. Either enter the IdP's **metadata
    URL**, and Majakka fills in the entity ID, SSO URL and certificate on save,
    or enter those three values yourself.

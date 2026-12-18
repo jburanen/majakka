@@ -8,6 +8,7 @@ import pytest
 from majakka.core.auth.models import Principal, Role, RoleMapping
 from majakka.core.auth.passwords import hash_password, validate_password, verify_password
 from majakka.core.auth.providers.oidc import OidcConfig, identity_from_claims
+from majakka.core.auth.providers.saml import SPEC as SAML_SPEC
 from majakka.core.auth.providers.saml import SamlConfig, identity_from_assertion
 from majakka.core.auth.service import LoginThrottle
 from majakka.core.secrets import SecretStore, SecretVault, load_master_key
@@ -124,3 +125,23 @@ def test_saml_assertion_mapping() -> None:
 def test_session_expiry_field() -> None:
     p = Principal(username="a", role=Role.READ_ONLY, provider="local", auth_time=time.time() - 10)
     assert p.auth_time < time.time()
+
+
+@pytest.mark.parametrize(
+    ("preset_id", "groups_attr"),
+    [
+        ("authentik", "http://schemas.xmlsoap.org/claims/Group"),
+        ("entra_id", "http://schemas.microsoft.com/ws/2008/06/identity/claims/groups"),
+    ],
+)
+def test_saml_presets(preset_id: str, groups_attr: str) -> None:
+    preset = SAML_SPEC.preset(preset_id)
+    assert preset.id == preset_id
+    cfg = SamlConfig.model_validate(preset.values)
+    assert cfg.groups_attribute == groups_attr
+    assert cfg.username_attribute  # both presets read the username from an attribute
+    ident = identity_from_assertion(
+        cfg, "ignored", {cfg.username_attribute: ["alice"], groups_attr: ["lab-admins"]}
+    )
+    assert ident is not None
+    assert (ident.username, ident.groups) == ("alice", ["lab-admins"])
