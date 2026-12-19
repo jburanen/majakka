@@ -8,7 +8,7 @@ private-key file secret or a password secret.
 from __future__ import annotations
 
 import shlex
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import asyncssh
 
@@ -31,7 +31,7 @@ class SSHTransport(Transport):
         if not known_hosts:
             # Fail closed: never silently disable host-key verification.
             raise RuntimeError("ssh known_hosts file is not configured")
-        kwargs: dict[str, object] = {
+        kwargs: dict[str, Any] = {
             "host": c.address,
             "port": c.port or 22,
             "username": c.username,
