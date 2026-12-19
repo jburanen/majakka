@@ -107,7 +107,7 @@ Times are stored in UTC. The page shows them in the browser's time zone; the API
 returns UTC.
 
 Behind a reverse proxy, the address comes from the `X-Forwarded-For` header. The
-sign-in lockout uses the same address. **Settings** in the web UI sets which
+sign-in lockout uses the same address. **Settings → Reverse proxy** sets which
 proxies are trusted to send it:
 
 - only listed addresses or networks (recommended). List every proxy if there are

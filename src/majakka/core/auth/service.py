@@ -30,6 +30,7 @@ from majakka.core.auth.providers.ldap import LdapAuthenticator, LdapConfig
 from majakka.core.auth.urls import parse_origin
 from majakka.core.db import AuthProviderRecord, Database, LocalUserRecord
 from majakka.core.secrets import SecretNotFoundError, SecretStore
+from majakka.core.system import SystemSettings
 from majakka.log import get_logger
 
 log = get_logger(__name__)
@@ -91,14 +92,14 @@ class AuthService:
         secrets: SecretStore,
         audit: AuditLog,
         base_url: str,
-        session_hours: int,
+        system: SystemSettings,
     ) -> None:
         self.db = db
         self.secrets = secrets
         self.audit = audit
         self._configured_url = base_url.rstrip("/")
         self.public_url: str | None = None  # saved in the web UI
-        self.session_seconds = session_hours * 3600
+        self.system = system
         self.throttle = LoginThrottle()
         self.setup_token: str | None = None
         self._setup_complete = False
@@ -531,7 +532,7 @@ class AuthService:
 
     async def validate_session(self, principal: Principal) -> Principal | None:
         """Re-check a session: expiry, and that local accounts still exist."""
-        if time.time() - principal.auth_time > self.session_seconds:
+        if time.time() - principal.auth_time > self.system.session_seconds:
             return None
         if principal.provider == "local":
             rec = await self.get_local_user(principal.username)

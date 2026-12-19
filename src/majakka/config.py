@@ -42,7 +42,6 @@ class Settings(BaseSettings):
     )
 
     env: str = "production"
-    log_level: str = "INFO"
     host: str = "0.0.0.0"  # noqa: S104 - container listens on all interfaces
     port: int = 8080
     base_url: str = "http://localhost:8080"
@@ -58,9 +57,9 @@ class Settings(BaseSettings):
     # Max targets operated on concurrently by the job engine.
     max_concurrency: int = 5
 
-    # Sign-in sessions expire after this many hours. External users' roles are
-    # resolved at sign-in, so group changes apply at the next sign-in.
-    session_hours: int = 8
+    # Set on the Settings page since 0.1.6. A value here is taken over once.
+    session_hours: int | None = None
+    log_level: str | None = None
 
     plugins: PluginSettings = Field(default_factory=PluginSettings)
 

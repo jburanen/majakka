@@ -10,7 +10,6 @@ from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.base import BaseHTTPMiddleware
-from starlette.middleware.sessions import SessionMiddleware
 
 from majakka import __version__
 from majakka.api.routes import public_router
@@ -41,6 +40,7 @@ from majakka.web.security import (
     ForwardedClient,
     LoginRequired,
     SecureSessionCookie,
+    Sessions,
     authorize_api,
 )
 
@@ -54,7 +54,7 @@ SECURITY_HEADERS = {
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or get_settings()
-    configure_logging(settings.log_level, json=settings.env != "development")
+    configure_logging(json=settings.env != "development")
     runtime = Runtime.build(settings)
 
     @asynccontextmanager
@@ -92,10 +92,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # Added first = runs inside the session middleware.
     app.add_middleware(BaseHTTPMiddleware, dispatch=setup_gate)
     app.add_middleware(
-        SessionMiddleware,
+        Sessions,
         secret_key=derive_key(runtime.master_key, "session").hex(),
         session_cookie=SESSION_COOKIE,
-        max_age=settings.session_hours * 3600,
+        seconds=lambda: runtime.system.session_seconds,
         same_site="lax",
         https_only=settings.base_url.startswith("https://"),
     )

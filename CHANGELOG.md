@@ -10,6 +10,19 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.1.6] - 2026-12-19
+
+### Added
+- [core] Session length and log level on the Settings page. Changes apply at once and are in the audit log.
+- [core] The Settings page has a menu of sections, and shows one compact section at a time.
+
+### Removed
+- [core] The settings `MAJAKKA_SESSION_HOURS` and `MAJAKKA_LOG_LEVEL`, also as `session_hours` and `log_level`
+  in `majakka.yaml`. Their values are taken over at the first start of this version, and they can then be removed.
+
+### Security
+- [core] Debug logging no longer includes database parameters or HTTP headers from libraries.
+
 ## [0.1.5] - 2026-12-19
 
 ### Added

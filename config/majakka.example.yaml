@@ -2,7 +2,6 @@
 # Never put secret values in this file. Reference secrets by name instead.
 
 env: production
-log_level: INFO
 base_url: https://majakka.example.lan
 max_concurrency: 5
 ssh_known_hosts: /config/known_hosts   # optional; host keys can be accepted in the web UI

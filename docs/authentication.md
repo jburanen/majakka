@@ -36,9 +36,9 @@ For OIDC and SAML, use whatever the groups claim or attribute contains. Entra ID
 for example, sends group object IDs.
 
 Roles are worked out **at sign-in**. If you change someone's groups, it applies
-the next time they sign in. Sessions expire after `MAJAKKA_SESSION_HOURS`
-(8 by default). Local accounts are rechecked on every request, so disabling
-or deleting one takes effect at once.
+the next time they sign in. Sessions expire after the
+length set under **Settings → General** (8 hours by default). Local accounts are
+rechecked on every request, so disabling or deleting one takes effect at once.
 
 > Per-module roles (a different role per plugin) are on the roadmap. The access
 > checks already pass the module to the role lookup, so adding them won't

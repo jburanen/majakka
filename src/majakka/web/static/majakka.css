@@ -194,6 +194,27 @@ tbody tr:hover { background: var(--hover); }
   background: var(--bg); border: 1px solid var(--line); border-radius: 6px; font-size: .85rem; }
 .node > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
+/* ---- settings: a menu of sections, and one section next to it ---- */
+.card.settings { display: grid; grid-template-columns: 13rem minmax(0, 1fr); padding: 0; }
+.settings-nav { padding: .75rem; border-right: 1px solid var(--line); }
+.settings-nav h2 { margin: .75rem 0 .25rem; padding: 0 .6rem; color: var(--muted); font-size: .75rem; font-weight: 600; }
+.settings-nav div:first-child h2 { margin-top: .25rem; }
+.settings-nav a { display: block; padding: .35rem .6rem; margin: .125rem 0; border-radius: 6px; color: var(--fg); text-decoration: none; }
+.settings-nav a:hover { background: var(--hover); }
+.settings-nav a[aria-current] { background: var(--hover); color: var(--accent); font-weight: 600; }
+.settings-body { max-width: 54rem; padding: 1rem 1.25rem; }
+.settings-body .facts { margin: .75rem 0; }
+.setting { display: grid; grid-template-columns: minmax(0, 1fr) 15rem; gap: .25rem 1.5rem; align-items: center;
+  padding: .65rem 0; border-top: 1px solid var(--line); }
+.setting label { margin: 0; font-weight: 600; }
+.setting .help { margin: 0; font-size: .85rem; }
+.settings-body .actions { margin: 0; padding-top: .75rem; border-top: 1px solid var(--line); }
+@media (max-width: 800px) {
+  .card.settings, .setting { grid-template-columns: minmax(0, 1fr); }
+  .settings-nav { display: flex; flex-wrap: wrap; gap: 0 1rem; border-right: 0; border-bottom: 1px solid var(--line); }
+  .settings-nav div:first-child h2, .settings-nav h2 { margin: .25rem 0; }
+}
+
 /* ---- shared pieces ---- */
 .warn { color: var(--warn); }
 .help { color: var(--muted); font-size: .9rem; margin: .25rem 0; }

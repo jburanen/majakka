@@ -96,14 +96,14 @@ async def test_listed_proxies() -> None:
 
 
 def _save(c: TestClient, mode: str, proxies: str = "") -> Any:
-    data = {"mode": mode, "proxies": proxies, "csrf": csrf_from(c, "/settings/system")}
-    return c.post("/settings/system/proxies", data=data)
+    data = {"mode": mode, "proxies": proxies, "csrf": csrf_from(c, "/settings/proxy")}
+    return c.post("/settings/proxy", data=data)
 
 
 def test_settings_page(client: TestClient, settings: Settings) -> None:
     c = client
     c.headers["X-Forwarded-For"] = "203.0.113.7"
-    page = c.get("/settings/system").text
+    page = c.get("/settings/proxy").text
     assert f"<code>{PROXY}</code>" in page and "<code>203.0.113.7</code>" in page
     page = _save(c, "listed", "192.0.2.10\n198.51.100.0/24, 192.0.2.10").text
     assert "Reverse proxy setting saved." in page and "sent, but ignored" in page
@@ -119,9 +119,9 @@ def test_settings_page(client: TestClient, settings: Settings) -> None:
 
 
 def test_settings_need_read_write(reader_client: TestClient) -> None:
-    assert reader_client.get("/settings/system").status_code == 403
-    assert reader_client.post("/settings/system/proxies").status_code == 403
-    assert 'href="/settings/system"' not in reader_client.get("/").text
+    assert reader_client.get("/settings/proxy").status_code == 403
+    assert reader_client.post("/settings/proxy").status_code == 403
+    assert 'title="Settings"' not in reader_client.get("/").text
 
 
 @pytest.mark.parametrize(

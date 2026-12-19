@@ -8,6 +8,7 @@ from typing import Any
 
 from fastapi import HTTPException, Request
 from pydantic import ValidationError
+from starlette.middleware.sessions import SessionMiddleware
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from majakka.core import audit
@@ -58,6 +59,18 @@ class AuditContext:
             client = scope.get("client")
             audit.begin_request(client[0] if client else None)
         await self.app(scope, receive, send)
+
+
+class Sessions(SessionMiddleware):
+    """Session cookies that last as long as the Settings page says right now."""
+
+    def __init__(self, app: ASGIApp, /, seconds: Callable[[], int], **options: Any) -> None:
+        super().__init__(app, max_age=seconds(), **options)
+        self.seconds = seconds
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        self.max_age = self.seconds()
+        await super().__call__(scope, receive, send)
 
 
 class SecureSessionCookie:

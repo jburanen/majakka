@@ -13,8 +13,11 @@ class NavItem:
     href: str
     icon: str  # a name in templates/_icons.html
     role: Role = Role.READ_ONLY
+    also: tuple[str, ...] = ()  # other pages that belong to this entry
 
     def is_active(self, path: str) -> bool:
+        if path in self.also:
+            return True
         if self.href == "/":
             return path == "/"
         return path == self.href or path.startswith(f"{self.href}/")
@@ -24,6 +27,27 @@ class NavItem:
 class NavSection:
     label: str
     entries: tuple[NavItem, ...]
+
+
+@dataclass(frozen=True)
+class SettingsItem:
+    label: str
+    href: str
+
+
+@dataclass(frozen=True)
+class SettingsGroup:
+    label: str
+    entries: tuple[SettingsItem, ...]
+
+
+# The menu inside the Settings page. A new section is an entry here, a route in
+# system_routes and a template that extends settings/_layout.html.
+SETTINGS_NAV = (
+    SettingsGroup("Basics", (SettingsItem("General", "/settings/general"),)),
+    SettingsGroup("Network", (SettingsItem("Reverse proxy", "/settings/proxy"),)),
+)
+SETTINGS = {i.href: i for g in SETTINGS_NAV for i in g.entries}
 
 
 NAV = (
@@ -42,7 +66,13 @@ NAV = (
             NavItem("Plugins", "/plugins", "plugin"),
             NavItem("Authentication", "/settings/auth", "shield", Role.READ_WRITE),
             NavItem("Audit log", "/audit", "log", Role.READ_WRITE),
-            NavItem("Settings", "/settings/system", "settings", Role.READ_WRITE),
+            NavItem(
+                "Settings",
+                SETTINGS_NAV[0].entries[0].href,
+                "settings",
+                Role.READ_WRITE,
+                also=tuple(SETTINGS),
+            ),
         ),
     ),
 )

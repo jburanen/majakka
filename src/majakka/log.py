@@ -6,9 +6,18 @@ import logging
 
 import structlog
 
+LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR")
+DEFAULT_LEVEL = "INFO"
+# At DEBUG these log query parameters and HTTP headers, which can hold password
+# hashes and tokens, or a line per piece of a form.
+_NEVER_DEBUG = ("aiosqlite", "httpcore", "python_multipart")
 
-def configure_logging(level: str = "INFO", json: bool = True) -> None:
-    logging.basicConfig(level=level.upper(), format="%(message)s")
+
+def configure_logging(json: bool = True) -> None:
+    """Called first. The saved level is set once the database is open."""
+    logging.basicConfig(format="%(message)s")
+    for name in _NEVER_DEBUG:
+        logging.getLogger(name).setLevel(logging.INFO)
     renderer: structlog.types.Processor = (
         structlog.processors.JSONRenderer() if json else structlog.dev.ConsoleRenderer()
     )
@@ -19,7 +28,15 @@ def configure_logging(level: str = "INFO", json: bool = True) -> None:
             structlog.processors.TimeStamper(fmt="iso"),
             renderer,
         ],
-        wrapper_class=structlog.make_filtering_bound_logger(logging.getLevelName(level.upper())),
+    )
+    set_level(DEFAULT_LEVEL)
+
+
+def set_level(level: str) -> None:
+    """One of LEVELS. Applies to existing loggers too."""
+    logging.getLogger().setLevel(level)
+    structlog.configure(
+        wrapper_class=structlog.make_filtering_bound_logger(logging.getLevelNamesMapping()[level])
     )
 
 

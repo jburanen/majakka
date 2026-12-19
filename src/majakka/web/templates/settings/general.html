@@ -1,0 +1,20 @@
+{% extends "settings/_layout.html" %}
+{% block section %}
+<form method="post" action="/settings/general">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <div class="setting">
+    <div><label for="f-hours">Session length</label>
+      <p class="help" id="h-hours">Hours until people sign in again. Directory group changes apply then. A shorter time
+        also ends sessions that are already older.</p></div>
+    <input id="f-hours" type="number" name="session_hours" min="1" max="{{ max_hours }}" value="{{ session_hours }}" required aria-describedby="h-hours">
+  </div>
+  <div class="setting">
+    <div><label for="f-level">Log level</label>
+      <p class="help" id="h-level">What goes to the container log. Debug writes a lot. The audit log is not affected.</p></div>
+    <select id="f-level" name="log_level" aria-describedby="h-level">
+      {% for l in levels %}<option value="{{ l }}" {% if l == log_level %}selected{% endif %}>{{ l | capitalize }}</option>{% endfor %}
+    </select>
+  </div>
+  <p class="actions"><button type="submit">Save</button></p>
+</form>
+{% endblock %}
