@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import socket
-from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import asyncssh
@@ -348,16 +348,13 @@ def test_real_ping(loop: str) -> None:
         assert runner.run(REAL_PING("does-not-exist.invalid"))[0] is None
 
 
-def test_unavailable_is_not_down(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+def test_unavailable_is_not_down(monkeypatch: pytest.MonkeyPatch) -> None:
     def refuse(*_: object) -> None:
         raise PermissionError("not permitted")
 
-    async def run() -> None:
-        # Resolve first: the loop itself needs sockets.
-        monkeypatch.setattr(ping_module.socket, "socket", refuse)
-        with pytest.raises(ping_module.PingUnavailableError):
-            await REAL_PING("127.0.0.1")
-
-    with asyncio.Runner() as runner:
-        runner.get_loop()
-        runner.run(run())
+    # Only for the ping module: the event loop needs the real socket class.
+    monkeypatch.setattr(
+        ping_module, "socket", SimpleNamespace(**{**vars(socket), "socket": refuse})
+    )
+    with pytest.raises(ping_module.PingUnavailableError):
+        asyncio.run(REAL_PING("127.0.0.1"))
