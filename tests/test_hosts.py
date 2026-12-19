@@ -400,13 +400,15 @@ def test_ping_health(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> Non
     assert (found["down"]["state"], found["down"]["message"]) == ("down", "No reply")
     assert check()["up"]["since"] == found["up"]["since"]
     page = c.get("/hosts").text
-    assert "1.2 ms" in page and 'title="No reply"' in page and ">off<" in page
+    assert 'class="dot ok" role="img" title="Answers in 1.2 ms. Checked ' in page
+    assert 'class="dot bad" role="img" title="No reply. Checked ' in page and ">off<" in page
 
     async def refused(address: str) -> tuple[float | None, str]:
         raise ping_module.PingUnavailableError("no permission")
 
     monkeypatch.setattr(ping_module, "ping", refused)
     assert check()["up"]["state"] == "unavailable"
+    assert 'title="Majakka is not allowed to ping: no permission. Checked ' in c.get("/hosts").text
 
 
 def _icmp_allowed() -> bool:
