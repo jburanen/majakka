@@ -88,15 +88,18 @@ change this setting, but says so if it is in the way.
 
 Majakka only connects over SSH if the machine presents a host key you trust:
 
-- **Accept it in the web UI.** The SSH key page of the host fetches the key and
-  shows its fingerprint. Compare it with the machine, then accept it. If a key
-  changes, connections are refused until you accept the new one there.
-- **Import it** under **Settings → Host keys**, from `known_hosts` or `ssh-keyscan` output.
+- **Accept it in the web UI.** When you add a host, Majakka fetches its key and
+  shows the fingerprint. Compare it with the machine, then accept it. If a key
+  changes, connections are refused until you accept the new one on the host's key
+  page: follow the link in the **Host key** column, or **Advanced** on the host.
+- **Import it** on the same page, from `known_hosts` or `ssh-keyscan` output. The API
+  can also import for many hosts at once (`POST /api/host-keys/import`).
 - **List it in `/config/known_hosts`.** This file is optional, and Majakka only
   reads it.
 
 Keys from the first two are stored in the database, per address and port, and
-are used instead of the file for that address. A key marked `@revoked` in the
+are used instead of the file for that address. They are deleted when the host is
+deleted or gets another address, unless another host has the same one. A key marked `@revoked` in the
 file is always refused. Host keys are public, so they are not encrypted.
 
 Checking can be turned off for a single host. Anyone who can answer at that

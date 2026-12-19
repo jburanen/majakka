@@ -10,6 +10,43 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.1.13] - 2026-12-19
+
+Plugins from elsewhere must be updated: they need an icon now.
+
+### Added
+- [core] The Hosts page shows whether sudo works for Majakka's account on each Linux host. **Test access** tests it
+  too. Windows hosts show `n/a`. In the API as `sudo_status`.
+
+### Changed
+- [core] The results for the service account and sudo are the last known state: they are kept after a restart. If a
+  later attempt cannot tell, such as when the host is out of reach, the earlier result stays and the attempt is added to
+  its tooltip. A changed login or address starts over.
+- [core] The Hosts page shows the plugins of a host by their icons. The sidebar and the Plugins page have them too.
+- [core] `POST /api/hosts/test-access` returns `login` and `sudo` for each host.
+- [core] Plugin API 5.0: `icon` is required in the manifest. It takes SVG shapes on a 24x24 grid.
+- [modular:apt] 0.1.5: has an icon.
+- [modular:static_inventory] 0.1.4: has an icon.
+
+## [0.1.12] - 2026-12-19
+
+### Added
+- [core] The Hosts page shows whether Majakka's service account works on each host: a green circle if it can sign in, a
+  red one if the host refused the login, and `?` if that is not known, such as when the host is out of reach. Types of
+  host without such an account show `n/a`. Every sign-in updates it, and **Test access** tests all hosts. Results are
+  not kept after a restart. Also in the API as `access_status`, and `POST /api/hosts/test-access`.
+
+### Changed
+- [core] Adding a host in the web UI fetches its SSH host key and asks you to confirm it.
+- [core] Deleting a host, or changing its address, also deletes its stored SSH host keys, so that they must be
+  confirmed again. They stay if another host has the same address. The `known_hosts` file is not changed.
+- [core] SSH host keys are on the page of each host, under **Advanced**, instead of in Settings. This is also where you
+  import and delete them. Read-only users no longer see Settings, as nothing there is for them.
+- [core] The Hosts page no longer has an update check or checkboxes to select hosts. What a plugin does is on the
+  plugin's own page.
+- [modular:apt] 0.1.4: its page has a button that checks all of its hosts for updates. Workflows can still check
+  only some hosts.
+
 ## [0.1.11] - 2026-12-19
 
 Back up `/data` before this upgrade. Existing data is converted at the first start, and

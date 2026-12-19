@@ -1,4 +1,4 @@
-"""SSH host keys: the stored keys, importing them, and accepting a host's key."""
+"""The SSH host keys of one host: accepting, importing and deleting them."""
 
 from __future__ import annotations
 
@@ -28,68 +28,13 @@ Reader = Annotated[Principal, Depends(require_page(Role.READ_ONLY))]
 Writer = Annotated[Principal, Depends(require_page(Role.READ_WRITE))]
 
 MAX_IMPORT = 1_000_000  # bytes
+FETCH = "fetch_host_key"  # in the session: the id of a host that was just saved
 
 
 def _rt(request: Request) -> Runtime:
     return request.app.state.runtime  # type: ignore[no-any-return]
 
 
-# ------------------------------------------------------------------ all stored keys
-@router.get("/settings/host-keys", response_class=HTMLResponse)
-async def host_keys(request: Request, _: Reader) -> Response:
-    rt = _rt(request)
-    names: dict[tuple[str, int], list[str]] = {}
-    for t in rt.inventory.all():
-        names.setdefault(endpoint(t), []).append(t.name)
-    return await render(
-        request,
-        "settings/host_keys.html",
-        keys=await rt.host_keys.all(),
-        names=names,
-        display=display,
-    )
-
-
-@router.post("/settings/host-keys/import")
-async def import_host_keys(request: Request, _: Writer) -> Response:
-    await verify_csrf(request)
-    form = await request.form()
-    text = str(form.get("known_hosts", ""))
-    upload = form.get("file")
-    if isinstance(upload, UploadFile):
-        text += "\n" + (await upload.read(MAX_IMPORT + 1)).decode("utf-8", "replace")
-    if not text.strip():
-        flash(request, "Paste host keys or choose a file.", "error")
-    elif len(text) > MAX_IMPORT:
-        flash(request, "That is too large to import.", "error")
-    else:
-        rt = _rt(request)
-        done = await rt.host_keys.import_text(text, rt.inventory.all())
-        flash(
-            request,
-            f"Imported {done.added} host key(s). {done.replaced} replaced, "
-            f"{done.unchanged} already known.",
-            "success" if done.added or done.unchanged else "warning",
-        )
-        if done.skipped:
-            # The flash travels in the session cookie, so it must stay short.
-            more = f", and {len(done.skipped) - 3} more" if len(done.skipped) > 3 else ""
-            flash(request, f"Skipped {'; '.join(done.skipped[:3])}{more}.", "error")
-    return RedirectResponse("/settings/host-keys", 303)
-
-
-@router.post("/settings/host-keys/{key_id}/delete")
-async def delete_host_key(request: Request, key_id: int, _: Writer) -> Response:
-    await verify_csrf(request)
-    try:
-        await _rt(request).host_keys.delete(key_id)
-        flash(request, "Host key deleted.", "success")
-    except HostKeyError as exc:
-        flash(request, str(exc), "error")
-    return RedirectResponse("/settings/host-keys", 303)
-
-
-# ------------------------------------------------------------------ one host
 def _ssh_host(request: Request, host_id: str) -> Host:
     host = _rt(request).inventory.get(host_id)
     if host is None or host.connection.transport != "ssh":
@@ -102,14 +47,16 @@ async def _host_page(
 ) -> Response:
     rt = _rt(request)
     known, source = await rt.host_keys.known(host)
+    at = endpoint(host)
     states = compare(offered or [], known)
     return await render(
         request,
         "host_ssh_keys.html",
         host=host,
-        address=display(*endpoint(host)),
+        address=display(*at),
         own=rt.inventory.is_own(host.id),
         known=known,
+        stored=[k for k in await rt.host_keys.all() if (k.host, k.port) == at],
         source=source.value,
         offered=offered,
         states=states,
@@ -122,18 +69,32 @@ async def _host_page(
 
 
 @router.get("/hosts/{host_id}/host-keys", response_class=HTMLResponse)
-async def host_host_keys(request: Request, host_id: str, _: Reader) -> Response:
-    return await _host_page(request, _ssh_host(request, host_id))
+async def host_host_keys(request: Request, host_id: str, principal: Reader) -> Response:
+    host = _ssh_host(request, host_id)
+    # Once, right after the host was saved. Not a URL parameter: opening a link
+    # must not make Majakka connect.
+    if request.session.pop(FETCH, None) == host_id and principal.can_write():
+        return await _fetch(request, host)
+    return await _host_page(request, host)
+
+
+async def _fetch(request: Request, host: Host) -> Response:
+    try:
+        return await _host_page(request, host, await _rt(request).host_keys.scan(host))
+    except HostKeyError as exc:
+        return await _host_page(request, host, error=str(exc))
+
+
+def confirm_host_key(request: Request, host: Host) -> Response:
+    """Go to the host's key page, which fetches the key and asks to confirm it."""
+    request.session[FETCH] = host.id
+    return RedirectResponse(f"/hosts/{host.id}/host-keys", 303)
 
 
 @router.post("/hosts/{host_id}/host-keys/scan", response_class=HTMLResponse)
 async def scan_host(request: Request, host_id: str, _: Writer) -> Response:
     await verify_csrf(request)
-    host = _ssh_host(request, host_id)
-    try:
-        return await _host_page(request, host, await _rt(request).host_keys.scan(host))
-    except HostKeyError as exc:
-        return await _host_page(request, host, error=str(exc))
+    return await _fetch(request, _ssh_host(request, host_id))
 
 
 @router.post("/hosts/{host_id}/host-keys/trust")
@@ -153,4 +114,47 @@ async def trust_host(request: Request, host_id: str, _: Writer) -> Response:
     rt = _rt(request)
     if rt.inventory.needs_credentials(host) and rt.bootstrap.supports(host):
         return RedirectResponse(f"/hosts/{host_id}/bootstrap", 303)
+    return RedirectResponse(f"/hosts/{host_id}/host-keys", 303)
+
+
+@router.post("/hosts/{host_id}/host-keys/import")
+async def import_host_keys(request: Request, host_id: str, _: Writer) -> Response:
+    await verify_csrf(request)
+    host = _ssh_host(request, host_id)
+    form = await request.form()
+    text = str(form.get("known_hosts", ""))
+    upload = form.get("file")
+    if isinstance(upload, UploadFile):
+        text += "\n" + (await upload.read(MAX_IMPORT + 1)).decode("utf-8", "replace")
+    if not text.strip():
+        flash(request, "Paste host keys or choose a file.", "error")
+    elif len(text) > MAX_IMPORT:
+        flash(request, "That is too large to import.", "error")
+    else:
+        done = await _rt(request).host_keys.import_text(text, [host], only=endpoint(host))
+        flash(
+            request,
+            f"Imported {done.added} host key(s). {done.replaced} replaced, "
+            f"{done.unchanged} already known.",
+            "success" if done.added or done.unchanged else "warning",
+        )
+        if done.skipped:
+            # The flash travels in the session cookie, so it must stay short.
+            more = f", and {len(done.skipped) - 3} more" if len(done.skipped) > 3 else ""
+            flash(request, f"Skipped {'; '.join(done.skipped[:3])}{more}.", "error")
+    return RedirectResponse(f"/hosts/{host_id}/host-keys", 303)
+
+
+@router.post("/hosts/{host_id}/host-keys/{key_id}/delete")
+async def delete_host_key(request: Request, host_id: str, key_id: int, _: Writer) -> Response:
+    await verify_csrf(request)
+    at = endpoint(_ssh_host(request, host_id))
+    keys = _rt(request).host_keys
+    try:
+        if not any(k.id == key_id and (k.host, k.port) == at for k in await keys.all()):
+            raise HostKeyError("This host has no such host key.")
+        await keys.delete(key_id)
+        flash(request, "Host key deleted.", "success")
+    except HostKeyError as exc:
+        flash(request, str(exc), "error")
     return RedirectResponse(f"/hosts/{host_id}/host-keys", 303)

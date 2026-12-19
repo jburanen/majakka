@@ -24,7 +24,8 @@ class StaticInventoryPlugin(Plugin):
         id="static_inventory",
         short_name="inventory-file",
         long_name="Static inventory",
-        version="0.1.3",
+        icon='<path d="M5 4h14v16H5zM9 9h.01M12 9h4M9 12.5h.01M12 12.5h4M9 16h.01M12 16h4"/>',
+        version="0.1.4",
         description="Optional: extra, read-only hosts from a YAML file.",
         tier=PluginTier.CORE,
     )

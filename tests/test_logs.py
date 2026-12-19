@@ -191,10 +191,12 @@ def test_plugins_can_record_their_own_actions(client: TestClient) -> None:
 def test_every_core_action_has_a_short_name(client: TestClient) -> None:
     for action in (*AUDIT_ACTIONS, *ACTIVITY_ACTIONS):
         assert re.fullmatch(r"[a-z]+\.[a-z_]+", action)
+    package = Path(logbook.__file__).parents[1]
     source = "".join(
         f.read_text(encoding="utf-8")
-        for f in Path(logbook.__file__).parents[1].rglob("*.py")
-        if "migrations" not in f.parts
+        for f in package.rglob("*.py")
+        # Plugins record their own actions, named in their manifests.
+        if "migrations" not in f.parts and package / "plugins" not in f.parents
     )
     recorded = set(re.findall(r"\.record\(\s*\"([^\"]+)\"", source))
     assert recorded and recorded <= AUDIT_ACTIONS.keys() | ACTIVITY_ACTIONS.keys()

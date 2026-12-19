@@ -11,7 +11,7 @@ from __future__ import annotations
 import asyncio
 import fnmatch
 import re
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from typing import Annotated, Any
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
@@ -97,6 +97,10 @@ class InventoryService:
     ) -> None:
         self.os_types = OSTypeRegistry(plugins)
         self.on_change: Callable[[], None] = lambda: None
+        # With the id of a host whose login or address changed, or that was deleted.
+        self.on_login_change: Callable[[str], None] = lambda _: None
+        # With a host as it was, if its address or port changed, or it was deleted.
+        self.on_moved: Callable[[Host], Awaitable[None]] = _nothing
         self._plugins = plugins
         self._db = db
         self._audit = audit
@@ -197,7 +201,12 @@ class InventoryService:
                 rec.secret_refs = self._store(host_id, checked, saved)
                 await s.commit()
             self._forget(set(old_refs.values()) - set(rec.secret_refs.values()))
+            if set(changed) - {"name", "ping", "tags", "plugins"}:
+                self.on_login_change(host_id)
+            before = self._own[host_id]
             await self._load_own()
+            if set(changed) & {"address", "port", "os_type"}:
+                await self.on_moved(before)
         if changed:
             await self._audit.record(
                 "host.edit",
@@ -237,7 +246,10 @@ class InventoryService:
                     await s.delete(rec)
                     await s.commit()
                     self._forget(set(rec.secret_refs.values()))
+                    self.on_login_change(host_id)
+            before = self._own[host_id]
             await self._load_own()
+            await self.on_moved(before)
         await self._audit.record("host.delete", host_id)
 
     def _check_own(self, host_id: str) -> None:
@@ -334,6 +346,9 @@ class InventoryService:
                 continue
             out.append(t)
         return out
+
+
+async def _nothing(_: Host) -> None: ...
 
 
 def _id_from(name: str) -> str:

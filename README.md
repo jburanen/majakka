@@ -72,8 +72,8 @@ directory or identity provider: LDAP / Active Directory, OIDC or SAML. See
 
 Then add your machines on the **Hosts** page, or with `POST /api/hosts`. Each
 one has a name, an address, an OS type (Linux, Windows, or one that a plugin adds) with
-its credentials, and a choice whether to ping it. For Linux, Majakka then shows the
-machine's SSH host key for you to accept. Instead of entering credentials, you can let
+its credentials, and a choice whether to ping it. For Linux, Majakka then fetches the
+machine's SSH host key for you to confirm. Instead of entering credentials, you can let
 Majakka create its own service account with an administrator's login that it uses once. You can also import a `known_hosts` file.
 
 ## Feature tiers

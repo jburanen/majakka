@@ -129,9 +129,7 @@ def test_menu(client: TestClient) -> None:
 
 
 def test_menu_follows_the_role(reader_client: TestClient) -> None:
-    page = reader_client.get("/settings")
-    assert str(page.url).endswith("/settings/host-keys")
-    menu = page.text[page.text.index('class="settings-nav"') : page.text.index("settings-body")]
-    assert menu.count("<a ") == 1
+    assert 'href="/settings"' not in reader_client.get("/hosts").text
+    assert reader_client.get("/settings").status_code == 403
     denied = reader_client.get("/settings/auth")
     assert denied.status_code == 403 and 'class="settings-nav"' not in denied.text

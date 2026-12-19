@@ -238,11 +238,29 @@ class HostKeyService:
             "hostkey.delete", display(rec.host, rec.port), fingerprint=rec.fingerprint
         )
 
-    async def import_text(self, text: str, hosts: list[Host]) -> ImportResult:
+    async def forget(self, host: str, port: int) -> None:
+        """Delete every stored key of an address."""
+        async with self._db.session() as s:
+            query = select(HostKeyRecord).where(
+                HostKeyRecord.host == host, HostKeyRecord.port == port
+            )
+            gone = list((await s.execute(query)).scalars())
+            for rec in gone:
+                await s.delete(rec)
+            await s.commit()
+        if gone:
+            await self._audit.record(
+                "hostkey.delete", display(host, port), fingerprints=[r.fingerprint for r in gone]
+            )
+
+    async def import_text(
+        self, text: str, hosts: list[Host], *, only: Endpoint | None = None
+    ) -> ImportResult:
         """Store the keys in ``known_hosts`` or ``ssh-keyscan`` output.
 
         A key replaces stored keys of the same type for the same address. Hashed
-        names can only be recognized if they belong to one of ``hosts``.
+        names can only be recognized if they belong to one of ``hosts``. With ``only``,
+        keys for other addresses are skipped.
         """
         result = ImportResult()
         keys: dict[Endpoint, dict[str, HostKey]] = defaultdict(dict)
@@ -253,6 +271,10 @@ class HostKeyService:
                 continue
             try:
                 names, key = _parse_line(line, candidates)
+                if only is not None:
+                    if only not in names:
+                        raise HostKeyError(f"not for {display(*only)}")
+                    names = [only]
             except HostKeyError as exc:
                 result.skipped.append(f"line {number}: {exc}")
                 continue

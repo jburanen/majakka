@@ -207,17 +207,4 @@
       if (!window.confirm(form.dataset.confirm)) e.preventDefault();
     });
   }
-
-  // <input type="checkbox" data-select-all="name"> ticks every checkbox of that name.
-  for (const all of document.querySelectorAll("[data-select-all]")) {
-    const boxes = [...document.getElementsByName(all.dataset.selectAll)];
-    const sync = () => {
-      const ticked = boxes.filter((b) => b.checked).length;
-      all.checked = ticked > 0 && ticked === boxes.length;
-      all.indeterminate = ticked > 0 && ticked < boxes.length;
-    };
-    all.addEventListener("change", () => boxes.forEach((b) => (b.checked = all.checked)));
-    boxes.forEach((b) => b.addEventListener("change", sync));
-    sync();
-  }
 })();

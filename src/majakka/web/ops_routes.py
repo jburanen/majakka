@@ -8,10 +8,10 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from sqlalchemy import select
 
+from majakka.core.access import AccessState, AccessStatus
 from majakka.core.auth.models import Principal, Role
 from majakka.core.dashboard import ACTIVE, AvailablePanel
 from majakka.core.db import JobRecord
-from majakka.core.jobs import JobKind
 from majakka.core.runtime import Runtime
 from majakka.web import render
 from majakka.web.security import flash, require_page, verify_csrf
@@ -48,7 +48,9 @@ async def hosts(request: Request, _: Reader) -> Response:
         os_label=inventory.os_types.label,
         needs_credentials=inventory.needs_credentials,
         ping_status=rt.pings.status,
-        used_by=lambda t: [plugins[i].long_name for i in rt.host_use.plugins_for(t)],
+        access_status=rt.access.status,
+        sudo_status=rt.access.sudo_status,
+        used_by=lambda t: [plugins[i] for i in rt.host_use.plugins_for(t)],
         host_keys=await rt.host_keys.known_for(found),
     )
 
@@ -63,18 +65,30 @@ async def refresh_hosts(request: Request, _: Writer) -> Response:
     return RedirectResponse("/hosts", 303)
 
 
-@router.post("/hosts/check")
-async def check_hosts(request: Request, principal: Writer) -> Response:
+@router.post("/hosts/test-access")
+async def test_access(request: Request, _: Writer) -> Response:
     await verify_csrf(request)
-    rt = _rt(request)
-    form = await request.form()
-    ids = [str(i) for i in form.getlist("host") if rt.inventory.get(str(i))]
-    # Never submit an empty list: the job engine reads "no ids" as "every host".
-    if not ids:
-        flash(request, "Select at least one host to check.", "error")
-        return RedirectResponse("/hosts", 303)
-    job_id = await rt.jobs.submit(JobKind.PATCH_CHECK, ids, {}, principal.username)
-    return RedirectResponse(f"/jobs/{job_id}", 303)
+    found = (await _rt(request).access.test_all()).values()
+    if found:
+        logins, sudos = [r.login for r in found], [r.sudo for r in found]
+        bad = any(s.state is AccessState.REFUSED for s in [*logins, *sudos])
+        flash(
+            request,
+            f"Service accounts: {_counts(logins)}. sudo: {_counts(sudos)}.",
+            "error" if bad else "info",
+        )
+    else:
+        flash(request, "No host has a service account to test.", "info")
+    return RedirectResponse("/hosts", 303)
+
+
+def _counts(results: list[AccessStatus]) -> str:
+    states = [r.state for r in results]
+    return (
+        f"{states.count(AccessState.WORKING)} working, "
+        f"{states.count(AccessState.REFUSED)} refused, "
+        f"{states.count(AccessState.UNKNOWN)} undetermined"
+    )
 
 
 # ------------------------------------------------------------------ jobs

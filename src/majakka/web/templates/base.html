@@ -1,4 +1,4 @@
-{% from "_icons.html" import icon -%}
+{% from "_icons.html" import icon, plugin_icon -%}
 <!DOCTYPE html>
 <html lang="en" data-theme="dark"{% if nav_collapsed %} class="nav-collapsed"{% endif %}>
 <head>
@@ -15,7 +15,7 @@
   <a class="skip" href="#main">Skip to content</a>
   <aside class="sidebar" id="sidebar">
     <div class="brand">
-      <a href="/" title="Majakka v{{ version }}">{{ icon('lighthouse') }}<span class="label">Majakka</span></a>
+      <a href="/" title="Majakka v{{ version }}">{{ icon('lighthouse') }}<span class="label">Majakka<small>MAH-yahk-kah</small></span></a>
     </div>
     <nav aria-label="Main">
       {% for section in nav %}
@@ -24,7 +24,7 @@
         {% for item in section.entries %}
         <a class="nav-item" href="{{ item.href }}" title="{{ item.label }}"
            {%- if item == nav_active %} aria-current="page"{% endif %}>
-          {{ icon(item.icon) }}<span class="label">{{ item.label }}</span></a>
+          {{ plugin_icon(item.plugin) if item.plugin else icon(item.icon) }}<span class="label">{{ item.label }}</span></a>
         {% endfor %}
       </div>
       {% endfor %}

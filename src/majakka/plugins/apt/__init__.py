@@ -8,6 +8,7 @@ Requires the SSH user to have passwordless sudo for apt-get (see docs/plugins.md
 
 from __future__ import annotations
 
+import asyncio
 import re
 from datetime import UTC, datetime
 from typing import Any
@@ -17,11 +18,14 @@ from majakka.core.models import (
     PatchOptions,
     PatchResult,
     PendingUpdate,
+    ToastLevel,
     UpdateSeverity,
 )
 from majakka.core.plugins import (
     ActionResult,
     ActionSpec,
+    Button,
+    Buttons,
     Chart,
     FieldType,
     InputField,
@@ -43,6 +47,7 @@ _UPGRADABLE = re.compile(
 )
 _SAFE_PKG = re.compile(r"^[a-z0-9][a-z0-9+.\-]+$")
 _ENV = "DEBIAN_FRONTEND=noninteractive"
+_MAX_CHECKS = 5  # hosts checked at the same time from the panel
 
 
 class AptPlugin(Plugin):
@@ -50,7 +55,8 @@ class AptPlugin(Plugin):
         id="apt",
         short_name="apt",
         long_name="APT (Debian/Ubuntu)",
-        version="0.1.3",
+        icon='<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9"/>',
+        version="0.1.5",
         description="Check and apply package updates with apt over SSH.",
         tier=PluginTier.MODULAR,
         uses_hosts=True,
@@ -103,6 +109,7 @@ class AptPlugin(Plugin):
                 width=6,
                 height=6,
                 refresh_seconds=30,
+                actions=["check"],
             )
         ],
     )
@@ -111,6 +118,11 @@ class AptPlugin(Plugin):
         super().__init__(ctx)
         # Latest check per host name. In memory only: the jobs keep the history.
         self._checked: dict[str, tuple[datetime, list[PendingUpdate]]] = {}
+        self._checking: asyncio.Task[None] | None = None  # started from the panel
+
+    async def teardown(self) -> None:
+        if self._checking:
+            self._checking.cancel()
 
     async def supports(self, host: Host) -> bool:
         family = str(host.facts.get("os_family", "")).lower()
@@ -177,11 +189,46 @@ class AptPlugin(Plugin):
             message += " Restarting." if result.rebooted else " A restart is required."
         return ActionResult(message=message, output=result.output)
 
-    async def panel(self, panel_id: str) -> PanelContent:
-        if not self._checked:
-            return PanelContent(
-                blocks=[Text(text="No checks since Majakka started. Run one from Hosts.")]
+    async def panel_action(
+        self, panel_id: str, action: str, params: dict[str, str]
+    ) -> ActionResult:
+        if self._checking and not self._checking.done():
+            return ActionResult(ok=False, message="A check is already running.")
+        hosts = [h for h in self.ctx.hosts() if await self.supports(h)]
+        if not hosts:
+            return ActionResult(
+                ok=False,
+                message="No hosts to check. Choose this plugin on a host, or add its tag.",
             )
+        self._checking = asyncio.create_task(self._check_all(hosts))
+        return ActionResult(message=f"Checking {len(hosts)} host(s) for updates.")
+
+    async def _check_all(self, hosts: list[Host]) -> None:
+        limit = asyncio.Semaphore(_MAX_CHECKS)
+
+        async def one(host: Host) -> bool:
+            async with limit:
+                try:
+                    updates = await self.check(host)
+                except Exception as exc:  # noqa: BLE001
+                    await self.ctx.record("check", host, success=False, reason=repr(exc)[:300])
+                    return False
+            await self.ctx.record("check", host, updates=len(updates))
+            return True
+
+        results = await asyncio.gather(*(one(h) for h in hosts))
+        if failed := results.count(False):
+            self.ctx.toast(
+                f"Could not check {failed} of {len(hosts)} host(s). See the activity log.",
+                level=ToastLevel.ERROR,
+            )
+        else:
+            self.ctx.toast(f"Checked {len(hosts)} host(s).", level=ToastLevel.SUCCESS)
+
+    async def panel(self, panel_id: str) -> PanelContent:
+        button = Buttons(items=[Button(action="check", label="Check for updates")])
+        if not self._checked:
+            return PanelContent(blocks=[button, Text(text="No checks since Majakka started.")])
         names = sorted(self._checked)
         total = [len(self._checked[n][1]) for n in names]
         security = [
@@ -190,6 +237,7 @@ class AptPlugin(Plugin):
         other = [t - s for t, s in zip(total, security, strict=True)]
         return PanelContent(
             blocks=[
+                button,
                 Stats(
                     items=[
                         Stat(label="Pending updates", value=sum(total)),

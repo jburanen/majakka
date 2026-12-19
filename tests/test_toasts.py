@@ -91,7 +91,7 @@ def test_page_messages_are_toasts_and_errors_persist(client: TestClient) -> None
     token = csrf_from(client, "/hosts")
     page = client.post("/hosts/refresh", data={"csrf": token}).text
     assert '<div class="toast toast-success"><span>Inventory refreshed' in page
-    page = client.post("/hosts/check", data={"csrf": token}).text
+    page = client.post("/dashboard/layout", data={"csrf": token, "layout": "x"}).text
     assert '<div class="toast toast-error" data-persistent>' in page
 
 

@@ -40,8 +40,12 @@ from majakka.web.diagram import layout as diagram_layout
 EVIL = "<script>alert(1)</script>"
 
 
+ICON = "<path d='M4 4h16'/>"
+
+
 class DemoPlugin(Plugin):
     manifest = PluginManifest(
+        icon=ICON,
         id="demo",
         short_name="demo",
         long_name="Demo plugin",
@@ -282,6 +286,7 @@ def test_plugins_can_have_a_page_in_the_sidebar(client: TestClient, demo: DemoPl
 async def test_declared_panels_must_be_implemented() -> None:
     class NoPanel(Plugin):
         manifest = PluginManifest(
+            icon=ICON,
             id="no_panel",
             short_name="x1",
             long_name="x",
@@ -291,6 +296,7 @@ async def test_declared_panels_must_be_implemented() -> None:
 
     class NoAction(Plugin):
         manifest = PluginManifest(
+            icon=ICON,
             id="no_action",
             short_name="x1",
             long_name="x",
@@ -315,6 +321,7 @@ async def test_declared_panels_must_be_implemented() -> None:
         lambda: PanelSpec(id="a", title="A", min_width=5),
         lambda: PanelSpec(id="a", title="A", min_widht=300),
         lambda: PluginManifest(
+            icon=ICON,
             id="xx",
             short_name="x1",
             long_name="x",
@@ -322,6 +329,7 @@ async def test_declared_panels_must_be_implemented() -> None:
             panels=[PanelSpec(id="a", title="A")] * 2,
         ),
         lambda: PluginManifest(  # the button's action is not declared
+            icon=ICON,
             id="xx",
             short_name="xx",
             long_name="x",
@@ -329,9 +337,9 @@ async def test_declared_panels_must_be_implemented() -> None:
             panels=[PanelSpec(id="a", title="A", actions=["go"])],
         ),
         lambda: PluginManifest(  # a page needs panels
-            id="xx", short_name="xx", long_name="x", version="1", sidebar=True
+            icon=ICON, id="xx", short_name="xx", long_name="x", version="1", sidebar=True
         ),
-        lambda: PluginManifest(id="xx", short_name="a.b", long_name="x", version="1"),
+        lambda: PluginManifest(icon=ICON, id="xx", short_name="a.b", long_name="x", version="1"),
         lambda: Stat(label="x", value=1, href="javascript:alert(1)"),
         lambda: Stat(label="x", value=1, href="//evil.example"),
         lambda: Table(columns=["a"], rows=[["1", "2"]]),

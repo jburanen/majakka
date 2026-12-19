@@ -7,6 +7,7 @@ are enforced in one place.
 """
 
 from majakka.core.transport.base import (
+    SUPPORTED,
     CommandResult,
     Login,
     LoginRefusedError,
@@ -14,4 +15,11 @@ from majakka.core.transport.base import (
     TransportFactory,
 )
 
-__all__ = ["CommandResult", "Login", "LoginRefusedError", "Transport", "TransportFactory"]
+__all__ = [
+    "SUPPORTED",
+    "CommandResult",
+    "Login",
+    "LoginRefusedError",
+    "Transport",
+    "TransportFactory",
+]

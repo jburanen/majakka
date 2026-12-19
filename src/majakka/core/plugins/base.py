@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field, model_validator
 
 from majakka.core.models import Host, ToastLevel
 from majakka.core.plugins.actions import ActionSpec
+from majakka.core.plugins.icons import Icon
 from majakka.core.plugins.os_types import OSTypeSpec
 from majakka.core.plugins.panels import ActionResult, PanelContent, PanelSpec
 
@@ -30,7 +31,7 @@ if TYPE_CHECKING:
 # Bump the major number on any breaking change to the plugin-facing API
 # (this package except manager.py, core/models.py, and PluginContext),
 # and the minor number when something is added.
-PLUGIN_API_VERSION = "4.0"
+PLUGIN_API_VERSION = "5.0"
 
 
 class PluginTier(StrEnum):
@@ -46,6 +47,8 @@ class PluginManifest(BaseModel):
     # Names the plugin in the sidebar, and its actions in the activity log.
     short_name: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,23}$")
     long_name: str = Field(min_length=1, max_length=80)  # everywhere else; may be the same
+    # SVG shapes on a 24x24 grid, see icons.py. Stands for the plugin where space is short.
+    icon: Icon
     version: str
     description: str = ""
     tier: PluginTier = PluginTier.MODULAR

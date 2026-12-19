@@ -9,6 +9,7 @@ from sqlalchemy import select
 
 from majakka import __version__
 from majakka.api.deps import current_actor, get_runtime
+from majakka.core.access import AccessStatus, HostAccess
 from majakka.core.auth.models import Principal, Role
 from majakka.core.bootstrap import BootstrapRequest
 from majakka.core.db import ActivityRecord, AuditRecord, JobRecord
@@ -99,6 +100,8 @@ async def set_plugin_tag(plugin_id: str, body: TagRequest, rt: RuntimeDep) -> di
 
 class HostInfo(Host):
     ping_status: PingStatus | None = None  # null: not pinged
+    access_status: AccessStatus  # last known: whether Majakka's own login works
+    sudo_status: AccessStatus  # last known: whether that account can use sudo
     needs_credentials: bool
     used_by: list[str]  # plugin ids: chosen on the host, or claimed by tag
 
@@ -107,6 +110,8 @@ def _info(rt: Runtime, host: Host) -> HostInfo:
     return HostInfo(
         **host.model_dump(),
         ping_status=rt.pings.status(host),
+        access_status=rt.access.status(host),
+        sudo_status=rt.access.sudo_status(host),
         needs_credentials=rt.inventory.needs_credentials(host),
         used_by=rt.host_use.plugins_for(host),
     )
@@ -129,6 +134,13 @@ async def refresh_hosts(rt: RuntimeDep) -> dict[str, int]:
     count = len(rt.inventory.all())
     await rt.activity.record("inventory.refresh", detail={"hosts": count})
     return {"count": count}
+
+
+@router.post("/hosts/test-access")
+async def test_access(rt: RuntimeDep) -> dict[str, HostAccess]:
+    """Sign in to every host that has a login, and try sudo. Returns what this test
+    found by host id. The hosts themselves show the last known state."""
+    return await rt.access.test_all()
 
 
 def _host_failure(exc: HostError) -> HTTPException:

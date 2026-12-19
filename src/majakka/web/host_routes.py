@@ -19,6 +19,7 @@ from majakka.core.plugins.fields import FieldType
 from majakka.core.plugins.os_types import LINUX, OSTypeSpec
 from majakka.core.runtime import Runtime
 from majakka.web import render
+from majakka.web.host_key_routes import confirm_host_key
 from majakka.web.security import flash, require_page, verify_csrf
 
 router = APIRouter(include_in_schema=False)
@@ -82,6 +83,7 @@ async def _form(
         account_os_types=ACCOUNT_OS_TYPES,
         is_login=is_login,
         needs_credentials=host is None or rt.inventory.needs_credentials(host),
+        host_keys=(await rt.host_keys.known(host))[0] if host else [],
         errors=errors or [],
     )
 
@@ -118,14 +120,14 @@ async def _save(request: Request, host: Host | None) -> Response:
     flash(request, f"Saved {saved.name}.", "success")
     if rt.inventory.needs_credentials(saved):
         if await rt.bootstrap.needs_host_key(saved):
-            flash(request, "Accept its host key next, then create the service account.", "info")
-            return RedirectResponse(f"/hosts/{saved.id}/host-keys", 303)
+            flash(request, "Confirm its host key next, then create the service account.", "info")
+            return confirm_host_key(request, saved)
         return RedirectResponse(f"/hosts/{saved.id}/bootstrap", 303)
     if saved.connection.transport == "ssh" and saved.connection.verify_host_key:
         _, source = await rt.host_keys.known(saved)
         if source is KeySource.NONE:
             # Majakka cannot connect before its key is accepted: go there next.
-            return RedirectResponse(f"/hosts/{saved.id}/host-keys", 303)
+            return confirm_host_key(request, saved)
     return RedirectResponse("/hosts", 303)
 
 

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
@@ -8,6 +9,9 @@ if TYPE_CHECKING:
     from majakka.core.host_keys import HostKeyService
     from majakka.core.models import Host
     from majakka.core.secrets import SecretStore
+
+
+SUPPORTED = frozenset({"ssh", "winrm"})  # what TransportFactory can open
 
 
 @dataclass(slots=True)
@@ -58,9 +62,20 @@ class TransportFactory:
     def __init__(self, secrets: SecretStore, host_keys: HostKeyService | None = None) -> None:
         self._secrets = secrets
         self._host_keys = host_keys
+        # Called before signing in as the host's own account, see core/access.py.
+        self.observe: Callable[[Host], Callable[[Exception | None], None]] = lambda _: (
+            lambda _: None
+        )
 
     async def open(self, host: Host) -> Transport:
-        return await self.open_as(host, self._login(host))
+        report = self.observe(host)
+        try:
+            transport = await self.open_as(host, self._login(host))
+        except Exception as exc:
+            report(exc)
+            raise
+        report(None)
+        return transport
 
     def _login(self, host: Host) -> Login:
         c = host.connection
