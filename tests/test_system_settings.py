@@ -76,6 +76,30 @@ def test_a_longer_session_outlives_the_default(
     assert client.get("/api/auth/me").status_code == 200
 
 
+def test_title_and_subtitle(client: TestClient, settings: Settings) -> None:
+    c = client
+    default = "Majakka<small>MAH-yahk-kah</small>"
+    assert default in c.get("/").text
+
+    def save(title: str, subtitle: str) -> Any:
+        data = {"session_hours": "8", "log_level": "INFO", "title": title, "subtitle": subtitle}
+        return c.post("/settings/general", data={**data, "csrf": csrf_from(c, "/settings/general")})
+
+    page = save("  Lab <b>1</b> ", "Rack  2").text
+    assert "Lab &lt;b&gt;1&lt;/b&gt;<small>Rack 2</small>" in page
+    entries = c.get("/api/audit", params={"area": "settings"}).json()["entries"]
+    assert [(e["subject"], e["detail"]) for e in entries] == [
+        ("Subtitle", {"old": "MAH-yahk-kah", "new": "Rack 2"}),
+        ("Title", {"old": "Majakka", "new": "Lab <b>1</b>"}),
+    ]
+    with TestClient(create_app(settings)) as again:  # kept, and on the sign-in page
+        assert "<strong>Lab &lt;b&gt;1&lt;/b&gt;</strong>" in again.get("/login").text
+    r = save("x" * 41, "")
+    assert r.status_code == 400 and "title of up to 40 characters" in r.text
+    assert "Majakka<small>Rack 2</small>" in save(" ", "Rack 2").text  # each on its own
+    assert default in save("", "").text
+
+
 def test_bad_input(client: TestClient) -> None:
     for hours in ("0", "721", "-1", "1.5", "soon", ""):
         r = _save(client, hours)

@@ -10,6 +10,18 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.1.14] - 2026-12-19
+
+### Added
+- [core] The title and subtitle in the sidebar can be changed under Settings, General. Empty fields bring back the
+  defaults. The sign-in page shows the title too.
+
+### Changed
+- [core] The Hosts page shows the host key like the service account and sudo, next to them: a green circle if a key is
+  trusted, a red one if the host presented another key, `?` if none is trusted yet, `off` if checking is off, and `n/a`
+  where there is no SSH. The three columns have the same width.
+- [core] The logo in the sidebar is as high as the title and subtitle together.
+
 ## [0.1.13] - 2026-12-19
 
 Plugins from elsewhere must be updated: they need an icon now.

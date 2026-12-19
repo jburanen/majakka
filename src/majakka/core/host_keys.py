@@ -15,7 +15,7 @@ import hashlib
 import hmac
 import re
 from collections import defaultdict
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
@@ -45,6 +45,10 @@ Endpoint = tuple[str, int]
 
 class HostKeyError(Exception):
     """A host key cannot be trusted, read or fetched. The message is for the user."""
+
+
+class HostKeyChangedError(HostKeyError):
+    """The host presents another key than the trusted one."""
 
 
 @dataclass(frozen=True)
@@ -119,6 +123,8 @@ class HostKeyService:
         self._audit = audit
         self._activity = activity
         self._path = known_hosts
+        # With an address whose stored keys changed.
+        self.on_change: Callable[[Endpoint], None] = lambda _: None
 
     # ------------------------------------------------------------------ lookups
     async def all(self) -> list[HostKeyRecord]:
@@ -234,6 +240,7 @@ class HostKeyService:
                 raise HostKeyError("There is no such host key.")
             await s.delete(rec)
             await s.commit()
+        self.on_change((rec.host, rec.port))
         await self._audit.record(
             "hostkey.delete", display(rec.host, rec.port), fingerprint=rec.fingerprint
         )
@@ -249,6 +256,7 @@ class HostKeyService:
                 await s.delete(rec)
             await s.commit()
         if gone:
+            self.on_change((host, port))
             await self._audit.record(
                 "hostkey.delete", display(host, port), fingerprints=[r.fingerprint for r in gone]
             )
@@ -319,6 +327,8 @@ class HostKeyService:
                     )
                 )
             await s.commit()
+        if wanted or replaced:
+            self.on_change(at)
         return replaced
 
 

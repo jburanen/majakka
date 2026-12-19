@@ -12,6 +12,7 @@ from majakka.core.access import AccessState, AccessStatus
 from majakka.core.auth.models import Principal, Role
 from majakka.core.dashboard import ACTIVE, AvailablePanel
 from majakka.core.db import JobRecord
+from majakka.core.host_keys import KeySource
 from majakka.core.runtime import Runtime
 from majakka.web import render
 from majakka.web.security import flash, require_page, verify_csrf
@@ -40,6 +41,7 @@ async def hosts(request: Request, _: Reader) -> Response:
     inventory = rt.inventory
     plugins = rt.plugins.host_users()
     found = sorted(inventory.all(), key=lambda t: t.name.lower())
+    keys = await rt.host_keys.known_for(found)
     return await render(
         request,
         "hosts.html",
@@ -51,7 +53,9 @@ async def hosts(request: Request, _: Reader) -> Response:
         access_status=rt.access.status,
         sudo_status=rt.access.sudo_status,
         used_by=lambda t: [plugins[i] for i in rt.host_use.plugins_for(t)],
-        host_keys=await rt.host_keys.known_for(found),
+        host_key_status=lambda t: rt.access.host_key_status(
+            t, trusted=keys[t.id][1] is not KeySource.NONE
+        ),
     )
 
 

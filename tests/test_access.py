@@ -160,6 +160,7 @@ def test_hosts_without_a_service_account(client: TestClient) -> None:
     box = Host(id="w", name="w", connection=Connection(transport="winrm", address="192.0.2.8"))
     assert access.status(box).state == "unknown"
     assert access.sudo_status(box).state == "not_applicable"
+    assert access.host_key_status(box, trusted=False).state == "not_applicable"
     later = {**WEB01, "settings": {}, "credentials_later": True}
     assert client.post("/api/hosts", json=later).status_code == 201
     assert _access(client)["message"] == "There is no service account yet."
@@ -168,7 +169,7 @@ def test_hosts_without_a_service_account(client: TestClient) -> None:
 
 def test_readers_see_it_but_cannot_test(reader_client: TestClient) -> None:
     page = reader_client.get("/hosts").text
-    assert "Service account" in page and "Test access" not in page
+    assert "Svc Acct" in page and "Test access" not in page
     assert reader_client.post("/hosts/test-access").status_code == 403
     assert reader_client.post("/api/hosts/test-access").status_code == 403
 

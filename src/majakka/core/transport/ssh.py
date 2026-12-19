@@ -12,13 +12,21 @@ from typing import TYPE_CHECKING, Any
 
 import asyncssh
 
-from majakka.core.host_keys import HostKeyError, KeySource, display, endpoint
+from majakka.core.host_keys import (
+    HostKeyChangedError,
+    HostKeyError,
+    KeySource,
+    display,
+    endpoint,
+)
 from majakka.core.transport.base import CommandResult, LoginRefusedError, Transport
 
 if TYPE_CHECKING:
     from majakka.core.host_keys import HostKeyService
     from majakka.core.models import Host
     from majakka.core.transport.base import Login
+
+CHECK_IT = "Check it on its SSH host key page."
 
 
 class SSHTransport(Transport):
@@ -61,11 +69,12 @@ class SSHTransport(Transport):
             where = display(*endpoint(host))
             if (await host_keys.known(host))[1] is KeySource.NONE:
                 problem = f"No host key is trusted for {where}."
-            elif isinstance(exc, asyncssh.HostKeyNotVerifiable):
+                raise HostKeyError(f"{problem} {CHECK_IT}") from exc
+            if isinstance(exc, asyncssh.HostKeyNotVerifiable):
                 problem = f"The host key of {where} is not the trusted one. It may have changed."
             else:
                 problem = f"{where} did not offer the trusted host key ({exc})."
-            raise HostKeyError(f"{problem} Check it on its SSH host key page.") from exc
+            raise HostKeyChangedError(f"{problem} {CHECK_IT}") from exc
         return cls(conn, login.sudo_password)
 
     async def run(self, command: str, *, timeout: float = 300, sudo: bool = False) -> CommandResult:

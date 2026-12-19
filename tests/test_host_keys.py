@@ -131,11 +131,18 @@ def _import(c: TestClient, text: str) -> dict[str, Any]:
     return r.json()  # type: ignore[no-any-return]
 
 
+def _key_cell(c: TestClient) -> str:
+    """The host key of "box" on the Hosts page."""
+    page = c.get("/hosts").text
+    cell = page[page.index('href="/hosts/box/host-keys"') :]
+    return cell[: cell.index("</td>")]
+
+
 def test_accept_a_key_and_later_a_changed_one(client: TestClient, sshd: Sshd) -> None:
     c = client
     with pytest.raises(HostKeyError, match="No host key is trusted"):
         sshd.run()
-    assert "none trusted" in c.get("/hosts").text
+    assert "No host key is trusted yet." in _key_cell(c)
     page = _post(c, "/hosts/box/host-keys/scan").text
     assert sshd.key.get_fingerprint() in page and "has changed" not in page
     assert c.get("/api/host-keys").json() == []  # looking does not trust
@@ -147,9 +154,11 @@ def test_accept_a_key_and_later_a_changed_one(client: TestClient, sshd: Sshd) ->
     sshd.start("ssh-ed25519")
     with pytest.raises(HostKeyError, match="not the trusted one"):
         sshd.run()
+    assert 'class="dot bad"' in _key_cell(c) and "not the trusted one" in _key_cell(c)
     page = _post(c, "/hosts/box/host-keys/scan").text
     assert "The host key has changed." in page
     _accept(c, page)
+    assert 'class="dot ok"' in _key_cell(c)
     assert sshd.run() == "hello"
     assert [k["fingerprint"] for k in c.get("/api/host-keys").json()] == [
         sshd.key.get_fingerprint()
@@ -170,7 +179,7 @@ def test_checking_can_be_turned_off_per_host(client: TestClient, sshd: Sshd) -> 
     c = client
     c.put("/api/hosts/box", json=_host(sshd, skip_host_key_check=True))
     assert sshd.run() == "hello"
-    assert "not checked" in c.get("/hosts").text
+    assert ">off<" in _key_cell(c)
     assert "sends it the password" in c.get("/hosts/box/host-keys").text
     entry = c.get("/api/audit", params={"category": "host"}).json()["entries"][0]
     assert entry["detail"]["host_key_checking"] == "off"

@@ -22,7 +22,7 @@ from pydantic import BaseModel, ValidationError
 from sqlalchemy import select
 
 from majakka.core.db import Database, HostAccessRecord
-from majakka.core.host_keys import HostKeyError
+from majakka.core.host_keys import Endpoint, HostKeyChangedError, HostKeyError
 from majakka.core.inventory import InventoryService
 from majakka.core.logbook import ActivityLog
 from majakka.core.models import Connection, Host
@@ -62,6 +62,8 @@ class Known(BaseModel):
     connection: Connection  # what the results are about
     login: AccessStatus | None = None
     sudo: AccessStatus | None = None
+    # The host presented another key than the trusted one, and none was accepted since.
+    key_problem: AccessStatus | None = None
 
 
 Check = Literal["login", "sudo"]
@@ -109,6 +111,22 @@ class AccessMonitor:
             )
         return self._status(host, "sudo")
 
+    def host_key_status(self, host: Host, trusted: bool) -> AccessStatus:
+        """``trusted``: there is a trusted key for the host's address."""
+        transport = host.connection.transport
+        if transport == "unknown":
+            return _untested("The plugin for this OS type is not loaded.")
+        if transport != "ssh":
+            return AccessStatus(
+                state=AccessState.NOT_APPLICABLE, message="Only SSH uses host keys."
+            )
+        if not trusted:
+            return _untested("No host key is trusted yet.")
+        known = self._known.get(host.id)
+        if known and known.key_problem and known.connection == host.connection:
+            return known.key_problem
+        return AccessStatus(state=AccessState.WORKING, message="The host key is trusted.")
+
     def _status(self, host: Host, check: Check) -> AccessStatus:
         transport = host.connection.transport
         if transport == "unknown":
@@ -132,6 +150,13 @@ class AccessMonitor:
 
         def report(error: Exception | None) -> None:
             self._put(host, before, "login", _result(error))
+            if error is None:
+                self._set_key_problem(host, before, None)
+            elif isinstance(error, HostKeyChangedError):
+                problem = AccessStatus(
+                    state=AccessState.REFUSED, message=str(error), checked_at=datetime.now(UTC)
+                )
+                self._set_key_problem(host, before, problem)
 
         return report
 
@@ -153,6 +178,20 @@ class AccessMonitor:
             new = old.model_copy(update={"attempt": new.message, "attempted_at": new.checked_at})
         self._known[host.id] = known.model_copy(update={check: new})
         self._save(host.id)
+
+    def _set_key_problem(self, host: Host, before: int, problem: AccessStatus | None) -> None:
+        known = self._known.get(host.id)  # _put() has just made it
+        if known and self._changes.get(host.id, 0) == before and known.key_problem != problem:
+            self._known[host.id] = known.model_copy(update={"key_problem": problem})
+            self._save(host.id)
+
+    def keys_changed(self, at: Endpoint) -> None:
+        """Other keys are trusted for an address now, so an earlier problem is outdated."""
+        for host_id, known in list(self._known.items()):
+            c = known.connection
+            if known.key_problem and (c.address.lower(), c.port or 22) == at:
+                self._known[host_id] = known.model_copy(update={"key_problem": None})
+                self._save(host_id)
 
     def forget(self, host_id: str) -> None:
         """The login changed, or the host is gone."""

@@ -57,6 +57,7 @@ async def render(
         template,
         {
             "version": __version__,
+            "brand": rt.system,  # its title and subtitle
             "principal": principal,
             "nav": nav,
             "nav_active": active_item(nav, request.url.path),
