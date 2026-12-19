@@ -40,7 +40,7 @@ jobs:
           echo "::add-mask::$password"
           New-LocalUser boss -Password (ConvertTo-SecureString $password -AsPlainText -Force) | Out-Null
           Add-LocalGroupMember -SID S-1-5-32-544 -Member boss
-          $machine = @{ kind = 'windows'; address = '127.0.0.1'; username = "$env:COMPUTERNAME\boss"; password = $password }
+          $machine = @{ os_type = 'windows'; address = '127.0.0.1'; username = "$env:COMPUTERNAME\boss"; password = $password }
           $json = '[' + ($machine | ConvertTo-Json -Compress) + ']'
           [IO.File]::AppendAllText($env:GITHUB_ENV, "MAJAKKA_TEST_MACHINES=$json`n")
       - run: pytest -q tests/test_bootstrap_real.py
