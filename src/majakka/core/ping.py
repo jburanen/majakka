@@ -1,0 +1,164 @@
+"""Ping: whether the targets that ask for it answer. The latest result is in memory.
+
+Uses unprivileged ICMP sockets, so the container needs no extra capability. The
+kernel setting ``net.ipv4.ping_group_range`` must allow it; Docker does by default.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import secrets
+import socket
+import struct
+import time
+from datetime import UTC, datetime
+from enum import StrEnum
+
+from pydantic import BaseModel
+
+from majakka.core.inventory import InventoryService
+from majakka.core.models import Target
+from majakka.log import get_logger
+
+log = get_logger(__name__)
+
+INTERVAL = 60  # seconds between rounds
+ATTEMPTS = 3
+TIMEOUT = 2  # seconds per attempt
+CONCURRENCY = 50
+
+
+class PingState(StrEnum):
+    UP = "up"
+    DOWN = "down"
+    WAITING = "waiting"  # no result yet
+    UNAVAILABLE = "unavailable"  # Majakka is not allowed to ping
+
+
+class PingStatus(BaseModel):
+    state: PingState
+    latency_ms: float | None = None
+    message: str = ""
+    checked_at: datetime | None = None
+    since: datetime | None = None  # when the state last changed
+
+
+class PingUnavailableError(Exception):
+    pass
+
+
+async def ping(address: str) -> tuple[float | None, str]:
+    """Round-trip time in milliseconds, or None and why there was no answer."""
+    loop = asyncio.get_running_loop()
+    try:
+        async with asyncio.timeout(TIMEOUT * ATTEMPTS):
+            found = await loop.getaddrinfo(address.strip("[]"), None, type=socket.SOCK_DGRAM)
+    except (OSError, UnicodeError):  # TimeoutError is an OSError
+        return None, "The name cannot be looked up"
+    family, _, _, _, where = found[0]
+    v6 = family == socket.AF_INET6
+    protocol = socket.IPPROTO_ICMPV6 if v6 else socket.IPPROTO_ICMP
+    try:
+        sock = socket.socket(family, socket.SOCK_DGRAM, protocol)
+    except OSError as exc:
+        raise PingUnavailableError(str(exc)) from exc
+    with sock:
+        sock.setblocking(False)
+        reason = "No reply"
+        for number in range(ATTEMPTS):
+            token = secrets.token_bytes(16)
+            started = time.perf_counter()
+            try:
+                sock.connect(where)
+                sock.send(_echo_request(128 if v6 else 8, number, token))
+                async with asyncio.timeout(TIMEOUT):
+                    # Skip late answers to an earlier attempt.
+                    while not (await loop.sock_recv(sock, 1024)).endswith(token):
+                        pass
+                return (time.perf_counter() - started) * 1000, ""
+            except TimeoutError:
+                reason = "No reply"
+            except OSError as exc:
+                reason = exc.strerror or "No reply"
+                await asyncio.sleep(0.2)
+        return None, reason
+
+
+def _echo_request(type_: int, number: int, payload: bytes) -> bytes:
+    # The kernel fills in the identifier, and the checksum.
+    return struct.pack("!BBHHH", type_, 0, 0, 0, number) + payload
+
+
+class PingMonitor:
+    def __init__(self, inventory: InventoryService) -> None:
+        self._inventory = inventory
+        self._results: dict[str, tuple[str, PingStatus]] = {}  # id -> address, status
+        self._wake = asyncio.Event()
+        self._limit = asyncio.Semaphore(CONCURRENCY)
+        self._task: asyncio.Task[None] | None = None
+
+    def status(self, target: Target) -> PingStatus | None:
+        """None if the target is not to be pinged."""
+        if not target.ping:
+            return None
+        address, status = self._results.get(target.id, ("", None))
+        if status is None or address != target.connection.address:
+            return PingStatus(state=PingState.WAITING)
+        return status
+
+    def check_soon(self) -> None:
+        """Targets changed: don't wait for the next round."""
+        self._wake.set()
+
+    async def check_all(self) -> None:
+        targets = [t for t in self._inventory.all() if t.ping]
+        for gone in self._results.keys() - {t.id for t in targets}:
+            del self._results[gone]
+        await asyncio.gather(*(self._check(t) for t in targets))
+
+    async def _check(self, target: Target) -> None:
+        address = target.connection.address
+        latency, message = None, ""
+        async with self._limit:
+            try:
+                latency, message = await ping(address)
+                state = PingState.DOWN if latency is None else PingState.UP
+            except PingUnavailableError as exc:
+                state, message = PingState.UNAVAILABLE, f"Majakka is not allowed to ping: {exc}"
+        now = datetime.now(UTC)
+        before = self._results.get(target.id)
+        same = before is not None and before[0] == address and before[1].state is state
+        if not same:
+            log.info("ping.changed", target=target.id, state=state)
+        self._results[target.id] = (
+            address,
+            PingStatus(
+                state=state,
+                latency_ms=None if latency is None else round(latency, 1),
+                message=message,
+                checked_at=now,
+                since=before[1].since if same and before else now,
+            ),
+        )
+
+    async def _run(self) -> None:
+        while True:
+            self._wake.clear()
+            try:
+                await self.check_all()
+            except Exception as exc:  # noqa: BLE001 - try again next round
+                log.error("ping.failed", error=repr(exc))
+            with contextlib.suppress(TimeoutError):
+                async with asyncio.timeout(INTERVAL):
+                    await self._wake.wait()
+
+    def start(self) -> None:
+        self._task = asyncio.create_task(self._run())
+
+    async def stop(self) -> None:
+        if self._task is not None:
+            self._task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await self._task
+            self._task = None

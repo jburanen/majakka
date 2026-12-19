@@ -82,8 +82,24 @@ Adding a new capability protocol is a **core** change. Implementing one is
 
 Targets are defined on the Targets page, or with `POST`, `PUT` and `DELETE` on
 `/api/targets`, and stored in the database. The id is permanent, because job
-history refers to it. A target holds the name of a secret (`credential_ref`),
-never the secret. The master key is refused as a credential.
+history refers to it. It is made from the name, unless the API request sets it.
+
+A target has a name, an address, a kind, a choice whether to ping it, and optional
+tags. The **kind** decides which other settings it takes. Core has `linux` (SSH
+username, and a key or password) and `windows` (username and password for the WinRM
+API; no transport uses it yet). Plugins add more in their manifest, see
+[plugins.md](plugins.md#target-kinds). `GET /api/target-kinds` lists them all.
+If a plugin is not loaded, targets of its kinds stay, but cannot be connected to.
+
+The database holds the settings, and for secrets only a reference name. The values
+are in the target vault, see [secrets.md](secrets.md).
+
+**Ping** (`core/ping.py`) sends ICMP echo requests every minute to the targets that
+ask for it, and right after a change. A target is down after three without an
+answer. The latest result is kept in memory only. It uses unprivileged ICMP
+sockets, which need no capability but must be allowed by the kernel setting
+`net.ipv4.ping_group_range`. Docker allows them by default. Where they are not
+allowed, such as on Windows, the status is *unavailable* rather than *down*.
 
 `InventorySource` plugins can supply more targets. Those are read-only in
 Majakka, kept in memory and read again on every refresh. The bundled

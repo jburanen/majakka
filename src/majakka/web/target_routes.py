@@ -7,32 +7,19 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from pydantic import ValidationError
+from starlette.datastructures import FormData
 
 from majakka.core.auth.models import Principal, Role
 from majakka.core.host_keys import KeySource
 from majakka.core.inventory import TargetError, TargetSpec
-from majakka.core.models import Target, TargetKind
+from majakka.core.models import Target
+from majakka.core.plugins.kinds import LINUX, FieldType, TargetKindSpec
 from majakka.core.runtime import Runtime
 from majakka.web import render
 from majakka.web.security import flash, require_page, verify_csrf
 
 router = APIRouter(include_in_schema=False)
 Writer = Annotated[Principal, Depends(require_page(Role.READ_WRITE))]
-
-EMPTY = {
-    "id": "",
-    "name": "",
-    "kind": "host",
-    "address": "",
-    "port": "",
-    "transport": "ssh",
-    "username": "",
-    "credential_ref": "",
-    "auth": "key",
-    "skip_host_key": "",
-    "groups": "",
-    "tags": "",
-}
 
 
 def _rt(request: Request) -> Runtime:
@@ -47,51 +34,17 @@ def _own_target(request: Request, target_id: str) -> Target:
     return target
 
 
-def _values(target: Target) -> dict[str, str]:
-    c = target.connection
-    return {
-        "id": target.id,
-        "name": target.name,
-        "kind": target.kind.value,
-        "address": c.address,
-        "port": str(c.port or ""),
-        "transport": c.transport,
-        "username": c.username or "",
-        "credential_ref": c.credential_ref or "",
-        "auth": str(c.options.get("auth", "key")),
-        "skip_host_key": "" if c.verify_host_key else "on",
-        "groups": ", ".join(target.groups),
-        "tags": ", ".join(target.tags),
-    }
-
-
 def _labels(text: str) -> list[str]:
     return [part.strip() for part in text.split(",") if part.strip()]
 
 
-def _spec(values: dict[str, str], options: dict[str, Any]) -> TargetSpec:
-    # Options without a field here were set through the API: keep them.
-    options = {k: v for k, v in options.items() if k != "auth"}
-    if values["auth"] == "password":
-        options["auth"] = "password"
-    connection = {k: values[k] or None for k in ("port", "username", "credential_ref")}
-    return TargetSpec.model_validate(
-        {
-            "id": values["id"] or None,
-            "name": values["name"],
-            "kind": values["kind"],
-            "connection": {
-                **connection,
-                "address": values["address"],
-                "transport": values["transport"],
-                # Named after the exception, so that a missing field means "check".
-                "verify_host_key": not values["skip_host_key"],
-                "options": options,
-            },
-            "groups": _labels(values["groups"]),
-            "tags": _labels(values["tags"]),
-        }
-    )
+def _settings(form: FormData, kind: TargetKindSpec) -> dict[str, Any]:
+    """The fields of the chosen kind. The form has those of every kind."""
+    out: dict[str, Any] = {}
+    for f in kind.fields:
+        name = f"{kind.id}.{f.name}"
+        out[f.name] = name in form if f.type is FieldType.BOOL else str(form.get(name, ""))
+    return out
 
 
 def _messages(exc: ValidationError) -> list[str]:
@@ -99,23 +52,24 @@ def _messages(exc: ValidationError) -> list[str]:
     for e in exc.errors():
         field = next((p for p in reversed(e["loc"]) if isinstance(p, str)), "target")
         text = e["msg"].removeprefix("Value error, ")
-        out.append(f"{field.replace('_', ' ').capitalize()}: {text}")
+        out.append(f"{field.capitalize()}: {text}")
     return out
 
 
 async def _form(
     request: Request,
-    values: dict[str, str],
-    target_id: str | None,
+    values: dict[str, Any],
+    target: Target | None,
     errors: list[str] | None = None,
 ) -> Response:
+    """``values``: name, address, kind, ping ("yes", "no" or ""), tags, settings."""
     return await render(
         request,
         "target.html",
         status_code=400 if errors else 200,
         v=values,
-        target_id=target_id,
-        kinds=list(TargetKind),
+        target=target,
+        kinds=_rt(request).inventory.kinds.all(),
         errors=errors or [],
     )
 
@@ -123,27 +77,30 @@ async def _form(
 async def _save(request: Request, target: Target | None) -> Response:
     await verify_csrf(request)
     form = await request.form()
-    values = {f: str(form.get(f, "")).strip() for f in EMPTY}
     rt = _rt(request)
-    target_id = None
-    if target is not None:
-        target_id = values["id"] = target.id
+    values: dict[str, Any] = {
+        k: str(form.get(k, "")).strip() for k in ("name", "address", "kind", "ping", "tags")
+    }
+    kind = rt.inventory.kinds.get(values["kind"])
+    values["settings"] = _settings(form, kind) if kind else {}
     try:
-        spec = _spec(values, target.connection.options if target else {})
-        if target_id is None:
+        spec = TargetSpec.model_validate(
+            {
+                **values,
+                "ping": {"yes": True, "no": False}.get(values["ping"]),
+                "tags": _labels(values["tags"]),
+            }
+        )
+        if target is None:
             saved = await rt.inventory.create(spec)
         else:
-            saved = await rt.inventory.update(target_id, spec)
+            saved = await rt.inventory.update(target.id, spec)
     except ValidationError as exc:
-        return await _form(request, values, target_id, _messages(exc))
+        return await _form(request, values, target, _messages(exc))
     except TargetError as exc:
-        return await _form(request, values, target_id, [str(exc)])
+        return await _form(request, values, target, exc.messages)
     flash(request, f"Saved {saved.name}.", "success")
-    c = saved.connection
-    ref = c.credential_ref
-    if ref and not rt.secrets.exists(ref):
-        flash(request, f"There is no secret named {ref} yet, so connecting will fail.", "warning")
-    if c.transport == "ssh" and c.verify_host_key:
+    if saved.connection.transport == "ssh" and saved.connection.verify_host_key:
         _, source = await rt.host_keys.known(saved)
         if source is KeySource.NONE:
             # Majakka cannot connect before its key is accepted: go there next.
@@ -153,7 +110,8 @@ async def _save(request: Request, target: Target | None) -> Response:
 
 @router.get("/targets/new", response_class=HTMLResponse)
 async def new_target(request: Request, _: Writer) -> Response:
-    return await _form(request, EMPTY, None)
+    values = {"name": "", "address": "", "kind": LINUX.id, "ping": "yes", "tags": ""}
+    return await _form(request, {**values, "settings": {}}, None)
 
 
 @router.post("/targets/new")
@@ -163,7 +121,16 @@ async def create_target(request: Request, _: Writer) -> Response:
 
 @router.get("/targets/{target_id}/edit", response_class=HTMLResponse)
 async def edit_target(request: Request, target_id: str, _: Writer) -> Response:
-    return await _form(request, _values(_own_target(request, target_id)), target_id)
+    target = _own_target(request, target_id)
+    values = {
+        "name": target.name,
+        "address": target.connection.address,
+        "kind": target.kind,
+        "ping": "yes" if target.ping else "no",
+        "tags": ", ".join(target.tags),
+        "settings": target.settings,
+    }
+    return await _form(request, values, target)
 
 
 @router.post("/targets/{target_id}/edit")

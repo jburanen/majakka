@@ -1,14 +1,12 @@
 {% extends "base.html" %}
 {% block title %}Authentication · Majakka{% endblock %}
 {% block content %}
-<div class="page-head"><h1>Authentication</h1></div>
-
 <section class="card">
   <h2>Login methods</h2>
   <p class="help">Password sign-ins try local accounts first, then each enabled LDAP directory in order.
     OIDC and SAML appear as buttons on the sign-in page.</p>
   {% if providers %}
-  <table>
+  <div class="table-wrap"><table>
     <thead><tr><th>Name</th><th>Type</th><th>Status</th><th>Read-only groups</th><th>Read-write groups</th></tr></thead>
     <tbody>
     {% for p in providers %}
@@ -23,7 +21,7 @@
       </tr>
     {% endfor %}
     </tbody>
-  </table>
+  </table></div>
   {% else %}
   <p class="warn">No login methods yet. Local accounts are the only way in.</p>
   {% endif %}
@@ -34,7 +32,7 @@
   <h2>Local accounts</h2>
   <p class="help">A fallback for labs without a directory, plus break-glass access when the directory
     or identity provider is down. At least one enabled read-write break-glass account always remains.</p>
-  <table>
+  <div class="table-wrap"><table>
     <thead><tr><th>Username</th><th>Name</th><th>Role</th><th>Flags</th><th>Last sign-in</th></tr></thead>
     <tbody>
     {% for u in users %}
@@ -47,7 +45,7 @@
       </tr>
     {% endfor %}
     </tbody>
-  </table>
+  </table></div>
 
   <details>
     <summary>Add a local account</summary>

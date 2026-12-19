@@ -1,4 +1,4 @@
-"""Settings pages, one per section of the menu in ``nav.SETTINGS_NAV``. Read-write only."""
+"""The general and reverse proxy sections of Settings. Read-write only."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from majakka.core.runtime import Runtime
 from majakka.core.system import MAX_SESSION_HOURS
 from majakka.log import LEVELS
 from majakka.web import render
-from majakka.web.nav import SETTINGS, SETTINGS_NAV
+from majakka.web.nav import settings_for
 from majakka.web.security import (
     PEER_KEY,
     client_address,
@@ -23,6 +23,7 @@ from majakka.web.security import (
 )
 
 router = APIRouter(include_in_schema=False)
+Reader = Annotated[Principal, Depends(require_page(Role.READ_ONLY))]
 Writer = Annotated[Principal, Depends(require_page(Role.READ_WRITE))]
 
 
@@ -30,30 +31,26 @@ def _rt(request: Request) -> Runtime:
     return request.app.state.runtime  # type: ignore[no-any-return]
 
 
-async def _section(
-    request: Request, href: str, template: str, error: str = "", **values: Any
-) -> Response:
+async def _section(request: Request, template: str, error: str = "", **values: Any) -> Response:
     return await render(
         request,
         template,
         status_code=400 if error else 200,
-        settings_nav=SETTINGS_NAV,
-        section=SETTINGS[href],
         errors=[error] if error else [],
         **values,
     )
 
 
 @router.get("/settings")
-async def settings(_: Writer) -> Response:
-    return RedirectResponse(SETTINGS_NAV[0].entries[0].href, 303)
+async def settings(principal: Reader) -> Response:
+    """The first section that this user can open."""
+    return RedirectResponse(settings_for(principal)[0].entries[0].href, 303)
 
 
 # ------------------------------------------------------------------ general
 async def _general(request: Request, hours: str, level: str, error: str = "") -> Response:
     return await _section(
         request,
-        "/settings/general",
         "settings/general.html",
         error,
         session_hours=hours,
@@ -89,7 +86,6 @@ async def _proxy(request: Request, mode: str, listed: str, error: str = "") -> R
     peer = request.scope.get(PEER_KEY) or "unknown"
     return await _section(
         request,
-        "/settings/proxy",
         "settings/proxy.html",
         error,
         mode=mode,

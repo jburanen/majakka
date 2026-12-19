@@ -146,6 +146,26 @@
     el.textContent = `${date} ${time} ${zone?.value ?? ""}`.trim();
   }
 
+  // The target form has the settings of every kind: show those of the chosen one,
+  // and fields with data-when only for the choices they belong to.
+  const kindSelect = document.querySelector("[data-kind-select]");
+  if (kindSelect) {
+    const form = kindSelect.form;
+    const sync = () => {
+      for (const set of form.querySelectorAll("[data-kind]")) {
+        set.hidden = set.disabled = set.dataset.kind !== kindSelect.value;
+        for (const field of set.querySelectorAll("[data-when]")) {
+          const when = Object.entries(JSON.parse(field.dataset.when));
+          const chosen = (name) => form.elements[`${set.dataset.kind}.${name}`].value;
+          field.hidden = !when.every(([name, value]) => chosen(name) === value);
+          for (const el of field.querySelectorAll("input, select, textarea")) el.disabled = field.hidden;
+        }
+      }
+    };
+    form.addEventListener("change", sync);
+    sync();
+  }
+
   // <input type="checkbox" data-select-all="name"> ticks every checkbox of that name.
   for (const all of document.querySelectorAll("[data-select-all]")) {
     const boxes = [...document.getElementsByName(all.dataset.selectAll)];

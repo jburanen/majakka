@@ -12,7 +12,7 @@ from conftest import ADMIN_PASSWORD, csrf_from, login
 from majakka.config import Settings
 from majakka.log import get_logger, set_level
 from majakka.main import create_app
-from majakka.web.nav import SETTINGS, SETTINGS_NAV
+from majakka.web.nav import SETTINGS_NAV
 
 
 @pytest.fixture(autouse=True)
@@ -115,12 +115,23 @@ def test_sign_in_still_works_after_a_change(client: TestClient) -> None:
 
 
 def test_menu(client: TestClient) -> None:
-    assert str(client.get("/settings").url).endswith(SETTINGS_NAV[0].entries[0].href)
-    for href, item in SETTINGS.items():
-        page = client.get(href).text
-        assert f"<h2>{item.label}</h2>" in page
+    assert str(client.get("/settings").url).endswith("/settings/general")
+    items = [i for g in SETTINGS_NAV for i in g.entries]
+    # A page below a section shows the menu too.
+    pages = {i.href: i.href for i in items} | {"/settings/auth/users/admin": "/settings/auth"}
+    for path, section in pages.items():
+        page = client.get(path).text
         assert page.count('aria-current="true"') == 1
-        assert f'<a href="{href}" aria-current="true">' in page
-        # In the sidebar, Settings is marked and Authentication is not.
+        assert f'<a href="{section}" aria-current="true">' in page
         assert page.count('aria-current="page"') == 1
         assert 'title="Settings" aria-current="page"' in page
+    assert 'class="settings-nav"' not in client.get("/targets").text
+
+
+def test_menu_follows_the_role(reader_client: TestClient) -> None:
+    page = reader_client.get("/settings")
+    assert str(page.url).endswith("/settings/host-keys")
+    menu = page.text[page.text.index('class="settings-nav"') : page.text.index("settings-body")]
+    assert menu.count("<a ") == 1
+    denied = reader_client.get("/settings/auth")
+    assert denied.status_code == 403 and 'class="settings-nav"' not in denied.text

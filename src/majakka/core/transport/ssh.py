@@ -42,12 +42,12 @@ class SSHTransport(Transport):
             "connect_timeout": c.options.get("connect_timeout", 15),
         }
         if c.credential_ref:
-            # options.auth: "key" (default) -> secret is a private-key file;
-            #               "password"      -> secret is a password string.
+            # options.auth: "key" (default) or "password" says what the secret is.
+            secret = secrets.get(c.credential_ref).reveal()
             if c.options.get("auth", "key") == "password":
-                kwargs["password"] = secrets.get(c.credential_ref).reveal()
+                kwargs["password"] = secret
             else:
-                kwargs["client_keys"] = [str(secrets.path(c.credential_ref))]
+                kwargs["client_keys"] = [asyncssh.import_private_key(secret + "\n")]
         try:
             conn = await asyncssh.connect(**kwargs)
         except (asyncssh.HostKeyNotVerifiable, asyncssh.KeyExchangeFailed) as exc:

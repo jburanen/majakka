@@ -15,6 +15,7 @@ from majakka.core.events import EventBus
 from majakka.core.host_keys import HostKeyService
 from majakka.core.inventory import InventoryService
 from majakka.core.jobs import JobEngine
+from majakka.core.ping import PingMonitor
 from majakka.core.plugins.base import PluginContext
 from majakka.core.plugins.manager import PluginManager
 from majakka.core.proxies import ProxyService
@@ -43,6 +44,7 @@ class Runtime:
     proxies: ProxyService
     system: SystemSettings
     master_key: bytes
+    pings: PingMonitor
 
     @classmethod
     def build(cls, settings: Settings) -> Runtime:
@@ -52,9 +54,10 @@ class Runtime:
         toasts = ToastService()
         master_key = load_master_key(settings.secrets_dir, settings.data_dir)
         vault = SecretVault(settings.data_dir / "vault", master_key)
-        # Plugins and transports see Docker/env secrets only; the vault (which
-        # holds login-method credentials) is reserved for the auth service.
-        secrets = SecretStore(settings.secrets_dir)
+        # Plugins and transports get the credentials of targets. The vault with
+        # those of login methods is reserved for the auth service.
+        target_vault = SecretVault(settings.data_dir / "target-vault", master_key)
+        secrets = SecretStore(settings.secrets_dir, target_vault)
         auth_secrets = SecretStore(settings.secrets_dir, vault)
         host_keys = HostKeyService(db, audit, settings.ssh_known_hosts)
         transports = TransportFactory(secrets, host_keys)
@@ -77,7 +80,9 @@ class Runtime:
             disabled=settings.plugins.disabled,
             directory=settings.plugins.directory,
         )
-        inventory = InventoryService(plugins, db, audit)
+        inventory = InventoryService(plugins, db, audit, secrets)
+        pings = PingMonitor(inventory)
+        inventory.on_change = pings.check_soon
         jobs = JobEngine(db, events, inventory, plugins, audit, settings.max_concurrency)
         system = SystemSettings(db, audit, settings)
         auth = AuthService(db, auth_secrets, audit, settings.base_url, system)
@@ -98,6 +103,7 @@ class Runtime:
             ProxyService(db, audit),
             system,
             master_key,
+            pings,
         )
 
     async def start(self) -> None:
@@ -108,8 +114,10 @@ class Runtime:
         await self.plugins.load_all()
         await self.inventory.refresh()
         self.audit.start()
+        self.pings.start()
 
     async def stop(self) -> None:
+        await self.pings.stop()
         await self.audit.stop()
         await self.plugins.unload_all()
         await self.db.close()

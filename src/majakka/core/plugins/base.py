@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, Protocol
 from pydantic import BaseModel, Field, model_validator
 
 from majakka.core.models import ToastLevel
+from majakka.core.plugins.kinds import TargetKindSpec
 from majakka.core.plugins.panels import ActionResult, PanelContent, PanelSpec
 
 if TYPE_CHECKING:
@@ -25,9 +26,9 @@ if TYPE_CHECKING:
     from majakka.core.transport import TransportFactory
 
 # Bump the major number on any breaking change to the plugin-facing API
-# (this module, capabilities.py, panels.py, core/models.py, PluginContext),
+# (this module, capabilities.py, kinds.py, panels.py, core/models.py, PluginContext),
 # and the minor number when something is added.
-PLUGIN_API_VERSION = "1.3"
+PLUGIN_API_VERSION = "2.0"
 
 
 class PluginTier(StrEnum):
@@ -54,11 +55,15 @@ class PluginManifest(BaseModel):
     config_schema: dict[str, Any] | None = None
     # Dashboard panels this plugin offers; leave empty for none.
     panels: list[PanelSpec] = Field(default_factory=list)
+    # Kinds of targets this plugin adds, next to Linux and Windows.
+    target_kinds: list[TargetKindSpec] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def _unique_panels(self) -> PluginManifest:
         if len({p.id for p in self.panels}) != len(self.panels):
             raise ValueError("panel ids must be unique within a plugin")
+        if len({k.id for k in self.target_kinds}) != len(self.target_kinds):
+            raise ValueError("target kind ids must be unique within a plugin")
         return self
 
 

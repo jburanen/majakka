@@ -1,6 +1,8 @@
 {% extends "base.html" %}
+{% from "_icons.html" import icon %}
 {% block title %}Targets · Majakka{% endblock %}
 {% block content %}
+{% set ping_looks = {'up': ('ok', 'check'), 'down': ('failed', 'x'), 'waiting': ('', 'clock'), 'unavailable': ('warning', 'alert')} %}
 {% set writer = principal.can_write() %}
 <div class="page-head">
   <h1>Targets</h1>
@@ -22,20 +24,22 @@
     <div class="table-wrap"><table>
       <thead><tr>
         {% if writer %}<th class="tick"><input type="checkbox" data-select-all="target" aria-label="Select all targets"></th>{% endif %}
-        <th>Name</th><th>Kind</th><th>Address</th><th>Transport</th><th>Host key</th><th>Groups</th><th>Tags</th><th>Source</th>
+        <th>Name</th><th>Ping</th><th>Kind</th><th>Address</th><th>Host key</th><th>Tags</th><th>Source</th>
       </tr></thead>
       <tbody>
       {% for t in targets %}
         <tr>
           {% if writer %}<td class="tick"><input type="checkbox" name="target" value="{{ t.id }}" aria-label="Select {{ t.name }}"></td>{% endif %}
           <td><strong>{% if writer and is_own(t.id) %}<a href="/targets/{{ t.id }}/edit">{{ t.name }}</a>{% else %}{{ t.name }}{% endif %}</strong></td>
-          <td>{{ t.kind.value | replace('_', ' ') }}</td>
+          <td>{% set ping = ping_status(t) %}{% if ping %}{% set look = ping_looks[ping.state.value] %}
+            <span class="status {{ look[0] }}" title="{{ ping.message or ('Checked ' ~ (ping.checked_at | utc) if ping.checked_at else 'No result yet') }}">{{ icon(look[1]) }}{{ ping.state.value }}
+            {%- if ping.latency_ms is not none %} <small class="muted">{{ ping.latency_ms }} ms</small>{% endif %}</span>
+            {%- else %}<span class="muted">off</span>{% endif %}</td>
+          <td>{{ kind_label(t.kind) }}</td>
           <td><code>{{ t.connection.address }}{% if t.connection.port %}:{{ t.connection.port }}{% endif %}</code></td>
-          <td>{{ t.connection.transport }}</td>
           <td class="nowrap">{% if t.connection.transport == 'ssh' %}<a href="/targets/{{ t.id }}/host-keys">
             {%- if not t.connection.verify_host_key %}not checked{% elif host_keys[t.id][1].value == 'none' %}none trusted{% else %}trusted{% endif %}</a>{% else %}-{% endif %}</td>
-          <td>{% for g in t.groups %}<span class="tag">{{ g }}</span>{% endfor %}</td>
-          <td>{% for g in t.tags %}<span class="tag">{{ g }}</span>{% endfor %}</td>
+          <td>{% for g in t.tags + t.groups %}<span class="tag">{{ g }}</span>{% endfor %}</td>
           <td>{{ t.source }}</td>
         </tr>
       {% endfor %}

@@ -1,0 +1,135 @@
+"""The kinds that are available now, and checking a target's settings against its kind."""
+
+from __future__ import annotations
+
+from collections.abc import Collection, Mapping
+from dataclasses import dataclass, field
+from typing import Any
+
+import asyncssh
+
+from majakka.core.models import Connection
+from majakka.core.plugins.kinds import CORE_KINDS, FieldType, KindField, TargetKindSpec
+from majakka.core.plugins.manager import PluginManager
+
+MAX_TEXT = 1000
+MAX_SECRET = 64_000
+
+
+class KindRegistry:
+    """Core's kinds, and those of the plugins that are loaded."""
+
+    def __init__(self, plugins: PluginManager) -> None:
+        self._plugins = plugins
+
+    def all(self) -> dict[str, TargetKindSpec]:
+        found = dict(CORE_KINDS)
+        for loaded in self._plugins.plugins.values():
+            found.update({k.id: k for k in loaded.instance.manifest.target_kinds})
+        return found
+
+    def get(self, kind: str) -> TargetKindSpec | None:
+        return self.all().get(kind)
+
+    def label(self, kind: str) -> str:
+        spec = self.get(kind)
+        return spec.label if spec else f"{kind} (plugin not loaded)"
+
+
+@dataclass
+class Checked:
+    settings: dict[str, Any] = field(default_factory=dict)
+    new_secrets: dict[str, str] = field(default_factory=dict)  # value, or "secret:<name>"
+    kept_secrets: list[str] = field(default_factory=list)
+    errors: list[str] = field(default_factory=list)
+
+
+def check(spec: TargetKindSpec, given: Mapping[str, Any], saved: Collection[str]) -> Checked:
+    """Check and complete the settings. ``saved``: secrets that may be left out."""
+    out = Checked()
+    names = {f.name for f in spec.fields}
+    out.errors += [f"{spec.label} has no setting {n[:40]}." for n in given if n not in names]
+    for f in spec.fields:
+        if any(out.settings.get(k) != v for k, v in f.when.items()):
+            continue  # not asked for
+        value = given.get(f.name)
+        if isinstance(value, str):
+            value = value.replace("\r\n", "\n").strip()
+        missing = value is None or value == ""
+        try:
+            if f.is_secret:
+                if not missing:
+                    out.new_secrets[f.name] = _secret(f, value)
+                elif f.name in saved:
+                    out.kept_secrets.append(f.name)
+                elif f.required:
+                    raise ValueError("enter a value")
+            elif not missing:
+                out.settings[f.name] = _plain(f, value)
+            elif f.default is not None:
+                out.settings[f.name] = f.default
+            elif f.required:
+                raise ValueError("enter a value")
+        except ValueError as exc:
+            out.errors.append(f"{f.label}: {exc}")
+    return out
+
+
+def _plain(f: KindField, value: Any) -> str | int | bool:
+    if f.type is FieldType.BOOL:
+        if not isinstance(value, bool):
+            raise ValueError("choose yes or no")
+        return value
+    if f.type is FieldType.NUMBER:
+        if isinstance(value, str) and value.isascii() and value.isdecimal() and len(value) < 16:
+            value = int(value)
+        if not isinstance(value, int) or isinstance(value, bool):
+            raise ValueError("enter a whole number")
+        if (f.min is not None and value < f.min) or (f.max is not None and value > f.max):
+            raise ValueError(f"enter a number from {f.min} to {f.max}")
+        return value
+    if not isinstance(value, str):
+        raise ValueError("enter text")
+    if f.type is FieldType.SELECT and value not in f.choices:
+        raise ValueError("choose one from the list")
+    if len(value) > MAX_TEXT or not value.isprintable():
+        raise ValueError("is too long or has characters that are not allowed")
+    return value
+
+
+def _secret(f: KindField, value: Any) -> str:
+    # The messages must not repeat the value.
+    if not isinstance(value, str):
+        raise ValueError("enter text")
+    if len(value) > MAX_SECRET:
+        raise ValueError("is too long")
+    if f.type is FieldType.SSH_KEY and not value.startswith("secret:"):
+        try:
+            asyncssh.import_private_key(value + "\n")
+        except (asyncssh.KeyImportError, asyncssh.KeyEncryptionError) as exc:
+            if "passphrase" in str(exc).lower():
+                raise ValueError("has a passphrase. Enter a key without one") from None
+            raise ValueError("is not a private key that Majakka can read") from None
+    return value
+
+
+def connection_for(
+    spec: TargetKindSpec | None, address: str, settings: Mapping[str, Any], refs: Mapping[str, str]
+) -> Connection:
+    """How transports reach the target, from the settings with well-known names."""
+    if spec is None:
+        return Connection(transport="unknown", address=address)
+    in_use = [f.name for f in spec.fields if f.name in refs]
+    return Connection(
+        transport=spec.transport,
+        address=address,
+        port=_if(settings.get("port"), int),
+        username=_if(settings.get("username"), str),
+        credential_ref=refs[in_use[0]] if in_use else None,
+        verify_host_key=settings.get("skip_host_key_check") is not True,
+        options={"auth": settings["auth"]} if "auth" in settings else {},
+    )
+
+
+def _if(value: Any, type_: type) -> Any:
+    return value if isinstance(value, type_) else None

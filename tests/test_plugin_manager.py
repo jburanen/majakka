@@ -63,3 +63,25 @@ async def test_disabled_plugin_skipped(tmp_path: Path) -> None:
     await pm.load_all()
     assert "apt" not in pm.plugins
     assert "static_inventory" in pm.plugins
+
+
+TAKEN_KIND = """
+from majakka.core.plugins import Plugin, PluginManifest, TargetKindSpec
+
+class P(Plugin):
+    manifest = PluginManifest(
+        id="clash", name="Clash", version="1",
+        target_kinds=[TargetKindSpec(id="linux", label="Other Linux")],
+    )
+
+PLUGIN = P
+"""
+
+
+async def test_a_plugin_cannot_replace_a_target_kind(tmp_path: Path) -> None:
+    (tmp_path / "clash").mkdir()
+    (tmp_path / "clash" / "__init__.py").write_text(TAKEN_KIND)
+    pm = PluginManager(_factory(tmp_path), directory=tmp_path, enabled=["clash"])
+    await pm.load_all()
+    assert "clash" not in pm.plugins
+    assert "target kinds already exist" in pm.errors[0].error

@@ -8,18 +8,22 @@ Config (``plugins.config.static_inventory`` in majakka.yaml):
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import yaml
 
 from majakka.core.models import Target
 from majakka.core.plugins import Plugin, PluginManifest, PluginTier
 
+# Kinds from before 0.1.8, which Majakka no longer has.
+OLD_KINDS = {"host", "hypervisor", "appliance", "container_host", "service"}
+
 
 class StaticInventoryPlugin(Plugin):
     manifest = PluginManifest(
         id="static_inventory",
         name="Static inventory",
-        version="0.1.1",
+        version="0.1.2",
         description="Optional: extra, read-only targets from a YAML file.",
         tier=PluginTier.CORE,
     )
@@ -41,6 +45,7 @@ class StaticInventoryPlugin(Plugin):
                 Target.model_validate(
                     {
                         **raw,
+                        "kind": _kind(raw.get("kind"), conn),
                         "connection": conn,
                         "tags": sorted(set(defaults.get("tags", [])) | set(raw.get("tags", []))),
                         "source": self.manifest.id,
@@ -48,6 +53,12 @@ class StaticInventoryPlugin(Plugin):
                 )
             )
         return targets
+
+
+def _kind(given: str | None, connection: dict[str, Any]) -> str:
+    if given and given not in OLD_KINDS:
+        return given
+    return "windows" if connection.get("transport") == "winrm" else "linux"
 
 
 PLUGIN = StaticInventoryPlugin

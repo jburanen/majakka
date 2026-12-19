@@ -121,7 +121,6 @@ def test_settings_page(client: TestClient, settings: Settings) -> None:
 def test_settings_need_read_write(reader_client: TestClient) -> None:
     assert reader_client.get("/settings/proxy").status_code == 403
     assert reader_client.post("/settings/proxy").status_code == 403
-    assert 'title="Settings"' not in reader_client.get("/").text
 
 
 @pytest.mark.parametrize(

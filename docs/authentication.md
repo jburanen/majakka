@@ -5,10 +5,10 @@ requires a signed-in user. People sign in with one of these methods:
 
 | Method | How users sign in | Configure in |
 |---|---|---|
-| **LDAP / Active Directory** | Directory username + password on the Majakka sign-in form | Wizard or *Authentication* |
-| **OpenID Connect (OIDC)** | "Sign in with …" button, redirected to your IdP | Wizard or *Authentication* |
-| **SAML 2.0** | "Sign in with …" button, redirected to your IdP | Wizard or *Authentication* |
-| **Local accounts** | Username + password stored in Majakka | Wizard or *Authentication* |
+| **LDAP / Active Directory** | Directory username + password on the Majakka sign-in form | Wizard or *Settings → Authentication* |
+| **OpenID Connect (OIDC)** | "Sign in with …" button, redirected to your IdP | Wizard or *Settings → Authentication* |
+| **SAML 2.0** | "Sign in with …" button, redirected to your IdP | Wizard or *Settings → Authentication* |
+| **Local accounts** | Username + password stored in Majakka | Wizard or *Settings → Authentication* |
 
 **Use a directory or identity provider where you have one.** Majakka will then
 follow your organisation's joiners and leavers, password policy and MFA. Local
@@ -60,7 +60,7 @@ rechecked on every request, so disabling or deleting one takes effect at once.
    UI will keep recommending that you connect a directory or provider.
 5. Finish, then sign in.
 
-You can change all of this later under **Authentication** (read-write users only).
+You can change all of this later under **Settings → Authentication** (read-write users only).
 
 ## Majakka's address
 
@@ -197,7 +197,7 @@ API token for this, and the file holds no secrets.
    method appear on the sign-in page.
 
 If you stop before step 4, the method shows as *not connected* under
-**Authentication**, with a link to continue. If Authentik uses a certificate the
+**Settings → Authentication**, with a link to continue. If Authentik uses a certificate the
 container doesn't trust, connecting fails with an error.
 
 To change attribute names, the client ID or other details, use the Authentik

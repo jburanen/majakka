@@ -222,7 +222,7 @@ class DashboardService:
             return await self._overview()
         if panel_id == "jobs":
             return await self._recent_jobs()
-        kinds = Counter(t.kind.value.replace("_", " ") for t in self._inventory.all())
+        kinds = Counter(self._inventory.kinds.label(t.kind) for t in self._inventory.all())
         return PanelContent(
             blocks=[
                 Table(

@@ -13,7 +13,8 @@ defaults:
 targets:
   - id: web01
     name: web01.example.lan
-    kind: host
+    kind: linux                     # linux (default), windows, or a kind from a plugin
+    ping: true                      # default: false
     connection:
       address: 192.0.2.10
     tags: [apt]
@@ -21,7 +22,7 @@ targets:
 
   - id: pve01
     name: pve01.example.lan
-    kind: hypervisor
+    kind: linux
     connection:
       address: 192.0.2.20
       port: 22

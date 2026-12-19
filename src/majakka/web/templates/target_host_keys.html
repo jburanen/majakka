@@ -59,10 +59,10 @@
   {% endif %}
   {% if source != 'none' %}
   <p class="help">{% if source == 'file' %}From the <code>known_hosts</code> file{% if not known %}, through a certificate authority{% endif %}. A key you accept here is used instead.
-    {%- else %}Stored in Majakka. Delete or import keys under <a href="/host-keys">Host keys</a>.{% endif %}</p>
+    {%- else %}Stored in Majakka. Delete or import keys under <a href="/settings/host-keys">Host keys</a>.{% endif %}</p>
   {% else %}
   <p class="muted">No key yet{% if target.connection.verify_host_key %}, so Majakka does not connect{% endif %}.
-    {% if writer %}Fetch the host key and accept it, or <a href="/host-keys">import it</a>.{% endif %}</p>
+    {% if writer %}Fetch the host key and accept it, or <a href="/settings/host-keys">import it</a>.{% endif %}</p>
   {% endif %}
 </section>
 {% endblock %}

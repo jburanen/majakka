@@ -10,6 +10,36 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.1.8] - 2026-12-19
+
+### Added
+- [core] Targets have a kind that decides which settings they need. Linux takes an SSH username with a private key
+  or password, Windows takes a username and password for the WinRM API (no plugin uses it yet).
+- [core] Plugins can add target kinds with their own settings (`target_kinds` in the manifest).
+  `GET /api/target-kinds` lists the available ones.
+- [core] SSH keys and passwords of targets are entered in the web UI or API and stored encrypted, apart from those
+  of login methods. `secret:<name>` uses a Docker secret instead.
+- [core] Ping: each target has a yes/no choice, and the target list and API show whether it answers.
+
+### Changed
+- [core] Plugin API 2.0. `TargetKind` is gone and `Target.kind` is the id of a kind. `Target` has the new fields
+  `ping`, `settings` and `secret_refs`. Plugins written for 1.x must be updated, and do not load until then.
+- [core] `/api/targets` takes `address`, `ping` and `settings` instead of `connection`. `ping` is required.
+- [core] Existing targets become Linux or Windows targets, with ping off and their groups added to their tags.
+- [modular:static_inventory] 0.1.2: the former kinds in `inventory.yaml` are read as Linux or Windows.
+
+### Removed
+- [core] Groups of targets defined in Majakka. Use tags.
+
+### Security
+- [core] API errors about invalid input no longer repeat the input, which can hold a password.
+
+## [0.1.7] - 2026-12-19
+
+### Changed
+- [core] Authentication and Host keys are sections of the Settings page instead of entries in the sidebar. Their
+  forms show the settings menu too. Each user sees the sections their role can open.
+
 ## [0.1.6] - 2026-12-19
 
 ### Added

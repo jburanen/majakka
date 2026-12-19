@@ -1,52 +1,76 @@
 {% extends "base.html" %}
 {% from "_macros.html" import errors as error_list %}
-{% set title = 'Target: ' ~ v.name if target_id else 'Add a target' %}
+{% set title = 'Target: ' ~ target.name if target else 'Add a target' %}
 {% block title %}{{ title }} · Majakka{% endblock %}
 {% block content %}
-{% macro text(name, label, help='', required=false, placeholder='') %}
-<div class="field"><label for="f-{{ name }}">{{ label }}{% if required %} <span class="req">*</span>{% endif %}</label>
-  <input id="f-{{ name }}" type="text" name="{{ name }}" value="{{ v[name] }}" placeholder="{{ placeholder }}"{% if required %} required{% endif %}>
-  {% if help %}<p class="help">{{ help }}</p>{% endif %}</div>
+{# One setting of a kind. majakka.js shows the fields of the chosen kind, and those with data-when. #}
+{% macro kind_field(kind, f) %}
+{% set name = kind.id ~ '.' ~ f.name %}
+{% set chosen = kind.id == v.kind %}
+{% set value = v.settings.get(f.name) if chosen and not f.is_secret else none %}
+{% set value = f.default if value is none else value %}
+{% set saved = target and target.kind == kind.id and f.name in target.secret_refs %}
+<div class="field{% if f.type == 'bool' %} bool{% endif %}"{% if f.when %} data-when="{{ f.when | tojson | forceescape }}"{% endif %}>
+  {% if f.type == 'bool' %}
+  <label><input type="checkbox" name="{{ name }}" {% if value %}checked{% endif %}> {{ f.label }}</label>
+  {% else %}
+  <label for="f-{{ name }}">{{ f.label }}{% if f.required %} <span class="req">*</span>{% endif %}</label>
+  {% if f.type == 'select' %}
+  <select id="f-{{ name }}" name="{{ name }}">
+    {% for c, label in f.choices.items() %}<option value="{{ c }}" {% if c == value %}selected{% endif %}>{{ label }}</option>{% endfor %}
+  </select>
+  {% elif f.type in ('ssh_key', 'secret_text') %}
+  <textarea id="f-{{ name }}" name="{{ name }}" rows="4" autocomplete="off" spellcheck="false" placeholder="{{ '(saved: leave empty to keep)' if saved else f.placeholder }}"></textarea>
+  {% elif f.type == 'secret' %}
+  <input id="f-{{ name }}" type="password" name="{{ name }}" autocomplete="new-password" placeholder="{{ '(saved: leave empty to keep)' if saved else f.placeholder }}">
+  {% else %}
+  <input id="f-{{ name }}" type="{{ 'number' if f.type == 'number' else 'text' }}" name="{{ name }}" value="{{ '' if value is none else value }}" placeholder="{{ f.placeholder }}" autocomplete="off"
+    {%- if f.min is not none %} min="{{ f.min }}"{% endif %}{% if f.max is not none %} max="{{ f.max }}"{% endif %}>
+  {% endif %}
+  {% endif %}
+  {% if f.help %}<p class="help">{{ f.help }}</p>{% endif %}
+  {% if f.is_secret %}<p class="help">Stored encrypted. Or enter <code>secret:&lt;name&gt;</code> to use a Docker secret.</p>{% endif %}
+</div>
 {% endmacro %}
-<div class="page-head"><h1>{{ title }}</h1></div>
+<div class="page-head"><h1>{{ title }}</h1>
+  {% if target and target.connection.transport == 'ssh' %}<div class="actions"><a class="button secondary" href="/targets/{{ target.id }}/host-keys">Host key</a></div>{% endif %}
+</div>
 {{ error_list(errors) }}
 <section class="card">
-  <form method="post" action="{{ '/targets/' ~ target_id ~ '/edit' if target_id else '/targets/new' }}">
+  <form method="post" action="{{ '/targets/' ~ target.id ~ '/edit' if target else '/targets/new' }}">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <div class="fields">
-      {{ text('name', 'Name', required=true, placeholder='web01.example.lan') }}
-      {% if target_id %}
-      <div class="field"><label for="f-id">Id</label><input id="f-id" type="text" value="{{ target_id }}" disabled>
-        <p class="help">Job history refers to it, so it cannot change.</p></div>
-      {% else %}
-      {{ text('id', 'Id', 'Used in the API and job history, and cannot be changed later. Leave empty to make it from the name.') }}
-      {% endif %}
-      <div class="field"><label for="f-kind">Kind</label>
-        <select id="f-kind" name="kind">
-          {% for k in kinds %}<option value="{{ k.value }}" {% if k.value == v.kind %}selected{% endif %}>{{ k.value | replace('_', ' ') }}</option>{% endfor %}
+      <div class="field"><label for="f-name">Name <span class="req">*</span></label>
+        <input id="f-name" type="text" name="name" value="{{ v.name }}" placeholder="web01" required>
+        {% if target %}<p class="help">The id in the API and job history stays <code>{{ target.id }}</code>.</p>{% endif %}</div>
+      <div class="field"><label for="f-address">Address <span class="req">*</span></label>
+        <input id="f-address" type="text" name="address" value="{{ v.address }}" placeholder="web01.example.lan or 192.0.2.10" required></div>
+      <div class="field"><label for="f-kind">Kind <span class="req">*</span></label>
+        <select id="f-kind" name="kind" data-kind-select required>
+          {% if v.kind not in kinds %}<option value="">Choose a kind</option>{% endif %}
+          {% for k in kinds.values() %}<option value="{{ k.id }}" {% if k.id == v.kind %}selected{% endif %}>{{ k.label }}</option>{% endfor %}
         </select></div>
-      {{ text('address', 'Address', 'Hostname or IP address.', required=true, placeholder='192.0.2.10') }}
-      {{ text('transport', 'Transport', 'How Majakka connects: ssh, or one that a plugin supports.', required=true) }}
-      <div class="field"><label for="f-port">Port</label>
-        <input id="f-port" type="number" name="port" min="1" max="65535" value="{{ v.port }}" placeholder="default"></div>
-      {{ text('username', 'Username') }}
-      {{ text('credential_ref', 'Secret name', 'The name of a Docker secret, not the password or key itself.', placeholder='ssh_key_lab') }}
-      <div class="field"><label for="f-auth">The secret is</label>
-        <select id="f-auth" name="auth">
-          <option value="key">an SSH private key</option>
-          <option value="password" {% if v.auth == 'password' %}selected{% endif %}>a password</option>
-        </select></div>
-      <div class="field bool"><label><input type="checkbox" name="skip_host_key" {% if v.skip_host_key %}checked{% endif %}> Don't check the SSH host key</label>
-        <p class="help">Not recommended: another machine that answers at this address can then receive the password and
-          commands. {% if target_id %}<a href="/targets/{{ target_id }}/host-keys">Fetch and accept the host key</a> instead.{% else %}You can fetch and accept the host key after saving.{% endif %}</p></div>
-      {{ text('groups', 'Groups', 'Separated by commas.', placeholder='web, production') }}
-      {{ text('tags', 'Tags', 'Separated by commas. Plugins can use them: apt handles targets tagged apt.', placeholder='apt') }}
+      <div class="field"><label for="f-tags">Tags</label>
+        <input id="f-tags" type="text" name="tags" value="{{ v.tags }}" placeholder="lab, apt">
+        <p class="help">Separated by commas. Plugins can use them: apt handles targets tagged <code>apt</code>.</p></div>
     </div>
+    <fieldset>
+      <legend>Ping to check connectivity <span class="req">*</span></legend>
+      <label><input type="radio" name="ping" value="yes" required {% if v.ping == 'yes' %}checked{% endif %}> Yes, every minute</label>
+      <label><input type="radio" name="ping" value="no" {% if v.ping == 'no' %}checked{% endif %}> No</label>
+    </fieldset>
+    {% for k in kinds.values() if k.fields %}
+    <fieldset data-kind="{{ k.id }}">
+      <legend>{{ k.label }} settings</legend>
+      {% if k.description %}<p class="help">{{ k.description }}</p>{% endif %}
+      <div class="fields">{% for f in k.fields %}{{ kind_field(k, f) }}{% endfor %}</div>
+    </fieldset>
+    {% endfor %}
     <p class="actions"><button type="submit">Save</button> <a href="/targets">Cancel</a></p>
   </form>
-  {% if target_id %}
-  <form method="post" action="/targets/{{ target_id }}/delete" class="danger-zone"
-        onsubmit="return confirm('Delete this target? Its job history is kept.')">
+  {% if target %}
+  <form method="post" action="/targets/{{ target.id }}/delete" class="danger-zone"
+        onsubmit="return confirm('Delete this target and its stored credentials? Its job history is kept.')">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <button type="submit" class="danger">Delete target</button>
   </form>

@@ -97,17 +97,19 @@ def sshd(client: TestClient, settings: Settings) -> Iterator[Sshd]:
     server.stop()
 
 
-def _target(sshd: Sshd, **connection: Any) -> dict[str, Any]:
+def _target(sshd: Sshd, **settings: Any) -> dict[str, Any]:
     return {
         "id": "box",
         "name": "box",
-        "connection": {
-            "address": "127.0.0.1",
+        "address": "127.0.0.1",
+        "kind": "linux",
+        "ping": False,
+        "settings": {
             "port": sshd.port,
             "username": "majakka",
-            "credential_ref": "box_password",
-            "options": {"auth": "password"},
-            **connection,
+            "auth": "password",
+            "password": "secret:box_password",
+            **settings,
         },
     }
 
@@ -166,16 +168,17 @@ def test_a_key_of_another_type_counts_as_changed(client: TestClient, sshd: Sshd)
 
 def test_checking_can_be_turned_off_per_target(client: TestClient, sshd: Sshd) -> None:
     c = client
-    c.put("/api/targets/box", json=_target(sshd, verify_host_key=False))
+    c.put("/api/targets/box", json=_target(sshd, skip_host_key_check=True))
     assert sshd.run() == "hello"
     assert "not checked" in c.get("/targets").text
     assert "sends it the password" in c.get("/targets/box/host-keys").text
     entry = c.get("/api/audit", params={"category": "target"}).json()["entries"][0]
     assert entry["detail"]["host_key_checking"] == "off"
     # The form shows it. A form without the field turns checking on again.
-    assert re.search(r'name="skip_host_key" checked', c.get("/targets/box/edit").text)
-    form = {"name": "box", "kind": "host", "address": "127.0.0.1", "port": str(sshd.port)}
-    page = _post(c, "/targets/box/edit", **form, transport="ssh")
+    assert re.search(r'name="linux.skip_host_key_check" checked', c.get("/targets/box/edit").text)
+    form = {"name": "box", "kind": "linux", "address": "127.0.0.1", "ping": "no"}
+    form |= {"linux.port": str(sshd.port), "linux.username": "majakka", "linux.auth": "password"}
+    page = _post(c, "/targets/box/edit", **form)
     assert str(page.url).endswith("/targets/box/host-keys")  # no key yet: accept it next
     assert c.get("/api/targets/box").json()["connection"]["verify_host_key"] is True
 
@@ -237,14 +240,14 @@ def test_import(client: TestClient, sshd: Sshd) -> None:
 def test_import_and_delete_on_the_page(client: TestClient) -> None:
     c = client
     key = asyncssh.generate_private_key("ssh-ed25519").export_public_key().decode()
-    token = csrf_from(c, "/host-keys")
+    token = csrf_from(c, "/settings/host-keys")
     files = {"file": ("known_hosts", f"t1.example.lan {key}")}
-    page = c.post("/host-keys/import", data={"csrf": token}, files=files).text
+    page = c.post("/settings/host-keys/import", data={"csrf": token}, files=files).text
     assert "Imported 1 host key(s)." in page and "t1.example.lan" in page
-    assert "Skipped line 1" in _post(c, "/host-keys/import", known_hosts="junk").text
-    assert "Paste host keys" in _post(c, "/host-keys/import").text
+    assert "Skipped line 1" in _post(c, "/settings/host-keys/import", known_hosts="junk").text
+    assert "Paste host keys" in _post(c, "/settings/host-keys/import").text
     key_id = c.get("/api/host-keys").json()[0]["id"]
-    assert "Host key deleted." in _post(c, f"/host-keys/{key_id}/delete").text
+    assert "Host key deleted." in _post(c, f"/settings/host-keys/{key_id}/delete").text
     assert c.get("/api/host-keys").json() == []
     assert c.delete(f"/api/host-keys/{key_id}").status_code == 404
 
@@ -264,11 +267,11 @@ def test_trust_refuses_bad_input(client: TestClient, sshd: Sshd) -> None:
 
 def test_readers_can_look_but_not_change(reader_client: TestClient) -> None:
     c = reader_client
-    assert "Import" not in c.get("/host-keys").text
+    assert "Import" not in c.get("/settings/host-keys").text
     assert "Fetch host key" not in c.get("/targets/t1/host-keys").text
     for path in (
-        "/host-keys/import",
-        "/host-keys/1/delete",
+        "/settings/host-keys/import",
+        "/settings/host-keys/1/delete",
         "/targets/t1/host-keys/scan",
         "/targets/t1/host-keys/trust",
         "/api/host-keys/import",

@@ -21,16 +21,22 @@ name up in this order:
 
 1. The file `/run/secrets/<name>`. Docker Compose secrets are mounted here
    read-only from `./secrets/<name>` next to your `docker-compose.yml`.
-2. The **encrypted vault** in `/data/vault/`. Secrets typed into the web UI
-   go here, such as an LDAP service account password or an OIDC client
-   secret. Each one is encrypted with a key derived from the master key.
-   Only the auth service can read the vault. Plugins can't.
+2. An **encrypted vault**, for secrets typed into the web UI or sent to the API.
+   Each one is encrypted with a key derived from the master key. There are two:
+   - `/data/vault/` holds those of login methods, such as an OIDC client
+     secret. Only the auth service can read it. Plugins can't.
+   - `/data/target-vault/` holds the SSH keys and passwords of targets. Plugins
+     can read it, because they work with the targets. Deleting a target, or
+     switching it to another way to sign in, deletes the secret.
 3. The environment variable `MAJAKKA_SECRET_<NAME>`.
 
 Secret values are wrapped in `SecretValue`, which redacts itself when printed.
 They are never logged, never returned by the API, never shown again in the UI,
 and never stored in the database. Local-user passwords are stored only as
 Argon2id hashes.
+
+To use a Docker secret instead of typing the value, enter `secret:<name>` in the
+field. The master key is refused.
 
 ### Master key
 
@@ -50,7 +56,7 @@ vault secrets can't be decrypted and everyone has to sign in again.
 | Secret name         | Contents |
 |---------------------|----------|
 | `majakka_secret_key` | Master key: session signing and vault encryption |
-| `ssh_key_lab`       | Private SSH key used to reach targets (`chmod 600`) |
+| `ssh_key_lab`       | Optional: an SSH key for targets, entered there as `secret:ssh_key_lab` |
 | `postgres_password` | Only needed with the `postgres` compose profile |
 | `proxmox_api_token` | Example API token for a future plugin |
 
@@ -61,7 +67,7 @@ Majakka only connects over SSH if the machine presents a host key you trust:
 - **Accept it in the web UI.** The target's host key page fetches the key and
   shows its fingerprint. Compare it with the machine, then accept it. If a key
   changes, connections are refused until you accept the new one there.
-- **Import it** on the Host keys page, from `known_hosts` or `ssh-keyscan` output.
+- **Import it** under **Settings → Host keys**, from `known_hosts` or `ssh-keyscan` output.
 - **List it in `/config/known_hosts`.** This file is optional, and Majakka only
   reads it.
 

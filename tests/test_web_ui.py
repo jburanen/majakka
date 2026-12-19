@@ -32,7 +32,7 @@ def submitted(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
         ("/targets", "Targets"),
         ("/jobs", "Jobs"),
         ("/plugins", "Plugins"),
-        ("/settings/auth", "Authentication"),
+        ("/settings", "Settings"),
     ],
 )
 def test_sidebar_marks_the_current_page(client: TestClient, path: str, label: str) -> None:

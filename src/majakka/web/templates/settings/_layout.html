@@ -1,25 +1,9 @@
-{# The Settings pages: a menu of sections, and one section next to it. Sections are in web/nav.py.
-   A setting is a .setting row: its name and help on the left, the control on the right. #}
+{# A settings section made of .setting rows: name and help on the left, the control on the right. #}
 {% extends "base.html" %}
 {% from "_macros.html" import errors as error_list %}
-{% block title %}{{ section.label }} settings · Majakka{% endblock %}
+{% block title %}{{ settings_section.label }} settings · Majakka{% endblock %}
 {% block content %}
-<div class="page-head"><h1>Settings</h1></div>
-<div class="card settings">
-  <nav class="settings-nav" aria-label="Settings">
-    {% for group in settings_nav %}
-    <div>
-      <h2>{{ group.label }}</h2>
-      {% for item in group.entries %}
-      <a href="{{ item.href }}"{% if item.href == section.href %} aria-current="true"{% endif %}>{{ item.label }}</a>
-      {% endfor %}
-    </div>
-    {% endfor %}
-  </nav>
-  <section class="settings-body">
-    <h2>{{ section.label }}</h2>
-    {{ error_list(errors) }}
-    {% block section %}{% endblock %}
-  </section>
-</div>
+<h2>{{ settings_section.label }}</h2>
+{{ error_list(errors) }}
+{% block section %}{% endblock %}
 {% endblock %}

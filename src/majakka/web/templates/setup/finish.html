@@ -11,7 +11,7 @@
   </ul>
   {% if unfinished %}
   <div class="flash warn">Authentik isn't connected, so only local accounts can sign in for now.
-    <a href="/setup/authentik/connect">Connect it</a>, or finish setup and continue later under <em>Authentication</em>.</div>
+    <a href="/setup/authentik/connect">Connect it</a>, or finish setup and continue later under <em>Settings &rsaquo; Authentication</em>.</div>
   {% endif %}
   {% if provider_urls %}
   <div class="info">
@@ -22,7 +22,7 @@
   {% if blueprint %}{{ authentik_blueprint(blueprint) }}{% endif %}
   {% if not provider %}
   <div class="flash warn">No directory or identity provider is connected, so only local accounts can sign in.
-    You can connect one at any time under <em>Authentication</em>.</div>
+    You can connect one at any time under <em>Settings &rsaquo; Authentication</em>.</div>
   {% endif %}
   <form method="post" action="/setup/finish">
     <input type="hidden" name="csrf" value="{{ csrf }}">

@@ -25,7 +25,9 @@ from majakka.core.inventory import (
 )
 from majakka.core.jobs import JobKind
 from majakka.core.models import Target
+from majakka.core.ping import PingStatus
 from majakka.core.plugins.base import PLUGIN_API_VERSION
+from majakka.core.plugins.kinds import TargetKindSpec
 from majakka.core.runtime import Runtime
 from majakka.web.security import authorize_api
 
@@ -70,9 +72,23 @@ async def list_plugins(rt: RuntimeDep) -> dict[str, Any]:
     }
 
 
+class TargetInfo(Target):
+    ping_status: PingStatus | None = None  # null: not pinged
+
+
+def _info(rt: Runtime, target: Target) -> TargetInfo:
+    return TargetInfo(**target.model_dump(), ping_status=rt.pings.status(target))
+
+
 @router.get("/targets")
-async def list_targets(rt: RuntimeDep) -> list[Target]:
-    return rt.inventory.all()
+async def list_targets(rt: RuntimeDep) -> list[TargetInfo]:
+    return [_info(rt, t) for t in rt.inventory.all()]
+
+
+@router.get("/target-kinds")
+async def target_kinds(rt: RuntimeDep) -> list[TargetKindSpec]:
+    """The kinds a target can have, and the settings each one takes."""
+    return list(rt.inventory.kinds.all().values())
 
 
 @router.post("/targets/refresh")
@@ -89,28 +105,28 @@ def _target_failure(exc: TargetError) -> HTTPException:
 
 
 @router.post("/targets", status_code=201)
-async def create_target(spec: TargetSpec, rt: RuntimeDep) -> Target:
+async def create_target(spec: TargetSpec, rt: RuntimeDep) -> TargetInfo:
     """Define a target. Without an ``id``, one is made from the name."""
     try:
-        return await rt.inventory.create(spec)
+        return _info(rt, await rt.inventory.create(spec))
     except TargetError as exc:
         raise _target_failure(exc) from exc
 
 
 @router.get("/targets/{target_id}")
-async def get_target(target_id: str, rt: RuntimeDep) -> Target:
+async def get_target(target_id: str, rt: RuntimeDep) -> TargetInfo:
     target = rt.inventory.get(target_id)
     if target is None:
         raise HTTPException(404, "target not found")
-    return target
+    return _info(rt, target)
 
 
 @router.put("/targets/{target_id}")
-async def update_target(target_id: str, spec: TargetSpec, rt: RuntimeDep) -> Target:
-    """Replace a target's settings. Its id cannot change, and targets supplied by
-    a plugin are read-only."""
+async def update_target(target_id: str, spec: TargetSpec, rt: RuntimeDep) -> TargetInfo:
+    """Replace a target's settings. Secrets that are left out keep their value. The
+    id cannot change, and targets supplied by a plugin are read-only."""
     try:
-        return await rt.inventory.update(target_id, spec)
+        return _info(rt, await rt.inventory.update(target_id, spec))
     except TargetError as exc:
         raise _target_failure(exc) from exc
 

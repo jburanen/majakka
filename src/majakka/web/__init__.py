@@ -13,7 +13,7 @@ from fastapi.templating import Jinja2Templates
 
 from majakka import __version__
 from majakka.core.auth.models import Role
-from majakka.web.nav import nav_for
+from majakka.web.nav import nav_for, settings_for, settings_section
 from majakka.web.security import csrf_token, current_principal, pop_flashes
 
 WEB_DIR = Path(__file__).parent
@@ -47,6 +47,7 @@ async def render(
     show_idp_nudge = bool(
         principal and principal.can_write() and not await rt.auth.has_external_provider()
     )
+    settings_nav = settings_for(principal) if principal else []
     return templates.TemplateResponse(
         request,
         template,
@@ -54,6 +55,8 @@ async def render(
             "version": __version__,
             "principal": principal,
             "nav": nav_for(principal) if principal else [],
+            "settings_nav": settings_nav,
+            "settings_section": settings_section(settings_nav, request.url.path),
             "nav_collapsed": request.cookies.get(NAV_COOKIE) == "collapsed",
             "flashes": pop_flashes(request),
             "csrf": csrf_token(request),

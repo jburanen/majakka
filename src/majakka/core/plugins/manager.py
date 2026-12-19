@@ -20,6 +20,7 @@ from typing import Any
 
 from majakka.core.plugins.base import PLUGIN_API_VERSION, Plugin, PluginContext
 from majakka.core.plugins.capabilities import CAPABILITY_PROTOCOLS, Capability
+from majakka.core.plugins.kinds import CORE_KINDS
 from majakka.log import get_logger
 
 ENTRY_POINT_GROUP = "majakka.plugins"
@@ -150,6 +151,10 @@ class PluginManager:
                 raise TypeError("declares dashboard panels but does not implement panel()")
             if any(p.actions for p in manifest.panels) and cls.panel_action is Plugin.panel_action:
                 raise TypeError("declares panel actions but does not implement panel_action()")
+            taken = {k.id for p in self.plugins.values() for k in p.instance.manifest.target_kinds}
+            twice = (taken | CORE_KINDS.keys()) & {k.id for k in manifest.target_kinds}
+            if twice:
+                raise ValueError(f"target kinds already exist: {sorted(twice)}")
             missing = [d for d in manifest.requires if d not in self.plugins]
             if missing:
                 raise ValueError(f"missing required plugins: {missing}")

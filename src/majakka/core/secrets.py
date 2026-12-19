@@ -4,7 +4,8 @@ Config, inventory and database records only ever contain secret *references*
 (names). Values are resolved at runtime from, in order:
 
   1. A file ``<secrets_dir>/<name>`` (Docker/compose secrets, mounted read-only)
-  2. The encrypted vault in ``<data_dir>/vault/`` (secrets entered in the web UI)
+  2. An encrypted vault in ``<data_dir>`` (secrets entered in the web UI or API):
+     ``vault/`` for login methods, ``target-vault/`` for targets
   3. An environment variable ``MAJAKKA_SECRET_<NAME>`` (upper-cased)
 
 Vault entries are encrypted with a key derived from the master key
@@ -28,6 +29,7 @@ from majakka.log import get_logger
 
 _NAME_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$")
 MASTER_KEY_SECRET = "majakka_secret_key"  # noqa: S105 - a secret name
+TARGET_PREFIX = "target."  # vault entries of targets: target.<id>.<field>
 log = get_logger(__name__)
 
 
@@ -63,6 +65,8 @@ def check_reference(name: str) -> None:
     _check_name(name)
     if name.lower() in (MASTER_KEY_SECRET, "key"):  # "key": MAJAKKA_SECRET_KEY
         raise ValueError("the master key cannot be used as a credential")
+    if name.lower().startswith(TARGET_PREFIX):
+        raise ValueError("the credentials of another target cannot be used")
 
 
 def load_master_key(secrets_dir: Path, data_dir: Path) -> bytes:

@@ -48,7 +48,7 @@ See [docs/architecture.md](docs/architecture.md) and [docs/plugins.md](docs/plug
 cp deploy/docker-compose.example.yml docker-compose.yml
 cp env.example .env
 cp config/majakka.example.yaml   config/majakka.yaml
-mkdir -p secrets && cp ~/.ssh/<your-lab-key> secrets/ssh_key_lab
+mkdir -p secrets
 openssl rand -base64 48 > secrets/majakka_secret_key   # master key: sessions + secret vault
 chmod 600 secrets/*
 docker compose up -d --build
@@ -61,8 +61,9 @@ directory or identity provider: LDAP / Active Directory, OIDC or SAML. See
 [docs/authentication.md](docs/authentication.md).
 
 Then add your machines on the **Targets** page, or with `POST /api/targets`. Each
-one names the secret used to connect to it. Majakka then shows the machine's SSH
-host key for you to accept. You can also import a `known_hosts` file.
+one has a name, an address, a kind (Linux, Windows, or one that a plugin adds) with
+its credentials, and a choice whether to ping it. For Linux, Majakka then shows the
+machine's SSH host key for you to accept. You can also import a `known_hosts` file.
 
 ## Feature tiers
 

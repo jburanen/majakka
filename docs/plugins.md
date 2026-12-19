@@ -16,7 +16,7 @@ class MyPlugin(Plugin):
         name="My plugin",
         version="0.1.0",
         tier=PluginTier.MODULAR,  # or CORE for plugins that ship as core features
-        api_version="1.3",  # PLUGIN_API_VERSION this was written for
+        api_version="2.0",  # PLUGIN_API_VERSION this was written for
         requires=[],  # other plugin ids that must load first
     )
 
@@ -42,11 +42,71 @@ PLUGIN = MyPlugin  # needed for drop-in loading
 | Attribute | Use |
 |---|---|
 | `ctx.config` | This plugin's block from `plugins.config.<id>` in `majakka.yaml` |
-| `ctx.secrets` | `get(name)` returns `SecretValue` (call `.reveal()` only at the point of use). `path(name)` returns the file path |
+| `ctx.secrets` | `get(name)` returns `SecretValue` (call `.reveal()` only at the point of use). For a target's secret: `get(target.secret_refs["password"])` |
 | `ctx.transports` | `await ctx.transports.open(target)` returns a `Transport`. Use it as `async with`, then `await t.run(cmd, sudo=True)` |
 | `ctx.events` | `subscribe(prefix, handler)`, `await publish(Event(...))` |
 | `ctx.toast` | `toast(message, level=ToastLevel.INFO, persistent=False)` shows a short message in the web UI, see [Toasts](#toasts) |
 | `ctx.logger` | structlog logger bound to the plugin id |
+
+## Target kinds
+
+Every target has a kind: `linux`, `windows`, or one from a plugin. A kind lists the
+settings a target needs. Majakka draws the form, checks the input (also from the
+API) and stores the secrets encrypted.
+
+```python
+from majakka.core.plugins import FieldType, KindField, TargetKindSpec
+
+# in the manifest:
+target_kinds = [
+    TargetKindSpec(
+        id="nas",
+        label="NAS",
+        description="Uses the HTTPS API.",
+        transport="https",
+        fields=[
+            KindField(
+                name="auth",
+                label="Sign in with",
+                type=FieldType.SELECT,
+                choices={"token": "API token", "password": "Password"},
+                default="token",
+            ),
+            KindField(
+                name="token",
+                label="API token",
+                type=FieldType.SECRET,
+                required=True,
+                when={"auth": "token"},  # only asked for with this choice
+            ),
+            KindField(name="username", label="Username", required=True, when={"auth": "password"}),
+            KindField(
+                name="password",
+                label="Password",
+                type=FieldType.SECRET,
+                required=True,
+                when={"auth": "password"},
+            ),
+            KindField(
+                name="port", label="Port", type=FieldType.NUMBER, default=443, min=1, max=65535
+            ),
+        ],
+    )
+]
+
+# in the plugin:
+if target.kind == "nas":
+    port = target.settings["port"]
+    token = self.ctx.secrets.get(target.secret_refs["token"]).reveal()
+```
+
+- Field types: `TEXT`, `NUMBER`, `BOOL`, `SELECT`, and the secrets `SECRET`,
+  `SECRET_TEXT` (more than one line) and `SSH_KEY` (a private key, checked on entry).
+- Fields named `username`, `port` and `auth`, and the first secret, also fill
+  `target.connection`. A kind with `transport="ssh"` and the same field names as
+  Linux (`ssh_key` and `password`) therefore works with `ctx.transports`.
+- A plugin does not load if one of its kinds already exists, so use a specific id.
+- A new field type is a core change: see `core/plugins/kinds.py`.
 
 ## Dashboard panels
 

@@ -35,18 +35,22 @@ def _rt(request: Request) -> Runtime:
 
 
 # ------------------------------------------------------------------ all stored keys
-@router.get("/host-keys", response_class=HTMLResponse)
+@router.get("/settings/host-keys", response_class=HTMLResponse)
 async def host_keys(request: Request, _: Reader) -> Response:
     rt = _rt(request)
     names: dict[tuple[str, int], list[str]] = {}
     for t in rt.inventory.all():
         names.setdefault(endpoint(t), []).append(t.name)
     return await render(
-        request, "host_keys.html", keys=await rt.host_keys.all(), names=names, display=display
+        request,
+        "settings/host_keys.html",
+        keys=await rt.host_keys.all(),
+        names=names,
+        display=display,
     )
 
 
-@router.post("/host-keys/import")
+@router.post("/settings/host-keys/import")
 async def import_host_keys(request: Request, _: Writer) -> Response:
     await verify_csrf(request)
     form = await request.form()
@@ -71,10 +75,10 @@ async def import_host_keys(request: Request, _: Writer) -> Response:
             # The flash travels in the session cookie, so it must stay short.
             more = f", and {len(done.skipped) - 3} more" if len(done.skipped) > 3 else ""
             flash(request, f"Skipped {'; '.join(done.skipped[:3])}{more}.", "error")
-    return RedirectResponse("/host-keys", 303)
+    return RedirectResponse("/settings/host-keys", 303)
 
 
-@router.post("/host-keys/{key_id}/delete")
+@router.post("/settings/host-keys/{key_id}/delete")
 async def delete_host_key(request: Request, key_id: int, _: Writer) -> Response:
     await verify_csrf(request)
     try:
@@ -82,7 +86,7 @@ async def delete_host_key(request: Request, key_id: int, _: Writer) -> Response:
         flash(request, "Host key deleted.", "success")
     except HostKeyError as exc:
         flash(request, str(exc), "error")
-    return RedirectResponse("/host-keys", 303)
+    return RedirectResponse("/settings/host-keys", 303)
 
 
 # ------------------------------------------------------------------ one target

@@ -190,7 +190,7 @@ def test_saving_needs_sign_in_and_csrf(client: TestClient) -> None:
 def test_built_in_panels(client: TestClient) -> None:
     assert "in inventory" in client.get("/dashboard/panels/_core/overview").text
     assert "No jobs yet" in client.get("/dashboard/panels/_core/jobs").text
-    assert "host" in client.get("/dashboard/panels/_core/targets").text
+    assert "Linux" in client.get("/dashboard/panels/_core/targets").text
     assert client.get("/dashboard/panels/_core/nope").status_code == 404
     assert client.get("/dashboard/panels/nope/jobs").status_code == 404
 

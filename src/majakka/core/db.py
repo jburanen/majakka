@@ -117,10 +117,12 @@ class TargetRecord(Base):
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     name: Mapped[str] = mapped_column(String(128))
     kind: Mapped[str] = mapped_column(String(32))
-    # How to reach it. Holds a secret reference name, never a secret.
-    connection: Mapped[dict[str, Any]] = mapped_column(JSON)
+    address: Mapped[str] = mapped_column(String(253))
+    ping: Mapped[bool] = mapped_column(Boolean)
     tags: Mapped[list[str]] = mapped_column(JSON, default=list)
-    groups: Mapped[list[str]] = mapped_column(JSON, default=list)
+    settings: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    # Field name -> secret reference name. Never a secret.
+    secret_refs: Mapped[dict[str, str]] = mapped_column(JSON, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=_now, onupdate=_now

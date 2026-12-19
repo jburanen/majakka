@@ -60,7 +60,24 @@
     {% if not principal %}{% for level, message in flashes %}
     <div class="flash {{ level }}" role="status">{{ message }}</div>
     {% endfor %}{% endif %}
+    {% if settings_section %}
+    {# Settings: a menu of sections (web/nav.py), with the page next to it. #}
+    <div class="page-head"><h1>Settings</h1></div>
+    <div class="card settings">
+    <nav class="settings-nav" aria-label="Settings">
+      {% for group in settings_nav %}
+      <div>
+        <h2>{{ group.label }}</h2>
+        {% for item in group.entries %}
+        <a href="{{ item.href }}"{% if item == settings_section %} aria-current="true"{% endif %}>{{ item.label }}</a>
+        {% endfor %}
+      </div>
+      {% endfor %}
+    </nav>
+    <div class="settings-body">
+    {% endif %}
     {% block content %}{% endblock %}
+    {% if settings_section %}</div></div>{% endif %}
   </main>
   {% if principal %}
   {# majakka.js adds the close button, fades the transient ones and fetches new ones. #}

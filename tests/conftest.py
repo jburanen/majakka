@@ -48,6 +48,16 @@ targets:
     )
 
 
+@pytest.fixture(autouse=True)
+def no_real_ping(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Unit tests send nothing to the network. 192.0.2.10 answers."""
+
+    async def ping(address: str) -> tuple[float | None, str]:
+        return (1.23, "") if address == "192.0.2.10" else (None, "No reply")
+
+    monkeypatch.setattr("majakka.core.ping.ping", ping)
+
+
 def csrf_from(client: TestClient, path: str) -> str:
     html = client.get(path).text
     match = _CSRF_RE.search(html)

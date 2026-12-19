@@ -13,14 +13,6 @@ from typing import Any
 from pydantic import BaseModel, Field
 
 
-class TargetKind(StrEnum):
-    HOST = "host"  # a general-purpose OS (Linux, Windows, BSD)
-    HYPERVISOR = "hypervisor"  # Proxmox, ESXi, Hyper-V
-    APPLIANCE = "appliance"  # NAS, firewall, switch, etc.
-    CONTAINER_HOST = "container_host"  # Docker / k8s node
-    SERVICE = "service"  # an application reachable over an API
-
-
 class Connection(BaseModel):
     """How to reach a target. Contains references to secrets, never secrets."""
 
@@ -41,10 +33,15 @@ class Target(BaseModel):
 
     id: str
     name: str
-    kind: TargetKind = TargetKind.HOST
-    connection: Connection
+    kind: str = "linux"  # the id of a TargetKindSpec: linux, windows or from a plugin
+    connection: Connection  # made from the settings, for transports
+    ping: bool = False  # check regularly whether it answers
     tags: list[str] = Field(default_factory=list)
     groups: list[str] = Field(default_factory=list)
+    # The values of the kind's fields. Secret fields are in secret_refs instead:
+    # field name -> the name to pass to ctx.secrets.get().
+    settings: dict[str, Any] = Field(default_factory=dict)
+    secret_refs: dict[str, str] = Field(default_factory=dict)
     # Facts discovered at runtime (os family, version, ...). Not persisted config.
     facts: dict[str, Any] = Field(default_factory=dict)
     # Which inventory source produced this target.
