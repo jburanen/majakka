@@ -10,9 +10,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import TYPE_CHECKING, Any, ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar, Protocol
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
+
+from majakka.core.models import ToastLevel
+from majakka.core.plugins.panels import ActionResult, PanelContent, PanelSpec
 
 if TYPE_CHECKING:
     from fastapi import APIRouter
@@ -22,8 +25,9 @@ if TYPE_CHECKING:
     from majakka.core.transport import TransportFactory
 
 # Bump the major number on any breaking change to the plugin-facing API
-# (this module, capabilities.py, core/models.py, PluginContext).
-PLUGIN_API_VERSION = "1.0"
+# (this module, capabilities.py, panels.py, core/models.py, PluginContext),
+# and the minor number when something is added.
+PLUGIN_API_VERSION = "1.2"
 
 
 class PluginTier(StrEnum):
@@ -48,6 +52,26 @@ class PluginManifest(BaseModel):
     requires: list[str] = Field(default_factory=list)
     # Pydantic model describing the plugin's config block (optional).
     config_schema: dict[str, Any] | None = None
+    # Dashboard panels this plugin offers; leave empty for none.
+    panels: list[PanelSpec] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _unique_panels(self) -> PluginManifest:
+        if len({p.id for p in self.panels}) != len(self.panels):
+            raise ValueError("panel ids must be unique within a plugin")
+        return self
+
+
+class ToastSender(Protocol):
+    def __call__(
+        self, message: str, *, level: ToastLevel = ToastLevel.INFO, persistent: bool = False
+    ) -> object: ...
+
+
+def _no_toast(
+    message: str, *, level: ToastLevel = ToastLevel.INFO, persistent: bool = False
+) -> None:
+    """Used where there is no web UI, such as in a plugin's own tests."""
 
 
 @dataclass(slots=True)
@@ -61,6 +85,8 @@ class PluginContext:
     events: EventBus
     transports: TransportFactory
     logger: Any
+    # Show a short message to every signed-in user who can see this plugin.
+    toast: ToastSender = _no_toast
 
 
 class Plugin:
@@ -84,6 +110,24 @@ class Plugin:
     def router(self) -> APIRouter | None:
         """Optional FastAPI router, mounted at ``/api/plugins/<id>``."""
         return None
+
+    async def panel(self, panel_id: str) -> PanelContent:
+        """Content of one of the dashboard panels declared in the manifest.
+
+        Called each time a user's dashboard loads the panel, so return quickly:
+        show data the plugin already has rather than contacting hosts.
+        """
+        raise NotImplementedError
+
+    async def panel_action(
+        self, panel_id: str, action: str, params: dict[str, str]
+    ) -> ActionResult:
+        """A user with read-write access pressed a button in a panel.
+
+        ``action`` is one the panel declared. ``params`` comes from the
+        browser: check it. Start long work in the background and return.
+        """
+        raise NotImplementedError
 
     async def health(self) -> dict[str, Any]:
         """Plugin self-health, surfaced at ``/api/plugins``."""

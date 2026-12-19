@@ -1,0 +1,70 @@
+{% from "_icons.html" import icon %}
+{% set status_icons = {'ok': 'check', 'warning': 'alert', 'critical': 'x', 'unknown': 'clock'} %}
+{% macro mark(status, text) %}<span class="status {{ status.value }}">{{ icon(status_icons[status.value]) }}{{ text }}</span>{% endmacro %}
+{% macro linked(href, text) %}{% if href %}<a href="{{ href }}"{% if not href.startswith('/') %} target="_blank" rel="noopener"{% endif %}>{{ text }}</a>{% else %}{{ text }}{% endif %}{% endmacro %}
+{% macro cell(c) -%}
+  {%- if c is none %}-
+  {%- elif c is string or c is number %}{{ c }}
+  {%- elif c.strftime is defined %}<span class="nowrap">{{ c | utc }}</span>
+  {%- elif c.status %}{{ mark(c.status, linked(c.href, c.text)) }}
+  {%- else %}{{ linked(c.href, c.text) }}{% endif -%}
+{%- endmacro %}
+{% if error %}
+<p class="status failed">{{ icon('x') }}This panel could not be loaded.</p>
+{% if can_write %}<p class="help detail">{{ error }}</p>{% endif %}
+{% else %}
+{% for b in content.blocks %}
+{% if b.type == 'text' %}
+<div class="block">{% if b.heading %}<h3>{{ b.heading }}</h3>{% endif %}
+  <p class="prose">{% if b.status %}{{ mark(b.status, b.text) }}{% else %}{{ b.text }}{% endif %}</p></div>
+{% elif b.type == 'stats' %}
+<div class="block stats">
+  {% for s in b.items %}
+  <div class="stat"><span>{{ linked(s.href, s.label) }}</span><strong>{{ s.value }}</strong>
+    <small>{% if s.status %}{{ mark(s.status, s.note or s.status.value) }}{% else %}{{ s.note }}{% endif %}</small></div>
+  {% endfor %}
+</div>
+{% elif b.type == 'table' %}
+{% if b.rows %}
+<div class="block table-wrap"><table>
+  <thead><tr>{% for c in b.columns %}<th>{{ c }}</th>{% endfor %}</tr></thead>
+  <tbody>{% for r in b.rows %}<tr>{% for c in r %}<td>{{ cell(c) }}</td>{% endfor %}</tr>{% endfor %}</tbody>
+</table></div>
+{% else %}<p class="block muted">{{ b.empty }}</p>{% endif %}
+{% elif b.type == 'chart' %}
+<figure class="block chart" data-chart="{{ b.model_dump_json() }}">
+  <figcaption>{{ b.title }}{% if b.unit %} <small class="muted">({{ b.unit }})</small>{% endif %}</figcaption>
+  <div class="plot"></div>
+  <details><summary>Show as table</summary>
+    <div class="table-wrap"><table>
+      <thead><tr><th></th>{% for s in b.series %}<th>{{ s.name }}</th>{% endfor %}</tr></thead>
+      <tbody>{% for label in b.labels %}{% set i = loop.index0 %}<tr><td>{{ label }}</td>{% for s in b.series %}<td>{{ cell(s['values'][i]) }}</td>{% endfor %}</tr>{% endfor %}</tbody>
+    </table></div>
+  </details>
+</figure>
+{% elif b.type == 'diagram' %}
+{% set d = diagram_layout(b) %}
+<figure class="block diagram">
+  <figcaption>{{ b.title }}</figcaption>
+  <div class="table-wrap">
+  <svg width="{{ d.width }}" height="{{ d.height }}" viewBox="0 0 {{ d.width }} {{ d.height }}" role="img" aria-label="{{ b.title }}">
+    {# Inline arrowheads: marker ids could clash between panels. #}
+    {% for p in d.paths %}<path class="edge" d="{{ p }}"/>{% endfor %}
+    {% for e in b.edges %}{% for box in d.boxes if box.node.id == e.target %}<path class="arrow" d="M{{ box.x }} {{ box.y + 18 }}l-7 -4v8z"/>{% endfor %}{% endfor %}
+    {% for box in d.boxes %}
+    <foreignObject x="{{ box.x }}" y="{{ box.y }}" width="150" height="36">
+      <div class="node" title="{{ box.node.label }}">{% if box.node.status %}{{ mark(box.node.status, '') }}{% endif %}<span>{{ box.node.label }}</span></div>
+    </foreignObject>
+    {% endfor %}
+  </svg></div>
+</figure>
+{% elif b.type == 'buttons' and can_write %}
+<div class="block panel-buttons">
+  {% for x in b.items %}
+  <button type="button" class="{{ 'danger' if x.danger else 'secondary' }}" data-action="{{ x.action }}"
+          data-params="{{ x.params | tojson | forceescape }}"{% if x.confirm %} data-confirm="{{ x.confirm }}"{% endif %}>{{ x.label }}</button>
+  {% endfor %}
+</div>
+{% endif %}
+{% endfor %}
+{% endif %}

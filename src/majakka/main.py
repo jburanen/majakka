@@ -19,10 +19,21 @@ from majakka.config import Settings, get_settings
 from majakka.core.runtime import Runtime
 from majakka.core.secrets import derive_key
 from majakka.log import configure_logging
-from majakka.web import WEB_DIR, audit_routes, auth_routes, ops_routes, pages, render, setup_routes
+from majakka.web import (
+    WEB_DIR,
+    audit_routes,
+    auth_routes,
+    dashboard_routes,
+    ops_routes,
+    pages,
+    render,
+    setup_routes,
+    toast_routes,
+)
 from majakka.web.security import (
     SESSION_COOKIE,
     AuditContext,
+    BackgroundRequests,
     Forbidden,
     LoginRequired,
     SecureSessionCookie,
@@ -84,6 +95,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         same_site="lax",
         https_only=settings.base_url.startswith("https://"),
     )
+    app.add_middleware(BackgroundRequests)
     app.add_middleware(AuditContext)
     app.add_middleware(SecureSessionCookie, base_url=lambda: runtime.auth.base_url)
 
@@ -105,6 +117,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(api_router)
     app.include_router(auth_routes.router)
     app.include_router(setup_routes.router)
+    app.include_router(dashboard_routes.router)
+    app.include_router(toast_routes.router)
     app.include_router(ops_routes.router)
     app.include_router(pages.router)
     app.include_router(audit_routes.router)

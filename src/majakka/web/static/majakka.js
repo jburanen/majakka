@@ -1,5 +1,5 @@
 // Progressive enhancement only: every page works without this file, except
-// resizing the sidebar.
+// resizing the sidebar, new toasts and the dashboard (dashboard.js).
 (() => {
   const root = document.documentElement;
   const toggle = document.getElementById("nav-toggle");
@@ -41,6 +41,90 @@
     });
     narrow.addEventListener("change", closeOverlay);
     sync();
+  }
+
+  // Toasts. Transient ones fade, unless someone is reading them; persistent ones
+  // stay until dismissed. Those with an id come from the server, which remembers
+  // who dismissed them.
+  const toasts = document.getElementById("toasts");
+  if (toasts) {
+    const FADE_AFTER = 6000;
+    const POLL_EVERY = 10000;
+    const SEEN = "majakka_toast_seen"; // per tab: newest transient toast shown
+    const seen = () => Number(sessionStorage.getItem(SEEN) ?? 0);
+
+    const activate = (el, persistent, id) => {
+      const close = document.createElement("button");
+      close.type = "button";
+      close.setAttribute("aria-label", "Dismiss");
+      close.textContent = "\u00d7";
+      close.addEventListener("click", () => {
+        el.remove();
+        if (!persistent || !id) return;
+        const body = new FormData();
+        body.set("csrf", toasts.dataset.csrf);
+        // If this fails the toast comes back with the next poll.
+        fetch(`/toasts/${id}/dismiss`, { method: "POST", body, keepalive: true }).catch(() => {});
+      });
+      el.append(close);
+      if (persistent) return;
+      let timer;
+      const wait = () => {
+        clearTimeout(timer);
+        timer = setTimeout(() => el.remove(), FADE_AFTER);
+      };
+      for (const on of ["pointerenter", "focusin"]) el.addEventListener(on, () => clearTimeout(timer));
+      for (const off of ["pointerleave", "focusout"]) el.addEventListener(off, wait);
+      wait();
+    };
+
+    const toast = ({ id, source, message, level = "info", persistent = false }) => {
+      if (id) {
+        if (!persistent) sessionStorage.setItem(SEEN, Math.max(seen(), id));
+        if (toasts.querySelector(`[data-id="${id}"]`)) return;
+      }
+      const el = document.createElement("div");
+      el.className = `toast toast-${level}`;
+      if (id) el.dataset.id = id;
+      if (persistent) el.dataset.persistent = "";
+      const text = document.createElement("span");
+      if (source) {
+        const from = document.createElement("small");
+        from.textContent = source;
+        text.append(from);
+      }
+      text.append(message); // as text: plugins may pass on what a host said
+      el.append(text);
+      activate(el, persistent, id);
+      toasts.append(el);
+    };
+    window.majakka = { toast };
+
+    for (const el of toasts.querySelectorAll(".toast")) activate(el, "persistent" in el.dataset);
+
+    let timer;
+    const poll = async () => {
+      clearTimeout(timer);
+      if (document.hidden) return; // resumes when the tab is shown again
+      try {
+        const response = await fetch(`/toasts?after=${seen()}`);
+        if (response.redirected) return; // signed out
+        if (response.ok) {
+          const found = await response.json();
+          found.forEach(toast);
+          // Dismissed in another tab.
+          const ids = new Set(found.map((t) => String(t.id)));
+          for (const el of toasts.querySelectorAll("[data-id][data-persistent]")) {
+            if (!ids.has(el.dataset.id)) el.remove();
+          }
+        }
+      } catch {
+        // Majakka may be restarting: try again later.
+      }
+      timer = setTimeout(poll, POLL_EVERY);
+    };
+    document.addEventListener("visibilitychange", poll);
+    poll();
   }
 
   // Majakka's own address: the browser knows it, the server behind a proxy may not.

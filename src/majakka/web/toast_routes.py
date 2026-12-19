@@ -1,0 +1,44 @@
+"""Toasts for the signed-in user: fetched by majakka.js, dismissed one by one."""
+
+from __future__ import annotations
+
+from typing import Annotated, Any
+
+from fastapi import APIRouter, Depends, Request
+from fastapi.responses import Response
+
+from majakka.core.auth.models import Principal, Role
+from majakka.core.runtime import Runtime
+from majakka.core.toasts import Toast
+from majakka.web.security import require_page, verify_csrf
+
+router = APIRouter(include_in_schema=False)
+Reader = Annotated[Principal, Depends(require_page(Role.READ_ONLY))]
+
+
+def _rt(request: Request) -> Runtime:
+    return request.app.state.runtime  # type: ignore[no-any-return]
+
+
+def toast_json(rt: Runtime, toast: Toast) -> dict[str, Any]:
+    plugin = rt.plugins.get(toast.source)
+    return {
+        "id": toast.id,
+        "source": plugin.manifest.name if plugin else "",
+        "message": toast.message,
+        "level": toast.level.value,
+        "persistent": toast.persistent,
+    }
+
+
+@router.get("/toasts")
+async def toasts(request: Request, principal: Reader, after: int = 0) -> list[dict[str, Any]]:
+    rt = _rt(request)
+    return [toast_json(rt, t) for t in rt.toasts.pending(principal, after)]
+
+
+@router.post("/toasts/{toast_id}/dismiss")
+async def dismiss(request: Request, toast_id: int, principal: Reader) -> Response:
+    await verify_csrf(request)
+    _rt(request).toasts.dismiss(principal, toast_id)
+    return Response(status_code=204)

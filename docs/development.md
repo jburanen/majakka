@@ -78,7 +78,16 @@ It deletes all Majakka data (users, login methods, the secret vault, job
 history), restarts Majakka and prints the new setup token. `.env`, `config/`,
 `plugins/` and `secrets/` are kept. There is no undo.
 
+## Versions
+
+Every functional change (feature, fix, changed behavior) raises the third number
+of `__version__` in `src/majakka/__init__.py` and gets a section in
+[CHANGELOG.md](../CHANGELOG.md). Cosmetic changes (looks, wording, docs) don't.
+
+Roadmap versions are milestones. The second number goes up, and the third goes
+back to 0, only when every item of that milestone is complete: releases stay on
+0.1.x until all v0.2 items are done, then 0.2.0 follows.
+
 ## Release flow (planned)
 
-Tag `vX.Y.Z` → CI builds the image and pushes it to GHCR. In CHANGELOG,
-`[Unreleased]` becomes the version heading.
+Tag `vX.Y.Z` → CI builds the image and pushes it to GHCR.

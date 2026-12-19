@@ -56,10 +56,18 @@
   </div>
   {% endif %}
   <main id="main">
-    {% for level, message in flashes %}
+    {% if not principal %}{% for level, message in flashes %}
     <div class="flash {{ level }}" role="status">{{ message }}</div>
-    {% endfor %}
+    {% endfor %}{% endif %}
     {% block content %}{% endblock %}
   </main>
+  {% if principal %}
+  {# majakka.js adds the close button, fades the transient ones and fetches new ones. #}
+  <div class="toasts" id="toasts" data-csrf="{{ csrf }}" aria-live="polite">
+    {% for level, message in flashes %}
+    <div class="toast toast-{{ level }}"{% if level == 'error' %} data-persistent{% endif %}><span>{{ message }}</span></div>
+    {% endfor %}
+  </div>
+  {% endif %}
 </body>
 </html>

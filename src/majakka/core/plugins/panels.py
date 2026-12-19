@@ -1,0 +1,192 @@
+"""Dashboard panels: what a plugin declares, and the content it returns.
+
+Part of the public plugin API. A panel returns *data* (text, tables, charts, ...)
+and core draws it. Panels so follow the user's theme, and text that came from a
+host can never inject markup. A new content type is a core change: add a block
+here and a branch in ``web/templates/_panel_content.html``.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from datetime import datetime
+from typing import Annotated, Literal
+
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, FiniteFloat, model_validator
+
+from majakka.core.models import HealthStatus
+
+GRID_COLUMNS = 12
+MAX_ROWS = 20
+MAX_SERIES = 8  # the chart palette has eight colours that stay distinguishable
+
+
+def _safe_href(value: str) -> str:
+    local = value.startswith("/") and not value.startswith(("//", "/\\"))
+    if not local and not value.startswith(("https://", "http://")):
+        raise ValueError("links must start with /, https:// or http://")
+    return value
+
+
+Id = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{0,63}$")]
+Href = Annotated[str, AfterValidator(_safe_href)]
+
+
+class _Strict(BaseModel):
+    """Reject misspelled fields, so plugin authors see mistakes."""
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class PanelSpec(_Strict):
+    """A dashboard panel a plugin offers. Declared in ``PluginManifest.panels``."""
+
+    id: Id
+    title: str
+    description: str = ""  # shown in the "Add a panel" list
+    # The panel is never drawn narrower than this many pixels (or the whole
+    # dashboard, when the window itself is narrower).
+    min_width: int = Field(default=240, ge=120, le=1200)
+    # Size when first added: columns out of 12, and rows of about 5 rem.
+    width: int = Field(default=4, ge=1, le=GRID_COLUMNS)
+    height: int = Field(default=3, ge=1, le=MAX_ROWS)
+    # Reload the content this often while the dashboard is open.
+    refresh_seconds: int | None = Field(default=None, ge=5)
+    # Every action a button in this panel may trigger.
+    actions: list[Id] = Field(default_factory=list)
+
+
+# ------------------------------------------------------------------ content blocks
+class Text(_Strict):
+    type: Literal["text"] = "text"
+    text: str
+    heading: str = ""
+    status: HealthStatus | None = None  # adds a matching icon
+
+
+class Stat(_Strict):
+    label: str
+    value: str | int | float
+    note: str = ""
+    status: HealthStatus | None = None
+    href: Href | None = None
+
+
+class Stats(_Strict):
+    """Headline numbers, side by side."""
+
+    type: Literal["stats"] = "stats"
+    items: list[Stat] = Field(min_length=1)
+
+
+class Cell(_Strict):
+    """A table cell with a status icon or a link."""
+
+    text: str
+    status: HealthStatus | None = None
+    href: Href | None = None
+
+
+class Table(_Strict):
+    type: Literal["table"] = "table"
+    columns: list[str] = Field(min_length=1)
+    rows: Sequence[Sequence[Cell | str | int | float | datetime | None]]
+    empty: str = "Nothing to show."
+
+    @model_validator(mode="after")
+    def _rows_match(self) -> Table:
+        if any(len(r) != len(self.columns) for r in self.rows):
+            raise ValueError("every row needs one cell per column")
+        return self
+
+
+class Series(_Strict):
+    name: str
+    values: Sequence[FiniteFloat | None]  # None = no data at that point
+
+
+class Chart(_Strict):
+    """A graph. All series share the x labels and one y axis."""
+
+    type: Literal["chart"] = "chart"
+    kind: Literal["line", "area", "bar"] = "line"
+    title: str
+    labels: list[str] = Field(min_length=1, max_length=1000)
+    series: list[Series] = Field(min_length=1, max_length=MAX_SERIES)
+    unit: str = ""  # e.g. "%", "GB"
+    stacked: bool = False  # bar charts only
+
+    @model_validator(mode="after")
+    def _consistent(self) -> Chart:
+        if any(len(s.values) != len(self.labels) for s in self.series):
+            raise ValueError("every series needs one value per label")
+        if self.stacked:
+            if self.kind != "bar":
+                raise ValueError("only bar charts can be stacked")
+            if any((v or 0) < 0 for s in self.series for v in s.values):
+                raise ValueError("stacked bars cannot be negative")
+        return self
+
+
+class Node(_Strict):
+    id: str
+    label: str
+    status: HealthStatus | None = None
+
+
+class Edge(_Strict):
+    source: str
+    target: str
+
+
+class Diagram(_Strict):
+    """Boxes joined by arrows, laid out left to right."""
+
+    type: Literal["diagram"] = "diagram"
+    title: str
+    nodes: list[Node] = Field(min_length=1, max_length=100)
+    edges: list[Edge] = Field(default_factory=list, max_length=300)
+
+    @model_validator(mode="after")
+    def _edges_exist(self) -> Diagram:
+        ids = {n.id for n in self.nodes}
+        if len(ids) != len(self.nodes):
+            raise ValueError("node ids must be unique")
+        if any(e.source not in ids or e.target not in ids for e in self.edges):
+            raise ValueError("every edge must join two nodes of the diagram")
+        return self
+
+
+class Button(_Strict):
+    action: Id  # one of PanelSpec.actions
+    label: str
+    confirm: str = ""  # ask this question first
+    danger: bool = False
+    # Sent back to panel_action(). The browser can change it: check it there.
+    params: dict[str, str] = Field(default_factory=dict)
+
+
+class Buttons(_Strict):
+    """Only users who may make changes (read-write) see these."""
+
+    type: Literal["buttons"] = "buttons"
+    items: list[Button] = Field(min_length=1)
+
+
+Block = Annotated[
+    Text | Stats | Table | Chart | Diagram | Buttons,
+    Field(discriminator="type"),
+]
+
+
+class PanelContent(_Strict):
+    blocks: list[Block]
+
+
+class ActionResult(_Strict):
+    """What to tell the user after a button was pressed."""
+
+    message: str
+    ok: bool = True
+    # False: the message fades after a few seconds. True: it stays until dismissed.
+    persistent: bool = False

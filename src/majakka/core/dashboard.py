@@ -1,0 +1,303 @@
+"""Dashboard: which panels exist, each user's layout, and running panel code.
+
+Panels come from loaded plugins, plus a few built-in ones for core's own data.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from collections import Counter
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+from pydantic import BaseModel, Field
+from sqlalchemy import func, select
+
+from majakka.core.audit import AuditLog
+from majakka.core.auth.models import Principal
+from majakka.core.db import DashboardRecord, Database, JobRecord
+from majakka.core.inventory import InventoryService
+from majakka.core.jobs import JobStatus
+from majakka.core.models import HealthStatus
+from majakka.core.plugins.manager import PluginManager
+from majakka.core.plugins.panels import (
+    GRID_COLUMNS,
+    MAX_ROWS,
+    ActionResult,
+    Button,
+    Buttons,
+    Cell,
+    PanelContent,
+    PanelSpec,
+    Stat,
+    Stats,
+    Table,
+)
+from majakka.log import get_logger
+
+log = get_logger(__name__)
+
+CORE = "_core"  # not a valid plugin id, so it can never clash with one
+PANEL_TIMEOUT = 10.0
+ACTION_TIMEOUT = 30.0
+MAX_PANELS = 100
+ACTIVE = (JobStatus.QUEUED, JobStatus.RUNNING)
+UNSUCCESSFUL = (JobStatus.FAILED, JobStatus.PARTIAL)
+JOB_STATUS = {
+    JobStatus.SUCCEEDED: HealthStatus.OK,
+    JobStatus.PARTIAL: HealthStatus.WARNING,
+    JobStatus.FAILED: HealthStatus.CRITICAL,
+}
+JOB_KINDS = {"patch.check": "Check for updates", "patch.apply": "Apply updates"}
+
+CORE_PANELS = (
+    PanelSpec(
+        id="overview",
+        title="Overview",
+        description="Targets, jobs and plugins at a glance.",
+        min_width=320,
+        width=12,
+        height=2,
+        refresh_seconds=30,
+    ),
+    PanelSpec(
+        id="jobs",
+        title="Recent jobs",
+        description="The latest jobs and how they ended.",
+        min_width=360,
+        width=8,
+        height=5,
+        refresh_seconds=15,
+    ),
+    PanelSpec(
+        id="targets",
+        title="Targets",
+        description="How many targets there are of each kind.",
+        min_width=240,
+        width=4,
+        height=5,
+        actions=["refresh"],
+    ),
+)
+
+
+class Placement(BaseModel):
+    """One panel on a user's dashboard. List order is screen order."""
+
+    panel: str = Field(max_length=140)  # "<plugin id>/<panel id>"
+    width: int = Field(ge=1, le=GRID_COLUMNS)
+    height: int = Field(ge=1, le=MAX_ROWS)
+
+
+@dataclass(frozen=True)
+class AvailablePanel:
+    source: str  # plugin id, or CORE
+    source_name: str
+    spec: PanelSpec
+
+    @property
+    def key(self) -> str:
+        return f"{self.source}/{self.spec.id}"
+
+
+class PanelError(Exception):
+    """A plugin's panel code failed, timed out, or returned the wrong thing."""
+
+
+class DashboardService:
+    def __init__(
+        self, db: Database, plugins: PluginManager, inventory: InventoryService, audit: AuditLog
+    ) -> None:
+        self._db = db
+        self._plugins = plugins
+        self._inventory = inventory
+        self._audit = audit
+
+    # ------------------------------------------------------------------ panels
+    def available(self, principal: Principal) -> dict[str, AvailablePanel]:
+        """Every panel this user can add. Plugins that are not loaded have none."""
+        found = [AvailablePanel(CORE, "Majakka", s) for s in CORE_PANELS]
+        for plugin_id, loaded in self._plugins.plugins.items():
+            if principal.can_read(plugin_id):
+                m = loaded.instance.manifest
+                found += [AvailablePanel(plugin_id, m.name, s) for s in m.panels]
+        return {p.key: p for p in found}
+
+    async def content(self, panel: AvailablePanel) -> PanelContent:
+        async def load() -> Any:
+            if panel.source == CORE:
+                return await self._core_panel(panel.spec.id)
+            return await self._plugins.plugins[panel.source].instance.panel(panel.spec.id)
+
+        content = await self._guard(panel, load, PanelContent, PANEL_TIMEOUT)
+        for block in content.blocks:
+            if isinstance(block, Buttons):
+                for b in block.items:
+                    if b.action not in panel.spec.actions:
+                        raise PanelError(f"action {b.action!r} is not in PanelSpec.actions")
+        return content
+
+    async def run_action(
+        self, panel: AvailablePanel, action: str, params: dict[str, str]
+    ) -> ActionResult:
+        async def run() -> Any:
+            if panel.source == CORE:
+                return await self._core_action()
+            plugin = self._plugins.plugins[panel.source].instance
+            return await plugin.panel_action(panel.spec.id, action, params)
+
+        subject = f"{panel.key}/{action}"
+        try:
+            result = await self._guard(panel, run, ActionResult, ACTION_TIMEOUT)
+        except PanelError:
+            await self._audit.record("panel.action", subject, success=False)
+            raise
+        # Values stay out of the log: core can't know whether one is sensitive.
+        await self._audit.record("panel.action", subject, success=result.ok, params=sorted(params))
+        return result
+
+    @staticmethod
+    async def _guard[T](
+        panel: AvailablePanel, call: Callable[[], Awaitable[Any]], expected: type[T], limit: float
+    ) -> T:
+        """One broken panel must not take the dashboard down."""
+        try:
+            async with asyncio.timeout(limit):
+                result = await call()
+        except Exception as exc:
+            log.error("panel.failed", panel=panel.key, error=repr(exc))
+            raise PanelError(repr(exc)) from exc
+        if not isinstance(result, expected):
+            raise PanelError(f"returned {type(result).__name__}, not {expected.__name__}")
+        return result
+
+    # ------------------------------------------------------------------ layouts
+    @staticmethod
+    def default_layout() -> list[Placement]:
+        return [
+            Placement(panel=f"{CORE}/{s.id}", width=s.width, height=s.height) for s in CORE_PANELS
+        ]
+
+    async def _saved(self, principal: Principal) -> list[Placement] | None:
+        async with self._db.session() as s:
+            rec = await s.get(DashboardRecord, principal.key)
+        return None if rec is None else [Placement.model_validate(p) for p in rec.panels]
+
+    async def layout(self, principal: Principal) -> list[Placement]:
+        """The user's panels that are available now, in order."""
+        saved = await self._saved(principal)
+        available = self.available(principal)
+        chosen = self.default_layout() if saved is None else saved
+        return [p for p in chosen if p.panel in available]
+
+    async def save_layout(self, principal: Principal, placements: list[Placement]) -> None:
+        available = self.available(principal)
+        keys = [p.panel for p in placements]
+        if len(set(keys)) != len(keys) or len(keys) > MAX_PANELS:
+            raise ValueError("Each panel can be on the dashboard only once.")
+        if unknown := [k for k in keys if k not in available]:
+            raise ValueError(f"These panels are not available: {', '.join(unknown)}")
+        # Panels of a plugin that is off right now come back with it.
+        hidden = [p for p in await self._saved(principal) or [] if p.panel not in available]
+        panels = [p.model_dump() for p in [*placements, *hidden][:MAX_PANELS]]
+        async with self._db.session() as s:
+            await s.merge(DashboardRecord(owner=principal.key, panels=panels))
+            await s.commit()
+        await self._audit.record("dashboard.changed", panels=len(placements))
+
+    async def reset_layout(self, principal: Principal) -> None:
+        async with self._db.session() as s:
+            rec = await s.get(DashboardRecord, principal.key)
+            if rec is None:
+                return
+            await s.delete(rec)
+            await s.commit()
+        await self._audit.record("dashboard.changed", reset=True)
+
+    # ------------------------------------------------------------------ built-in panels
+    async def _core_panel(self, panel_id: str) -> PanelContent:
+        if panel_id == "overview":
+            return await self._overview()
+        if panel_id == "jobs":
+            return await self._recent_jobs()
+        kinds = Counter(t.kind.value.replace("_", " ") for t in self._inventory.all())
+        return PanelContent(
+            blocks=[
+                Table(
+                    columns=["Kind", "Targets"],
+                    rows=[[k, n] for k, n in kinds.most_common()],
+                    empty="No targets yet. Add some to your inventory, then refresh it.",
+                ),
+                Buttons(items=[Button(action="refresh", label="Refresh inventory")]),
+            ]
+        )
+
+    async def _core_action(self) -> ActionResult:
+        await self._inventory.refresh()
+        return ActionResult(message=f"Inventory refreshed: {len(self._inventory.all())} target(s).")
+
+    async def _count_jobs(self, *where: Any) -> int:
+        async with self._db.session() as s:
+            query = select(func.count()).select_from(JobRecord).where(*where)
+            return int((await s.execute(query)).scalar_one())
+
+    async def _overview(self) -> PanelContent:
+        day_ago = datetime.now(UTC) - timedelta(hours=24)
+        active = await self._count_jobs(JobRecord.status.in_(ACTIVE))
+        failed = await self._count_jobs(
+            JobRecord.status.in_(UNSUCCESSFUL), JobRecord.created_at >= day_ago
+        )
+        errors = len(self._plugins.errors)
+        bad = HealthStatus.CRITICAL
+        items = [
+            Stat(
+                label="Targets",
+                value=len(self._inventory.all()),
+                note="in inventory",
+                href="/targets",
+            ),
+            Stat(label="Active jobs", value=active, note="queued or running", href="/jobs"),
+            Stat(
+                label="Unsuccessful jobs",
+                value=failed,
+                note="failed or partial, last 24 h",
+                status=bad if failed else None,
+                href="/jobs",
+            ),
+            Stat(
+                label="Plugins",
+                value=len(self._plugins.plugins),
+                note=f"{errors} failed to load" if errors else "loaded, no errors",
+                status=bad if errors else None,
+                href="/plugins",
+            ),
+        ]
+        return PanelContent(blocks=[Stats(items=items)])
+
+    async def _recent_jobs(self) -> PanelContent:
+        async with self._db.session() as s:
+            query = select(JobRecord).order_by(JobRecord.created_at.desc()).limit(10)
+            jobs = list((await s.execute(query)).scalars())
+        return PanelContent(
+            blocks=[
+                Table(
+                    columns=["Job", "Status", "Targets", "Requested by", "Created"],
+                    rows=[
+                        [
+                            Cell(text=JOB_KINDS.get(j.kind, j.kind), href=f"/jobs/{j.id}"),
+                            Cell(
+                                text=j.status,
+                                status=JOB_STATUS.get(JobStatus(j.status), HealthStatus.UNKNOWN),
+                            ),
+                            len(j.params.get("targets", [])),
+                            j.requested_by,
+                            j.created_at,
+                        ]
+                        for j in jobs
+                    ],
+                    empty="No jobs yet. Run an update check from Targets.",
+                )
+            ]
+        )

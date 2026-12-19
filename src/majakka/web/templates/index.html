@@ -1,20 +1,58 @@
 {% extends "base.html" %}
 {% from "_icons.html" import icon %}
-{% from "_jobs.html" import job_table %}
 {% block title %}Dashboard · Majakka{% endblock %}
-{% block content %}
-<div class="page-head"><h1>Dashboard</h1></div>
-<div class="tiles">
-  <a class="tile" href="/targets"><span>Targets</span><strong>{{ targets | length }}</strong><small>in inventory</small></a>
-  <a class="tile" href="/jobs"><span>Active jobs</span><strong>{{ active_jobs }}</strong><small>queued or running</small></a>
-  <a class="tile" href="/jobs"><span>Unsuccessful jobs</span><strong>{{ failed_jobs }}</strong>
-    <small>{% if failed_jobs %}<span class="status failed">{{ icon('x') }}failed or partial, last 24 h</span>{% else %}failed or partial, last 24 h{% endif %}</small></a>
-  <a class="tile" href="/plugins"><span>Plugins</span><strong>{{ plugins | length }}</strong>
-    <small>{% if plugin_errors %}<span class="status failed">{{ icon('x') }}{{ plugin_errors | length }} failed to load</span>{% else %}loaded, no errors{% endif %}</small></a>
-</div>
-<section class="card">
-  <h2>Recent jobs</h2>
-  {% if jobs %}{{ job_table(jobs) }}
-  {% else %}<p class="muted">No jobs yet. Run an update check from <a href="/targets">Targets</a>.</p>{% endif %}
+{% block head %}<script src="/static/dashboard.js?v={{ asset_version }}" defer></script>{% endblock %}
+
+{% macro shell(p, width, height) %}
+<section class="panel" data-panel="{{ p.key }}" data-title="{{ p.spec.title }}" data-min-width="{{ p.spec.min_width }}"
+         data-width="{{ width }}" data-height="{{ height }}" data-refresh="{{ p.spec.refresh_seconds or '' }}"
+         style="--w: {{ width }}; --h: {{ height }}" aria-label="{{ p.spec.title }}">
+  <header class="panel-head">
+    <button type="button" class="panel-move" aria-label="Move {{ p.spec.title }}: drag, or use the arrow keys">{{ icon('grip') }}</button>
+    <h2>{{ p.spec.title }}</h2>
+    <button type="button" class="panel-remove" aria-label="Remove {{ p.spec.title }}" title="Remove">{{ icon('x') }}</button>
+  </header>
+  <div class="panel-body"><p class="muted">Loading...</p></div>
+  <button type="button" class="panel-resize" aria-label="Resize {{ p.spec.title }}: drag, or use the arrow keys">{{ icon('resize') }}</button>
 </section>
+{% endmacro %}
+
+{% block content %}
+<div class="page-head">
+  <h1>Dashboard</h1>
+  <button type="button" class="secondary" id="customize">Customize</button>
+  <div class="actions" id="edit-actions" hidden>
+    <form method="post" action="/dashboard/reset" id="reset-form">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button type="submit" class="link">Reset to default</button>
+    </form>
+    <a class="button secondary" href="/">Cancel</a>
+    <form method="post" action="/dashboard/layout" id="layout-form">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="layout" value="[]">
+      <button type="submit">Save</button>
+    </form>
+  </div>
+</div>
+<noscript><p class="flash warn">The dashboard needs JavaScript. The other pages work without it.</p></noscript>
+
+<section class="card" id="picker" hidden>
+  <h2>Add a panel</h2>
+  <p class="help">Drag a panel by its title to move it, and by its corner to resize it. Nothing changes until you save.</p>
+  <div class="picker">
+    {% for p in available.values() %}
+    <button type="button" class="pick" data-add="{{ p.key }}">
+      <strong>{{ p.spec.title }}</strong> <small class="muted">{{ p.source_name }}</small>
+      {% if p.spec.description %}<span class="help">{{ p.spec.description }}</span>{% endif %}
+      <span class="added">{{ icon('check') }}On your dashboard</span>
+    </button>
+    <template data-template="{{ p.key }}">{{ shell(p, p.spec.width, p.spec.height) }}</template>
+    {% endfor %}
+  </div>
+</section>
+
+<div class="dashboard" id="dashboard">
+  {% for item in layout %}{{ shell(available[item.panel], item.width, item.height) }}{% endfor %}
+</div>
+<p class="muted" id="no-panels" hidden>Your dashboard is empty. Choose <strong>Customize</strong> to add panels.</p>
 {% endblock %}

@@ -18,6 +18,8 @@ src/majakka/
 │   ├── events.py        Async pub/sub event bus
 │   ├── secrets.py       SecretStore (Docker secrets / vault / env), encrypted vault
 │   ├── auth/            Login methods (LDAP, OIDC, SAML, local), RBAC, AuthService
+│   ├── dashboard.py     Dashboard panels: built-in and from plugins; each user's layout
+│   ├── toasts.py        Short messages from plugins, shown in the web UI
 │   ├── audit.py         Audit log: entries, retention, size
 │   ├── migrations/      Alembic database migrations
 │   ├── transport/       SSH (and later HTTPS/WinRM) transports
@@ -34,6 +36,11 @@ to the sidebar, add a `NavItem` in `web/nav.py` with the role it needs, and an
 icon in `templates/_icons.html`. Use the color variables at the top of
 `static/majakka.css` in styles, never literal colors, so that themes can replace
 them.
+
+The dashboard consists of panels, from plugins plus a few built in. Each one loads
+separately (`/dashboard/panels/<plugin>/<panel>`), so a slow or broken plugin only
+affects its own panels. Layouts are stored per user and login method, in the
+`dashboards` table.
 
 ## Access control
 
@@ -64,6 +71,7 @@ mounted behind the same check. See [authentication.md](authentication.md).
 | `PatchProvider`   | List and apply updates on a type of target   | apt, dnf, windows_update |
 | `HealthChecker`   | Produce health checks for a target           | basic_checks, docker |
 | `Notifier`        | React to events                              | smtp, ntfy, webhook |
+| Plugin `panels`   | Offer dashboard panels, see [plugins.md](plugins.md#dashboard-panels) | any |
 | Plugin `router()` | Add API endpoints under `/api/plugins/<id>`  | any |
 
 Adding a new capability protocol is a **core** change. Implementing one is

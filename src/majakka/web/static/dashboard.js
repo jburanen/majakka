@@ -1,0 +1,437 @@
+// Dashboard: loads panel contents, draws charts, and lets users arrange panels.
+(() => {
+  const grid = document.getElementById("dashboard");
+  const COLUMNS = 12;
+  const MAX_ROWS = 20;
+  const layoutForm = document.getElementById("layout-form");
+  const csrf = layoutForm.elements.csrf.value;
+  const panels = () => [...grid.querySelectorAll(":scope > .panel")];
+  const url = (panel) => `/dashboard/panels/${panel.dataset.panel}`;
+  const clamp = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
+  let editing = false;
+
+  // ---------------------------------------------------------------- sizes
+  // A panel keeps the width its user chose, but is drawn wider when that many
+  // columns would be narrower than the plugin's minimum on this screen.
+  const metrics = () => {
+    const style = getComputedStyle(grid);
+    const gap = parseFloat(style.columnGap);
+    const row = parseFloat(style.gridAutoRows);
+    return { gap, row, column: (grid.clientWidth - gap * (COLUMNS - 1)) / COLUMNS };
+  };
+  const minColumns = (panel, { gap, column }) =>
+    clamp(Math.ceil((Number(panel.dataset.minWidth) + gap) / (column + gap) - 0.001), 1, COLUMNS);
+  const fit = () => {
+    const m = metrics();
+    for (const p of panels()) {
+      p.style.setProperty("--w", Math.max(Number(p.dataset.width), minColumns(p, m)));
+      p.style.setProperty("--h", p.dataset.height);
+    }
+  };
+  const resize = (panel, width, height) => {
+    panel.dataset.width = clamp(width, minColumns(panel, metrics()), COLUMNS);
+    panel.dataset.height = clamp(height, 1, MAX_ROWS);
+    fit();
+  };
+
+  // ---------------------------------------------------------------- charts
+  const SVG = "http://www.w3.org/2000/svg";
+  const svg = (name, attrs, parent) => {
+    const el = document.createElementNS(SVG, name);
+    for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+    parent?.append(el);
+    return el;
+  };
+  const html = (name, className, text, parent) => {
+    const el = document.createElement(name);
+    if (className) el.className = className;
+    if (text != null) el.textContent = text; // never innerHTML: names may come from hosts
+    parent?.append(el);
+    return el;
+  };
+  const number = new Intl.NumberFormat("en", { maximumFractionDigits: 2 });
+  const compact = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
+
+  const ticks = (lo, hi) => {
+    const raw = (hi - lo || 1) / 4;
+    const power = 10 ** Math.floor(Math.log10(raw));
+    const step = [1, 2, 2.5, 5, 10].map((f) => f * power).find((s) => s >= raw * 0.999);
+    const out = [];
+    for (let i = Math.floor(lo / step + 1e-9); ; i++) {
+      out.push(Number((i * step).toPrecision(12)));
+      if (i * step >= hi - step * 1e-9) return out;
+    }
+  };
+
+  // A bar with a rounded data end and a square end at the baseline.
+  const bar = (x, y, w, h, up, round) => {
+    const r = round ? Math.min(4, w / 2, h) : 0;
+    return up
+      ? `M${x} ${y + h}V${y + r}Q${x} ${y} ${x + r} ${y}H${x + w - r}Q${x + w} ${y} ${x + w} ${y + r}V${y + h}Z`
+      : `M${x} ${y}V${y + h - r}Q${x} ${y + h} ${x + r} ${y + h}H${x + w - r}Q${x + w} ${y + h} ${x + w} ${y + h - r}V${y}Z`;
+  };
+
+  const drawChart = (figure) => {
+    const plot = figure.querySelector(".plot");
+    const width = plot.clientWidth;
+    if (!width) return;
+    const chart = JSON.parse(figure.dataset.chart);
+    const { kind, labels, series, stacked, unit } = chart;
+    const color = (i) => `var(--series-${i + 1})`;
+    plot.replaceChildren();
+
+    const values = stacked
+      ? labels.map((_, i) => series.reduce((sum, s) => sum + (s.values[i] ?? 0), 0))
+      : series.flatMap((s) => s.values.filter((v) => v !== null));
+    // Bars and areas show size by length, so their axis has to include zero.
+    const fromZero = kind !== "line";
+    const lowest = values.length ? Math.min(...values) : 0;
+    const highest = values.length ? Math.max(...values) : 1;
+    const lo = fromZero ? Math.min(0, lowest) : lowest;
+    let hi = fromZero ? Math.max(0, highest) : highest;
+    if (hi === lo) hi = lo + 1;
+    const marks = ticks(lo, hi);
+    const [bottom, top] = [marks[0], marks.at(-1)];
+    const format = Math.max(Math.abs(bottom), Math.abs(top)) >= 10000 ? compact : number;
+
+    const height = 170;
+    const left = 12 + 7 * Math.max(...marks.map((t) => format.format(t).length));
+    const [right, up, down] = [12, 8, 22];
+    const root = svg("svg", { width, height, role: "img", tabindex: "0" }, plot);
+    root.setAttribute("aria-label", `${chart.title}. Use the arrow keys to read values.`);
+    const y = (v) => up + (1 - (v - bottom) / (top - bottom)) * (height - up - down);
+    const inner = width - left - right;
+    const band = inner / labels.length;
+    const isBar = kind === "bar";
+    const x = (i) =>
+      isBar || labels.length === 1
+        ? left + band * (i + 0.5)
+        : left + (inner * i) / (labels.length - 1);
+
+    for (const t of marks) {
+      const line = t === 0 ? "axis" : "gridline";
+      svg("line", { x1: left, x2: width - right, y1: y(t), y2: y(t), class: line }, root);
+      svg("text", { x: left - 6, y: y(t) + 4, "text-anchor": "end" }, root).textContent =
+        format.format(t);
+    }
+    // As many x labels as fit; the tooltip and the table have all of them.
+    const longest = Math.max(...labels.map((l) => Math.min(l.length, 16)));
+    const every = Math.ceil(((longest * 7 + 12) * labels.length) / inner);
+    labels.forEach((label, i) => {
+      if (i % every) return;
+      const anchor = isBar || labels.length === 1 ? "middle" : i === 0 ? "start" : "middle";
+      const room = width - x(i);
+      if (anchor === "middle" && room < (Math.min(label.length, 16) * 7) / 2) return;
+      const text = svg("text", { x: x(i), y: height - 6, "text-anchor": anchor }, root);
+      text.textContent = label.length > 16 ? `${label.slice(0, 15)}…` : label;
+    });
+
+    if (isBar) {
+      const lanes = stacked ? 1 : series.length;
+      const size = Math.max(1, Math.min(24, (band * 0.8 - 2 * (lanes - 1)) / lanes));
+      labels.forEach((_, i) => {
+        let base = 0;
+        const last = series.findLastIndex((s) => s.values[i]);
+        series.forEach((s, n) => {
+          const v = s.values[i];
+          if (!v) return;
+          const lane = stacked ? 0 : n - (lanes - 1) / 2;
+          const a = y(base);
+          const b = y(base + v);
+          // 2px of surface between stacked parts.
+          const gap = stacked && base ? Math.min(2, Math.abs(a - b) / 2) : 0;
+          const d = bar(
+            x(i) + lane * (size + 2) - size / 2, Math.min(a, b), size,
+            Math.abs(a - b) - gap, v > 0, !stacked || n === last,
+          );
+          svg("path", { d, fill: color(n), "data-i": i }, root);
+          if (stacked) base += v;
+        });
+      });
+    } else {
+      series.forEach((s, n) => {
+        // Gaps in the data stay gaps in the line.
+        const runs = [];
+        s.values.forEach((v, i) => {
+          if (v === null) return;
+          if (i === 0 || s.values[i - 1] === null) runs.push([]);
+          runs.at(-1).push([x(i), y(v)]);
+        });
+        for (const run of runs) {
+          const d = `M${run.map((p) => p.join(" ")).join("L")}`;
+          if (kind === "area") {
+            const base = y(clamp(0, bottom, top));
+            const area = `${d}L${run.at(-1)[0]} ${base}L${run[0][0]} ${base}Z`;
+            svg("path", { d: area, fill: color(n), opacity: 0.1 }, root);
+          }
+          svg("path", { d, stroke: color(n), class: "line" }, root);
+          if (run.length === 1) {
+            svg("circle", { cx: run[0][0], cy: run[0][1], r: 4, fill: color(n), class: "dot" }, root);
+          }
+        }
+      });
+    }
+
+    if (series.length > 1) {
+      const legend = html("div", "legend", null, plot);
+      series.forEach((s, n) => {
+        const item = html("span", "", null, legend);
+        html("i", isBar ? "swatch" : "swatch stroke", null, item).style.background = color(n);
+        item.append(s.name);
+      });
+    }
+
+    // One readout for pointer and keyboard, listing every series.
+    const hover = svg("g", { class: "hover" }, root);
+    const tip = html("div", "tip", null, plot);
+    tip.hidden = true;
+    let current = -1;
+    const show = (i) => {
+      current = i;
+      hover.replaceChildren();
+      root.querySelectorAll("[data-i]").forEach((b) =>
+        b.classList.toggle("lit", Number(b.dataset.i) === i));
+      if (!isBar) {
+        svg("line", { x1: x(i), x2: x(i), y1: up, y2: height - down, class: "crosshair" }, hover);
+      }
+      tip.replaceChildren();
+      html("div", "muted", labels[i], tip);
+      series.forEach((s, n) => {
+        const v = s.values[i];
+        if (!isBar && v !== null) {
+          svg("circle", { cx: x(i), cy: y(v), r: 4, fill: color(n), class: "dot" }, hover);
+        }
+        const row = html("div", "", null, tip);
+        html("i", "swatch stroke", null, row).style.background = color(n);
+        html("strong", "", v === null ? "-" : `${number.format(v)}${unit ? ` ${unit}` : ""}`, row);
+        html("span", "muted", s.name, row);
+      });
+      tip.hidden = false;
+      const besides = x(i) + 12;
+      const fits = besides + tip.offsetWidth <= width;
+      tip.style.left = `${fits ? besides : Math.max(0, x(i) - 12 - tip.offsetWidth)}px`;
+    };
+    const hide = () => {
+      current = -1;
+      tip.hidden = true;
+      hover.replaceChildren();
+      root.querySelectorAll(".lit").forEach((b) => b.classList.remove("lit"));
+    };
+    root.addEventListener("pointermove", (e) => {
+      const at = e.clientX - root.getBoundingClientRect().left - left;
+      const i = isBar || labels.length === 1
+        ? Math.floor(at / band)
+        : Math.round((at / inner) * (labels.length - 1));
+      show(clamp(i, 0, labels.length - 1));
+    });
+    root.addEventListener("pointerleave", hide);
+    root.addEventListener("blur", hide);
+    root.addEventListener("keydown", (e) => {
+      const step = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+      if (!step) return;
+      e.preventDefault();
+      show(current < 0 ? (step > 0 ? 0 : labels.length - 1) : clamp(current + step, 0, labels.length - 1));
+    });
+  };
+
+  // Redraw when a panel changes width; a chart's text must not be stretched.
+  const widths = new WeakMap();
+  const observer = new ResizeObserver((entries) => {
+    for (const { target, contentRect } of entries) {
+      if (widths.get(target) === contentRect.width) continue;
+      widths.set(target, contentRect.width);
+      target.querySelectorAll(".chart").forEach(drawChart);
+    }
+  });
+
+  // ---------------------------------------------------------------- contents
+  const timers = new WeakMap();
+  const schedule = (panel) => {
+    clearTimeout(timers.get(panel));
+    const seconds = Number(panel.dataset.refresh);
+    if (!seconds || !panel.isConnected) return;
+    timers.set(panel, setTimeout(() => {
+      // Don't replace what someone is using, and don't work for a hidden tab.
+      const busy = document.hidden || editing || panel.querySelector(".panel-body").matches(":hover, :focus-within");
+      if (busy) schedule(panel);
+      else load(panel);
+    }, seconds * 1000));
+  };
+  // Signed out, or the server was reset: let the server show the right page.
+  const leftTheApp = (response) => {
+    if (response.redirected && !editing) location.reload();
+    return response.redirected;
+  };
+  const load = async (panel) => {
+    const body = panel.querySelector(".panel-body");
+    panel.classList.add("loading"); // the previous content stays, dimmed
+    try {
+      const response = await fetch(url(panel));
+      if (leftTheApp(response)) return;
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const open = [...body.querySelectorAll("details")].map((d) => d.open);
+      const scroll = body.scrollTop;
+      body.innerHTML = await response.text(); // rendered and escaped by the server
+      body.querySelectorAll("details").forEach((d, i) => (d.open = open[i] ?? false));
+      body.querySelectorAll(".chart").forEach(drawChart);
+      body.scrollTop = scroll;
+    } catch {
+      body.replaceChildren(html("p", "muted", "This panel could not be loaded. Majakka may be restarting."));
+    } finally {
+      panel.classList.remove("loading");
+      schedule(panel);
+    }
+  };
+  const start = (panel) => {
+    observer.observe(panel.querySelector(".panel-body"));
+    load(panel);
+  };
+
+  grid.addEventListener("click", async (e) => {
+    const button = e.target.closest("[data-action]");
+    if (!button || editing) return;
+    if (button.dataset.confirm && !window.confirm(button.dataset.confirm)) return;
+    const panel = button.closest(".panel");
+    const form = new FormData();
+    form.set("csrf", csrf);
+    form.set("params", button.dataset.params);
+    const buttons = panel.querySelectorAll("[data-action]");
+    buttons.forEach((b) => (b.disabled = true));
+    let result = {
+      ok: false,
+      toast: { message: "The request failed. Reload the page and try again.", level: "error", persistent: true },
+    };
+    try {
+      const response = await fetch(`${url(panel)}/actions/${button.dataset.action}`, {
+        method: "POST",
+        body: form,
+      });
+      if (leftTheApp(response)) return;
+      if (response.ok) result = await response.json();
+    } catch {
+      // keep the result above
+    }
+    window.majakka.toast(result.toast);
+    buttons.forEach((b) => (b.disabled = false));
+    if (result.ok) load(panel);
+  });
+
+  // ---------------------------------------------------------------- customize
+  const picks = [...document.querySelectorAll("[data-add]")];
+  const onGrid = (key) => panels().find((p) => p.dataset.panel === key);
+  const sync = () => {
+    for (const b of picks) b.disabled = Boolean(onGrid(b.dataset.add));
+    document.getElementById("no-panels").hidden = panels().length > 0;
+  };
+  const startEditing = () => {
+    editing = true;
+    grid.classList.add("editing");
+    document.getElementById("customize").hidden = true;
+    document.getElementById("edit-actions").hidden = false;
+    document.getElementById("picker").hidden = false;
+  };
+  document.getElementById("customize").addEventListener("click", startEditing);
+
+  for (const b of picks) {
+    b.addEventListener("click", () => {
+      const template = [...document.querySelectorAll("[data-template]")]
+        .find((t) => t.dataset.template === b.dataset.add);
+      const panel = template.content.firstElementChild.cloneNode(true);
+      grid.append(panel);
+      fit();
+      sync();
+      start(panel);
+      panel.scrollIntoView({ block: "nearest" });
+    });
+  }
+  layoutForm.addEventListener("submit", () => {
+    layoutForm.elements.layout.value = JSON.stringify(panels().map((p) => ({
+      panel: p.dataset.panel,
+      width: Number(p.dataset.width),
+      height: Number(p.dataset.height),
+    })));
+  });
+  document.getElementById("reset-form").addEventListener("submit", (e) => {
+    if (!window.confirm("Replace your dashboard with the default panels?")) e.preventDefault();
+  });
+
+  // Move `panel` to where `other` is. The panels in between are the ones that
+  // change place in the page, so the one being dragged keeps its pointer events.
+  const moveTo = (panel, other) => {
+    const all = panels();
+    const [from, to] = [all.indexOf(panel), all.indexOf(other)];
+    if (from < to) panel.before(...all.slice(from + 1, to + 1));
+    else if (from > to) panel.after(...all.slice(to, from));
+  };
+  const scrollAtEdge = ({ clientY, movementY }) => {
+    if (clientY < 50 && movementY < 0) window.scrollBy(0, -14);
+    else if (clientY > window.innerHeight - 50 && movementY > 0) window.scrollBy(0, 14);
+  };
+  // Follow the pointer until it is released.
+  const follow = (e, panel, className, move) => {
+    e.preventDefault();
+    panel.classList.add(className);
+    const end = () => {
+      panel.classList.remove(className);
+      document.removeEventListener("pointermove", move);
+      document.removeEventListener("pointerup", end);
+      document.removeEventListener("pointercancel", end);
+    };
+    document.addEventListener("pointermove", move);
+    document.addEventListener("pointerup", end);
+    document.addEventListener("pointercancel", end);
+  };
+  grid.addEventListener("pointerdown", (e) => {
+    const panel = e.target.closest(".panel");
+    if (!editing || !panel || e.button !== 0) return;
+    if (e.target.closest(".panel-resize")) {
+      const { gap, row, column } = metrics();
+      const [x, y] = [e.clientX + window.scrollX, e.clientY + window.scrollY];
+      const box = panel.getBoundingClientRect();
+      follow(e, panel, "resizing", (m) => {
+        scrollAtEdge(m);
+        const w = box.width + m.clientX + window.scrollX - x;
+        const h = box.height + m.clientY + window.scrollY - y;
+        resize(panel, Math.round((w + gap) / (column + gap)), Math.round((h + gap) / (row + gap)));
+      });
+    } else if (e.target.closest(".panel-head") && !e.target.closest(".panel-remove")) {
+      let last = null; // don't swap back and forth with a panel still under the pointer
+      follow(e, panel, "dragging", (m) => {
+        scrollAtEdge(m);
+        const over = document.elementFromPoint(m.clientX, m.clientY)?.closest(".panel") ?? null;
+        if (over && over !== panel && over !== last) moveTo(panel, over);
+        last = over === panel ? null : over;
+      });
+    }
+  });
+  grid.addEventListener("click", (e) => {
+    const button = e.target.closest(".panel-remove");
+    if (!button) return;
+    const panel = button.closest(".panel");
+    observer.unobserve(panel.querySelector(".panel-body"));
+    clearTimeout(timers.get(panel));
+    panel.remove();
+    sync();
+  });
+  grid.addEventListener("keydown", (e) => {
+    const [dx, dy] = {
+      ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1],
+    }[e.key] ?? [0, 0];
+    const panel = e.target.closest(".panel");
+    if (!editing || !panel || (!dx && !dy)) return;
+    if (e.target.matches(".panel-resize")) {
+      const drawn = Number(panel.style.getPropertyValue("--w"));
+      resize(panel, drawn + dx, Number(panel.dataset.height) + dy);
+    } else if (e.target.matches(".panel-move")) {
+      const all = panels();
+      const other = all[all.indexOf(panel) + dx + dy];
+      if (other) moveTo(panel, other);
+    } else return;
+    e.preventDefault();
+  });
+
+  new ResizeObserver(fit).observe(grid);
+  fit();
+  sync();
+  panels().forEach(start);
+})();

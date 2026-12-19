@@ -5,9 +5,39 @@ This file records every closed feature and fixed bug. The format follows
 [Semantic Versioning](https://semver.org/). Planned work is tracked in the
 roadmap in [README.md](README.md).
 
+Every functional change raises the third version number and gets its own section here.
+Cosmetic changes (looks, wording, docs) do not.
+
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
-## [Unreleased]
+## [0.1.2] - 2026-12-18
+
+### Added
+- [core] Toasts for plugins: `ctx.toast()` from anywhere, or the result of a panel button. The plugin
+  chooses transient (fades) or persistent (stays on every page until the user dismisses it).
+  Plugin API 1.2 (additive).
+
+### Changed
+- [core] Messages such as "Dashboard saved." are toasts in the corner of the page. Errors stay until dismissed.
+
+### Fixed
+- [core] Requests a page makes in the background no longer rewrite the session cookie, which could
+  have undone a sign-out that happened at the same moment.
+
+## [0.1.1] - 2026-12-18
+
+### Added
+- [core] Dashboard made of panels. Plugins declare panels in their manifest, with a minimum width, and
+  return text, numbers, tables, charts, diagrams or action buttons for Majakka to draw. Each user picks
+  their own panels and arranges and resizes them by drag and drop or keyboard. Plugin API 1.1 (additive).
+- [core] Built-in dashboard panels: overview, recent jobs, and targets with a refresh button.
+- [modular:apt] Dashboard panel with the updates found by the latest check of each target.
+
+### Changed
+- [core] The dashboard's fixed tiles and job list are now panels.
+- Versions are tracked: every functional change raises the third number.
+
+## [0.1.0] - 2026-12-18
 
 ### Added
 - [core] Project skeleton: Python 3.12 / FastAPI app, Dockerfile, example Docker Compose deployment.

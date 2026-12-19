@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import partial
 from typing import Any
 
 from majakka.config import Settings
 from majakka.core.audit import AuditLog
 from majakka.core.auth.service import AuthService
+from majakka.core.dashboard import DashboardService
 from majakka.core.db import Database
 from majakka.core.events import EventBus
 from majakka.core.inventory import InventoryService
@@ -15,6 +17,7 @@ from majakka.core.jobs import JobEngine
 from majakka.core.plugins.base import PluginContext
 from majakka.core.plugins.manager import PluginManager
 from majakka.core.secrets import SecretStore, SecretVault, load_master_key
+from majakka.core.toasts import ToastService
 from majakka.core.transport import TransportFactory
 from majakka.log import get_logger
 
@@ -31,6 +34,8 @@ class Runtime:
     inventory: InventoryService
     jobs: JobEngine
     auth: AuthService
+    dashboard: DashboardService
+    toasts: ToastService
     master_key: bytes
 
     @classmethod
@@ -38,6 +43,7 @@ class Runtime:
         db = Database(settings.database_url)
         audit = AuditLog(db)
         events = EventBus()
+        toasts = ToastService()
         master_key = load_master_key(settings.secrets_dir, settings.data_dir)
         vault = SecretVault(settings.data_dir / "vault", master_key)
         # Plugins and transports see Docker/env secrets only; the vault (which
@@ -55,6 +61,7 @@ class Runtime:
                 events=events,
                 transports=transports,
                 logger=get_logger(f"majakka.plugin.{plugin_id}"),
+                toast=partial(toasts.add, plugin_id),
             )
 
         plugins = PluginManager(
@@ -78,6 +85,8 @@ class Runtime:
             inventory,
             jobs,
             auth,
+            DashboardService(db, plugins, inventory, audit),
+            toasts,
             master_key,
         )
 

@@ -16,13 +16,17 @@ class MyPlugin(Plugin):
         name="My plugin",
         version="0.1.0",
         tier=PluginTier.MODULAR,  # or CORE for plugins that ship as core features
-        api_version="1.0",  # PLUGIN_API_VERSION this was written for
+        api_version="1.2",  # PLUGIN_API_VERSION this was written for
         requires=[],  # other plugin ids that must load first
     )
 
     async def setup(self) -> None: ...  # optional
     async def teardown(self) -> None: ...  # optional
     def router(self): ...  # optional FastAPI APIRouter
+
+    # Dashboard panels: only if the manifest declares some
+    async def panel(self, panel_id: str) -> PanelContent: ...
+    async def panel_action(self, panel_id, action, params) -> ActionResult: ...
 
     # PatchProvider capability
     async def supports(self, target: Target) -> bool: ...
@@ -41,7 +45,111 @@ PLUGIN = MyPlugin  # needed for drop-in loading
 | `ctx.secrets` | `get(name)` returns `SecretValue` (call `.reveal()` only at the point of use). `path(name)` returns the file path |
 | `ctx.transports` | `await ctx.transports.open(target)` returns a `Transport`. Use it as `async with`, then `await t.run(cmd, sudo=True)` |
 | `ctx.events` | `subscribe(prefix, handler)`, `await publish(Event(...))` |
+| `ctx.toast` | `toast(message, level=ToastLevel.INFO, persistent=False)` shows a short message in the web UI, see [Toasts](#toasts) |
 | `ctx.logger` | structlog logger bound to the plugin id |
+
+## Dashboard panels
+
+A plugin can offer panels for the dashboard. Declare them in the manifest, and
+return their content from `panel()`. Without `panels`, the plugin has none.
+
+```python
+from majakka.core.plugins import (
+    ActionResult,
+    Button,
+    Buttons,
+    Chart,
+    PanelContent,
+    PanelSpec,
+    Series,
+)
+
+# in the manifest:
+panels = [
+    PanelSpec(
+        id="usage",
+        title="Disk usage",
+        description="Shown in the list of panels to add",
+        min_width=320,  # pixels: never drawn narrower than this
+        width=4,
+        height=4,  # size when added: columns out of 12, and rows
+        refresh_seconds=60,  # optional: reload while the dashboard is open
+        actions=["rescan"],  # every action its buttons can trigger
+    )
+]
+
+
+# in the plugin:
+async def panel(self, panel_id):
+    return PanelContent(
+        blocks=[
+            Chart(
+                kind="line",
+                title="Used",
+                unit="GB",
+                labels=["Mon", "Tue"],
+                series=[Series(name="nas", values=[410, 418])],
+            ),
+            Buttons(items=[Button(action="rescan", label="Scan again")]),
+        ]
+    )
+
+
+async def panel_action(self, panel_id, action, params):
+    ...
+    return ActionResult(message="Scan started.")
+```
+
+While the plugin is loaded, every user can add its panels with **Customize** on
+the dashboard, and arrange and resize them. If the plugin is disabled its panels
+disappear. They return to the same users' dashboards when it is enabled again.
+
+| Block | Shows |
+|---|---|
+| `Text` | A paragraph, with an optional heading and status icon |
+| `Stats` | Headline numbers side by side, with optional notes, status and links |
+| `Table` | Rows of text, numbers, dates, or `Cell`s with a status icon or link |
+| `Chart` | `line`, `area` or `bar` graph (bars can be stacked), up to 8 series |
+| `Diagram` | Boxes joined by arrows, laid out left to right |
+| `Buttons` | Buttons that call `panel_action()`, with an optional question first |
+
+Panels return data, never HTML. Majakka draws it, so it follows the user's
+theme and text from a host cannot inject anything. A new block type is a core
+change: see `core/plugins/panels.py`.
+
+- `panel()` runs every time someone's dashboard loads the panel, with a 10
+  second limit. Return data you already have instead of contacting hosts.
+- Only read-write users see buttons and can trigger actions. Each press goes in
+  the audit log, with the names of its `params` but not their values.
+- `params` comes from the browser, so check it before use.
+- `panel_action()` has a 30 second limit. Start longer work in the background.
+- If a panel fails, only that panel shows an error.
+
+## Toasts
+
+A toast is a short message in the corner of the page. The plugin decides how
+long it stays:
+
+- **Transient** (the default) fades after a few seconds. Use it for news nobody
+  has to act on.
+- **Persistent** (`persistent=True`) stays on every page until the user
+  dismisses it. Use it for something they should not miss.
+
+```python
+from majakka.core.models import ToastLevel
+
+# Anywhere in the plugin, also in background work. Shown within about 10
+# seconds to every signed-in user who can see the plugin.
+self.ctx.toast("Scan finished.", level=ToastLevel.SUCCESS)
+self.ctx.toast("nas01 is almost full.", level=ToastLevel.WARNING, persistent=True)
+
+# As the result of a panel button. Only shown to the user who pressed it.
+return ActionResult(message="Scan started.", persistent=False)
+```
+
+Levels are `INFO`, `SUCCESS`, `WARNING` and `ERROR`. Never put secrets in a
+toast: read-only users see them too. Toasts are kept in memory, the latest 20
+per plugin, and are gone after a restart.
 
 ## Rules
 

@@ -98,6 +98,19 @@ class LocalUserRecord(Base):
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+class DashboardRecord(Base):
+    """One user's dashboard: which panels, in what order and size."""
+
+    __tablename__ = "dashboards"
+
+    # "<provider>/<username>": the same name at two login methods is two people.
+    owner: Mapped[str] = mapped_column(String(320), primary_key=True)
+    panels: Mapped[list[dict[str, Any]]] = mapped_column(JSON)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_now, onupdate=_now
+    )
+
+
 class SettingRecord(Base):
     """Small key/value store for platform settings edited in the web UI."""
 

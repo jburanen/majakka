@@ -146,6 +146,10 @@ class PluginManager:
                 raise ValueError(
                     f"plugin API {manifest.api_version} incompatible with {PLUGIN_API_VERSION}"
                 )
+            if manifest.panels and cls.panel is Plugin.panel:
+                raise TypeError("declares dashboard panels but does not implement panel()")
+            if any(p.actions for p in manifest.panels) and cls.panel_action is Plugin.panel_action:
+                raise TypeError("declares panel actions but does not implement panel_action()")
             missing = [d for d in manifest.requires if d not in self.plugins]
             if missing:
                 raise ValueError(f"missing required plugins: {missing}")

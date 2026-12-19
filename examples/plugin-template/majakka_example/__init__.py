@@ -1,11 +1,30 @@
-"""Example plugin: a notifier that logs events and exposes one API route."""
+"""Example plugin: a notifier with one API route and a dashboard panel."""
 
 from __future__ import annotations
 
 from fastapi import APIRouter
 
-from majakka.core.models import Event
-from majakka.core.plugins import Plugin, PluginManifest, PluginTier
+from majakka.core.models import Event, ToastLevel
+from majakka.core.plugins import (
+    ActionResult,
+    Button,
+    Buttons,
+    Chart,
+    Diagram,
+    Edge,
+    Node,
+    PanelContent,
+    PanelSpec,
+    Plugin,
+    PluginContext,
+    PluginManifest,
+    PluginTier,
+    Series,
+    Stat,
+    Stats,
+    Table,
+    Text,
+)
 
 
 class ExamplePlugin(Plugin):
@@ -15,7 +34,24 @@ class ExamplePlugin(Plugin):
         version="0.1.0",
         description="Logs job events; demonstrates the plugin API.",
         tier=PluginTier.MODULAR,
+        # Leave out `panels` if your plugin has nothing for the dashboard.
+        panels=[
+            PanelSpec(
+                id="events",
+                title="Example: job events",
+                description="Shows every kind of panel content.",
+                min_width=360,  # pixels
+                width=6,  # columns out of 12, when first added
+                height=8,  # rows
+                refresh_seconds=30,
+                actions=["clear"],
+            )
+        ],
     )
+
+    def __init__(self, ctx: PluginContext) -> None:
+        super().__init__(ctx)
+        self.seen: list[Event] = []
 
     async def setup(self) -> None:
         # Subscribing to events is optional. Implementing notify() alone is
@@ -23,7 +59,50 @@ class ExamplePlugin(Plugin):
         self.ctx.events.subscribe("job.", self.notify)
 
     async def notify(self, event: Event) -> None:
+        self.seen = [*self.seen, event][-50:]
+        if event.type == "job.failed":
+            # persistent: stays until dismissed. Leave it out for one that fades.
+            self.ctx.toast("A job failed.", level=ToastLevel.ERROR, persistent=True)
         self.ctx.logger.info("example.event", type=event.type, data=event.data)
+
+    async def panel(self, panel_id: str) -> PanelContent:
+        kinds = sorted({e.type for e in self.seen}) or ["none yet"]
+        counts = [float(sum(e.type == k for e in self.seen)) for k in kinds]
+        return PanelContent(
+            blocks=[
+                Text(text="Return data, and Majakka draws it in the user's theme."),
+                Stats(items=[Stat(label="Events", value=len(self.seen), note="since start")]),
+                Chart(
+                    kind="bar",
+                    title="Events by type",
+                    labels=kinds,
+                    series=[Series(name="Events", values=counts)],
+                ),
+                Diagram(
+                    title="Where they come from",
+                    nodes=[
+                        Node(id="jobs", label="Job engine"),
+                        Node(id="bus", label="Event bus"),
+                        Node(id="me", label="This plugin"),
+                    ],
+                    edges=[Edge(source="jobs", target="bus"), Edge(source="bus", target="me")],
+                ),
+                Table(
+                    columns=["Event", "When"],
+                    rows=[[e.type, e.occurred_at] for e in reversed(self.seen[-5:])],
+                    empty="No events yet.",
+                ),
+                Buttons(
+                    items=[Button(action="clear", label="Clear", confirm="Clear these events?")]
+                ),
+            ]
+        )
+
+    async def panel_action(
+        self, panel_id: str, action: str, params: dict[str, str]
+    ) -> ActionResult:
+        self.seen.clear()
+        return ActionResult(message="Cleared.")
 
     def router(self) -> APIRouter:
         r = APIRouter()

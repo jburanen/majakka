@@ -68,6 +68,35 @@ def _needs_secure(cookie: bytes) -> bool:
     return cookie.startswith(SESSION_COOKIE.encode() + b"=") and b"; secure" not in cookie.lower()
 
 
+class BackgroundRequests:
+    """Leave the session cookie alone on requests a page makes by itself.
+
+    Their answer can arrive after a newer page load, and would put the old
+    session back: a message shown twice, or a sign-out undone.
+    """
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        background = (
+            scope["type"] == "http"
+            and scope["method"] == "GET"
+            and (scope["path"] == "/toasts" or scope["path"].startswith("/dashboard/panels/"))
+        )
+        if not background:
+            await self.app(scope, receive, send)
+            return
+
+        async def send_without_cookie(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                headers = message.get("headers", [])
+                message["headers"] = [(k, v) for k, v in headers if k.lower() != b"set-cookie"]
+            await send(message)
+
+        await self.app(scope, receive, send_without_cookie)
+
+
 class LoginRequired(Exception):
     def __init__(self, next_url: str = "/") -> None:
         self.next_url = next_url

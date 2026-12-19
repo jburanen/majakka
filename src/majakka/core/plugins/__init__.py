@@ -1,4 +1,4 @@
-"""Plugin system: base classes, capability interfaces, and the loader."""
+"""Plugin system: base classes, capability interfaces, dashboard panels, and the loader."""
 
 from majakka.core.plugins.base import (
     PLUGIN_API_VERSION,
@@ -14,16 +14,48 @@ from majakka.core.plugins.capabilities import (
     Notifier,
     PatchProvider,
 )
+from majakka.core.plugins.panels import (
+    ActionResult,
+    Button,
+    Buttons,
+    Cell,
+    Chart,
+    Diagram,
+    Edge,
+    Node,
+    PanelContent,
+    PanelSpec,
+    Series,
+    Stat,
+    Stats,
+    Table,
+    Text,
+)
 
 __all__ = [
     "PLUGIN_API_VERSION",
+    "ActionResult",
+    "Button",
+    "Buttons",
     "Capability",
+    "Cell",
+    "Chart",
+    "Diagram",
+    "Edge",
     "HealthChecker",
     "InventorySource",
+    "Node",
     "Notifier",
+    "PanelContent",
+    "PanelSpec",
     "PatchProvider",
     "Plugin",
     "PluginContext",
     "PluginManifest",
     "PluginTier",
+    "Series",
+    "Stat",
+    "Stats",
+    "Table",
+    "Text",
 ]

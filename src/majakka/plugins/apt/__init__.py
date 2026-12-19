@@ -9,6 +9,7 @@ Requires the SSH user to have passwordless sudo for apt-get (see docs/plugins.md
 from __future__ import annotations
 
 import re
+from datetime import UTC, datetime
 
 from majakka.core.models import (
     PatchOptions,
@@ -17,7 +18,20 @@ from majakka.core.models import (
     Target,
     UpdateSeverity,
 )
-from majakka.core.plugins import Plugin, PluginManifest, PluginTier
+from majakka.core.plugins import (
+    Chart,
+    PanelContent,
+    PanelSpec,
+    Plugin,
+    PluginContext,
+    PluginManifest,
+    PluginTier,
+    Series,
+    Stat,
+    Stats,
+    Table,
+    Text,
+)
 
 _UPGRADABLE = re.compile(
     r"^(?P<pkg>[^/\s]+)/(?P<suite>\S+)\s+(?P<new>\S+)\s+\S+\s+\[upgradable from: (?P<old>[^\]]+)\]"
@@ -30,10 +44,26 @@ class AptPlugin(Plugin):
     manifest = PluginManifest(
         id="apt",
         name="APT (Debian/Ubuntu)",
-        version="0.1.0",
+        version="0.1.1",
         description="Check and apply package updates with apt over SSH.",
         tier=PluginTier.MODULAR,
+        panels=[
+            PanelSpec(
+                id="pending",
+                title="Pending apt updates",
+                description="Updates found by the latest check of each target.",
+                min_width=320,
+                width=6,
+                height=6,
+                refresh_seconds=30,
+            )
+        ],
     )
+
+    def __init__(self, ctx: PluginContext) -> None:
+        super().__init__(ctx)
+        # Latest check per target name. In memory only: the jobs keep the history.
+        self._checked: dict[str, tuple[datetime, list[PendingUpdate]]] = {}
 
     async def supports(self, target: Target) -> bool:
         family = str(target.facts.get("os_family", "")).lower()
@@ -66,7 +96,47 @@ class AptPlugin(Plugin):
                     metadata={"suite": m["suite"]},
                 )
             )
+        self._checked[target.name] = (datetime.now(UTC), updates)
         return updates
+
+    async def panel(self, panel_id: str) -> PanelContent:
+        if not self._checked:
+            return PanelContent(
+                blocks=[Text(text="No checks since Majakka started. Run one from Targets.")]
+            )
+        names = sorted(self._checked)
+        total = [len(self._checked[n][1]) for n in names]
+        security = [
+            sum(u.severity is UpdateSeverity.SECURITY for u in self._checked[n][1]) for n in names
+        ]
+        other = [t - s for t, s in zip(total, security, strict=True)]
+        return PanelContent(
+            blocks=[
+                Stats(
+                    items=[
+                        Stat(label="Pending updates", value=sum(total)),
+                        Stat(label="Security updates", value=sum(security)),
+                    ]
+                ),
+                Chart(
+                    kind="bar",
+                    title="Pending updates by target",
+                    labels=names,
+                    series=[
+                        Series(name="Security", values=security),
+                        Series(name="Other", values=other),
+                    ],
+                    stacked=True,
+                ),
+                Table(
+                    columns=["Target", "Updates", "Security", "Checked"],
+                    rows=[
+                        [n, t, s, self._checked[n][0]]
+                        for n, t, s in zip(names, total, security, strict=True)
+                    ],
+                ),
+            ]
+        )
 
     async def apply(self, target: Target, options: PatchOptions) -> PatchResult:
         if options.packages:
@@ -89,6 +159,8 @@ class AptPlugin(Plugin):
             if reboot and options.allow_reboot and not options.dry_run and res.ok:
                 await t.run("shutdown -r +1 'majakka: patch reboot'", sudo=True)
                 rebooted = True
+        if not options.dry_run:
+            self._checked.pop(target.name, None)  # out of date now: check again
         return PatchResult(
             target_id=target.id,
             success=res.ok,

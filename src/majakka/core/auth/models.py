@@ -74,6 +74,11 @@ class Principal(BaseModel):
     provider_name: str = ""
     auth_time: float = Field(default_factory=time.time)
 
+    @property
+    def key(self) -> str:
+        """Who this is: the same name at two login methods is two people."""
+        return f"{self.provider}/{self.username}"
+
     def role_for(self, module: str | None = None) -> Role:
         """Effective role, optionally for one module.
 

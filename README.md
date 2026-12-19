@@ -72,30 +72,44 @@ Each feature is either **core** or **modular**:
 
 ## Roadmap
 
-Status key: ✅ done · 🚧 in progress · 📋 planned · 💡 idea
+Status key: 🚧 in progress · 📋 planned · 💡 idea
 
 Completed items move to [CHANGELOG.md](CHANGELOG.md).
 
-### v0.2: Patching workflows
+Each version below is a milestone: Majakka moves to that version once all of its
+items are complete. Until then, changes are released as 0.1.x.
+
+### v0.2: Core infrastructure
+| Status | Tier | Feature |
+|---|---|---|
+| 📋 | core | Plugin management: enable, disable and configure plugins in the web UI |
+| 📋 | core | Authentication: API tokens for automation and scripts, scoped to a role |
+| 📋 | core | Authentication: optional role per plugin, still mapped from groups |
+| 📋 | core | Notifications: choose which events go to which notifier |
+| 📋 | core | Incoming webhooks: verified endpoints that plugins can subscribe to |
+| 📋 | core | System settings page, for administrators |
+| 📋 | core | User settings page: each user's own profile and preferences |
+| 📋 | core | Fact gathering (OS family/version, kernel, uptime, reboot-required) |
+| 📋 | core | Scheduler for recurring jobs and maintenance windows |
+| 📋 | core | Health-check framework, plus status history with retention limits |
+| 📋 | core | Live UI updates (SSE/WebSocket) |
+
+### v0.3: Core Plugins
 | Status | Tier | Feature |
 |---|---|---|
 | 🚧 | modular | `apt` patch provider (Debian / Ubuntu / Proxmox VE): check and apply |
-| 📋 | core | Fact gathering (OS family/version, kernel, uptime, reboot-required) |
-| 📋 | core | Scheduler: maintenance windows and recurring check/patch jobs |
+| 📋 | modular | `dnf` / `yum` patch provider (RHEL, Rocky, Alma, Fedora) |
+| 📋 | modular | Windows patch provider (WinRM / OpenSSH + PSWindowsUpdate) |
 | 📋 | core | Patch policies per group/tag (security-only, auto-reboot, ordering, serial vs parallel) |
 | 📋 | core | Pre/post hooks per job (snapshot, drain, health gate) |
-| 🚧 | core | Dashboard: pending updates, reboot-required, last patched, failures |
-| 📋 | modular | `dnf` / `yum` patch provider (RHEL, Rocky, Alma, Fedora) |
+| 🚧 | core | Dashboard panels for: pending updates, reboot-required, last patched, failures |
 | 📋 | modular | Notifiers: email (SMTP), ntfy, Gotify, Discord/Slack webhooks |
 
-### v0.3: Monitoring and oversight
+### v0.4: Monitoring and oversight
 | Status | Tier | Feature |
 |---|---|---|
-| 📋 | core | Health-check framework, plus status history with retention limits |
 | 📋 | modular | Basic checks: reachability, disk, memory, load, service state, certificate expiry |
 | 📋 | modular | Docker host plugin: container image update detection, compose stack updates |
-| 📋 | modular | Windows patch provider (WinRM / OpenSSH + PSWindowsUpdate) |
-| 📋 | core | Live UI updates (SSE/WebSocket) |
 
 ### Later / ideas
 | Status | Tier | Feature |
@@ -118,8 +132,6 @@ Completed items move to [CHANGELOG.md](CHANGELOG.md).
 | 💡 | core | Separate worker container + queue for large fleets |
 | 💡 | core | Prometheus `/metrics` endpoint |
 | 💡 | core | Plugin marketplace / registry listing |
-| 💡 | core | Optional per-module RBAC: a role per plugin, still mapped from groups |
-| 💡 | core | API tokens for automation and scripts, scoped to a role |
 | 💡 | core | UI themes and custom colors |
 
 ## Development

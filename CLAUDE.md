@@ -37,9 +37,15 @@ Ask if it isn't stated. Rules:
 ## Docs to keep current
 
 - `README.md`: roadmap tables. Update the status when work starts or finishes.
-- `CHANGELOG.md`: when a feature or bug is closed, add it under
-  `[Unreleased]` tagged `[core]` or `[modular:<id>]`, and remove or mark
-  the roadmap row.
+- Version: every functional change (feature, fix, behavior) raises the third
+  number of `__version__` in `src/majakka/__init__.py`, the only place it is
+  set. Cosmetic-only changes (looks, wording, docs) do not. A changed plugin
+  raises the version in its own manifest too.
+- Roadmap versions are milestones: move to 0.2.0 only when every v0.2 item is
+  complete, and stay on 0.1.x until then. The same goes for later milestones.
+- `CHANGELOG.md`: add the change under a heading for that version, newest
+  first, tagged `[core]` or `[modular:<id>]`, and remove the roadmap row if it
+  is complete. A test checks that the newest heading matches `__version__`.
 
 ## Auth and RBAC
 

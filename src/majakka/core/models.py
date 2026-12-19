@@ -97,6 +97,13 @@ class HealthCheck(BaseModel):
     metrics: dict[str, float] = Field(default_factory=dict)
 
 
+class ToastLevel(StrEnum):
+    INFO = "info"
+    SUCCESS = "success"
+    WARNING = "warning"
+    ERROR = "error"
+
+
 class Event(BaseModel):
     """Something that happened. Published on the event bus; notifiers subscribe."""
 

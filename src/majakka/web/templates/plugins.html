@@ -20,7 +20,8 @@
         <td>{{ m.description }}</td>
         <td>{{ m.version }}</td>
         <td>{{ m.tier.value }}</td>
-        <td>{% for c in p.capabilities | sort %}<span class="tag">{{ c.value | replace('_', ' ') }}</span>{% endfor %}</td>
+        <td>{% for c in p.capabilities | sort %}<span class="tag">{{ c.value | replace('_', ' ') }}</span>{% endfor %}
+          {%- if m.panels %}<span class="tag">dashboard panel</span>{% endif %}</td>
       </tr>
     {% endfor %}
     </tbody>

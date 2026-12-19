@@ -1,0 +1,117 @@
+"""Dashboard page, panel contents, panel buttons, and saving a user's layout."""
+
+from __future__ import annotations
+
+import json
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
+from pydantic import TypeAdapter, ValidationError
+
+from majakka.core.auth.models import Principal, Role
+from majakka.core.dashboard import AvailablePanel, PanelError, Placement
+from majakka.core.models import ToastLevel
+from majakka.core.plugins import ActionResult
+from majakka.core.runtime import Runtime
+from majakka.web import render, templates
+from majakka.web.diagram import layout as diagram_layout
+from majakka.web.security import Forbidden, flash, require_page, verify_csrf
+from majakka.web.toast_routes import toast_json
+
+router = APIRouter(include_in_schema=False)
+# Saving a layout only needs read-only: it changes nothing but the user's own view.
+Reader = Annotated[Principal, Depends(require_page(Role.READ_ONLY))]
+
+_placements = TypeAdapter(list[Placement])
+templates.env.globals["diagram_layout"] = diagram_layout
+
+
+def _rt(request: Request) -> Runtime:
+    return request.app.state.runtime  # type: ignore[no-any-return]
+
+
+def _panel(request: Request, principal: Principal, source: str, panel: str) -> AvailablePanel:
+    found = _rt(request).dashboard.available(principal).get(f"{source}/{panel}")
+    if found is None:
+        raise HTTPException(404, "panel not found")
+    return found
+
+
+@router.get("/", response_class=HTMLResponse)
+async def dashboard(request: Request, principal: Reader) -> Response:
+    service = _rt(request).dashboard
+    return await render(
+        request,
+        "index.html",
+        available=service.available(principal),
+        layout=await service.layout(principal),
+    )
+
+
+@router.get("/dashboard/panels/{source}/{panel}", response_class=HTMLResponse)
+async def panel_content(request: Request, source: str, panel: str, principal: Reader) -> Response:
+    found = _panel(request, principal, source, panel)
+    can_write = principal.can_write(source)
+    content, error = None, ""
+    try:
+        content = await _rt(request).dashboard.content(found)
+    except PanelError as exc:
+        error = str(exc)
+    # Not render(): that would use up messages meant for the next full page.
+    return templates.TemplateResponse(
+        request,
+        "_panel_content.html",
+        {"content": content, "error": error, "can_write": can_write},
+    )
+
+
+@router.post("/dashboard/panels/{source}/{panel}/actions/{action}")
+async def panel_action(
+    request: Request, source: str, panel: str, action: str, principal: Reader
+) -> Response:
+    await verify_csrf(request)
+    rt = _rt(request)
+    found = _panel(request, principal, source, panel)
+    if not principal.can_write(source):
+        raise Forbidden
+    if action not in found.spec.actions:
+        raise HTTPException(404, "action not found")
+    form = await request.form()
+    try:
+        params = TypeAdapter(dict[str, str]).validate_json(str(form.get("params", "{}")))
+    except ValidationError as exc:
+        raise HTTPException(400, "invalid parameters") from exc
+    try:
+        result = await rt.dashboard.run_action(found, action, params)
+    except PanelError as exc:
+        result = ActionResult(ok=False, message=f"This didn't work: {exc}", persistent=True)
+    level = ToastLevel.SUCCESS if result.ok else ToastLevel.ERROR
+    # For the user who pressed the button; a persistent one follows them to other pages.
+    toast = rt.toasts.add(
+        source, result.message, level=level, persistent=result.persistent, owner=principal.key
+    )
+    return JSONResponse({"ok": result.ok, "toast": toast_json(rt, toast)})
+
+
+@router.post("/dashboard/layout")
+async def save_layout(request: Request, principal: Reader) -> Response:
+    await verify_csrf(request)
+    form = await request.form()
+    try:
+        placements = _placements.validate_python(json.loads(str(form.get("layout", ""))))
+        await _rt(request).dashboard.save_layout(principal, placements)
+        flash(request, "Dashboard saved.", "success")
+    except (ValidationError, json.JSONDecodeError):
+        flash(request, "The dashboard could not be saved: the layout is not valid.", "error")
+    except ValueError as exc:
+        flash(request, f"The dashboard could not be saved. {exc}", "error")
+    return RedirectResponse("/", 303)
+
+
+@router.post("/dashboard/reset")
+async def reset_layout(request: Request, principal: Reader) -> Response:
+    await verify_csrf(request)
+    await _rt(request).dashboard.reset_layout(principal)
+    flash(request, "Dashboard reset to the default panels.", "success")
+    return RedirectResponse("/", 303)
