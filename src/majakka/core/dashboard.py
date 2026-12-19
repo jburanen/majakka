@@ -228,7 +228,7 @@ class DashboardService:
                 Table(
                     columns=["Kind", "Targets"],
                     rows=[[k, n] for k, n in kinds.most_common()],
-                    empty="No targets yet. Add some to your inventory, then refresh it.",
+                    empty="No targets yet. Add some on the Targets page.",
                 ),
                 Buttons(items=[Button(action="refresh", label="Refresh inventory")]),
             ]

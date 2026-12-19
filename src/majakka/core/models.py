@@ -25,11 +25,14 @@ class Connection(BaseModel):
     """How to reach a target. Contains references to secrets, never secrets."""
 
     transport: str = "ssh"  # ssh | https | winrm | plugin-defined
-    address: str  # hostname or IP, from the (untracked) inventory
+    address: str  # hostname or IP
     port: int | None = None
     username: str | None = None
     # Name of a secret resolved via SecretStore (e.g. "ssh_key_lab").
     credential_ref: str | None = None
+    # False: connect over SSH whatever host key is presented (no protection
+    # against another machine answering at this address).
+    verify_host_key: bool = True
     options: dict[str, Any] = Field(default_factory=dict)
 
 

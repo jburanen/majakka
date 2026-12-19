@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from urllib.parse import quote
@@ -24,10 +25,12 @@ from majakka.web import (
     audit_routes,
     auth_routes,
     dashboard_routes,
+    host_key_routes,
     ops_routes,
     pages,
     render,
     setup_routes,
+    target_routes,
     toast_routes,
 )
 from majakka.web.security import (
@@ -35,6 +38,7 @@ from majakka.web.security import (
     AuditContext,
     BackgroundRequests,
     Forbidden,
+    ForwardedClient,
     LoginRequired,
     SecureSessionCookie,
     authorize_api,
@@ -98,6 +102,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.add_middleware(BackgroundRequests)
     app.add_middleware(AuditContext)
     app.add_middleware(SecureSessionCookie, base_url=lambda: runtime.auth.base_url)
+    # Added last = runs first, so everything else sees the real client address.
+    if "FORWARDED_ALLOW_IPS" not in os.environ:
+        app.add_middleware(ForwardedClient)
 
     @app.exception_handler(LoginRequired)
     async def _login_required(request: Request, exc: LoginRequired) -> Response:
@@ -120,6 +127,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(dashboard_routes.router)
     app.include_router(toast_routes.router)
     app.include_router(ops_routes.router)
+    app.include_router(target_routes.router)
+    app.include_router(host_key_routes.router)
     app.include_router(pages.router)
     app.include_router(audit_routes.router)
     app.mount("/static", StaticFiles(directory=WEB_DIR / "static"), name="static")

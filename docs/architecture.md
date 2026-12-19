@@ -13,7 +13,8 @@ src/majakka/
 │   ├── runtime.py       Builds and owns the services below
 │   ├── models.py        Shared domain models (part of the plugin API)
 │   ├── plugins/         base.py (Plugin, manifest, context), capabilities.py, manager.py
-│   ├── inventory.py     Combines targets from InventorySource plugins
+│   ├── inventory.py     Targets: defined in the web UI or API, plus those from plugins
+│   ├── host_keys.py     Trusted SSH host keys: stored, imported, known_hosts file
 │   ├── jobs.py          Job engine: concurrency, results, events
 │   ├── events.py        Async pub/sub event bus
 │   ├── secrets.py       SecretStore (Docker secrets / vault / env), encrypted vault
@@ -23,7 +24,7 @@ src/majakka/
 │   ├── audit.py         Audit log: entries, retention, size
 │   ├── migrations/      Alembic database migrations
 │   ├── transport/       SSH (and later HTTPS/WinRM) transports
-│   └── db.py            Operational state only: jobs, audit; runs migrations
+│   └── db.py            Operational state and settings; runs migrations
 ├── plugins/             MODULAR (bundled): static_inventory, apt, ...
 └── web/                 UI: pages, first-run wizard, sign-in routes, sessions/CSRF, templates
 ```
@@ -52,8 +53,8 @@ mounted behind the same check. See [authentication.md](authentication.md).
 ## Request and job flow
 
 1. Startup: `Runtime.start()` sets up the DB, `PluginManager.load_all()`
-   discovers and sets up the plugins, and then the inventory refreshes from
-   every `InventorySource`.
+   discovers and sets up the plugins, and then the inventory loads the
+   targets in the database and those from every `InventorySource`.
 2. `POST /api/jobs {kind, targets, params}` → `JobEngine.submit()` writes a
    job record and starts an asyncio task.
 3. For each target, the engine picks the first `PatchProvider` whose
@@ -67,7 +68,7 @@ mounted behind the same check. See [authentication.md](authentication.md).
 
 | Capability        | Purpose                                      | Example plugins |
 |-------------------|----------------------------------------------|-----------------|
-| `InventorySource` | Supply targets                               | static_inventory, proxmox, netbox |
+| `InventorySource` | Supply extra, read-only targets              | static_inventory, proxmox, netbox |
 | `PatchProvider`   | List and apply updates on a type of target   | apt, dnf, windows_update |
 | `HealthChecker`   | Produce health checks for a target           | basic_checks, docker |
 | `Notifier`        | React to events                              | smtp, ntfy, webhook |
@@ -76,6 +77,19 @@ mounted behind the same check. See [authentication.md](authentication.md).
 
 Adding a new capability protocol is a **core** change. Implementing one is
 **modular**.
+
+## Targets
+
+Targets are defined on the Targets page, or with `POST`, `PUT` and `DELETE` on
+`/api/targets`, and stored in the database. The id is permanent, because job
+history refers to it. A target holds the name of a secret (`credential_ref`),
+never the secret. The master key is refused as a credential.
+
+`InventorySource` plugins can supply more targets. Those are read-only in
+Majakka, kept in memory and read again on every refresh. The bundled
+`static_inventory` plugin reads `/config/inventory.yaml` if that file exists. If a
+plugin supplies an id that is also defined in Majakka, Majakka's definition wins.
+To move a target out of the file, delete it there, refresh, and add it again.
 
 ## Audit log
 
@@ -89,12 +103,24 @@ Entries older than the retention limit (90 days by default, set on the Audit log
 page, 0 = forever) are deleted at startup and every six hours. With SQLite the
 freed space is reused, but the database file itself does not shrink.
 
-The address is the one Majakka sees. Behind a reverse proxy that is the proxy,
-unless you set `FORWARDED_ALLOW_IPS` to the proxy's address in `.env`, so that
-Majakka trusts its `X-Forwarded-For` header.
+Times are stored in UTC. The page shows them in the browser's time zone; the API
+returns UTC.
+
+Behind a reverse proxy, the address comes from the `X-Forwarded-For` header. The
+sign-in lockout uses the same address. By default Majakka reads the header only
+when the connection comes from a private or loopback address, and takes the last
+entry, which is the one the proxy added. Set `FORWARDED_ALLOW_IPS` in `.env` to a
+comma-separated list of proxy addresses or networks if:
+
+- the proxy has a public address, or there are several proxies in a row (list them all);
+- people on your network can reach Majakka's port without the proxy. They could
+  otherwise send a made-up address.
+
+When it is set, only those proxies are trusted. Leave it empty
+(`FORWARDED_ALLOW_IPS=`) to ignore the header.
 
 ## Persistence
 
 SQLite in `/data` by default. PostgreSQL is optional (compose profile
-`postgres`). Only operational state is stored. The inventory is rebuilt from
-its sources and is never the source of truth.
+`postgres`). Only operational state and Majakka's own settings, such as
+the targets you define, are stored. Targets from plugins are not.

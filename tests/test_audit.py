@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -188,3 +189,12 @@ def test_failed_write_does_not_break_the_action(
     monkeypatch.setattr(audit, "_db", BrokenDatabase())
     assert client.post("/api/targets/refresh").status_code == 200
     monkeypatch.undo()
+
+
+def test_times_are_marked_for_the_browsers_time_zone(client: TestClient) -> None:
+    page = client.get("/audit").text
+    # UTC for the script to convert, and as readable text without it.
+    times = re.findall(r'<time datetime="([^"]+)" data-local-time>([^<]+)</time>', page)
+    assert len(times) >= 2  # the oldest entry, and each row
+    for machine, text in times:
+        assert datetime.fromisoformat(machine).strftime("%Y-%m-%d %H:%M:%S UTC") == text

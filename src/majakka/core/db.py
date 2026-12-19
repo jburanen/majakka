@@ -1,7 +1,8 @@
 """Persistence for operational state: job history, audit log, last-seen check
-results, and the platform's own settings (login methods, local users).
+results, and the platform's own settings (targets, host keys,
+login methods, local users).
 
-Majakka does not store inventories as source of truth, packages, or code.
+Majakka does not store packages, code, or the targets that plugins discover.
 Secret values are never written here: records hold secret *references*
 (see :mod:`majakka.core.secrets`). Local-user passwords are stored only as
 Argon2id hashes.
@@ -18,7 +19,17 @@ from alembic import command
 from alembic.config import Config
 from alembic.runtime.migration import MigrationContext
 from alembic.script import ScriptDirectory
-from sqlalchemy import JSON, Boolean, Connection, DateTime, Integer, String, Text, text
+from sqlalchemy import (
+    JSON,
+    Boolean,
+    Connection,
+    DateTime,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+    text,
+)
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -96,6 +107,39 @@ class LocalUserRecord(Base):
     disabled: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class TargetRecord(Base):
+    """A target defined in the web UI or API. Those from plugins are not stored."""
+
+    __tablename__ = "targets"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    name: Mapped[str] = mapped_column(String(128))
+    kind: Mapped[str] = mapped_column(String(32))
+    # How to reach it. Holds a secret reference name, never a secret.
+    connection: Mapped[dict[str, Any]] = mapped_column(JSON)
+    tags: Mapped[list[str]] = mapped_column(JSON, default=list)
+    groups: Mapped[list[str]] = mapped_column(JSON, default=list)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_now, onupdate=_now
+    )
+
+
+class HostKeyRecord(Base):
+    """An SSH host key trusted in the web UI or API, for one address and port."""
+
+    __tablename__ = "host_keys"
+    __table_args__ = (UniqueConstraint("host", "port", "fingerprint", name="uq_host_keys"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    host: Mapped[str] = mapped_column(String(255))  # lower case, as in the target
+    port: Mapped[int] = mapped_column(Integer)
+    algorithm: Mapped[str] = mapped_column(String(64))
+    fingerprint: Mapped[str] = mapped_column(String(64))
+    public_key: Mapped[str] = mapped_column(Text)
+    added_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
 
 
 class DashboardRecord(Base):

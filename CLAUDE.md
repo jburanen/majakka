@@ -15,10 +15,10 @@ Python 3.12, FastAPI, asyncssh and SQLAlchemy, deployed with Docker Compose.
 3. Never `git add -f`. Never bypass pre-commit hooks (`--no-verify`). If a hook
    blocks a commit, fix the content.
 4. Majakka orchestrates. It is not a data store. Persist only operational
-   state (jobs, audit, recent check results) and its own settings (login
-   methods, local users). Never write secret values to the database: store a
-   reference, with the value in the encrypted vault or a Docker secret.
-   Store local passwords only as Argon2id hashes.
+   state (jobs, audit, recent check results) and its own settings
+   (targets, trusted SSH host keys, login methods, local users). Never write
+   secret values to the database: store a reference, with the value in the
+   encrypted vault or a Docker secret. Store local passwords only as Argon2id hashes.
 5. Prefer a platform API over SSH. Plugins use `ctx.transports` and
    `ctx.secrets`. They never open raw connections or read secret files themselves.
 

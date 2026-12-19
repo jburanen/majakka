@@ -1,4 +1,5 @@
-"""Static inventory: loads targets from a YAML file (untracked, mounted at runtime).
+"""Static inventory: optional extra targets from a YAML file (untracked, mounted at
+runtime). They are read-only in Majakka. Others are added in the web UI or API.
 
 Config (``plugins.config.static_inventory`` in majakka.yaml):
     path: /config/inventory.yaml
@@ -18,8 +19,8 @@ class StaticInventoryPlugin(Plugin):
     manifest = PluginManifest(
         id="static_inventory",
         name="Static inventory",
-        version="0.1.0",
-        description="Targets defined in a YAML inventory file.",
+        version="0.1.1",
+        description="Optional: extra, read-only targets from a YAML file.",
         tier=PluginTier.CORE,
     )
 
@@ -29,7 +30,7 @@ class StaticInventoryPlugin(Plugin):
     async def discover(self) -> list[Target]:
         path = self._path()
         if not path.is_file():
-            self.ctx.logger.warning("static_inventory.missing_file", path=str(path))
+            self.ctx.logger.debug("static_inventory.no_file", path=str(path))
             return []
         data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
         defaults = data.get("defaults", {})

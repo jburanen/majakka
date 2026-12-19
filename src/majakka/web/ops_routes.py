@@ -36,8 +36,15 @@ async def _recent_jobs(rt: Runtime, limit: int) -> list[JobRecord]:
 # ------------------------------------------------------------------ targets
 @router.get("/targets", response_class=HTMLResponse)
 async def targets(request: Request, _: Reader) -> Response:
-    found = sorted(_rt(request).inventory.all(), key=lambda t: t.name.lower())
-    return await render(request, "targets.html", targets=found)
+    inventory = _rt(request).inventory
+    found = sorted(inventory.all(), key=lambda t: t.name.lower())
+    return await render(
+        request,
+        "targets.html",
+        targets=found,
+        is_own=inventory.is_own,
+        host_keys=await _rt(request).host_keys.known_for(found),
+    )
 
 
 @router.post("/targets/refresh")

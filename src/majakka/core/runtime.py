@@ -12,6 +12,7 @@ from majakka.core.auth.service import AuthService
 from majakka.core.dashboard import DashboardService
 from majakka.core.db import Database
 from majakka.core.events import EventBus
+from majakka.core.host_keys import HostKeyService
 from majakka.core.inventory import InventoryService
 from majakka.core.jobs import JobEngine
 from majakka.core.plugins.base import PluginContext
@@ -32,6 +33,7 @@ class Runtime:
     transports: TransportFactory
     plugins: PluginManager
     inventory: InventoryService
+    host_keys: HostKeyService
     jobs: JobEngine
     auth: AuthService
     dashboard: DashboardService
@@ -50,8 +52,8 @@ class Runtime:
         # holds login-method credentials) is reserved for the auth service.
         secrets = SecretStore(settings.secrets_dir)
         auth_secrets = SecretStore(settings.secrets_dir, vault)
-        known_hosts = str(settings.ssh_known_hosts) if settings.ssh_known_hosts.is_file() else None
-        transports = TransportFactory(secrets, known_hosts)
+        host_keys = HostKeyService(db, audit, settings.ssh_known_hosts)
+        transports = TransportFactory(secrets, host_keys)
 
         def context_factory(plugin_id: str, config: dict[str, Any]) -> PluginContext:
             return PluginContext(
@@ -71,7 +73,7 @@ class Runtime:
             disabled=settings.plugins.disabled,
             directory=settings.plugins.directory,
         )
-        inventory = InventoryService(plugins)
+        inventory = InventoryService(plugins, db, audit)
         jobs = JobEngine(db, events, inventory, plugins, audit, settings.max_concurrency)
         auth = AuthService(db, auth_secrets, audit, settings.base_url, settings.session_hours)
         return cls(
@@ -83,6 +85,7 @@ class Runtime:
             transports,
             plugins,
             inventory,
+            host_keys,
             jobs,
             auth,
             DashboardService(db, plugins, inventory, audit),

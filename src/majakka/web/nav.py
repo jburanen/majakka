@@ -13,7 +13,6 @@ class NavItem:
     href: str
     icon: str  # a name in templates/_icons.html
     role: Role = Role.READ_ONLY
-    external: bool = False  # opens in a new tab, outside the app shell
 
     def is_active(self, path: str) -> bool:
         if self.href == "/":
@@ -39,10 +38,10 @@ NAV = (
     NavSection(
         "System",
         (
+            NavItem("Host keys", "/host-keys", "key"),
             NavItem("Plugins", "/plugins", "plugin"),
             NavItem("Authentication", "/settings/auth", "shield", Role.READ_WRITE),
             NavItem("Audit log", "/audit", "log", Role.READ_WRITE),
-            NavItem("API docs", "/docs", "code", external=True),
         ),
     ),
 )

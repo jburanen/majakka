@@ -48,11 +48,9 @@ See [docs/architecture.md](docs/architecture.md) and [docs/plugins.md](docs/plug
 cp deploy/docker-compose.example.yml docker-compose.yml
 cp env.example .env
 cp config/majakka.example.yaml   config/majakka.yaml
-cp config/inventory.example.yaml config/inventory.yaml
 mkdir -p secrets && cp ~/.ssh/<your-lab-key> secrets/ssh_key_lab
 openssl rand -base64 48 > secrets/majakka_secret_key   # master key: sessions + secret vault
 chmod 600 secrets/*
-ssh-keyscan <your hosts> > config/known_hosts
 docker compose up -d --build
 docker compose logs majakka | grep setup_token   # one-time token for the wizard
 # then open http://127.0.0.1:8080 and follow the first-run wizard
@@ -61,6 +59,10 @@ docker compose logs majakka | grep setup_token   # one-time token for the wizard
 The wizard creates a local break-glass administrator. It then connects your
 directory or identity provider: LDAP / Active Directory, OIDC or SAML. See
 [docs/authentication.md](docs/authentication.md).
+
+Then add your machines on the **Targets** page, or with `POST /api/targets`. Each
+one names the secret used to connect to it. Majakka then shows the machine's SSH
+host key for you to accept. You can also import a `known_hosts` file.
 
 ## Feature tiers
 

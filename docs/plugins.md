@@ -16,7 +16,7 @@ class MyPlugin(Plugin):
         name="My plugin",
         version="0.1.0",
         tier=PluginTier.MODULAR,  # or CORE for plugins that ship as core features
-        api_version="1.2",  # PLUGIN_API_VERSION this was written for
+        api_version="1.3",  # PLUGIN_API_VERSION this was written for
         requires=[],  # other plugin ids that must load first
     )
 

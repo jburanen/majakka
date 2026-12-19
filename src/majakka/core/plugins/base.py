@@ -27,7 +27,7 @@ if TYPE_CHECKING:
 # Bump the major number on any breaking change to the plugin-facing API
 # (this module, capabilities.py, panels.py, core/models.py, PluginContext),
 # and the minor number when something is added.
-PLUGIN_API_VERSION = "1.2"
+PLUGIN_API_VERSION = "1.3"
 
 
 class PluginTier(StrEnum):

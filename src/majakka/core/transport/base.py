@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from majakka.core.host_keys import HostKeyService
     from majakka.core.models import Target
     from majakka.core.secrets import SecretStore
 
@@ -40,14 +41,14 @@ class Transport(ABC):
 class TransportFactory:
     """Creates transports for targets based on ``target.connection.transport``."""
 
-    def __init__(self, secrets: SecretStore, known_hosts: str | None = None) -> None:
+    def __init__(self, secrets: SecretStore, host_keys: HostKeyService | None = None) -> None:
         self._secrets = secrets
-        self._known_hosts = known_hosts
+        self._host_keys = host_keys
 
     async def open(self, target: Target) -> Transport:
         kind = target.connection.transport
         if kind == "ssh":
             from majakka.core.transport.ssh import SSHTransport
 
-            return await SSHTransport.connect(target, self._secrets, self._known_hosts)
+            return await SSHTransport.connect(target, self._secrets, self._host_keys)
         raise ValueError(f"unsupported transport {kind!r} for target {target.id}")

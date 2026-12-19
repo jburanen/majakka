@@ -1,0 +1,68 @@
+{% extends "base.html" %}
+{% from "_macros.html" import errors as error_list %}
+{% block title %}Host key: {{ target.name }} · Majakka{% endblock %}
+{% block content %}
+{% set writer = principal.can_write() %}
+<div class="page-head">
+  <h1>Host key: {{ target.name }}</h1>
+  <div class="actions">
+    {% if writer and own %}<a class="button secondary" href="/targets/{{ target.id }}/edit">Edit target</a>{% endif %}
+    {% if writer %}
+    <form method="post" action="/targets/{{ target.id }}/host-keys/scan">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button type="submit">Fetch host key</button>
+    </form>
+    {% endif %}
+  </div>
+</div>
+{{ error_list(errors) }}
+{% if not target.connection.verify_host_key %}
+<div class="flash warn">Host key checking is off for this target. Majakka connects to whatever answers at this
+  address{% if target.connection.options.auth == 'password' %} and sends it the password{% endif %}.</div>
+{% endif %}
+{% if offered %}
+<section class="card">
+  <h2>Presented by <code>{{ address }}</code> now</h2>
+  {% if changed %}
+  <div class="flash error"><strong>The host key has changed.</strong> This is expected after a reinstall. Otherwise,
+    another machine may be answering at this address. Compare the fingerprints on the machine itself before you accept.</div>
+  {% endif %}
+  <div class="table-wrap"><table>
+    <thead><tr><th>Type</th><th>Fingerprint</th><th>Status</th></tr></thead>
+    <tbody>
+    {% for k in offered %}
+      <tr><td>{{ k.algorithm }}</td><td><code>{{ k.fingerprint }}</code></td><td>{{ states[k.fingerprint].value }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  {% if up_to_date %}
+  <p>These keys are already trusted.</p>
+  {% else %}
+  <p class="help">To compare, run this on the machine: <code>for f in /etc/ssh/ssh_host_*_key.pub; do ssh-keygen -lf $f; done</code></p>
+  <form method="post" action="/targets/{{ target.id }}/host-keys/trust">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="address" value="{{ address }}">
+    {% for k in offered %}<input type="hidden" name="key" value="{{ k.public_key }}">{% endfor %}
+    <p class="actions"><button type="submit"{% if changed %} class="danger"{% endif %}>{{ 'Accept the changed key' if changed else 'Trust these keys' }}</button>
+      <a href="/targets/{{ target.id }}/host-keys">Cancel</a></p>
+  </form>
+  {% endif %}
+</section>
+{% endif %}
+<section class="card">
+  <h2>Trusted for <code>{{ address }}</code></h2>
+  {% if known %}
+  <div class="table-wrap"><table>
+    <thead><tr><th>Type</th><th>Fingerprint</th></tr></thead>
+    <tbody>{% for k in known %}<tr><td>{{ k.algorithm }}</td><td><code>{{ k.fingerprint }}</code></td></tr>{% endfor %}</tbody>
+  </table></div>
+  {% endif %}
+  {% if source != 'none' %}
+  <p class="help">{% if source == 'file' %}From the <code>known_hosts</code> file{% if not known %}, through a certificate authority{% endif %}. A key you accept here is used instead.
+    {%- else %}Stored in Majakka. Delete or import keys under <a href="/host-keys">Host keys</a>.{% endif %}</p>
+  {% else %}
+  <p class="muted">No key yet{% if target.connection.verify_host_key %}, so Majakka does not connect{% endif %}.
+    {% if writer %}Fetch the host key and accept it, or <a href="/host-keys">import it</a>.{% endif %}</p>
+  {% endif %}
+</section>
+{% endblock %}

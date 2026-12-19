@@ -5,7 +5,7 @@ env: production
 log_level: INFO
 base_url: https://majakka.example.lan
 max_concurrency: 5
-ssh_known_hosts: /config/known_hosts
+ssh_known_hosts: /config/known_hosts   # optional; host keys can be accepted in the web UI
 
 plugins:
   # Empty `enabled` = load every discovered plugin.
@@ -15,6 +15,6 @@ plugins:
 
   # Per-plugin configuration, keyed by plugin id.
   config:
-    static_inventory:
+    static_inventory:   # optional extra targets; add others in the web UI or API
       path: /config/inventory.yaml
     apt: {}

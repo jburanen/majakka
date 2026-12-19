@@ -134,5 +134,8 @@ def test_assets_load_behind_an_https_proxy(setup_client: TestClient) -> None:
 
 def test_sidebar_links_to_the_project(client: TestClient) -> None:
     page = client.get("/").text
+    foot = page[page.index('class="sidebar-foot"') :]
+    assert page.count('href="/docs"') == 1
+    assert 0 < foot.index('class="about" href="/docs"') < foot.index('href="https://github.com')
     assert 'href="https://github.com/jburanen/majakka"' in page
     assert f'<span class="label">v{__version__}</span>' in page

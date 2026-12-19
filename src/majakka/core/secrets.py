@@ -57,6 +57,14 @@ def _check_name(name: str) -> None:
         raise ValueError("invalid secret name")
 
 
+def check_reference(name: str) -> None:
+    """Check a secret name that a user entered. The master key is off limits: as
+    the password of a target it would be sent to that host."""
+    _check_name(name)
+    if name.lower() in (MASTER_KEY_SECRET, "key"):  # "key": MAJAKKA_SECRET_KEY
+        raise ValueError("the master key cannot be used as a credential")
+
+
 def load_master_key(secrets_dir: Path, data_dir: Path) -> bytes:
     """Return the master key material.
 

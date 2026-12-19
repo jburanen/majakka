@@ -1,15 +1,28 @@
 from __future__ import annotations
 
+from dataclasses import asdict
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 
 from majakka import __version__
 from majakka.api.deps import current_actor, get_runtime
 from majakka.core.auth.models import Principal, Role
 from majakka.core.db import JobRecord
+from majakka.core.host_keys import (
+    HostKeyError,
+    compare,
+    endpoint,
+    parse_key,
+)
+from majakka.core.inventory import (
+    TargetConflictError,
+    TargetError,
+    TargetNotFoundError,
+    TargetSpec,
+)
 from majakka.core.jobs import JobKind
 from majakka.core.models import Target
 from majakka.core.plugins.base import PLUGIN_API_VERSION
@@ -68,6 +81,104 @@ async def refresh_targets(rt: RuntimeDep) -> dict[str, int]:
     count = len(rt.inventory.all())
     await rt.audit.record("inventory.refreshed", targets=count)
     return {"count": count}
+
+
+def _target_failure(exc: TargetError) -> HTTPException:
+    status = {TargetNotFoundError: 404, TargetConflictError: 409}.get(type(exc), 422)
+    return HTTPException(status, str(exc))
+
+
+@router.post("/targets", status_code=201)
+async def create_target(spec: TargetSpec, rt: RuntimeDep) -> Target:
+    """Define a target. Without an ``id``, one is made from the name."""
+    try:
+        return await rt.inventory.create(spec)
+    except TargetError as exc:
+        raise _target_failure(exc) from exc
+
+
+@router.get("/targets/{target_id}")
+async def get_target(target_id: str, rt: RuntimeDep) -> Target:
+    target = rt.inventory.get(target_id)
+    if target is None:
+        raise HTTPException(404, "target not found")
+    return target
+
+
+@router.put("/targets/{target_id}")
+async def update_target(target_id: str, spec: TargetSpec, rt: RuntimeDep) -> Target:
+    """Replace a target's settings. Its id cannot change, and targets supplied by
+    a plugin are read-only."""
+    try:
+        return await rt.inventory.update(target_id, spec)
+    except TargetError as exc:
+        raise _target_failure(exc) from exc
+
+
+@router.delete("/targets/{target_id}", status_code=204)
+async def delete_target(target_id: str, rt: RuntimeDep) -> None:
+    try:
+        await rt.inventory.delete(target_id)
+    except TargetError as exc:
+        raise _target_failure(exc) from exc
+
+
+# ------------------------------------------------------------------ SSH host keys
+class TrustRequest(BaseModel):
+    keys: list[str]  # "<type> <base64>", as returned by the scan
+
+
+class ImportRequest(BaseModel):
+    known_hosts: Annotated[str, Field(max_length=1_000_000)]
+
+
+def _ssh_target(rt: Runtime, target_id: str) -> Target:
+    target = rt.inventory.get(target_id)
+    if target is None or target.connection.transport != "ssh":
+        raise HTTPException(404, "target not found, or it does not use SSH")
+    return target
+
+
+@router.get("/host-keys")
+async def list_host_keys(rt: RuntimeDep) -> list[dict[str, Any]]:
+    fields = ("id", "host", "port", "algorithm", "fingerprint", "public_key", "added_at")
+    return [{f: getattr(k, f) for f in fields} for k in await rt.host_keys.all()]
+
+
+@router.post("/host-keys/import")
+async def import_host_keys(req: ImportRequest, rt: RuntimeDep) -> dict[str, Any]:
+    """Store keys in ``known_hosts`` format. They replace stored keys of the same type."""
+    return asdict(await rt.host_keys.import_text(req.known_hosts, rt.inventory.all()))
+
+
+@router.delete("/host-keys/{key_id}", status_code=204)
+async def delete_host_key(key_id: int, rt: RuntimeDep) -> None:
+    try:
+        await rt.host_keys.delete(key_id)
+    except HostKeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+
+@router.post("/targets/{target_id}/host-keys/scan")
+async def scan_host_keys(target_id: str, rt: RuntimeDep) -> list[dict[str, str]]:
+    """The keys the target presents now, and whether they are trusted. Stores nothing."""
+    target = _ssh_target(rt, target_id)
+    try:
+        offered = await rt.host_keys.scan(target)
+    except HostKeyError as exc:
+        raise HTTPException(502, str(exc)) from exc
+    states = compare(offered, (await rt.host_keys.known(target))[0])
+    return [{**asdict(k), "state": states[k.fingerprint].value} for k in offered]
+
+
+@router.put("/targets/{target_id}/host-keys", status_code=204)
+async def trust_host_keys(target_id: str, req: TrustRequest, rt: RuntimeDep) -> None:
+    """Trust exactly these keys for the target's address, in place of earlier ones."""
+    target = _ssh_target(rt, target_id)
+    try:
+        await rt.host_keys.trust(*endpoint(target), [parse_key(k) for k in req.keys])
+    except HostKeyError as exc:
+        raise HTTPException(422, str(exc)) from exc
 
 
 class JobRequest(BaseModel):

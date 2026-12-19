@@ -10,6 +10,33 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.1.4] - 2026-12-18
+
+### Added
+- [core] SSH host keys in the web UI and API. A target's host key page fetches its key, shows the fingerprint
+  and warns if it has changed; accept it there. The Host keys page imports `known_hosts` or `ssh-keyscan`
+  output. Stored keys are used instead of the `known_hosts` file, which is now optional.
+- [core] Host key checking can be turned off per target (`verify_host_key` in its connection).
+  Plugin API 1.3 (additive).
+
+### Changed
+- [core] A connection refused because of its host key says so, and where to check it.
+- [core] Changes to the `known_hosts` file apply without a restart, also when it did not exist at startup.
+
+## [0.1.3] - 2026-12-18
+
+### Added
+- [core] Targets are added, changed and deleted on the Targets page, or with `POST`, `PUT` and `DELETE` on
+  `/api/targets`. They are stored in the database, and changes to them are in the audit log.
+
+### Changed
+- [modular:static_inventory] The YAML inventory file is optional. Its targets still work, and are read-only.
+- [core] The API docs link is at the bottom of the sidebar, above the GitHub link.
+- [core] Behind a reverse proxy, the audit log and the sign-in lockout use the client address from
+  `X-Forwarded-For` without any setup, as long as the proxy connects from a private or loopback address.
+  `FORWARDED_ALLOW_IPS` is now only needed for other proxies or a chain of them.
+- [core] The audit log page shows times in the browser's time zone. Hover over a time to see it in UTC.
+
 ## [0.1.2] - 2026-12-18
 
 ### Added

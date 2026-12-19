@@ -18,6 +18,7 @@ Please do not open a public issue. Report it privately through GitHub's
   up separately from the `/data` volume.
 - Give the SSH account Majakka uses the least privilege it needs. Allow
   passwordless sudo only for the package-manager commands, not `ALL`.
-- Mount secrets read-only through Docker secrets. Keep `known_hosts` up to date.
+- Mount secrets read-only through Docker secrets. Compare SSH host key
+  fingerprints before you accept them, and leave host key checking on.
 - Run the container with the example's hardening flags (`read_only`,
   `cap_drop: ALL`, `no-new-privileges`).

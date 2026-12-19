@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 import secrets as pysecrets
 from collections.abc import Awaitable, Callable
 from typing import Any
@@ -16,6 +17,50 @@ from majakka.core.auth.models import Principal, Role
 SESSION_KEY = "principal"
 SESSION_COOKIE = "majakka_session"
 READ_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+
+
+class ForwardedClient:
+    """Use the address in ``X-Forwarded-For`` when a reverse proxy passes it on.
+
+    Only a private or loopback peer is believed, and only the last entry: the
+    one that peer added itself. Anything before it may be made up by the client,
+    and the address counts for the sign-in lockout and the audit log.
+    Not used when FORWARDED_ALLOW_IPS names the proxies: uvicorn then does this.
+    """
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        peer = scope.get("client")
+        if scope["type"] in ("http", "websocket") and peer and _is_private(peer[0]):
+            values = [v for k, v in scope["headers"] if k == b"x-forwarded-for"]
+            address = _forwarded_address(values[-1].decode("latin-1")) if values else None
+            if address:
+                scope["client"] = (address, 0)
+        await self.app(scope, receive, send)
+
+
+def _is_private(host: str) -> bool:
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    mapped = ip.ipv4_mapped if isinstance(ip, ipaddress.IPv6Address) else None
+    return (mapped or ip).is_private
+
+
+def _forwarded_address(header: str) -> str | None:
+    """The last address in the header, without its port. None if it is not an IP."""
+    host = header.rpartition(",")[2].strip()
+    if host.startswith("["):  # [IPv6]:port
+        host = host[1:].partition("]")[0]
+    elif host.count(":") == 1:  # IPv4:port
+        host = host.partition(":")[0]
+    try:
+        return str(ipaddress.ip_address(host))
+    except ValueError:
+        return None
 
 
 class AuditContext:

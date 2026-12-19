@@ -132,6 +132,20 @@
     input.value = window.location.origin;
   }
 
+  // <time data-local-time>: from UTC to the browser's time zone. UTC stays as the tooltip.
+  for (const el of document.querySelectorAll("time[data-local-time]")) {
+    const at = new Date(el.dateTime);
+    if (Number.isNaN(at.getTime())) continue;
+    const two = (n) => String(n).padStart(2, "0");
+    const date = [at.getFullYear(), two(at.getMonth() + 1), two(at.getDate())].join("-");
+    const time = [at.getHours(), at.getMinutes(), at.getSeconds()].map(two).join(":");
+    const zone = new Intl.DateTimeFormat(undefined, { timeZoneName: "short" })
+      .formatToParts(at)
+      .find((p) => p.type === "timeZoneName");
+    el.title = el.textContent;
+    el.textContent = `${date} ${time} ${zone?.value ?? ""}`.trim();
+  }
+
   // <input type="checkbox" data-select-all="name"> ticks every checkbox of that name.
   for (const all of document.querySelectorAll("[data-select-all]")) {
     const boxes = [...document.getElementsByName(all.dataset.selectAll)];

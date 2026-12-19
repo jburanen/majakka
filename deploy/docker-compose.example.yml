@@ -3,10 +3,8 @@
 #   cp deploy/docker-compose.example.yml docker-compose.yml   # untracked
 #   cp env.example .env                                        # untracked
 #   cp config/majakka.example.yaml   config/majakka.yaml       # untracked
-#   cp config/inventory.example.yaml config/inventory.yaml     # untracked
 #   mkdir -p secrets && cp ~/.ssh/<lab-key> secrets/ssh_key_lab
 #   openssl rand -base64 48 > secrets/majakka_secret_key && chmod 600 secrets/*
-#   ssh-keyscan <hosts...> > config/known_hosts
 #   docker compose up -d
 #   docker compose logs majakka | grep setup_token   # then open the web UI
 #
@@ -29,7 +27,7 @@ services:
       - "${MAJAKKA_PUBLISH_ADDR:-127.0.0.1}:${MAJAKKA_PUBLISH_PORT:-8080}:8080"
     volumes:
       - majakka-data:/data
-      - ./config:/config:ro            # majakka.yaml, inventory.yaml, known_hosts
+      - ./config:/config:ro            # majakka.yaml
       - ./plugins:/plugins:ro          # optional drop-in plugins
     secrets:
       - majakka_secret_key   # master key: signs sessions, encrypts the secret vault

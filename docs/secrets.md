@@ -15,7 +15,7 @@ range `192.0.2.0/24`, and `CHANGEME`.
 
 ## How secrets reach the app
 
-Config files, inventory files and database records point to a secret by
+Targets, config files and database records point to a secret by
 **name** (for example `credential_ref`). At runtime `SecretStore` looks the
 name up in this order:
 
@@ -54,8 +54,24 @@ vault secrets can't be decrypted and everyone has to sign in again.
 | `postgres_password` | Only needed with the `postgres` compose profile |
 | `proxmox_api_token` | Example API token for a future plugin |
 
-SSH host keys are checked against `/config/known_hosts`. If that file is
-missing, SSH connections are refused. Verification is never switched off.
+### SSH host keys
+
+Majakka only connects over SSH if the machine presents a host key you trust:
+
+- **Accept it in the web UI.** The target's host key page fetches the key and
+  shows its fingerprint. Compare it with the machine, then accept it. If a key
+  changes, connections are refused until you accept the new one there.
+- **Import it** on the Host keys page, from `known_hosts` or `ssh-keyscan` output.
+- **List it in `/config/known_hosts`.** This file is optional, and Majakka only
+  reads it.
+
+Keys from the first two are stored in the database, per address and port, and
+are used instead of the file for that address. A key marked `@revoked` in the
+file is always refused. Host keys are public, so they are not encrypted.
+
+Checking can be turned off for a single target. Anyone who can answer at that
+address can then receive its password and commands, so avoid it. The audit log
+records this, and every key that is accepted, imported or deleted.
 
 ## Guardrails
 

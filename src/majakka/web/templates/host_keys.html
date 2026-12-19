@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% block title %}Host keys · Majakka{% endblock %}
+{% block content %}
+{% set writer = principal.can_write() %}
+<div class="page-head"><h1>SSH host keys</h1></div>
+<section class="card">
+  <p class="help">A host key proves that Majakka reached the right machine. Keys stored here are used instead of
+    the <code>known_hosts</code> file for the same address. To accept a new or changed key, open the target's
+    host key page from <a href="/targets">Targets</a>.</p>
+  {% if keys %}
+  <div class="table-wrap"><table>
+    <thead><tr><th>Address</th><th>Targets</th><th>Type</th><th>Fingerprint</th><th>Added</th>{% if writer %}<th></th>{% endif %}</tr></thead>
+    <tbody>
+    {% for k in keys %}
+      <tr>
+        <td><code>{{ display(k.host, k.port) }}</code></td>
+        <td>{{ names.get((k.host, k.port), []) | join(', ') or '-' }}</td>
+        <td>{{ k.algorithm }}</td>
+        <td><code>{{ k.fingerprint }}</code></td>
+        <td class="nowrap">{{ k.added_at | utc }}</td>
+        {% if writer %}<td><form method="post" action="/host-keys/{{ k.id }}/delete"
+              onsubmit="return confirm('Delete this host key?')">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <button type="submit" class="secondary" aria-label="Delete the {{ k.algorithm }} key of {{ k.host }}">Delete</button></form></td>{% endif %}
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  {% else %}<p class="muted">No host keys stored yet.</p>{% endif %}
+</section>
+{% if writer %}
+<section class="card">
+  <h2>Import host keys</h2>
+  <form method="post" action="/host-keys/import" enctype="multipart/form-data">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <div class="field"><label for="f-known">Paste keys</label>
+      <textarea id="f-known" name="known_hosts" rows="6" placeholder="web01.example.lan ssh-ed25519 AAAA..."></textarea>
+      <p class="help">The contents of a <code>known_hosts</code> file, or the output of <code>ssh-keyscan</code>.
+        The address must be written the same way as in the target. An imported key replaces a stored key of the same type.</p></div>
+    <div class="field"><label for="f-file">Or choose a file</label><input id="f-file" type="file" name="file"></div>
+    <p class="actions"><button type="submit">Import</button></p>
+  </form>
+</section>
+{% endif %}
+{% endblock %}

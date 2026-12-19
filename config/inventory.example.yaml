@@ -1,4 +1,5 @@
-# Static inventory. Copy to config/inventory.yaml (git-ignored).
+# Optional. Targets are normally added in the web UI or API; those listed here are
+# extra, and read-only in Majakka. Copy to config/inventory.yaml (git-ignored).
 # Use only placeholder names/addresses in the example: *.example.lan and the
 # RFC 5737 documentation range 192.0.2.0/24.
 
