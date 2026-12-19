@@ -45,7 +45,7 @@ PLUGIN = MyPlugin  # needed for drop-in loading
 |---|---|
 | `ctx.config` | This plugin's block from `plugins.config.<id>` in `majakka.yaml` |
 | `ctx.secrets` | `get(name)` returns `SecretValue` (call `.reveal()` only at the point of use). For a target's secret: `get(target.secret_refs["password"])` |
-| `ctx.transports` | `await ctx.transports.open(target)` returns a `Transport`. Use it as `async with`, then `await t.run(cmd, sudo=True)` |
+| `ctx.transports` | `await ctx.transports.open(target)` returns a `Transport`. Use it as `async with`, then `await t.run(cmd, sudo=True)`. On Windows targets, `cmd` is PowerShell and `sudo` has no effect |
 | `ctx.targets()` | The targets this plugin is to use now, see [Using targets](#using-targets) |
 | `ctx.events` | `subscribe(prefix, handler)`, `await publish(Event(...))` |
 | `ctx.toast` | `toast(message, level=ToastLevel.INFO, persistent=False)` shows a short message in the web UI, see [Toasts](#toasts) |
@@ -251,7 +251,8 @@ Choose which plugins load in `majakka.yaml`, using `plugins.enabled` and
 
 ## Target prerequisites (SSH-based providers)
 
-Create a dedicated account on each target, with key-based auth and the narrowest sudo rule that works, for example:
+Let Majakka [create its account](secrets.md#service-accounts) on the target, or create one
+yourself with key-based auth and the narrowest sudo rule that works, for example:
 
 ```
 # /etc/sudoers.d/majakka

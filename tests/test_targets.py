@@ -136,7 +136,7 @@ def test_changing_how_to_sign_in_drops_the_old_secret(
     # Another kind needs its own password, even if the field has the same name.
     c.put(path, json=WEB01)
     windows = {**WEB01, "kind": "windows", "settings": {"username": "admin"}}
-    assert "API password: enter a value" in c.put(path, json=windows).text
+    assert "Password: enter a value" in c.put(path, json=windows).text
     windows["settings"]["password"] = "other"
     made = c.put(path, json=windows).json()
     assert (made["kind"], made["connection"]["transport"]) == ("windows", "winrm")

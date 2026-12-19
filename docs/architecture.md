@@ -86,13 +86,17 @@ history refers to it. It is made from the name, unless the API request sets it.
 
 A target has a name, an address, a kind, a choice whether to ping it, and optional
 tags. The **kind** decides which other settings it takes. Core has `linux` (SSH
-username, and a key or password) and `windows` (username and password for the WinRM
-API; no transport uses it yet). Plugins add more in their manifest, see
+username, and a key or password) and `windows` (username and password for WinRM). Plugins add more in their manifest, see
 [plugins.md](plugins.md#target-kinds). `GET /api/target-kinds` lists them all.
 If a plugin is not loaded, targets of its kinds stay, but cannot be connected to.
 
 The database holds the settings, and for secrets only a reference name. The values
 are in the target vault, see [secrets.md](secrets.md).
+
+**Service accounts** (`core/bootstrap.py`): a target can be saved without credentials
+(`credentials_later`), and `POST /api/targets/<id>/bootstrap` then creates an account
+on it with an administrator's login. This works for the kinds of core, see
+[secrets.md](secrets.md#service-accounts).
 
 **Plugins** use a target if they are ticked on it, or if it has one of the plugin's
 tags (`core/target_use.py`). Only plugins that declare `uses_targets` can be chosen.

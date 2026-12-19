@@ -60,6 +60,30 @@ vault secrets can't be decrypted and everyone has to sign in again.
 | `postgres_password` | Only needed with the `postgres` compose profile |
 | `proxmox_api_token` | Example API token for a future plugin |
 
+### Service accounts
+
+Majakka can create its own account on a Linux or Windows target. You enter an
+administrator's login for it. Majakka:
+
+1. connects with that login. For SSH, the host key must be trusted first, also if
+   checking is off for the target.
+2. creates the account with a generated password of 32 characters, and on Linux an
+   Ed25519 key. It only continues with an existing account if you allow that. System
+   accounts, built-in accounts and the administrator's own are refused.
+3. gives it administrator access if you chose that: a rule in
+   `/etc/sudoers.d/majakka-<name>`, or the local Administrators group. sudo still
+   asks for the password, so the SSH key alone does not give root access.
+4. signs in with the new account to check it, and saves its secrets in the target vault.
+
+The administrator's password and key are only kept in memory until then. They are not
+stored or logged, and secrets are not put on command lines. The audit log has the name
+of the new account and whether it got administrator access.
+
+Requirements on Windows: WinRM is on, which is the default on Windows Server. Domain
+controllers have no local accounts. For administrator access, remote sign-ins of local
+administrators must be allowed (`LocalAccountTokenFilterPolicy`). Majakka does not
+change this setting, but says so if it is in the way.
+
 ### SSH host keys
 
 Majakka only connects over SSH if the machine presents a host key you trust:

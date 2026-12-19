@@ -10,7 +10,7 @@
 {% set value = v.settings.get(f.name) if chosen and not f.is_secret else none %}
 {% set value = f.default if value is none else value %}
 {% set saved = target and target.kind == kind.id and f.name in target.secret_refs %}
-<div class="field{% if f.type == 'bool' %} bool{% elif f.type in ('ssh_key', 'secret_text') %} wide{% endif %}"{% if f.when %} data-when="{{ f.when | tojson | forceescape }}"{% endif %}>
+<div class="field{% if f.type == 'bool' %} bool{% elif f.type in ('ssh_key', 'secret_text') %} wide{% endif %}"{% if is_login(f) %} data-login{% endif %}{% if f.when %} data-when="{{ f.when | tojson | forceescape }}"{% endif %}>
   {% if f.type == 'bool' %}
   <label><input type="checkbox" name="{{ name }}" {% if value %}checked{% endif %}> {{ f.label }}</label>
   {% else %}
@@ -32,7 +32,10 @@
 </div>
 {% endmacro %}
 <div class="page-head"><h1>{{ title }}</h1>
-  {% if target and target.connection.transport == 'ssh' %}<div class="actions"><a class="button secondary" href="/targets/{{ target.id }}/host-keys">Host key</a></div>{% endif %}
+  {% if target %}<div class="actions">
+    {% if target.kind in account_kinds %}<a class="button secondary" href="/targets/{{ target.id }}/bootstrap">Create service account</a>{% endif %}
+    {% if target.connection.transport == 'ssh' %}<a class="button secondary" href="/targets/{{ target.id }}/host-keys">Host key</a>{% endif %}
+  </div>{% endif %}
 </div>
 {{ error_list(errors) }}
 <section class="card compact">
@@ -69,6 +72,12 @@
     {% for k in kinds.values() if k.fields %}
     <fieldset data-kind="{{ k.id }}">
       <legend>{{ k.label }} settings{% if k.description %} <small>{{ k.description }}</small>{% endif %}</legend>
+      {% if k.id in account_kinds and needs_credentials %}
+      <div class="inline" role="radiogroup" aria-label="Account">
+        <label><input type="radio" name="{{ k.id }}.credentials" value="now" {% if not v.later %}checked{% endif %}> Use an existing account</label>
+        <label><input type="radio" name="{{ k.id }}.credentials" value="later" {% if v.later %}checked{% endif %}> Create a service account for Majakka <small class="muted">with a temporary administrator login, in the next step</small></label>
+      </div>
+      {% endif %}
       <div class="fields">{% for f in k.fields %}{{ kind_field(k, f) }}{% endfor %}</div>
     </fieldset>
     {% endfor %}

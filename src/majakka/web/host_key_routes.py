@@ -150,4 +150,7 @@ async def trust_target(request: Request, target_id: str, _: Writer) -> Response:
     except HostKeyError as exc:
         return await _target_page(request, target, error=str(exc))
     flash(request, f"The host key of {target.name} is trusted.", "success")
+    rt = _rt(request)
+    if rt.inventory.needs_credentials(target) and rt.bootstrap.supports(target):
+        return RedirectResponse(f"/targets/{target_id}/bootstrap", 303)
     return RedirectResponse(f"/targets/{target_id}/host-keys", 303)

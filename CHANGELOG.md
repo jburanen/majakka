@@ -10,6 +10,20 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.1.10] - 2026-12-19
+
+### Added
+- [core] Majakka can create its own service account on Linux and Windows targets, when you add a target or later.
+  You give it an administrator's login, which is used once and never stored. It creates the account, with
+  administrator access if you choose so, generates a password (and an SSH key on Linux), checks that the new login
+  works, and saves it encrypted. Also as `POST /api/targets/<id>/bootstrap`.
+- [core] Plugins can run PowerShell on Windows targets with `ctx.transports`, over WinRM. Windows targets have a
+  choice between HTTP with message encryption and HTTPS. Plugin API 3.1 (additive).
+- [core] `sudo` on Linux targets gets the account's password if it asks for it. `NOPASSWD` is no longer needed.
+
+### Changed
+- [core] Connections with a saved key or password no longer also offer keys of the user that runs Majakka.
+
 ## [0.1.9] - 2026-12-19
 
 ### Added

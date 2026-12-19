@@ -21,6 +21,7 @@ dependencies = [
     "aiosqlite>=0.20",
     "alembic>=1.14",             # database migrations, applied at startup
     "asyncssh>=2.18",
+    "pypsrp>=0.8.1",             # Windows targets: PowerShell over WinRM
     "httpx>=0.27",
     "jinja2>=3.1",
     "structlog>=24.4",
@@ -45,6 +46,7 @@ dev = [
     "mypy>=1.13",
     "pre-commit>=4.0",
     "types-PyYAML",
+    "types-requests",
 ]
 
 [project.scripts]

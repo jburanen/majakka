@@ -46,6 +46,7 @@ async def targets(request: Request, _: Reader) -> Response:
         targets=found,
         is_own=inventory.is_own,
         kind_label=inventory.kinds.label,
+        needs_credentials=inventory.needs_credentials,
         ping_status=rt.pings.status,
         used_by=lambda t: [plugins[i].name for i in rt.target_use.plugins_for(t)],
         host_keys=await rt.host_keys.known_for(found),

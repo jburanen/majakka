@@ -154,10 +154,12 @@
     const sync = () => {
       for (const set of form.querySelectorAll("[data-kind]")) {
         set.hidden = set.disabled = set.dataset.kind !== kindSelect.value;
-        for (const field of set.querySelectorAll("[data-when]")) {
-          const when = Object.entries(JSON.parse(field.dataset.when));
-          const chosen = (name) => form.elements[`${set.dataset.kind}.${name}`].value;
-          field.hidden = !when.every(([name, value]) => chosen(name) === value);
+        const chosen = (name) => form.elements[`${set.dataset.kind}.${name}`]?.value;
+        // Majakka makes the credentials itself: don't ask for them.
+        const later = chosen("credentials") === "later";
+        for (const field of set.querySelectorAll("[data-when], [data-login]")) {
+          const when = Object.entries(JSON.parse(field.dataset.when ?? "{}"));
+          field.hidden = (later && "login" in field.dataset) || !when.every(([name, value]) => chosen(name) === value);
           for (const el of field.querySelectorAll("input, select, textarea")) el.disabled = field.hidden;
         }
       }

@@ -9,6 +9,7 @@ from typing import Any
 from majakka.config import Settings
 from majakka.core.audit import AuditLog
 from majakka.core.auth.service import AuthService
+from majakka.core.bootstrap import BootstrapService
 from majakka.core.dashboard import DashboardService
 from majakka.core.db import Database
 from majakka.core.events import EventBus
@@ -47,6 +48,7 @@ class Runtime:
     master_key: bytes
     pings: PingMonitor
     target_use: TargetUse
+    bootstrap: BootstrapService
 
     @classmethod
     def build(cls, settings: Settings) -> Runtime:
@@ -111,6 +113,7 @@ class Runtime:
             master_key,
             pings,
             target_use,
+            BootstrapService(inventory, transports, host_keys, audit),
         )
 
     async def start(self) -> None:

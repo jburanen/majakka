@@ -126,6 +126,14 @@ LINUX = TargetKindSpec(
             type=FieldType.SECRET,
             required=True,
             when={"auth": "password"},
+            help="Also used for sudo.",
+        ),
+        KindField(
+            name="account_password",
+            label="Account password",
+            type=FieldType.SECRET,
+            when={"auth": "key"},
+            help="Only if sudo asks for it.",
         ),
         # Named after the exception, so that leaving it out means "check".
         KindField(
@@ -141,17 +149,29 @@ LINUX = TargetKindSpec(
 WINDOWS = TargetKindSpec(
     id="windows",
     label="Windows",
-    description="For plugins that use the Windows remote management API (WinRM).",
+    description="Majakka signs in over WinRM.",
     transport="winrm",
     fields=[
         KindField(
             name="username",
-            label="API username",
+            label="Username",
             required=True,
             placeholder="EXAMPLE\\majakka",
             help="A local or domain account that may use remote management.",
         ),
-        KindField(name="password", label="API password", type=FieldType.SECRET, required=True),
+        KindField(name="password", label="Password", type=FieldType.SECRET, required=True),
+        KindField(
+            name="protocol",
+            label="Connection",
+            type=FieldType.SELECT,
+            choices={
+                "http": "HTTP, encrypted by Windows (5985)",
+                "https": "HTTPS (5986)",
+                "https_unverified": "HTTPS, any certificate (5986)",
+            },
+            default="http",
+            help="HTTP is what Windows Server has on by default.",
+        ),
     ],
 )
 

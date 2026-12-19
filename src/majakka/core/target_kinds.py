@@ -8,11 +8,13 @@ from typing import Any
 
 import asyncssh
 
-from majakka.core.models import Connection
+from majakka.core.models import Connection, Target
 from majakka.core.plugins.kinds import CORE_KINDS, FieldType, KindField, TargetKindSpec
 from majakka.core.plugins.manager import PluginManager
 
 MAX_TEXT = 1000
+# Where Majakka can create its own account (bootstrap.py) -> longest account name.
+ACCOUNT_KINDS = {"linux": 32, "windows": 20}
 MAX_SECRET = 64_000
 
 
@@ -44,7 +46,27 @@ class Checked:
     errors: list[str] = field(default_factory=list)
 
 
-def check(spec: TargetKindSpec, given: Mapping[str, Any], saved: Collection[str]) -> Checked:
+def is_login(f: KindField) -> bool:
+    """Part of the credentials, which a service account brings with it."""
+    return f.is_secret or f.name in ("username", "auth")
+
+
+def needs_credentials(spec: TargetKindSpec | None, target: Target) -> bool:
+    """A required secret is missing: the target was saved to create an account later."""
+    return spec is not None and any(
+        f.required and f.name not in target.secret_refs
+        for f in spec.fields
+        if f.is_secret and all(target.settings.get(k) == v for k, v in f.when.items())
+    )
+
+
+def check(
+    spec: TargetKindSpec,
+    given: Mapping[str, Any],
+    saved: Collection[str],
+    *,
+    credentials_later: bool = False,
+) -> Checked:
     """Check and complete the settings. ``saved``: secrets that may be left out."""
     out = Checked()
     names = {f.name for f in spec.fields}
@@ -56,19 +78,20 @@ def check(spec: TargetKindSpec, given: Mapping[str, Any], saved: Collection[str]
         if isinstance(value, str):
             value = value.replace("\r\n", "\n").strip()
         missing = value is None or value == ""
+        required = f.required and not (credentials_later and is_login(f))
         try:
             if f.is_secret:
                 if not missing:
                     out.new_secrets[f.name] = _secret(f, value)
                 elif f.name in saved:
                     out.kept_secrets.append(f.name)
-                elif f.required:
+                elif required:
                     raise ValueError("enter a value")
             elif not missing:
                 out.settings[f.name] = _plain(f, value)
             elif f.default is not None:
                 out.settings[f.name] = f.default
-            elif f.required:
+            elif required:
                 raise ValueError("enter a value")
         except ValueError as exc:
             out.errors.append(f"{f.label}: {exc}")
@@ -104,13 +127,17 @@ def _secret(f: KindField, value: Any) -> str:
     if len(value) > MAX_SECRET:
         raise ValueError("is too long")
     if f.type is FieldType.SSH_KEY and not value.startswith("secret:"):
-        try:
-            asyncssh.import_private_key(value + "\n")
-        except (asyncssh.KeyImportError, asyncssh.KeyEncryptionError) as exc:
-            if "passphrase" in str(exc).lower():
-                raise ValueError("has a passphrase. Enter a key without one") from None
-            raise ValueError("is not a private key that Majakka can read") from None
+        check_private_key(value)
     return value
+
+
+def check_private_key(value: str) -> None:
+    try:
+        asyncssh.import_private_key(value.replace("\r\n", "\n").strip() + "\n")
+    except (asyncssh.KeyImportError, asyncssh.KeyEncryptionError) as exc:
+        if "passphrase" in str(exc).lower():
+            raise ValueError("has a passphrase. Enter a key without one") from None
+        raise ValueError("is not a private key that Majakka can read") from None
 
 
 def connection_for(

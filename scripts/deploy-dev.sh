@@ -5,10 +5,11 @@
 # deploy/dev-host.env. Configuration (.env, config/*.yaml, secrets/) is
 # provisioned ON the dev host once and is never synced from here.
 #
-# Usage: scripts/deploy-dev.sh [up|down|logs|ps|test|build]
+# Usage: scripts/deploy-dev.sh [up|down|logs|ps|test|build|bootstrap]
 #   test   lint, types and tests in a throwaway Python container
 #   build  build the Docker image, then run the tests that need its native
 #          libraries (SAML/xmlsec) inside it
+#   bootstrap  create service accounts on throwaway Linux containers
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -52,8 +53,12 @@ case "$ACTION" in
         -c 'pip install -q --root-user-action=ignore pytest pytest-asyncio \
           && cp -r /src/tests /tmp/tests && cd /tmp && python -m pytest -q -p no:cacheprovider tests/test_saml.py'"
     ;;
+  bootstrap)
+    sync_tree
+    ssh "$DEV_SSH_HOST" "cd '$DEV_DEPLOY_DIR' && bash scripts/test-bootstrap.sh"
+    ;;
   down) ssh "$DEV_SSH_HOST" "$REMOTE down" ;;
   logs) ssh "$DEV_SSH_HOST" "$REMOTE logs --tail=200 -f" ;;
   ps)   ssh "$DEV_SSH_HOST" "$REMOTE ps" ;;
-  *) echo "usage: $0 [up|down|logs|ps|test|build]" >&2; exit 2 ;;
+  *) echo "usage: $0 [up|down|logs|ps|test|build|bootstrap]" >&2; exit 2 ;;
 esac

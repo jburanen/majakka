@@ -23,7 +23,14 @@ from majakka.core.models import Target
 from majakka.core.plugins.capabilities import Capability, InventorySource
 from majakka.core.plugins.manager import PluginManager
 from majakka.core.secrets import TARGET_PREFIX, SecretStore, SecretVault, check_reference
-from majakka.core.target_kinds import Checked, KindRegistry, check, connection_for
+from majakka.core.target_kinds import (
+    ACCOUNT_KINDS,
+    Checked,
+    KindRegistry,
+    check,
+    connection_for,
+    needs_credentials,
+)
 from majakka.log import get_logger
 
 log = get_logger(__name__)
@@ -68,6 +75,8 @@ class TargetSpec(BaseModel):
     plugins: list[str] = Field(default_factory=list)  # ids of plugins that are to use it
     # The settings of the kind, secrets included. A saved secret may be left out.
     settings: dict[str, str | int | bool | None] = Field(default_factory=dict)
+    # Allow missing credentials: Majakka creates an account afterwards.
+    credentials_later: bool = False
 
     @field_validator("address")
     @classmethod
@@ -196,6 +205,27 @@ class InventoryService:
             )
         return self._own[target_id]
 
+    async def set_account(self, target_id: str, address: str, settings: dict[str, Any]) -> Target:
+        """Save the login of a new account, if the target is still the same machine."""
+        self._check_own(target_id)
+        t = self._own[target_id]
+        if t.connection.address != address:
+            raise TargetConflictError("The target's address has changed.")
+        spec = TargetSpec(
+            id=target_id,
+            name=t.name,
+            address=address,
+            kind=t.kind,
+            ping=t.ping,
+            tags=t.tags,
+            plugins=t.plugins,
+            settings=settings,
+        )
+        return await self.update(target_id, spec)
+
+    def needs_credentials(self, target: Target) -> bool:
+        return self.is_own(target.id) and needs_credentials(self.kinds.get(target.kind), target)
+
     async def delete(self, target_id: str) -> None:
         async with self._changing:
             self._check_own(target_id)
@@ -227,7 +257,10 @@ class InventoryService:
         kind = self.kinds.get(spec.kind)
         if kind is None:
             raise TargetError("Kind: choose one from the list.")
-        checked = check(kind, spec.settings, saved)
+        later = spec.credentials_later
+        if later and kind.id not in ACCOUNT_KINDS:
+            raise TargetError(f"Majakka cannot create an account on {kind.label} targets.")
+        checked = check(kind, spec.settings, saved, credentials_later=later)
         labels = {f.name: f.label for f in kind.fields}
         for name, value in checked.new_secrets.items():
             if value.startswith(REFERENCE):
@@ -307,7 +340,7 @@ def _id_from(name: str) -> str:
 
 
 def _columns(spec: TargetSpec) -> dict[str, Any]:
-    return spec.model_dump(exclude={"id", "settings"})
+    return spec.model_dump(exclude={"id", "settings", "credentials_later"})
 
 
 def _host_key_checking(old: dict[str, Any], new: dict[str, Any]) -> dict[str, Any]:

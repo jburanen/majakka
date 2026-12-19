@@ -30,7 +30,8 @@
       {% for t in targets %}
         <tr>
           {% if writer %}<td class="tick"><input type="checkbox" name="target" value="{{ t.id }}" aria-label="Select {{ t.name }}"></td>{% endif %}
-          <td><strong>{% if writer and is_own(t.id) %}<a href="/targets/{{ t.id }}/edit">{{ t.name }}</a>{% else %}{{ t.name }}{% endif %}</strong></td>
+          <td><strong>{% if writer and is_own(t.id) %}<a href="/targets/{{ t.id }}/edit">{{ t.name }}</a>{% else %}{{ t.name }}{% endif %}</strong>
+            {%- if needs_credentials(t) %}<br>{% if writer %}<a href="/targets/{{ t.id }}/bootstrap"><small>create its account</small></a>{% else %}<small class="muted">no account yet</small>{% endif %}{% endif %}</td>
           <td>{% set ping = ping_status(t) %}{% if ping %}{% set look = ping_looks[ping.state.value] %}
             <span class="status {{ look[0] }}" title="{{ ping.message or ('Checked ' ~ (ping.checked_at | utc) if ping.checked_at else 'No result yet') }}">{{ icon(look[1]) }}{{ ping.state.value }}
             {%- if ping.latency_ms is not none %} <small class="muted">{{ ping.latency_ms }} ms</small>{% endif %}</span>

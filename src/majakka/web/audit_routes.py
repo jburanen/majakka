@@ -39,6 +39,7 @@ ACTIONS = {
     "target.created": "Added a target",
     "target.updated": "Changed a target",
     "target.deleted": "Deleted a target",
+    "target.bootstrapped": "Created a service account",
     "host_key.trusted": "Accepted a host key",
     "host_key.imported": "Imported a host key",
     "host_key.deleted": "Deleted a host key",

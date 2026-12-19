@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% from "_macros.html" import errors as error_list %}
+{% block title %}Service account: {{ target.name }} · Majakka{% endblock %}
+{% block content %}
+{% set linux = target.kind == 'linux' %}
+<div class="page-head"><h1>Create a service account on {{ target.name }}</h1>
+  <div class="actions"><a class="button secondary" href="/targets/{{ target.id }}/edit">Edit target</a></div>
+</div>
+{{ error_list(errors) }}
+<section class="card compact">
+  {% if needs_host_key %}
+  <p>First <a href="/targets/{{ target.id }}/host-keys">accept the host key of {{ target.name }}</a>. The administrator's
+    password is only sent to a machine that Majakka knows.</p>
+  {% else %}
+  <p class="help">Majakka signs in once as an administrator and creates its own account with a generated
+    password{% if linux %} and SSH key{% endif %}. After checking that the account works, it saves these encrypted
+    and uses them for this target from then on.</p>
+  <form method="post" action="/targets/{{ target.id }}/bootstrap" autocomplete="off">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <fieldset>
+      <legend>New account</legend>
+      <div class="fields">
+        <div class="field"><label for="f-account">Account name <span class="req">*</span></label>
+          <input id="f-account" type="text" name="account" value="{{ v.account }}" maxlength="{{ longest }}" required></div>
+        <div class="field bool"><label><input type="checkbox" name="administrator" {% if v.administrator %}checked{% endif %}>
+            Administrator access{% if linux %} (sudo){% endif %}</label>
+          <p class="help">{% if linux %}Installing updates needs it. sudo asks for the generated password.{% else %}Adds it to the local Administrators group.{% endif %}</p></div>
+        <div class="field bool"><label><input type="checkbox" name="take_over" {% if v.take_over %}checked{% endif %}>
+            Take over the account if it exists</label>
+          <p class="help">Gives it a new password{% if linux %} and key{% endif %}, and only the access chosen here.</p></div>
+      </div>
+    </fieldset>
+    <fieldset>
+      <legend>Temporary administrator login <small>Used once, never stored.</small></legend>
+      <div class="fields">
+        <div class="field"><label for="f-admin">Username <span class="req">*</span></label>
+          <input id="f-admin" type="text" name="admin_username" value="{{ v.admin_username }}" autocomplete="off" required
+                 placeholder="{{ 'root, or a user with sudo' if linux else 'Administrator' }}"></div>
+        <div class="field"><label for="f-password">Password{% if not linux %} <span class="req">*</span>{% endif %}</label>
+          <input id="f-password" type="password" name="admin_password" autocomplete="new-password" {% if not linux %}required{% endif %}>
+          {% if linux %}<p class="help">Also used for sudo.</p>{% endif %}</div>
+        {% if linux %}
+        <div class="field wide"><label for="f-key">SSH private key</label>
+          <textarea id="f-key" name="admin_ssh_key" rows="3" autocomplete="off" spellcheck="false" placeholder="Only to sign in with a key instead of the password"></textarea></div>
+        {% endif %}
+      </div>
+    </fieldset>
+    <p class="actions"><button type="submit">Create account</button> <a href="/targets">Cancel</a></p>
+  </form>
+  {% endif %}
+</section>
+{% endblock %}

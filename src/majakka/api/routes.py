@@ -10,6 +10,7 @@ from sqlalchemy import select
 from majakka import __version__
 from majakka.api.deps import current_actor, get_runtime
 from majakka.core.auth.models import Principal, Role
+from majakka.core.bootstrap import BootstrapRequest
 from majakka.core.db import JobRecord
 from majakka.core.host_keys import (
     HostKeyError,
@@ -91,6 +92,7 @@ async def set_target_tags(plugin_id: str, body: TagsRequest, rt: RuntimeDep) -> 
 
 class TargetInfo(Target):
     ping_status: PingStatus | None = None  # null: not pinged
+    needs_credentials: bool
     used_by: list[str]  # plugin ids: chosen on the target, or because of a tag
 
 
@@ -98,6 +100,7 @@ def _info(rt: Runtime, target: Target) -> TargetInfo:
     return TargetInfo(
         **target.model_dump(),
         ping_status=rt.pings.status(target),
+        needs_credentials=rt.inventory.needs_credentials(target),
         used_by=rt.target_use.plugins_for(target),
     )
 
@@ -149,6 +152,18 @@ async def update_target(target_id: str, spec: TargetSpec, rt: RuntimeDep) -> Tar
     id cannot change, and targets supplied by a plugin are read-only."""
     try:
         return _info(rt, await rt.inventory.update(target_id, spec))
+    except TargetError as exc:
+        raise _target_failure(exc) from exc
+
+
+@router.post("/targets/{target_id}/bootstrap")
+async def bootstrap_target(target_id: str, body: BootstrapRequest, rt: RuntimeDep) -> TargetInfo:
+    """Create a service account on the target with an administrator's login, which is
+    used once and not stored. The target then uses the new account."""
+    if rt.inventory.get(target_id) is None:
+        raise HTTPException(404, "target not found")
+    try:
+        return _info(rt, await rt.bootstrap.run(target_id, body))
     except TargetError as exc:
         raise _target_failure(exc) from exc
 

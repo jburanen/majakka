@@ -1,0 +1,41 @@
+name: Windows service account
+
+# Creates service accounts over WinRM on the runner itself, a real Windows Server.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - src/majakka/core/bootstrap*.py
+      - src/majakka/core/transport/**
+      - tests/test_bootstrap_real.py
+      - .github/workflows/windows-bootstrap.yml
+
+permissions:
+  contents: read
+
+jobs:
+  bootstrap:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -e ".[dev]"
+      - name: Prepare WinRM and a temporary administrator
+        shell: powershell
+        run: |
+          Enable-PSRemoting -Force -SkipNetworkProfileCheck
+          $policy = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System'
+          Set-ItemProperty $policy LocalAccountTokenFilterPolicy 1 -Type DWord
+          $password = 'Aa1-' + [guid]::NewGuid().ToString('N').Substring(0, 24)
+          echo "::add-mask::$password"
+          New-LocalUser boss -Password (ConvertTo-SecureString $password -AsPlainText -Force) | Out-Null
+          Add-LocalGroupMember -SID S-1-5-32-544 -Member boss
+          $machine = @{ kind = 'windows'; address = '127.0.0.1'; username = "$env:COMPUTERNAME\boss"; password = $password }
+          $json = '[' + ($machine | ConvertTo-Json -Compress) + ']'
+          [IO.File]::AppendAllText($env:GITHUB_ENV, "MAJAKKA_TEST_MACHINES=$json`n")
+      - run: pytest -q tests/test_bootstrap_real.py

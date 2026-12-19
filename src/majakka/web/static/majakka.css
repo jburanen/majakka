@@ -300,7 +300,7 @@ label:has(input[type=checkbox], input[type=radio]), input[type=checkbox], input[
 .compact .help { margin: .15rem 0 0; font-size: .8rem; }
 .compact fieldset { margin: .5rem 0 0; padding: .25rem 0 0; border-width: 1px 0 0; border-radius: 0; }
 .compact legend { padding: 0 .5rem 0 0; font-size: .9rem; }
-.compact .bool { align-self: center; }
+.compact .bool { align-self: start; }
 .compact .actions { margin: .75rem 0 0; }
 .compact form + h2 { margin-top: 1.25rem; }
 .actions .end { margin-left: auto; }
