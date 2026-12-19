@@ -46,6 +46,19 @@ untracked files.
 `deploy-dev.sh` ships only the files git would track (`git ls-files -co
 --exclude-standard`), so ignored local secrets never leave your machine.
 
+### Factory reset
+
+To start over at the first-run wizard, run this on the Docker host, in the
+deploy directory:
+
+```sh
+bash scripts/factory-reset.sh        # asks first; --yes skips the question
+```
+
+It deletes all Majakka data (users, login methods, the secret vault, job
+history), restarts Majakka and prints the new setup token. `.env`, `config/`,
+`plugins/` and `secrets/` are kept. There is no undo.
+
 ## Release flow (planned)
 
 Tag `vX.Y.Z` → CI builds the image and pushes it to GHCR. In CHANGELOG,
