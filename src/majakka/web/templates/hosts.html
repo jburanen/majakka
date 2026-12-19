@@ -1,8 +1,15 @@
 {% extends "base.html" %}
-{% from "_icons.html" import icon, plugin_icon %}
+{% from "_icons.html" import plugin_icon %}
 {% block title %}Hosts · Majakka{% endblock %}
 {% block content %}
-{% set ping_looks = {'up': ('ok', 'check'), 'down': ('failed', 'x'), 'waiting': ('', 'clock'), 'unavailable': ('warning', 'alert')} %}
+{% set ping_looks = {'up': ('dot ok', ''), 'down': ('dot bad', ''), 'waiting': ('muted', '?'), 'unavailable': ('muted', '?')} %}
+{% macro ping_mark(p) %}
+{% if p %}
+{% set look = ping_looks[p.state.value] %}
+{% set hint = {'up': 'Answers' ~ (' in ' ~ p.latency_ms ~ ' ms' if p.latency_ms is not none else '') ~ '.', 'down': (p.message or 'No reply').rstrip('.') ~ '.', 'waiting': 'No result yet.', 'unavailable': p.message.rstrip('.') ~ '.'}[p.state.value] ~ (' Checked ' ~ (p.checked_at | utc) ~ '.' if p.checked_at else '') %}
+<span class="{{ look[0] }}" role="img" title="{{ hint }}" aria-label="{{ hint }}">{{ look[1] }}</span>
+{% else %}<span class="muted" title="Ping is off for this host.">off</span>{% endif %}
+{% endmacro %}
 {% set access_looks = {'working': ('dot ok', ''), 'refused': ('dot bad', ''), 'unknown': ('muted', '?'), 'not_applicable': ('muted', 'n/a')} %}
 {% macro last_known(s) %}
 {% set look = access_looks[s.state.value] %}
@@ -32,17 +39,14 @@
   {% if hosts %}
   <div class="table-wrap"><table>
     <thead><tr>
-      <th>Name</th><th>Ping</th><th class="mark">Svc Acct</th><th class="mark">Sudo</th><th class="mark">Host key</th><th>OS type</th><th>Address</th><th>Tags</th><th>Plugins</th><th>Source</th>
+      <th>Name</th><th class="mark">Ping</th><th class="mark">Svc Acct</th><th class="mark">Sudo</th><th class="mark">Host key</th><th>OS type</th><th>Address</th><th>Tags</th><th>Plugins</th><th>Source</th>
     </tr></thead>
     <tbody>
     {% for t in hosts %}
       <tr>
         <td><strong>{% if writer and is_own(t.id) %}<a href="/hosts/{{ t.id }}/edit">{{ t.name }}</a>{% else %}{{ t.name }}{% endif %}</strong>
           {%- if needs_credentials(t) %}<br>{% if writer %}<a href="/hosts/{{ t.id }}/bootstrap"><small>create its account</small></a>{% else %}<small class="muted">no account yet</small>{% endif %}{% endif %}</td>
-        <td>{% set ping = ping_status(t) %}{% if ping %}{% set look = ping_looks[ping.state.value] %}
-          <span class="status {{ look[0] }}" title="{{ ping.message or ('Checked ' ~ (ping.checked_at | utc) if ping.checked_at else 'No result yet') }}">{{ icon(look[1]) }}{{ ping.state.value }}
-          {%- if ping.latency_ms is not none %} <small class="muted">{{ ping.latency_ms }} ms</small>{% endif %}</span>
-          {%- else %}<span class="muted">off</span>{% endif %}</td>
+        <td class="mark">{{ ping_mark(ping_status(t)) }}</td>
         <td class="mark">{{ last_known(access_status(t)) }}</td>
         <td class="mark">{{ last_known(sudo_status(t)) }}</td>
         <td class="mark">{% if t.connection.transport == 'ssh' %}<a href="/hosts/{{ t.id }}/host-keys">
