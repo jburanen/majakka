@@ -1,15 +1,15 @@
 {% extends "base.html" %}
 {% from "_macros.html" import errors as error_list %}
-{% set title = 'Target: ' ~ target.name if target else 'Add a target' %}
+{% set title = 'Host: ' ~ host.name if host else 'Add a host' %}
 {% block title %}{{ title }} · Majakka{% endblock %}
 {% block content %}
-{# One setting of a kind. majakka.js shows the fields of the chosen kind, and those with data-when. #}
-{% macro kind_field(kind, f) %}
-{% set name = kind.id ~ '.' ~ f.name %}
-{% set chosen = kind.id == v.kind %}
+{# One setting of an OS type. majakka.js shows the fields of the chosen type, and those with data-when. #}
+{% macro type_field(type, f) %}
+{% set name = type.id ~ '.' ~ f.name %}
+{% set chosen = type.id == v.os_type %}
 {% set value = v.settings.get(f.name) if chosen and not f.is_secret else none %}
 {% set value = f.default if value is none else value %}
-{% set saved = target and target.kind == kind.id and f.name in target.secret_refs %}
+{% set saved = host and host.os_type == type.id and f.name in host.secret_refs %}
 <div class="field{% if f.type == 'bool' %} bool{% elif f.type in ('ssh_key', 'secret_text') %} wide{% endif %}"{% if is_login(f) %} data-login{% endif %}{% if f.when %} data-when="{{ f.when | tojson | forceescape }}"{% endif %}>
   {% if f.type == 'bool' %}
   <label><input type="checkbox" name="{{ name }}" {% if value %}checked{% endif %}> {{ f.label }}</label>
@@ -32,25 +32,25 @@
 </div>
 {% endmacro %}
 <div class="page-head"><h1>{{ title }}</h1>
-  {% if target %}<div class="actions">
-    {% if target.kind in account_kinds %}<a class="button secondary" href="/targets/{{ target.id }}/bootstrap">Create service account</a>{% endif %}
-    {% if target.connection.transport == 'ssh' %}<a class="button secondary" href="/targets/{{ target.id }}/host-keys">Host key</a>{% endif %}
+  {% if host %}<div class="actions">
+    {% if host.os_type in account_os_types %}<a class="button secondary" href="/hosts/{{ host.id }}/bootstrap">Create service account</a>{% endif %}
+    {% if host.connection.transport == 'ssh' %}<a class="button secondary" href="/hosts/{{ host.id }}/host-keys">Host key</a>{% endif %}
   </div>{% endif %}
 </div>
 {{ error_list(errors) }}
 <section class="card compact">
-  <form method="post" action="{{ '/targets/' ~ target.id ~ '/edit' if target else '/targets/new' }}">
+  <form method="post" action="{{ '/hosts/' ~ host.id ~ '/edit' if host else '/hosts/new' }}">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <div class="fields">
       <div class="field"><label for="f-name">Name <span class="req">*</span></label>
         <input id="f-name" type="text" name="name" value="{{ v.name }}" placeholder="web01" required>
-        {% if target %}<p class="help">The id in the API and job history stays <code>{{ target.id }}</code>.</p>{% endif %}</div>
+        {% if host %}<p class="help">The id in the API and job history stays <code>{{ host.id }}</code>.</p>{% endif %}</div>
       <div class="field"><label for="f-address">Address <span class="req">*</span></label>
         <input id="f-address" type="text" name="address" value="{{ v.address }}" placeholder="web01.example.lan or 192.0.2.10" required></div>
-      <div class="field"><label for="f-kind">Kind <span class="req">*</span></label>
-        <select id="f-kind" name="kind" data-kind-select required>
-          {% if v.kind not in kinds %}<option value="">Choose a kind</option>{% endif %}
-          {% for k in kinds.values() %}<option value="{{ k.id }}" {% if k.id == v.kind %}selected{% endif %}>{{ k.label }}</option>{% endfor %}
+      <div class="field"><label for="f-os-type">OS type <span class="req">*</span></label>
+        <select id="f-os-type" name="os_type" data-os-type-select required>
+          {% if v.os_type not in os_types %}<option value="">Choose an OS type</option>{% endif %}
+          {% for k in os_types.values() %}<option value="{{ k.id }}" {% if k.id == v.os_type %}selected{% endif %}>{{ k.label }}</option>{% endfor %}
         </select></div>
       <div class="field"><label for="f-tags">Tags</label>
         <input id="f-tags" type="text" name="tags" value="{{ v.tags }}" placeholder="lab, web"></div>
@@ -60,33 +60,34 @@
           <label><input type="radio" name="ping" value="no" {% if v.ping == 'no' %}checked{% endif %}> No</label>
         </div></div>
       {% if users %}
-      <div class="field" role="group" aria-labelledby="l-used"><span class="label" id="l-used">Used by</span>
-        <div class="inline">
-          {% for id, (name, tags) in users.items() %}
-          <label><input type="checkbox" name="plugins" value="{{ id }}" {% if id in v.plugins %}checked{% endif %}> {{ name }}
-            {% if tags %}<small class="muted" data-auto-tags="{{ tags | tojson | forceescape }}">or tag {{ tags | join(', ') }}</small>{% endif %}</label>
+      <div class="field wide" role="group" aria-labelledby="l-plugins"><span class="label" id="l-plugins">Plugins that may use this host</span>
+        {# majakka.js ticks those that claim the host by its tags, and says so. #}
+        <div class="pick-list" id="plugin-list">
+          {% for id, (name, tag) in users.items() %}
+          <label data-claims="{{ tag }}"><input type="checkbox" name="plugins" value="{{ id }}" {% if id in v.plugins %}checked{% endif %}><span>{{ name }}</span>
+            {% if tag %}<small class="muted">claims hosts with the tag <code>{{ tag }}</code></small>{% endif %}</label>
           {% endfor %}
         </div></div>
       {% endif %}
     </div>
-    {% for k in kinds.values() if k.fields %}
-    <fieldset data-kind="{{ k.id }}">
+    {% for k in os_types.values() if k.fields %}
+    <fieldset data-os-type="{{ k.id }}">
       <legend>{{ k.label }} settings{% if k.description %} <small>{{ k.description }}</small>{% endif %}</legend>
-      {% if k.id in account_kinds and needs_credentials %}
+      {% if k.id in account_os_types and needs_credentials %}
       <div class="inline" role="radiogroup" aria-label="Account">
         <label><input type="radio" name="{{ k.id }}.credentials" value="now" {% if not v.later %}checked{% endif %}> Use an existing account</label>
         <label><input type="radio" name="{{ k.id }}.credentials" value="later" {% if v.later %}checked{% endif %}> Create a service account for Majakka <small class="muted">with a temporary administrator login, in the next step</small></label>
       </div>
       {% endif %}
-      <div class="fields">{% for f in k.fields %}{{ kind_field(k, f) }}{% endfor %}</div>
+      <div class="fields">{% for f in k.fields %}{{ type_field(k, f) }}{% endfor %}</div>
     </fieldset>
     {% endfor %}
-    <p class="actions"><button type="submit">Save</button> <a href="/targets">Cancel</a>
-      {% if target %}<button type="submit" form="delete-form" class="danger end">Delete target</button>{% endif %}</p>
+    <p class="actions"><button type="submit">Save</button> <a href="/hosts">Cancel</a>
+      {% if host %}<button type="submit" form="delete-form" class="danger end">Delete host</button>{% endif %}</p>
   </form>
-  {% if target %}
-  <form id="delete-form" method="post" action="/targets/{{ target.id }}/delete"
-        onsubmit="return confirm('Delete this target and its stored credentials? Its job history is kept.')">
+  {% if host %}
+  <form id="delete-form" method="post" action="/hosts/{{ host.id }}/delete"
+        onsubmit="return confirm('Delete this host and its stored credentials? Its job history is kept.')">
     <input type="hidden" name="csrf" value="{{ csrf }}">
   </form>
   {% endif %}

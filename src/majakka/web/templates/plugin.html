@@ -1,21 +1,21 @@
 {% extends "base.html" %}
 {% from "_macros.html" import errors as error_list %}
-{% block title %}Plugin: {{ m.name }} · Majakka{% endblock %}
+{% block title %}Plugin: {{ m.long_name }} · Majakka{% endblock %}
 {% block content %}
-<div class="page-head"><h1>Plugin: {{ m.name }}</h1></div>
+<div class="page-head"><h1>Plugin: {{ m.long_name }}</h1></div>
 {{ error_list(errors) }}
 <section class="card compact">
   <p class="help">{{ m.description }}</p>
   <form method="post" action="/plugins/{{ m.id }}/settings">
     <input type="hidden" name="csrf" value="{{ csrf }}">
-    <div class="field"><label for="f-tags">Use targets with these tags</label>
-      <input id="f-tags" type="text" name="tags" value="{{ tags }}" placeholder="{{ m.suggested_tag or 'lab, web' }}">
-      <p class="help">Separated by commas; one match is enough. Leave empty to choose targets only with <em>Used by</em>
-        on the target.{% if m.suggested_tag %} Suggested by the plugin: <code>{{ m.suggested_tag }}</code>.{% endif %}</p></div>
+    <div class="field"><label for="f-tag">Tag that claims hosts</label>
+      <input id="f-tag" type="text" name="tag" value="{{ tag }}" maxlength="64" placeholder="{{ m.default_tag or '' }}">
+      <p class="help">The plugin may use every host with this tag. Leave it empty to only choose hosts one by one, on the host.
+        {%- if m.default_tag %} Default: <code>{{ m.default_tag }}</code>.{% endif %}</p></div>
     <p class="actions"><button type="submit">Save</button> <a href="/plugins">Cancel</a></p>
   </form>
-  <h2>Targets in use ({{ targets | length }})</h2>
-  {% if targets %}<p>{% for t in targets %}<span class="tag">{{ t.name }}</span>{% endfor %}</p>
+  <h2>Hosts in use ({{ hosts | length }})</h2>
+  {% if hosts %}<p>{% for h in hosts %}<span class="tag">{{ h.name }}</span>{% endfor %}</p>
   {% else %}<p class="muted">None yet.</p>{% endif %}
 </section>
 {% endblock %}

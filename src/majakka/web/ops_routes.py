@@ -1,4 +1,4 @@
-"""Operations pages: targets, jobs and plugins."""
+"""Operations pages: the list of hosts, jobs and plugins."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from sqlalchemy import select
 
 from majakka.core.auth.models import Principal, Role
-from majakka.core.dashboard import ACTIVE
+from majakka.core.dashboard import ACTIVE, AvailablePanel
 from majakka.core.db import JobRecord
 from majakka.core.jobs import JobKind
 from majakka.core.runtime import Runtime
@@ -33,46 +33,46 @@ async def _recent_jobs(rt: Runtime, limit: int) -> list[JobRecord]:
         return list((await s.execute(query)).scalars())
 
 
-# ------------------------------------------------------------------ targets
-@router.get("/targets", response_class=HTMLResponse)
-async def targets(request: Request, _: Reader) -> Response:
+# ------------------------------------------------------------------ hosts
+@router.get("/hosts", response_class=HTMLResponse)
+async def hosts(request: Request, _: Reader) -> Response:
     rt = _rt(request)
     inventory = rt.inventory
-    plugins = rt.plugins.target_users()
+    plugins = rt.plugins.host_users()
     found = sorted(inventory.all(), key=lambda t: t.name.lower())
     return await render(
         request,
-        "targets.html",
-        targets=found,
+        "hosts.html",
+        hosts=found,
         is_own=inventory.is_own,
-        kind_label=inventory.kinds.label,
+        os_label=inventory.os_types.label,
         needs_credentials=inventory.needs_credentials,
         ping_status=rt.pings.status,
-        used_by=lambda t: [plugins[i].name for i in rt.target_use.plugins_for(t)],
+        used_by=lambda t: [plugins[i].long_name for i in rt.host_use.plugins_for(t)],
         host_keys=await rt.host_keys.known_for(found),
     )
 
 
-@router.post("/targets/refresh")
-async def refresh_targets(request: Request, _: Writer) -> Response:
+@router.post("/hosts/refresh")
+async def refresh_hosts(request: Request, _: Writer) -> Response:
     await verify_csrf(request)
     inventory = _rt(request).inventory
     await inventory.refresh()
-    await _rt(request).audit.record("inventory.refreshed", targets=len(inventory.all()))
-    flash(request, f"Inventory refreshed: {len(inventory.all())} target(s).", "success")
-    return RedirectResponse("/targets", 303)
+    await _rt(request).activity.record("inventory.refresh", detail={"hosts": len(inventory.all())})
+    flash(request, f"Inventory refreshed: {len(inventory.all())} host(s).", "success")
+    return RedirectResponse("/hosts", 303)
 
 
-@router.post("/targets/check")
-async def check_targets(request: Request, principal: Writer) -> Response:
+@router.post("/hosts/check")
+async def check_hosts(request: Request, principal: Writer) -> Response:
     await verify_csrf(request)
     rt = _rt(request)
     form = await request.form()
-    ids = [str(i) for i in form.getlist("target") if rt.inventory.get(str(i))]
-    # Never submit an empty list: the job engine reads "no ids" as "every target".
+    ids = [str(i) for i in form.getlist("host") if rt.inventory.get(str(i))]
+    # Never submit an empty list: the job engine reads "no ids" as "every host".
     if not ids:
-        flash(request, "Select at least one target to check.", "error")
-        return RedirectResponse("/targets", 303)
+        flash(request, "Select at least one host to check.", "error")
+        return RedirectResponse("/hosts", 303)
     job_id = await rt.jobs.submit(JobKind.PATCH_CHECK, ids, {}, principal.username)
     return RedirectResponse(f"/jobs/{job_id}", 303)
 
@@ -110,15 +110,30 @@ async def plugins(request: Request, _: Reader) -> Response:
         "plugins.html",
         plugins=manager.plugins,
         plugin_errors=manager.errors,
-        target_tags=rt.target_use.tags,
+        plugin_tag=rt.host_use.tag,
     )
 
 
-async def _plugin_page(
-    request: Request, plugin_id: str, tags: str | None = None, error: str = ""
+@router.get("/plugins/{plugin_id}", response_class=HTMLResponse)
+async def plugin_page(request: Request, plugin_id: str, principal: Reader) -> Response:
+    """The plugin's own page, for the sidebar: all of its panels."""
+    plugin = _rt(request).plugins.get(plugin_id)
+    if plugin is None or not plugin.manifest.sidebar or not principal.can_read(plugin_id):
+        raise HTTPException(404, "plugin not found, or it has no page")
+    m = plugin.manifest
+    return await render(
+        request,
+        "plugin_page.html",
+        m=m,
+        panels=[AvailablePanel(plugin_id, m.long_name, p) for p in m.panels],
+    )
+
+
+async def _settings_page(
+    request: Request, plugin_id: str, tag: str | None = None, error: str = ""
 ) -> Response:
     rt = _rt(request)
-    manifest = rt.plugins.target_users().get(plugin_id)
+    manifest = rt.plugins.host_users().get(plugin_id)
     if manifest is None:
         raise HTTPException(404, "plugin not found, or it has no settings")
     return await render(
@@ -126,28 +141,28 @@ async def _plugin_page(
         "plugin.html",
         status_code=400 if error else 200,
         m=manifest,
-        tags=", ".join(rt.target_use.tags(plugin_id)) if tags is None else tags,
-        targets=sorted(rt.target_use.targets_for(plugin_id), key=lambda t: t.name.lower()),
+        tag=rt.host_use.tag(plugin_id) if tag is None else tag,
+        hosts=sorted(rt.host_use.hosts_for(plugin_id), key=lambda t: t.name.lower()),
         errors=[error] if error else [],
     )
 
 
 @router.get("/plugins/{plugin_id}/settings", response_class=HTMLResponse)
 async def plugin_settings(request: Request, plugin_id: str, _: Writer) -> Response:
-    return await _plugin_page(request, plugin_id)
+    return await _settings_page(request, plugin_id)
 
 
 @router.post("/plugins/{plugin_id}/settings")
 async def save_plugin_settings(request: Request, plugin_id: str, _: Writer) -> Response:
     await verify_csrf(request)
     rt = _rt(request)
-    manifest = rt.plugins.target_users().get(plugin_id)
+    manifest = rt.plugins.host_users().get(plugin_id)
     if manifest is None:
         raise HTTPException(404, "plugin not found, or it has no settings")
-    text = str((await request.form()).get("tags", ""))
+    tag = str((await request.form()).get("tag", ""))
     try:
-        await rt.target_use.save_tags(plugin_id, [t for t in text.split(",") if t.strip()])
+        await rt.host_use.save_tag(plugin_id, tag)
     except ValueError as exc:
-        return await _plugin_page(request, plugin_id, text, str(exc))
-    flash(request, f"Saved {manifest.name}.", "success")
+        return await _settings_page(request, plugin_id, tag, str(exc))
+    flash(request, f"Saved {manifest.long_name}.", "success")
     return RedirectResponse("/plugins", 303)

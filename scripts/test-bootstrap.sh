@@ -28,7 +28,7 @@ start suse opensuse/leap:15.6 "zypper -q -n install openssh sudo shadow >/dev/nu
 start alpine alpine:3 "apk add -q openssh sudo && $ADMIN" &
 wait
 
-machine() { printf '{"kind":"linux","address":"%s","username":"%s","password":"%s"}' "$1" "$2" "$PASSWORD"; }
+machine() { printf '{"os_type":"linux","address":"%s","username":"%s","password":"%s"}' "$1" "$2" "$PASSWORD"; }
 MACHINES="[$(machine debian boss),$(machine nosudo boss),$(machine rocky root),$(machine suse root),$(machine alpine root)]"
 
 docker run --rm --network "$RUN" --label "$RUN" -v "$PWD":/src:ro -e MAJAKKA_TEST_MACHINES="$MACHINES" \

@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% from "_macros.html" import errors as error_list %}
+{% set title = 'Workflow: ' ~ workflow.name if workflow else 'Add a workflow' %}
+{% block title %}{{ title }} · Majakka{% endblock %}
+{% block head %}<script src="/static/workflow.js?v={{ asset_version }}" defer></script>{% endblock %}
+{% block content %}
+<div class="page-head"><h1>{{ title }}</h1></div>
+{{ error_list(errors) }}
+<noscript><p class="flash warn">This page needs JavaScript. The API can define workflows without it.</p></noscript>
+<form method="post" id="workflow-form" action="{{ '/workflows/' ~ workflow.id ~ '/edit' if workflow else '/workflows/new' }}">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <input type="hidden" name="steps" value="[]">
+  <section class="card compact full">
+    <div class="fields">
+      <div class="field"><label for="f-name">Name <span class="req">*</span></label>
+        <input id="f-name" type="text" name="name" value="{{ v.name }}" maxlength="128" placeholder="Monthly updates" required></div>
+      <div class="field"><label for="f-description">Description</label>
+        <input id="f-description" type="text" name="description" value="{{ v.description }}" maxlength="1000"></div>
+    </div>
+  </section>
+  <div class="builder">
+    <section class="card compact full" aria-labelledby="h-actions">
+      <h2 id="h-actions">Actions</h2>
+      <p class="help">Drag an action into the workflow, or press Add.</p>
+      <div class="builder-filter">
+        <input type="search" id="action-search" placeholder="Search actions" aria-label="Search actions">
+        <select id="action-plugin" aria-label="Plugin">
+          <option value="">All plugins</option>
+          {% for id, name in plugins %}<option value="{{ id }}">{{ name }}</option>{% endfor %}
+        </select>
+      </div>
+      <ul class="action-list" id="actions"></ul>
+      <p class="muted" id="no-actions" hidden>No matching actions.</p>
+    </section>
+    <section class="card compact full" aria-labelledby="h-steps">
+      <h2 id="h-steps">Steps</h2>
+      <p class="help">They run from top to bottom. After a step that fails, the rest is skipped.</p>
+      <ol class="step-list" id="steps"></ol>
+    </section>
+  </div>
+  <p class="actions"><button type="submit">Save</button> <a href="/workflows">Cancel</a>
+    {% if workflow %}<button type="submit" form="delete-form" class="danger end">Delete workflow</button>{% endif %}</p>
+</form>
+{% if workflow %}
+<form id="delete-form" method="post" action="/workflows/{{ workflow.id }}/delete" data-confirm="Delete this workflow? Its job history is kept.">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+</form>
+{% endif %}
+<script type="application/json" id="workflow-data">{{ data | tojson }}</script>
+{% endblock %}

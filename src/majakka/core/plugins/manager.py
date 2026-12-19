@@ -18,6 +18,7 @@ from importlib.metadata import entry_points
 from pathlib import Path
 from typing import Any
 
+from majakka.core.logbook import CORE_AREAS
 from majakka.core.plugins.base import PLUGIN_API_VERSION, Plugin, PluginContext, PluginManifest
 from majakka.core.plugins.capabilities import (
     CAPABILITY_PROTOCOLS,
@@ -25,10 +26,11 @@ from majakka.core.plugins.capabilities import (
     HealthChecker,
     PatchProvider,
 )
-from majakka.core.plugins.kinds import CORE_KINDS
+from majakka.core.plugins.os_types import CORE_OS_TYPES
 from majakka.log import get_logger
 
 ENTRY_POINT_GROUP = "majakka.plugins"
+PATCH_ACTIONS = {"check", "apply"}  # what the activity log calls them
 log = get_logger(__name__)
 
 
@@ -152,16 +154,25 @@ class PluginManager:
                 raise ValueError(
                     f"plugin API {manifest.api_version} incompatible with {PLUGIN_API_VERSION}"
                 )
-            if issubclass(cls, PatchProvider | HealthChecker) and not manifest.uses_targets:
-                raise TypeError("works with targets but does not declare uses_targets")
+            if issubclass(cls, PatchProvider | HealthChecker) and not manifest.uses_hosts:
+                raise TypeError("works with hosts but does not declare uses_hosts")
+            names = {p.instance.manifest.short_name.lower() for p in self.plugins.values()}
+            if manifest.short_name.lower() in names | CORE_AREAS:
+                raise ValueError(f"the short name {manifest.short_name!r} is already in use")
+            if issubclass(cls, PatchProvider) and not PATCH_ACTIONS <= {
+                a.short_name for a in manifest.actions
+            }:
+                raise TypeError("a patch provider needs to declare the actions check and apply")
+            if any(a.workflow for a in manifest.actions) and cls.run_action is Plugin.run_action:
+                raise TypeError("offers actions for workflows but does not implement run_action()")
             if manifest.panels and cls.panel is Plugin.panel:
                 raise TypeError("declares dashboard panels but does not implement panel()")
             if any(p.actions for p in manifest.panels) and cls.panel_action is Plugin.panel_action:
                 raise TypeError("declares panel actions but does not implement panel_action()")
-            taken = {k.id for p in self.plugins.values() for k in p.instance.manifest.target_kinds}
-            twice = (taken | CORE_KINDS.keys()) & {k.id for k in manifest.target_kinds}
+            taken = {k.id for p in self.plugins.values() for k in p.instance.manifest.os_types}
+            twice = (taken | CORE_OS_TYPES.keys()) & {k.id for k in manifest.os_types}
             if twice:
-                raise ValueError(f"target kinds already exist: {sorted(twice)}")
+                raise ValueError(f"OS types already exist: {sorted(twice)}")
             missing = [d for d in manifest.requires if d not in self.plugins]
             if missing:
                 raise ValueError(f"missing required plugins: {missing}")
@@ -198,10 +209,10 @@ class PluginManager:
     def with_capability(self, cap: Capability) -> list[Plugin]:
         return [p.instance for p in self.plugins.values() if cap in p.capabilities]
 
-    def target_users(self) -> dict[str, PluginManifest]:
-        """The loaded plugins that work with targets."""
+    def host_users(self) -> dict[str, PluginManifest]:
+        """The loaded plugins that work with hosts."""
         found = {i: p.instance.manifest for i, p in self.plugins.items()}
-        return {i: m for i, m in found.items() if m.uses_targets}
+        return {i: m for i, m in found.items() if m.uses_hosts}
 
     def get(self, plugin_id: str) -> Plugin | None:
         loaded = self.plugins.get(plugin_id)

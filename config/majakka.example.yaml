@@ -14,6 +14,6 @@ plugins:
 
   # Per-plugin configuration, keyed by plugin id.
   config:
-    static_inventory:   # optional extra targets; add others in the web UI or API
+    static_inventory:   # optional extra hosts; add others in the web UI or API
       path: /config/inventory.yaml
     apt: {}

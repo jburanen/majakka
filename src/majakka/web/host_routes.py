@@ -1,0 +1,230 @@
+"""Pages to add, change and delete hosts. The list itself is in ops_routes."""
+
+from __future__ import annotations
+
+from typing import Annotated, Any
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
+from pydantic import ValidationError
+from starlette.datastructures import FormData
+
+from majakka.core.auth.models import Principal, Role
+from majakka.core.bootstrap import DEFAULT_ACCOUNT, BootstrapRequest
+from majakka.core.host_keys import KeySource
+from majakka.core.inventory import HostError, HostSpec
+from majakka.core.models import Host
+from majakka.core.os_types import ACCOUNT_OS_TYPES, is_login
+from majakka.core.plugins.fields import FieldType
+from majakka.core.plugins.os_types import LINUX, OSTypeSpec
+from majakka.core.runtime import Runtime
+from majakka.web import render
+from majakka.web.security import flash, require_page, verify_csrf
+
+router = APIRouter(include_in_schema=False)
+Writer = Annotated[Principal, Depends(require_page(Role.READ_WRITE))]
+
+
+def _rt(request: Request) -> Runtime:
+    return request.app.state.runtime  # type: ignore[no-any-return]
+
+
+def _own_host(request: Request, host_id: str) -> Host:
+    inventory = _rt(request).inventory
+    host = inventory.get(host_id)
+    if host is None or not inventory.is_own(host_id):
+        raise HTTPException(404, "host not found")
+    return host
+
+
+def _labels(text: str) -> list[str]:
+    return [part.strip() for part in text.split(",") if part.strip()]
+
+
+def _settings(form: FormData, os_type: OSTypeSpec) -> dict[str, Any]:
+    """The fields of the chosen OS type. The form has those of every type."""
+    out: dict[str, Any] = {}
+    for f in os_type.fields:
+        name = f"{os_type.id}.{f.name}"
+        out[f.name] = name in form if f.type is FieldType.BOOL else str(form.get(name, ""))
+    return out
+
+
+def _messages(exc: ValidationError) -> list[str]:
+    out = []
+    for e in exc.errors():
+        field = next((p for p in reversed(e["loc"]) if isinstance(p, str)), "host")
+        text = e["msg"].removeprefix("Value error, ")
+        out.append(f"{field.capitalize()}: {text}")
+    return out
+
+
+async def _form(
+    request: Request,
+    values: dict[str, Any],
+    host: Host | None,
+    errors: list[str] | None = None,
+) -> Response:
+    """``values``: name, address, os_type, ping ("yes", "no" or ""), tags, plugins,
+    settings, later (create an account after saving)."""
+    rt = _rt(request)
+    users = {i: (m.long_name, rt.host_use.tag(i)) for i, m in rt.plugins.host_users().items()}
+    for gone in host.plugins if host else []:
+        users.setdefault(gone, (f"{gone} (not enabled)", ""))
+    return await render(
+        request,
+        "host.html",
+        status_code=400 if errors else 200,
+        v=values,
+        host=host,
+        os_types=rt.inventory.os_types.all(),
+        users=users,
+        account_os_types=ACCOUNT_OS_TYPES,
+        is_login=is_login,
+        needs_credentials=host is None or rt.inventory.needs_credentials(host),
+        errors=errors or [],
+    )
+
+
+async def _save(request: Request, host: Host | None) -> Response:
+    await verify_csrf(request)
+    form = await request.form()
+    rt = _rt(request)
+    values: dict[str, Any] = {
+        k: str(form.get(k, "")).strip() for k in ("name", "address", "os_type", "ping", "tags")
+    }
+    values["plugins"] = [str(p) for p in form.getlist("plugins")]
+    os_type = rt.inventory.os_types.get(values["os_type"])
+    values["settings"] = _settings(form, os_type) if os_type else {}
+    later = os_type is not None and form.get(f"{os_type.id}.credentials") == "later"
+    values["later"] = later
+    try:
+        spec = HostSpec.model_validate(
+            {
+                **{k: v for k, v in values.items() if k != "later"},
+                "credentials_later": later,
+                "ping": {"yes": True, "no": False}.get(values["ping"]),
+                "tags": _labels(values["tags"]),
+            }
+        )
+        if host is None:
+            saved = await rt.inventory.create(spec)
+        else:
+            saved = await rt.inventory.update(host.id, spec)
+    except ValidationError as exc:
+        return await _form(request, values, host, _messages(exc))
+    except HostError as exc:
+        return await _form(request, values, host, exc.messages)
+    flash(request, f"Saved {saved.name}.", "success")
+    if rt.inventory.needs_credentials(saved):
+        if await rt.bootstrap.needs_host_key(saved):
+            flash(request, "Accept its host key next, then create the service account.", "info")
+            return RedirectResponse(f"/hosts/{saved.id}/host-keys", 303)
+        return RedirectResponse(f"/hosts/{saved.id}/bootstrap", 303)
+    if saved.connection.transport == "ssh" and saved.connection.verify_host_key:
+        _, source = await rt.host_keys.known(saved)
+        if source is KeySource.NONE:
+            # Majakka cannot connect before its key is accepted: go there next.
+            return RedirectResponse(f"/hosts/{saved.id}/host-keys", 303)
+    return RedirectResponse("/hosts", 303)
+
+
+@router.get("/hosts/new", response_class=HTMLResponse)
+async def new_host(request: Request, _: Writer) -> Response:
+    values = {"name": "", "address": "", "os_type": LINUX.id, "ping": "yes", "tags": ""}
+    return await _form(request, {**values, "plugins": [], "settings": {}, "later": False}, None)
+
+
+@router.post("/hosts/new")
+async def create_host(request: Request, _: Writer) -> Response:
+    return await _save(request, None)
+
+
+@router.get("/hosts/{host_id}/edit", response_class=HTMLResponse)
+async def edit_host(request: Request, host_id: str, _: Writer) -> Response:
+    host = _own_host(request, host_id)
+    values = {
+        "name": host.name,
+        "address": host.connection.address,
+        "os_type": host.os_type,
+        "ping": "yes" if host.ping else "no",
+        "tags": ", ".join(host.tags),
+        "plugins": host.plugins,
+        "settings": host.settings,
+        "later": _rt(request).inventory.needs_credentials(host),
+    }
+    return await _form(request, values, host)
+
+
+@router.post("/hosts/{host_id}/edit")
+async def update_host(request: Request, host_id: str, _: Writer) -> Response:
+    return await _save(request, _own_host(request, host_id))
+
+
+# ------------------------------------------------------------------ service account
+async def _bootstrap_page(
+    request: Request, host: Host, values: dict[str, Any], errors: list[str] | None = None
+) -> Response:
+    return await render(
+        request,
+        "host_account.html",
+        status_code=400 if errors else 200,
+        host=host,
+        v=values,
+        longest=ACCOUNT_OS_TYPES[host.os_type],
+        needs_host_key=await _rt(request).bootstrap.needs_host_key(host),
+        errors=errors or [],
+    )
+
+
+def _bootstrap_host(request: Request, host_id: str) -> Host:
+    host = _own_host(request, host_id)
+    if not _rt(request).bootstrap.supports(host):
+        raise HTTPException(404, "not possible for this type of host")
+    return host
+
+
+@router.get("/hosts/{host_id}/bootstrap", response_class=HTMLResponse)
+async def bootstrap_form(request: Request, host_id: str, _: Writer) -> Response:
+    host = _bootstrap_host(request, host_id)
+    return await _bootstrap_page(request, host, {"account": DEFAULT_ACCOUNT})
+
+
+@router.post("/hosts/{host_id}/bootstrap")
+async def bootstrap(request: Request, host_id: str, _: Writer) -> Response:
+    await verify_csrf(request)
+    host = _bootstrap_host(request, host_id)
+    form = await request.form()
+    # Shown again after an error. The password and key are not.
+    values: dict[str, Any] = {
+        "account": str(form.get("account", "")).strip(),
+        "administrator": "administrator" in form,
+        "take_over": "take_over" in form,
+        "admin_username": str(form.get("admin_username", "")).strip(),
+    }
+    secrets = {k: str(form.get(k, "")) for k in ("admin_password", "admin_ssh_key")}
+    try:
+        wanted = BootstrapRequest.model_validate({**values, **secrets})
+        await _rt(request).bootstrap.run(host_id, wanted)
+    except ValidationError as exc:
+        return await _bootstrap_page(request, host, values, _messages(exc))
+    except HostError as exc:
+        return await _bootstrap_page(request, host, values, exc.messages)
+    flash(
+        request,
+        f"Majakka created the account {wanted.account} on {host.name} and signs in with it now.",
+        "success",
+    )
+    return RedirectResponse("/hosts", 303)
+
+
+@router.post("/hosts/{host_id}/delete")
+async def delete_host(request: Request, host_id: str, _: Writer) -> Response:
+    await verify_csrf(request)
+    host = _own_host(request, host_id)
+    try:
+        await _rt(request).inventory.delete(host_id)
+        flash(request, f"Deleted {host.name}.", "success")
+    except HostError as exc:
+        flash(request, str(exc), "error")
+    return RedirectResponse("/hosts", 303)

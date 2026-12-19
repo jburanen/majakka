@@ -19,7 +19,7 @@ from pypsrp.wsman import WSMan
 from majakka.core.transport.base import CommandResult, LoginRefusedError, Transport
 
 if TYPE_CHECKING:
-    from majakka.core.models import Target
+    from majakka.core.models import Host
     from majakka.core.transport.base import Login
 
 CONNECT_TIMEOUT = 15
@@ -34,12 +34,12 @@ class WinRMTransport(Transport):
         self._pool = pool
 
     @classmethod
-    async def connect(cls, target: Target, login: Login) -> WinRMTransport:
-        protocol = target.settings.get("protocol", "http")
+    async def connect(cls, host: Host, login: Login) -> WinRMTransport:
+        protocol = host.settings.get("protocol", "http")
         https = protocol != "http"
         wsman = WSMan(
-            target.connection.address,
-            port=target.connection.port or (5986 if https else 5985),
+            host.connection.address,
+            port=host.connection.port or (5986 if https else 5985),
             username=login.username,
             password=login.password,
             ssl=https,

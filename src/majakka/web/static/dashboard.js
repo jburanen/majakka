@@ -1,10 +1,11 @@
 // Dashboard: loads panel contents, draws charts, and lets users arrange panels.
+// The pages of plugins use it too, without arranging: they have no layout form.
 (() => {
   const grid = document.getElementById("dashboard");
   const COLUMNS = 12;
   const MAX_ROWS = 20;
   const layoutForm = document.getElementById("layout-form");
-  const csrf = layoutForm.elements.csrf.value;
+  const csrf = grid.dataset.csrf;
   const panels = () => [...grid.querySelectorAll(":scope > .panel")];
   const url = (panel) => `/dashboard/panels/${panel.dataset.panel}`;
   const clamp = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
@@ -315,6 +316,13 @@
     buttons.forEach((b) => (b.disabled = false));
     if (result.ok) load(panel);
   });
+
+  if (!layoutForm) {
+    new ResizeObserver(fit).observe(grid);
+    fit();
+    panels().forEach(start);
+    return;
+  }
 
   // ---------------------------------------------------------------- customize
   const picks = [...document.querySelectorAll("[data-add]")];

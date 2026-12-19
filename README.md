@@ -13,8 +13,8 @@ needs attention. It also drives patching with each platform's own tools.
 - **An orchestrator, not a repository.** Majakka stores no packages, code,
   backups or inventories of record. It coordinates the tools that already
   exist, such as `apt`, `dnf`, Windows Update, and hypervisor and appliance
-  APIs. It keeps only operational state: job history, the audit log, and
-  recent check results.
+  APIs. It keeps only operational state: job history, the audit and
+  activity logs, and recent check results.
 - **API first, SSH as fallback.** If a platform has a management API, Majakka
   uses it, otherwise it connects over SSH.
 - **Modular by design.** Everything specific to one platform lives in a
@@ -22,6 +22,16 @@ needs attention. It also drives patching with each platform's own tools.
   transports, job engine, events, API/UI, and auth.
 - **Safe to publish.** No secrets, hostnames, IPs or environment details are
   ever committed. Guardrails enforce this (see [docs/secrets.md](docs/secrets.md)).
+
+## Concepts
+
+- **Hosts** are the systems Majakka connects to: a name, an address, an OS type,
+  credentials, tags, and the plugins that may use them.
+- **Plugins** define actions, on hosts or on what runs on them. A plugin can have a tag,
+  and may then use every host with that tag.
+- **Workflows** run actions from one or more plugins, on one or more hosts, in order.
+- The **audit log** records changes to Majakka and sign-ins. The **activity log**
+  records what was done to hosts.
 
 ## Architecture at a glance
 
@@ -60,8 +70,8 @@ The wizard creates a local break-glass administrator. It then connects your
 directory or identity provider: LDAP / Active Directory, OIDC or SAML. See
 [docs/authentication.md](docs/authentication.md).
 
-Then add your machines on the **Targets** page, or with `POST /api/targets`. Each
-one has a name, an address, a kind (Linux, Windows, or one that a plugin adds) with
+Then add your machines on the **Hosts** page, or with `POST /api/hosts`. Each
+one has a name, an address, an OS type (Linux, Windows, or one that a plugin adds) with
 its credentials, and a choice whether to ping it. For Linux, Majakka then shows the
 machine's SSH host key for you to accept. Instead of entering credentials, you can let
 Majakka create its own service account with an administrator's login that it uses once. You can also import a `known_hosts` file.
@@ -94,7 +104,7 @@ items are complete. Until then, changes are released as 0.1.x.
 | 🚧 | core | System settings page, for administrators (so far: session length, log level, trusted reverse proxies) |
 | 📋 | core | User settings page: each user's own profile and preferences |
 | 📋 | core | Fact gathering (OS family/version, kernel, uptime, reboot-required) |
-| 📋 | core | Scheduler for recurring jobs and maintenance windows |
+| 📋 | core | Scheduler for recurring jobs, workflows and maintenance windows |
 | 📋 | core | Health-check framework, plus status history with retention limits |
 | 📋 | core | Live UI updates (SSE/WebSocket) |
 

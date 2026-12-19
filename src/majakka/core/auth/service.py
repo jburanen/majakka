@@ -17,7 +17,6 @@ from ldap3.core.exceptions import LDAPException
 from pydantic import BaseModel
 from sqlalchemy import func, select
 
-from majakka.core.audit import AuditLog
 from majakka.core.auth.models import Identity, Principal, Role, RoleMapping
 from majakka.core.auth.passwords import (
     hash_password,
@@ -29,6 +28,7 @@ from majakka.core.auth.providers import SPECS, ProviderSpec, ProviderType, ldap_
 from majakka.core.auth.providers.ldap import LdapAuthenticator, LdapConfig
 from majakka.core.auth.urls import parse_origin
 from majakka.core.db import AuthProviderRecord, Database, LocalUserRecord
+from majakka.core.logbook import AuditLog
 from majakka.core.secrets import SecretNotFoundError, SecretStore
 from majakka.core.system import SystemSettings
 from majakka.log import get_logger
@@ -138,7 +138,7 @@ class AuthService:
         await self.set_setting("public_url", origin)
         self.public_url = origin
         log.info("auth.public_url_changed", url=origin)
-        await self.audit.record("settings.changed", "Majakka's address", old=old, new=origin)
+        await self.audit.record("settings.edit", "Majakka's address", old=old, new=origin)
 
     @property
     def setup_complete(self) -> bool:
@@ -156,7 +156,7 @@ class AuthService:
         self._setup_complete = True
         self.setup_token = None
         log.info("setup.completed")
-        await self.audit.record("setup.completed")
+        await self.audit.record("setup.finish")
 
     # ------------------------------------------------------------------ settings
     async def get_setting(self, key: str, default: Any = None) -> Any:
@@ -176,9 +176,7 @@ class AuthService:
         old = await self.local_auth_mode()
         await self.set_setting("local_auth_mode", mode.value)
         if mode is not old:
-            await self.audit.record(
-                "settings.changed", "Local sign-in", old=old.value, new=mode.value
-            )
+            await self.audit.record("settings.edit", "Local sign-in", old=old.value, new=mode.value)
 
     # ------------------------------------------------------------------ local users
     async def list_local_users(self) -> list[LocalUserRecord]:
@@ -222,7 +220,7 @@ class AuthService:
             s.add(rec)
             await s.commit()
         log.info("auth.local_user_created", username=username, role=role.label)
-        await self.audit.record("user.created", username, role=role.label, break_glass=break_glass)
+        await self.audit.record("user.add", username, role=role.label, break_glass=break_glass)
         return rec
 
     async def update_local_user(
@@ -257,7 +255,7 @@ class AuthService:
             await self._ensure_admin_remains(s)
             await s.commit()
         if changes:
-            await self.audit.record("user.updated", username, **changes)
+            await self.audit.record("user.edit", username, **changes)
 
     async def delete_local_user(self, username: str) -> None:
         async with self.db.session() as s:
@@ -269,7 +267,7 @@ class AuthService:
             await self._ensure_admin_remains(s)
             await s.commit()
         log.info("auth.local_user_deleted", username=username)
-        await self.audit.record("user.deleted", username)
+        await self.audit.record("user.delete", username)
 
     async def _ensure_admin_remains(self, s: Any) -> None:
         """Keep one enabled read-write break-glass account, so a broken IdP
@@ -392,9 +390,7 @@ class AuthService:
             detail["changed_settings"] = sorted(
                 k for k, v in stored.items() if v != existing.config.get(k) or new_secrets.get(k)
             )
-        await self.audit.record(
-            "login_method.updated" if existing else "login_method.created", rec.name, **detail
-        )
+        await self.audit.record("provider.edit" if existing else "provider.add", rec.name, **detail)
         return rec
 
     async def delete_provider(self, provider_id: int) -> None:
@@ -411,7 +407,7 @@ class AuthService:
         if not await self.has_external_provider():
             await self.set_setting("local_auth_mode", LocalAuthMode.ENABLED.value)
         log.info("auth.provider_deleted", provider=provider_id)
-        await self.audit.record("login_method.deleted", rec.name, type=rec.type)
+        await self.audit.record("provider.delete", rec.name, type=rec.type)
 
     def make_ldap_authenticator(self, cfg: LdapConfig, bind_password: str) -> LdapAuthenticator:
         """Single construction point (tests swap in ldap3's mock server here)."""
@@ -470,7 +466,7 @@ class AuthService:
         if result.principal is None:
             self.throttle.failure(username, client)
             await self.audit.record(
-                "auth.login_failed", username, actor="anonymous", success=False, reason=result.error
+                "auth.login", username, actor="anonymous", success=False, reason=result.error
             )
             log.info("auth.login_failed", username=username, client=client)
         else:

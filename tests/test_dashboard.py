@@ -16,6 +16,7 @@ from majakka.core import dashboard
 from majakka.core.models import HealthStatus
 from majakka.core.plugins import (
     ActionResult,
+    ActionSpec,
     Button,
     Buttons,
     Cell,
@@ -42,8 +43,11 @@ EVIL = "<script>alert(1)</script>"
 class DemoPlugin(Plugin):
     manifest = PluginManifest(
         id="demo",
-        name="Demo plugin",
+        short_name="demo",
+        long_name="Demo plugin",
         version="1",
+        actions=[ActionSpec(short_name="restart", name="Restart a VM")],
+        sidebar=True,
         panels=[
             PanelSpec(id="all", title="Everything", min_width=444, actions=["restart"]),
             PanelSpec(id="broken", title="Broken"),
@@ -69,7 +73,7 @@ class DemoPlugin(Plugin):
         return PanelContent(
             blocks=[
                 Text(heading="Note", text=EVIL, status=HealthStatus.WARNING),
-                Stats(items=[Stat(label="VMs", value=42, href="/targets")]),
+                Stats(items=[Stat(label="VMs", value=42, href="/hosts")]),
                 Table(
                     columns=["Name", "State"],
                     rows=[[EVIL, Cell(text="up", status=HealthStatus.OK)], ["b", None]],
@@ -114,13 +118,13 @@ def _save(client: TestClient, *items: tuple[str, int, int]) -> Response:
 
 def _shown(client: TestClient) -> list[str]:
     """Panels on the dashboard itself, not those offered in the picker."""
-    grid = client.get("/").text.split('id="dashboard">')[1]
+    grid = client.get("/").text.split('id="dashboard"')[1]
     return [part.split('"')[0] for part in grid.split('data-panel="')[1:]]
 
 
 # ------------------------------------------------------------------ layouts
 def test_new_users_get_the_built_in_panels(client: TestClient) -> None:
-    assert _shown(client) == ["_core/overview", "_core/jobs", "_core/targets"]
+    assert _shown(client) == ["_core/overview", "_core/jobs", "_core/hosts"]
     assert 'data-add="apt/pending"' in client.get("/").text  # offered by a bundled plugin
 
 
@@ -140,7 +144,7 @@ def test_each_user_has_their_own_dashboard(setup_client: TestClient, demo: DemoP
     assert 'data-width="7" data-height="4"' in setup_client.get("/").text
     setup_client.cookies.clear()
     login(setup_client, "admin", ADMIN_PASSWORD)
-    assert _shown(setup_client) == ["_core/overview", "_core/jobs", "_core/targets"]
+    assert _shown(setup_client) == ["_core/overview", "_core/jobs", "_core/hosts"]
 
 
 def test_empty_dashboard_stays_empty_until_reset(client: TestClient) -> None:
@@ -190,7 +194,7 @@ def test_saving_needs_sign_in_and_csrf(client: TestClient) -> None:
 def test_built_in_panels(client: TestClient) -> None:
     assert "in inventory" in client.get("/dashboard/panels/_core/overview").text
     assert "No jobs yet" in client.get("/dashboard/panels/_core/jobs").text
-    assert "Linux" in client.get("/dashboard/panels/_core/targets").text
+    assert "Linux" in client.get("/dashboard/panels/_core/hosts").text
     assert client.get("/dashboard/panels/_core/nope").status_code == 404
     assert client.get("/dashboard/panels/nope/jobs").status_code == 404
 
@@ -225,21 +229,22 @@ def _press(client: TestClient, path: str, params: Any = None) -> Response:
     return client.post(f"/dashboard/panels/{path}", data=data)
 
 
-def _audit(client: TestClient) -> list[dict[str, Any]]:
-    entries = client.get("/api/audit").json()["entries"]
-    return [e for e in entries if e["action"] == "panel.action"]
+def _activity(client: TestClient) -> list[dict[str, Any]]:
+    assert client.get("/api/audit", params={"area": "demo"}).json()["entries"] == []
+    entries = client.get("/api/activity", params={"area": "demo"}).json()["entries"]
+    return entries  # type: ignore[no-any-return]
 
 
-def test_button_runs_the_action_and_is_audited(client: TestClient, demo: DemoPlugin) -> None:
+def test_button_runs_the_action_and_is_logged(client: TestClient, demo: DemoPlugin) -> None:
     r = _press(client, "demo/all/actions/restart", {"vm": "web01"})
     body = r.json()
     assert body["ok"] is True and body["toast"]["message"] == "Restarting."
     assert (body["toast"]["level"], body["toast"]["persistent"]) == ("success", False)
     assert demo.pressed == [("all", "restart", {"vm": "web01"})]
     assert _press(client, "demo/all/actions/restart", {"vm": "bad"}).json()["ok"] is False
-    failed, worked = _audit(client)
-    assert (worked["actor"], worked["subject"]) == ("admin", "demo/all/restart")
-    assert worked["detail"] == {"params": ["vm"]}  # names, not values
+    failed, worked = _activity(client)
+    assert (worked["actor"], worked["action"]) == ("admin", "demo.restart")
+    assert worked["detail"] == {"panel": "Everything", "params": ["vm"]}  # names, not values
     assert (worked["outcome"], failed["outcome"]) == ("success", "failure")
 
 
@@ -257,22 +262,40 @@ def test_read_only_users_get_no_buttons(reader_client: TestClient, demo: DemoPlu
 
 
 def test_refresh_inventory_from_the_dashboard(client: TestClient) -> None:
-    r = _press(client, "_core/targets/actions/refresh")
-    assert r.json()["toast"]["message"] == "Inventory refreshed: 1 target(s)."
+    r = _press(client, "_core/hosts/actions/refresh")
+    assert r.json()["toast"]["message"] == "Inventory refreshed: 1 host(s)."
+
+
+# ------------------------------------------------------------------ page of a plugin
+def test_plugins_can_have_a_page_in_the_sidebar(client: TestClient, demo: DemoPlugin) -> None:
+    page = client.get("/plugins/demo").text
+    assert page.count('aria-current="page"') == 1  # and not Plugins too
+    assert 'href="/plugins/demo" title="demo" aria-current="page"' in page
+    assert "<h1>Demo plugin</h1>" in page and 'data-panel="demo/all"' in page
+    assert client.get("/plugins/static_inventory").status_code == 404
+    assert client.get("/plugins/nope").status_code == 404
+    del _plugins(client)["demo"]
+    assert 'href="/plugins/demo"' not in client.get("/").text
 
 
 # ------------------------------------------------------------------ plugin API
 async def test_declared_panels_must_be_implemented() -> None:
     class NoPanel(Plugin):
         manifest = PluginManifest(
-            id="no_panel", name="x", version="1", panels=[PanelSpec(id="a", title="A")]
+            id="no_panel",
+            short_name="x1",
+            long_name="x",
+            version="1",
+            panels=[PanelSpec(id="a", title="A")],
         )
 
     class NoAction(Plugin):
         manifest = PluginManifest(
             id="no_action",
-            name="x",
+            short_name="x1",
+            long_name="x",
             version="1",
+            actions=[ActionSpec(short_name="go", name="Go")],
             panels=[PanelSpec(id="a", title="A", actions=["go"])],
         )
 
@@ -292,8 +315,23 @@ async def test_declared_panels_must_be_implemented() -> None:
         lambda: PanelSpec(id="a", title="A", min_width=5),
         lambda: PanelSpec(id="a", title="A", min_widht=300),
         lambda: PluginManifest(
-            id="xx", name="x", version="1", panels=[PanelSpec(id="a", title="A")] * 2
+            id="xx",
+            short_name="x1",
+            long_name="x",
+            version="1",
+            panels=[PanelSpec(id="a", title="A")] * 2,
         ),
+        lambda: PluginManifest(  # the button's action is not declared
+            id="xx",
+            short_name="xx",
+            long_name="x",
+            version="1",
+            panels=[PanelSpec(id="a", title="A", actions=["go"])],
+        ),
+        lambda: PluginManifest(  # a page needs panels
+            id="xx", short_name="xx", long_name="x", version="1", sidebar=True
+        ),
+        lambda: PluginManifest(id="xx", short_name="a.b", long_name="x", version="1"),
         lambda: Stat(label="x", value=1, href="javascript:alert(1)"),
         lambda: Stat(label="x", value=1, href="//evil.example"),
         lambda: Table(columns=["a"], rows=[["1", "2"]]),

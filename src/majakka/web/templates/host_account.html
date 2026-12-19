@@ -1,21 +1,21 @@
 {% extends "base.html" %}
 {% from "_macros.html" import errors as error_list %}
-{% block title %}Service account: {{ target.name }} · Majakka{% endblock %}
+{% block title %}Service account: {{ host.name }} · Majakka{% endblock %}
 {% block content %}
-{% set linux = target.kind == 'linux' %}
-<div class="page-head"><h1>Create a service account on {{ target.name }}</h1>
-  <div class="actions"><a class="button secondary" href="/targets/{{ target.id }}/edit">Edit target</a></div>
+{% set linux = host.os_type == 'linux' %}
+<div class="page-head"><h1>Create a service account on {{ host.name }}</h1>
+  <div class="actions"><a class="button secondary" href="/hosts/{{ host.id }}/edit">Edit host</a></div>
 </div>
 {{ error_list(errors) }}
 <section class="card compact">
   {% if needs_host_key %}
-  <p>First <a href="/targets/{{ target.id }}/host-keys">accept the host key of {{ target.name }}</a>. The administrator's
+  <p>First <a href="/hosts/{{ host.id }}/host-keys">accept the host key of {{ host.name }}</a>. The administrator's
     password is only sent to a machine that Majakka knows.</p>
   {% else %}
   <p class="help">Majakka signs in once as an administrator and creates its own account with a generated
     password{% if linux %} and SSH key{% endif %}. After checking that the account works, it saves these encrypted
-    and uses them for this target from then on.</p>
-  <form method="post" action="/targets/{{ target.id }}/bootstrap" autocomplete="off">
+    and uses them for this host from then on.</p>
+  <form method="post" action="/hosts/{{ host.id }}/bootstrap" autocomplete="off">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <fieldset>
       <legend>New account</legend>
@@ -45,7 +45,7 @@
         {% endif %}
       </div>
     </fieldset>
-    <p class="actions"><button type="submit">Create account</button> <a href="/targets">Cancel</a></p>
+    <p class="actions"><button type="submit">Create account</button> <a href="/hosts">Cancel</a></p>
   </form>
   {% endif %}
 </section>

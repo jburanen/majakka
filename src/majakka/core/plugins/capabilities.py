@@ -13,10 +13,10 @@ from typing import Protocol, runtime_checkable
 from majakka.core.models import (
     Event,
     HealthCheck,
+    Host,
     PatchOptions,
     PatchResult,
     PendingUpdate,
-    Target,
 )
 
 
@@ -29,28 +29,28 @@ class Capability(StrEnum):
 
 @runtime_checkable
 class InventorySource(Protocol):
-    """Produces targets: a static file, a hypervisor API, DHCP leases, ..."""
+    """Produces hosts: a static file, a hypervisor API, DHCP leases, ..."""
 
-    async def discover(self) -> list[Target]: ...
+    async def discover(self) -> list[Host]: ...
 
 
 @runtime_checkable
 class PatchProvider(Protocol):
-    """Knows how to list and apply updates on a class of target, using the
+    """Knows how to list and apply updates on a class of host, using the
     platform's own tooling (apt, dnf, Windows Update, a vendor API, ...)."""
 
-    async def supports(self, target: Target) -> bool:
-        """Return True if this provider can manage the target (based on facts)."""
+    async def supports(self, host: Host) -> bool:
+        """Return True if this provider can manage the host (based on facts)."""
         ...
 
-    async def check(self, target: Target) -> list[PendingUpdate]: ...
+    async def check(self, host: Host) -> list[PendingUpdate]: ...
 
-    async def apply(self, target: Target, options: PatchOptions) -> PatchResult: ...
+    async def apply(self, host: Host, options: PatchOptions) -> PatchResult: ...
 
 
 @runtime_checkable
 class HealthChecker(Protocol):
-    async def run_checks(self, target: Target) -> list[HealthCheck]: ...
+    async def run_checks(self, host: Host) -> list[HealthCheck]: ...
 
 
 @runtime_checkable

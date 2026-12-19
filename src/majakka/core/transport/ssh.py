@@ -1,7 +1,7 @@
 """SSH transport built on asyncssh.
 
 Host keys are verified against the keys trusted in Majakka or the known_hosts
-file (see :mod:`majakka.core.host_keys`), unless that is off for the target.
+file (see :mod:`majakka.core.host_keys`), unless that is off for the host.
 sudo gets the account's password over stdin if Majakka has it.
 """
 
@@ -17,7 +17,7 @@ from majakka.core.transport.base import CommandResult, LoginRefusedError, Transp
 
 if TYPE_CHECKING:
     from majakka.core.host_keys import HostKeyService
-    from majakka.core.models import Target
+    from majakka.core.models import Host
     from majakka.core.transport.base import Login
 
 
@@ -30,17 +30,17 @@ class SSHTransport(Transport):
 
     @classmethod
     async def connect(
-        cls, target: Target, login: Login, host_keys: HostKeyService | None
+        cls, host: Host, login: Login, host_keys: HostKeyService | None
     ) -> SSHTransport:
-        c = target.connection
+        c = host.connection
         if host_keys is None:
-            # Fail closed: only the target's own setting turns verification off.
+            # Fail closed: only the host's own setting turns verification off.
             raise RuntimeError("ssh host keys are not configured")
         kwargs: dict[str, Any] = {
             "host": c.address,
             "port": c.port or 22,
             "username": login.username,
-            "known_hosts": await host_keys.known_hosts_for(target),
+            "known_hosts": await host_keys.known_hosts_for(host),
             "connect_timeout": c.options.get("connect_timeout", 15),
         }
         if login.ssh_key or login.password:
@@ -58,14 +58,14 @@ class SSHTransport(Transport):
             # KeyExchangeFailed: among others, the server has no key of a trusted type.
             if not c.verify_host_key:
                 raise
-            where = display(*endpoint(target))
-            if (await host_keys.known(target))[1] is KeySource.NONE:
+            where = display(*endpoint(host))
+            if (await host_keys.known(host))[1] is KeySource.NONE:
                 problem = f"No host key is trusted for {where}."
             elif isinstance(exc, asyncssh.HostKeyNotVerifiable):
                 problem = f"The host key of {where} is not the trusted one. It may have changed."
             else:
                 problem = f"{where} did not offer the trusted host key ({exc})."
-            raise HostKeyError(f"{problem} Check it on the target's host key page.") from exc
+            raise HostKeyError(f"{problem} Check it on its SSH host key page.") from exc
         return cls(conn, login.sudo_password)
 
     async def run(self, command: str, *, timeout: float = 300, sudo: bool = False) -> CommandResult:

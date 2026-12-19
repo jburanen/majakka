@@ -1,41 +1,42 @@
-"""The kinds that are available now, and checking a target's settings against its kind."""
+"""The OS types that are available now, and checking a host's settings against its type."""
 
 from __future__ import annotations
 
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
 import asyncssh
 
-from majakka.core.models import Connection, Target
-from majakka.core.plugins.kinds import CORE_KINDS, FieldType, KindField, TargetKindSpec
+from majakka.core.models import Connection, Host
+from majakka.core.plugins.fields import FieldType, InputField
 from majakka.core.plugins.manager import PluginManager
+from majakka.core.plugins.os_types import CORE_OS_TYPES, OSTypeSpec
 
 MAX_TEXT = 1000
 # Where Majakka can create its own account (bootstrap.py) -> longest account name.
-ACCOUNT_KINDS = {"linux": 32, "windows": 20}
+ACCOUNT_OS_TYPES = {"linux": 32, "windows": 20}
 MAX_SECRET = 64_000
 
 
-class KindRegistry:
-    """Core's kinds, and those of the plugins that are loaded."""
+class OSTypeRegistry:
+    """Core's OS types, and those of the plugins that are loaded."""
 
     def __init__(self, plugins: PluginManager) -> None:
         self._plugins = plugins
 
-    def all(self) -> dict[str, TargetKindSpec]:
-        found = dict(CORE_KINDS)
+    def all(self) -> dict[str, OSTypeSpec]:
+        found = dict(CORE_OS_TYPES)
         for loaded in self._plugins.plugins.values():
-            found.update({k.id: k for k in loaded.instance.manifest.target_kinds})
+            found.update({k.id: k for k in loaded.instance.manifest.os_types})
         return found
 
-    def get(self, kind: str) -> TargetKindSpec | None:
-        return self.all().get(kind)
+    def get(self, os_type: str) -> OSTypeSpec | None:
+        return self.all().get(os_type)
 
-    def label(self, kind: str) -> str:
-        spec = self.get(kind)
-        return spec.label if spec else f"{kind} (plugin not loaded)"
+    def label(self, os_type: str) -> str:
+        spec = self.get(os_type)
+        return spec.label if spec else f"{os_type} (plugin not loaded)"
 
 
 @dataclass
@@ -46,32 +47,34 @@ class Checked:
     errors: list[str] = field(default_factory=list)
 
 
-def is_login(f: KindField) -> bool:
+def is_login(f: InputField) -> bool:
     """Part of the credentials, which a service account brings with it."""
     return f.is_secret or f.name in ("username", "auth")
 
 
-def needs_credentials(spec: TargetKindSpec | None, target: Target) -> bool:
-    """A required secret is missing: the target was saved to create an account later."""
+def needs_credentials(spec: OSTypeSpec | None, host: Host) -> bool:
+    """A required secret is missing: the host was saved to create an account later."""
     return spec is not None and any(
-        f.required and f.name not in target.secret_refs
+        f.required and f.name not in host.secret_refs
         for f in spec.fields
-        if f.is_secret and all(target.settings.get(k) == v for k, v in f.when.items())
+        if f.is_secret and all(host.settings.get(k) == v for k, v in f.when.items())
     )
 
 
 def check(
-    spec: TargetKindSpec,
+    fields: Sequence[InputField],
+    label: str,
     given: Mapping[str, Any],
     saved: Collection[str],
     *,
     credentials_later: bool = False,
 ) -> Checked:
-    """Check and complete the settings. ``saved``: secrets that may be left out."""
+    """Check and complete what was entered for an OS type or action, called ``label``.
+    ``saved``: secrets that may be left out."""
     out = Checked()
-    names = {f.name for f in spec.fields}
-    out.errors += [f"{spec.label} has no setting {n[:40]}." for n in given if n not in names]
-    for f in spec.fields:
+    names = {f.name for f in fields}
+    out.errors += [f"{label} has no setting {n[:40]}." for n in given if n not in names]
+    for f in fields:
         if any(out.settings.get(k) != v for k, v in f.when.items()):
             continue  # not asked for
         value = given.get(f.name)
@@ -98,7 +101,7 @@ def check(
     return out
 
 
-def _plain(f: KindField, value: Any) -> str | int | bool:
+def _plain(f: InputField, value: Any) -> str | int | bool:
     if f.type is FieldType.BOOL:
         if not isinstance(value, bool):
             raise ValueError("choose yes or no")
@@ -120,7 +123,7 @@ def _plain(f: KindField, value: Any) -> str | int | bool:
     return value
 
 
-def _secret(f: KindField, value: Any) -> str:
+def _secret(f: InputField, value: Any) -> str:
     # The messages must not repeat the value.
     if not isinstance(value, str):
         raise ValueError("enter text")
@@ -141,9 +144,9 @@ def check_private_key(value: str) -> None:
 
 
 def connection_for(
-    spec: TargetKindSpec | None, address: str, settings: Mapping[str, Any], refs: Mapping[str, str]
+    spec: OSTypeSpec | None, address: str, settings: Mapping[str, Any], refs: Mapping[str, str]
 ) -> Connection:
-    """How transports reach the target, from the settings with well-known names."""
+    """How transports reach the host, from the settings with well-known names."""
     if spec is None:
         return Connection(transport="unknown", address=address)
     in_use = [f.name for f in spec.fields if f.name in refs]

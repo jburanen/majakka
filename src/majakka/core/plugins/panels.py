@@ -52,7 +52,7 @@ class PanelSpec(_Strict):
     height: int = Field(default=3, ge=1, le=MAX_ROWS)
     # Reload the content this often while the dashboard is open.
     refresh_seconds: int | None = Field(default=None, ge=5)
-    # Every action a button in this panel may trigger.
+    # Every action a button in this panel may trigger, from PluginManifest.actions.
     actions: list[Id] = Field(default_factory=list)
 
 
@@ -184,9 +184,10 @@ class PanelContent(_Strict):
 
 
 class ActionResult(_Strict):
-    """What to tell the user after a button was pressed."""
+    """What to tell the user after a button was pressed or a workflow step ran."""
 
     message: str
     ok: bool = True
+    output: str = ""  # longer text, shown with the results of a workflow
     # False: the message fades after a few seconds. True: it stays until dismissed.
     persistent: bool = False

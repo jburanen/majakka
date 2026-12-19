@@ -1,0 +1,14 @@
+{% from "_icons.html" import icon %}
+{% macro shell(p, width, height) %}
+<section class="panel" data-panel="{{ p.key }}" data-title="{{ p.spec.title }}" data-min-width="{{ p.spec.min_width }}"
+         data-width="{{ width }}" data-height="{{ height }}" data-refresh="{{ p.spec.refresh_seconds or '' }}"
+         style="--w: {{ width }}; --h: {{ height }}" aria-label="{{ p.spec.title }}">
+  <header class="panel-head">
+    <button type="button" class="panel-move" aria-label="Move {{ p.spec.title }}: drag, or use the arrow keys">{{ icon('grip') }}</button>
+    <h2>{{ p.spec.title }}</h2>
+    <button type="button" class="panel-remove" aria-label="Remove {{ p.spec.title }}" title="Remove">{{ icon('x') }}</button>
+  </header>
+  <div class="panel-body"><p class="muted">Loading...</p></div>
+  <button type="button" class="panel-resize" aria-label="Resize {{ p.spec.title }}: drag, or use the arrow keys">{{ icon('resize') }}</button>
+</section>
+{% endmacro %}

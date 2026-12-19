@@ -1,9 +1,9 @@
-"""Create a service account for Majakka on a target, with an administrator's login.
+"""Create a service account for Majakka on a host, with an administrator's login.
 
 The administrator's credentials are used for this one connection. They are never
 stored, logged or put on a command line. Majakka generates the new account's
 password (and SSH key), signs in with them to check that they work, and only then
-saves them, encrypted, as the target's own.
+saves them, encrypted, as the host's own.
 """
 
 from __future__ import annotations
@@ -18,12 +18,12 @@ from typing import Any
 import asyncssh
 from pydantic import BaseModel, ConfigDict, Field
 
-from majakka.core.audit import AuditLog
 from majakka.core.bootstrap_scripts import LINUX_SCRIPT, WINDOWS_CHECK, WINDOWS_SCRIPT
 from majakka.core.host_keys import HostKeyError, HostKeyService, KeySource
-from majakka.core.inventory import InventoryService, TargetError
-from majakka.core.models import Target
-from majakka.core.target_kinds import ACCOUNT_KINDS, check_private_key
+from majakka.core.inventory import HostError, InventoryService
+from majakka.core.logbook import ActivityLog
+from majakka.core.models import Host
+from majakka.core.os_types import ACCOUNT_OS_TYPES, check_private_key
 from majakka.core.transport import Login, LoginRefusedError, Transport, TransportFactory
 from majakka.core.transport.ssh import SSHTransport
 from majakka.core.transport.winrm import WinRMTransport
@@ -31,7 +31,7 @@ from majakka.log import get_logger
 
 log = get_logger(__name__)
 
-Created = tuple[dict[str, Any], Login]  # what to save on the target, and its login
+Created = tuple[dict[str, Any], Login]  # what to save on the host, and its login
 DEFAULT_ACCOUNT = "majakka"
 TIMEOUT = 55  # seconds; reverse proxies often give up after 60
 PASSWORD_LENGTH = 32
@@ -39,7 +39,7 @@ _NAME_RE = re.compile(r"[a-z_][a-z0-9_-]*")
 _SYMBOLS = "-_.+"
 
 
-class BootstrapError(TargetError):
+class BootstrapError(HostError):
     """The account was not set up. The message is for the user."""
 
 
@@ -71,51 +71,50 @@ class BootstrapService:
         inventory: InventoryService,
         transports: TransportFactory,
         host_keys: HostKeyService,
-        audit: AuditLog,
+        activity: ActivityLog,
     ) -> None:
         self._inventory = inventory
         self._transports = transports
         self._host_keys = host_keys
-        self._audit = audit
+        self._activity = activity
         self._busy: set[str] = set()
 
-    def supports(self, target: Target) -> bool:
-        return target.kind in ACCOUNT_KINDS and self._inventory.is_own(target.id)
+    def supports(self, host: Host) -> bool:
+        return host.os_type in ACCOUNT_OS_TYPES and self._inventory.is_own(host.id)
 
-    async def needs_host_key(self, target: Target) -> bool:
+    async def needs_host_key(self, host: Host) -> bool:
         """The administrator's password only goes to a machine that is known."""
-        if target.connection.transport != "ssh":
+        if host.connection.transport != "ssh":
             return False
-        return (await self._host_keys.known(target))[1] is KeySource.NONE
+        return (await self._host_keys.known(host))[1] is KeySource.NONE
 
-    async def run(self, target_id: str, request: BootstrapRequest) -> Target:
-        target = self._inventory.get(target_id)
-        if target is None or not self.supports(target):
-            raise BootstrapError("Majakka cannot create a service account on this target.")
-        self._check(target, request)
-        if await self.needs_host_key(target):
-            raise BootstrapError("Accept the target's SSH host key first.")
-        if target_id in self._busy:
-            raise BootstrapError("An account is being created on this target right now.")
-        self._busy.add(target_id)
+    async def run(self, host_id: str, request: BootstrapRequest) -> Host:
+        host = self._inventory.get(host_id)
+        if host is None or not self.supports(host):
+            raise BootstrapError("Majakka cannot create a service account on this host.")
+        self._check(host, request)
+        if await self.needs_host_key(host):
+            raise BootstrapError("Accept its SSH host key first.")
+        if host_id in self._busy:
+            raise BootstrapError("An account is being created on this host right now.")
+        self._busy.add(host_id)
         detail: dict[str, Any] = {
             "account": request.account,
             "administrator": request.administrator,
         }
         try:
-            saved = await self._run(target, request)
+            saved = await self._run(host, request)
         except BootstrapError as exc:
-            await self._audit.record(
-                "target.bootstrapped", target_id, success=False, **detail, reason=str(exc)[:300]
-            )
+            detail["reason"] = str(exc)[:300]
+            await self._activity.record("host.create_account", host, success=False, detail=detail)
             raise
         finally:
-            self._busy.discard(target_id)
-        await self._audit.record("target.bootstrapped", target_id, **detail)
+            self._busy.discard(host_id)
+        await self._activity.record("host.create_account", host, detail=detail)
         return saved
 
-    def _check(self, target: Target, r: BootstrapRequest) -> None:
-        longest = ACCOUNT_KINDS[target.kind]
+    def _check(self, host: Host, r: BootstrapRequest) -> None:
+        longest = ACCOUNT_OS_TYPES[host.os_type]
         errors = []
         if not _NAME_RE.fullmatch(r.account) or len(r.account) > longest:
             errors.append(
@@ -129,7 +128,7 @@ class BootstrapService:
             errors.append("The service account must be another account than the administrator's.")
         if any(c in r.admin_password for c in "\r\n\0"):
             errors.append("Administrator's password: it cannot have line breaks.")
-        if target.kind == "linux" and r.admin_ssh_key.strip():
+        if host.os_type == "linux" and r.admin_ssh_key.strip():
             try:
                 check_private_key(r.admin_ssh_key)
             except ValueError as exc:
@@ -139,15 +138,15 @@ class BootstrapService:
         if errors:
             raise BootstrapError(*errors)
 
-    async def _run(self, target: Target, r: BootstrapRequest) -> Target:
-        # Check the host key even if that is off for the target.
-        strict = target.connection.model_copy(update={"verify_host_key": True})
-        target = target.model_copy(update={"connection": strict})
-        create = _linux if target.kind == "linux" else _windows
+    async def _run(self, host: Host, r: BootstrapRequest) -> Host:
+        # Check the host key even if that is off for the host.
+        strict = host.connection.model_copy(update={"verify_host_key": True})
+        host = host.model_copy(update={"connection": strict})
+        create = _linux if host.os_type == "linux" else _windows
         started = False
 
         async def connect(login: Login) -> Transport:
-            return await self._transports.open_as(target, login)
+            return await self._transports.open_as(host, login)
 
         try:
             async with asyncio.timeout(TIMEOUT):
@@ -161,7 +160,7 @@ class BootstrapService:
                 )
                 started = True
                 async with admin:
-                    settings, login = await create(admin, target, r)
+                    settings, login = await create(admin, host, r)
                 await _verify(connect, login, r)
         except BootstrapError:
             raise
@@ -180,18 +179,18 @@ class BootstrapService:
                 else "The machine did not answer in time."
             ) from exc
         except (OSError, asyncssh.Error) as exc:
-            log.warning("bootstrap.failed", target=target.id, error=type(exc).__name__)
+            log.warning("bootstrap.failed", host=host.id, error=type(exc).__name__)
             reason = f"The connection failed: {str(exc)[:300]}."
             raise BootstrapError(f"{reason} {_maybe(r)}" if started else reason) from exc
         except Exception as exc:
             # Not the text: a library could put a value in it.
-            log.error("bootstrap.failed", target=target.id, error=type(exc).__name__)
+            log.error("bootstrap.failed", host=host.id, error=type(exc).__name__)
             raise BootstrapError(
                 f"Something went wrong ({type(exc).__name__}). {_maybe(r) if started else ''}"
             ) from exc
         try:
-            return await self._inventory.set_account(target.id, target.connection.address, settings)
-        except TargetError as exc:
+            return await self._inventory.set_account(host.id, host.connection.address, settings)
+        except HostError as exc:
             raise BootstrapError(_unusable(r, str(exc).rstrip("."))) from exc
 
 
@@ -217,7 +216,7 @@ def _reason(text: str, fallback: str) -> str:
 
 
 # ------------------------------------------------------------------ Linux
-async def _linux(admin: Transport, target: Target, r: BootstrapRequest) -> Created:
+async def _linux(admin: Transport, host: Host, r: BootstrapRequest) -> Created:
     assert isinstance(admin, SSHTransport)
     password = generate_password()
     key = asyncssh.generate_private_key("ssh-ed25519", comment="majakka-service-account")
@@ -237,7 +236,7 @@ async def _linux(admin: Transport, target: Target, r: BootstrapRequest) -> Creat
             f"The account was not set up: {_reason(done.stderr, 'the script failed')}"
         )
     settings = {
-        **target.settings,
+        **host.settings,
         "username": r.account,
         "auth": "key",
         "ssh_key": private,
@@ -247,7 +246,7 @@ async def _linux(admin: Transport, target: Target, r: BootstrapRequest) -> Creat
 
 
 # ------------------------------------------------------------------ Windows
-async def _windows(admin: Transport, target: Target, r: BootstrapRequest) -> Created:
+async def _windows(admin: Transport, host: Host, r: BootstrapRequest) -> Created:
     assert isinstance(admin, WinRMTransport)
     password = generate_password()
     done = await admin.run_script(
@@ -260,7 +259,7 @@ async def _windows(admin: Transport, target: Target, r: BootstrapRequest) -> Cre
         reason = _reason(done.stdout + "\n" + done.stderr, "the script failed")
         raise BootstrapError(f"The account was not set up: {reason}")
     username = f"{match[1]}\\{r.account}"  # a local account, also if the machine is in a domain
-    settings = {**target.settings, "username": username, "password": password}
+    settings = {**host.settings, "username": username, "password": password}
     return settings, Login(username, password=password)
 
 

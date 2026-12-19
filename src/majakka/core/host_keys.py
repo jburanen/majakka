@@ -1,4 +1,4 @@
-"""SSH host keys: which keys a target's address may present.
+"""SSH host keys: which keys a host's address may present.
 
 Keys trusted in the web UI or API are stored per address and port. If there are
 any for an address they are the only ones accepted; the ``known_hosts`` file
@@ -24,9 +24,9 @@ import asyncssh
 from asyncssh.known_hosts import KnownHostsArg
 from sqlalchemy import select
 
-from majakka.core.audit import AuditLog
 from majakka.core.db import Database, HostKeyRecord
-from majakka.core.models import Target
+from majakka.core.logbook import ActivityLog, AuditLog
+from majakka.core.models import Host
 from majakka.log import get_logger
 
 log = get_logger(__name__)
@@ -74,8 +74,8 @@ class ImportResult:
     skipped: list[str] = field(default_factory=list)  # "line 3: reason"
 
 
-def endpoint(target: Target) -> Endpoint:
-    c = target.connection
+def endpoint(host: Host) -> Endpoint:
+    c = host.connection
     return c.address.lower(), c.port or 22
 
 
@@ -112,9 +112,12 @@ def compare(offered: Iterable[HostKey], known: Iterable[HostKey]) -> dict[str, K
 
 
 class HostKeyService:
-    def __init__(self, db: Database, audit: AuditLog, known_hosts: Path) -> None:
+    def __init__(
+        self, db: Database, audit: AuditLog, activity: ActivityLog, known_hosts: Path
+    ) -> None:
         self._db = db
         self._audit = audit
+        self._activity = activity
         self._path = known_hosts
 
     # ------------------------------------------------------------------ lookups
@@ -128,18 +131,18 @@ class HostKeyService:
     async def stored(self, host: str, port: int) -> list[HostKey]:
         return _by_endpoint(await self.all()).get((host, port), [])
 
-    async def known(self, target: Target) -> tuple[list[HostKey], KeySource]:
-        return (await self.known_for([target]))[target.id]
+    async def known(self, host: Host) -> tuple[list[HostKey], KeySource]:
+        return (await self.known_for([host]))[host.id]
 
-    async def known_for(self, targets: list[Target]) -> dict[str, tuple[list[HostKey], KeySource]]:
-        """The trusted keys of each target, and where they come from."""
+    async def known_for(self, hosts: list[Host]) -> dict[str, tuple[list[HostKey], KeySource]]:
+        """The trusted keys of each host, and where they come from."""
         stored = _by_endpoint(await self.all())
         try:
             file = self._file()
         except HostKeyError:
             file = None  # connecting reports it
         out = {}
-        for t in targets:
+        for t in hosts:
             at = endpoint(t)
             if at in stored:
                 out[t.id] = (stored[at], KeySource.STORED)
@@ -151,11 +154,11 @@ class HostKeyService:
             )
         return out
 
-    async def known_hosts_for(self, target: Target) -> KnownHostsArg:
+    async def known_hosts_for(self, host: Host) -> KnownHostsArg:
         """The ``known_hosts`` argument for asyncssh. None turns checking off."""
-        if not target.connection.verify_host_key:
+        if not host.connection.verify_host_key:
             return None
-        at = endpoint(target)
+        at = endpoint(host)
         stored = await self.stored(*at)
         file = self._file()
         if stored:
@@ -164,7 +167,7 @@ class HostKeyService:
         if file is None:
             raise HostKeyError(
                 f"No host key is trusted for {display(*at)}. "
-                "Fetch and accept it on the target's host key page."
+                "Fetch and accept it on its SSH host key page."
             )
         return file
 
@@ -178,9 +181,22 @@ class HostKeyService:
             raise HostKeyError("The known_hosts file cannot be read.") from exc
 
     # ------------------------------------------------------------------ changes
-    async def scan(self, target: Target) -> list[HostKey]:
-        """The keys the target presents right now. This trusts nothing."""
-        host, port = target.connection.address, target.connection.port or 22
+    async def scan(self, host: Host) -> list[HostKey]:
+        """The keys the host presents right now. This trusts nothing."""
+        try:
+            found = await self._scan(host.connection.address, host.connection.port or 22)
+        except HostKeyError as exc:
+            await self._activity.record(
+                "hostkey.scan", host, success=False, detail={"reason": str(exc)[:300]}
+            )
+            raise
+        await self._activity.record(
+            "hostkey.scan", host, detail={"fingerprints": [k.fingerprint for k in found]}
+        )
+        return found
+
+    @staticmethod
+    async def _scan(host: str, port: int) -> list[HostKey]:
         found: list[HostKey] = []
         for algorithms in SCAN_ALGORITHMS:
             try:
@@ -205,7 +221,7 @@ class HostKeyService:
             raise HostKeyError("No host key was given.")
         replaced = await self._save((host, port), keys, replace_all=True)
         await self._audit.record(
-            "host_key.trusted",
+            "hostkey.trust",
             display(host, port),
             fingerprints=[k.fingerprint for k in keys],
             replaced=replaced,
@@ -219,18 +235,18 @@ class HostKeyService:
             await s.delete(rec)
             await s.commit()
         await self._audit.record(
-            "host_key.deleted", display(rec.host, rec.port), fingerprint=rec.fingerprint
+            "hostkey.delete", display(rec.host, rec.port), fingerprint=rec.fingerprint
         )
 
-    async def import_text(self, text: str, targets: list[Target]) -> ImportResult:
+    async def import_text(self, text: str, hosts: list[Host]) -> ImportResult:
         """Store the keys in ``known_hosts`` or ``ssh-keyscan`` output.
 
         A key replaces stored keys of the same type for the same address. Hashed
-        names can only be recognized if they belong to one of ``targets``.
+        names can only be recognized if they belong to one of ``hosts``.
         """
         result = ImportResult()
         keys: dict[Endpoint, dict[str, HostKey]] = defaultdict(dict)
-        candidates = {endpoint(t) for t in targets}
+        candidates = {endpoint(t) for t in hosts}
         for number, line in enumerate(text.splitlines(), 1):
             line = line.strip()
             if not line or line.startswith("#"):
@@ -251,7 +267,7 @@ class HostKeyService:
             result.replaced += len(replaced)
             if new or replaced:
                 await self._audit.record(
-                    "host_key.imported", display(*at), fingerprints=new, replaced=replaced
+                    "hostkey.import", display(*at), fingerprints=new, replaced=replaced
                 )
         return result
 
@@ -307,7 +323,7 @@ def _parse_line(line: str, candidates: set[Endpoint]) -> tuple[list[Endpoint], H
     if names.startswith("|"):
         found = [at for at in candidates if _hash_matches(names, display(*at))]
         if not found:
-            raise HostKeyError("the hashed name is not the address of a target")
+            raise HostKeyError("the hashed name is not the address of a host")
         return found, key
     out = []
     for name in names.lower().split(","):

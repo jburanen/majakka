@@ -84,7 +84,7 @@ class Auth(asyncssh.SSHServer):
 
 @pytest.fixture
 def machine(client: TestClient) -> Iterator[Machine]:
-    """A running server, and a saved Linux target "box" without credentials."""
+    """A running server, and a saved Linux host "box" without credentials."""
     found = Machine()
     key = asyncssh.generate_private_key("ssh-ed25519")
 
@@ -101,12 +101,12 @@ def machine(client: TestClient) -> Iterator[Machine]:
     body = {
         "name": "box",
         "address": "127.0.0.1",
-        "kind": "linux",
+        "os_type": "linux",
         "ping": False,
         "credentials_later": True,
         "settings": {"port": server.get_port()},
     }
-    r = client.post("/api/targets", json=body)
+    r = client.post("/api/hosts", json=body)
     assert r.status_code == 201 and r.json()["needs_credentials"] is True
     found.public_host_key = key.export_public_key().decode()  # type: ignore[attr-defined]
     yield found
@@ -124,7 +124,7 @@ def _runtime(c: TestClient) -> Runtime:
 
 def _trust(c: TestClient, machine: Machine) -> None:
     body = {"keys": [machine.public_host_key]}  # type: ignore[attr-defined]
-    assert c.put("/api/targets/box/host-keys", json=body).status_code == 204
+    assert c.put("/api/hosts/box/host-keys", json=body).status_code == 204
 
 
 def _request(**change: Any) -> dict[str, Any]:
@@ -133,11 +133,11 @@ def _request(**change: Any) -> dict[str, Any]:
 
 
 def _post(c: TestClient, path: str, data: dict[str, str]) -> Any:
-    return c.post(path, data={**data, "csrf": csrf_from(c, "/targets/new")})
+    return c.post(path, data={**data, "csrf": csrf_from(c, "/hosts/new")})
 
 
-def _last_audit(c: TestClient) -> dict[str, Any]:
-    entries = c.get("/api/audit", params={"category": "target"}).json()["entries"]
+def _last_activity(c: TestClient) -> dict[str, Any]:
+    entries = c.get("/api/activity", params={"area": "host"}).json()["entries"]
     return entries[0]  # type: ignore[no-any-return]
 
 
@@ -151,7 +151,7 @@ def test_creates_and_saves_an_account(
 ) -> None:
     c, rt = client, _runtime(client)
     _trust(c, machine)
-    r = c.post("/api/targets/box/bootstrap", json=_request())
+    r = c.post("/api/hosts/box/bootstrap", json=_request())
     assert r.status_code == 200, r.text
     made = r.json()
     assert (made["needs_credentials"], made["settings"]["username"]) == (False, "majakka")
@@ -160,82 +160,91 @@ def test_creates_and_saves_an_account(
     # What was saved is what the machine got, and it works for plugins.
     password = rt.secrets.get(made["secret_refs"]["account_password"]).reveal()
     assert password == machine.new_password
-    target = rt.inventory.get("box")
-    assert target is not None
+    host = rt.inventory.get("box")
+    assert host is not None
 
     async def as_plugin() -> str:
-        async with await rt.transports.open(target) as t:
+        async with await rt.transports.open(host) as t:
             return (await t.run("id -u", sudo=True)).stdout
 
     assert c.portal.call(as_plugin) == "0"  # type: ignore[union-attr]
     assert "admin=1" in machine.script and "take_over=''" in machine.script
 
     # Neither secret is on a command line, in a file or in the log.
-    everything = r.text + c.get("/api/audit").text + capsys.readouterr().out
+    everything = (
+        r.text + c.get("/api/audit").text + c.get("/api/activity").text + capsys.readouterr().out
+    )
     for secret in (ADMIN_PASSWORD, password):
         assert not any(secret in command for command in machine.commands)
         assert _files_with(settings, secret) == []
         assert secret not in everything
-    entry = next(e for e in c.get("/api/audit").json()["entries"] if "bootstrapped" in e["action"])
+    entry = _last_activity(c)
+    assert (entry["action"], entry["host_id"]) == ("host.create_account", "box")
     assert entry["detail"] == {"account": "majakka", "administrator": True}
 
 
 def test_host_key_comes_first(client: TestClient, machine: Machine) -> None:
     c = client
-    # Also if the target itself does not check host keys.
+    # Also if the host itself does not check host keys.
     off = {
-        "port": c.get("/api/targets/box").json()["settings"]["port"],
+        "port": c.get("/api/hosts/box").json()["settings"]["port"],
         "skip_host_key_check": True,
     }
-    body = {"name": "box", "address": "127.0.0.1", "kind": "linux", "ping": False, "settings": off}
-    assert c.put("/api/targets/box", json={**body, "credentials_later": True}).status_code == 200
-    r = c.post("/api/targets/box/bootstrap", json=_request())
+    body = {
+        "name": "box",
+        "address": "127.0.0.1",
+        "os_type": "linux",
+        "ping": False,
+        "settings": off,
+    }
+    assert c.put("/api/hosts/box", json={**body, "credentials_later": True}).status_code == 200
+    r = c.post("/api/hosts/box/bootstrap", json=_request())
     assert r.status_code == 422 and "host key first" in r.text
     other = asyncssh.generate_private_key("ssh-ed25519").export_public_key().decode()
-    c.put("/api/targets/box/host-keys", json={"keys": [other]})
-    r = c.post("/api/targets/box/bootstrap", json=_request())
+    c.put("/api/hosts/box/host-keys", json={"keys": [other]})
+    r = c.post("/api/hosts/box/bootstrap", json=_request())
     assert r.status_code == 422 and "not the trusted one" in r.text
     assert machine.commands == []
 
 
 def test_web_flow(client: TestClient, machine: Machine) -> None:
     c = client
-    assert "create its account" in c.get("/targets").text
-    page = c.get("/targets/box/bootstrap").text
+    assert "create its account" in c.get("/hosts").text
+    page = c.get("/hosts/box/bootstrap").text
     assert "accept the host key of box" in page and "admin_password" not in page
-    port = str(c.get("/api/targets/box").json()["settings"]["port"])
-    form = {"name": "box", "address": "127.0.0.1", "kind": "linux", "ping": "no"}
+    port = str(c.get("/api/hosts/box").json()["settings"]["port"])
+    form = {"name": "box", "address": "127.0.0.1", "os_type": "linux", "ping": "no"}
     form |= {"linux.port": port, "linux.credentials": "later"}
-    page = _post(c, "/targets/box/edit", form)
-    assert str(page.url).endswith("/targets/box/host-keys")
+    page = _post(c, "/hosts/box/edit", form)
+    assert str(page.url).endswith("/hosts/box/host-keys")
     _trust(c, machine)
-    page = _post(c, "/targets/box/edit", form)
-    assert str(page.url).endswith("/targets/box/bootstrap")
+    page = _post(c, "/hosts/box/edit", form)
+    assert str(page.url).endswith("/hosts/box/bootstrap")
 
     data = {"account": "majakka", "admin_username": ADMIN, "admin_password": "wrong-password"}
-    r = _post(c, "/targets/box/bootstrap", data)
+    r = _post(c, "/hosts/box/bootstrap", data)
     assert r.status_code == 400 and "refused the administrator" in r.text
     assert f'value="{ADMIN}"' in r.text and "wrong-password" not in r.text
-    assert _last_audit(c)["outcome"] == "failure"
-    r = _post(c, "/targets/box/bootstrap", {**data, "admin_password": ADMIN_PASSWORD})
+    assert _last_activity(c)["outcome"] == "failure"
+    r = _post(c, "/hosts/box/bootstrap", {**data, "admin_password": ADMIN_PASSWORD})
     assert "created the account majakka on box" in r.text
     assert "admin=''" in machine.script  # not ticked
-    assert "create its account" not in c.get("/targets").text
+    assert "create its account" not in c.get("/hosts").text
 
 
 def test_failures_save_nothing(client: TestClient, machine: Machine) -> None:
     c = client
     _trust(c, machine)
     machine.error = "There is already an account majakka."
-    r = c.post("/api/targets/box/bootstrap", json=_request())
+    r = c.post("/api/hosts/box/bootstrap", json=_request())
     assert "already an account" in r.text and "noise" not in r.text
     machine.error, machine.sudo_works = "", False
-    r = c.post("/api/targets/box/bootstrap", json=_request())
+    r = c.post("/api/hosts/box/bootstrap", json=_request())
     assert r.status_code == 422 and "does not get administrator access" in r.text
-    assert c.get("/api/targets/box").json()["needs_credentials"] is True
+    assert c.get("/api/hosts/box").json()["needs_credentials"] is True
 
 
-def test_target_without_credentials_is_not_contacted(client: TestClient, machine: Machine) -> None:
+def test_host_without_credentials_is_not_contacted(client: TestClient, machine: Machine) -> None:
     rt = _runtime(client)
     with pytest.raises(LoginRefusedError, match="no credentials yet"):
         client.portal.call(rt.transports.open, rt.inventory.get("box"))  # type: ignore[union-attr]
@@ -257,7 +266,7 @@ def test_target_without_credentials_is_not_contacted(client: TestClient, machine
 )
 def test_bad_input_is_refused(client: TestClient, machine: Machine, change: dict[str, Any]) -> None:
     _trust(client, machine)
-    assert client.post("/api/targets/box/bootstrap", json=_request(**change)).status_code == 422
+    assert client.post("/api/hosts/box/bootstrap", json=_request(**change)).status_code == 422
     assert machine.commands == []
 
 
@@ -282,17 +291,17 @@ def test_windows(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
         async def close(self) -> None:
             pass
 
-    async def connect(target: Any, login: Login) -> FakeWinRM:
+    async def connect(host: Any, login: Login) -> FakeWinRM:
         logins.append(login)
         return FakeWinRM()
 
     monkeypatch.setattr(WinRMTransport, "connect", connect)
-    form = {"name": "srv01", "address": "192.0.2.20", "kind": "windows", "ping": "no"}
-    page = _post(c, "/targets/new", {**form, "windows.credentials": "later"})
-    assert str(page.url).endswith("/targets/srv01/bootstrap") and "admin_ssh_key" not in page.text
-    r = c.post("/api/targets/srv01/bootstrap", json=_request(account="a" * 21))
+    form = {"name": "srv01", "address": "192.0.2.20", "os_type": "windows", "ping": "no"}
+    page = _post(c, "/hosts/new", {**form, "windows.credentials": "later"})
+    assert str(page.url).endswith("/hosts/srv01/bootstrap") and "admin_ssh_key" not in page.text
+    r = c.post("/api/hosts/srv01/bootstrap", json=_request(account="a" * 21))
     assert r.status_code == 422  # Windows allows 20
-    made = c.post("/api/targets/srv01/bootstrap", json=_request()).json()
+    made = c.post("/api/hosts/srv01/bootstrap", json=_request()).json()
     assert made["settings"] == {"username": "SRV01\\majakka", "protocol": "http"}
     assert sent["Administrator"] is True and sent["TakeOver"] is False
     assert [x.username for x in logins] == [ADMIN, "SRV01\\majakka"]
@@ -308,12 +317,12 @@ def test_generated_passwords() -> None:
             assert set(password) & set(needed)
 
 
-def test_only_writers_and_only_supported_targets(reader_client: TestClient) -> None:
-    assert reader_client.post("/api/targets/t1/bootstrap", json=_request()).status_code == 403
-    assert reader_client.get("/targets/t1/bootstrap").status_code == 403
+def test_only_writers_and_only_supported_hosts(reader_client: TestClient) -> None:
+    assert reader_client.post("/api/hosts/t1/bootstrap", json=_request()).status_code == 403
+    assert reader_client.get("/hosts/t1/bootstrap").status_code == 403
 
 
-def test_targets_of_a_plugin_are_left_alone(client: TestClient) -> None:
-    assert client.post("/api/targets/t1/bootstrap", json=_request()).status_code == 422
-    assert client.get("/targets/t1/bootstrap").status_code == 404
-    assert client.post("/api/targets/nope/bootstrap", json=_request()).status_code == 404
+def test_hosts_of_a_plugin_are_left_alone(client: TestClient) -> None:
+    assert client.post("/api/hosts/t1/bootstrap", json=_request()).status_code == 422
+    assert client.get("/hosts/t1/bootstrap").status_code == 404
+    assert client.post("/api/hosts/nope/bootstrap", json=_request()).status_code == 404

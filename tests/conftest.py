@@ -27,7 +27,7 @@ def settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Settings:
         """
 defaults:
   connection: {transport: ssh, username: tester}
-targets:
+hosts:
   - id: t1
     name: t1.example.lan
     connection: {address: 192.0.2.1}

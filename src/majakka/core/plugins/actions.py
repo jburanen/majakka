@@ -1,0 +1,38 @@
+"""Actions: what a plugin can do. Part of the public plugin API.
+
+A plugin lists every action in ``PluginManifest.actions``. The activity log names
+each one ``<plugin short name>.<action short name>``, such as ``apt.check``.
+"""
+
+from __future__ import annotations
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from majakka.core.plugins.fields import InputField, check_fields
+
+
+class ActionSpec(BaseModel):
+    """One action. Core runs those with ``workflow=True`` through ``Plugin.run_action()``."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    short_name: str = Field(pattern=r"^[a-z][a-z0-9_]{0,31}$")  # for the logs
+    name: str = Field(min_length=1, max_length=80)  # for people
+    description: str = ""
+    # True: runs on hosts, once for each. False: runs once, for what is not a host.
+    uses_hosts: bool = False
+    # Offer it as a step in workflows.
+    workflow: bool = False
+    # What a workflow step asks for. A field with the same name and type as one in an
+    # earlier step, of any plugin, is filled in with the value entered there.
+    inputs: list[InputField] = Field(default_factory=list)
+    # Workflows give up on one run (on one host) after this long.
+    timeout_seconds: int = Field(default=3600, ge=1, le=86_400)
+
+    @model_validator(mode="after")
+    def _consistent(self) -> ActionSpec:
+        check_fields(self.inputs)
+        if any(f.is_secret for f in self.inputs):
+            # Workflows are stored in the database, which never holds secrets.
+            raise ValueError("inputs cannot be secrets: use the credentials of the host")
+        return self

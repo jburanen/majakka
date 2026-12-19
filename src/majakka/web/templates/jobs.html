@@ -6,6 +6,6 @@
 <section class="card">
   {% if jobs %}{{ job_table(jobs) }}
   {% if jobs | length == limit %}<p class="help">Showing the {{ limit }} most recent jobs.</p>{% endif %}
-  {% else %}<p class="muted">No jobs yet. Run an update check from <a href="/targets">Targets</a>.</p>{% endif %}
+  {% else %}<p class="muted">No jobs yet. Run an update check from <a href="/hosts">Hosts</a>, or a <a href="/workflows">workflow</a>.</p>{% endif %}
 </section>
 {% endblock %}

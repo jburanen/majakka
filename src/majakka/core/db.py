@@ -1,8 +1,8 @@
-"""Persistence for operational state: job history, audit log, last-seen check
-results, and the platform's own settings (targets, host keys,
+"""Persistence for operational state: job history, audit and activity log, last-seen
+check results, and the platform's own settings (hosts, workflows, SSH host keys,
 login methods, local users).
 
-Majakka does not store packages, code, or the targets that plugins discover.
+Majakka does not store packages, code, or the hosts that plugins discover.
 Secret values are never written here: records hold secret *references*
 (see :mod:`majakka.core.secrets`). Local-user passwords are stored only as
 Argon2id hashes.
@@ -51,7 +51,8 @@ class JobRecord(Base):
     __tablename__ = "jobs"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
-    kind: Mapped[str] = mapped_column(String(64))  # "patch.check", "patch.apply", ...
+    # "patch.check", "patch.apply" or "workflow.run", see jobs.py
+    kind: Mapped[str] = mapped_column(String(64))
     status: Mapped[str] = mapped_column(String(16), index=True)
     requested_by: Mapped[str | None] = mapped_column(String(128))
     params: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
@@ -62,17 +63,34 @@ class JobRecord(Base):
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
-class AuditRecord(Base):
-    __tablename__ = "audit"
+class LogRecord(Base):
+    """The columns that the audit log and the activity log have in common."""
+
+    __abstract__ = True
 
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
     at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, index=True)
     actor: Mapped[str] = mapped_column(String(128))
-    action: Mapped[str] = mapped_column(String(128))
+    action: Mapped[str] = mapped_column(String(128))  # "<area>.<action>", see logbook.py
     subject: Mapped[str | None] = mapped_column(String(128))  # what was acted on
     detail: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
     client: Mapped[str | None] = mapped_column(String(64))  # network address
     outcome: Mapped[str] = mapped_column(String(16), default="success", server_default="success")
+
+
+class AuditRecord(LogRecord):
+    """A change to Majakka's configuration, or a sign-in."""
+
+    __tablename__ = "audit"
+
+
+class ActivityRecord(LogRecord):
+    """An action on a host, or the start of a job or workflow."""
+
+    __tablename__ = "activity"
+
+    host_id: Mapped[str | None] = mapped_column(String(128), index=True)
+    job_id: Mapped[str | None] = mapped_column(String(36))
 
 
 class AuthProviderRecord(Base):
@@ -109,14 +127,14 @@ class LocalUserRecord(Base):
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
-class TargetRecord(Base):
-    """A target defined in the web UI or API. Those from plugins are not stored."""
+class HostRecord(Base):
+    """A host defined in the web UI or API. Those from plugins are not stored."""
 
-    __tablename__ = "targets"
+    __tablename__ = "hosts"
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     name: Mapped[str] = mapped_column(String(128))
-    kind: Mapped[str] = mapped_column(String(32))
+    os_type: Mapped[str] = mapped_column(String(32))
     address: Mapped[str] = mapped_column(String(253))
     ping: Mapped[bool] = mapped_column(Boolean)
     tags: Mapped[list[str]] = mapped_column(JSON, default=list)
@@ -130,6 +148,22 @@ class TargetRecord(Base):
     )
 
 
+class WorkflowRecord(Base):
+    """Actions of plugins, run in order."""
+
+    __tablename__ = "workflows"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    name: Mapped[str] = mapped_column(String(128))
+    description: Mapped[str] = mapped_column(Text, default="")
+    # See workflows.StepSpec. Never holds secrets.
+    steps: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_now, onupdate=_now
+    )
+
+
 class HostKeyRecord(Base):
     """An SSH host key trusted in the web UI or API, for one address and port."""
 
@@ -137,7 +171,7 @@ class HostKeyRecord(Base):
     __table_args__ = (UniqueConstraint("host", "port", "fingerprint", name="uq_host_keys"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    host: Mapped[str] = mapped_column(String(255))  # lower case, as in the target
+    host: Mapped[str] = mapped_column(String(255))  # lower case, as in the host
     port: Mapped[int] = mapped_column(Integer)
     algorithm: Mapped[str] = mapped_column(String(64))
     fingerprint: Mapped[str] = mapped_column(String(64))

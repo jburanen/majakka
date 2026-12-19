@@ -1,4 +1,4 @@
-"""Ping: whether the targets that ask for it answer. The latest result is in memory.
+"""Ping: whether the hosts that ask for it answer. The latest result is in memory.
 
 Uses unprivileged ICMP sockets, so the container needs no extra capability. The
 kernel setting ``net.ipv4.ping_group_range`` must allow it; Docker does by default.
@@ -18,7 +18,7 @@ from enum import StrEnum
 from pydantic import BaseModel
 
 from majakka.core.inventory import InventoryService
-from majakka.core.models import Target
+from majakka.core.models import Host
 from majakka.log import get_logger
 
 log = get_logger(__name__)
@@ -98,27 +98,27 @@ class PingMonitor:
         self._limit = asyncio.Semaphore(CONCURRENCY)
         self._task: asyncio.Task[None] | None = None
 
-    def status(self, target: Target) -> PingStatus | None:
-        """None if the target is not to be pinged."""
-        if not target.ping:
+    def status(self, host: Host) -> PingStatus | None:
+        """None if the host is not to be pinged."""
+        if not host.ping:
             return None
-        address, status = self._results.get(target.id, ("", None))
-        if status is None or address != target.connection.address:
+        address, status = self._results.get(host.id, ("", None))
+        if status is None or address != host.connection.address:
             return PingStatus(state=PingState.WAITING)
         return status
 
     def check_soon(self) -> None:
-        """Targets changed: don't wait for the next round."""
+        """Hosts changed: don't wait for the next round."""
         self._wake.set()
 
     async def check_all(self) -> None:
-        targets = [t for t in self._inventory.all() if t.ping]
-        for gone in self._results.keys() - {t.id for t in targets}:
+        hosts = [t for t in self._inventory.all() if t.ping]
+        for gone in self._results.keys() - {t.id for t in hosts}:
             del self._results[gone]
-        await asyncio.gather(*(self._check(t) for t in targets))
+        await asyncio.gather(*(self._check(t) for t in hosts))
 
-    async def _check(self, target: Target) -> None:
-        address = target.connection.address
+    async def _check(self, host: Host) -> None:
+        address = host.connection.address
         latency, message = None, ""
         async with self._limit:
             try:
@@ -127,11 +127,11 @@ class PingMonitor:
             except PingUnavailableError as exc:
                 state, message = PingState.UNAVAILABLE, f"Majakka is not allowed to ping: {exc}"
         now = datetime.now(UTC)
-        before = self._results.get(target.id)
+        before = self._results.get(host.id)
         same = before is not None and before[0] == address and before[1].state is state
         if not same:
-            log.info("ping.changed", target=target.id, state=state)
-        self._results[target.id] = (
+            log.info("ping.changed", host=host.id, state=state)
+        self._results[host.id] = (
             address,
             PingStatus(
                 state=state,

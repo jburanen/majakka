@@ -5,7 +5,7 @@ Config, inventory and database records only ever contain secret *references*
 
   1. A file ``<secrets_dir>/<name>`` (Docker/compose secrets, mounted read-only)
   2. An encrypted vault in ``<data_dir>`` (secrets entered in the web UI or API):
-     ``vault/`` for login methods, ``target-vault/`` for targets
+     ``vault/`` for login methods, ``host-vault/`` for hosts
   3. An environment variable ``MAJAKKA_SECRET_<NAME>`` (upper-cased)
 
 Vault entries are encrypted with a key derived from the master key
@@ -16,6 +16,7 @@ by the API, and never stored in the database.
 from __future__ import annotations
 
 import base64
+import contextlib
 import os
 import re
 import secrets as pysecrets
@@ -29,7 +30,9 @@ from majakka.log import get_logger
 
 _NAME_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$")
 MASTER_KEY_SECRET = "majakka_secret_key"  # noqa: S105 - a secret name
-TARGET_PREFIX = "target."  # vault entries of targets: target.<id>.<field>
+OLD_VAULT = "target-vault"  # before 0.1.11, with entries named target.<id>.<field>
+HOST_VAULT = "host-vault"
+HOST_PREFIX = "host."  # vault entries of hosts: host.<id>.<field>
 log = get_logger(__name__)
 
 
@@ -61,12 +64,12 @@ def _check_name(name: str) -> None:
 
 def check_reference(name: str) -> None:
     """Check a secret name that a user entered. The master key is off limits: as
-    the password of a target it would be sent to that host."""
+    the password of a host it would be sent to that host."""
     _check_name(name)
     if name.lower() in (MASTER_KEY_SECRET, "key"):  # "key": MAJAKKA_SECRET_KEY
         raise ValueError("the master key cannot be used as a credential")
-    if name.lower().startswith(TARGET_PREFIX):
-        raise ValueError("the credentials of another target cannot be used")
+    if name.lower().startswith(HOST_PREFIX):
+        raise ValueError("the credentials of another host cannot be used")
 
 
 def load_master_key(secrets_dir: Path, data_dir: Path) -> bytes:
@@ -142,6 +145,21 @@ class SecretVault:
 
     def delete(self, name: str) -> None:
         self._path(name).unlink(missing_ok=True)
+
+
+def move_old_vault(data_dir: Path) -> None:
+    """Hosts were called targets before 0.1.11. Migration 0008 renames the references
+    in the database. Safe to repeat if it was interrupted."""
+    old, new = data_dir / OLD_VAULT, data_dir / HOST_VAULT
+    if not old.is_dir():
+        return
+    new.mkdir(parents=True, exist_ok=True)
+    os.chmod(new, 0o700)
+    for path in old.glob("target.*.enc"):
+        path.replace(new / f"{HOST_PREFIX}{path.name.removeprefix('target.')}")
+    with contextlib.suppress(OSError):  # something else is in it: leave that alone
+        old.rmdir()
+    log.info("secrets.vault_moved", old=OLD_VAULT, new=HOST_VAULT)
 
 
 class SecretStore:

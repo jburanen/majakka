@@ -40,7 +40,7 @@ def _post(client: TestClient, path: str, form_page: str, data: dict[str, Any]) -
 def test_first_run_wizard(fresh_client: TestClient) -> None:
     c = fresh_client
     assert c.get("/", follow_redirects=False).headers["location"] == "/setup"
-    assert c.get("/api/targets").status_code == 503
+    assert c.get("/api/hosts").status_code == 503
     assert c.get("/api/health").status_code == 200
     assert c.get("/setup/admin", follow_redirects=False).headers["location"] == "/setup"
 
@@ -86,22 +86,22 @@ def test_first_run_wizard(fresh_client: TestClient) -> None:
 
 
 def test_api_requires_sign_in(setup_client: TestClient) -> None:
-    assert setup_client.get("/api/targets").status_code == 401
+    assert setup_client.get("/api/hosts").status_code == 401
     r = setup_client.get("/settings/auth", follow_redirects=False)
     assert r.headers["location"].startswith("/login?next=/settings/auth")
 
 
 def test_read_only_user(reader_client: TestClient) -> None:
     c = reader_client
-    assert c.get("/api/targets").status_code == 200
+    assert c.get("/api/hosts").status_code == 200
     assert c.get("/api/auth/me").json()["role"] == "read-only"
-    assert c.post("/api/targets/refresh").status_code == 403
-    assert c.post("/api/jobs", json={"kind": "patch.check", "targets": ["t1"]}).status_code == 403
+    assert c.post("/api/hosts/refresh").status_code == 403
+    assert c.post("/api/jobs", json={"kind": "patch.check", "hosts": ["t1"]}).status_code == 403
     assert c.get("/settings/auth").status_code == 403
 
 
 def test_read_write_user(client: TestClient) -> None:
-    assert client.post("/api/targets/refresh").status_code == 200
+    assert client.post("/api/hosts/refresh").status_code == 200
     assert client.get("/settings/auth").status_code == 200
     # The "use an identity provider" nudge shows while only local accounts exist.
     assert "set up LDAP / Active Directory, OIDC or SAML" in client.get("/").text

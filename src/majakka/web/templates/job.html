@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_jobs.html" import kind_label, status %}
+{% from "_jobs.html" import status %}
 {% macro updates(rows) %}
 <div class="table-wrap"><table>
   <thead><tr><th>Package</th><th>Installed</th><th>Available</th><th>Severity</th></tr></thead>
@@ -9,9 +9,9 @@
 </table></div>
 {% endmacro %}
 {% block head %}{% if active %}<meta http-equiv="refresh" content="4">{% endif %}{% endblock %}
-{% block title %}{{ kind_label(job.kind) }} · Majakka{% endblock %}
+{% block title %}{{ job_title(job) }} · Majakka{% endblock %}
 {% block content %}
-<div class="page-head"><h1>{{ kind_label(job.kind) }}</h1>{{ status(job.status) }}</div>
+<div class="page-head"><h1>{{ job_title(job) }}</h1>{{ status(job.status) }}</div>
 <section class="card">
   <dl class="facts">
     <div><dt>Job</dt><dd><code>{{ job.id }}</code></dd></div>
@@ -23,9 +23,25 @@
   {% if job.error %}<div class="flash error">{{ job.error }}</div>{% endif %}
   {% if active %}<p class="help">This page reloads until the job finishes.</p>{% endif %}
 </section>
-{% for target_id, r in (job.results or {}).items() %}
+{% macro outcome(r) %}
+  <p>{{ r.message }}</p>
+  {% if r.output %}<details><summary>Output</summary><pre>{{ r.output }}</pre></details>{% endif %}
+{% endmacro %}
+{% if job.kind == 'workflow.run' %}
+{% for s in job.results.get('steps', []) %}
 <section class="card">
-  <div class="card-head"><h2>{{ names.get(target_id, target_id) }}</h2>{{ status('succeeded' if r.ok else 'failed') }}</div>
+  <div class="card-head"><h2>{{ loop.index }}. {{ s.name }} <small class="muted"><code>{{ s.action }}</code></small></h2>{{ status(s.status) }}</div>
+  {% if s.outcome is defined %}{{ outcome(s.outcome) }}{% endif %}
+  {% for host_id, r in s.hosts.items() %}
+  <h3>{{ names.get(host_id, host_id) }} {{ status('succeeded' if r.ok else 'failed') }}</h3>
+  {{ outcome(r) }}
+  {% endfor %}
+</section>
+{% endfor %}
+{% else %}
+{% for host_id, r in (job.results or {}).items() %}
+<section class="card">
+  <div class="card-head"><h2>{{ names.get(host_id, host_id) }}</h2>{{ status('succeeded' if r.ok else 'failed') }}</div>
   {% if r.error %}<pre>{{ r.error }}</pre>{% endif %}
   {% if r.pending is defined %}
     {% if r.pending %}<p>{{ r.pending | length }} update(s) available.</p>{{ updates(r.pending) }}
@@ -39,4 +55,5 @@
   {% endif %}
 </section>
 {% endfor %}
+{% endif %}
 {% endblock %}

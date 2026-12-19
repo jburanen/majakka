@@ -64,7 +64,7 @@ def test_persistent_toast_stays_until_each_user_dismisses_it(
 def test_button_results_are_only_for_who_pressed(setup_client: TestClient) -> None:
     login(setup_client, "admin", ADMIN_PASSWORD)
     data = {"csrf": csrf_from(setup_client, "/")}
-    setup_client.post("/dashboard/panels/_core/targets/actions/refresh", data=data)
+    setup_client.post("/dashboard/panels/_core/hosts/actions/refresh", data=data)
     assert len(_toasts(setup_client)) == 1
     _switch_user(setup_client, "reader", READER_PASSWORD)
     assert _toasts(setup_client) == []
@@ -88,10 +88,10 @@ def test_signed_out_users_get_none(setup_client: TestClient, apt: PluginContext)
 
 
 def test_page_messages_are_toasts_and_errors_persist(client: TestClient) -> None:
-    token = csrf_from(client, "/targets")
-    page = client.post("/targets/refresh", data={"csrf": token}).text
+    token = csrf_from(client, "/hosts")
+    page = client.post("/hosts/refresh", data={"csrf": token}).text
     assert '<div class="toast toast-success"><span>Inventory refreshed' in page
-    page = client.post("/targets/check", data={"csrf": token}).text
+    page = client.post("/hosts/check", data={"csrf": token}).text
     assert '<div class="toast toast-error" data-persistent>' in page
 
 

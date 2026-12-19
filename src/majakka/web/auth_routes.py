@@ -53,7 +53,7 @@ async def _finish(
     auth = _rt(request).auth
     if principal is None:
         await auth.audit.record(
-            "auth.login_failed",
+            "auth.login",
             username or None,
             actor="anonymous",
             success=False,

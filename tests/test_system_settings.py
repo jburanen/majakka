@@ -43,7 +43,7 @@ def test_changes_apply_at_once_and_are_kept(
     # These would write parameters and headers, such as password hashes, to the log.
     assert not logging.getLogger("aiosqlite").isEnabledFor(logging.DEBUG)
     assert "Max-Age=7200;" in c.get("/").headers["set-cookie"]
-    entries = c.get("/api/audit", params={"category": "settings"}).json()["entries"]
+    entries = c.get("/api/audit", params={"area": "settings"}).json()["entries"]
     assert [(e["subject"], e["detail"]) for e in entries] == [
         ("Log level", {"old": "INFO", "new": "DEBUG"}),
         ("Session length (hours)", {"old": 8, "new": 2}),
@@ -125,7 +125,7 @@ def test_menu(client: TestClient) -> None:
         assert f'<a href="{section}" aria-current="true">' in page
         assert page.count('aria-current="page"') == 1
         assert 'title="Settings" aria-current="page"' in page
-    assert 'class="settings-nav"' not in client.get("/targets").text
+    assert 'class="settings-nav"' not in client.get("/hosts").text
 
 
 def test_menu_follows_the_role(reader_client: TestClient) -> None:

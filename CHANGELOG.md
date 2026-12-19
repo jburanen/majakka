@@ -10,6 +10,38 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.1.11] - 2026-12-19
+
+Back up `/data` before this upgrade. Existing data is converted at the first start, and
+older versions cannot read it afterwards. Scripts that use the API and plugins from
+elsewhere must be updated.
+
+### Added
+- [core] Workflows: plugin actions on one or more hosts, in an order you choose. Drag them from a searchable list.
+  A value entered in one step is filled in where a later step needs the same, and can still be changed. If a step
+  fails, the rest is skipped. Also as `/api/workflows`, with the available actions in `/api/actions`.
+- [core] Activity log: what Majakka and its plugins did to hosts, with one entry per host. It has its own retention
+  limit. Read-only users can see it, without client addresses. Also as `/api/activity`.
+- [core] Plugins can add a page with their panels to the sidebar.
+- [core] The form of a host shows which plugins are selected by a tag, while you type.
+
+### Changed
+- [core] "Targets" are now called hosts, and their "kind" is the OS type. In the API, `/api/targets` is now
+  `/api/hosts`, `/api/target-kinds` is `/api/os-types`, `kind` of a host is `os_type`, and `targets` of a job is
+  `hosts`. `inventory.yaml` uses `hosts:` and `os_type:`, and the old names still work.
+- [core] The audit log only has changes to Majakka and sign-ins. Existing entries about actions on
+  hosts move to the activity log.
+- [core] Log entries have short names such as `host.add`, and those of plugins are named after the plugin and its
+  action, such as `apt.check`. Existing entries are renamed. In the API, the filter `category` is now `area`.
+- [core] A plugin has one tag that claims hosts instead of several. If you had set more, the first one stays, and the
+  plugin is ticked on the hosts that had another. `PUT /api/plugins/<id>/target-tags` is now `/api/plugins/<id>/tag`.
+- [core] Plugin API 4.0. The manifest has `short_name` and `long_name` instead of `name`, and lists all `actions`.
+  `Target` is now `Host`, `ctx.targets()` is `ctx.hosts()`, `uses_targets` is `uses_hosts`, `suggested_tag` is
+  `default_tag`, `target_kinds` is `os_types`, `TargetKindSpec` is `OSTypeSpec`, and `KindField` is `InputField`. New are `run_action()`,
+  `ctx.record()` and `sidebar`. Plugins written for 3.x do not load until they are updated.
+- [modular:apt] 0.1.3: checking and installing updates can be used in workflows. Has a page in the sidebar.
+- [modular:static_inventory] 0.1.3: reads the new names in `inventory.yaml`.
+
 ## [0.1.10] - 2026-12-19
 
 ### Added

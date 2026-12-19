@@ -15,8 +15,9 @@ from typing import TYPE_CHECKING, Any, ClassVar, Protocol
 
 from pydantic import BaseModel, Field, model_validator
 
-from majakka.core.models import Target, ToastLevel
-from majakka.core.plugins.kinds import TargetKindSpec
+from majakka.core.models import Host, ToastLevel
+from majakka.core.plugins.actions import ActionSpec
+from majakka.core.plugins.os_types import OSTypeSpec
 from majakka.core.plugins.panels import ActionResult, PanelContent, PanelSpec
 
 if TYPE_CHECKING:
@@ -27,9 +28,9 @@ if TYPE_CHECKING:
     from majakka.core.transport import TransportFactory
 
 # Bump the major number on any breaking change to the plugin-facing API
-# (this module, capabilities.py, kinds.py, panels.py, core/models.py, PluginContext),
+# (this package except manager.py, core/models.py, and PluginContext),
 # and the minor number when something is added.
-PLUGIN_API_VERSION = "3.1"
+PLUGIN_API_VERSION = "4.0"
 
 
 class PluginTier(StrEnum):
@@ -42,7 +43,9 @@ class PluginTier(StrEnum):
 
 class PluginManifest(BaseModel):
     id: str = Field(pattern=r"^[a-z][a-z0-9_]{1,63}$")
-    name: str
+    # Names the plugin in the sidebar, and its actions in the activity log.
+    short_name: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,23}$")
+    long_name: str = Field(min_length=1, max_length=80)  # everywhere else; may be the same
     version: str
     description: str = ""
     tier: PluginTier = PluginTier.MODULAR
@@ -56,23 +59,52 @@ class PluginManifest(BaseModel):
     config_schema: dict[str, Any] | None = None
     # Dashboard panels this plugin offers; leave empty for none.
     panels: list[PanelSpec] = Field(default_factory=list)
-    # Kinds of targets this plugin adds, next to Linux and Windows.
-    target_kinds: list[TargetKindSpec] = Field(default_factory=list)
-    # True: the plugin works with targets, so users can choose it on a target or
-    # give it tags. Required for patch providers and health checkers.
-    uses_targets: bool = False
-    # Targets with this tag are the plugin's until the user sets other tags.
-    suggested_tag: str | None = Field(default=None, pattern=r"^[^,\s]{1,64}$")
+    # Everything the plugin can do, also what its panel buttons do.
+    actions: list[ActionSpec] = Field(default_factory=list)
+    # True: the plugin gets an entry in the sidebar, for a page with its panels.
+    sidebar: bool = False
+    # OS types this plugin adds, next to Linux and Windows.
+    os_types: list[OSTypeSpec] = Field(default_factory=list)
+    # True: the plugin works with hosts, so users can choose it on a host or set the
+    # tag that claims hosts for it. Required for patch providers and health checkers.
+    uses_hosts: bool = False
+    # The tag that claims hosts for this plugin, until the user sets another.
+    default_tag: str | None = Field(default=None, pattern=r"^[^,\s]{1,64}$")
 
     @model_validator(mode="after")
-    def _unique_panels(self) -> PluginManifest:
+    def _consistent(self) -> PluginManifest:
         if len({p.id for p in self.panels}) != len(self.panels):
             raise ValueError("panel ids must be unique within a plugin")
-        if len({k.id for k in self.target_kinds}) != len(self.target_kinds):
-            raise ValueError("target kind ids must be unique within a plugin")
-        if self.suggested_tag and not self.uses_targets:
-            raise ValueError("suggested_tag needs uses_targets")
+        if len({k.id for k in self.os_types}) != len(self.os_types):
+            raise ValueError("OS type ids must be unique within a plugin")
+        if self.default_tag and not self.uses_hosts:
+            raise ValueError("default_tag needs uses_hosts")
+        actions = {a.short_name for a in self.actions}
+        if len(actions) != len(self.actions):
+            raise ValueError("action short names must be unique within a plugin")
+        if any(a.uses_hosts for a in self.actions) and not self.uses_hosts:
+            raise ValueError("actions with uses_hosts need uses_hosts on the plugin too")
+        undeclared = {a for p in self.panels for a in p.actions} - actions
+        if undeclared:
+            raise ValueError(f"panel actions missing from actions: {sorted(undeclared)}")
+        if self.sidebar and not self.panels:
+            raise ValueError("sidebar needs panels: they are what its page shows")
         return self
+
+    def action(self, short_name: str) -> ActionSpec | None:
+        return next((a for a in self.actions if a.short_name == short_name), None)
+
+
+class ActivityRecorder(Protocol):
+    async def __call__(
+        self, action: str, host: Host | None = None, *, success: bool = True, **detail: Any
+    ) -> None: ...
+
+
+async def _no_record(
+    action: str, host: Host | None = None, *, success: bool = True, **detail: Any
+) -> None:
+    """Used where there is no activity log, such as in a plugin's own tests."""
 
 
 class ToastSender(Protocol):
@@ -100,8 +132,11 @@ class PluginContext:
     logger: Any
     # Show a short message to every signed-in user who can see this plugin.
     toast: ToastSender = _no_toast
-    # The targets this plugin is to use now. Still empty during setup().
-    targets: Callable[[], list[Target]] = list
+    # The hosts this plugin is to use now. Still empty during setup().
+    hosts: Callable[[], list[Host]] = list
+    # Add an action the plugin started by itself to the activity log. Core already
+    # records jobs, workflow steps and panel buttons.
+    record: ActivityRecorder = _no_record
 
 
 class Plugin:
@@ -141,6 +176,17 @@ class Plugin:
 
         ``action`` is one the panel declared. ``params`` comes from the
         browser: check it. Start long work in the background and return.
+        """
+        raise NotImplementedError
+
+    async def run_action(
+        self, action: str, host: Host | None, inputs: dict[str, Any]
+    ) -> ActionResult:
+        """Run a step of a workflow: an action declared with ``workflow=True``.
+
+        Called once per host, or once with ``host=None`` if the action does not use
+        hosts. ``inputs`` was checked against the action's input fields; optional
+        ones without a value are left out. Raise, or return ``ok=False``, if it failed.
         """
         raise NotImplementedError
 

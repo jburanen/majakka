@@ -1,0 +1,73 @@
+"""Input fields: what a plugin asks the user for, in an OS type or an action.
+
+Part of the public plugin API. Core draws the form and checks the input.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from enum import StrEnum
+from typing import Annotated
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+FieldName = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{0,31}$")]
+
+
+class FieldType(StrEnum):
+    TEXT = "text"
+    NUMBER = "number"  # a whole number
+    BOOL = "bool"
+    SELECT = "select"
+    # Secrets are stored encrypted and never shown again.
+    SECRET = "secret"  # noqa: S105 - a type, not a password
+    SECRET_TEXT = "secret_text"  # noqa: S105 - more than one line
+    SSH_KEY = "ssh_key"  # a private key, checked when it is entered
+
+
+SECRET_TYPES = frozenset({FieldType.SECRET, FieldType.SECRET_TEXT, FieldType.SSH_KEY})
+
+
+class InputField(BaseModel):
+    """One setting of an OS type, or one input of an action."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    name: FieldName
+    label: str
+    type: FieldType = FieldType.TEXT
+    help: str = ""
+    placeholder: str = ""
+    required: bool = False
+    default: str | int | bool | None = None
+    choices: dict[str, str] = Field(default_factory=dict)  # SELECT: value -> label
+    min: int | None = None  # NUMBER
+    max: int | None = None
+    # Only asked for (and required) when earlier SELECT fields have these values.
+    when: dict[str, str] = Field(default_factory=dict)
+
+    @property
+    def is_secret(self) -> bool:
+        return self.type in SECRET_TYPES
+
+    @model_validator(mode="after")
+    def _consistent(self) -> InputField:
+        if (self.type is FieldType.SELECT) != bool(self.choices):
+            raise ValueError(f"{self.name}: choices belong to a select field, which needs them")
+        if self.type is FieldType.SELECT and self.default not in (None, *self.choices):
+            raise ValueError(f"{self.name}: the default is not one of the choices")
+        if self.is_secret and self.default is not None:
+            raise ValueError(f"{self.name}: a secret cannot have a default")
+        return self
+
+
+def check_fields(fields: Iterable[InputField]) -> None:
+    """Names are unique, and ``when`` refers to a choice of an earlier field."""
+    seen: dict[str, InputField] = {}
+    for f in fields:
+        if f.name in seen:
+            raise ValueError(f"field {f.name} is declared twice")
+        for name, value in f.when.items():
+            if name not in seen or value not in seen[name].choices:
+                raise ValueError(f"{f.name}: 'when' needs a choice of an earlier select field")
+        seen[f.name] = f

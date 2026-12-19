@@ -1,5 +1,6 @@
-"""Plugin system: base classes, capabilities, dashboard panels, target kinds, and the loader."""
+"""Plugin system: base classes, capabilities, actions, panels, OS types, and the loader."""
 
+from majakka.core.plugins.actions import ActionSpec
 from majakka.core.plugins.base import (
     PLUGIN_API_VERSION,
     Plugin,
@@ -14,7 +15,8 @@ from majakka.core.plugins.capabilities import (
     Notifier,
     PatchProvider,
 )
-from majakka.core.plugins.kinds import FieldType, KindField, TargetKindSpec
+from majakka.core.plugins.fields import FieldType, InputField
+from majakka.core.plugins.os_types import OSTypeSpec
 from majakka.core.plugins.panels import (
     ActionResult,
     Button,
@@ -36,6 +38,7 @@ from majakka.core.plugins.panels import (
 __all__ = [
     "PLUGIN_API_VERSION",
     "ActionResult",
+    "ActionSpec",
     "Button",
     "Buttons",
     "Capability",
@@ -45,10 +48,11 @@ __all__ = [
     "Edge",
     "FieldType",
     "HealthChecker",
+    "InputField",
     "InventorySource",
-    "KindField",
     "Node",
     "Notifier",
+    "OSTypeSpec",
     "PanelContent",
     "PanelSpec",
     "PatchProvider",
@@ -60,6 +64,5 @@ __all__ = [
     "Stat",
     "Stats",
     "Table",
-    "TargetKindSpec",
     "Text",
 ]

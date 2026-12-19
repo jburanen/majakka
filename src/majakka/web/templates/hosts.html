@@ -1,44 +1,44 @@
 {% extends "base.html" %}
 {% from "_icons.html" import icon %}
-{% block title %}Targets · Majakka{% endblock %}
+{% block title %}Hosts · Majakka{% endblock %}
 {% block content %}
 {% set ping_looks = {'up': ('ok', 'check'), 'down': ('failed', 'x'), 'waiting': ('', 'clock'), 'unavailable': ('warning', 'alert')} %}
 {% set writer = principal.can_write() %}
 <div class="page-head">
-  <h1>Targets</h1>
+  <h1>Hosts</h1>
   {% if writer %}
   <div class="actions">
-    <a class="button{% if targets %} secondary{% endif %}" href="/targets/new">Add target</a>
-    <form method="post" action="/targets/refresh">
+    <a class="button{% if hosts %} secondary{% endif %}" href="/hosts/new">Add host</a>
+    <form method="post" action="/hosts/refresh">
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <button type="submit" class="secondary">Refresh inventory</button>
     </form>
-    {% if targets %}<button type="submit" form="check-form">Check selected for updates</button>{% endif %}
+    {% if hosts %}<button type="submit" form="check-form">Check selected for updates</button>{% endif %}
   </div>
   {% endif %}
 </div>
 <section class="card">
-  {% if targets %}
-  <form id="check-form" method="post" action="/targets/check">
+  {% if hosts %}
+  <form id="check-form" method="post" action="/hosts/check">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <div class="table-wrap"><table>
       <thead><tr>
-        {% if writer %}<th class="tick"><input type="checkbox" data-select-all="target" aria-label="Select all targets"></th>{% endif %}
-        <th>Name</th><th>Ping</th><th>Kind</th><th>Address</th><th>Host key</th><th>Tags</th><th>Used by</th><th>Source</th>
+        {% if writer %}<th class="tick"><input type="checkbox" data-select-all="host" aria-label="Select all hosts"></th>{% endif %}
+        <th>Name</th><th>Ping</th><th>OS type</th><th>Address</th><th>Host key</th><th>Tags</th><th>Plugins</th><th>Source</th>
       </tr></thead>
       <tbody>
-      {% for t in targets %}
+      {% for t in hosts %}
         <tr>
-          {% if writer %}<td class="tick"><input type="checkbox" name="target" value="{{ t.id }}" aria-label="Select {{ t.name }}"></td>{% endif %}
-          <td><strong>{% if writer and is_own(t.id) %}<a href="/targets/{{ t.id }}/edit">{{ t.name }}</a>{% else %}{{ t.name }}{% endif %}</strong>
-            {%- if needs_credentials(t) %}<br>{% if writer %}<a href="/targets/{{ t.id }}/bootstrap"><small>create its account</small></a>{% else %}<small class="muted">no account yet</small>{% endif %}{% endif %}</td>
+          {% if writer %}<td class="tick"><input type="checkbox" name="host" value="{{ t.id }}" aria-label="Select {{ t.name }}"></td>{% endif %}
+          <td><strong>{% if writer and is_own(t.id) %}<a href="/hosts/{{ t.id }}/edit">{{ t.name }}</a>{% else %}{{ t.name }}{% endif %}</strong>
+            {%- if needs_credentials(t) %}<br>{% if writer %}<a href="/hosts/{{ t.id }}/bootstrap"><small>create its account</small></a>{% else %}<small class="muted">no account yet</small>{% endif %}{% endif %}</td>
           <td>{% set ping = ping_status(t) %}{% if ping %}{% set look = ping_looks[ping.state.value] %}
             <span class="status {{ look[0] }}" title="{{ ping.message or ('Checked ' ~ (ping.checked_at | utc) if ping.checked_at else 'No result yet') }}">{{ icon(look[1]) }}{{ ping.state.value }}
             {%- if ping.latency_ms is not none %} <small class="muted">{{ ping.latency_ms }} ms</small>{% endif %}</span>
             {%- else %}<span class="muted">off</span>{% endif %}</td>
-          <td>{{ kind_label(t.kind) }}</td>
+          <td>{{ os_label(t.os_type) }}</td>
           <td><code>{{ t.connection.address }}{% if t.connection.port %}:{{ t.connection.port }}{% endif %}</code></td>
-          <td class="nowrap">{% if t.connection.transport == 'ssh' %}<a href="/targets/{{ t.id }}/host-keys">
+          <td class="nowrap">{% if t.connection.transport == 'ssh' %}<a href="/hosts/{{ t.id }}/host-keys">
             {%- if not t.connection.verify_host_key %}not checked{% elif host_keys[t.id][1].value == 'none' %}none trusted{% else %}trusted{% endif %}</a>{% else %}-{% endif %}</td>
           <td>{% for g in t.tags + t.groups %}<span class="tag">{{ g }}</span>{% endfor %}</td>
           <td>{{ used_by(t) | join(", ") or "-" }}</td>
@@ -49,7 +49,7 @@
     </table></div>
   </form>
   {% else %}
-  <p class="muted">No targets yet.{% if writer %} <a href="/targets/new">Add the first one</a>.{% endif %}</p>
+  <p class="muted">No hosts yet.{% if writer %} <a href="/hosts/new">Add the first one</a>.{% endif %}</p>
   {% endif %}
 </section>
 {% endblock %}

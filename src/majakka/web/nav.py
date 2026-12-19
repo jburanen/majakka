@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from majakka.core.auth.models import Principal, Role
+from majakka.core.plugins.base import PluginManifest
 
 
 @dataclass(frozen=True)
@@ -13,11 +14,6 @@ class NavItem:
     href: str
     icon: str  # a name in templates/_icons.html
     role: Role = Role.READ_ONLY
-
-    def is_active(self, path: str) -> bool:
-        if self.href == "/":
-            return path == "/"
-        return path == self.href or path.startswith(f"{self.href}/")
 
 
 @dataclass(frozen=True)
@@ -59,8 +55,10 @@ NAV = (
         "Operate",
         (
             NavItem("Dashboard", "/", "dashboard"),
-            NavItem("Targets", "/targets", "server"),
+            NavItem("Hosts", "/hosts", "server"),
+            NavItem("Workflows", "/workflows", "workflow"),
             NavItem("Jobs", "/jobs", "activity"),
+            NavItem("Activity log", "/activity", "history"),
         ),
     ),
     NavSection(
@@ -74,11 +72,26 @@ NAV = (
 )
 
 
-def nav_for(principal: Principal) -> list[NavSection]:
-    """The sections and entries this user's role can open."""
+def nav_for(principal: Principal, manifests: list[PluginManifest]) -> list[NavSection]:
+    """The sections and entries this user's role can open, with those of plugins."""
     role = principal.role_for()
-    sections = (NavSection(s.label, tuple(i for i in s.entries if role >= i.role)) for s in NAV)
-    return [s for s in sections if s.entries]
+    first, *rest = (NavSection(s.label, tuple(i for i in s.entries if role >= i.role)) for s in NAV)
+    added = tuple(
+        NavItem(m.short_name, f"/plugins/{m.id}", "plugin")
+        for m in sorted(manifests, key=lambda m: m.short_name.lower())
+        if m.sidebar and principal.can_read(m.id)
+    )
+    return [s for s in (first, NavSection("Plugin pages", added), *rest) if s.entries]
+
+
+def active_item(nav: list[NavSection], path: str) -> NavItem | None:
+    """The entry a page belongs to: the one with the longest matching address, as
+    /plugins/apt is below /plugins."""
+    items = [i for s in nav for i in s.entries]
+    found = [
+        i for i in items if path == i.href or (i.href != "/" and path.startswith(f"{i.href}/"))
+    ]
+    return max(found, key=lambda i: len(i.href), default=None)
 
 
 def settings_for(principal: Principal) -> list[SettingsGroup]:

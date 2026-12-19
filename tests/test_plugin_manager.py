@@ -3,19 +3,26 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from majakka.core.events import EventBus
 from majakka.core.plugins import Capability, PluginContext
 from majakka.core.plugins.manager import PluginManager
 from majakka.core.secrets import SecretStore
 from majakka.core.transport import TransportFactory
 from majakka.log import get_logger
+from majakka.plugins.static_inventory import StaticInventoryPlugin
+
+REPO = Path(__file__).parents[1]
 
 DROPIN = """
 from majakka.core.plugins import Plugin, PluginManifest
 from majakka.core.models import Event
 
 class P(Plugin):
-    manifest = PluginManifest(id="dropin_test", name="Drop-in", version="0.0.1")
+    manifest = PluginManifest(
+        id="dropin_test", short_name="dropin", long_name="Drop-in", version="0.0.1"
+    )
     async def notify(self, event: Event) -> None:
         pass
 
@@ -26,7 +33,9 @@ BAD_API = """
 from majakka.core.plugins import Plugin, PluginManifest
 
 class P(Plugin):
-    manifest = PluginManifest(id="future", name="Future", version="1", api_version="99.0")
+    manifest = PluginManifest(
+        id="future", short_name="future", long_name="Future", version="1", api_version="99.0"
+    )
 
 PLUGIN = P
 """
@@ -66,42 +75,100 @@ async def test_disabled_plugin_skipped(tmp_path: Path) -> None:
 
 
 TAKEN_KIND = """
-from majakka.core.plugins import Plugin, PluginManifest, TargetKindSpec
+from majakka.core.plugins import Plugin, PluginManifest, OSTypeSpec
 
 class P(Plugin):
     manifest = PluginManifest(
-        id="clash", name="Clash", version="1",
-        target_kinds=[TargetKindSpec(id="linux", label="Other Linux")],
+        id="clash", short_name="clash", long_name="Clash", version="1",
+        os_types=[OSTypeSpec(id="linux", label="Other Linux")],
     )
 
 PLUGIN = P
 """
 
 
-async def test_a_plugin_cannot_replace_a_target_kind(tmp_path: Path) -> None:
+async def test_a_plugin_cannot_replace_a_host_kind(tmp_path: Path) -> None:
     (tmp_path / "clash").mkdir()
     (tmp_path / "clash" / "__init__.py").write_text(TAKEN_KIND)
     pm = PluginManager(_factory(tmp_path), directory=tmp_path, enabled=["clash"])
     await pm.load_all()
     assert "clash" not in pm.plugins
-    assert "target kinds already exist" in pm.errors[0].error
+    assert "OS types already exist" in pm.errors[0].error
+
+
+MISTAKES = {
+    "already in use": 'id="other", short_name="AUTH", long_name="x", version="1"',
+    "run_action()": (
+        'id="other", short_name="other", long_name="x", version="1", '
+        'actions=[ActionSpec(short_name="go", name="Go", workflow=True)]'
+    ),
+    "need uses_hosts on the plugin": (
+        'id="other", short_name="other", long_name="x", version="1", '
+        'actions=[ActionSpec(short_name="go", name="Go", uses_hosts=True)]'
+    ),
+    "cannot be secrets": (
+        'id="other", short_name="other", long_name="x", version="1", '
+        'actions=[ActionSpec(short_name="go", name="Go", '
+        'inputs=[InputField(name="p", label="P", type="secret")])]'
+    ),
+}
+
+
+@pytest.mark.parametrize("problem", MISTAKES)
+async def test_mistakes_in_names_and_actions(tmp_path: Path, problem: str) -> None:
+    (tmp_path / "other").mkdir()
+    (tmp_path / "other" / "__init__.py").write_text(
+        "from majakka.core.plugins import ActionSpec, InputField, Plugin, PluginManifest\n"
+        f"class P(Plugin):\n    manifest = PluginManifest({MISTAKES[problem]})\nPLUGIN = P\n"
+    )
+    pm = PluginManager(_factory(tmp_path), directory=tmp_path, enabled=["other"])
+    await pm.load_all()
+    assert "other" not in pm.plugins and problem in pm.errors[0].error
 
 
 UNDECLARED = """
 from majakka.core.plugins import Plugin, PluginManifest
 
 class P(Plugin):
-    manifest = PluginManifest(id="checker", name="Checker", version="1")
-    async def run_checks(self, target):
+    manifest = PluginManifest(id="checker", short_name="checker", long_name="Checker", version="1")
+    async def run_checks(self, host):
         return []
 
 PLUGIN = P
 """
 
 
-async def test_using_targets_must_be_declared(tmp_path: Path) -> None:
+async def test_using_hosts_must_be_declared(tmp_path: Path) -> None:
     (tmp_path / "checker").mkdir()
     (tmp_path / "checker" / "__init__.py").write_text(UNDECLARED)
     pm = PluginManager(_factory(tmp_path), directory=tmp_path, enabled=["checker"])
     await pm.load_all()
-    assert "uses_targets" in pm.errors[0].error
+    assert "uses_hosts" in pm.errors[0].error
+
+
+async def test_example_plugin(tmp_path: Path) -> None:
+    folder = REPO / "examples" / "plugin-template"
+    pm = PluginManager(_factory(tmp_path), directory=folder, enabled=["example"])
+    await pm.load_all()
+    assert not pm.errors
+    plugin = pm.get("example")
+    result = await plugin.run_action("greet", None, {"who": "you"})
+    assert result.ok and (await plugin.panel("events")).blocks
+
+
+async def test_inventory_files_with_old_and_new_names(tmp_path: Path) -> None:
+    old = tmp_path / "old.yaml"
+    old.write_text(
+        "targets:\n"
+        "  - {id: a, name: a, kind: windows, connection: {address: 192.0.2.1}}\n"
+        "  - {id: b, name: b, kind: host, connection: {address: 192.0.2.2}}\n"
+    )
+    found = {}
+    for path in (old, REPO / "config" / "inventory.example.yaml"):
+        ctx = _factory(tmp_path)("static_inventory", {"path": str(path)})
+        hosts = await StaticInventoryPlugin(ctx).discover()
+        found[path.name] = {h.id: h.os_type for h in hosts}
+    assert found == {
+        "old.yaml": {"a": "windows", "b": "linux"},
+        "inventory.example.yaml": {"web01": "linux", "pve01": "linux"},
+    }

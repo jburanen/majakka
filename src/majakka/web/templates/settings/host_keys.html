@@ -5,11 +5,11 @@
 <section class="card">
   <h2>SSH host keys</h2>
   <p class="help">A host key proves that Majakka reached the right machine. Keys stored here are used instead of
-    the <code>known_hosts</code> file for the same address. To accept a new or changed key, open the target's
-    host key page from <a href="/targets">Targets</a>.</p>
+    the <code>known_hosts</code> file for the same address. To accept a new or changed key, open the host's
+    host key page from <a href="/hosts">Hosts</a>.</p>
   {% if keys %}
   <div class="table-wrap"><table>
-    <thead><tr><th>Address</th><th>Targets</th><th>Key</th><th>Added</th>{% if writer %}<th></th>{% endif %}</tr></thead>
+    <thead><tr><th>Address</th><th>Hosts</th><th>Key</th><th>Added</th>{% if writer %}<th></th>{% endif %}</tr></thead>
     <tbody>
     {% for k in keys %}
       <tr>
@@ -35,7 +35,7 @@
     <div class="field"><label for="f-known">Paste keys</label>
       <textarea id="f-known" name="known_hosts" rows="6" placeholder="web01.example.lan ssh-ed25519 AAAA..."></textarea>
       <p class="help">The contents of a <code>known_hosts</code> file, or the output of <code>ssh-keyscan</code>.
-        The address must be written the same way as in the target. An imported key replaces a stored key of the same type.</p></div>
+        The address must be written the same way as in the host. An imported key replaces a stored key of the same type.</p></div>
     <div class="field"><label for="f-file">Or choose a file</label><input id="f-file" type="file" name="file"></div>
     <p class="actions"><button type="submit">Import</button></p>
   </form>

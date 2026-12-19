@@ -1,4 +1,4 @@
-# Optional. Targets are normally added in the web UI or API; those listed here are
+# Optional. Hosts are normally added in the web UI or API; those listed here are
 # extra, and read-only in Majakka. Copy to config/inventory.yaml (git-ignored).
 # Use only placeholder names/addresses in the example: *.example.lan and the
 # RFC 5737 documentation range 192.0.2.0/24.
@@ -10,10 +10,10 @@ defaults:
     credential_ref: ssh_key_lab     # file /run/secrets/ssh_key_lab
   tags: [lab]
 
-targets:
+hosts:
   - id: web01
     name: web01.example.lan
-    kind: linux                     # linux (default), windows, or a kind from a plugin
+    os_type: linux                  # linux (default), windows, or one from a plugin
     ping: true                      # default: false
     connection:
       address: 192.0.2.10
@@ -22,7 +22,7 @@ targets:
 
   - id: pve01
     name: pve01.example.lan
-    kind: linux
+    os_type: linux
     connection:
       address: 192.0.2.20
       port: 22

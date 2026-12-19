@@ -1,5 +1,8 @@
-"""Job engine: runs operations (check, patch, health) against sets of targets
-with bounded concurrency, records results, and emits events.
+"""Job engine: runs operations on hosts with bounded concurrency, records the
+results, writes the activity log, and emits events.
+
+A job is either one operation on a set of hosts (check for updates, apply them),
+or a run of a workflow: actions of plugins, in order.
 
 Initial implementation runs jobs in-process with asyncio. The interface is
 kept narrow so a separate worker container / queue can replace it later.
@@ -9,26 +12,33 @@ from __future__ import annotations
 
 import asyncio
 import uuid
+from collections.abc import Coroutine
 from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Any
 
-from majakka.core.audit import AuditLog
 from majakka.core.db import Database, JobRecord
 from majakka.core.events import EventBus
+from majakka.core.host_use import HostUse
 from majakka.core.inventory import InventoryService
-from majakka.core.models import Event, PatchOptions, Target
+from majakka.core.logbook import ActivityLog
+from majakka.core.models import Event, Host, PatchOptions
+from majakka.core.os_types import check
 from majakka.core.plugins.capabilities import Capability, PatchProvider
 from majakka.core.plugins.manager import PluginManager
-from majakka.core.target_use import TargetUse
+from majakka.core.plugins.panels import ActionResult
+from majakka.core.workflows import StepSpec, Workflow
 from majakka.log import get_logger
 
 log = get_logger(__name__)
 
 NO_PROVIDER = (
-    "No patch plugin is set to use this target and supports it. Choose one under Used by on the "
-    "target, or give the target one of the plugin's tags."
+    "No patch plugin is set to use this host and supports it. Choose one under Plugins on the "
+    "host, or give the host the plugin's tag."
 )
+WORKFLOW_RUN = "workflow.run"  # JobRecord.kind of workflows
+MAX_OUTPUT = 20_000  # characters kept per action and host
+Outcome = dict[str, Any]
 
 
 class JobStatus(StrEnum):
@@ -44,6 +54,15 @@ class JobKind(StrEnum):
     PATCH_APPLY = "patch.apply"
 
 
+JOB_KINDS = {JobKind.PATCH_CHECK: "Check for updates", JobKind.PATCH_APPLY: "Apply updates"}
+
+
+def job_title(job: JobRecord) -> str:
+    if job.kind == WORKFLOW_RUN:
+        return f"Workflow: {job.params['workflow']['name']}"
+    return JOB_KINDS[JobKind(job.kind)] if job.kind in JOB_KINDS else job.kind
+
+
 class JobEngine:
     def __init__(
         self,
@@ -51,22 +70,48 @@ class JobEngine:
         events: EventBus,
         inventory: InventoryService,
         plugins: PluginManager,
-        target_use: TargetUse,
-        audit: AuditLog,
+        host_use: HostUse,
+        activity: ActivityLog,
         max_concurrency: int = 5,
     ) -> None:
         self._db = db
         self._events = events
         self._inventory = inventory
         self._plugins = plugins
-        self._target_use = target_use
-        self._audit = audit
+        self._host_use = host_use
+        self._activity = activity
         self._sem = asyncio.Semaphore(max_concurrency)
         self._tasks: set[asyncio.Task[None]] = set()
 
     async def submit(
-        self, kind: JobKind, target_ids: list[str], params: dict[str, Any], actor: str
+        self, kind: JobKind, host_ids: list[str], params: dict[str, Any], actor: str
     ) -> str:
+        job_id = await self._create(kind, {"hosts": host_ids, **params}, actor)
+        await self._activity.record(
+            "job.start", subject=kind, job=job_id, actor=actor, detail={"hosts": host_ids, **params}
+        )
+        self._start(self._run(job_id, kind, host_ids, params))
+        return job_id
+
+    async def run_workflow(self, workflow: Workflow, actor: str) -> str:
+        """Run the workflow as it is now: later changes to it have no effect."""
+        params = {
+            "workflow": {"id": workflow.id, "name": workflow.name},
+            "hosts": sorted({h for s in workflow.steps for h in s.hosts}),
+            "steps": [s.model_dump() for s in workflow.steps],
+        }
+        job_id = await self._create(WORKFLOW_RUN, params, actor)
+        await self._activity.record(
+            WORKFLOW_RUN,
+            subject=workflow.name,
+            job=job_id,
+            actor=actor,
+            detail={"steps": len(workflow.steps), "hosts": params["hosts"]},
+        )
+        self._start(self._run_steps(job_id, workflow.steps))
+        return job_id
+
+    async def _create(self, kind: str, params: dict[str, Any], actor: str) -> str:
         job_id = str(uuid.uuid4())
         async with self._db.session() as s:
             s.add(
@@ -75,64 +120,168 @@ class JobEngine:
                     kind=kind,
                     status=JobStatus.QUEUED,
                     requested_by=actor,
-                    params={"targets": target_ids, **params},
+                    params=params,
                 )
             )
             await s.commit()
-        await self._audit.record(
-            "job.submitted", kind, actor=actor, job=job_id, targets=target_ids, **params
-        )
-        # The task inherits the audit context: its entries name the same user.
-        task = asyncio.create_task(self._run(job_id, kind, target_ids, params))
-        self._tasks.add(task)
-        task.add_done_callback(self._tasks.discard)
         return job_id
 
-    async def _provider_for(self, target: Target) -> PatchProvider | None:
-        chosen = self._target_use.plugins_for(target)
+    def _start(self, run: Coroutine[Any, Any, None]) -> None:
+        # The task inherits the log context: its entries name the same user.
+        task = asyncio.create_task(run)
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+
+    # ------------------------------------------------------------------ updates
+    async def _provider_for(self, host: Host) -> PatchProvider | None:
+        chosen = self._host_use.plugins_for(host)
         for p in self._plugins.with_capability(Capability.PATCH_PROVIDER):
             chosen_here = p.manifest.id in chosen
             assert isinstance(p, PatchProvider)
-            if chosen_here and await p.supports(target):
+            if chosen_here and await p.supports(host):
                 return p
         return None
 
-    async def _one(self, kind: JobKind, target: Target, params: dict[str, Any]) -> dict[str, Any]:
+    async def _one(self, job_id: str, kind: JobKind, host: Host, params: dict[str, Any]) -> Outcome:
+        label: str = kind  # until the plugin is known
+        detail = dict(params)
         async with self._sem:
-            provider = await self._provider_for(target)
-            if provider is None:
-                return {"ok": False, "error": NO_PROVIDER}
             try:
-                if kind is JobKind.PATCH_CHECK:
-                    updates = await provider.check(target)
-                    return {"ok": True, "pending": [u.model_dump() for u in updates]}
-                result = await provider.apply(target, PatchOptions(**params))
-                return {"ok": result.success, "result": result.model_dump()}
+                provider = await self._provider_for(host)
+                if provider is None:
+                    outcome: Outcome = {"ok": False, "error": NO_PROVIDER}
+                else:
+                    assert hasattr(provider, "manifest")
+                    label = f"{provider.manifest.short_name}.{kind.split('.')[1]}"
+                    if kind is JobKind.PATCH_CHECK:
+                        updates = await provider.check(host)
+                        detail["updates"] = len(updates)
+                        outcome = {"ok": True, "pending": [u.model_dump() for u in updates]}
+                    else:
+                        result = await provider.apply(host, PatchOptions(**params))
+                        outcome = {"ok": result.success, "result": result.model_dump()}
+                        if result.error:
+                            detail["reason"] = result.error[:300]
             except Exception as exc:  # noqa: BLE001
-                return {"ok": False, "error": repr(exc)}
+                outcome = {"ok": False, "error": repr(exc)}
+        if "error" in outcome:
+            detail["reason"] = outcome["error"][:300]
+        await self._activity.record(label, host, job=job_id, success=outcome["ok"], detail=detail)
+        return outcome
 
     async def _run(
-        self, job_id: str, kind: JobKind, target_ids: list[str], params: dict[str, Any]
+        self, job_id: str, kind: JobKind, host_ids: list[str], params: dict[str, Any]
     ) -> None:
         await self._update(job_id, status=JobStatus.RUNNING, started_at=datetime.now(UTC))
-        targets = self._inventory.select(ids=target_ids)
-        outcomes = await asyncio.gather(*(self._one(kind, t, params) for t in targets))
-        results = {t.id: o for t, o in zip(targets, outcomes, strict=True)}
-        missing = set(target_ids) - set(results)
-        for m in missing:
-            results[m] = {"ok": False, "error": "target not in inventory"}
-        oks = [r["ok"] for r in results.values()]
-        status = (
-            JobStatus.SUCCEEDED
-            if all(oks)
-            else JobStatus.FAILED
-            if not any(oks)
-            else JobStatus.PARTIAL
+        hosts = self._inventory.select(ids=host_ids)
+        outcomes = await asyncio.gather(*(self._one(job_id, kind, h, params) for h in hosts))
+        results = {h.id: o for h, o in zip(hosts, outcomes, strict=True)}
+        for missing in set(host_ids) - set(results):
+            results[missing] = {"ok": False, "error": "host not in inventory"}
+        await self._finish(job_id, kind, _status([r["ok"] for r in results.values()]), results)
+
+    # ------------------------------------------------------------------ workflows
+    async def _run_steps(self, job_id: str, steps: list[StepSpec]) -> None:
+        """One step after the other. After one that failed anywhere, the rest is skipped."""
+        done: list[dict[str, Any]] = [
+            {"action": self._label(s), "name": self._name(s), "status": "queued", "hosts": {}}
+            for s in steps
+        ]
+        await self._update(
+            job_id, status=JobStatus.RUNNING, started_at=datetime.now(UTC), results={"steps": done}
         )
+        failed = False
+        for number, step in enumerate(steps):
+            if failed:
+                done[number] = {**done[number], "status": "skipped"}
+                continue
+            done[number] = {**done[number], "status": "running"}
+            await self._update(job_id, results={"steps": done})
+            if step.hosts:
+                outcomes = await asyncio.gather(*(self._act(job_id, step, h) for h in step.hosts))
+                found = {"hosts": dict(zip(step.hosts, outcomes, strict=True))}
+            else:
+                outcomes = [await self._act(job_id, step, None)]
+                found = {"outcome": outcomes[0]}
+            status = _status([o["ok"] for o in outcomes])
+            failed = status is not JobStatus.SUCCEEDED
+            done[number] = {**done[number], **found, "status": status}
+        if not failed:
+            overall = JobStatus.SUCCEEDED
+        elif done[0]["status"] == JobStatus.FAILED:
+            overall = JobStatus.FAILED
+        else:
+            overall = JobStatus.PARTIAL
+        await self._finish(job_id, WORKFLOW_RUN, overall, {"steps": done})
+
+    def _label(self, step: StepSpec) -> str:
+        plugin = self._plugins.get(step.plugin)
+        return f"{plugin.manifest.short_name if plugin else step.plugin}.{step.action}"
+
+    def _name(self, step: StepSpec) -> str:
+        plugin = self._plugins.get(step.plugin)
+        spec = plugin.manifest.action(step.action) if plugin else None
+        return spec.name if spec else step.action
+
+    async def _act(self, job_id: str, step: StepSpec, host_id: str | None) -> Outcome:
+        """Run a step on one host, or without one. Never raises."""
+        host = self._inventory.get(host_id) if host_id else None
+        async with self._sem:
+            try:
+                result = await self._run_action(step, host_id, host)
+                outcome: Outcome = {
+                    "ok": result.ok,
+                    "message": result.message,
+                    "output": result.output[-MAX_OUTPUT:],
+                }
+            except TimeoutError:
+                outcome = {"ok": False, "message": "It took too long.", "output": ""}
+            except _NotPossible as exc:
+                outcome = {"ok": False, "message": str(exc), "output": ""}
+            except Exception as exc:  # noqa: BLE001
+                outcome = {"ok": False, "message": repr(exc), "output": ""}
+        detail = {**step.inputs, "result": outcome["message"][:300]}
+        await self._activity.record(
+            self._label(step),
+            host,
+            subject=host_id,
+            job=job_id,
+            success=outcome["ok"],
+            detail=detail,
+        )
+        return outcome
+
+    async def _run_action(
+        self, step: StepSpec, host_id: str | None, host: Host | None
+    ) -> ActionResult:
+        # Everything may have changed since the workflow was saved.
+        plugin = self._plugins.get(step.plugin)
+        spec = plugin.manifest.action(step.action) if plugin else None
+        if plugin is None or spec is None or not spec.workflow:
+            raise _NotPossible(f"No enabled plugin offers {step.plugin}.{step.action}.")
+        if spec.uses_hosts != (host_id is not None):
+            raise _NotPossible("Choose the hosts of this step again.")
+        if host_id is not None:
+            if host is None:
+                raise _NotPossible("The host no longer exists.")
+            if step.plugin not in self._host_use.plugins_for(host):
+                raise _NotPossible(
+                    f"The plugin {plugin.manifest.short_name} is not set to use this host."
+                )
+        checked = check(spec.inputs, spec.name, step.inputs, [])
+        if checked.errors:
+            raise _NotPossible(" ".join(checked.errors))
+        async with asyncio.timeout(spec.timeout_seconds):
+            result: Any = await plugin.run_action(spec.short_name, host, checked.settings)
+        if not isinstance(result, ActionResult):
+            raise TypeError(f"returned {type(result).__name__}, not ActionResult")
+        return result
+
+    # ------------------------------------------------------------------ records
+    async def _finish(
+        self, job_id: str, kind: str, status: JobStatus, results: dict[str, Any]
+    ) -> None:
         await self._update(job_id, status=status, results=results, finished_at=datetime.now(UTC))
-        await self._audit.record(
-            "job.finished", kind, success=status is JobStatus.SUCCEEDED, job=job_id, status=status
-        )
         await self._events.publish(
             Event(type=f"job.{status}", source="core", data={"job_id": job_id, "kind": kind})
         )
@@ -146,3 +295,13 @@ class JobEngine:
             for k, v in fields.items():
                 setattr(rec, k, v)
             await s.commit()
+
+
+class _NotPossible(Exception):
+    """A step cannot run. The message is for the user."""
+
+
+def _status(oks: list[bool]) -> JobStatus:
+    if all(oks):
+        return JobStatus.SUCCEEDED
+    return JobStatus.PARTIAL if any(oks) else JobStatus.FAILED

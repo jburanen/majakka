@@ -1,5 +1,16 @@
 # Architecture
 
+## Concepts
+
+- A **host** is a system with an OS that Majakka connects to. It has a name, an
+  address, an OS type, credentials, tags, a choice whether to ping it, and the
+  plugins that may use it.
+- A **plugin** defines actions on hosts, or on systems and platforms that run on them.
+  It can have one tag that claims hosts. Plugins that do not work with hosts have none.
+- A **workflow** is an ordered list of plugin actions on one or more hosts.
+- The **audit log** has changes to Majakka and sign-ins. The **activity log** has what
+  was done to hosts.
+
 ## Layout
 
 ```
@@ -12,18 +23,23 @@ src/majakka/
 ├── core/                CORE: always present
 │   ├── runtime.py       Builds and owns the services below
 │   ├── models.py        Shared domain models (part of the plugin API)
-│   ├── plugins/         base.py (Plugin, manifest, context), capabilities.py, manager.py
-│   ├── inventory.py     Targets: defined in the web UI or API, plus those from plugins
+│   ├── plugins/         base.py (Plugin, manifest, context), actions.py, fields.py,
+│   │                    os_types.py, panels.py, capabilities.py, manager.py
+│   ├── inventory.py     Hosts: defined in the web UI or API, plus those from plugins
+│   ├── os_types.py      OS types: Linux, Windows and those from plugins
+│   ├── host_use.py      Which plugins use which hosts: ticked, or claimed by tag
+│   ├── bootstrap.py     Creates service accounts on hosts
 │   ├── host_keys.py     Trusted SSH host keys: stored, imported, known_hosts file
-│   ├── jobs.py          Job engine: concurrency, results, events
+│   ├── workflows.py     Workflows: stored steps, and the actions plugins offer
+│   ├── jobs.py          Job engine: patch jobs and workflow runs, results, events
 │   ├── events.py        Async pub/sub event bus
 │   ├── secrets.py       SecretStore (Docker secrets / vault / env), encrypted vault
 │   ├── auth/            Login methods (LDAP, OIDC, SAML, local), RBAC, AuthService
 │   ├── dashboard.py     Dashboard panels: built-in and from plugins; each user's layout
 │   ├── toasts.py        Short messages from plugins, shown in the web UI
-│   ├── audit.py         Audit log: entries, retention, size
+│   ├── logbook.py       Audit log and activity log: entries, retention, size
 │   ├── migrations/      Alembic database migrations
-│   ├── transport/       SSH (and later HTTPS/WinRM) transports
+│   ├── transport/       SSH and WinRM (later HTTPS) transports
 │   └── db.py            Operational state and settings; runs migrations
 ├── plugins/             MODULAR (bundled): static_inventory, apt, ...
 └── web/                 UI: pages, first-run wizard, sign-in routes, sessions/CSRF, templates
@@ -34,7 +50,8 @@ src/majakka/
 Pages are server-rendered Jinja templates that extend `web/templates/base.html`.
 Signed-in users get the sidebar; sign-in and setup pages do not. To add a page
 to the sidebar, add a `NavItem` in `web/nav.py` with the role it needs, and an
-icon in `templates/_icons.html`. Use the color variables at the top of
+icon in `templates/_icons.html`. Plugins with `sidebar=True` get an entry by
+themselves, for a page with their panels. Use the color variables at the top of
 `static/majakka.css` in styles, never literal colors, so that themes can replace
 them.
 
@@ -54,78 +71,111 @@ mounted behind the same check. See [authentication.md](authentication.md).
 
 1. Startup: `Runtime.start()` sets up the DB, `PluginManager.load_all()`
    discovers and sets up the plugins, and then the inventory loads the
-   targets in the database and those from every `InventorySource`.
-2. `POST /api/jobs {kind, targets, params}` → `JobEngine.submit()` writes a
+   hosts in the database and those from every `InventorySource`.
+2. `POST /api/jobs {kind, hosts, params}` → `JobEngine.submit()` writes a
    job record and starts an asyncio task.
-3. For each target, the engine picks the first `PatchProvider` whose
-   `supports(target)` returns true. It then calls `check()` or `apply()`,
-   with at most `max_concurrency` targets running at once.
+3. For each host, the engine picks the first `PatchProvider` whose
+   `supports(host)` returns true. It then calls `check()` or `apply()`,
+   with at most `max_concurrency` hosts running at once.
 4. Results are saved on the job record, and a `job.<status>` event goes out
    on the `EventBus`. Notifier plugins subscribe to it.
-5. The audit log gets an entry when the job starts and when it finishes.
+5. The activity log gets an entry for the job, and one per host with the result.
+
+## Workflows
+
+A workflow (`core/workflows.py`) is stored in the database as a list of steps: a
+plugin, one of its actions, hosts and inputs. Plugins offer actions for it with
+`workflow=True`, see [plugins.md](plugins.md#actions), and `GET /api/actions` lists them.
+
+In the editor (`static/workflow.js`), actions are dragged from a searchable list or added
+with a button. An input of the same name and type as one in an earlier step is filled
+in with that value, and follows it until it is edited. So are the hosts, as far as the
+plugin may use them. This happens in the editor only: the API stores what it is sent.
+
+`POST /api/workflows/<id>/run` starts a job. Its steps run one after another, and each
+step runs on its hosts at once, up to `max_concurrency`. If a step fails on
+any host, the remaining steps are skipped. Before each step, Majakka checks again that the
+plugin is enabled, that it may use the host, and that the inputs are valid.
 
 ## Extension points
 
 | Capability        | Purpose                                      | Example plugins |
 |-------------------|----------------------------------------------|-----------------|
-| `InventorySource` | Supply extra, read-only targets              | static_inventory, proxmox, netbox |
-| `PatchProvider`   | List and apply updates on a type of target   | apt, dnf, windows_update |
-| `HealthChecker`   | Produce health checks for a target           | basic_checks, docker |
+| `InventorySource` | Supply extra, read-only hosts                | static_inventory, proxmox, netbox |
+| `PatchProvider`   | List and apply updates on a type of host     | apt, dnf, windows_update |
+| `HealthChecker`   | Produce health checks for a host             | basic_checks, docker |
 | `Notifier`        | React to events                              | smtp, ntfy, webhook |
+| Plugin `actions`  | Offer steps for workflows, see [plugins.md](plugins.md#actions) | any |
+| Plugin `os_types` | Add OS types with their own settings         | any |
 | Plugin `panels`   | Offer dashboard panels, see [plugins.md](plugins.md#dashboard-panels) | any |
 | Plugin `router()` | Add API endpoints under `/api/plugins/<id>`  | any |
 
 Adding a new capability protocol is a **core** change. Implementing one is
 **modular**.
 
-## Targets
+## Hosts
 
-Targets are defined on the Targets page, or with `POST`, `PUT` and `DELETE` on
-`/api/targets`, and stored in the database. The id is permanent, because job
+Hosts are defined on the Hosts page, or with `POST`, `PUT` and `DELETE` on
+`/api/hosts`, and stored in the database. The id is permanent, because job
 history refers to it. It is made from the name, unless the API request sets it.
 
-A target has a name, an address, a kind, a choice whether to ping it, and optional
-tags. The **kind** decides which other settings it takes. Core has `linux` (SSH
+A host has a name, an address, an OS type, a choice whether to ping it, and optional
+tags. The **OS type** decides which other settings it takes. Core has `linux` (SSH
 username, and a key or password) and `windows` (username and password for WinRM). Plugins add more in their manifest, see
-[plugins.md](plugins.md#target-kinds). `GET /api/target-kinds` lists them all.
-If a plugin is not loaded, targets of its kinds stay, but cannot be connected to.
+[plugins.md](plugins.md#os-types). `GET /api/os-types` lists them all.
+If a plugin is not loaded, hosts with its OS types stay, but cannot be connected to.
 
 The database holds the settings, and for secrets only a reference name. The values
-are in the target vault, see [secrets.md](secrets.md).
+are in the host vault, see [secrets.md](secrets.md).
 
-**Service accounts** (`core/bootstrap.py`): a target can be saved without credentials
-(`credentials_later`), and `POST /api/targets/<id>/bootstrap` then creates an account
-on it with an administrator's login. This works for the kinds of core, see
+**Service accounts** (`core/bootstrap.py`): a host can be saved without credentials
+(`credentials_later`), and `POST /api/hosts/<id>/bootstrap` then creates an account
+on it with an administrator's login. This works for Linux and Windows, see
 [secrets.md](secrets.md#service-accounts).
 
-**Plugins** use a target if they are ticked on it, or if it has one of the plugin's
-tags (`core/target_use.py`). Only plugins that declare `uses_targets` can be chosen.
-The API shows the result as `used_by`, and `PUT /api/plugins/<id>/target-tags` sets
-the tags.
+**Plugins** use a host if they are ticked on it, or if it has the plugin's tag
+(`core/host_use.py`). Only plugins that declare `uses_hosts` can be chosen or have a
+tag. The host form shows which ones are selected by a tag. The API shows the result as
+`used_by`, and `PUT /api/plugins/<id>/tag` with `{"tag": "web"}` sets the tag (`null`
+for none).
 
-**Ping** (`core/ping.py`) sends ICMP echo requests every minute to the targets that
-ask for it, and right after a change. A target is down after three without an
+**Ping** (`core/ping.py`) sends ICMP echo requests every minute to the hosts that
+ask for it, and right after a change. A host is down after three without an
 answer. The latest result is kept in memory only. It uses unprivileged ICMP
 sockets, which need no capability but must be allowed by the kernel setting
 `net.ipv4.ping_group_range`. Docker allows them by default. Where they are not
 allowed, such as on Windows, the status is *unavailable* rather than *down*.
 
-`InventorySource` plugins can supply more targets. Those are read-only in
+`InventorySource` plugins can supply more hosts. Those are read-only in
 Majakka, kept in memory and read again on every refresh. The bundled
 `static_inventory` plugin reads `/config/inventory.yaml` if that file exists. If a
 plugin supplies an id that is also defined in Majakka, Majakka's definition wins.
-To move a target out of the file, delete it there, refresh, and add it again.
+To move a host out of the file, delete it there, refresh, and add it again.
 
-## Audit log
+## Logs
 
-Core services call `AuditLog.record()` themselves, after the change is saved,
-so it is logged whether it came from a page, the API or a schedule. The user and
-client address come from the request context. Any new action that changes
-something needs a `record()` call, and a label in `web/audit_routes.py`. Never
-put secret values in the details.
+There are two (`core/logbook.py`):
 
-Entries older than the retention limit (90 days by default, set on the Audit log
-page, 0 = forever) are deleted at startup and every six hours. With SQLite the
+| Log | Has | Who can see it |
+|---|---|---|
+| **Audit log** | Changes to Majakka's configuration, sign-ins | read-write |
+| **Activity log** | Actions on hosts, by Majakka and its plugins | everyone; client addresses only read-write |
+
+Adding or changing a host is a change to Majakka, so it is in the audit log.
+Connecting to the host to create an account is in the activity log.
+
+Every action is named `<area>.<verb>`, short and lower case: `host.add`, `auth.login`,
+`workflow.run`. Actions of plugins are `<plugin short name>.<action short name>`:
+`apt.check`. Whether it worked is in the outcome, not in the name.
+
+Services call `audit.record()` or `activity.record()` themselves, after the change is
+saved, so it is logged whether it came from a page, the API or a schedule. The user and
+client address come from the request context. Any new core action needs a `record()`
+call, and a line in `AUDIT_ACTIONS` or `ACTIVITY_ACTIONS`. A test checks this. Never put
+secret values in the details.
+
+Entries older than the retention limit (90 days by default, set on the page of each
+log, 0 = forever) are deleted at startup and every six hours. With SQLite the
 freed space is reused, but the database file itself does not shrink.
 
 Times are stored in UTC. The page shows them in the browser's time zone; the API
@@ -149,4 +199,4 @@ first start, and the variable is not read after that.
 
 SQLite in `/data` by default. PostgreSQL is optional (compose profile
 `postgres`). Only operational state and Majakka's own settings, such as
-the targets you define, are stored. Targets from plugins are not.
+the hosts you define, are stored. Hosts from plugins are not.

@@ -10,8 +10,8 @@ import ipaddress
 import os
 from enum import StrEnum
 
-from majakka.core.audit import AuditLog
 from majakka.core.db import Database
+from majakka.core.logbook import AuditLog
 from majakka.log import get_logger
 
 log = get_logger(__name__)
@@ -77,7 +77,7 @@ class ProxyService:
         self.mode, self._networks = mode, networks
         if self._describe() != before:
             await self._audit.record(
-                "settings.changed", "Trusted reverse proxies", old=before, new=self._describe()
+                "settings.edit", "Trusted reverse proxies", old=before, new=self._describe()
             )
 
     def _describe(self) -> str:

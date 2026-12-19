@@ -15,7 +15,7 @@ range `192.0.2.0/24`, and `CHANGEME`.
 
 ## How secrets reach the app
 
-Targets, config files and database records point to a secret by
+Hosts, config files and database records point to a secret by
 **name** (for example `credential_ref`). At runtime `SecretStore` looks the
 name up in this order:
 
@@ -25,8 +25,8 @@ name up in this order:
    Each one is encrypted with a key derived from the master key. There are two:
    - `/data/vault/` holds those of login methods, such as an OIDC client
      secret. Only the auth service can read it. Plugins can't.
-   - `/data/target-vault/` holds the SSH keys and passwords of targets. Plugins
-     can read it, because they work with the targets. Deleting a target, or
+   - `/data/host-vault/` holds the SSH keys and passwords of hosts. Plugins
+     can read it, because they work with the hosts. Deleting a host, or
      switching it to another way to sign in, deletes the secret.
 3. The environment variable `MAJAKKA_SECRET_<NAME>`.
 
@@ -56,27 +56,27 @@ vault secrets can't be decrypted and everyone has to sign in again.
 | Secret name         | Contents |
 |---------------------|----------|
 | `majakka_secret_key` | Master key: session signing and vault encryption |
-| `ssh_key_lab`       | Optional: an SSH key for targets, entered there as `secret:ssh_key_lab` |
+| `ssh_key_lab`       | Optional: an SSH key for hosts, entered there as `secret:ssh_key_lab` |
 | `postgres_password` | Only needed with the `postgres` compose profile |
 | `proxmox_api_token` | Example API token for a future plugin |
 
 ### Service accounts
 
-Majakka can create its own account on a Linux or Windows target. You enter an
+Majakka can create its own account on a Linux or Windows host. You enter an
 administrator's login for it. Majakka:
 
 1. connects with that login. For SSH, the host key must be trusted first, also if
-   checking is off for the target.
+   checking is off for the host.
 2. creates the account with a generated password of 32 characters, and on Linux an
    Ed25519 key. It only continues with an existing account if you allow that. System
    accounts, built-in accounts and the administrator's own are refused.
 3. gives it administrator access if you chose that: a rule in
    `/etc/sudoers.d/majakka-<name>`, or the local Administrators group. sudo still
    asks for the password, so the SSH key alone does not give root access.
-4. signs in with the new account to check it, and saves its secrets in the target vault.
+4. signs in with the new account to check it, and saves its secrets in the host vault.
 
 The administrator's password and key are only kept in memory until then. They are not
-stored or logged, and secrets are not put on command lines. The audit log has the name
+stored or logged, and secrets are not put on command lines. The activity log has the name
 of the new account and whether it got administrator access.
 
 Requirements on Windows: WinRM is on, which is the default on Windows Server. Domain
@@ -88,7 +88,7 @@ change this setting, but says so if it is in the way.
 
 Majakka only connects over SSH if the machine presents a host key you trust:
 
-- **Accept it in the web UI.** The target's host key page fetches the key and
+- **Accept it in the web UI.** The SSH key page of the host fetches the key and
   shows its fingerprint. Compare it with the machine, then accept it. If a key
   changes, connections are refused until you accept the new one there.
 - **Import it** under **Settings → Host keys**, from `known_hosts` or `ssh-keyscan` output.
@@ -99,7 +99,7 @@ Keys from the first two are stored in the database, per address and port, and
 are used instead of the file for that address. A key marked `@revoked` in the
 file is always refused. Host keys are public, so they are not encrypted.
 
-Checking can be turned off for a single target. Anyone who can answer at that
+Checking can be turned off for a single host. Anyone who can answer at that
 address can then receive its password and commands, so avoid it. The audit log
 records this, and every key that is accepted, imported or deleted.
 

@@ -1,4 +1,4 @@
-"""Transports: how core and plugins talk to targets.
+"""Transports: how core and plugins talk to hosts.
 
 Policy: prefer a platform's API (HTTPS) where one exists; fall back to SSH.
 Plugins obtain transports from ``ctx.transports`` rather than opening their

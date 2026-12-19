@@ -21,24 +21,25 @@ from majakka.core.secrets import derive_key
 from majakka.log import configure_logging
 from majakka.web import (
     WEB_DIR,
-    audit_routes,
     auth_routes,
     dashboard_routes,
     host_key_routes,
+    host_routes,
+    log_routes,
     ops_routes,
     pages,
     render,
     setup_routes,
     system_routes,
-    target_routes,
     toast_routes,
+    workflow_routes,
 )
 from majakka.web.security import (
     SESSION_COOKIE,
-    AuditContext,
     BackgroundRequests,
     Forbidden,
     ForwardedClient,
+    LogContext,
     LoginRequired,
     SecureSessionCookie,
     Sessions,
@@ -101,7 +102,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         https_only=settings.base_url.startswith("https://"),
     )
     app.add_middleware(BackgroundRequests)
-    app.add_middleware(AuditContext)
+    app.add_middleware(LogContext)
     app.add_middleware(SecureSessionCookie, base_url=lambda: runtime.auth.base_url)
     # Added last = runs first, so everything else sees the real client address.
     app.add_middleware(ForwardedClient, proxies=runtime.proxies)
@@ -133,10 +134,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(dashboard_routes.router)
     app.include_router(toast_routes.router)
     app.include_router(ops_routes.router)
-    app.include_router(target_routes.router)
+    app.include_router(host_routes.router)
+    app.include_router(workflow_routes.router)
     app.include_router(host_key_routes.router)
     app.include_router(pages.router)
     app.include_router(system_routes.router)
-    app.include_router(audit_routes.router)
+    app.include_router(log_routes.router)
     app.mount("/static", StaticFiles(directory=WEB_DIR / "static"), name="static")
     return app

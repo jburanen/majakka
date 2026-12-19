@@ -1,4 +1,4 @@
-"""Targets defined in the web UI and API, next to those from inventory plugins."""
+"""Hosts defined in the web UI and API, next to those from inventory plugins."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient
 from conftest import csrf_from
 from majakka.config import Settings
 from majakka.core import ping as ping_module
-from majakka.core.plugins import FieldType, KindField, Plugin, PluginManifest, TargetKindSpec
+from majakka.core.plugins import FieldType, InputField, OSTypeSpec, Plugin, PluginManifest
 from majakka.core.plugins.manager import LoadedPlugin
 from majakka.core.runtime import Runtime
 from majakka.main import create_app
@@ -26,7 +26,7 @@ KEY = asyncssh.generate_private_key("ssh-ed25519").export_private_key().decode()
 WEB01: dict[str, Any] = {
     "name": "web01.example.lan",
     "address": "192.0.2.10",
-    "kind": "linux",
+    "os_type": "linux",
     "ping": True,
     "tags": ["lab", "apt"],
     "settings": {"username": "majakka", "auth": "password", "password": PASSWORD},
@@ -34,7 +34,7 @@ WEB01: dict[str, Any] = {
 FORM = {
     "name": "Web 01",
     "address": "192.0.2.10",
-    "kind": "linux",
+    "os_type": "linux",
     "ping": "yes",
     "tags": "lab, apt,",
     "linux.username": "majakka",
@@ -50,16 +50,16 @@ def _runtime(c: TestClient) -> Runtime:
 
 
 def _post(c: TestClient, path: str, data: dict[str, str]) -> Any:
-    return c.post(path, data={**data, "csrf": csrf_from(c, "/targets/new")})
+    return c.post(path, data={**data, "csrf": csrf_from(c, "/hosts/new")})
 
 
 def _audit(c: TestClient) -> list[tuple[str, str, dict[str, Any]]]:
-    entries = c.get("/api/audit", params={"category": "target"}).json()["entries"]
+    entries = c.get("/api/audit", params={"area": "host"}).json()["entries"]
     return [(e["action"], e["subject"], e["detail"]) for e in entries]
 
 
 def _vault(settings: Settings) -> set[str]:
-    return {p.name for p in (settings.data_dir / "target-vault").glob("*")}
+    return {p.name for p in (settings.data_dir / "host-vault").glob("*")}
 
 
 def _with(**settings: Any) -> dict[str, Any]:
@@ -68,7 +68,7 @@ def _with(**settings: Any) -> dict[str, Any]:
 
 def test_api_create_change_delete(client: TestClient, settings: Settings) -> None:
     c = client
-    r = c.post("/api/targets", json=WEB01)
+    r = c.post("/api/hosts", json=WEB01)
     assert r.status_code == 201
     made = r.json()
     assert (made["id"], made["source"], made["tags"]) == (WEB01["name"], "majakka", ["apt", "lab"])
@@ -78,10 +78,10 @@ def test_api_create_change_delete(client: TestClient, settings: Settings) -> Non
         "port": 22,
         "skip_host_key_check": False,
     }
-    path = f"/api/targets/{made['id']}"
+    path = f"/api/hosts/{made['id']}"
     assert c.get(path).json()["name"] == WEB01["name"]
-    assert {t["id"] for t in c.get("/api/targets").json()} == {"t1", made["id"]}
-    assert c.post("/api/targets", json=WEB01).status_code == 409
+    assert {t["id"] for t in c.get("/api/hosts").json()} == {"t1", made["id"]}
+    assert c.post("/api/hosts", json=WEB01).status_code == 409
 
     # Without the password, the saved one stays.
     body = {**WEB01, "name": "renamed", "settings": {"username": "root", "auth": "password"}}
@@ -95,17 +95,17 @@ def test_api_create_change_delete(client: TestClient, settings: Settings) -> Non
     assert c.get(path).status_code == c.delete(path).status_code == 404
     assert c.put(path, json=WEB01).status_code == 404
     assert _audit(c) == [
-        ("target.deleted", made["id"], {}),
-        ("target.updated", made["id"], {"changed_settings": ["name", "username"]}),
-        ("target.created", made["id"], {"kind": "linux", "address": "192.0.2.10"}),
+        ("host.delete", made["id"], {}),
+        ("host.edit", made["id"], {"changed_settings": ["name", "username"]}),
+        ("host.add", made["id"], {"os_type": "linux", "address": "192.0.2.10"}),
     ]
 
 
 def test_secrets_are_encrypted_and_never_shown(client: TestClient, settings: Settings) -> None:
     c = client
-    assert PASSWORD not in c.post("/api/targets", json=WEB01).text
-    path = f"/targets/{WEB01['name']}/edit"
-    for page in ("/api/targets", "/targets", path, "/api/audit"):
+    assert PASSWORD not in c.post("/api/hosts", json=WEB01).text
+    path = f"/hosts/{WEB01['name']}/edit"
+    for page in ("/api/hosts", "/hosts", path, "/api/audit"):
         assert PASSWORD not in c.get(page).text
     assert "saved: leave empty to keep" in c.get(path).text
     for file in settings.data_dir.rglob("*"):
@@ -117,7 +117,7 @@ def test_secrets_are_encrypted_and_never_shown(client: TestClient, settings: Set
     rt.auth.secrets.vault.put("login_secret", "x")
     assert not rt.secrets.exists("login_secret")
     # An error does not repeat what was sent.
-    r = c.post("/api/targets", json={k: v for k, v in WEB01.items() if k != "ping"})
+    r = c.post("/api/hosts", json={k: v for k, v in WEB01.items() if k != "ping"})
     assert r.status_code == 422 and "ping" in r.text and PASSWORD not in r.text
 
 
@@ -125,48 +125,48 @@ def test_changing_how_to_sign_in_drops_the_old_secret(
     client: TestClient, settings: Settings
 ) -> None:
     c = client
-    c.post("/api/targets", json=WEB01)
-    path = f"/api/targets/{WEB01['name']}"
+    c.post("/api/hosts", json=WEB01)
+    path = f"/api/hosts/{WEB01['name']}"
     key = {"username": "majakka", "auth": "key"}
     r = c.put(path, json={**WEB01, "settings": key})
     assert r.status_code == 422 and "SSH private key: enter a value" in r.text
     assert len(_vault(settings)) == 1
     assert c.put(path, json={**WEB01, "settings": {**key, "ssh_key": KEY}}).status_code == 200
-    assert _vault(settings) == {f"target.{WEB01['name']}.ssh_key.enc"}
-    # Another kind needs its own password, even if the field has the same name.
+    assert _vault(settings) == {f"host.{WEB01['name']}.ssh_key.enc"}
+    # Another OS type needs its own password, even if the field has the same name.
     c.put(path, json=WEB01)
-    windows = {**WEB01, "kind": "windows", "settings": {"username": "admin"}}
+    windows = {**WEB01, "os_type": "windows", "settings": {"username": "admin"}}
     assert "Password: enter a value" in c.put(path, json=windows).text
     windows["settings"]["password"] = "other"
     made = c.put(path, json=windows).json()
-    assert (made["kind"], made["connection"]["transport"]) == ("windows", "winrm")
+    assert (made["os_type"], made["connection"]["transport"]) == ("windows", "winrm")
     assert _runtime(c).secrets.get(made["secret_refs"]["password"]).reveal() == "other"
 
 
 def test_docker_secret(client: TestClient, settings: Settings) -> None:
     settings.secrets_dir.mkdir()
     (settings.secrets_dir / "lab_password").write_text("from-docker\n", encoding="utf-8")
-    made = client.post("/api/targets", json=_with(password="secret:lab_password")).json()
+    made = client.post("/api/hosts", json=_with(password="secret:lab_password")).json()
     assert made["secret_refs"] == {"password": "lab_password"}
     assert _vault(settings) == set()
 
 
-def test_targets_survive_a_restart(client: TestClient, settings: Settings) -> None:
-    client.post("/api/targets", json=WEB01)
+def test_hosts_survive_a_restart(client: TestClient, settings: Settings) -> None:
+    client.post("/api/hosts", json=WEB01)
     with TestClient(create_app(settings)) as again:
-        target = _runtime(again).inventory.get(WEB01["name"])
-        assert target is not None
-        secret = _runtime(again).secrets.get(target.secret_refs["password"])
+        host = _runtime(again).inventory.get(WEB01["name"])
+        assert host is not None
+        secret = _runtime(again).secrets.get(host.secret_refs["password"])
         assert secret.reveal() == PASSWORD
 
 
-def test_plugin_targets_are_read_only(client: TestClient) -> None:
+def test_plugin_hosts_are_read_only(client: TestClient) -> None:
     c = client
-    assert c.put("/api/targets/t1", json=WEB01).status_code == 409
-    assert c.delete("/api/targets/t1").status_code == 409
-    assert c.post("/api/targets", json={**WEB01, "id": "t1"}).status_code == 409
-    assert c.get("/targets/t1/edit").status_code == 404
-    assert "/targets/t1/edit" not in c.get("/targets").text
+    assert c.put("/api/hosts/t1", json=WEB01).status_code == 409
+    assert c.delete("/api/hosts/t1").status_code == 409
+    assert c.post("/api/hosts", json={**WEB01, "id": "t1"}).status_code == 409
+    assert c.get("/hosts/t1/edit").status_code == 404
+    assert "/hosts/t1/edit" not in c.get("/hosts").text
 
 
 LOCKED_KEY = (
@@ -183,10 +183,10 @@ LOCKED_KEY = (
         {**WEB01, "tags": ["a,b"]},
         {**WEB01, "address": "two words"},
         {**WEB01, "address": "-oProxyCommand=x"},
-        {**WEB01, "kind": "toaster"},
+        {**WEB01, "os_type": "toaster"},
         {**WEB01, "ping": None},
         {**WEB01, "plugins": ["nope"]},
-        {**WEB01, "plugins": ["static_inventory"]},  # does not use targets
+        {**WEB01, "plugins": ["static_inventory"]},  # does not use hosts
         {**WEB01, "settings": {}},
         _with(username=""),
         _with(port=70000),
@@ -200,182 +200,184 @@ LOCKED_KEY = (
         # The master key must never be sent to a host as its password.
         _with(password="secret:majakka_secret_key"),
         _with(password="secret:key"),  # environment variable MAJAKKA_SECRET_KEY
-        _with(password="secret:target.other.password"),
+        _with(password="secret:host.other.password"),
     ],
 )
 def test_bad_input_is_refused(client: TestClient, settings: Settings, body: dict[str, Any]) -> None:
-    assert client.post("/api/targets", json=body).status_code == 422
-    assert len(client.get("/api/targets").json()) == 1
+    assert client.post("/api/hosts", json=body).status_code == 422
+    assert len(client.get("/api/hosts").json()) == 1
     assert _vault(settings) == set()
 
 
 def test_key_with_a_passphrase_is_explained(client: TestClient) -> None:
-    r = client.post("/api/targets", json=_with(auth="key", ssh_key=LOCKED_KEY))
+    r = client.post("/api/hosts", json=_with(auth="key", ssh_key=LOCKED_KEY))
     assert "has a passphrase" in r.text
 
 
 def test_web_form(client: TestClient) -> None:
     c = client
-    page = _post(c, "/targets/new", FORM)
+    page = _post(c, "/hosts/new", FORM)
     assert "Saved Web 01." in page.text
-    assert str(page.url).endswith("/targets/web-01/host-keys")  # accept it next
-    assert 'href="/targets/web-01/edit"' in c.get("/targets").text
-    edit = c.get("/targets/web-01/edit").text
+    assert str(page.url).endswith("/hosts/web-01/host-keys")  # accept it next
+    assert 'href="/hosts/web-01/edit"' in c.get("/hosts").text
+    edit = c.get("/hosts/web-01/edit").text
     assert 'value="apt, lab"' in edit and 'value="2222"' in edit and "saved: leave empty" in edit
     assert KEY.splitlines()[1] not in edit
-    _post(c, "/targets/web-01/edit", {**FORM, "linux.ssh_key": "", "ping": "no"})
-    saved = c.get("/api/targets/web-01").json()
+    _post(c, "/hosts/web-01/edit", {**FORM, "linux.ssh_key": "", "ping": "no"})
+    saved = c.get("/api/hosts/web-01").json()
     assert (saved["ping"], saved["ping_status"]) == (False, None)
     key = _runtime(c).secrets.get(saved["secret_refs"]["ssh_key"]).reveal()
     assert asyncssh.import_private_key(key + "\n") == asyncssh.import_private_key(KEY)
-    assert "Deleted Web 01." in _post(c, "/targets/web-01/delete", {}).text
-    assert c.get("/targets/web-01/edit").status_code == 404
+    assert "Deleted Web 01." in _post(c, "/hosts/web-01/delete", {}).text
+    assert c.get("/hosts/web-01/edit").status_code == 404
 
 
 def test_web_form_shows_errors_and_keeps_the_input(client: TestClient) -> None:
-    r = _post(client, "/targets/new", {**FORM, "address": "two words"})
+    r = _post(client, "/hosts/new", {**FORM, "address": "two words"})
     assert r.status_code == 400
     assert "Address: enter a hostname" in r.text and 'value="two words"' in r.text
     assert KEY.splitlines()[1] not in r.text
-    r = _post(client, "/targets/new", {**FORM, "linux.username": "", "linux.port": "x"})
+    r = _post(client, "/hosts/new", {**FORM, "linux.username": "", "linux.port": "x"})
     assert "SSH username: enter a value" in r.text and "SSH port: enter a whole" in r.text
-    assert _post(client, "/targets/new", {**FORM, "ping": ""}).status_code == 400
-    r = _post(client, "/targets/new", {**FORM, "name": "t1"})
-    assert r.status_code == 400 and "already a target with the id t1" in r.text
-    assert client.post("/targets/new", data=FORM).status_code == 400  # no CSRF
+    assert _post(client, "/hosts/new", {**FORM, "ping": ""}).status_code == 400
+    r = _post(client, "/hosts/new", {**FORM, "name": "t1"})
+    assert r.status_code == 400 and "already a host with the id t1" in r.text
+    assert client.post("/hosts/new", data=FORM).status_code == 400  # no CSRF
 
 
-def test_readers_cannot_change_targets(reader_client: TestClient) -> None:
+def test_readers_cannot_change_hosts(reader_client: TestClient) -> None:
     c = reader_client
-    assert c.post("/api/targets", json=WEB01).status_code == 403
-    assert c.delete("/api/targets/t1").status_code == 403
-    assert c.get("/targets/new").status_code == 403
+    assert c.post("/api/hosts", json=WEB01).status_code == 403
+    assert c.delete("/api/hosts/t1").status_code == 403
+    assert c.get("/hosts/new").status_code == 403
     assert c.get("/plugins/apt/settings").status_code == 403
-    assert c.put("/api/plugins/apt/target-tags", json={"tags": []}).status_code == 403
+    assert c.put("/api/plugins/apt/tag", json={"tag": None}).status_code == 403
     assert "/plugins/apt/settings" not in c.get("/plugins").text
-    assert c.post("/targets/new").status_code == 403
-    assert "/targets/new" not in c.get("/targets").text
+    assert c.post("/hosts/new").status_code == 403
+    assert "/hosts/new" not in c.get("/hosts").text
 
 
 # ------------------------------------------------------------------ used by
-def _used_by(c: TestClient, target_id: str = "web-01") -> list[str]:
-    return c.get(f"/api/targets/{target_id}").json()["used_by"]  # type: ignore[no-any-return]
+def _used_by(c: TestClient, host_id: str = "web-01") -> list[str]:
+    return c.get(f"/api/hosts/{host_id}").json()["used_by"]  # type: ignore[no-any-return]
 
 
-def test_plugins_are_chosen_on_the_target_or_by_tag(client: TestClient) -> None:
+def test_plugins_are_chosen_on_the_host_or_claim_it_by_tag(client: TestClient) -> None:
     c, rt = client, _runtime(client)
-    form = c.get("/targets/new").text
+    form = c.get("/hosts/new").text
     assert 'name="plugins" value="apt"' in form and 'value="static_inventory"' not in form
-    _post(c, "/targets/new", {**FORM, "tags": "lab"})
+    _post(c, "/hosts/new", {**FORM, "tags": "lab"})
     assert _used_by(c) == []
-    assert _used_by(c, "t1") == ["apt"]  # the suggested tag, until it is changed
+    assert _used_by(c, "t1") == ["apt"]  # the default tag, until it is changed
 
-    # Ticked on the target.
-    _post(c, "/targets/web-01/edit", {**FORM, "tags": "lab", "plugins": "apt"})
+    # Ticked on the host.
+    _post(c, "/hosts/web-01/edit", {**FORM, "tags": "lab", "plugins": "apt"})
     assert _used_by(c) == ["apt"]
-    assert 'value="apt" checked' in c.get("/targets/web-01/edit").text
+    assert 'data-claims="apt"' in form
+    assert 'value="apt" checked' in c.get("/hosts/web-01/edit").text
     apt = rt.plugins.get("apt")
     assert apt is not None
-    assert {t.id for t in apt.ctx.targets()} == {"t1", "web-01"}
-    _post(c, "/targets/web-01/edit", {**FORM, "tags": "lab"})
+    assert {t.id for t in apt.ctx.hosts()} == {"t1", "web-01"}
+    _post(c, "/hosts/web-01/edit", {**FORM, "tags": "lab"})
     assert _used_by(c) == []
 
-    # By the plugin's own tags, which replace the suggested one.
-    assert "Suggested by the plugin: <code>apt</code>" in c.get("/plugins/apt/settings").text
-    assert "Saved" in _post(c, "/plugins/apt/settings", {"tags": "LAB, web,"}).text
+    # By another tag, which replaces the default one. Case does not matter.
+    assert "Default: <code>apt</code>" in c.get("/plugins/apt/settings").text
+    assert "Saved" in _post(c, "/plugins/apt/settings", {"tag": " LAB "}).text
     assert (_used_by(c), _used_by(c, "t1")) == (["apt"], [])
-    entry = c.get("/api/audit", params={"category": "settings"}).json()["entries"][0]
-    assert entry["detail"] == {"old": "apt", "new": "LAB, web"}
-    _post(c, "/plugins/apt/settings", {"tags": ""})
+    entry = c.get("/api/audit", params={"area": "settings"}).json()["entries"][0]
+    assert entry["detail"] == {"old": "apt", "new": "LAB"}
+    _post(c, "/plugins/apt/settings", {"tag": ""})
     assert _used_by(c) == []
-    r = _post(c, "/plugins/apt/settings", {"tags": "x" * 65})
-    assert r.status_code == 400 and "1 to 64" in r.text
-    assert c.put("/api/plugins/apt/target-tags", json={"tags": ["a,b"]}).status_code == 422
-    assert c.put("/api/plugins/static_inventory/target-tags", json={"tags": []}).status_code == 404
+    r = _post(c, "/plugins/apt/settings", {"tag": "x" * 65})
+    assert r.status_code == 400 and "up to 64" in r.text
+    assert c.put("/api/plugins/apt/tag", json={"tag": "a,b"}).status_code == 422
+    assert c.put("/api/plugins/static_inventory/tag", json={"tag": "x"}).status_code == 404
     assert c.get("/plugins/static_inventory/settings").status_code == 404
 
 
-def test_plugin_tags_survive_a_restart(client: TestClient, settings: Settings) -> None:
-    body = {"tags": ["web"]}
-    assert client.put("/api/plugins/apt/target-tags", json=body).json() == body
+def test_the_plugin_tag_survives_a_restart(client: TestClient, settings: Settings) -> None:
+    body = {"tag": "web"}
+    assert client.put("/api/plugins/apt/tag", json=body).json() == body
     with TestClient(create_app(settings)) as again:
-        assert _runtime(again).target_use.tags("apt") == ["web"]
+        assert _runtime(again).host_use.tag("apt") == "web"
 
 
 def test_jobs_only_use_chosen_plugins(client: TestClient) -> None:
     c, rt = client, _runtime(client)
-    c.post("/api/targets", json={**WEB01, "id": "web-01", "tags": []})
+    c.post("/api/hosts", json={**WEB01, "id": "web-01", "tags": []})
 
     def provider() -> Any:
-        target = rt.inventory.get("web-01")
-        return c.portal.call(rt.jobs._provider_for, target)  # type: ignore[union-attr]
+        host = rt.inventory.get("web-01")
+        return c.portal.call(rt.jobs._provider_for, host)  # type: ignore[union-attr]
 
     assert provider() is None
-    c.put("/api/targets/web-01", json={**WEB01, "tags": [], "plugins": ["apt"]})
+    c.put("/api/hosts/web-01", json={**WEB01, "tags": [], "plugins": ["apt"]})
     assert provider() is rt.plugins.get("apt")
 
 
 def test_a_chosen_plugin_that_is_not_loaded_stays_chosen(client: TestClient) -> None:
     c, rt = client, _runtime(client)
-    _post(c, "/targets/new", {**FORM, "tags": "", "plugins": "apt"})
+    _post(c, "/hosts/new", {**FORM, "tags": "", "plugins": "apt"})
     del rt.plugins.plugins["apt"]
-    assert "apt (not loaded)" in c.get("/targets/web-01/edit").text
-    _post(c, "/targets/web-01/edit", {**FORM, "tags": "", "plugins": "apt"})
-    saved = c.get("/api/targets/web-01").json()
+    assert "apt (not enabled)" in c.get("/hosts/web-01/edit").text
+    _post(c, "/hosts/web-01/edit", {**FORM, "tags": "", "plugins": "apt"})
+    saved = c.get("/api/hosts/web-01").json()
     assert (saved["plugins"], saved["used_by"]) == (["apt"], [])
 
 
-# ------------------------------------------------------------------ kinds from plugins
+# ------------------------------------------------------------------ OS types from plugins
 class NasPlugin(Plugin):
     manifest = PluginManifest(
         id="nas",
-        name="NAS",
+        short_name="nas",
+        long_name="NAS",
         version="1",
-        target_kinds=[
-            TargetKindSpec(
+        os_types=[
+            OSTypeSpec(
                 id="nas",
                 label="Storage box",
                 transport="https",
                 fields=[
-                    KindField(name="token", label="Token", type=FieldType.SECRET, required=True),
-                    KindField(name="pool", label="Pool", default="tank"),
+                    InputField(name="token", label="Token", type=FieldType.SECRET, required=True),
+                    InputField(name="pool", label="Pool", default="tank"),
                 ],
             )
         ],
     )
 
 
-def test_kind_from_a_plugin(client: TestClient) -> None:
+def test_os_type_from_a_plugin(client: TestClient) -> None:
     c, rt = client, _runtime(client)
-    assert {k["id"] for k in c.get("/api/target-kinds").json()} == {"linux", "windows"}
+    assert {k["id"] for k in c.get("/api/os-types").json()} == {"linux", "windows"}
     rt.plugins.plugins["nas"] = LoadedPlugin(NasPlugin(None), "test", set())  # type: ignore[arg-type]
-    form = c.get("/targets/new").text
+    form = c.get("/hosts/new").text
     assert "Storage box settings" in form and 'name="nas.token"' in form
-    data = {"name": "nas01", "address": "192.0.2.30", "kind": "nas", "ping": "no"}
-    assert "Token: enter a value" in _post(c, "/targets/new", data).text
-    _post(c, "/targets/new", {**data, "nas.token": "abc"})
-    made = c.get("/api/targets/nas01").json()
+    data = {"name": "nas01", "address": "192.0.2.30", "os_type": "nas", "ping": "no"}
+    assert "Token: enter a value" in _post(c, "/hosts/new", data).text
+    _post(c, "/hosts/new", {**data, "nas.token": "abc"})
+    made = c.get("/api/hosts/nas01").json()
     assert made["settings"] == {"pool": "tank"}
     assert rt.secrets.get(made["secret_refs"]["token"]).reveal() == "abc"
 
-    # Without the plugin the target stays, and can still be deleted.
+    # Without the plugin the host stays, and can still be deleted.
     del rt.plugins.plugins["nas"]
-    c.post("/api/targets/refresh")
-    assert "nas (plugin not loaded)" in c.get("/targets").text
-    assert "Choose a kind" in c.get("/targets/nas01/edit").text
-    assert c.delete("/api/targets/nas01").status_code == 204
+    c.post("/api/hosts/refresh")
+    assert "nas (plugin not loaded)" in c.get("/hosts").text
+    assert "Choose an OS type" in c.get("/hosts/nas01/edit").text
+    assert c.delete("/api/hosts/nas01").status_code == 204
 
 
-def test_kind_declarations_are_checked() -> None:
-    secret = KindField(name="a", label="A", type=FieldType.SECRET)
+def test_os_type_declarations_are_checked() -> None:
+    secret = InputField(name="a", label="A", type=FieldType.SECRET)
     with pytest.raises(ValueError, match="twice"):
-        TargetKindSpec(id="x", label="X", fields=[secret, secret])
+        OSTypeSpec(id="x", label="X", fields=[secret, secret])
     with pytest.raises(ValueError, match="earlier select"):
-        TargetKindSpec(
-            id="x", label="X", fields=[KindField(name="b", label="B", when={"auth": "key"})]
+        OSTypeSpec(
+            id="x", label="X", fields=[InputField(name="b", label="B", when={"auth": "key"})]
         )
     with pytest.raises(ValueError, match="choices"):
-        KindField(name="b", label="B", type=FieldType.SELECT)
+        InputField(name="b", label="B", type=FieldType.SELECT)
 
 
 # ------------------------------------------------------------------ ping
@@ -384,16 +386,16 @@ def test_ping_health(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> Non
 
     def check() -> dict[str, Any]:
         c.portal.call(rt.pings.check_all)  # type: ignore[union-attr]
-        return {t["id"]: t["ping_status"] for t in c.get("/api/targets").json()}
+        return {t["id"]: t["ping_status"] for t in c.get("/api/hosts").json()}
 
-    c.post("/api/targets", json={**WEB01, "name": "up"})
-    c.post("/api/targets", json={**WEB01, "name": "down", "address": "192.0.2.11"})
+    c.post("/api/hosts", json={**WEB01, "name": "up"})
+    c.post("/api/hosts", json={**WEB01, "name": "down", "address": "192.0.2.11"})
     found = check()
     assert found["t1"] is None  # not asked for
     assert (found["up"]["state"], found["up"]["latency_ms"]) == ("up", 1.2)
     assert (found["down"]["state"], found["down"]["message"]) == ("down", "No reply")
     assert check()["up"]["since"] == found["up"]["since"]
-    page = c.get("/targets").text
+    page = c.get("/hosts").text
     assert "1.2 ms" in page and 'title="No reply"' in page and ">off<" in page
 
     async def refused(address: str) -> tuple[float | None, str]:

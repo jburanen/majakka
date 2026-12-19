@@ -1,6 +1,7 @@
 """Service accounts on real, throwaway machines. Skipped unless they are given:
 
-MAJAKKA_TEST_MACHINES='[{"kind": "linux", "address": "...", "username": "...", "password": "..."}]'
+MAJAKKA_TEST_MACHINES='[{"os_type": "linux", "address": "...", "username": "...",
+  "password": "..."}]'
 
 Creates, changes and leaves behind an account: never use a machine that matters.
 scripts/test-bootstrap.sh starts containers for it.
@@ -42,13 +43,13 @@ def remote_client(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_bootstrap(client: TestClient, m: dict[str, str]) -> None:
     c = client
     rt: Runtime = c.app.state.runtime  # type: ignore[attr-defined]
-    target = {"id": "m", "name": "m", "address": m["address"], "kind": m["kind"], "ping": False}
-    r = c.post("/api/targets", json={**target, "credentials_later": True})
+    host = {"id": "m", "name": "m", "address": m["address"], "os_type": m["os_type"], "ping": False}
+    r = c.post("/api/hosts", json={**host, "credentials_later": True})
     assert r.status_code == 201, r.text
-    if m["kind"] == "linux":
-        offered = c.post("/api/targets/m/host-keys/scan").json()
+    if m["os_type"] == "linux":
+        offered = c.post("/api/hosts/m/host-keys/scan").json()
         keys = [k["public_key"] for k in offered]
-        assert c.put("/api/targets/m/host-keys", json={"keys": keys}).status_code == 204
+        assert c.put("/api/hosts/m/host-keys", json={"keys": keys}).status_code == 204
 
     def bootstrap(**change: Any) -> Any:
         body = {
@@ -59,7 +60,7 @@ def test_bootstrap(client: TestClient, m: dict[str, str]) -> None:
             "admin_ssh_key": m.get("ssh_key", ""),
             **change,
         }
-        return c.post("/api/targets/m/bootstrap", json=body)
+        return c.post("/api/hosts/m/bootstrap", json=body)
 
     def run(command: str, *, sudo: bool = False) -> Any:
         async def connected() -> Any:
@@ -80,7 +81,7 @@ def test_bootstrap(client: TestClient, m: dict[str, str]) -> None:
     r = bootstrap()
     assert r.status_code == 422 and "already an account" in r.text
 
-    if m["kind"] == "linux":
+    if m["os_type"] == "linux":
         assert run("id -un").stdout.strip() == "majakka-test"
         assert run("id -u; cat", sudo=True).stdout.strip() == "0"  # stdin is empty
         assert run("stat -c %a .ssh .ssh/authorized_keys").stdout.split() == ["700", "600"]
@@ -94,7 +95,7 @@ def test_bootstrap(client: TestClient, m: dict[str, str]) -> None:
     assert r.status_code == 200, r.text
     after = {name: rt.secrets.get(ref).reveal() for name, ref in r.json()["secret_refs"].items()}
     assert all(before[name] != after[name] for name in before)
-    if m["kind"] == "linux":
+    if m["os_type"] == "linux":
         assert run("wc -l < .ssh/authorized_keys").stdout.strip() == "1"
         assert not run("id -u", sudo=True).ok
     else:

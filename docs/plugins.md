@@ -6,20 +6,25 @@ plugin can do with structural `isinstance` checks, so there is nothing to
 register beyond the plugin itself.
 
 ```python
-from majakka.core.models import Target, PendingUpdate, PatchOptions, PatchResult
-from majakka.core.plugins import Plugin, PluginManifest, PluginTier
+from majakka.core.models import Host, PendingUpdate, PatchOptions, PatchResult
+from majakka.core.plugins import ActionSpec, Plugin, PluginManifest, PluginTier
 
 
 class MyPlugin(Plugin):
     manifest = PluginManifest(
         id="my_plugin",  # lowercase, [a-z0-9_]
-        name="My plugin",
+        short_name="my-plugin",  # in the sidebar and the logs
+        long_name="My plugin",  # everywhere else; may be the same
         version="0.1.0",
         tier=PluginTier.MODULAR,  # or CORE for plugins that ship as core features
-        api_version="3.0",  # PLUGIN_API_VERSION this was written for
+        api_version="4.0",  # PLUGIN_API_VERSION this was written for
         requires=[],  # other plugin ids that must load first
-        uses_targets=True,  # only if it works with targets
-        suggested_tag="my-tag",  # optional, see "Using targets"
+        uses_hosts=True,  # only if it works with hosts
+        default_tag="my-tag",  # optional, see "Using hosts"
+        actions=[  # everything the plugin can do, see "Actions"
+            ActionSpec(short_name="check", name="Check for updates", uses_hosts=True),
+            ActionSpec(short_name="apply", name="Install updates", uses_hosts=True),
+        ],
     )
 
     async def setup(self) -> None: ...  # optional
@@ -30,83 +35,141 @@ class MyPlugin(Plugin):
     async def panel(self, panel_id: str) -> PanelContent: ...
     async def panel_action(self, panel_id, action, params) -> ActionResult: ...
 
+    # Actions that workflows can use: only if the manifest has some
+    async def run_action(self, action, host, inputs) -> ActionResult: ...
+
     # PatchProvider capability
-    async def supports(self, target: Target) -> bool: ...
-    async def check(self, target: Target) -> list[PendingUpdate]: ...
-    async def apply(self, target: Target, options: PatchOptions) -> PatchResult: ...
+    async def supports(self, host: Host) -> bool: ...
+    async def check(self, host: Host) -> list[PendingUpdate]: ...
+    async def apply(self, host: Host, options: PatchOptions) -> PatchResult: ...
 
 
 PLUGIN = MyPlugin  # needed for drop-in loading
 ```
+
+The short name has up to 24 letters, digits, `-` or `_`. A plugin does not load if
+another one has the same short name, or if it is the first part of one of Majakka's own
+[log names](architecture.md#logs), such as `host` or `auth`.
 
 ## What a plugin gets: `self.ctx`
 
 | Attribute | Use |
 |---|---|
 | `ctx.config` | This plugin's block from `plugins.config.<id>` in `majakka.yaml` |
-| `ctx.secrets` | `get(name)` returns `SecretValue` (call `.reveal()` only at the point of use). For a target's secret: `get(target.secret_refs["password"])` |
-| `ctx.transports` | `await ctx.transports.open(target)` returns a `Transport`. Use it as `async with`, then `await t.run(cmd, sudo=True)`. On Windows targets, `cmd` is PowerShell and `sudo` has no effect |
-| `ctx.targets()` | The targets this plugin is to use now, see [Using targets](#using-targets) |
+| `ctx.secrets` | `get(name)` returns `SecretValue` (call `.reveal()` only at the point of use). For a host's secret: `get(host.secret_refs["password"])` |
+| `ctx.transports` | `await ctx.transports.open(host)` returns a `Transport`. Use it as `async with`, then `await t.run(cmd, sudo=True)`. On Windows hosts, `cmd` is PowerShell and `sudo` has no effect |
+| `ctx.hosts()` | The hosts this plugin is to use now, see [Using hosts](#using-hosts) |
+| `ctx.record` | `await record(action, host=None, success=True, **detail)` adds an entry to the activity log, see [Actions](#actions) |
 | `ctx.events` | `subscribe(prefix, handler)`, `await publish(Event(...))` |
 | `ctx.toast` | `toast(message, level=ToastLevel.INFO, persistent=False)` shows a short message in the web UI, see [Toasts](#toasts) |
 | `ctx.logger` | structlog logger bound to the plugin id |
 
-## Using targets
+## Using hosts
 
-A plugin that works with targets sets `uses_targets=True` in its manifest. Patch
+A plugin that works with hosts sets `uses_hosts=True` in its manifest. Patch
 providers and health checkers must, or they do not load. Other plugins, such as
-notifiers, leave it out and are not offered on targets.
+notifiers, leave it out. They are then not offered on hosts and have no tag.
 
-The user decides which targets a plugin gets. Either is enough:
+The user decides which hosts a plugin gets. Either is enough:
 
-- It is ticked under **Used by** on the target.
-- The target has one of the plugin's tags, set under **Plugins → Settings**. Until
-  the user changes them, `suggested_tag` is the only one. Leave it out to suggest none.
+- The plugin is ticked on the host.
+- The host has the plugin's tag, which claims it. There is one tag per plugin, set
+  under **Plugins → Settings**. Until the user changes it, it is `default_tag`.
+  Leave that out to ship without one.
 
-Call `self.ctx.targets()` when you need them, not in `setup()`: the list is still
-empty then, and changes later. Core only passes a patch provider targets it is to
-use, and then asks `supports()` whether it can.
+Call `self.ctx.hosts()` when you need them, not in `setup()`: the list is still
+empty then, and changes later. Core only passes a plugin hosts it is to use. A patch
+provider is then asked with `supports()` whether it can.
 
-## Target kinds
+## Actions
 
-Every target has a kind: `linux`, `windows`, or one from a plugin. A kind lists the
-settings a target needs. Majakka draws the form, checks the input (also from the
+List everything the plugin can do in `actions`. The activity log names each action
+`<plugin short name>.<action short name>`, for example `apt.check`.
+
+```python
+# in the manifest:
+actions = [
+    ActionSpec(
+        short_name="add_record",  # lowercase, [a-z0-9_], a verb first
+        name="Add a DNS record",
+        description="Shown in the list of actions for workflows",
+        uses_hosts=True,  # runs once per host; without it, once and with host=None
+        workflow=True,  # can be a step in workflows
+        inputs=[
+            InputField(name="hostname", label="Hostname", required=True),
+            InputField(name="ttl", label="TTL", type=FieldType.NUMBER, default=3600, min=60),
+        ],
+        timeout_seconds=60,  # per host; an hour by default
+    ),
+    ActionSpec(short_name="rescan", name="Scan again"),  # only for a panel button
+]
+
+
+# in the plugin, for the ones with workflow=True:
+async def run_action(self, action, host, inputs):
+    ...  # inputs are already checked against the fields
+    return ActionResult(message="Added.", output="Optional longer text for the job page")
+```
+
+- **Workflows** offer the actions with `workflow=True`. To stop a workflow, return
+  `ActionResult(ok=False, message=...)` or raise.
+- **Inputs** use the fields described under [OS types](#os-types), but cannot be
+  secrets: use the credentials of the host. If an earlier step of a workflow has an
+  input with the same `name` and type, also from another plugin, its value is filled
+  in. Use the common names `hostname`, `domain`, `ip_address`, `username` and `port` so
+  that this works between plugins.
+- **Logging:** core logs workflow steps, panel buttons, and checks and updates by
+  patch providers. Call `ctx.record()` for what the plugin does by itself, such as on an
+  event. The action must be in the manifest. Inputs and messages are
+  logged, so never put secrets in them.
+- A patch provider must list the actions `check` and `apply`.
+
+## A page in the sidebar
+
+With `sidebar=True` the plugin gets an entry in the sidebar, under its short name. Its
+page shows all the plugin's [panels](#dashboard-panels), so it needs at least one. Use
+it if people will open the plugin often.
+
+## OS types
+
+Every host has an OS type: `linux`, `windows`, or one from a plugin. It lists the
+settings a host needs. Majakka draws the form, checks the input (also from the
 API) and stores the secrets encrypted.
 
 ```python
-from majakka.core.plugins import FieldType, KindField, TargetKindSpec
+from majakka.core.plugins import FieldType, InputField, OSTypeSpec
 
 # in the manifest:
-target_kinds = [
-    TargetKindSpec(
+os_types = [
+    OSTypeSpec(
         id="nas",
         label="NAS",
         description="Uses the HTTPS API.",
         transport="https",
         fields=[
-            KindField(
+            InputField(
                 name="auth",
                 label="Sign in with",
                 type=FieldType.SELECT,
                 choices={"token": "API token", "password": "Password"},
                 default="token",
             ),
-            KindField(
+            InputField(
                 name="token",
                 label="API token",
                 type=FieldType.SECRET,
                 required=True,
                 when={"auth": "token"},  # only asked for with this choice
             ),
-            KindField(name="username", label="Username", required=True, when={"auth": "password"}),
-            KindField(
+            InputField(name="username", label="Username", required=True, when={"auth": "password"}),
+            InputField(
                 name="password",
                 label="Password",
                 type=FieldType.SECRET,
                 required=True,
                 when={"auth": "password"},
             ),
-            KindField(
+            InputField(
                 name="port", label="Port", type=FieldType.NUMBER, default=443, min=1, max=65535
             ),
         ],
@@ -114,18 +177,18 @@ target_kinds = [
 ]
 
 # in the plugin:
-if target.kind == "nas":
-    port = target.settings["port"]
-    token = self.ctx.secrets.get(target.secret_refs["token"]).reveal()
+if host.os_type == "nas":
+    port = host.settings["port"]
+    token = self.ctx.secrets.get(host.secret_refs["token"]).reveal()
 ```
 
 - Field types: `TEXT`, `NUMBER`, `BOOL`, `SELECT`, and the secrets `SECRET`,
   `SECRET_TEXT` (more than one line) and `SSH_KEY` (a private key, checked on entry).
 - Fields named `username`, `port` and `auth`, and the first secret, also fill
-  `target.connection`. A kind with `transport="ssh"` and the same field names as
+  `host.connection`. An OS type with `transport="ssh"` and the same field names as
   Linux (`ssh_key` and `password`) therefore works with `ctx.transports`.
-- A plugin does not load if one of its kinds already exists, so use a specific id.
-- A new field type is a core change: see `core/plugins/kinds.py`.
+- A plugin does not load if one of its OS types already exists, so use a specific id.
+- A new field type is a core change: see `core/plugins/fields.py`.
 
 ## Dashboard panels
 
@@ -153,7 +216,7 @@ panels = [
         width=4,
         height=4,  # size when added: columns out of 12, and rows
         refresh_seconds=60,  # optional: reload while the dashboard is open
-        actions=["rescan"],  # every action its buttons can trigger
+        actions=["rescan"],  # what its buttons can trigger, from the manifest's actions
     )
 ]
 
@@ -199,7 +262,7 @@ change: see `core/plugins/panels.py`.
 - `panel()` runs every time someone's dashboard loads the panel, with a 10
   second limit. Return data you already have instead of contacting hosts.
 - Only read-write users see buttons and can trigger actions. Each press goes in
-  the audit log, with the names of its `params` but not their values.
+  the activity log, with the names of its `params` but not their values.
 - `params` comes from the browser, so check it before use.
 - `panel_action()` has a 30 second limit. Start longer work in the background.
 - If a panel fails, only that panel shows an error.
@@ -249,9 +312,9 @@ per plugin, and are gone after a restart.
 Choose which plugins load in `majakka.yaml`, using `plugins.enabled` and
 `plugins.disabled`.
 
-## Target prerequisites (SSH-based providers)
+## Host prerequisites (SSH-based providers)
 
-Let Majakka [create its account](secrets.md#service-accounts) on the target, or create one
+Let Majakka [create its account](secrets.md#service-accounts) on the host, or create one
 yourself with key-based auth and the narrowest sudo rule that works, for example:
 
 ```

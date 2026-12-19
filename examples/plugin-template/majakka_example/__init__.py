@@ -2,16 +2,20 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from fastapi import APIRouter
 
-from majakka.core.models import Event, ToastLevel
+from majakka.core.models import Event, Host, ToastLevel
 from majakka.core.plugins import (
     ActionResult,
+    ActionSpec,
     Button,
     Buttons,
     Chart,
     Diagram,
     Edge,
+    InputField,
     Node,
     PanelContent,
     PanelSpec,
@@ -30,10 +34,23 @@ from majakka.core.plugins import (
 class ExamplePlugin(Plugin):
     manifest = PluginManifest(
         id="example",
-        name="Example plugin",
-        version="0.1.0",
+        short_name="example",  # in the sidebar, and in the logs as "example.clear"
+        long_name="Example plugin",
+        version="0.2.0",
         description="Logs job events; demonstrates the plugin API.",
         tier=PluginTier.MODULAR,
+        # Everything this plugin can do. Those with workflow=True can be used in workflows.
+        actions=[
+            ActionSpec(short_name="clear", name="Clear the events"),
+            ActionSpec(
+                short_name="greet",
+                name="Say hello",
+                description="Shows a message in the web UI.",
+                workflow=True,
+                inputs=[InputField(name="who", label="Who to greet", required=True)],
+            ),
+        ],
+        sidebar=True,  # a page with the panels below
         # Leave out `panels` if your plugin has nothing for the dashboard.
         panels=[
             PanelSpec(
@@ -103,6 +120,13 @@ class ExamplePlugin(Plugin):
     ) -> ActionResult:
         self.seen.clear()
         return ActionResult(message="Cleared.")
+
+    async def run_action(
+        self, action: str, host: Host | None, inputs: dict[str, Any]
+    ) -> ActionResult:
+        # Only "greet" has workflow=True. host is None: it does not use hosts.
+        self.ctx.toast(f"Hello, {inputs['who']}!")
+        return ActionResult(message="Greeted.")
 
     def router(self) -> APIRouter:
         r = APIRouter()

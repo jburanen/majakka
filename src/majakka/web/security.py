@@ -11,7 +11,7 @@ from pydantic import ValidationError
 from starlette.middleware.sessions import SessionMiddleware
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from majakka.core import audit
+from majakka.core import logbook
 from majakka.core.auth.models import Principal, Role
 from majakka.core.proxies import ProxyService
 
@@ -48,8 +48,8 @@ class ForwardedClient:
             scope["scheme"] = scheme
 
 
-class AuditContext:
-    """Start each request with a clean audit context: its address, no user yet."""
+class LogContext:
+    """Start each request with a clean log context: its address, no user yet."""
 
     def __init__(self, app: ASGIApp) -> None:
         self.app = app
@@ -57,7 +57,7 @@ class AuditContext:
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] == "http":
             client = scope.get("client")
-            audit.begin_request(client[0] if client else None)
+            logbook.begin_request(client[0] if client else None)
         await self.app(scope, receive, send)
 
 
@@ -168,7 +168,7 @@ async def current_principal(request: Request) -> Principal | None:
             request.session[SESSION_KEY] = principal.model_dump(mode="json")
     request.state.principal = principal
     if principal is not None:
-        audit.set_actor(principal.username)
+        logbook.set_actor(principal.username)
     return principal
 
 

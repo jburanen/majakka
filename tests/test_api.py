@@ -18,9 +18,9 @@ def test_bundled_plugins_load(client: TestClient) -> None:
 
 
 def test_static_inventory(client: TestClient) -> None:
-    targets = client.get("/api/targets").json()
-    assert [t["id"] for t in targets] == ["t1"]
-    assert targets[0]["connection"]["username"] == "tester"
+    hosts = client.get("/api/hosts").json()
+    assert [t["id"] for t in hosts] == ["t1"]
+    assert hosts[0]["connection"]["username"] == "tester"
 
 
 def test_index_page(client: TestClient) -> None:

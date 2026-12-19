@@ -24,7 +24,7 @@ def toast_json(rt: Runtime, toast: Toast) -> dict[str, Any]:
     plugin = rt.plugins.get(toast.source)
     return {
         "id": toast.id,
-        "source": plugin.manifest.name if plugin else "",
+        "source": plugin.manifest.long_name if plugin else "",
         "message": toast.message,
         "level": toast.level.value,
         "persistent": toast.persistent,

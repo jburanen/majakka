@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 
 
 class Connection(BaseModel):
-    """How to reach a target. Contains references to secrets, never secrets."""
+    """How to reach a host. Contains references to secrets, never secrets."""
 
     transport: str = "ssh"  # ssh | https | winrm | plugin-defined
     address: str  # hostname or IP
@@ -28,25 +28,25 @@ class Connection(BaseModel):
     options: dict[str, Any] = Field(default_factory=dict)
 
 
-class Target(BaseModel):
-    """Something Majakka watches and/or patches."""
+class Host(BaseModel):
+    """A system with an OS that Majakka connects to."""
 
     id: str
     name: str
-    kind: str = "linux"  # the id of a TargetKindSpec: linux, windows or from a plugin
+    os_type: str = "linux"  # the id of an OSTypeSpec: linux, windows or from a plugin
     connection: Connection  # made from the settings, for transports
     ping: bool = False  # check regularly whether it answers
     tags: list[str] = Field(default_factory=list)
-    # Ids of plugins chosen on the target. Others use it because of a tag.
+    # Ids of plugins chosen on the host. Others use it because it has their tag.
     plugins: list[str] = Field(default_factory=list)
     groups: list[str] = Field(default_factory=list)
-    # The values of the kind's fields. Secret fields are in secret_refs instead:
+    # The values of the OS type's fields. Secret fields are in secret_refs instead:
     # field name -> the name to pass to ctx.secrets.get().
     settings: dict[str, Any] = Field(default_factory=dict)
     secret_refs: dict[str, str] = Field(default_factory=dict)
     # Facts discovered at runtime (os family, version, ...). Not persisted config.
     facts: dict[str, Any] = Field(default_factory=dict)
-    # Which inventory source produced this target.
+    # Which inventory source produced this host.
     source: str = "static"
 
 
@@ -74,7 +74,7 @@ class PatchOptions(BaseModel):
 
 
 class PatchResult(BaseModel):
-    target_id: str
+    host_id: str
     success: bool
     applied: list[PendingUpdate] = Field(default_factory=list)
     reboot_required: bool = False
@@ -91,7 +91,7 @@ class HealthStatus(StrEnum):
 
 
 class HealthCheck(BaseModel):
-    target_id: str
+    host_id: str
     check: str
     status: HealthStatus
     message: str = ""
@@ -109,8 +109,8 @@ class ToastLevel(StrEnum):
 class Event(BaseModel):
     """Something that happened. Published on the event bus; notifiers subscribe."""
 
-    type: str  # e.g. "job.completed", "patch.failed", "target.unreachable"
+    type: str  # e.g. "job.completed", "patch.failed", "host.unreachable"
     source: str  # "core" or a plugin id
-    target_id: str | None = None
+    host_id: str | None = None
     data: dict[str, Any] = Field(default_factory=dict)
     occurred_at: datetime = Field(default_factory=lambda: datetime.now(UTC))

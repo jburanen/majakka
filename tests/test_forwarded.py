@@ -108,7 +108,7 @@ def test_settings_page(client: TestClient, settings: Settings) -> None:
     page = _save(c, "listed", "192.0.2.10\n198.51.100.0/24, 192.0.2.10").text
     assert "Reverse proxy setting saved." in page and "sent, but ignored" in page
     assert "<code>203.0.113.7</code>" not in page  # applies at once
-    entry = c.get("/api/audit", params={"category": "settings"}).json()["entries"][0]
+    entry = c.get("/api/audit", params={"area": "settings"}).json()["entries"][0]
     assert entry["detail"] == {"old": "any private address", "new": "192.0.2.10, 198.51.100.0/24"}
     for bad in ("", "proxy.example.lan", "192.0.2.10/24"):
         assert _save(c, "listed", bad).status_code == 400

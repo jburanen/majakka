@@ -23,7 +23,7 @@
         <h2><span class="label">{{ section.label }}</span></h2>
         {% for item in section.entries %}
         <a class="nav-item" href="{{ item.href }}" title="{{ item.label }}"
-           {%- if item.is_active(request.url.path) %} aria-current="page"{% endif %}>
+           {%- if item == nav_active %} aria-current="page"{% endif %}>
           {{ icon(item.icon) }}<span class="label">{{ item.label }}</span></a>
         {% endfor %}
       </div>

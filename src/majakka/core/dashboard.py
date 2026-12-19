@@ -15,11 +15,11 @@ from typing import Any
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 
-from majakka.core.audit import AuditLog
 from majakka.core.auth.models import Principal
 from majakka.core.db import DashboardRecord, Database, JobRecord
 from majakka.core.inventory import InventoryService
-from majakka.core.jobs import JobStatus
+from majakka.core.jobs import JobStatus, job_title
+from majakka.core.logbook import ActivityLog, AuditLog
 from majakka.core.models import HealthStatus
 from majakka.core.plugins.manager import PluginManager
 from majakka.core.plugins.panels import (
@@ -50,13 +50,12 @@ JOB_STATUS = {
     JobStatus.PARTIAL: HealthStatus.WARNING,
     JobStatus.FAILED: HealthStatus.CRITICAL,
 }
-JOB_KINDS = {"patch.check": "Check for updates", "patch.apply": "Apply updates"}
 
 CORE_PANELS = (
     PanelSpec(
         id="overview",
         title="Overview",
-        description="Targets, jobs and plugins at a glance.",
+        description="Hosts, jobs and plugins at a glance.",
         min_width=320,
         width=12,
         height=2,
@@ -72,9 +71,9 @@ CORE_PANELS = (
         refresh_seconds=15,
     ),
     PanelSpec(
-        id="targets",
-        title="Targets",
-        description="How many targets there are of each kind.",
+        id="hosts",
+        title="Hosts",
+        description="How many hosts there are of each OS type.",
         min_width=240,
         width=4,
         height=5,
@@ -108,12 +107,18 @@ class PanelError(Exception):
 
 class DashboardService:
     def __init__(
-        self, db: Database, plugins: PluginManager, inventory: InventoryService, audit: AuditLog
+        self,
+        db: Database,
+        plugins: PluginManager,
+        inventory: InventoryService,
+        audit: AuditLog,
+        activity: ActivityLog,
     ) -> None:
         self._db = db
         self._plugins = plugins
         self._inventory = inventory
         self._audit = audit
+        self._activity = activity
 
     # ------------------------------------------------------------------ panels
     def available(self, principal: Principal) -> dict[str, AvailablePanel]:
@@ -122,7 +127,7 @@ class DashboardService:
         for plugin_id, loaded in self._plugins.plugins.items():
             if principal.can_read(plugin_id):
                 m = loaded.instance.manifest
-                found += [AvailablePanel(plugin_id, m.name, s) for s in m.panels]
+                found += [AvailablePanel(plugin_id, m.long_name, s) for s in m.panels]
         return {p.key: p for p in found}
 
     async def content(self, panel: AvailablePanel) -> PanelContent:
@@ -148,14 +153,20 @@ class DashboardService:
             plugin = self._plugins.plugins[panel.source].instance
             return await plugin.panel_action(panel.spec.id, action, params)
 
-        subject = f"{panel.key}/{action}"
+        label = "inventory.refresh"
+        if panel.source != CORE:
+            m = self._plugins.plugins[panel.source].instance.manifest
+            label = f"{m.short_name}.{action}"
         try:
             result = await self._guard(panel, run, ActionResult, ACTION_TIMEOUT)
         except PanelError:
-            await self._audit.record("panel.action", subject, success=False)
+            await self._activity.record(label, success=False, detail={"panel": panel.spec.title})
             raise
         # Values stay out of the log: core can't know whether one is sensitive.
-        await self._audit.record("panel.action", subject, success=result.ok, params=sorted(params))
+        detail: dict[str, Any] = {"panel": panel.spec.title}
+        if params:
+            detail["params"] = sorted(params)
+        await self._activity.record(label, success=result.ok, detail=detail)
         return result
 
     @staticmethod
@@ -205,7 +216,7 @@ class DashboardService:
         async with self._db.session() as s:
             await s.merge(DashboardRecord(owner=principal.key, panels=panels))
             await s.commit()
-        await self._audit.record("dashboard.changed", panels=len(placements))
+        await self._audit.record("dashboard.edit", panels=len(placements))
 
     async def reset_layout(self, principal: Principal) -> None:
         async with self._db.session() as s:
@@ -214,7 +225,7 @@ class DashboardService:
                 return
             await s.delete(rec)
             await s.commit()
-        await self._audit.record("dashboard.changed", reset=True)
+        await self._audit.record("dashboard.edit", reset=True)
 
     # ------------------------------------------------------------------ built-in panels
     async def _core_panel(self, panel_id: str) -> PanelContent:
@@ -222,13 +233,13 @@ class DashboardService:
             return await self._overview()
         if panel_id == "jobs":
             return await self._recent_jobs()
-        kinds = Counter(self._inventory.kinds.label(t.kind) for t in self._inventory.all())
+        types = Counter(self._inventory.os_types.label(t.os_type) for t in self._inventory.all())
         return PanelContent(
             blocks=[
                 Table(
-                    columns=["Kind", "Targets"],
-                    rows=[[k, n] for k, n in kinds.most_common()],
-                    empty="No targets yet. Add some on the Targets page.",
+                    columns=["OS type", "Hosts"],
+                    rows=[[k, n] for k, n in types.most_common()],
+                    empty="No hosts yet. Add some on the Hosts page.",
                 ),
                 Buttons(items=[Button(action="refresh", label="Refresh inventory")]),
             ]
@@ -236,7 +247,7 @@ class DashboardService:
 
     async def _core_action(self) -> ActionResult:
         await self._inventory.refresh()
-        return ActionResult(message=f"Inventory refreshed: {len(self._inventory.all())} target(s).")
+        return ActionResult(message=f"Inventory refreshed: {len(self._inventory.all())} host(s).")
 
     async def _count_jobs(self, *where: Any) -> int:
         async with self._db.session() as s:
@@ -253,10 +264,10 @@ class DashboardService:
         bad = HealthStatus.CRITICAL
         items = [
             Stat(
-                label="Targets",
+                label="Hosts",
                 value=len(self._inventory.all()),
                 note="in inventory",
-                href="/targets",
+                href="/hosts",
             ),
             Stat(label="Active jobs", value=active, note="queued or running", href="/jobs"),
             Stat(
@@ -283,21 +294,21 @@ class DashboardService:
         return PanelContent(
             blocks=[
                 Table(
-                    columns=["Job", "Status", "Targets", "Requested by", "Created"],
+                    columns=["Job", "Status", "Hosts", "Requested by", "Created"],
                     rows=[
                         [
-                            Cell(text=JOB_KINDS.get(j.kind, j.kind), href=f"/jobs/{j.id}"),
+                            Cell(text=job_title(j), href=f"/jobs/{j.id}"),
                             Cell(
                                 text=j.status,
                                 status=JOB_STATUS.get(JobStatus(j.status), HealthStatus.UNKNOWN),
                             ),
-                            len(j.params.get("targets", [])),
+                            len(j.params.get("hosts", [])),
                             j.requested_by,
                             j.created_at,
                         ]
                         for j in jobs
                     ],
-                    empty="No jobs yet. Run an update check from Targets.",
+                    empty="No jobs yet. Run an update check from Hosts.",
                 )
             ]
         )

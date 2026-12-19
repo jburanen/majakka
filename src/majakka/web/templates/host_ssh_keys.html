@@ -1,14 +1,14 @@
 {% extends "base.html" %}
 {% from "_macros.html" import errors as error_list %}
-{% block title %}Host key: {{ target.name }} · Majakka{% endblock %}
+{% block title %}Host key: {{ host.name }} · Majakka{% endblock %}
 {% block content %}
 {% set writer = principal.can_write() %}
 <div class="page-head">
-  <h1>Host key: {{ target.name }}</h1>
+  <h1>Host key: {{ host.name }}</h1>
   <div class="actions">
-    {% if writer and own %}<a class="button secondary" href="/targets/{{ target.id }}/edit">Edit target</a>{% endif %}
+    {% if writer and own %}<a class="button secondary" href="/hosts/{{ host.id }}/edit">Edit host</a>{% endif %}
     {% if writer %}
-    <form method="post" action="/targets/{{ target.id }}/host-keys/scan">
+    <form method="post" action="/hosts/{{ host.id }}/host-keys/scan">
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <button type="submit">Fetch host key</button>
     </form>
@@ -16,9 +16,9 @@
   </div>
 </div>
 {{ error_list(errors) }}
-{% if not target.connection.verify_host_key %}
-<div class="flash warn">Host key checking is off for this target. Majakka connects to whatever answers at this
-  address{% if target.connection.options.auth == 'password' %} and sends it the password{% endif %}.</div>
+{% if not host.connection.verify_host_key %}
+<div class="flash warn">Host key checking is off for this host. Majakka connects to whatever answers at this
+  address{% if host.connection.options.auth == 'password' %} and sends it the password{% endif %}.</div>
 {% endif %}
 {% if offered %}
 <section class="card">
@@ -39,12 +39,12 @@
   <p>These keys are already trusted.</p>
   {% else %}
   <p class="help">To compare, run this on the machine: <code>for f in /etc/ssh/ssh_host_*_key.pub; do ssh-keygen -lf $f; done</code></p>
-  <form method="post" action="/targets/{{ target.id }}/host-keys/trust">
+  <form method="post" action="/hosts/{{ host.id }}/host-keys/trust">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <input type="hidden" name="address" value="{{ address }}">
     {% for k in offered %}<input type="hidden" name="key" value="{{ k.public_key }}">{% endfor %}
     <p class="actions"><button type="submit"{% if changed %} class="danger"{% endif %}>{{ 'Accept the changed key' if changed else 'Trust these keys' }}</button>
-      <a href="/targets/{{ target.id }}/host-keys">Cancel</a></p>
+      <a href="/hosts/{{ host.id }}/host-keys">Cancel</a></p>
   </form>
   {% endif %}
 </section>
@@ -61,7 +61,7 @@
   <p class="help">{% if source == 'file' %}From the <code>known_hosts</code> file{% if not known %}, through a certificate authority{% endif %}. A key you accept here is used instead.
     {%- else %}Stored in Majakka. Delete or import keys under <a href="/settings/host-keys">Host keys</a>.{% endif %}</p>
   {% else %}
-  <p class="muted">No key yet{% if target.connection.verify_host_key %}, so Majakka does not connect{% endif %}.
+  <p class="muted">No key yet{% if host.connection.verify_host_key %}, so Majakka does not connect{% endif %}.
     {% if writer %}Fetch the host key and accept it, or <a href="/settings/host-keys">import it</a>.{% endif %}</p>
   {% endif %}
 </section>

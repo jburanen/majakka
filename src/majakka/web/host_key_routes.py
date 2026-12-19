@@ -1,4 +1,4 @@
-"""SSH host keys: the stored keys, importing them, and accepting a target's key."""
+"""SSH host keys: the stored keys, importing them, and accepting a host's key."""
 
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ from majakka.core.host_keys import (
     endpoint,
     parse_key,
 )
-from majakka.core.models import Target
+from majakka.core.models import Host
 from majakka.core.runtime import Runtime
 from majakka.web import render
 from majakka.web.security import flash, require_page, verify_csrf
@@ -89,26 +89,26 @@ async def delete_host_key(request: Request, key_id: int, _: Writer) -> Response:
     return RedirectResponse("/settings/host-keys", 303)
 
 
-# ------------------------------------------------------------------ one target
-def _ssh_target(request: Request, target_id: str) -> Target:
-    target = _rt(request).inventory.get(target_id)
-    if target is None or target.connection.transport != "ssh":
-        raise HTTPException(404, "target not found, or it does not use SSH")
-    return target
+# ------------------------------------------------------------------ one host
+def _ssh_host(request: Request, host_id: str) -> Host:
+    host = _rt(request).inventory.get(host_id)
+    if host is None or host.connection.transport != "ssh":
+        raise HTTPException(404, "host not found, or it does not use SSH")
+    return host
 
 
-async def _target_page(
-    request: Request, target: Target, offered: list[HostKey] | None = None, error: str = ""
+async def _host_page(
+    request: Request, host: Host, offered: list[HostKey] | None = None, error: str = ""
 ) -> Response:
     rt = _rt(request)
-    known, source = await rt.host_keys.known(target)
+    known, source = await rt.host_keys.known(host)
     states = compare(offered or [], known)
     return await render(
         request,
-        "target_host_keys.html",
-        target=target,
-        address=display(*endpoint(target)),
-        own=rt.inventory.is_own(target.id),
+        "host_ssh_keys.html",
+        host=host,
+        address=display(*endpoint(host)),
+        own=rt.inventory.is_own(host.id),
         known=known,
         source=source.value,
         offered=offered,
@@ -121,36 +121,36 @@ async def _target_page(
     )
 
 
-@router.get("/targets/{target_id}/host-keys", response_class=HTMLResponse)
-async def target_host_keys(request: Request, target_id: str, _: Reader) -> Response:
-    return await _target_page(request, _ssh_target(request, target_id))
+@router.get("/hosts/{host_id}/host-keys", response_class=HTMLResponse)
+async def host_host_keys(request: Request, host_id: str, _: Reader) -> Response:
+    return await _host_page(request, _ssh_host(request, host_id))
 
 
-@router.post("/targets/{target_id}/host-keys/scan", response_class=HTMLResponse)
-async def scan_target(request: Request, target_id: str, _: Writer) -> Response:
+@router.post("/hosts/{host_id}/host-keys/scan", response_class=HTMLResponse)
+async def scan_host(request: Request, host_id: str, _: Writer) -> Response:
     await verify_csrf(request)
-    target = _ssh_target(request, target_id)
+    host = _ssh_host(request, host_id)
     try:
-        return await _target_page(request, target, await _rt(request).host_keys.scan(target))
+        return await _host_page(request, host, await _rt(request).host_keys.scan(host))
     except HostKeyError as exc:
-        return await _target_page(request, target, error=str(exc))
+        return await _host_page(request, host, error=str(exc))
 
 
-@router.post("/targets/{target_id}/host-keys/trust")
-async def trust_target(request: Request, target_id: str, _: Writer) -> Response:
+@router.post("/hosts/{host_id}/host-keys/trust")
+async def trust_host(request: Request, host_id: str, _: Writer) -> Response:
     """Accept the keys that were on the page, not whatever is presented now."""
     await verify_csrf(request)
-    target = _ssh_target(request, target_id)
+    host = _ssh_host(request, host_id)
     form = await request.form()
-    at = endpoint(target)
+    at = endpoint(host)
     try:
         if form.get("address") != display(*at):
-            raise HostKeyError("The target's address has changed. Fetch its host key again.")
+            raise HostKeyError("The host's address has changed. Fetch its host key again.")
         await _rt(request).host_keys.trust(*at, [parse_key(str(k)) for k in form.getlist("key")])
     except HostKeyError as exc:
-        return await _target_page(request, target, error=str(exc))
-    flash(request, f"The host key of {target.name} is trusted.", "success")
+        return await _host_page(request, host, error=str(exc))
+    flash(request, f"The host key of {host.name} is trusted.", "success")
     rt = _rt(request)
-    if rt.inventory.needs_credentials(target) and rt.bootstrap.supports(target):
-        return RedirectResponse(f"/targets/{target_id}/bootstrap", 303)
-    return RedirectResponse(f"/targets/{target_id}/host-keys", 303)
+    if rt.inventory.needs_credentials(host) and rt.bootstrap.supports(host):
+        return RedirectResponse(f"/hosts/{host_id}/bootstrap", 303)
+    return RedirectResponse(f"/hosts/{host_id}/host-keys", 303)

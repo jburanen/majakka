@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% from "_panel_shell.html" import shell %}
+{% block title %}{{ m.long_name }} · Majakka{% endblock %}
+{% block head %}<script src="/static/dashboard.js?v={{ asset_version }}" defer></script>{% endblock %}
+{% block content %}
+<div class="page-head"><h1>{{ m.long_name }}</h1>
+  {% if m.uses_hosts and principal.can_write(m.id) %}<a class="button secondary" href="/plugins/{{ m.id }}/settings">Settings</a>{% endif %}
+</div>
+<noscript><p class="flash warn">This page needs JavaScript. The other pages work without it.</p></noscript>
+<div class="dashboard" id="dashboard" data-csrf="{{ csrf }}">
+  {% for p in panels %}{{ shell(p, p.spec.width, p.spec.height) }}{% endfor %}
+</div>
+{% endblock %}

@@ -15,12 +15,24 @@ Python 3.12, FastAPI, asyncssh and SQLAlchemy, deployed with Docker Compose.
 3. Never `git add -f`. Never bypass pre-commit hooks (`--no-verify`). If a hook
    blocks a commit, fix the content.
 4. Majakka orchestrates. It is not a data store. Persist only operational
-   state (jobs, audit, recent check results) and its own settings
-   (targets, trusted SSH host keys, login methods, local users). Never write
+   state (jobs, logs, recent check results) and its own settings
+   (hosts, workflows, trusted SSH host keys, login methods, local users). Never write
    secret values to the database: store a reference, with the value in the
    encrypted vault or a Docker secret. Store local passwords only as Argon2id hashes.
 5. Prefer a platform API over SSH. Plugins use `ctx.transports` and
    `ctx.secrets`. They never open raw connections or read secret files themselves.
+
+## Terms
+
+- **Host**: a system with an OS that Majakka connects to. Never call it a target.
+- **OS type**: decides which settings a host needs. Plugins can add some.
+- **Plugin**: defines actions. Has a short name (sidebar, logs) and a long name
+  (everywhere else), and at most one tag that claims hosts.
+- **Workflow**: ordered plugin actions on one or more hosts.
+- **Audit log**: changes to Majakka and sign-ins. **Activity log**: actions on hosts.
+  Entries are named `<area>.<verb>` (`host.add`), and those of plugins
+  `<plugin short name>.<action short name>` (`apt.check`). Keep both parts short and
+  readable, and add core ones to `core/logbook.py`.
 
 ## Core vs modular
 
@@ -59,7 +71,7 @@ Plugin routers get the same check automatically. Every HTML form posts a
 
 Deploy and test on the dev host with `scripts/deploy-dev.sh [up|test|build|logs|ps|down]`.
 `build` builds the image and runs the SAML tests inside it (they need native xmlsec).
-The script reads its SSH target from the untracked `deploy/dev-host.env`,
+The script reads its SSH host from the untracked `deploy/dev-host.env`,
 which should reference an `~/.ssh/config` alias. Never write the host's name
 or address in tracked files, commit messages, or PR descriptions.
 

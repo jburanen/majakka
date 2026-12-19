@@ -146,15 +146,15 @@
     el.textContent = `${date} ${time} ${zone?.value ?? ""}`.trim();
   }
 
-  // The target form has the settings of every kind: show those of the chosen one,
+  // The host form has the settings of every OS type: show those of the chosen one,
   // and fields with data-when only for the choices they belong to.
-  const kindSelect = document.querySelector("[data-kind-select]");
-  if (kindSelect) {
-    const form = kindSelect.form;
+  const typeSelect = document.querySelector("[data-os-type-select]");
+  if (typeSelect) {
+    const form = typeSelect.form;
     const sync = () => {
-      for (const set of form.querySelectorAll("[data-kind]")) {
-        set.hidden = set.disabled = set.dataset.kind !== kindSelect.value;
-        const chosen = (name) => form.elements[`${set.dataset.kind}.${name}`]?.value;
+      for (const set of form.querySelectorAll("[data-os-type]")) {
+        set.hidden = set.disabled = set.dataset.osType !== typeSelect.value;
+        const chosen = (name) => form.elements[`${set.dataset.osType}.${name}`]?.value;
         // Majakka makes the credentials itself: don't ask for them.
         const later = chosen("credentials") === "later";
         for (const field of set.querySelectorAll("[data-when], [data-login]")) {
@@ -168,20 +168,44 @@
     sync();
   }
 
-  // The target form: say which plugins use the target because of a tag anyway.
+  // The host form: tick the plugins that claim the host by one of its tags. Those
+  // cannot be unticked here. A choice made by hand is kept, for when the tag goes.
   const tagInput = document.getElementById("f-tags");
-  const hints = document.querySelectorAll("[data-auto-tags]");
-  if (tagInput && hints.length) {
+  const claims = [...document.querySelectorAll("#plugin-list [data-claims]")].map((row) => {
+    const box = row.querySelector("input");
+    const note = row.querySelector("small");
+    const chosen = document.createElement("input"); // a disabled checkbox is not sent
+    chosen.type = "hidden";
+    chosen.name = box.name;
+    chosen.value = box.value;
+    row.append(chosen);
+    const state = { row, box, note, chosen, text: note?.innerHTML, byHand: box.checked };
+    box.addEventListener("change", () => (state.byHand = box.checked));
+    return state;
+  });
+  if (tagInput && claims.length) {
     const sync = () => {
-      const entered = new Set(tagInput.value.split(",").map((t) => t.trim().toLowerCase()));
-      for (const hint of hints) {
-        const tags = JSON.parse(hint.dataset.autoTags);
-        const match = tags.find((t) => entered.has(t.toLowerCase()));
-        hint.textContent = match ? `✓ by tag ${match}` : `or tag ${tags.join(", ")}`;
+      const entered = new Set(tagInput.value.split(",").map((t) => t.trim().toLowerCase()).filter(Boolean));
+      for (const { row, box, note, chosen, text, byHand } of claims) {
+        const claimed = entered.has(row.dataset.claims.toLowerCase());
+        row.classList.toggle("claimed", claimed);
+        box.disabled = claimed;
+        box.checked = claimed || byHand;
+        chosen.disabled = !(claimed && byHand);
+        if (!note) continue;
+        if (claimed) note.textContent = `✓ selected by the tag ${row.dataset.claims}`;
+        else note.innerHTML = text;
       }
     };
     tagInput.addEventListener("input", sync);
     sync();
+  }
+
+  // <form data-confirm="question">
+  for (const form of document.querySelectorAll("form[data-confirm]")) {
+    form.addEventListener("submit", (e) => {
+      if (!window.confirm(form.dataset.confirm)) e.preventDefault();
+    });
   }
 
   // <input type="checkbox" data-select-all="name"> ticks every checkbox of that name.

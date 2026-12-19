@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 from majakka.config import Settings
-from majakka.core.audit import AuditLog
 from majakka.core.db import Database
+from majakka.core.logbook import AuditLog
 from majakka.log import DEFAULT_LEVEL, LEVELS, get_logger, set_level
 
 log = get_logger(__name__)
@@ -62,7 +62,7 @@ class SystemSettings:
         set_level(log_level)
         if session_hours != old_hours:
             await self._audit.record(
-                "settings.changed", "Session length (hours)", old=old_hours, new=session_hours
+                "settings.edit", "Session length (hours)", old=old_hours, new=session_hours
             )
         if log_level != old_level:
-            await self._audit.record("settings.changed", "Log level", old=old_level, new=log_level)
+            await self._audit.record("settings.edit", "Log level", old=old_level, new=log_level)

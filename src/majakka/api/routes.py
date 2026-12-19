@@ -11,7 +11,7 @@ from majakka import __version__
 from majakka.api.deps import current_actor, get_runtime
 from majakka.core.auth.models import Principal, Role
 from majakka.core.bootstrap import BootstrapRequest
-from majakka.core.db import JobRecord
+from majakka.core.db import ActivityRecord, AuditRecord, JobRecord
 from majakka.core.host_keys import (
     HostKeyError,
     compare,
@@ -19,17 +19,24 @@ from majakka.core.host_keys import (
     parse_key,
 )
 from majakka.core.inventory import (
-    TargetConflictError,
-    TargetError,
-    TargetNotFoundError,
-    TargetSpec,
+    HostConflictError,
+    HostError,
+    HostNotFoundError,
+    HostSpec,
 )
 from majakka.core.jobs import JobKind
-from majakka.core.models import Target
+from majakka.core.logbook import ActivityLog, AuditLog
+from majakka.core.models import Host
 from majakka.core.ping import PingStatus
 from majakka.core.plugins.base import PLUGIN_API_VERSION
-from majakka.core.plugins.kinds import TargetKindSpec
+from majakka.core.plugins.os_types import OSTypeSpec
 from majakka.core.runtime import Runtime
+from majakka.core.workflows import (
+    Workflow,
+    WorkflowError,
+    WorkflowNotFoundError,
+    WorkflowSpec,
+)
 from majakka.web.security import authorize_api
 
 # Unauthenticated: container health checks only.
@@ -66,7 +73,7 @@ async def list_plugins(rt: RuntimeDep) -> dict[str, Any]:
                 "source": p.source,
                 "capabilities": sorted(p.capabilities),
                 "health": await p.instance.health(),
-                "target_tags": rt.target_use.tags(p.id),
+                "tag": rt.host_use.tag(p.id) or None,
             }
             for p in rt.plugins.plugins.values()
         ],
@@ -74,106 +81,106 @@ async def list_plugins(rt: RuntimeDep) -> dict[str, Any]:
     }
 
 
-class TagsRequest(BaseModel):
-    tags: list[str]
+class TagRequest(BaseModel):
+    tag: str | None  # null: claim no hosts
 
 
-@router.put("/plugins/{plugin_id}/target-tags")
-async def set_target_tags(plugin_id: str, body: TagsRequest, rt: RuntimeDep) -> dict[str, Any]:
-    """Targets with one of these tags are used by the plugin."""
-    if plugin_id not in rt.plugins.target_users():
-        raise HTTPException(404, "plugin not found, or it does not use targets")
+@router.put("/plugins/{plugin_id}/tag")
+async def set_plugin_tag(plugin_id: str, body: TagRequest, rt: RuntimeDep) -> dict[str, Any]:
+    """The tag that claims hosts: those with it are used by the plugin."""
+    if plugin_id not in rt.plugins.host_users():
+        raise HTTPException(404, "plugin not found, or it does not use hosts")
     try:
-        await rt.target_use.save_tags(plugin_id, body.tags)
+        await rt.host_use.save_tag(plugin_id, body.tag or "")
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
-    return {"tags": rt.target_use.tags(plugin_id)}
+    return {"tag": rt.host_use.tag(plugin_id) or None}
 
 
-class TargetInfo(Target):
+class HostInfo(Host):
     ping_status: PingStatus | None = None  # null: not pinged
     needs_credentials: bool
-    used_by: list[str]  # plugin ids: chosen on the target, or because of a tag
+    used_by: list[str]  # plugin ids: chosen on the host, or claimed by tag
 
 
-def _info(rt: Runtime, target: Target) -> TargetInfo:
-    return TargetInfo(
-        **target.model_dump(),
-        ping_status=rt.pings.status(target),
-        needs_credentials=rt.inventory.needs_credentials(target),
-        used_by=rt.target_use.plugins_for(target),
+def _info(rt: Runtime, host: Host) -> HostInfo:
+    return HostInfo(
+        **host.model_dump(),
+        ping_status=rt.pings.status(host),
+        needs_credentials=rt.inventory.needs_credentials(host),
+        used_by=rt.host_use.plugins_for(host),
     )
 
 
-@router.get("/targets")
-async def list_targets(rt: RuntimeDep) -> list[TargetInfo]:
+@router.get("/hosts")
+async def list_hosts(rt: RuntimeDep) -> list[HostInfo]:
     return [_info(rt, t) for t in rt.inventory.all()]
 
 
-@router.get("/target-kinds")
-async def target_kinds(rt: RuntimeDep) -> list[TargetKindSpec]:
-    """The kinds a target can have, and the settings each one takes."""
-    return list(rt.inventory.kinds.all().values())
+@router.get("/os-types")
+async def os_types(rt: RuntimeDep) -> list[OSTypeSpec]:
+    """The OS types a host can have, and the settings each one takes."""
+    return list(rt.inventory.os_types.all().values())
 
 
-@router.post("/targets/refresh")
-async def refresh_targets(rt: RuntimeDep) -> dict[str, int]:
+@router.post("/hosts/refresh")
+async def refresh_hosts(rt: RuntimeDep) -> dict[str, int]:
     await rt.inventory.refresh()
     count = len(rt.inventory.all())
-    await rt.audit.record("inventory.refreshed", targets=count)
+    await rt.activity.record("inventory.refresh", detail={"hosts": count})
     return {"count": count}
 
 
-def _target_failure(exc: TargetError) -> HTTPException:
-    status = {TargetNotFoundError: 404, TargetConflictError: 409}.get(type(exc), 422)
+def _host_failure(exc: HostError) -> HTTPException:
+    status = {HostNotFoundError: 404, HostConflictError: 409}.get(type(exc), 422)
     return HTTPException(status, str(exc))
 
 
-@router.post("/targets", status_code=201)
-async def create_target(spec: TargetSpec, rt: RuntimeDep) -> TargetInfo:
-    """Define a target. Without an ``id``, one is made from the name."""
+@router.post("/hosts", status_code=201)
+async def create_host(spec: HostSpec, rt: RuntimeDep) -> HostInfo:
+    """Define a host. Without an ``id``, one is made from the name."""
     try:
         return _info(rt, await rt.inventory.create(spec))
-    except TargetError as exc:
-        raise _target_failure(exc) from exc
+    except HostError as exc:
+        raise _host_failure(exc) from exc
 
 
-@router.get("/targets/{target_id}")
-async def get_target(target_id: str, rt: RuntimeDep) -> TargetInfo:
-    target = rt.inventory.get(target_id)
-    if target is None:
-        raise HTTPException(404, "target not found")
-    return _info(rt, target)
+@router.get("/hosts/{host_id}")
+async def get_host(host_id: str, rt: RuntimeDep) -> HostInfo:
+    host = rt.inventory.get(host_id)
+    if host is None:
+        raise HTTPException(404, "host not found")
+    return _info(rt, host)
 
 
-@router.put("/targets/{target_id}")
-async def update_target(target_id: str, spec: TargetSpec, rt: RuntimeDep) -> TargetInfo:
-    """Replace a target's settings. Secrets that are left out keep their value. The
-    id cannot change, and targets supplied by a plugin are read-only."""
+@router.put("/hosts/{host_id}")
+async def update_host(host_id: str, spec: HostSpec, rt: RuntimeDep) -> HostInfo:
+    """Replace a host's settings. Secrets that are left out keep their value. The
+    id cannot change, and hosts supplied by a plugin are read-only."""
     try:
-        return _info(rt, await rt.inventory.update(target_id, spec))
-    except TargetError as exc:
-        raise _target_failure(exc) from exc
+        return _info(rt, await rt.inventory.update(host_id, spec))
+    except HostError as exc:
+        raise _host_failure(exc) from exc
 
 
-@router.post("/targets/{target_id}/bootstrap")
-async def bootstrap_target(target_id: str, body: BootstrapRequest, rt: RuntimeDep) -> TargetInfo:
-    """Create a service account on the target with an administrator's login, which is
-    used once and not stored. The target then uses the new account."""
-    if rt.inventory.get(target_id) is None:
-        raise HTTPException(404, "target not found")
+@router.post("/hosts/{host_id}/bootstrap")
+async def bootstrap_host(host_id: str, body: BootstrapRequest, rt: RuntimeDep) -> HostInfo:
+    """Create a service account on the host with an administrator's login, which is
+    used once and not stored. The host then uses the new account."""
+    if rt.inventory.get(host_id) is None:
+        raise HTTPException(404, "host not found")
     try:
-        return _info(rt, await rt.bootstrap.run(target_id, body))
-    except TargetError as exc:
-        raise _target_failure(exc) from exc
+        return _info(rt, await rt.bootstrap.run(host_id, body))
+    except HostError as exc:
+        raise _host_failure(exc) from exc
 
 
-@router.delete("/targets/{target_id}", status_code=204)
-async def delete_target(target_id: str, rt: RuntimeDep) -> None:
+@router.delete("/hosts/{host_id}", status_code=204)
+async def delete_host(host_id: str, rt: RuntimeDep) -> None:
     try:
-        await rt.inventory.delete(target_id)
-    except TargetError as exc:
-        raise _target_failure(exc) from exc
+        await rt.inventory.delete(host_id)
+    except HostError as exc:
+        raise _host_failure(exc) from exc
 
 
 # ------------------------------------------------------------------ SSH host keys
@@ -185,11 +192,11 @@ class ImportRequest(BaseModel):
     known_hosts: Annotated[str, Field(max_length=1_000_000)]
 
 
-def _ssh_target(rt: Runtime, target_id: str) -> Target:
-    target = rt.inventory.get(target_id)
-    if target is None or target.connection.transport != "ssh":
-        raise HTTPException(404, "target not found, or it does not use SSH")
-    return target
+def _ssh_host(rt: Runtime, host_id: str) -> Host:
+    host = rt.inventory.get(host_id)
+    if host is None or host.connection.transport != "ssh":
+        raise HTTPException(404, "host not found, or it does not use SSH")
+    return host
 
 
 @router.get("/host-keys")
@@ -212,37 +219,37 @@ async def delete_host_key(key_id: int, rt: RuntimeDep) -> None:
         raise HTTPException(404, str(exc)) from exc
 
 
-@router.post("/targets/{target_id}/host-keys/scan")
-async def scan_host_keys(target_id: str, rt: RuntimeDep) -> list[dict[str, str]]:
-    """The keys the target presents now, and whether they are trusted. Stores nothing."""
-    target = _ssh_target(rt, target_id)
+@router.post("/hosts/{host_id}/host-keys/scan")
+async def scan_host_keys(host_id: str, rt: RuntimeDep) -> list[dict[str, str]]:
+    """The keys the host presents now, and whether they are trusted. Stores nothing."""
+    host = _ssh_host(rt, host_id)
     try:
-        offered = await rt.host_keys.scan(target)
+        offered = await rt.host_keys.scan(host)
     except HostKeyError as exc:
         raise HTTPException(502, str(exc)) from exc
-    states = compare(offered, (await rt.host_keys.known(target))[0])
+    states = compare(offered, (await rt.host_keys.known(host))[0])
     return [{**asdict(k), "state": states[k.fingerprint].value} for k in offered]
 
 
-@router.put("/targets/{target_id}/host-keys", status_code=204)
-async def trust_host_keys(target_id: str, req: TrustRequest, rt: RuntimeDep) -> None:
-    """Trust exactly these keys for the target's address, in place of earlier ones."""
-    target = _ssh_target(rt, target_id)
+@router.put("/hosts/{host_id}/host-keys", status_code=204)
+async def trust_host_keys(host_id: str, req: TrustRequest, rt: RuntimeDep) -> None:
+    """Trust exactly these keys for the host's address, in place of earlier ones."""
+    host = _ssh_host(rt, host_id)
     try:
-        await rt.host_keys.trust(*endpoint(target), [parse_key(k) for k in req.keys])
+        await rt.host_keys.trust(*endpoint(host), [parse_key(k) for k in req.keys])
     except HostKeyError as exc:
         raise HTTPException(422, str(exc)) from exc
 
 
 class JobRequest(BaseModel):
     kind: JobKind
-    targets: list[str]
+    hosts: list[str]
     params: dict[str, Any] = {}
 
 
 @router.post("/jobs", status_code=202)
 async def create_job(req: JobRequest, rt: RuntimeDep, actor: ActorDep) -> dict[str, str]:
-    job_id = await rt.jobs.submit(req.kind, req.targets, req.params, actor)
+    job_id = await rt.jobs.submit(req.kind, req.hosts, req.params, actor)
     return {"job_id": job_id}
 
 
@@ -266,42 +273,128 @@ async def get_job(job_id: str, rt: RuntimeDep) -> dict[str, Any]:
     return _job_dict(rec)
 
 
+# ------------------------------------------------------------------ workflows
+@router.get("/actions")
+async def list_actions(rt: RuntimeDep) -> list[dict[str, Any]]:
+    """The actions that plugins offer as steps of a workflow."""
+    return [
+        {"plugin": a.plugin_id, "label": a.label, **a.spec.model_dump(exclude={"workflow"})}
+        for a in rt.workflows.actions()
+    ]
+
+
+def _workflow_failure(exc: WorkflowError) -> HTTPException:
+    return HTTPException(404 if isinstance(exc, WorkflowNotFoundError) else 422, str(exc))
+
+
+@router.get("/workflows")
+async def list_workflows(rt: RuntimeDep) -> list[Workflow]:
+    return await rt.workflows.all()
+
+
+@router.post("/workflows", status_code=201)
+async def create_workflow(spec: WorkflowSpec, rt: RuntimeDep) -> Workflow:
+    try:
+        return await rt.workflows.create(spec)
+    except WorkflowError as exc:
+        raise _workflow_failure(exc) from exc
+
+
+@router.get("/workflows/{workflow_id}")
+async def get_workflow(workflow_id: str, rt: RuntimeDep) -> Workflow:
+    try:
+        return await rt.workflows.get(workflow_id)
+    except WorkflowError as exc:
+        raise _workflow_failure(exc) from exc
+
+
+@router.put("/workflows/{workflow_id}")
+async def update_workflow(workflow_id: str, spec: WorkflowSpec, rt: RuntimeDep) -> Workflow:
+    try:
+        return await rt.workflows.update(workflow_id, spec)
+    except WorkflowError as exc:
+        raise _workflow_failure(exc) from exc
+
+
+@router.delete("/workflows/{workflow_id}", status_code=204)
+async def delete_workflow(workflow_id: str, rt: RuntimeDep) -> None:
+    try:
+        await rt.workflows.delete(workflow_id)
+    except WorkflowError as exc:
+        raise _workflow_failure(exc) from exc
+
+
+@router.post("/workflows/{workflow_id}/run", status_code=202)
+async def run_workflow(workflow_id: str, rt: RuntimeDep, actor: ActorDep) -> dict[str, str]:
+    """Run the steps in order, as a job. After a step that fails, the rest is skipped."""
+    try:
+        workflow = await rt.workflows.get(workflow_id)
+    except WorkflowError as exc:
+        raise _workflow_failure(exc) from exc
+    return {"job_id": await rt.jobs.run_workflow(workflow, actor)}
+
+
+# ------------------------------------------------------------------ logs
+async def _log_page(book: AuditLog | ActivityLog, entries: list[dict[str, Any]]) -> dict[str, Any]:
+    stats = await book.stats()
+    return {
+        "size_bytes": stats.size,
+        "size_exact": stats.size_exact,
+        "total_entries": stats.entries,
+        "retention_days": await book.retention_days(),
+        "entries": entries,
+    }
+
+
+def _entry(r: AuditRecord | ActivityRecord) -> dict[str, Any]:
+    fields = ("id", "at", "actor", "action", "subject", "outcome", "client", "detail")
+    return {f: getattr(r, f) for f in fields}
+
+
+@router.get("/activity")
+async def list_activity(
+    rt: RuntimeDep,
+    principal: PrincipalDep,
+    limit: Annotated[int, Query(ge=1, le=500)] = 100,
+    before: int | None = None,
+    area: str = "",
+    q: str = "",
+    host: str = "",
+) -> dict[str, Any]:
+    """What was done to hosts. Newest first; pass the last ``id`` as ``before`` for the
+    next page. ``host`` is a host's id. Client addresses need read-write."""
+    rows = await rt.activity.entries(
+        limit=limit,
+        before=before,
+        area=area,
+        search=q,
+        where=ActivityRecord.host_id == host if host else None,
+    )
+    entries = [{**_entry(r), "host_id": r.host_id, "job_id": r.job_id} for r in rows]
+    if not principal.can_write():
+        for e in entries:
+            del e["client"]
+    return await _log_page(rt.activity, entries)
+
+
 @router.get("/audit")
 async def list_audit(
     rt: RuntimeDep,
     principal: PrincipalDep,
     limit: Annotated[int, Query(ge=1, le=500)] = 100,
     before: int | None = None,
-    category: str = "",
+    area: str = "",
     q: str = "",
 ) -> dict[str, Any]:
-    """Newest first; pass the last ``id`` as ``before`` for the next page.
+    """Changes to Majakka, and sign-ins. Newest first; pass the last ``id`` as ``before``
+    for the next page.
 
     Needs read-write: entries show usernames, addresses and failed sign-ins.
     """
     if principal.role_for() < Role.READ_WRITE:
         raise HTTPException(403, f"{Role.READ_WRITE.label} access required")
-    stats = await rt.audit.stats()
-    rows = await rt.audit.entries(limit=limit, before=before, category=category, search=q)
-    return {
-        "size_bytes": stats.size,
-        "size_exact": stats.size_exact,
-        "total_entries": stats.entries,
-        "retention_days": await rt.audit.retention_days(),
-        "entries": [
-            {
-                "id": r.id,
-                "at": r.at,
-                "actor": r.actor,
-                "action": r.action,
-                "subject": r.subject,
-                "outcome": r.outcome,
-                "client": r.client,
-                "detail": r.detail,
-            }
-            for r in rows
-        ],
-    }
+    rows = await rt.audit.entries(limit=limit, before=before, area=area, search=q)
+    return await _log_page(rt.audit, [_entry(r) for r in rows])
 
 
 def _job_dict(r: JobRecord) -> dict[str, Any]:

@@ -1,4 +1,4 @@
-"""The scripts that bootstrap.py runs on targets.
+"""The scripts that bootstrap.py runs on hosts.
 
 Both check everything they can before they change anything, and report a problem as
 a line that starts with ``majakka:``. Success ends with ``majakka-done``.
@@ -95,7 +95,7 @@ try {
         throw 'The temporary login does not have administrator rights over WinRM.'
     }
     if ((Get-CimInstance Win32_ComputerSystem).DomainRole -ge 4) {
-        throw 'This is a domain controller, which has no local accounts. Create a domain account and enter it on the target.'
+        throw 'This is a domain controller, which has no local accounts. Create a domain account and enter it on the host.'
     }
     if ($Administrator) {
         # Otherwise Windows takes the rights away when a local administrator signs in remotely.

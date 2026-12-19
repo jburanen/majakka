@@ -54,7 +54,7 @@ class Settings(BaseSettings):
 
     # SSH host-key verification file (mounted, never committed). Required for SSH.
     ssh_known_hosts: Path = Path("/config/known_hosts")
-    # Max targets operated on concurrently by the job engine.
+    # Max hosts operated on concurrently by the job engine.
     max_concurrency: int = 5
 
     # Set on the Settings page since 0.1.6. A value here is taken over once.
