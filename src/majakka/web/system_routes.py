@@ -10,7 +10,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from majakka.core.auth.models import Principal, Role
 from majakka.core.proxies import ProxyMode
 from majakka.core.runtime import Runtime
-from majakka.core.system import MAX_SESSION_HOURS
+from majakka.core.system import DEFAULT_SUBTITLE, DEFAULT_TITLE, MAX_SESSION_HOURS, MAX_TITLE
 from majakka.log import LEVELS
 from majakka.web import render
 from majakka.web.nav import settings_for
@@ -47,7 +47,9 @@ async def settings(principal: Writer) -> Response:
 
 
 # ------------------------------------------------------------------ general
-async def _general(request: Request, hours: str, level: str, error: str = "") -> Response:
+async def _general(
+    request: Request, hours: str, level: str, title: str, subtitle: str, error: str = ""
+) -> Response:
     return await _section(
         request,
         "settings/general.html",
@@ -56,13 +58,24 @@ async def _general(request: Request, hours: str, level: str, error: str = "") ->
         max_hours=MAX_SESSION_HOURS,
         log_level=level,
         levels=LEVELS,
+        title=title,
+        subtitle=subtitle,
+        default_title=DEFAULT_TITLE,
+        default_subtitle=DEFAULT_SUBTITLE,
+        max_title=MAX_TITLE,
     )
 
 
 @router.get("/settings/general", response_class=HTMLResponse)
 async def general(request: Request, _: Writer) -> Response:
     system = _rt(request).system
-    return await _general(request, str(system.session_hours), system.log_level)
+    return await _general(
+        request,
+        str(system.session_hours),
+        system.log_level,
+        system.own_title,
+        system.own_subtitle,
+    )
 
 
 @router.post("/settings/general")
@@ -70,12 +83,13 @@ async def save_general(request: Request, _: Writer) -> Response:
     await verify_csrf(request)
     form = await request.form()
     raw, level = str(form.get("session_hours", "")).strip(), str(form.get("log_level", ""))
+    title, subtitle = str(form.get("title", "")), str(form.get("subtitle", ""))
     # isdecimal: int() would also take "1_0" or "+5". 0 is refused by save().
     hours = int(raw) if raw.isascii() and raw.isdecimal() and len(raw) < 6 else 0
     try:
-        await _rt(request).system.save(hours, level)
+        await _rt(request).system.save(hours, level, title, subtitle)
     except ValueError as exc:
-        return await _general(request, raw, level, str(exc))
+        return await _general(request, raw, level, title, subtitle, str(exc))
     flash(request, "Settings saved.", "success")
     return RedirectResponse("/settings/general", 303)
 

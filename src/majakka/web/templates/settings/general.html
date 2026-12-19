@@ -3,6 +3,16 @@
 <form method="post" action="/settings/general">
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <div class="setting">
+    <div><label for="f-title">Title</label>
+      <p class="help" id="h-title">Shown at the top of the sidebar and on the sign-in page. Leave it empty for the default.</p></div>
+    <input id="f-title" type="text" name="title" maxlength="{{ max_title }}" value="{{ title }}" placeholder="{{ default_title }}" autocomplete="off" aria-describedby="h-title">
+  </div>
+  <div class="setting">
+    <div><label for="f-subtitle">Subtitle</label>
+      <p class="help" id="h-subtitle">The small line below the title in the sidebar. Leave it empty for the default.</p></div>
+    <input id="f-subtitle" type="text" name="subtitle" maxlength="{{ max_title }}" value="{{ subtitle }}" placeholder="{{ default_subtitle }}" autocomplete="off" aria-describedby="h-subtitle">
+  </div>
+  <div class="setting">
     <div><label for="f-hours">Session length</label>
       <p class="help" id="h-hours">Hours until people sign in again. Directory group changes apply then. A shorter time
         also ends sessions that are already older.</p></div>

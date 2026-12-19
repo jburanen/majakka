@@ -1,4 +1,4 @@
-"""General settings edited on the Settings page: session length and log level."""
+"""General settings edited on the Settings page: title, session length and log level."""
 
 from __future__ import annotations
 
@@ -11,6 +11,11 @@ log = get_logger(__name__)
 
 SESSION_KEY = "session_hours"
 LOG_KEY = "log_level"
+TITLE_KEY = "title"
+SUBTITLE_KEY = "subtitle"
+DEFAULT_TITLE = "Majakka"
+DEFAULT_SUBTITLE = "MAH-yahk-kah"
+MAX_TITLE = 40  # characters, also for the subtitle
 DEFAULT_SESSION_HOURS = 8
 MAX_SESSION_HOURS = 720  # 30 days
 _OLD_LEVELS = {"WARN": "WARNING", "CRITICAL": "ERROR", "FATAL": "ERROR"}
@@ -23,6 +28,16 @@ class SystemSettings:
         self._configured = configured
         self.session_hours = DEFAULT_SESSION_HOURS
         self.log_level = DEFAULT_LEVEL
+        self.own_title = ""  # "": the default
+        self.own_subtitle = ""
+
+    @property
+    def title(self) -> str:
+        return self.own_title or DEFAULT_TITLE
+
+    @property
+    def subtitle(self) -> str:
+        return self.own_subtitle or DEFAULT_SUBTITLE
 
     @property
     def session_seconds(self) -> int:
@@ -48,9 +63,15 @@ class SystemSettings:
         self.session_hours = DEFAULT_SESSION_HOURS if hours is None else int(hours)
         self.log_level = DEFAULT_LEVEL if level is None else str(level)
         set_level(self.log_level)
+        self.own_title = str(await self._db.get_setting(TITLE_KEY, ""))
+        self.own_subtitle = str(await self._db.get_setting(SUBTITLE_KEY, ""))
 
-    async def save(self, session_hours: int, log_level: str) -> None:
-        """Takes effect at once, for existing sessions too."""
+    async def save(
+        self, session_hours: int, log_level: str, title: str = "", subtitle: str = ""
+    ) -> None:
+        """Takes effect at once, for existing sessions too. An empty title or subtitle
+        means the default."""
+        title, subtitle = _line("title", title), _line("subtitle", subtitle)
         if not 1 <= session_hours <= MAX_SESSION_HOURS:
             raise ValueError(f"Enter a session length from 1 to {MAX_SESSION_HOURS} hours.")
         if log_level not in LEVELS:
@@ -58,6 +79,10 @@ class SystemSettings:
         old_hours, old_level = self.session_hours, self.log_level
         await self._db.set_setting(SESSION_KEY, session_hours)
         await self._db.set_setting(LOG_KEY, log_level)
+        await self._db.set_setting(TITLE_KEY, title)
+        await self._db.set_setting(SUBTITLE_KEY, subtitle)
+        old_title, old_subtitle = self.title, self.subtitle
+        self.own_title, self.own_subtitle = title, subtitle
         self.session_hours, self.log_level = session_hours, log_level
         set_level(log_level)
         if session_hours != old_hours:
@@ -66,3 +91,16 @@ class SystemSettings:
             )
         if log_level != old_level:
             await self._audit.record("settings.edit", "Log level", old=old_level, new=log_level)
+        for name, old, new in (
+            ("Title", old_title, self.title),
+            ("Subtitle", old_subtitle, self.subtitle),
+        ):
+            if new != old:
+                await self._audit.record("settings.edit", name, old=old, new=new)
+
+
+def _line(name: str, value: str) -> str:
+    value = " ".join(value.split())
+    if len(value) > MAX_TITLE or not value.isprintable():
+        raise ValueError(f"Enter a {name} of up to {MAX_TITLE} characters.")
+    return value

@@ -122,6 +122,7 @@ class Runtime:
         access = AccessMonitor(db, inventory, transports, activity)
         transports.observe = access.observe
         inventory.on_login_change = access.forget
+        host_keys.on_change = access.keys_changed
 
         async def forget_keys(old: Host) -> None:
             """Its key must be confirmed again if it is added again."""

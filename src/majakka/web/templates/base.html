@@ -15,7 +15,7 @@
   <a class="skip" href="#main">Skip to content</a>
   <aside class="sidebar" id="sidebar">
     <div class="brand">
-      <a href="/" title="Majakka v{{ version }}">{{ icon('lighthouse') }}<span class="label">Majakka<small>MAH-yahk-kah</small></span></a>
+      <a href="/" title="Majakka v{{ version }}">{{ icon('lighthouse', '2 2 20 20') }}<span class="label">{{ brand.title }}<small>{{ brand.subtitle }}</small></span></a>
     </div>
     <nav aria-label="Main">
       {% for section in nav %}
@@ -48,7 +48,7 @@
     </div>
   </aside>
   {% else %}
-  <header class="bare-head">{{ icon('lighthouse') }}<strong>Majakka</strong> <small class="muted">v{{ version }}</small></header>
+  <header class="bare-head">{{ icon('lighthouse') }}<strong>{{ brand.title }}</strong> <small class="muted">v{{ version }}</small></header>
   {% endif %}
   {% if show_idp_nudge %}
   <div class="banner warn">

@@ -152,7 +152,8 @@ account and the **Test access** button update both. This is the last known state
 the database. Only a login or sudo that the host refused counts as bad. If an attempt cannot
 tell, because the host is out of reach or its host key is not trusted, the earlier result
 stays and the attempt is added to it. A changed login or address starts over. OS types with
-another transport than SSH or WinRM have no state, and Windows has none for sudo.
+another transport than SSH or WinRM have no state, and Windows has none for sudo. If a host
+presents another SSH key than the trusted one, that is kept too, until a key is accepted.
 
 `InventorySource` plugins can supply more hosts. Those are read-only in
 Majakka, kept in memory and read again on every refresh. The bundled
