@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from majakka.config import Settings
+from majakka.core.audit import AuditLog
 from majakka.core.auth.service import AuthService
 from majakka.core.db import Database
 from majakka.core.events import EventBus
@@ -22,6 +23,7 @@ from majakka.log import get_logger
 class Runtime:
     settings: Settings
     db: Database
+    audit: AuditLog
     events: EventBus
     secrets: SecretStore
     transports: TransportFactory
@@ -34,6 +36,7 @@ class Runtime:
     @classmethod
     def build(cls, settings: Settings) -> Runtime:
         db = Database(settings.database_url)
+        audit = AuditLog(db)
         events = EventBus()
         master_key = load_master_key(settings.secrets_dir, settings.data_dir)
         vault = SecretVault(settings.data_dir / "vault", master_key)
@@ -62,10 +65,20 @@ class Runtime:
             directory=settings.plugins.directory,
         )
         inventory = InventoryService(plugins)
-        jobs = JobEngine(db, events, inventory, plugins, settings.max_concurrency)
-        auth = AuthService(db, auth_secrets, settings.base_url, settings.session_hours)
+        jobs = JobEngine(db, events, inventory, plugins, audit, settings.max_concurrency)
+        auth = AuthService(db, auth_secrets, audit, settings.base_url, settings.session_hours)
         return cls(
-            settings, db, events, secrets, transports, plugins, inventory, jobs, auth, master_key
+            settings,
+            db,
+            audit,
+            events,
+            secrets,
+            transports,
+            plugins,
+            inventory,
+            jobs,
+            auth,
+            master_key,
         )
 
     async def start(self) -> None:
@@ -73,7 +86,9 @@ class Runtime:
         await self.auth.init()
         await self.plugins.load_all()
         await self.inventory.refresh()
+        self.audit.start()
 
     async def stop(self) -> None:
+        await self.audit.stop()
         await self.plugins.unload_all()
         await self.db.close()

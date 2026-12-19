@@ -13,6 +13,7 @@ from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Any
 
+from majakka.core.audit import AuditLog
 from majakka.core.db import Database, JobRecord
 from majakka.core.events import EventBus
 from majakka.core.inventory import InventoryService
@@ -44,12 +45,14 @@ class JobEngine:
         events: EventBus,
         inventory: InventoryService,
         plugins: PluginManager,
+        audit: AuditLog,
         max_concurrency: int = 5,
     ) -> None:
         self._db = db
         self._events = events
         self._inventory = inventory
         self._plugins = plugins
+        self._audit = audit
         self._sem = asyncio.Semaphore(max_concurrency)
         self._tasks: set[asyncio.Task[None]] = set()
 
@@ -68,6 +71,10 @@ class JobEngine:
                 )
             )
             await s.commit()
+        await self._audit.record(
+            "job.submitted", kind, actor=actor, job=job_id, targets=target_ids, **params
+        )
+        # The task inherits the audit context: its entries name the same user.
         task = asyncio.create_task(self._run(job_id, kind, target_ids, params))
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
@@ -113,6 +120,9 @@ class JobEngine:
             else JobStatus.PARTIAL
         )
         await self._update(job_id, status=status, results=results, finished_at=datetime.now(UTC))
+        await self._audit.record(
+            "job.finished", kind, success=status is JobStatus.SUCCEEDED, job=job_id, status=status
+        )
         await self._events.publish(
             Event(type=f"job.{status}", source="core", data={"job_id": job_id, "kind": kind})
         )

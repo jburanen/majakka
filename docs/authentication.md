@@ -19,8 +19,8 @@ when the IdP is down.
 
 | Role | Can |
 |---|---|
-| **read-only** | View everything: dashboard, targets, jobs, plugins, the API's `GET` endpoints |
-| **read-write** | Everything above, plus start jobs, change settings, and manage sign-in and users |
+| **read-only** | View everything: dashboard, targets, jobs, plugins, the API's `GET` endpoints. Not the audit log or sign-in settings |
+| **read-write** | Everything above, plus start jobs, change settings, manage sign-in and users, and see the audit log |
 
 For LDAP, OIDC and SAML users, the role comes from **group membership**. Each
 login method has two lists: *read-only groups* and *read-write groups*.

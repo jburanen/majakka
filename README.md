@@ -1,6 +1,6 @@
 # Majakka
 
-*Majakka* is Finnish for **lighthouse**.
+*Majakka* (**MAH-yahk-kah**) is Finnish for **lighthouse**.
 
 Majakka is a web-based oversight, monitoring and patch-orchestration platform
 for homelab and lab environments. It watches your machines and tells you what
@@ -76,28 +76,11 @@ Status key: ✅ done · 🚧 in progress · 📋 planned · 💡 idea
 
 Completed items move to [CHANGELOG.md](CHANGELOG.md).
 
-### v0.1: Foundation
-| Status | Tier | Feature |
-|---|---|---|
-| ✅ | core | Project skeleton, Docker image, example Compose deployment |
-| ✅ | core | Plugin system: entry points, drop-in directory, manifests, API versioning, capabilities |
-| ✅ | core | Secret resolution by reference (Docker secrets / env), redacted values |
-| ✅ | core | SSH transport with mandatory host-key verification |
-| ✅ | core | Static YAML inventory source |
-| ✅ | core | In-process job engine with bounded concurrency and job history |
-| 🚧 | modular | `apt` patch provider (Debian / Ubuntu / Proxmox VE): check and apply |
-| 📋 | core | Fact gathering (OS family/version, kernel, uptime, reboot-required) |
-| 📋 | core | Alembic database migrations |
-| ✅ | core | Authentication: LDAP (Generic LDAP and Active Directory presets), OIDC, SAML 2.0, with local accounts as fallback / break-glass |
-| ✅ | core | RBAC: read-only and read-write roles from group membership (the higher role wins) |
-| ✅ | core | First-run setup wizard and web UI for configuring sign-in |
-| ✅ | core | Guided sign-in setup: Authentik blueprint (SAML / OIDC), LDAP discovery |
-| ✅ | core | Web UI shell: collapsible sidebar, dark theme, targets / jobs / plugins pages |
-| 📋 | core | Audit log of every action that changes something, with the actor |
-
 ### v0.2: Patching workflows
 | Status | Tier | Feature |
 |---|---|---|
+| 🚧 | modular | `apt` patch provider (Debian / Ubuntu / Proxmox VE): check and apply |
+| 📋 | core | Fact gathering (OS family/version, kernel, uptime, reboot-required) |
 | 📋 | core | Scheduler: maintenance windows and recurring check/patch jobs |
 | 📋 | core | Patch policies per group/tag (security-only, auto-reboot, ordering, serial vs parallel) |
 | 📋 | core | Pre/post hooks per job (snapshot, drain, health gate) |

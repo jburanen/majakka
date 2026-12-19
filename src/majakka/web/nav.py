@@ -41,6 +41,7 @@ NAV = (
         (
             NavItem("Plugins", "/plugins", "plugin"),
             NavItem("Authentication", "/settings/auth", "shield", Role.READ_WRITE),
+            NavItem("Audit log", "/audit", "log", Role.READ_WRITE),
             NavItem("API docs", "/docs", "code", external=True),
         ),
     ),

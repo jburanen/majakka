@@ -19,6 +19,7 @@ from majakka.web.security import csrf_token, current_principal, pop_flashes
 WEB_DIR = Path(__file__).parent
 templates = Jinja2Templates(directory=WEB_DIR / "templates")
 templates.env.globals["Role"] = Role
+templates.env.globals["repo_url"] = "https://github.com/jburanen/majakka"
 # In the asset links, so browsers fetch new styles and scripts after an upgrade.
 templates.env.globals["asset_version"] = hashlib.sha256(
     b"".join(f.read_bytes() for f in sorted((WEB_DIR / "static").iterdir()) if f.is_file())

@@ -53,6 +53,10 @@ Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
   and start an update check from the Targets page.
 - [core] Encrypted secret vault for secrets entered in the UI; `majakka_secret_key` master key.
 - [core] Sign-in throttling, CSRF tokens on every form, signed sessions, security headers.
+- [core] Database migrations (Alembic), applied at startup. Databases made before this keep their data.
+- [core] Audit log of sign-ins, jobs, inventory refreshes and every change to accounts, login methods
+  and settings, with the user and network address. The page (read-write users) has search, the log's
+  size on disk and the retention limit, 90 days by default. Also at `GET /api/audit`.
 - `scripts/factory-reset.sh`: wipe a Compose deployment's data and return to the first-run wizard.
 
 ### Fixed

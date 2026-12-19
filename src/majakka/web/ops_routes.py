@@ -71,6 +71,7 @@ async def refresh_targets(request: Request, _: Writer) -> Response:
     await verify_csrf(request)
     inventory = _rt(request).inventory
     await inventory.refresh()
+    await _rt(request).audit.record("inventory.refreshed", targets=len(inventory.all()))
     flash(request, f"Inventory refreshed: {len(inventory.all())} target(s).", "success")
     return RedirectResponse("/targets", 303)
 

@@ -6,6 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from conftest import csrf_from
+from majakka import __version__
 from majakka.core.db import JobRecord
 from majakka.core.jobs import JobEngine
 
@@ -129,3 +130,9 @@ def test_assets_load_behind_an_https_proxy(setup_client: TestClient) -> None:
     for asset in ("/static/majakka.css", "/static/majakka.js", "/static/favicon.svg"):
         assert f'="{asset}?v=' in page
         assert setup_client.get(asset).status_code == 200
+
+
+def test_sidebar_links_to_the_project(client: TestClient) -> None:
+    page = client.get("/").text
+    assert 'href="https://github.com/jburanen/majakka"' in page
+    assert f'<span class="label">v{__version__}</span>' in page

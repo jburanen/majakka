@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% block title %}Audit log · Majakka{% endblock %}
+{% macro show(v) %}{% if v is boolean %}{{ 'yes' if v else 'no' }}{% elif v is string or v is number %}{{ v }}{% elif v %}{{ v | join(', ') }}{% else %}none{% endif %}{% endmacro %}
+{% block content %}
+<div class="page-head"><h1>Audit log</h1></div>
+<div class="tiles">
+  <div class="tile"><span>Size on disk</span><strong>{{ stats.size | filesizeformat(true) }}</strong>
+    <small>{% if not stats.size_exact %}estimated; {% endif %}whole database: {{ stats.database_size | filesizeformat(true) }}</small></div>
+  <div class="tile"><span>Entries</span><strong>{{ '{:,}'.format(stats.entries) }}</strong>
+    <small>{% if stats.oldest %}oldest: {{ stats.oldest | utc }}{% else %}none yet{% endif %}</small></div>
+  <form class="tile" method="post" action="/audit/retention"
+        onsubmit="return confirm('Entries older than the new limit are deleted now. Continue?')">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label for="f-days">Keep entries for (days)</label>
+    <div class="actions"><input id="f-days" type="number" name="days" min="0" max="{{ max_retention }}" value="{{ retention }}" required>
+      <button type="submit" class="secondary">Save</button></div>
+    <small>0 keeps them forever. Older entries are deleted automatically.</small>
+  </form>
+</div>
+<section class="card">
+  <form method="get" action="/audit" class="actions filters">
+    <input type="search" name="q" value="{{ q }}" placeholder="User, subject or address" aria-label="Search">
+    <select name="category" aria-label="Category">
+      <option value="">All actions</option>
+      {% for id, label in categories.items() %}<option value="{{ id }}" {% if id == category %}selected{% endif %}>{{ label }}</option>{% endfor %}
+    </select>
+    <button type="submit" class="secondary">Filter</button>
+    {% if q or category or paged %}<a href="/audit">Newest, unfiltered</a>{% endif %}
+  </form>
+  {% if entries %}
+  <div class="table-wrap"><table>
+    <thead><tr><th>Time</th><th>User</th><th>Action</th><th>Subject</th><th>Details</th><th>Address</th></tr></thead>
+    <tbody>
+    {% for e in entries %}
+      <tr>
+        <td class="nowrap">{{ e.at | utc }}</td>
+        <td>{{ e.actor }}</td>
+        <td><span class="status {{ 'succeeded' if e.outcome == 'success' else 'failed' }}">{{ icon('check' if e.outcome == 'success' else 'x') }}{{ actions.get(e.action, e.action) }}</span></td>
+        <td>{% if e.action.startswith('job.') and e.detail.job %}<a href="/jobs/{{ e.detail.job }}">{{ e.subject }}</a>{% else %}{{ e.subject or '-' }}{% endif %}</td>
+        <td class="detail">{% for k, v in e.detail.items() if k != 'job' %}<span class="muted">{{ k | replace('_', ' ') }}:</span> {{ show(v) }}{% if not loop.last %}; {% endif %}{% endfor %}</td>
+        <td>{{ e.client or '-' }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  {% if older %}<p><a href="{{ older }}">Older entries</a></p>{% endif %}
+  {% else %}<p class="muted">No matching entries.</p>{% endif %}
+</section>
+{% endblock %}

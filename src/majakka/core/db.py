@@ -9,12 +9,23 @@ Argon2id hashes.
 
 from __future__ import annotations
 
+import logging
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
-from sqlalchemy import JSON, Boolean, DateTime, Integer, String, Text
+from alembic import command
+from alembic.config import Config
+from alembic.runtime.migration import MigrationContext
+from alembic.script import ScriptDirectory
+from sqlalchemy import JSON, Boolean, Connection, DateTime, Integer, String, Text, text
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+from majakka.log import get_logger
+
+log = get_logger(__name__)
+MIGRATIONS = Path(__file__).parent / "migrations"
 
 
 def _now() -> datetime:
@@ -47,8 +58,10 @@ class AuditRecord(Base):
     at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, index=True)
     actor: Mapped[str] = mapped_column(String(128))
     action: Mapped[str] = mapped_column(String(128))
-    target_id: Mapped[str | None] = mapped_column(String(128))
+    subject: Mapped[str | None] = mapped_column(String(128))  # what was acted on
     detail: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    client: Mapped[str | None] = mapped_column(String(64))  # network address
+    outcome: Mapped[str] = mapped_column(String(16), default="success", server_default="success")
 
 
 class AuthProviderRecord(Base):
@@ -94,15 +107,58 @@ class SettingRecord(Base):
     value: Mapped[Any] = mapped_column(JSON)
 
 
+def migrate(connection: Connection) -> None:
+    """Bring the database schema up to date, keeping its data."""
+    cfg = Config()
+    cfg.set_main_option("script_location", str(MIGRATIONS).replace("%", "%%"))
+    cfg.attributes["connection"] = connection
+    logging.getLogger("alembic").setLevel(logging.WARNING)
+    scripts = ScriptDirectory.from_config(cfg)
+    before = MigrationContext.configure(connection).get_current_revision()
+    if before is not None and before not in {s.revision for s in scripts.walk_revisions()}:
+        raise RuntimeError(
+            f"The database is at schema {before}, which this version of Majakka does not know. "
+            "It was used by a newer version: upgrade Majakka, or restore an older database."
+        )
+    if before != scripts.get_current_head():
+        command.upgrade(cfg, "head")
+        log.info("db.migrated", before=before, after=scripts.get_current_head())
+
+
 class Database:
     def __init__(self, url: str) -> None:
         self.engine: AsyncEngine = create_async_engine(url)
         self.session = async_sessionmaker(self.engine, expire_on_commit=False)
 
     async def init(self) -> None:
-        # TODO(roadmap): replace create_all with Alembic migrations before v0.2.
         async with self.engine.begin() as conn:
-            await conn.run_sync(Base.metadata.create_all)
+            await conn.run_sync(migrate)
+
+    async def get_setting(self, key: str, default: Any = None) -> Any:
+        async with self.session() as s:
+            rec = await s.get(SettingRecord, key)
+        return default if rec is None else rec.value
+
+    async def set_setting(self, key: str, value: Any) -> None:
+        async with self.session() as s:
+            rec = await s.get(SettingRecord, key)
+            if rec is None:
+                s.add(SettingRecord(key=key, value=value))
+            else:
+                rec.value = value
+            await s.commit()
+
+    async def scalar_int(self, sql: str) -> int:
+        async with self.engine.connect() as conn:
+            return int(await conn.scalar(text(sql)) or 0)
+
+    async def size(self) -> int:
+        """Bytes the whole database takes on disk."""
+        if self.engine.dialect.name == "postgresql":
+            return await self.scalar_int("SELECT pg_database_size(current_database())")
+        return await self.scalar_int(
+            "SELECT page_count * page_size FROM pragma_page_count(), pragma_page_size()"
+        )
 
     async def close(self) -> None:
         await self.engine.dispose()

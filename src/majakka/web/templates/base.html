@@ -42,6 +42,8 @@
       <button type="button" class="nav-item" id="nav-toggle" title="Toggle sidebar"
               aria-controls="sidebar" aria-expanded="{{ 'false' if nav_collapsed else 'true' }}">
         {{ icon('panel') }}<span class="label">{{ 'Expand' if nav_collapsed else 'Collapse' }}</span></button>
+      <a class="about" href="{{ repo_url }}" target="_blank" rel="noopener" title="Majakka v{{ version }} on GitHub">
+        {{ icon('github') }}<span class="label">v{{ version }}</span></a>
     </div>
   </aside>
   {% else %}

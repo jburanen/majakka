@@ -2,13 +2,13 @@ from __future__ import annotations
 
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 from sqlalchemy import select
 
 from majakka import __version__
 from majakka.api.deps import current_actor, get_runtime
-from majakka.core.auth.models import Principal
+from majakka.core.auth.models import Principal, Role
 from majakka.core.db import JobRecord
 from majakka.core.jobs import JobKind
 from majakka.core.models import Target
@@ -65,7 +65,9 @@ async def list_targets(rt: RuntimeDep) -> list[Target]:
 @router.post("/targets/refresh")
 async def refresh_targets(rt: RuntimeDep) -> dict[str, int]:
     await rt.inventory.refresh()
-    return {"count": len(rt.inventory.all())}
+    count = len(rt.inventory.all())
+    await rt.audit.record("inventory.refreshed", targets=count)
+    return {"count": count}
 
 
 class JobRequest(BaseModel):
@@ -98,6 +100,44 @@ async def get_job(job_id: str, rt: RuntimeDep) -> dict[str, Any]:
     if rec is None:
         raise HTTPException(404, "job not found")
     return _job_dict(rec)
+
+
+@router.get("/audit")
+async def list_audit(
+    rt: RuntimeDep,
+    principal: PrincipalDep,
+    limit: Annotated[int, Query(ge=1, le=500)] = 100,
+    before: int | None = None,
+    category: str = "",
+    q: str = "",
+) -> dict[str, Any]:
+    """Newest first; pass the last ``id`` as ``before`` for the next page.
+
+    Needs read-write: entries show usernames, addresses and failed sign-ins.
+    """
+    if principal.role_for() < Role.READ_WRITE:
+        raise HTTPException(403, f"{Role.READ_WRITE.label} access required")
+    stats = await rt.audit.stats()
+    rows = await rt.audit.entries(limit=limit, before=before, category=category, search=q)
+    return {
+        "size_bytes": stats.size,
+        "size_exact": stats.size_exact,
+        "total_entries": stats.entries,
+        "retention_days": await rt.audit.retention_days(),
+        "entries": [
+            {
+                "id": r.id,
+                "at": r.at,
+                "actor": r.actor,
+                "action": r.action,
+                "subject": r.subject,
+                "outcome": r.outcome,
+                "client": r.client,
+                "detail": r.detail,
+            }
+            for r in rows
+        ],
+    }
 
 
 def _job_dict(r: JobRecord) -> dict[str, Any]:

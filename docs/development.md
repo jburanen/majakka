@@ -20,6 +20,25 @@ export MAJAKKA_ENV=development MAJAKKA_CONFIG_FILE=./config/majakka.yaml \
 majakka serve
 ```
 
+## Database changes
+
+Majakka upgrades its database with [Alembic](https://alembic.sqlalchemy.org/)
+migrations at startup. When you change a model in `core/db.py`:
+
+1. Create a migration against a scratch database at the current schema:
+   ```sh
+   export MAJAKKA_DATABASE_URL=sqlite+aiosqlite:///./scratch.db
+   alembic upgrade head
+   alembic revision --autogenerate --rev-id 0003 -m "what changed"
+   ```
+2. Rename the new file in `core/migrations/versions/` to match the others
+   (`v0003_what_changed.py`) and review it. Autogenerate sees a renamed column as
+   a drop and an add, which would lose its data.
+3. Run `pytest`. A test fails if the models and migrations disagree.
+
+Never edit a migration that has been released. Back up `/data` before upgrading
+an install you care about: an older Majakka refuses to start on a newer database.
+
 ## Dev host workflow
 
 The dev host is a Docker host reached over SSH. Its identity lives only in

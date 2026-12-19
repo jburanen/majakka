@@ -18,8 +18,10 @@ src/majakka/
 │   ├── events.py        Async pub/sub event bus
 │   ├── secrets.py       SecretStore (Docker secrets / vault / env), encrypted vault
 │   ├── auth/            Login methods (LDAP, OIDC, SAML, local), RBAC, AuthService
+│   ├── audit.py         Audit log: entries, retention, size
+│   ├── migrations/      Alembic database migrations
 │   ├── transport/       SSH (and later HTTPS/WinRM) transports
-│   └── db.py            Operational state only: jobs, audit
+│   └── db.py            Operational state only: jobs, audit; runs migrations
 ├── plugins/             MODULAR (bundled): static_inventory, apt, ...
 └── web/                 UI: pages, first-run wizard, sign-in routes, sessions/CSRF, templates
 ```
@@ -51,7 +53,8 @@ mounted behind the same check. See [authentication.md](authentication.md).
    `supports(target)` returns true. It then calls `check()` or `apply()`,
    with at most `max_concurrency` targets running at once.
 4. Results are saved on the job record, and a `job.<status>` event goes out
-   on the `EventBus`. Notifier plugins and the audit log subscribe to it.
+   on the `EventBus`. Notifier plugins subscribe to it.
+5. The audit log gets an entry when the job starts and when it finishes.
 
 ## Extension points
 
@@ -65,6 +68,22 @@ mounted behind the same check. See [authentication.md](authentication.md).
 
 Adding a new capability protocol is a **core** change. Implementing one is
 **modular**.
+
+## Audit log
+
+Core services call `AuditLog.record()` themselves, after the change is saved,
+so it is logged whether it came from a page, the API or a schedule. The user and
+client address come from the request context. Any new action that changes
+something needs a `record()` call, and a label in `web/audit_routes.py`. Never
+put secret values in the details.
+
+Entries older than the retention limit (90 days by default, set on the Audit log
+page, 0 = forever) are deleted at startup and every six hours. With SQLite the
+freed space is reused, but the database file itself does not shrink.
+
+The address is the one Majakka sees. Behind a reverse proxy that is the proxy,
+unless you set `FORWARDED_ALLOW_IPS` to the proxy's address in `.env`, so that
+Majakka trusts its `X-Forwarded-For` header.
 
 ## Persistence
 

@@ -43,12 +43,28 @@ async def _provider(request: Request, provider_id: int, type_: ProviderType) -> 
     return rec  # type: ignore[no-any-return]
 
 
-def _finish(request: Request, principal: Principal | None, error: str) -> Response:
+async def _finish(
+    request: Request,
+    rec: AuthProviderRecord,
+    principal: Principal | None,
+    error: str,
+    username: str = "",
+) -> Response:
+    auth = _rt(request).auth
     if principal is None:
+        await auth.audit.record(
+            "auth.login_failed",
+            username or None,
+            actor="anonymous",
+            success=False,
+            login_method=rec.name,
+            reason=error,
+        )
         flash(request, error, "error")
         return RedirectResponse("/login", 303)
     target = safe_next(request.session.get("login_next"))
     sign_in(request, principal)
+    await auth.record_login(principal)
     log.info(
         "auth.login",
         username=principal.username,
@@ -91,6 +107,8 @@ async def login_submit(request: Request) -> Response:
 @router.post("/logout")
 async def logout(request: Request) -> Response:
     await verify_csrf(request)
+    if await current_principal(request):
+        await _rt(request).auth.audit.record("auth.logout")
     sign_out(request)
     flash(request, "You have signed out.")
     return RedirectResponse("/login", 303)
@@ -123,7 +141,7 @@ async def oidc_callback(request: Request, provider_id: int) -> Response:
         token = await client.authorize_access_token(request)
     except OAuthError as exc:
         log.warning("auth.oidc_failed", provider=rec.id, error=exc.error)
-        return _finish(request, None, f"Sign-in with {rec.name} failed.")
+        return await _finish(request, rec, None, f"Sign-in with {rec.name} failed.")
     claims = dict(token.get("userinfo") or {})
     if cfg.groups_claim not in claims:  # some IdPs only put groups in /userinfo
         try:
@@ -132,7 +150,13 @@ async def oidc_callback(request: Request, provider_id: int) -> Response:
             log.warning("auth.oidc_userinfo_failed", provider=rec.id, error=repr(exc))
     identity = oidc_provider.identity_from_claims(cfg, claims)
     principal = rt.auth.principal_for(rec, identity) if identity else None
-    return _finish(request, principal, "Your account is not in any group allowed to use Majakka.")
+    return await _finish(
+        request,
+        rec,
+        principal,
+        "Your account is not in any group allowed to use Majakka.",
+        identity.username if identity else "",
+    )
 
 
 # ------------------------------------------------------------------ SAML
@@ -203,7 +227,7 @@ async def saml_acs(request: Request, provider_id: int) -> Response:
             errors=auth.get_errors(),
             reason=auth.get_last_error_reason(),
         )
-        response = _finish(request, None, f"Sign-in with {rec.name} failed.")
+        response = await _finish(request, rec, None, f"Sign-in with {rec.name} failed.")
     else:
         cfg = rt.auth.config(rec)
         identity = saml_provider.identity_from_assertion(
@@ -211,8 +235,12 @@ async def saml_acs(request: Request, provider_id: int) -> Response:
         )
         principal = rt.auth.principal_for(rec, identity) if identity else None
         request.session["login_next"] = safe_next(post.get("RelayState"))
-        response = _finish(
-            request, principal, "Your account is not in any group allowed to use Majakka."
+        response = await _finish(
+            request,
+            rec,
+            principal,
+            "Your account is not in any group allowed to use Majakka.",
+            identity.username if identity else "",
         )
     response.delete_cookie(SAML_RID_COOKIE, path=f"/auth/saml/{rec.id}")
     return response
