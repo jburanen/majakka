@@ -21,4 +21,6 @@
   'clock': '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
   'spinner': '<path d="M12 3a9 9 0 1 1-9 9"/>'
 } %}
+{# The icon of a plugin. Safe: manifests only accept plain shapes (core/plugins/icons.py). #}
+{% macro plugin_icon(m, named=false) %}<svg class="icon" width="20" height="20" viewBox="0 0 24 24" {% if named %}role="img" aria-label="{{ m.long_name }}"{% else %}aria-hidden="true"{% endif %}>{{ m.icon | safe }}</svg>{% endmacro %}
 {% macro icon(name) %}<svg class="icon" width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">{{ paths[name] | safe }}</svg>{% endmacro %}

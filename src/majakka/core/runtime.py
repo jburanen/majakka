@@ -7,12 +7,13 @@ from functools import partial
 from typing import Any
 
 from majakka.config import Settings
+from majakka.core.access import AccessMonitor
 from majakka.core.auth.service import AuthService
 from majakka.core.bootstrap import BootstrapService
 from majakka.core.dashboard import DashboardService
 from majakka.core.db import Database
 from majakka.core.events import EventBus
-from majakka.core.host_keys import HostKeyService
+from majakka.core.host_keys import HostKeyService, endpoint
 from majakka.core.host_use import HostUse
 from majakka.core.inventory import InventoryService
 from majakka.core.jobs import JobEngine
@@ -56,6 +57,7 @@ class Runtime:
     system: SystemSettings
     master_key: bytes
     pings: PingMonitor
+    access: AccessMonitor
     host_use: HostUse
     bootstrap: BootstrapService
     workflows: WorkflowService
@@ -117,6 +119,20 @@ class Runtime:
         pings = PingMonitor(inventory)
         host_use = HostUse(db, audit, plugins, inventory)
         inventory.on_change = pings.check_soon
+        access = AccessMonitor(db, inventory, transports, activity)
+        transports.observe = access.observe
+        inventory.on_login_change = access.forget
+
+        async def forget_keys(old: Host) -> None:
+            """Its key must be confirmed again if it is added again."""
+            if old.connection.transport != "ssh":
+                return
+            at = endpoint(old)
+            in_use = (endpoint(h) for h in inventory.all() if h.connection.transport == "ssh")
+            if at not in in_use:
+                await host_keys.forget(*at)
+
+        inventory.on_moved = forget_keys
         jobs = JobEngine(
             db, events, inventory, plugins, host_use, activity, settings.max_concurrency
         )
@@ -141,8 +157,9 @@ class Runtime:
             system,
             master_key,
             pings,
+            access,
             host_use,
-            BootstrapService(inventory, transports, host_keys, activity),
+            BootstrapService(inventory, transports, host_keys, activity, access),
             WorkflowService(db, audit, plugins, inventory, host_use),
         )
 
@@ -154,6 +171,7 @@ class Runtime:
         await self.auth.init()
         await self.host_use.load()
         await self.plugins.load_all()
+        await self.access.load()
         await self.inventory.refresh()
         self.audit.start()
         self.activity.start()
@@ -164,4 +182,5 @@ class Runtime:
         await self.activity.stop()
         await self.audit.stop()
         await self.plugins.unload_all()
+        await self.access.stop()
         await self.db.close()

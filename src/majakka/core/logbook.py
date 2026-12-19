@@ -63,6 +63,7 @@ ACTIVITY_ACTIONS = {
     "patch.check": "Check for updates",  # only if no plugin could: else <plugin>.check
     "patch.apply": "Apply updates",
     "host.create_account": "Create a service account",
+    "host.test_access": "Test the service account and sudo",
     "hostkey.scan": "Fetch the SSH host key",
     "inventory.refresh": "Refresh the inventory",
 }

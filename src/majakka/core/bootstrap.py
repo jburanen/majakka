@@ -18,6 +18,7 @@ from typing import Any
 import asyncssh
 from pydantic import BaseModel, ConfigDict, Field
 
+from majakka.core.access import AccessMonitor
 from majakka.core.bootstrap_scripts import LINUX_SCRIPT, WINDOWS_CHECK, WINDOWS_SCRIPT
 from majakka.core.host_keys import HostKeyError, HostKeyService, KeySource
 from majakka.core.inventory import HostError, InventoryService
@@ -72,11 +73,13 @@ class BootstrapService:
         transports: TransportFactory,
         host_keys: HostKeyService,
         activity: ActivityLog,
+        access: AccessMonitor,
     ) -> None:
         self._inventory = inventory
         self._transports = transports
         self._host_keys = host_keys
         self._activity = activity
+        self._access = access
         self._busy: set[str] = set()
 
     def supports(self, host: Host) -> bool:
@@ -110,6 +113,9 @@ class BootstrapService:
             raise
         finally:
             self._busy.discard(host_id)
+        # _verify() has just used it.
+        sudo = request.administrator and host.os_type == "linux"
+        self._access.verified(saved, sudo=sudo)
         await self._activity.record("host.create_account", host, detail=detail)
         return saved
 

@@ -14,6 +14,7 @@ class NavItem:
     href: str
     icon: str  # a name in templates/_icons.html
     role: Role = Role.READ_ONLY
+    plugin: PluginManifest | None = None  # draw this plugin's icon instead
 
 
 @dataclass(frozen=True)
@@ -41,10 +42,7 @@ SETTINGS_NAV = (
     SettingsGroup("Basics", (SettingsItem("General", "/settings/general"),)),
     SettingsGroup(
         "Security",
-        (
-            SettingsItem("Authentication", "/settings/auth"),
-            SettingsItem("Host keys", "/settings/host-keys", Role.READ_ONLY),
-        ),
+        (SettingsItem("Authentication", "/settings/auth"),),
     ),
     SettingsGroup("Network", (SettingsItem("Reverse proxy", "/settings/proxy"),)),
 )
@@ -66,7 +64,7 @@ NAV = (
         (
             NavItem("Plugins", "/plugins", "plugin"),
             NavItem("Audit log", "/audit", "log", Role.READ_WRITE),
-            NavItem("Settings", "/settings", "settings"),
+            NavItem("Settings", "/settings", "settings", Role.READ_WRITE),
         ),
     ),
 )
@@ -77,7 +75,7 @@ def nav_for(principal: Principal, manifests: list[PluginManifest]) -> list[NavSe
     role = principal.role_for()
     first, *rest = (NavSection(s.label, tuple(i for i in s.entries if role >= i.role)) for s in NAV)
     added = tuple(
-        NavItem(m.short_name, f"/plugins/{m.id}", "plugin")
+        NavItem(m.short_name, f"/plugins/{m.id}", "plugin", plugin=m)
         for m in sorted(manifests, key=lambda m: m.short_name.lower())
         if m.sidebar and principal.can_read(m.id)
     )

@@ -327,8 +327,12 @@ def test_a_chosen_plugin_that_is_not_loaded_stays_chosen(client: TestClient) -> 
 
 
 # ------------------------------------------------------------------ OS types from plugins
+ICON = "<path d='M4 4h16'/>"
+
+
 class NasPlugin(Plugin):
     manifest = PluginManifest(
+        icon=ICON,
         id="nas",
         short_name="nas",
         long_name="NAS",

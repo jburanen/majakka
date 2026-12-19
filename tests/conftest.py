@@ -10,6 +10,7 @@ from ldap3 import MOCK_SYNC, OFFLINE_SLAPD_2_4, Connection, Server
 
 from majakka.config import PluginSettings, Settings
 from majakka.core.auth.models import Role
+from majakka.core.host_keys import HostKey, HostKeyError, HostKeyService
 from majakka.main import create_app
 
 ADMIN_PASSWORD = "correct-horse-battery"
@@ -56,6 +57,19 @@ def no_real_ping(monkeypatch: pytest.MonkeyPatch) -> None:
         return (1.23, "") if address == "192.0.2.10" else (None, "No reply")
 
     monkeypatch.setattr("majakka.core.ping.ping", ping)
+
+
+@pytest.fixture(autouse=True)
+def scan_only_this_machine(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Adding a host fetches its key. Tests only do that from their own servers."""
+    real = HostKeyService._scan
+
+    async def scan(host: str, port: int) -> list[HostKey]:
+        if host != "127.0.0.1":
+            raise HostKeyError(f"Cannot connect to {host}: not in tests")
+        return await real(host, port)
+
+    monkeypatch.setattr(HostKeyService, "_scan", staticmethod(scan))
 
 
 def csrf_from(client: TestClient, path: str) -> str:

@@ -1,0 +1,182 @@
+"""Whether Majakka's own login works on each host, as the Hosts page shows it."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+
+from conftest import ADMIN_PASSWORD, csrf_from, login
+from majakka.config import Settings
+from majakka.core.models import Connection, Host
+from majakka.core.transport import CommandResult, LoginRefusedError
+from majakka.core.transport.ssh import SSHTransport
+from majakka.main import create_app
+
+SETTINGS = {"username": "majakka", "auth": "password", "password": "first-password"}
+WEB01 = {
+    "name": "web01",
+    "address": "192.0.2.10",
+    "os_type": "linux",
+    "ping": False,
+    "settings": SETTINGS,
+}
+
+
+class FakeSSH:
+    sudo = CommandResult(0, "0\n", "")
+
+    async def run(self, command: str, *, timeout: float = 300, sudo: bool = False) -> CommandResult:
+        assert (command, sudo) == ("id -u", True)
+        return FakeSSH.sudo
+
+    async def close(self) -> None: ...
+
+
+@pytest.fixture
+def answers(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> dict[str, Exception | None]:
+    """Address -> the error when signing in, or None if it works."""
+    found: dict[str, Exception | None] = {"192.0.2.1": OSError("No route to host")}
+
+    async def connect(host: Host, login: Any, host_keys: Any) -> FakeSSH:
+        if error := found.get(host.connection.address):
+            raise error
+        return FakeSSH()
+
+    monkeypatch.setattr(SSHTransport, "connect", connect)
+    monkeypatch.setattr(FakeSSH, "sudo", FakeSSH.sudo)  # restored after the test
+    assert client.post("/api/hosts", json=WEB01).status_code == 201
+    return found
+
+
+def _access(client: TestClient, host_id: str = "web01") -> dict[str, Any]:
+    return client.get(f"/api/hosts/{host_id}").json()["access_status"]  # type: ignore[no-any-return]
+
+
+def _test(client: TestClient) -> str:
+    return client.post("/hosts/test-access", data={"csrf": csrf_from(client, "/hosts")}).text
+
+
+def test_states_on_the_hosts_page(client: TestClient, answers: dict[str, Any]) -> None:
+    assert (_access(client)["state"], _access(client)["message"]) == ("unknown", "Not tested yet.")
+    assert 'class="dot' not in client.get("/hosts").text
+
+    page = _test(client)
+    assert "Service accounts: 1 working, 0 refused, 1 undetermined." in page
+    assert "sudo: 1 working, 0 refused, 1 undetermined." in page
+    assert 'class="dot ok"' in page and 'class="dot bad"' not in page
+    assert _access(client)["state"] == "working"
+    # Out of reach says nothing about the account.
+    assert _access(client, "t1")["state"] == "unknown"
+    assert "No route to host" in _access(client, "t1")["message"]
+
+    answers["192.0.2.10"] = LoginRefusedError("192.0.2.10 refused the login of majakka.")
+    assert 'class="dot bad"' in _test(client)
+    assert _access(client)["state"] == "refused"
+    entries = client.get("/api/activity", params={"host": "web01"}).json()["entries"]
+    assert [(e["action"], e["outcome"]) for e in entries] == [
+        ("host.test_access", "failure"),
+        ("host.test_access", "success"),
+    ]
+
+
+def test_a_changed_login_is_untested(client: TestClient, answers: dict[str, Any]) -> None:
+    assert client.post("/api/hosts/test-access").json()["web01"]["login"]["state"] == "working"
+    renamed = {**WEB01, "name": "web-01", "settings": {**SETTINGS, "password": None}}
+    assert client.put("/api/hosts/web01", json=renamed).status_code == 200
+    assert _access(client)["state"] == "working"
+    # The new password is stored under the same name as the old one.
+    changed = {**WEB01, "settings": {**SETTINGS, "password": "second-password"}}
+    assert client.put("/api/hosts/web01", json=changed).status_code == 200
+    assert _access(client)["state"] == "unknown"
+
+
+def test_a_late_result_of_the_old_login_is_ignored(
+    client: TestClient, answers: dict[str, Any]
+) -> None:
+    rt = client.app.state.runtime  # type: ignore[attr-defined]
+    host = rt.inventory.get("web01")
+
+    async def change_during_sign_in() -> None:
+        report = rt.access.observe(host)
+        rt.access.forget("web01")
+        report(None)
+
+    client.portal.call(change_during_sign_in)  # type: ignore[union-attr]
+    assert rt.access.status(host).state == "unknown"
+
+
+def test_sudo(client: TestClient, answers: dict[str, Any]) -> None:
+    def sudo() -> dict[str, Any]:
+        return client.get("/api/hosts/web01").json()["sudo_status"]  # type: ignore[no-any-return]
+
+    assert sudo()["message"] == "Not tested yet."
+    _test(client)
+    assert sudo()["state"] == "working"
+    FakeSSH.sudo = CommandResult(1, "", "noise\nsudo: a password is required\n")
+    assert 'class="dot bad"' in _test(client)
+    assert sudo()["state"] == "refused" and "a password is required" in sudo()["message"]
+    assert _access(client)["state"] == "working"
+
+
+def test_the_last_known_state_stays(
+    client: TestClient, answers: dict[str, Any], settings: Settings
+) -> None:
+    _test(client)
+    tested = _access(client)["checked_at"]
+    # The host is off: that does not make the account any worse.
+    answers["192.0.2.10"] = OSError("No route to host")
+    found = client.post("/api/hosts/test-access").json()["web01"]
+    assert (found["login"]["state"], found["sudo"]["state"]) == ("unknown", "unknown")
+    now = _access(client)
+    assert (now["state"], now["checked_at"]) == ("working", tested)
+    assert "No route to host" in now["attempt"]
+    assert "Last attempt" in client.get("/hosts").text
+
+    client.portal.call(client.app.state.runtime.access.stop)  # type: ignore[attr-defined, union-attr]
+    with TestClient(create_app(settings)) as restarted:
+        login(restarted, "admin", ADMIN_PASSWORD)
+        host = restarted.get("/api/hosts/web01").json()
+        assert host["access_status"] == now
+        assert host["sudo_status"]["state"] == "working"
+        # A new host with the same id starts over.
+        assert restarted.delete("/api/hosts/web01").status_code == 204
+        assert restarted.post("/api/hosts", json=WEB01).status_code == 201
+        assert _access(restarted)["state"] == "unknown"
+
+
+def test_sign_ins_of_plugins_count(client: TestClient, answers: dict[str, Any]) -> None:
+    rt = client.app.state.runtime  # type: ignore[attr-defined]
+    host = rt.inventory.get("web01")
+    client.portal.call(rt.transports.open, host)  # type: ignore[union-attr]
+    assert _access(client)["state"] == "working"
+
+
+def test_hosts_without_a_service_account(client: TestClient) -> None:
+    access = client.app.state.runtime.access  # type: ignore[attr-defined]
+    nas = Host(id="nas", name="nas", connection=Connection(transport="api", address="192.0.2.9"))
+    assert access.status(nas).state == access.sudo_status(nas).state == "not_applicable"
+    box = Host(id="w", name="w", connection=Connection(transport="winrm", address="192.0.2.8"))
+    assert access.status(box).state == "unknown"
+    assert access.sudo_status(box).state == "not_applicable"
+    later = {**WEB01, "settings": {}, "credentials_later": True}
+    assert client.post("/api/hosts", json=later).status_code == 201
+    assert _access(client)["message"] == "There is no service account yet."
+    assert "web01" not in client.post("/api/hosts/test-access").json()
+
+
+def test_readers_see_it_but_cannot_test(reader_client: TestClient) -> None:
+    page = reader_client.get("/hosts").text
+    assert "Service account" in page and "Test access" not in page
+    assert reader_client.post("/hosts/test-access").status_code == 403
+    assert reader_client.post("/api/hosts/test-access").status_code == 403
+
+
+def test_plugins_are_shown_by_icon(client: TestClient) -> None:
+    page = client.get("/hosts").text
+    row = page[page.index('class="plugin-icons"') :]
+    row = row[: row.index("</td>")]
+    assert 'href="/plugins/apt" title="APT (Debian/Ubuntu)"' in row
+    assert 'aria-label="APT (Debian/Ubuntu)"' in row and "<path" in row
+    assert ">APT" not in row

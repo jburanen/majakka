@@ -23,6 +23,7 @@
 {% if offered %}
 <section class="card">
   <h2>Presented by <code>{{ address }}</code> now</h2>
+  {% if not known %}<p>Majakka does not know this host yet. Confirm that these are its keys before Majakka signs in to it.</p>{% endif %}
   {% if changed %}
   <div class="flash error"><strong>The host key has changed.</strong> This is expected after a reinstall. Otherwise,
     another machine may be answering at this address. Compare the fingerprints on the machine itself before you accept.</div>
@@ -51,7 +52,19 @@
 {% endif %}
 <section class="card">
   <h2>Trusted for <code>{{ address }}</code></h2>
-  {% if known %}
+  {% if stored %}
+  <div class="table-wrap"><table>
+    <thead><tr><th>Type</th><th>Fingerprint</th><th>Added</th>{% if writer %}<th></th>{% endif %}</tr></thead>
+    <tbody>
+    {% for k in stored %}
+      <tr><td>{{ k.algorithm }}</td><td><code>{{ k.fingerprint }}</code></td><td class="nowrap">{{ k.added_at | utc }}</td>
+        {% if writer %}<td><form method="post" action="/hosts/{{ host.id }}/host-keys/{{ k.id }}/delete" data-confirm="Delete this host key?">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <button type="submit" class="secondary" aria-label="Delete the {{ k.algorithm }} key">Delete</button></form></td>{% endif %}</tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  {% elif known %}
   <div class="table-wrap"><table>
     <thead><tr><th>Type</th><th>Fingerprint</th></tr></thead>
     <tbody>{% for k in known %}<tr><td>{{ k.algorithm }}</td><td><code>{{ k.fingerprint }}</code></td></tr>{% endfor %}</tbody>
@@ -59,10 +72,24 @@
   {% endif %}
   {% if source != 'none' %}
   <p class="help">{% if source == 'file' %}From the <code>known_hosts</code> file{% if not known %}, through a certificate authority{% endif %}. A key you accept here is used instead.
-    {%- else %}Stored in Majakka. Delete or import keys under <a href="/settings/host-keys">Host keys</a>.{% endif %}</p>
+    {%- else %}Stored in Majakka for this address, and deleted with the host.{% endif %}</p>
   {% else %}
   <p class="muted">No key yet{% if host.connection.verify_host_key %}, so Majakka does not connect{% endif %}.
-    {% if writer %}Fetch the host key and accept it, or <a href="/settings/host-keys">import it</a>.{% endif %}</p>
+    {% if writer %}Fetch the host key and accept it, or import it below.{% endif %}</p>
+  {% endif %}
+  {% if writer %}
+  <details>
+    <summary>Import host keys</summary>
+    <form method="post" action="/hosts/{{ host.id }}/host-keys/import" enctype="multipart/form-data">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <div class="field"><label for="f-known">Paste keys</label>
+        <textarea id="f-known" name="known_hosts" rows="4" placeholder="{{ address }} ssh-ed25519 AAAA..."></textarea>
+        <p class="help">From a <code>known_hosts</code> file or <code>ssh-keyscan</code>. Only keys for <code>{{ address }}</code>
+          are imported. One replaces a stored key of the same type.</p></div>
+      <div class="field"><label for="f-file">Or choose a file</label><input id="f-file" type="file" name="file"></div>
+      <p class="actions"><button type="submit">Import</button></p>
+    </form>
+  </details>
   {% endif %}
 </section>
 {% endblock %}

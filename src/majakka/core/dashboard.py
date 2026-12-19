@@ -308,7 +308,7 @@ class DashboardService:
                         ]
                         for j in jobs
                     ],
-                    empty="No jobs yet. Run an update check from Hosts.",
+                    empty="No jobs yet. Run a workflow to start one.",
                 )
             ]
         )

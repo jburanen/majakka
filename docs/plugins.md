@@ -15,9 +15,10 @@ class MyPlugin(Plugin):
         id="my_plugin",  # lowercase, [a-z0-9_]
         short_name="my-plugin",  # in the sidebar and the logs
         long_name="My plugin",  # everywhere else; may be the same
+        icon='<path d="M4 12h16M12 4v16"/>',  # see "The icon"
         version="0.1.0",
         tier=PluginTier.MODULAR,  # or CORE for plugins that ship as core features
-        api_version="4.0",  # PLUGIN_API_VERSION this was written for
+        api_version="5.0",  # PLUGIN_API_VERSION this was written for
         requires=[],  # other plugin ids that must load first
         uses_hosts=True,  # only if it works with hosts
         default_tag="my-tag",  # optional, see "Using hosts"
@@ -50,6 +51,14 @@ PLUGIN = MyPlugin  # needed for drop-in loading
 The short name has up to 24 letters, digits, `-` or `_`. A plugin does not load if
 another one has the same short name, or if it is the first part of one of Majakka's own
 [log names](architecture.md#logs), such as `host` or `auth`.
+
+## The icon
+
+Every plugin needs an `icon`. It stands for the plugin in the sidebar and on the Hosts page.
+It is the inside of an `<svg>` on a 24x24 grid, not a file name. Majakka draws it as outlines
+in the colour of the text, like its own icons. Allowed are the shapes `path`, `circle`,
+`ellipse`, `line`, `polyline`, `polygon`, `rect` and `g`. `fill` and `stroke` can only be
+`none` or `currentColor`: use `fill="currentColor" stroke="none"` for a solid icon.
 
 ## What a plugin gets: `self.ctx`
 

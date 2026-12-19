@@ -167,6 +167,7 @@ def test_creates_and_saves_an_account(
         async with await rt.transports.open(host) as t:
             return (await t.run("id -u", sudo=True)).stdout
 
+    assert made["access_status"]["state"] == made["sudo_status"]["state"] == "working"
     assert c.portal.call(as_plugin) == "0"  # type: ignore[union-attr]
     assert "admin=1" in machine.script and "take_over=''" in machine.script
 

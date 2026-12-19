@@ -23,7 +23,6 @@ from majakka.web.security import (
 )
 
 router = APIRouter(include_in_schema=False)
-Reader = Annotated[Principal, Depends(require_page(Role.READ_ONLY))]
 Writer = Annotated[Principal, Depends(require_page(Role.READ_WRITE))]
 
 
@@ -42,7 +41,7 @@ async def _section(request: Request, template: str, error: str = "", **values: A
 
 
 @router.get("/settings")
-async def settings(principal: Reader) -> Response:
+async def settings(principal: Writer) -> Response:
     """The first section that this user can open."""
     return RedirectResponse(settings_for(principal)[0].entries[0].href, 303)
 

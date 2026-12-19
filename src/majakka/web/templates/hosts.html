@@ -1,8 +1,14 @@
 {% extends "base.html" %}
-{% from "_icons.html" import icon %}
+{% from "_icons.html" import icon, plugin_icon %}
 {% block title %}Hosts · Majakka{% endblock %}
 {% block content %}
 {% set ping_looks = {'up': ('ok', 'check'), 'down': ('failed', 'x'), 'waiting': ('', 'clock'), 'unavailable': ('warning', 'alert')} %}
+{% set access_looks = {'working': ('dot ok', ''), 'refused': ('dot bad', ''), 'unknown': ('muted', '?'), 'not_applicable': ('muted', 'n/a')} %}
+{% macro last_known(s) %}
+{% set look = access_looks[s.state.value] %}
+{% set hint = s.message ~ (' Tested ' ~ (s.checked_at | utc) ~ '.' if s.checked_at else '') ~ (' Last attempt ' ~ (s.attempted_at | utc) ~ ': ' ~ s.attempt if s.attempt else '') %}
+<span class="{{ look[0] }}" role="img" title="{{ hint }}" aria-label="{{ hint }}">{{ look[1] }}</span>
+{% endmacro %}
 {% set writer = principal.can_write() %}
 <div class="page-head">
   <h1>Hosts</h1>
@@ -13,41 +19,47 @@
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <button type="submit" class="secondary">Refresh inventory</button>
     </form>
-    {% if hosts %}<button type="submit" form="check-form">Check selected for updates</button>{% endif %}
+    {% if hosts %}
+    <form method="post" action="/hosts/test-access">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button type="submit" class="secondary">Test access</button>
+    </form>
+    {% endif %}
   </div>
   {% endif %}
 </div>
 <section class="card">
   {% if hosts %}
-  <form id="check-form" method="post" action="/hosts/check">
-    <input type="hidden" name="csrf" value="{{ csrf }}">
-    <div class="table-wrap"><table>
-      <thead><tr>
-        {% if writer %}<th class="tick"><input type="checkbox" data-select-all="host" aria-label="Select all hosts"></th>{% endif %}
-        <th>Name</th><th>Ping</th><th>OS type</th><th>Address</th><th>Host key</th><th>Tags</th><th>Plugins</th><th>Source</th>
-      </tr></thead>
-      <tbody>
-      {% for t in hosts %}
-        <tr>
-          {% if writer %}<td class="tick"><input type="checkbox" name="host" value="{{ t.id }}" aria-label="Select {{ t.name }}"></td>{% endif %}
-          <td><strong>{% if writer and is_own(t.id) %}<a href="/hosts/{{ t.id }}/edit">{{ t.name }}</a>{% else %}{{ t.name }}{% endif %}</strong>
-            {%- if needs_credentials(t) %}<br>{% if writer %}<a href="/hosts/{{ t.id }}/bootstrap"><small>create its account</small></a>{% else %}<small class="muted">no account yet</small>{% endif %}{% endif %}</td>
-          <td>{% set ping = ping_status(t) %}{% if ping %}{% set look = ping_looks[ping.state.value] %}
-            <span class="status {{ look[0] }}" title="{{ ping.message or ('Checked ' ~ (ping.checked_at | utc) if ping.checked_at else 'No result yet') }}">{{ icon(look[1]) }}{{ ping.state.value }}
-            {%- if ping.latency_ms is not none %} <small class="muted">{{ ping.latency_ms }} ms</small>{% endif %}</span>
-            {%- else %}<span class="muted">off</span>{% endif %}</td>
-          <td>{{ os_label(t.os_type) }}</td>
-          <td><code>{{ t.connection.address }}{% if t.connection.port %}:{{ t.connection.port }}{% endif %}</code></td>
-          <td class="nowrap">{% if t.connection.transport == 'ssh' %}<a href="/hosts/{{ t.id }}/host-keys">
-            {%- if not t.connection.verify_host_key %}not checked{% elif host_keys[t.id][1].value == 'none' %}none trusted{% else %}trusted{% endif %}</a>{% else %}-{% endif %}</td>
-          <td>{% for g in t.tags + t.groups %}<span class="tag">{{ g }}</span>{% endfor %}</td>
-          <td>{{ used_by(t) | join(", ") or "-" }}</td>
-          <td>{{ t.source }}</td>
-        </tr>
-      {% endfor %}
-      </tbody>
-    </table></div>
-  </form>
+  <div class="table-wrap"><table>
+    <thead><tr>
+      <th>Name</th><th>Ping</th><th>Service account</th><th>sudo</th><th>OS type</th><th>Address</th><th>Host key</th><th>Tags</th><th>Plugins</th><th>Source</th>
+    </tr></thead>
+    <tbody>
+    {% for t in hosts %}
+      <tr>
+        <td><strong>{% if writer and is_own(t.id) %}<a href="/hosts/{{ t.id }}/edit">{{ t.name }}</a>{% else %}{{ t.name }}{% endif %}</strong>
+          {%- if needs_credentials(t) %}<br>{% if writer %}<a href="/hosts/{{ t.id }}/bootstrap"><small>create its account</small></a>{% else %}<small class="muted">no account yet</small>{% endif %}{% endif %}</td>
+        <td>{% set ping = ping_status(t) %}{% if ping %}{% set look = ping_looks[ping.state.value] %}
+          <span class="status {{ look[0] }}" title="{{ ping.message or ('Checked ' ~ (ping.checked_at | utc) if ping.checked_at else 'No result yet') }}">{{ icon(look[1]) }}{{ ping.state.value }}
+          {%- if ping.latency_ms is not none %} <small class="muted">{{ ping.latency_ms }} ms</small>{% endif %}</span>
+          {%- else %}<span class="muted">off</span>{% endif %}</td>
+        <td>{{ last_known(access_status(t)) }}</td>
+        <td>{{ last_known(sudo_status(t)) }}</td>
+        <td>{{ os_label(t.os_type) }}</td>
+        <td><code>{{ t.connection.address }}{% if t.connection.port %}:{{ t.connection.port }}{% endif %}</code></td>
+        <td class="nowrap">{% if t.connection.transport == 'ssh' %}<a href="/hosts/{{ t.id }}/host-keys">
+          {%- if not t.connection.verify_host_key %}not checked{% elif host_keys[t.id][1].value == 'none' %}none trusted{% else %}trusted{% endif %}</a>{% else %}-{% endif %}</td>
+        <td>{% for g in t.tags + t.groups %}<span class="tag">{{ g }}</span>{% endfor %}</td>
+        <td><span class="plugin-icons">
+          {%- for m in used_by(t) %}
+          {% if m.sidebar and principal.can_read(m.id) %}<a href="/plugins/{{ m.id }}" title="{{ m.long_name }}">{{ plugin_icon(m, true) }}</a>
+          {%- else %}<span title="{{ m.long_name }}">{{ plugin_icon(m, true) }}</span>{% endif %}
+          {%- else %}-{% endfor %}</span></td>
+        <td>{{ t.source }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
   {% else %}
   <p class="muted">No hosts yet.{% if writer %} <a href="/hosts/new">Add the first one</a>.{% endif %}</p>
   {% endif %}

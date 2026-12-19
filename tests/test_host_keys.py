@@ -237,19 +237,74 @@ def test_import(client: TestClient, sshd: Sshd) -> None:
     assert sshd.run() == "hello"
 
 
+def _add_form(sshd: Sshd, name: str) -> dict[str, str]:
+    return {
+        "name": name,
+        "os_type": "linux",
+        "address": "127.0.0.1",
+        "ping": "no",
+        "linux.port": str(sshd.port),
+        "linux.username": "majakka",
+        "linux.auth": "password",
+        "linux.password": "secret:box_password",
+    }
+
+
+def test_adding_a_host_asks_to_confirm_its_key(client: TestClient, sshd: Sshd) -> None:
+    c = client
+    assert c.delete("/api/hosts/box").status_code == 204
+    page = _post(c, "/hosts/new", **_add_form(sshd, "box"))
+    assert str(page.url).endswith("/hosts/box/host-keys")
+    assert sshd.key.get_fingerprint() in page.text and "Trust these keys" in page.text
+    assert c.get("/api/host-keys").json() == []  # only fetched
+    # Opening the page again does not connect again.
+    assert "Trust these keys" not in c.get("/hosts/box/host-keys").text
+    assert "is trusted." in _accept(c, page.text).text
+    assert sshd.run() == "hello"
+    assert sshd.key.get_fingerprint() in c.get("/hosts/box/edit").text
+
+    # Deleted with the host, so that adding it again asks again.
+    _post(c, "/hosts/box/delete")
+    assert c.get("/api/host-keys").json() == []
+    entry = c.get("/api/audit", params={"area": "hostkey"}).json()["entries"][0]
+    assert (entry["action"], entry["subject"]) == ("hostkey.delete", sshd.name)
+    assert "Trust these keys" in _post(c, "/hosts/new", **_add_form(sshd, "box")).text
+
+
+def test_a_host_out_of_reach_is_still_added(client: TestClient, sshd: Sshd) -> None:
+    form = {**_add_form(sshd, "far"), "address": "192.0.2.50"}
+    page = _post(client, "/hosts/new", **form).text
+    assert "Cannot connect to" in page and "Fetch host key" in page
+    assert client.get("/api/hosts/far").status_code == 200
+
+
+def test_keys_go_when_no_host_has_the_address(client: TestClient, sshd: Sshd) -> None:
+    c = client
+    assert c.post("/api/hosts", json={**_host(sshd), "id": "twin"}).status_code == 201
+    _import(c, f"{sshd.name} {sshd.public}\nother.example.lan {sshd.public}")
+    assert c.delete("/api/hosts/twin").status_code == 204
+    assert sshd.run() == "hello"  # box still uses it
+    moved = {**_host(sshd), "address": "192.0.2.50"}
+    assert c.put("/api/hosts/box", json=moved).status_code == 200
+    assert [k["host"] for k in c.get("/api/host-keys").json()] == ["other.example.lan"]
+
+
 def test_import_and_delete_on_the_page(client: TestClient) -> None:
     c = client
-    key = asyncssh.generate_private_key("ssh-ed25519").export_public_key().decode()
-    token = csrf_from(c, "/settings/host-keys")
-    files = {"file": ("known_hosts", f"t1.example.lan {key}")}
-    page = c.post("/settings/host-keys/import", data={"csrf": token}, files=files).text
-    assert "Imported 1 host key(s)." in page and "t1.example.lan" in page
-    assert "Skipped line 1" in _post(c, "/settings/host-keys/import", known_hosts="junk").text
-    assert "Paste host keys" in _post(c, "/settings/host-keys/import").text
-    key_id = c.get("/api/host-keys").json()[0]["id"]
-    assert "Host key deleted." in _post(c, f"/settings/host-keys/{key_id}/delete").text
-    assert c.get("/api/host-keys").json() == []
-    assert c.delete(f"/api/host-keys/{key_id}").status_code == 404
+    key = asyncssh.generate_private_key("ssh-ed25519").export_public_key().decode().strip()
+    page = "/hosts/t1/host-keys"
+    files = {"file": ("known_hosts", f"192.0.2.1 {key}\n192.0.2.2 {key}")}
+    token = csrf_from(c, page)
+    text = c.post(f"{page}/import", data={"csrf": token}, files=files).text
+    assert "Imported 1 host key(s)." in text and "line 3: not for 192.0.2.1" in text
+    assert "Skipped line 1" in _post(c, f"{page}/import", known_hosts="junk").text
+    assert "Paste host keys" in _post(c, f"{page}/import").text
+    _import(c, f"192.0.2.2 {key}")
+    ids = {k["host"]: k["id"] for k in c.get("/api/host-keys").json()}
+    assert "no such host key" in _post(c, f"{page}/{ids['192.0.2.2']}/delete").text
+    assert "Host key deleted." in _post(c, f"{page}/{ids['192.0.2.1']}/delete").text
+    assert [k["host"] for k in c.get("/api/host-keys").json()] == ["192.0.2.2"]
+    assert c.get("/settings/host-keys").status_code == 404
 
 
 def test_trust_refuses_bad_input(client: TestClient, sshd: Sshd) -> None:
@@ -267,11 +322,11 @@ def test_trust_refuses_bad_input(client: TestClient, sshd: Sshd) -> None:
 
 def test_readers_can_look_but_not_change(reader_client: TestClient) -> None:
     c = reader_client
-    assert "Import" not in c.get("/settings/host-keys").text
-    assert "Fetch host key" not in c.get("/hosts/t1/host-keys").text
+    page = c.get("/hosts/t1/host-keys").text
+    assert "Import" not in page and "Fetch host key" not in page
     for path in (
-        "/settings/host-keys/import",
-        "/settings/host-keys/1/delete",
+        "/hosts/t1/host-keys/import",
+        "/hosts/t1/host-keys/1/delete",
         "/hosts/t1/host-keys/scan",
         "/hosts/t1/host-keys/trust",
         "/api/host-keys/import",

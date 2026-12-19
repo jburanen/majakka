@@ -8,21 +8,6 @@ from fastapi.testclient import TestClient
 from conftest import csrf_from
 from majakka import __version__
 from majakka.core.db import JobRecord
-from majakka.core.jobs import JobEngine
-
-
-@pytest.fixture
-def submitted(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
-    """Record submitted host ids; jobs never try to reach a host."""
-    calls: list[list[str]] = []
-
-    async def no_run(
-        self: JobEngine, job_id: str, kind: object, host_ids: list[str], params: object
-    ) -> None:
-        calls.append(host_ids)
-
-    monkeypatch.setattr(JobEngine, "_run", no_run)
-    return calls
 
 
 @pytest.mark.parametrize(
@@ -47,9 +32,7 @@ def test_sidebar_follows_role(reader_client: TestClient) -> None:
     page = reader_client.get("/hosts")
     assert page.status_code == 200 and "t1.example.lan" in page.text
     assert 'href="/settings/auth"' not in page.text
-    assert "Check selected" not in page.text
     assert reader_client.get("/plugins").status_code == 200
-    assert reader_client.post("/hosts/check").status_code == 403
     assert reader_client.post("/hosts/refresh").status_code == 403
 
 
@@ -65,24 +48,11 @@ def test_no_sidebar_before_sign_in(setup_client: TestClient) -> None:
     assert r.headers["location"] == "/login?next=/hosts"
 
 
-def test_check_from_the_hosts_page(client: TestClient, submitted: list[list[str]]) -> None:
-    data = {"csrf": csrf_from(client, "/hosts"), "host": ["t1", "unknown"]}
-    r = client.post("/hosts/check", data=data, follow_redirects=False)
-    assert r.status_code == 303 and r.headers["location"].startswith("/jobs/")
-    page = client.get(r.headers["location"]).text
-    assert "Check for updates" in page and 'http-equiv="refresh"' in page
-    assert r.headers["location"] in client.get("/jobs").text
-    assert submitted == [["t1"]]
-
-
-def test_check_without_a_selection_runs_nothing(
-    client: TestClient, submitted: list[list[str]]
-) -> None:
-    # An empty id list would mean "every host" to the job engine.
-    r = client.post("/hosts/check", data={"csrf": csrf_from(client, "/hosts")})
-    assert "Select at least one host" in r.text
-    assert client.post("/hosts/check", data={"host": "t1"}).status_code == 400  # no CSRF
-    assert submitted == []
+def test_hosts_page_has_no_plugin_actions(client: TestClient) -> None:
+    page = client.get("/hosts").text
+    assert "t1.example.lan" in page
+    assert "for updates" not in page and 'type="checkbox"' not in page
+    assert client.post("/hosts/check").status_code in (404, 405)
 
 
 def test_refresh_inventory(client: TestClient) -> None:

@@ -179,6 +179,15 @@ class HostKeyRecord(Base):
     added_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
 
 
+class HostAccessRecord(Base):
+    """What is known about Majakka's account on a host, also one from a plugin."""
+
+    __tablename__ = "host_access"
+
+    host_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    known: Mapped[dict[str, Any]] = mapped_column(JSON)  # see access.Known. Never a secret.
+
+
 class DashboardRecord(Base):
     """One user's dashboard: which panels, in what order and size."""
 

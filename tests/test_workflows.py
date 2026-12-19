@@ -25,8 +25,12 @@ from majakka.core.plugins.manager import LoadedPlugin
 EVIL = "</script><script>alert(1)</script>"
 
 
+ICON = "<path d='M4 4h16'/>"
+
+
 class LabPlugin(Plugin):
     manifest = PluginManifest(
+        icon=ICON,
         id="lab_tools",
         short_name="lab",
         long_name="Lab tools",

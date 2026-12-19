@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_icons.html" import plugin_icon %}
 {% block title %}Plugins · Majakka{% endblock %}
 {% block content %}
 <div class="page-head"><h1>Plugins</h1></div>
@@ -16,7 +17,7 @@
     {% for pid, p in plugins.items() %}
       {% set m = p.instance.manifest %}
       <tr>
-        <td><strong>{% if m.sidebar %}<a href="/plugins/{{ pid }}">{{ m.long_name }}</a>{% else %}{{ m.long_name }}{% endif %}</strong> <small class="muted">{{ m.short_name }}</small></td>
+        <td><span class="plugin-name">{{ plugin_icon(m) }}<strong>{% if m.sidebar %}<a href="/plugins/{{ pid }}">{{ m.long_name }}</a>{% else %}{{ m.long_name }}{% endif %}</strong> <small class="muted">{{ m.short_name }}</small></span></td>
         <td>{{ m.description }}</td>
         <td>{{ m.version }}</td>
         <td>{{ m.tier.value }}</td>

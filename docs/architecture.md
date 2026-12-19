@@ -146,6 +146,14 @@ sockets, which need no capability but must be allowed by the kernel setting
 `net.ipv4.ping_group_range`. Docker allows them by default. Where they are not
 allowed, such as on Windows, the status is *unavailable* rather than *down*.
 
+**Access** (`core/access.py`) is whether Majakka's own login works on a host, and whether
+that account can use sudo. Each `ctx.transports.open()` updates the first. Creating a service
+account and the **Test access** button update both. This is the last known state, stored in
+the database. Only a login or sudo that the host refused counts as bad. If an attempt cannot
+tell, because the host is out of reach or its host key is not trusted, the earlier result
+stays and the attempt is added to it. A changed login or address starts over. OS types with
+another transport than SSH or WinRM have no state, and Windows has none for sudo.
+
 `InventorySource` plugins can supply more hosts. Those are read-only in
 Majakka, kept in memory and read again on every refresh. The bundled
 `static_inventory` plugin reads `/config/inventory.yaml` if that file exists. If a

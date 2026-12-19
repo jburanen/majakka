@@ -34,7 +34,6 @@
 <div class="page-head"><h1>{{ title }}</h1>
   {% if host %}<div class="actions">
     {% if host.os_type in account_os_types %}<a class="button secondary" href="/hosts/{{ host.id }}/bootstrap">Create service account</a>{% endif %}
-    {% if host.connection.transport == 'ssh' %}<a class="button secondary" href="/hosts/{{ host.id }}/host-keys">Host key</a>{% endif %}
   </div>{% endif %}
 </div>
 {{ error_list(errors) }}
@@ -87,9 +86,20 @@
   </form>
   {% if host %}
   <form id="delete-form" method="post" action="/hosts/{{ host.id }}/delete"
-        onsubmit="return confirm('Delete this host and its stored credentials? Its job history is kept.')">
+        onsubmit="return confirm('Delete this host, its stored credentials and its host key? Its job history is kept.')">
     <input type="hidden" name="csrf" value="{{ csrf }}">
   </form>
   {% endif %}
 </section>
+{% if host and host.connection.transport == 'ssh' %}
+<section class="card compact">
+  <details>
+    <summary>Advanced</summary>
+    <h2>SSH host key</h2>
+    {% if host_keys %}<ul>{% for k in host_keys %}<li class="detail">{{ k.algorithm }} <code>{{ k.fingerprint }}</code></li>{% endfor %}</ul>
+    {% else %}<p class="muted">No key is trusted for this host yet.</p>{% endif %}
+    <p><a class="button secondary" href="/hosts/{{ host.id }}/host-keys">Manage host key</a></p>
+  </details>
+</section>
+{% endif %}
 {% endblock %}
