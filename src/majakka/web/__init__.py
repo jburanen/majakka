@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -11,11 +13,29 @@ from fastapi.templating import Jinja2Templates
 
 from majakka import __version__
 from majakka.core.auth.models import Role
+from majakka.web.nav import nav_for
 from majakka.web.security import csrf_token, current_principal, pop_flashes
 
 WEB_DIR = Path(__file__).parent
 templates = Jinja2Templates(directory=WEB_DIR / "templates")
 templates.env.globals["Role"] = Role
+# In the asset links, so browsers fetch new styles and scripts after an upgrade.
+templates.env.globals["asset_version"] = hashlib.sha256(
+    b"".join(f.read_bytes() for f in sorted((WEB_DIR / "static").iterdir()) if f.is_file())
+).hexdigest()[:12]
+# Set by majakka.js; read here so the sidebar is drawn at the right width at once.
+NAV_COOKIE = "majakka_nav"
+
+
+def utc_time(value: datetime | None) -> str:
+    """Timestamps are stored in UTC; SQLite returns them without a timezone."""
+    if value is None:
+        return "-"
+    aware = value if value.tzinfo else value.replace(tzinfo=UTC)
+    return aware.astimezone(UTC).strftime("%Y-%m-%d %H:%M:%S UTC")
+
+
+templates.env.filters["utc"] = utc_time
 
 
 async def render(
@@ -32,6 +52,8 @@ async def render(
         {
             "version": __version__,
             "principal": principal,
+            "nav": nav_for(principal) if principal else [],
+            "nav_collapsed": request.cookies.get(NAV_COOKIE) == "collapsed",
             "flashes": pop_flashes(request),
             "csrf": csrf_token(request),
             "show_idp_nudge": show_idp_nudge,

@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import field, errors as show_errors %}
+{% from "_macros.html" import field, errors as show_errors, public_url_input %}
 {% from "auth/_authentik_blueprint.html" import authentik_blueprint %}
 {% block title %}{{ spec.label }} · Majakka{% endblock %}
 {% block content %}
@@ -37,6 +37,7 @@
 
     <div class="field"><label for="f-name">Name <span class="req">*</span></label>
       <input id="f-name" name="name" value="{{ name }}" required></div>
+    {% if spec.type.value != 'ldap' %}{{ public_url_input(public_url) }}{% endif %}
     <div class="field bool"><label><input type="checkbox" name="enabled" {% if enabled %}checked{% endif %}> Enabled</label></div>
 
     {% if spec.type.value == 'ldap' %}
@@ -57,12 +58,12 @@
     </fieldset>
     {% endif %}
 
-    <fieldset>
+    <fieldset class="fields">
       <legend>Connection</legend>
       {% for f in fields %}{{ field(f) }}{% endfor %}
     </fieldset>
 
-    <fieldset>
+    <fieldset class="fields">
       <legend>Role mapping</legend>
       <p class="help">One group per line. A user in groups for both roles gets <strong>read-write</strong>
         (the higher role wins). Users in neither cannot sign in.

@@ -8,13 +8,15 @@ from typing import Any, Literal
 from fastapi import HTTPException, Request
 from fastapi.responses import RedirectResponse, Response
 from pydantic import ValidationError
+from starlette.datastructures import FormData
 
-from majakka.core.auth.models import RoleMapping
+from majakka.core.auth.models import Role, RoleMapping
 from majakka.core.auth.providers import SPECS, ProviderType, authentik
 from majakka.core.auth.providers import saml as saml_provider
 from majakka.core.auth.providers.ldap import LdapConfig, TestReport
 from majakka.core.auth.providers.ldap_discovery import DiscoveryReport
 from majakka.core.auth.service import AuthError
+from majakka.core.auth.urls import parse_origin
 from majakka.core.db import AuthProviderRecord
 from majakka.web import render
 from majakka.web.forms import error_messages, fields_for, lines, parse_form
@@ -30,6 +32,58 @@ def _urls(mode: Mode, provider_id: int | None) -> dict[str, str]:
         f"/settings/auth/providers/{provider_id}" if provider_id else "/settings/auth/providers/new"
     )
     return {"action": target, "cancel": "/settings/auth", "done": "/settings/auth"}
+
+
+async def choose_method(request: Request, *, mode: Mode, type_: str | None) -> Response:
+    """First how people sign in (LDAP, OIDC, SAML), then with which provider."""
+    spec = None
+    if type_ is not None:
+        try:
+            spec = SPECS[ProviderType(type_)]
+        except ValueError as exc:
+            raise HTTPException(404, "unknown login method type") from exc
+        if not spec.available:
+            spec = None  # the first page says why
+    if mode == "setup":
+        urls = {
+            "choose": "/setup/method",
+            "guided": "/setup/authentik",
+            "manual": "/setup/provider",
+        }
+    else:
+        urls = {
+            "choose": "/settings/auth/add",
+            "guided": "/settings/auth/authentik",
+            "manual": "/settings/auth/providers/new",
+        }
+    return await render(
+        request, "auth/choose.html", mode=mode, specs=list(SPECS.values()), spec=spec, urls=urls
+    )
+
+
+def public_url_field(rt: Any, value: str | None = None, *, new: bool) -> dict[str, Any]:
+    """The "Majakka's address" input. With nothing reliable saved or configured,
+    majakka.js fills in the address the admin has open."""
+    known = not new or rt.auth.public_url or rt.auth.base_url.startswith("https://")
+    return {
+        "value": rt.auth.base_url if value is None else value,
+        "use_browser": value is None and not known,
+    }
+
+
+def submitted_public_url(request: Request, form: FormData) -> str:
+    """Majakka's address from the form. Raises AuthError."""
+    origin = parse_origin(str(form.get("public_url", "")))
+    if origin is None:
+        raise AuthError(
+            "Majakka's address: enter the address people open in their browser, without a path, "
+            "such as https://majakka.example.lan"
+        )
+    # The browser knows the real scheme, even behind a proxy.
+    seen = parse_origin(request.headers.get("origin", ""))
+    if seen and seen != origin and seen.partition("://")[2] == origin.partition("://")[2]:
+        raise AuthError(f"Majakka's address: you have it open at {seen}, not {origin}.")
+    return origin
 
 
 def endpoints(base_url: str, type_: ProviderType, provider_id: int | None) -> dict[str, str]:
@@ -74,7 +128,7 @@ def blueprint_response(rt: Any, record: AuthProviderRecord) -> Response:
     """The Authentik blueprint for a saved OIDC or SAML login method, as a download."""
     if not authentik.supports(record.type, record.preset):
         raise HTTPException(404, "no Authentik blueprint for this login method")
-    base = rt.settings.base_url
+    base = rt.auth.base_url
     if record.type == ProviderType.OIDC:
         body = authentik.oidc_blueprint(rt.auth.config(record), base, record.id)
     else:
@@ -99,10 +153,13 @@ async def provider_form(
     enabled: bool = True,
     mapping: RoleMapping | None = None,
     errors: list[str] | None = None,
+    public_url: str | None = None,
     report: TestReport | None = None,
     report_role: str | None = None,
     discovery: DiscoveryReport | None = None,
     discover_target: str = "",
+    test_username: str = "",
+    advanced: bool = True,
     status_code: int = 200,
 ) -> Response:
     rt = request.app.state.runtime
@@ -112,13 +169,14 @@ async def provider_form(
         raise HTTPException(404, "unknown login method type") from exc
     spec = SPECS[ptype]
     preset = spec.preset(preset_id or (record.preset if record else None))
+    guided = record is None and not advanced and preset.assist == "discovery"
     if values is None:
         values = dict(record.config) if record else dict(preset.values)
     if mapping is None:
         mapping = RoleMapping.model_validate(record.role_mapping) if record else RoleMapping()
     return await render(
         request,
-        "auth/provider_form.html",
+        "auth/ldap_guide.html" if guided else "auth/provider_form.html",
         status_code=status_code,
         mode=mode,
         urls=_urls(mode, record.id if record else None),
@@ -127,9 +185,11 @@ async def provider_form(
         record=record,
         name=name if name is not None else (record.name if record else preset.label),
         enabled=enabled if record is None else (record.enabled if name is None else enabled),
+        values=values,
+        test_username=test_username,
         fields=fields_for(spec.config_model, values, preset.id),
         mapping=mapping,
-        endpoints=endpoints(rt.settings.base_url, ptype, record.id if record else None),
+        endpoints=endpoints(rt.auth.base_url, ptype, record.id if record else None),
         blueprint=blueprint_info(
             rt,
             record,
@@ -138,6 +198,7 @@ async def provider_form(
         if mode == "settings"
         else None,
         errors=errors or [],
+        public_url=public_url_field(rt, public_url, new=record is None),
         report=report,
         report_role=report_role,
         discovery=discovery,
@@ -174,12 +235,18 @@ async def handle_provider_post(
         "mapping": mapping,
         # Keep secret references of the saved record so "(set)" still shows.
         "values": {**(record.config if record else {}), **config},
+        "public_url": str(form["public_url"]) if "public_url" in form else None,
+        "advanced": "guided" not in form or form.get("action") == "edit",
+        "test_username": str(form.get("test_username", "")).strip(),
     }
 
     if not spec.available:
         return await provider_form(
             request, errors=[spec.unavailable_reason], status_code=400, **again
         )
+
+    if form.get("action") == "edit":  # from the guided form to the full one
+        return await provider_form(request, **again)
 
     if form.get("action") == "discover" and ptype is ProviderType.LDAP:
         target = str(form.get("discover_target", "")).strip()
@@ -199,8 +266,24 @@ async def handle_provider_post(
         )
         return await provider_form(request, report=report, report_role=role, **again)
 
+    if form.get("action") == "connect" and ptype is ProviderType.LDAP:
+        report, role = await _test_ldap(
+            rt, record, config, new_secrets, mapping, again["test_username"]
+        )
+        if report.ok and role == Role.NONE.label:
+            report.ok = False
+            report.steps.append(
+                f"{again['test_username']!r} is in none of the groups you entered, so they "
+                "could not sign in. Check the group names."
+            )
+        if not report.ok:
+            return await provider_form(request, report=report, status_code=400, **again)
+
     with_blueprint = authentik.supports(ptype, preset_id)
+    public_url = None
     try:
+        if ptype is not ProviderType.LDAP and "public_url" in form:
+            public_url = submitted_public_url(request, form)
         config = authentik.apply_host(ptype, preset_id, config)
     except ValueError as exc:
         return await provider_form(request, errors=[str(exc)], status_code=400, **again)
@@ -242,6 +325,8 @@ async def handle_provider_post(
     except AuthError as exc:
         return await provider_form(request, errors=[str(exc)], status_code=400, **again)
 
+    if public_url:
+        await rt.auth.set_public_url(public_url)
     flash(request, f"Saved login method {saved.name!r}.", "success")
     if metadata_pending:
         flash(

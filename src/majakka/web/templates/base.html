@@ -1,35 +1,60 @@
+{% from "_icons.html" import icon -%}
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="dark"{% if nav_collapsed %} class="nav-collapsed"{% endif %}>
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  {% block head %}{% endblock %}
   <title>{% block title %}Majakka{% endblock %}</title>
-  <link rel="stylesheet" href="{{ url_for('static', path='majakka.css') }}">
+  <link rel="stylesheet" href="/static/majakka.css?v={{ asset_version }}">
+  <script src="/static/majakka.js?v={{ asset_version }}" defer></script>
 </head>
-<body>
-  <header>
-    <h1><a href="/">Majakka</a> <small>v{{ version }}</small></h1>
-    {% if principal %}
-    <nav>
-      {% if principal.can_write() %}<a href="/settings/auth">Authentication</a>{% endif %}
-      <a href="/docs">API</a>
-      <span class="who" title="{{ principal.provider_name }}">{{ principal.display_name }} &middot; {{ principal.role.label }}</span>
-      <form method="post" action="/logout" class="inline">
-        <input type="hidden" name="csrf" value="{{ csrf }}">
-        <button type="submit" class="link">Sign out</button>
-      </form>
+<body class="{{ 'app' if principal else 'bare' }}">
+  {% if principal %}
+  <a class="skip" href="#main">Skip to content</a>
+  <aside class="sidebar" id="sidebar">
+    <div class="brand">
+      <a href="/" title="Majakka v{{ version }}">{{ icon('lighthouse') }}<span class="label">Majakka</span></a>
+    </div>
+    <nav aria-label="Main">
+      {% for section in nav %}
+      <div class="nav-section">
+        <h2><span class="label">{{ section.label }}</span></h2>
+        {% for item in section.entries %}
+        <a class="nav-item" href="{{ item.href }}" title="{{ item.label }}"
+           {%- if item.is_active(request.url.path) %} aria-current="page"{% endif %}
+           {%- if item.external %} target="_blank" rel="noopener"{% endif %}>
+          {{ icon(item.icon) }}<span class="label">{{ item.label }}</span></a>
+        {% endfor %}
+      </div>
+      {% endfor %}
     </nav>
-    {% endif %}
-  </header>
+    <div class="sidebar-foot">
+      <div class="who" title="{{ principal.display_name }} ({{ principal.role.label }}, {{ principal.provider_name or principal.provider }})">
+        <span class="avatar" aria-hidden="true">{{ (principal.display_name or principal.username)[:1] | upper }}</span>
+        <span class="label">{{ principal.display_name or principal.username }}<small>{{ principal.role.label }}</small></span>
+      </div>
+      <form method="post" action="/logout">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <button type="submit" class="nav-item" title="Sign out">{{ icon('logout') }}<span class="label">Sign out</span></button>
+      </form>
+      <button type="button" class="nav-item" id="nav-toggle" title="Toggle sidebar"
+              aria-controls="sidebar" aria-expanded="{{ 'false' if nav_collapsed else 'true' }}">
+        {{ icon('panel') }}<span class="label">{{ 'Expand' if nav_collapsed else 'Collapse' }}</span></button>
+    </div>
+  </aside>
+  {% else %}
+  <header class="bare-head">{{ icon('lighthouse') }}<strong>Majakka</strong> <small class="muted">v{{ version }}</small></header>
+  {% endif %}
   {% if show_idp_nudge %}
   <div class="banner warn">
     Only local accounts can sign in. Majakka works best with your directory or identity provider:
     <a href="/settings/auth">set up LDAP / Active Directory, OIDC or SAML</a>.
   </div>
   {% endif %}
-  <main>
+  <main id="main">
     {% for level, message in flashes %}
-    <div class="flash {{ level }}">{{ message }}</div>
+    <div class="flash {{ level }}" role="status">{{ message }}</div>
     {% endfor %}
     {% block content %}{% endblock %}
   </main>

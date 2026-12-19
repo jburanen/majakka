@@ -19,8 +19,14 @@ from majakka.config import Settings, get_settings
 from majakka.core.runtime import Runtime
 from majakka.core.secrets import derive_key
 from majakka.log import configure_logging
-from majakka.web import WEB_DIR, auth_routes, pages, render, setup_routes
-from majakka.web.security import Forbidden, LoginRequired, authorize_api
+from majakka.web import WEB_DIR, auth_routes, ops_routes, pages, render, setup_routes
+from majakka.web.security import (
+    SESSION_COOKIE,
+    Forbidden,
+    LoginRequired,
+    SecureSessionCookie,
+    authorize_api,
+)
 
 SETUP_ALLOWED = ("/setup", "/static/", "/api/health")
 SECURITY_HEADERS = {
@@ -72,11 +78,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.add_middleware(
         SessionMiddleware,
         secret_key=derive_key(runtime.master_key, "session").hex(),
-        session_cookie="majakka_session",
+        session_cookie=SESSION_COOKIE,
         max_age=settings.session_hours * 3600,
         same_site="lax",
         https_only=settings.base_url.startswith("https://"),
     )
+    app.add_middleware(SecureSessionCookie, base_url=lambda: runtime.auth.base_url)
 
     @app.exception_handler(LoginRequired)
     async def _login_required(request: Request, exc: LoginRequired) -> Response:
@@ -96,6 +103,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(api_router)
     app.include_router(auth_routes.router)
     app.include_router(setup_routes.router)
+    app.include_router(ops_routes.router)
     app.include_router(pages.router)
     app.mount("/static", StaticFiles(directory=WEB_DIR / "static"), name="static")
     return app

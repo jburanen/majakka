@@ -52,14 +52,24 @@ or deleting one takes effect at once.
 2. Open Majakka. Every page redirects to `/setup` until setup is complete.
 3. Enter the token, then create the **local administrator**. This account
    always has read-write access and is flagged *break-glass*.
-4. Choose a login method and preset, fill in the form, and map groups to roles.
-   For LDAP, **Test connection** checks the settings before you save. Give it
-   a username to see that user's groups and the role they would get. You can
-   also skip this step and use local accounts only, but the wizard and the UI
-   will keep recommending that you connect one.
+4. Choose how people sign in (LDAP, OIDC or SAML), then your provider. Where
+   Majakka can do most of the work, it does: a
+   [blueprint](#authentik-guided-setup) for Authentik, and [discovery](#discover)
+   for LDAP and Active Directory. **Advanced** opens the full form instead. You
+   can also skip this step and use local accounts only, but the wizard and the
+   UI will keep recommending that you connect a directory or provider.
 5. Finish, then sign in.
 
 You can change all of this later under **Authentication** (read-write users only).
+
+## Majakka's address
+
+Redirect URLs, ACS URLs and blueprints contain the address people open in their
+browser. Behind a reverse proxy, that is the proxy's https address. Majakka asks
+for it when you add an OIDC or SAML login method and suggests the address you
+have open. The saved address applies to all login methods and takes precedence
+over `MAJAKKA_BASE_URL`, which is the default until you save one. If you change
+it later, import the blueprint again, or update the URLs in your identity provider.
 
 ## LDAP / Active Directory
 
@@ -75,8 +85,13 @@ Two presets fill in sensible defaults. You can then change any field.
 
 ### Discover
 
-Enter your domain (`example.lan`) under **Discover** and Majakka fills in the
-connection settings:
+The guided setup asks for your domain (`example.lan`), then for a service account
+and your groups. **Test and connect** checks the connection before saving. Give it
+your own username too, and it also checks that the groups you entered would let you
+in. The advanced form has the same **Discover** and **Test connection** tools next
+to every setting.
+
+Discovery works like this:
 
 1. **Servers** come from DNS: the SRV records Active Directory publishes for its
    domain controllers (`_ldap._tcp.dc._msdcs.<domain>`), or `_ldap._tcp.<domain>`
@@ -89,8 +104,7 @@ connection settings:
    *none* on its own.
 
 You can also enter a server URI (`ldap://ldap.example.lan`) to skip DNS.
-Discovery only fills in the form. Review the values, add the service account,
-then use **Test connection** before saving. DNS answers aren't authenticated, so
+Discovery only suggests values; nothing is saved until you connect. DNS answers aren't authenticated, so
 keep **Verify server certificate** on.
 
 The Majakka container must be able to resolve your domain. If the Docker host
@@ -156,45 +170,40 @@ email and groups.
 
 Signed assertions are required by default. SAML needs the native xmlsec
 library. The Docker image includes it; for a plain `pip install`, use
-`majakka[saml]`. SAML needs HTTPS (`MAJAKKA_BASE_URL=https://…`) so the
+`majakka[saml]`. SAML needs an https [Majakka address](#majakkas-address) so the
 sign-in request can be matched to the response.
 
-## Authentik blueprints
+## Authentik: guided setup
 
-With the **Authentik** preset, Majakka can generate an Authentik
+Majakka generates an Authentik
 [blueprint](https://docs.goauthentik.io/docs/customize/blueprints/) that
 creates the provider and the application for you. Majakka needs no Authentik
 API token for this, and the file holds no secrets.
 
-1. Add an OIDC or SAML login method with the Authentik preset. Enter the
-   **Authentik host**, as `host` or `host:port` (HTTPS is assumed; put
-   `http://` in front to override). Map your groups to roles and save.
-   Majakka builds the IdP URL from the host:
-   - OIDC discovery URL:
-     `https://<host>/application/o/majakka/.well-known/openid-configuration`.
-     Keep the client ID `majakka` and leave the client secret empty.
-   - SAML metadata URL: `https://<host>/application/saml/majakka-saml/metadata/`.
-     Leave the IdP fields empty. Authentik does not serve the metadata until the
-     blueprint is imported, so Majakka saves the method anyway and reminds you
-     to save again.
-2. Click **Download Authentik blueprint**. You can find it on the login
-   method's page, and on the last page of the setup wizard.
-3. In the Authentik admin interface, open **Customization › Blueprints**,
-   click **Import**, choose **File upload**, select the file, and click
-   **Import**. Authentik applies it right away, creating the
-   **Majakka (OIDC)** or **Majakka (SAML)** provider and the **Majakka**
-   application. Authentik's guide,
+1. Choose **SAML** or **OIDC**, then **Authentik**. SAML needs Majakka on https, and there is
+   nothing to copy back. OIDC also works without https, and you paste one
+   client secret.
+2. Answer three questions: [Majakka's address](#majakkas-address), Authentik's
+   address (`host` or `host:port`; https is assumed), and which Authentik
+   groups get which role.
+3. Download the blueprint. In the Authentik admin interface, open
+   **Customization › Blueprints**, click **Import**, choose **File upload**,
+   select the file, and click **Import**. Authentik's guide,
    [Working with blueprints](https://docs.goauthentik.io/docs/customize/blueprints/working_with_blueprints/),
-   covers the other ways to apply a blueprint (a monitored blueprint, or a file
-   in the `/blueprints` folder).
-4. Finish in Majakka:
-   - OIDC: copy the provider's **Client Secret** from Authentik into the
-     login method and save.
-   - SAML: open the login method and click **Save** again. Majakka reads the
-     entity ID, SSO URL and signing certificate from Authentik's metadata.
-5. Optional: in Authentik, bind the mapped groups to the **Majakka**
-   application so nobody else sees its tile. Majakka refuses users outside
-   the mapped groups either way.
+   covers the other ways to apply a blueprint.
+4. Back in Majakka, click **Connect to Authentik**. For OIDC, first paste the
+   provider's **Client Secret**. Majakka checks that Authentik answers, and for
+   SAML reads the entity ID, sign-in URL and certificate. Only then does the
+   method appear on the sign-in page.
+
+If you stop before step 4, the method shows as *not connected* under
+**Authentication**, with a link to continue. If Authentik uses a certificate the
+container doesn't trust, connecting fails with an error.
+
+To change attribute names, the client ID or other details, use the Authentik
+preset's **Advanced** link. Optionally, bind the mapped groups to the **Majakka**
+application in Authentik so nobody else sees its tile. Majakka refuses users
+outside the mapped groups either way.
 
 The blueprint needs Authentik 2024.10 or newer. It uses Authentik's default
 authorization and invalidation flows, the *authentik Self-signed Certificate*
@@ -223,8 +232,9 @@ shown again. To use a Docker secret instead, enter `secret:<name>` in the field
 
 ## Protections
 
-- Session cookies are signed, `HttpOnly`, `SameSite=Lax`, and `Secure` when
-  `MAJAKKA_BASE_URL` is https. You get a new session at sign-in.
+- Session cookies are signed, `HttpOnly` and `SameSite=Lax`. They are `Secure` when
+  `MAJAKKA_BASE_URL` is https, and on requests for a saved https
+  [Majakka address](#majakkas-address) when the proxy passes on the `Host` header. You get a new session at sign-in.
 - Every form has a CSRF token, and every page sends anti-framing headers.
 - Failed sign-ins are throttled: after 5 failures in 5 minutes, that username
   or client is locked out for 5 minutes.

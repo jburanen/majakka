@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block title %}Plugins · Majakka{% endblock %}
+{% block content %}
+<div class="page-head"><h1>Plugins</h1></div>
+{% if plugin_errors %}
+<section class="card">
+  <h2>Failed to load</h2>
+  {% for e in plugin_errors %}<h3>{{ e.name }} <small class="muted">{{ e.source }}</small></h3><pre>{{ e.error }}</pre>{% endfor %}
+</section>
+{% endif %}
+<section class="card">
+  {% if plugins %}
+  <div class="table-wrap"><table>
+    <thead><tr><th>Name</th><th>Description</th><th>Version</th><th>Tier</th><th>Capabilities</th></tr></thead>
+    <tbody>
+    {% for pid, p in plugins.items() %}
+      {% set m = p.instance.manifest %}
+      <tr>
+        <td><strong>{{ m.name }}</strong> <small class="muted">{{ pid }}</small></td>
+        <td>{{ m.description }}</td>
+        <td>{{ m.version }}</td>
+        <td>{{ m.tier.value }}</td>
+        <td>{% for c in p.capabilities | sort %}<span class="tag">{{ c.value | replace('_', ' ') }}</span>{% endfor %}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  {% else %}<p class="muted">No plugins loaded.</p>{% endif %}
+</section>
+{% endblock %}

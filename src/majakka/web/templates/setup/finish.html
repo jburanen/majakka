@@ -7,8 +7,12 @@
   <h2>Ready to go</h2>
   <ul>
     {% for u in users %}<li>Local account <strong>{{ u.username }}</strong> ({{ Role(u.role).label }}{% if u.break_glass %}, break-glass{% endif %})</li>{% endfor %}
-    {% if provider %}<li>Login method <strong>{{ provider.name }}</strong> ({{ provider.type | upper }})</li>{% endif %}
+    {% if provider %}<li>Login method <strong>{{ provider.name }}</strong> ({{ provider.type | upper }}){% if unfinished %}: <span class="warn">not connected yet</span>{% endif %}</li>{% endif %}
   </ul>
+  {% if unfinished %}
+  <div class="flash warn">Authentik isn't connected, so only local accounts can sign in for now.
+    <a href="/setup/authentik/connect">Connect it</a>, or finish setup and continue later under <em>Authentication</em>.</div>
+  {% endif %}
   {% if provider_urls %}
   <div class="info">
     <p>Give your identity provider these values before signing in with it:</p>

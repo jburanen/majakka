@@ -104,7 +104,7 @@ async def oidc_login(request: Request, provider_id: int, next: str = "/") -> Res
     cfg = rt.auth.config(rec)
     client = oidc_provider.client_for(rec.id, cfg, rt.auth.secret(rec, "client_secret"))
     request.session["login_next"] = safe_next(next)
-    redirect_uri = f"{rt.settings.base_url.rstrip('/')}/auth/oidc/{rec.id}/callback"
+    redirect_uri = f"{rt.auth.base_url}/auth/oidc/{rec.id}/callback"
     try:
         return await client.authorize_redirect(request, redirect_uri)  # type: ignore[no-any-return]
     except Exception as exc:  # noqa: BLE001 - IdP unreachable or misconfigured
@@ -142,7 +142,7 @@ def _saml_auth(
     from onelogin.saml2.auth import OneLogin_Saml2_Auth
 
     rt = _rt(request)
-    base = rt.settings.base_url
+    base = rt.auth.base_url
     settings = saml_provider.build_settings(
         rt.auth.config(rec), rt.auth.secret(rec, "sp_private_key"), base, rec.id
     )
@@ -166,7 +166,7 @@ async def saml_login(request: Request, provider_id: int, next: str = "/") -> Res
     response = RedirectResponse(url, 303)
     # The IdP posts back cross-site, where the Lax session cookie is not sent,
     # so the request ID travels in its own short-lived, signed cookie.
-    https = _rt(request).settings.base_url.startswith("https://")
+    https = _rt(request).auth.base_url.startswith("https://")
     response.set_cookie(
         SAML_RID_COOKIE,
         _rid_signer(request).sign(auth.get_last_request_id()).decode(),

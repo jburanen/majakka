@@ -3,7 +3,7 @@ from __future__ import annotations
 import builtins
 from dataclasses import dataclass, field
 from enum import StrEnum
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -50,6 +50,8 @@ class Preset:
     label: str
     description: str
     values: dict[str, Any] = field(default_factory=dict)
+    # How Majakka can do most of the setup; "" = the admin fills in the full form.
+    assist: Literal["", "discovery", "blueprint"] = ""
 
 
 @dataclass(frozen=True)

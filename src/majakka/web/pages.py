@@ -1,4 +1,4 @@
-"""Dashboard and settings pages."""
+"""Settings pages."""
 
 from __future__ import annotations
 
@@ -8,14 +8,19 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
 from majakka.core.auth.models import Principal, Role
-from majakka.core.auth.providers import SPECS
+from majakka.core.auth.providers import SPECS, authentik
 from majakka.core.auth.service import AuthError, LocalAuthMode
 from majakka.web import render
-from majakka.web.provider_forms import blueprint_response, handle_provider_post, provider_form
+from majakka.web.authentik_guide import connect_page, connect_submit, guide_form, guide_submit
+from majakka.web.provider_forms import (
+    blueprint_response,
+    choose_method,
+    handle_provider_post,
+    provider_form,
+)
 from majakka.web.security import flash, require_page, verify_csrf
 
 router = APIRouter(include_in_schema=False)
-Reader = Annotated[Principal, Depends(require_page(Role.READ_ONLY))]
 Writer = Annotated[Principal, Depends(require_page(Role.READ_WRITE))]
 
 
@@ -23,19 +28,16 @@ def _rt(request: Request) -> Any:
     return request.app.state.runtime
 
 
-@router.get("/", response_class=HTMLResponse)
-async def index(request: Request, _: Reader) -> Response:
-    return await render(request, "index.html", runtime=_rt(request))
-
-
 # ------------------------------------------------------------------ auth settings
 @router.get("/settings/auth", response_class=HTMLResponse)
 async def auth_settings(request: Request, _: Writer) -> Response:
     auth = _rt(request).auth
+    providers = await auth.list_providers()
     return await render(
         request,
         "settings/auth.html",
-        providers=await auth.list_providers(),
+        providers=providers,
+        unfinished={p.id for p in providers if authentik.unfinished(p)},
         specs=SPECS,
         users=await auth.list_local_users(),
         local_mode=(await auth.local_auth_mode()).value,
@@ -55,11 +57,28 @@ async def set_local_mode(request: Request, _: Writer) -> Response:
     return RedirectResponse("/settings/auth", 303)
 
 
+@router.get("/settings/auth/add", response_class=HTMLResponse)
+async def add_login_method(request: Request, _: Writer, type: str | None = None) -> Response:
+    return await choose_method(request, mode="settings", type_=type)
+
+
+@router.get("/settings/auth/authentik", response_class=HTMLResponse)
+async def authentik_guide(request: Request, _: Writer, type: str = "saml") -> Response:
+    return await guide_form(request, mode="settings", type_=type)
+
+
+@router.post("/settings/auth/authentik")
+async def authentik_guide_submit(request: Request, _: Writer) -> Response:
+    return await guide_submit(request, mode="settings")
+
+
 @router.get("/settings/auth/providers/new", response_class=HTMLResponse)
 async def new_provider(
-    request: Request, _: Writer, type: str, preset: str | None = None
+    request: Request, _: Writer, type: str, preset: str | None = None, advanced: bool = False
 ) -> Response:
-    return await provider_form(request, mode="settings", type_=type, preset_id=preset)
+    return await provider_form(
+        request, mode="settings", type_=type, preset_id=preset, advanced=advanced
+    )
 
 
 @router.post("/settings/auth/providers/new")
@@ -84,6 +103,16 @@ async def update_provider(request: Request, provider_id: int, _: Writer) -> Resp
     return await handle_provider_post(
         request, mode="settings", record=await _record(request, provider_id)
     )
+
+
+@router.get("/settings/auth/providers/{provider_id}/connect", response_class=HTMLResponse)
+async def provider_connect(request: Request, provider_id: int, _: Writer) -> Response:
+    return await connect_page(request, await _record(request, provider_id), mode="settings")
+
+
+@router.post("/settings/auth/providers/{provider_id}/connect")
+async def provider_connect_submit(request: Request, provider_id: int, _: Writer) -> Response:
+    return await connect_submit(request, await _record(request, provider_id), mode="settings")
 
 
 @router.get("/settings/auth/providers/{provider_id}/authentik-blueprint")

@@ -37,13 +37,23 @@ Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
   ask for the Authentik host, build the discovery or metadata URL from it, and offer a
   downloadable blueprint that creates the Authentik provider and application. It holds no
   secrets and needs no API token. The page also shows the admin how to import it.
+- [core] Guided sign-in setup in the wizard and under Authentication: choose LDAP, OIDC or SAML,
+  then the provider. Authentik is set up with a blueprint and LDAP / Active Directory with
+  discovery; both are checked before they are enabled. The full forms are under **Advanced**.
+- [core] Majakka's public address can be set in the web UI. It takes precedence over
+  `MAJAKKA_BASE_URL`, so sign-in URLs are right behind a reverse proxy.
 - [core] RBAC: read-only and read-write roles mapped from groups; the higher role wins.
 - [core] Local accounts as fallback, with break-glass accounts and a "break-glass only" mode.
   At least one read-write break-glass account always remains.
 - [core] First-run setup wizard, gated by a one-time setup token from the container log.
 - [core] Web UI for login methods, role mappings and local accounts.
+- [core] Web UI shell: full-width layout with a sidebar that collapses to icons (the choice is
+  remembered), and a default dark theme built on CSS variables.
+- [core] Dashboard, Targets, Jobs and Plugins pages. Read-write users can refresh the inventory
+  and start an update check from the Targets page.
 - [core] Encrypted secret vault for secrets entered in the UI; `majakka_secret_key` master key.
 - [core] Sign-in throttling, CSRF tokens on every form, signed sessions, security headers.
+- `scripts/factory-reset.sh`: wipe a Compose deployment's data and return to the first-run wizard.
 
 ### Fixed
 - [core] The compose example's published-port variable (`MAJAKKA_PORT`) also moved the app's

@@ -25,6 +25,14 @@
 </div>
 {% endmacro %}
 
+{% macro public_url_input(f) %}
+<div class="field"><label for="f-public">Majakka's address <span class="req">*</span></label>
+  <input id="f-public" name="public_url" value="{{ f.value }}" required
+         placeholder="https://majakka.example.lan"{% if f.use_browser %} data-browser-origin{% endif %}>
+  <p class="help">What people open in their browser. Behind a reverse proxy, that's the proxy's https address.
+    All OIDC and SAML login methods use it.</p></div>
+{% endmacro %}
+
 {% macro errors(list) %}
 {% if list %}<div class="flash error"><ul>{% for e in list %}<li>{{ e }}</li>{% endfor %}</ul></div>{% endif %}
 {% endmacro %}

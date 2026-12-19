@@ -1,0 +1,76 @@
+{% extends "base.html" %}
+{% from "_macros.html" import errors as show_errors %}
+{% block title %}Connect {{ preset.label }} · Majakka{% endblock %}
+{# Two screens of one form. Settings that are not on screen travel as hidden
+   fields, so the advanced form can take over at any point. #}
+{% set found = values.servers and values.base_dn and (not discovery or discovery.ok) %}
+{% set on_screen = ['bind_dn'] if found else ['ca_cert_file'] %}
+{% block content %}
+{% if mode == 'setup' %}<p class="steps">Setup &rsaquo; Step 3 of 4: connect your directory</p>{% endif %}
+<div class="page-head"><h1>Connect {{ preset.label }}</h1></div>
+<section class="card">
+  {{ show_errors(errors) }}
+  <form method="post" action="{{ urls.action }}">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="guided" value="1">
+    <input type="hidden" name="type" value="{{ spec.type.value }}">
+    <input type="hidden" name="preset" value="{{ preset.id }}">
+    <input type="hidden" name="name" value="{{ name }}">
+    <input type="hidden" name="enabled" value="on">
+    {% for f in fields if f.name not in on_screen and not f.kind.startswith('secret') and (f.kind != 'bool' or f.value) %}
+    <input type="hidden" name="{{ f.name }}" value="{{ 'on' if f.kind == 'bool' else f.value }}">
+    {% endfor %}
+
+    {% if not found %}
+    <h2>1. Find your directory</h2>
+    <div class="field"><label for="f-dt">Domain <span class="req">*</span></label>
+      <input id="f-dt" name="discover_target" value="{{ discover_target }}" autocomplete="off" required autofocus
+             placeholder="example.lan">
+      <p class="help">Majakka looks up the servers in DNS. You can also enter one server, such as
+        <code>ldap://ldap.example.lan</code>.</p></div>
+    <details {% if values.ca_cert_file or discovery %}open{% endif %}>
+      <summary>My directory uses a private certificate authority</summary>
+      <div class="field"><label for="f-ca">CA certificate file</label>
+        <input id="f-ca" name="ca_cert_file" value="{{ values.ca_cert_file or '' }}" placeholder="/config/ldap-ca.pem">
+        <p class="help">Path of a PEM file inside the Majakka container.</p></div>
+    </details>
+    {% if discovery %}<div class="flash error"><ul>{% for s in discovery.steps %}<li>{{ s }}</li>{% endfor %}</ul></div>{% endif %}
+    <p class="actions"><button type="submit" name="action" value="discover">Discover</button>
+      <a href="{{ urls.cancel }}">Back</a></p>
+
+    {% else %}
+    <h2>1. Found your directory</h2>
+    <dl class="facts">
+      <div><dt>Servers</dt><dd>{{ values.servers | join(', ') }}</dd></div>
+      <div><dt>Encryption</dt><dd>{{ values.encryption }}</dd></div>
+      <div><dt>Base DN</dt><dd>{{ values.base_dn }}</dd></div>
+    </dl>
+    <p><a href="{{ urls.action }}?type={{ spec.type.value }}&preset={{ preset.id }}">Use a different domain</a></p>
+
+    <h2>2. Accounts and groups</h2>
+    <div class="fields">
+      <div class="field"><label for="f-bind">Service account DN{% if preset.id == 'active_directory' %} <span class="req">*</span>{% endif %}</label>
+        <input id="f-bind" name="bind_dn" value="{{ values.bind_dn or '' }}" autocomplete="off"
+               placeholder="CN=svc-majakka,OU=Service Accounts,{{ values.base_dn }}"{% if preset.id == 'active_directory' %} required{% endif %}>
+        <p class="help">An account that can read users and groups.{% if preset.id != 'active_directory' %} Leave empty if your directory allows anonymous searches.{% endif %}</p></div>
+      <div class="field"><label for="f-pw">Service account password</label>
+        <input id="f-pw" type="password" name="bind_password" autocomplete="new-password">
+        <p class="help">Stored encrypted.{% if errors or report %} Enter it again to retry.{% endif %}</p></div>
+      <div class="field"><label for="f-rw">Groups with read-write access</label>
+        <textarea id="f-rw" name="read_write_groups" rows="3">{{ mapping.read_write_groups | join('\n') }}</textarea>
+        <p class="help">One per line. Members can patch machines and change settings.</p></div>
+      <div class="field"><label for="f-ro">Groups with read-only access</label>
+        <textarea id="f-ro" name="read_only_groups" rows="3">{{ mapping.read_only_groups | join('\n') }}</textarea>
+        <p class="help">Fill in at least one of the two lists. Anyone in neither can't sign in.</p></div>
+      <div class="field"><label for="f-tu">Your own directory username</label>
+        <input id="f-tu" name="test_username" value="{{ test_username }}" autocomplete="off">
+        <p class="help">Optional, but it catches mistyped group names: Majakka checks that you would get access.</p></div>
+    </div>
+    {% if report %}<div class="flash error"><ul>{% for s in report.steps %}<li>{{ s }}</li>{% endfor %}</ul></div>{% endif %}
+    <p class="actions"><button type="submit" name="action" value="connect">Test and connect</button>
+      <a href="{{ urls.cancel }}">Cancel</a></p>
+    {% endif %}
+    <p class="help">Need other settings? <button type="submit" class="link" name="action" value="edit" formnovalidate>Continue in the advanced form</button></p>
+  </form>
+</section>
+{% endblock %}

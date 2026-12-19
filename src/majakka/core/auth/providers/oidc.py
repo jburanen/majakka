@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+import httpx
 from authlib.integrations.starlette_client import OAuth, StarletteOAuth2App
 from pydantic import BaseModel, field_validator
 
@@ -64,6 +65,7 @@ AUTHENTIK = Preset(
     "it, copy the client secret from Authentik into this form. The default 'profile' scope "
     "includes the groups claim.",
     {"client_id": "majakka", "scopes": "openid profile email", "groups_claim": "groups"},
+    assist="blueprint",
 )
 ENTRA_ID = Preset(
     "entra_id",
@@ -103,6 +105,17 @@ def client_for(provider_id: int, cfg: OidcConfig, client_secret: str) -> Starlet
     client = oauth.create_client(name)
     assert client is not None
     return client
+
+
+async def check_discovery(cfg: OidcConfig) -> None:
+    """Raise unless the discovery URL serves OpenID Connect metadata."""
+    async with httpx.AsyncClient(timeout=15) as http:
+        response = await http.get(cfg.discovery_url)
+    if response.status_code != 200:
+        raise ValueError(f"HTTP {response.status_code}")
+    metadata = response.json()
+    if not isinstance(metadata, dict) or "authorization_endpoint" not in metadata:
+        raise ValueError("not OpenID Connect metadata")
 
 
 def _claim(claims: dict[str, Any], name: str) -> Any:

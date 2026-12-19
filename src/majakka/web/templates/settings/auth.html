@@ -1,10 +1,10 @@
 {% extends "base.html" %}
 {% block title %}Authentication · Majakka{% endblock %}
 {% block content %}
-<h2>Authentication</h2>
+<div class="page-head"><h1>Authentication</h1></div>
 
 <section class="card">
-  <h3>Login methods</h3>
+  <h2>Login methods</h2>
   <p class="help">Password sign-ins try local accounts first, then each enabled LDAP directory in order.
     OIDC and SAML appear as buttons on the sign-in page.</p>
   {% if providers %}
@@ -16,7 +16,8 @@
       <tr>
         <td><a href="/settings/auth/providers/{{ p.id }}">{{ p.name }}</a></td>
         <td>{{ spec.label }}{% if p.preset %} <small>({{ spec.preset(p.preset).label }})</small>{% endif %}</td>
-        <td>{% if not spec.available %}<span class="warn">unavailable</span>{% elif p.enabled %}enabled{% else %}disabled{% endif %}</td>
+        <td>{% if p.id in unfinished %}<span class="warn">not connected</span> &middot; <a href="/settings/auth/providers/{{ p.id }}/connect">continue setup</a>
+          {%- elif not spec.available %}<span class="warn">unavailable</span>{% elif p.enabled %}enabled{% else %}disabled{% endif %}</td>
         <td>{{ p.role_mapping.get('read_only_groups', []) | join(', ') }}</td>
         <td>{{ p.role_mapping.get('read_write_groups', []) | join(', ') }}</td>
       </tr>
@@ -26,19 +27,11 @@
   {% else %}
   <p class="warn">No login methods yet. Local accounts are the only way in.</p>
   {% endif %}
-  <p class="add">Add:
-    {% for spec in specs.values() %}
-      {% if spec.available %}
-        {% for preset in spec.presets %}
-        <a class="button secondary" href="/settings/auth/providers/new?type={{ spec.type.value }}&preset={{ preset.id }}">{{ preset.label if spec.presets | length > 1 else spec.label }}</a>
-        {% endfor %}
-      {% endif %}
-    {% endfor %}
-  </p>
+  <p><a class="button" href="/settings/auth/add">Add a login method</a></p>
 </section>
 
 <section class="card">
-  <h3>Local accounts</h3>
+  <h2>Local accounts</h2>
   <p class="help">A fallback for labs without a directory, plus break-glass access when the directory
     or identity provider is down. At least one enabled read-write break-glass account always remains.</p>
   <table>

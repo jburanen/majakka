@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% from "_jobs.html" import kind_label, status %}
+{% macro updates(rows) %}
+<div class="table-wrap"><table>
+  <thead><tr><th>Package</th><th>Installed</th><th>Available</th><th>Severity</th></tr></thead>
+  <tbody>{% for u in rows %}
+    <tr><td><code>{{ u.package }}</code></td><td>{{ u.current_version or '-' }}</td><td>{{ u.available_version or '-' }}</td><td>{{ u.severity }}</td></tr>
+  {% endfor %}</tbody>
+</table></div>
+{% endmacro %}
+{% block head %}{% if active %}<meta http-equiv="refresh" content="4">{% endif %}{% endblock %}
+{% block title %}{{ kind_label(job.kind) }} · Majakka{% endblock %}
+{% block content %}
+<div class="page-head"><h1>{{ kind_label(job.kind) }}</h1>{{ status(job.status) }}</div>
+<section class="card">
+  <dl class="facts">
+    <div><dt>Job</dt><dd><code>{{ job.id }}</code></dd></div>
+    <div><dt>Requested by</dt><dd>{{ job.requested_by or '-' }}</dd></div>
+    <div><dt>Created</dt><dd>{{ job.created_at | utc }}</dd></div>
+    <div><dt>Started</dt><dd>{{ job.started_at | utc }}</dd></div>
+    <div><dt>Finished</dt><dd>{{ job.finished_at | utc }}</dd></div>
+  </dl>
+  {% if job.error %}<div class="flash error">{{ job.error }}</div>{% endif %}
+  {% if active %}<p class="help">This page reloads until the job finishes.</p>{% endif %}
+</section>
+{% for target_id, r in (job.results or {}).items() %}
+<section class="card">
+  <div class="card-head"><h2>{{ names.get(target_id, target_id) }}</h2>{{ status('succeeded' if r.ok else 'failed') }}</div>
+  {% if r.error %}<pre>{{ r.error }}</pre>{% endif %}
+  {% if r.pending is defined %}
+    {% if r.pending %}<p>{{ r.pending | length }} update(s) available.</p>{{ updates(r.pending) }}
+    {% else %}<p class="muted">Up to date.</p>{% endif %}
+  {% endif %}
+  {% if r.result is defined %}
+    {% if r.result.error %}<pre>{{ r.result.error }}</pre>{% endif %}
+    {% if r.result.reboot_required %}<p class="warn">Reboot {{ 'scheduled' if r.result.rebooted else 'required' }}.</p>{% endif %}
+    {% if r.result.applied %}{{ updates(r.result.applied) }}{% endif %}
+    {% if r.result.output %}<details><summary>Output</summary><pre>{{ r.result.output }}</pre></details>{% endif %}
+  {% endif %}
+</section>
+{% endfor %}
+{% endblock %}

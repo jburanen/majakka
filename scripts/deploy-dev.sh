@@ -25,7 +25,9 @@ REMOTE="cd '$DEV_DEPLOY_DIR' && docker compose -p '$DEV_COMPOSE_PROJECT'"
 sync_tree() {
   # Ship tracked + new-but-not-ignored files only (git decides what is safe).
   ssh "$DEV_SSH_HOST" "mkdir -p '$DEV_DEPLOY_DIR'"
-  (cd "$ROOT" && git ls-files -co --exclude-standard -z) \
+  # Skip files deleted here but not committed yet: git still lists them.
+  (cd "$ROOT" && git ls-files -co --exclude-standard -z \
+    | while IFS= read -r -d '' f; do if [[ -e "$f" ]]; then printf '%s\0' "$f"; fi; done) \
     | tar --null -C "$ROOT" -czf - -T - \
     | ssh "$DEV_SSH_HOST" "tar -xzf - -C '$DEV_DEPLOY_DIR'"
 }

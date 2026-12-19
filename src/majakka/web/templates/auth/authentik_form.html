@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% from "_macros.html" import errors as show_errors, public_url_input %}
+{% block title %}Connect Authentik · Majakka{% endblock %}
+{% block content %}
+{% if mode == 'setup' %}<p class="steps">Setup &rsaquo; Step 3 of 4: connect Authentik</p>{% endif %}
+<div class="page-head"><h1>Connect Authentik with {{ type | upper }}</h1></div>
+<section class="card">
+  <p>Majakka uses these answers to make a blueprint: a file that sets up its side of Authentik for you.</p>
+  {{ show_errors(errors) }}
+  <form method="post" action="{{ urls.form }}">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="type" value="{{ type }}">
+    <div class="fields">
+      {{ public_url_input(public_url) }}
+      <div class="field"><label for="f-host">Authentik's address <span class="req">*</span></label>
+        <input id="f-host" name="authentik_host" value="{{ values.authentik_host }}" required
+               placeholder="authentik.example.lan">
+        <p class="help">Host name, with <code>:port</code> if it isn't the default. https is assumed.</p></div>
+      <div class="field"><label for="f-rw">Authentik groups with read-write access</label>
+        <textarea id="f-rw" name="read_write_groups" rows="3" placeholder="authentik Admins">{{ values.read_write_groups }}</textarea>
+        <p class="help">One per line, named exactly as in Authentik. Members can patch machines and change settings.</p></div>
+      <div class="field"><label for="f-ro">Authentik groups with read-only access</label>
+        <textarea id="f-ro" name="read_only_groups" rows="3">{{ values.read_only_groups }}</textarea>
+        <p class="help">Fill in at least one of the two group lists. Anyone in neither can't sign in.</p></div>
+    </div>
+    <p class="actions"><button type="submit">Create blueprint</button> <a href="{{ urls.back }}">Back</a></p>
+  </form>
+  <p class="help">Need other settings? <a href="{{ urls.advanced }}">Use the advanced form</a>.</p>
+</section>
+{% endblock %}

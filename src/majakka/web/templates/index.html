@@ -1,21 +1,20 @@
 {% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% from "_jobs.html" import job_table %}
+{% block title %}Dashboard · Majakka{% endblock %}
 {% block content %}
-<section>
-  <h2>Targets</h2>
-  <p>{{ runtime.inventory.all() | length }} target(s) in inventory.</p>
-</section>
-<section>
-  <h2>Plugins</h2>
-  <ul>
-    {% for pid, p in runtime.plugins.plugins.items() %}
-    <li><strong>{{ p.instance.manifest.name }}</strong> ({{ pid }} {{ p.instance.manifest.version }},
-      {{ p.instance.manifest.tier }}) &mdash; {{ p.capabilities | sort | join(', ') }}</li>
-    {% else %}
-    <li>No plugins loaded.</li>
-    {% endfor %}
-  </ul>
-  {% if runtime.plugins.errors %}
-  <p class="warn">{{ runtime.plugins.errors | length }} plugin(s) failed to load. See <code>/api/plugins</code>.</p>
-  {% endif %}
+<div class="page-head"><h1>Dashboard</h1></div>
+<div class="tiles">
+  <a class="tile" href="/targets"><span>Targets</span><strong>{{ targets | length }}</strong><small>in inventory</small></a>
+  <a class="tile" href="/jobs"><span>Active jobs</span><strong>{{ active_jobs }}</strong><small>queued or running</small></a>
+  <a class="tile" href="/jobs"><span>Unsuccessful jobs</span><strong>{{ failed_jobs }}</strong>
+    <small>{% if failed_jobs %}<span class="status failed">{{ icon('x') }}failed or partial, last 24 h</span>{% else %}failed or partial, last 24 h{% endif %}</small></a>
+  <a class="tile" href="/plugins"><span>Plugins</span><strong>{{ plugins | length }}</strong>
+    <small>{% if plugin_errors %}<span class="status failed">{{ icon('x') }}{{ plugin_errors | length }} failed to load</span>{% else %}loaded, no errors{% endif %}</small></a>
+</div>
+<section class="card">
+  <h2>Recent jobs</h2>
+  {% if jobs %}{{ job_table(jobs) }}
+  {% else %}<p class="muted">No jobs yet. Run an update check from <a href="/targets">Targets</a>.</p>{% endif %}
 </section>
 {% endblock %}

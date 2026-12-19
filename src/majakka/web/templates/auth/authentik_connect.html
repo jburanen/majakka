@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% from "_macros.html" import errors as show_errors %}
+{% set kind = record.type | upper %}
+{% block title %}Import the blueprint · Majakka{% endblock %}
+{% block content %}
+{% if mode == 'setup' %}<p class="steps">Setup &rsaquo; Step 3 of 4: connect Authentik</p>{% endif %}
+<div class="page-head"><h1>Import the blueprint into Authentik</h1></div>
+
+<section class="card">
+  <h2>1. Download the blueprint</h2>
+  <p>It creates a <em>Majakka</em> application and its {{ kind }} provider in Authentik, for Majakka at
+    <code>{{ base_url }}</code>. It holds no secrets, and importing it again is safe.</p>
+  <p class="actions"><a class="button" href="{{ urls.blueprint }}" download>Download blueprint</a>
+    {% if unfinished %}<a href="{{ urls.form }}?type={{ record.type }}">Change the answers</a>{% endif %}</p>
+</section>
+
+<section class="card">
+  <h2>2. Import it in Authentik</h2>
+  <ol>
+    <li>Open {% if admin_url %}<a href="{{ admin_url }}" target="_blank" rel="noopener">Authentik's admin interface</a>{% else %}Authentik's admin interface{% endif %}
+      and go to <em>Customization &rsaquo; Blueprints</em>.</li>
+    <li>Click <em>Import</em>, choose <em>File upload</em>, select the file, and click <em>Import</em> again.</li>
+    <li>Check that your groups exist in Authentik and contain the right people.</li>
+  </ol>
+  <p class="help">Needs Authentik 2024.10 or newer with its default flows and certificate. For other ways to
+    import, see <a href="{{ docs_url }}" target="_blank" rel="noopener">Authentik's blueprint documentation</a>.</p>
+</section>
+
+<section class="card">
+  <h2>3. Connect</h2>
+  {{ show_errors([error] if error else []) }}
+  <form method="post" action="{{ urls.connect }}">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    {% if record.type == 'oidc' %}
+    <p>In Authentik, open <em>Applications &rsaquo; Providers &rsaquo; Majakka (OIDC)</em>, click <em>Edit</em>, and copy
+      the <em>Client Secret</em>.</p>
+    <div class="field"><label for="f-secret">Client secret</label>
+      <input id="f-secret" type="password" name="client_secret" autocomplete="new-password"
+             {% if secret_set %}placeholder="(saved: leave empty to keep)"{% else %}required{% endif %}>
+      <p class="help">Stored encrypted.</p></div>
+    {% else %}
+    <p>After the import, Majakka reads the sign-in address and certificate from Authentik.</p>
+    {% endif %}
+    <p class="actions"><button type="submit">Connect to Authentik</button>
+      <a href="{{ urls.done }}">{{ 'Finish later' if unfinished else 'Cancel' }}</a></p>
+  </form>
+  {% if unfinished %}<p class="help">The sign-in page offers Authentik once this succeeds.</p>{% endif %}
+</section>
+{% endblock %}

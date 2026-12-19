@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% block title %}Targets · Majakka{% endblock %}
+{% block content %}
+{% set writer = principal.can_write() %}
+<div class="page-head">
+  <h1>Targets</h1>
+  {% if writer %}
+  <div class="actions">
+    <form method="post" action="/targets/refresh">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button type="submit" class="secondary">Refresh inventory</button>
+    </form>
+    {% if targets %}<button type="submit" form="check-form">Check selected for updates</button>{% endif %}
+  </div>
+  {% endif %}
+</div>
+<section class="card">
+  {% if targets %}
+  <form id="check-form" method="post" action="/targets/check">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <div class="table-wrap"><table>
+      <thead><tr>
+        {% if writer %}<th class="tick"><input type="checkbox" data-select-all="target" aria-label="Select all targets"></th>{% endif %}
+        <th>Name</th><th>Kind</th><th>Address</th><th>Transport</th><th>Groups</th><th>Tags</th><th>Source</th>
+      </tr></thead>
+      <tbody>
+      {% for t in targets %}
+        <tr>
+          {% if writer %}<td class="tick"><input type="checkbox" name="target" value="{{ t.id }}" aria-label="Select {{ t.name }}"></td>{% endif %}
+          <td><strong>{{ t.name }}</strong></td>
+          <td>{{ t.kind.value | replace('_', ' ') }}</td>
+          <td><code>{{ t.connection.address }}{% if t.connection.port %}:{{ t.connection.port }}{% endif %}</code></td>
+          <td>{{ t.connection.transport }}</td>
+          <td>{% for g in t.groups %}<span class="tag">{{ g }}</span>{% endfor %}</td>
+          <td>{% for g in t.tags %}<span class="tag">{{ g }}</span>{% endfor %}</td>
+          <td>{{ t.source }}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table></div>
+  </form>
+  {% else %}
+  <p class="muted">No targets in inventory. Add some to your inventory file, then refresh.</p>
+  {% endif %}
+</section>
+{% endblock %}

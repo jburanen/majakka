@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+from html import unescape
 from typing import Any
 
 import pytest
@@ -63,9 +65,11 @@ def test_first_run_wizard(fresh_client: TestClient) -> None:
     assert ok.headers["location"] == "/setup/method"
 
     method = c.get("/setup/method").text
-    assert "Active Directory" in method and "Generic LDAP" in method
+    assert method.index("type=ldap") < method.index("type=oidc")
+    providers = c.get("/setup/method?type=ldap").text
+    assert "Set up with discovery" in providers and "Generic LDAP" in providers
     assert "local accounts only" in method
-    form = c.get("/setup/provider?type=ldap&preset=active_directory").text
+    form = c.get("/setup/provider?type=ldap&preset=active_directory&advanced=1").text
     assert "sAMAccountName" in form  # AD preset values prefilled
 
     done = _post(c, "/setup/finish", "/setup/finish", {})
@@ -435,3 +439,69 @@ def test_authentik_blueprint_in_setup(fresh_client: TestClient) -> None:
     assert rec.config["discovery_url"] == (
         "https://auth.example.lan:9443/application/o/majakka/.well-known/openid-configuration"
     )
+
+
+# ------------------------------------------------------------------ guided LDAP
+
+LDAP_NEW = "/settings/auth/providers/new"
+LDAP_GUIDE = f"{LDAP_NEW}?type=ldap&preset=generic"
+
+
+def _form_values(html: str) -> dict[str, str]:
+    """The hidden fields, as a browser would post them."""
+    found = re.findall(r'<input type="hidden" name="([^"]+)" value="([^"]*)"', html)
+    return {k: unescape(v) for k, v in found}
+
+
+def test_guided_ldap_from_domain_to_connected(
+    client: TestClient, ldap_server: Server, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    c = client
+    ok = [False, True]
+
+    async def discover(self: AuthService, target: str, **_: Any) -> DiscoveryReport:
+        if not ok.pop(0):
+            return DiscoveryReport(steps=["No servers in DNS."])
+        values = {"servers": ["ldap://mock"], "encryption": "none", "base_dn": BASE}
+        return DiscoveryReport(ok=True, values=values)
+
+    def mock_directory(self: AuthService, cfg: LdapConfig, password: str) -> LdapAuthenticator:
+        return LdapAuthenticator(
+            cfg, password, server_factory=lambda _uri: ldap_server, strategy=MOCK_SYNC
+        )
+
+    monkeypatch.setattr(AuthService, "discover_ldap", discover)
+    monkeypatch.setattr(AuthService, "make_ldap_authenticator", mock_directory)
+    first = c.get(LDAP_GUIDE).text
+    assert "Find your directory" in first and "User filter" not in first
+    ask = {**_form_values(first), "action": "discover", "discover_target": "example.lan"}
+    failed = c.post(LDAP_NEW, data=ask).text
+    assert "No servers in DNS." in failed and "Find your directory" in failed
+    page = c.post(LDAP_NEW, data=ask).text
+    assert "Found your directory" in page and "ldap://mock" in page
+
+    answers = {
+        **_form_values(page),
+        "action": "connect",
+        "bind_dn": SERVICE_DN,
+        "bind_password": "service-password",
+        "read_write_groups": "lab-admin",  # typo
+        "test_username": "alice",
+    }
+    typo = c.post(LDAP_NEW, data=answers)
+    assert typo.status_code == 400 and "Check the group names" in typo.text
+    assert "service-password" not in typo.text
+    assert c.portal.call(_auth(c).list_providers) == []  # type: ignore[union-attr]
+
+    # The advanced form takes over with everything entered so far.
+    full = c.post(LDAP_NEW, data={**answers, "action": "edit"}).text
+    assert "User filter" in full and SERVICE_DN in full and "ldap://mock" in full
+
+    answers["read_write_groups"] = "lab-admins"
+    r = c.post(LDAP_NEW, data=answers, follow_redirects=False)
+    assert r.status_code == 303
+    rec = c.portal.call(_auth(c).list_providers)[0]  # type: ignore[union-attr]
+    assert rec.enabled and rec.config["verify_tls"] is True
+    assert rec.config["user_filter"] == GENERIC.values["user_filter"]
+    _post(c, "/logout", "/", {})
+    login(c, "alice", "alice-password-1")

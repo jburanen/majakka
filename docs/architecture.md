@@ -24,6 +24,15 @@ src/majakka/
 └── web/                 UI: pages, first-run wizard, sign-in routes, sessions/CSRF, templates
 ```
 
+## Web UI
+
+Pages are server-rendered Jinja templates that extend `web/templates/base.html`.
+Signed-in users get the sidebar; sign-in and setup pages do not. To add a page
+to the sidebar, add a `NavItem` in `web/nav.py` with the role it needs, and an
+icon in `templates/_icons.html`. Use the color variables at the top of
+`static/majakka.css` in styles, never literal colors, so that themes can replace
+them.
+
 ## Access control
 
 Every page and API call needs a signed-in user, except `/api/health`. Until

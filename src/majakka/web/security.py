@@ -8,11 +8,50 @@ from typing import Any
 
 from fastapi import HTTPException, Request
 from pydantic import ValidationError
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from majakka.core.auth.models import Principal, Role
 
 SESSION_KEY = "principal"
+SESSION_COOKIE = "majakka_session"
 READ_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+
+
+class SecureSessionCookie:
+    """Mark the session cookie Secure on requests for Majakka's https address.
+
+    That address can be saved in the web UI, after the session middleware was
+    built. Other addresses, such as the container's plain-http port, keep
+    working, so a wrong address cannot lock the admin out.
+    """
+
+    def __init__(self, app: ASGIApp, base_url: Callable[[], str]) -> None:
+        self.app = app
+        self.base_url = base_url
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http" or not self._is_public_https(scope):
+            await self.app(scope, receive, send)
+            return
+
+        async def send_secure(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                message["headers"] = [
+                    (k, v + b"; secure" if k.lower() == b"set-cookie" and _needs_secure(v) else v)
+                    for k, v in message.get("headers", [])
+                ]
+            await send(message)
+
+        await self.app(scope, receive, send_secure)
+
+    def _is_public_https(self, scope: Scope) -> bool:
+        scheme, _, netloc = self.base_url().partition("://")
+        host = dict(scope["headers"]).get(b"host", b"").decode("latin-1").lower()
+        return scheme == "https" and host.removesuffix(":443") == netloc
+
+
+def _needs_secure(cookie: bytes) -> bool:
+    return cookie.startswith(SESSION_COOKIE.encode() + b"=") and b"; secure" not in cookie.lower()
 
 
 class LoginRequired(Exception):

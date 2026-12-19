@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+{% block title %}Add a login method · Majakka{% endblock %}
+{% set about = {
+  'ldap': 'People type their directory password into Majakka. For Active Directory, OpenLDAP, FreeIPA and similar.',
+  'oidc': 'People sign in at your identity provider, with its MFA and single sign-on. Usually the simplest to set up.',
+  'saml': 'Also signs people in at your identity provider. Choose it if your provider or policy calls for SAML. Needs https.',
+} %}
+{% block content %}
+{% if mode == 'setup' %}<p class="steps">Setup &rsaquo; Step 2 of 4: sign-in</p>{% endif %}
+{% if not spec %}
+<div class="page-head"><h1>How should people sign in?</h1></div>
+<section class="card">
+  <p>People use the accounts they already have, and their groups decide who gets <em>read-only</em> or
+    <em>read-write</em> access.</p>
+  <div class="choices">
+    {% for s in specs %}
+    <div class="choice {% if not s.available %}disabled{% endif %}">
+      <h2>{{ s.label }}</h2>
+      <p>{{ about[s.type.value] }}</p>
+      {% if s.available %}<a class="button" href="{{ urls.choose }}?type={{ s.type.value }}">Use {{ s.type.value | upper }}</a>
+      {% else %}<p class="help">{{ s.unavailable_reason }}</p>{% endif %}
+    </div>
+    {% endfor %}
+  </div>
+  {% if mode == 'settings' %}<p><a href="/settings/auth">Cancel</a></p>{% endif %}
+</section>
+{% if mode == 'setup' %}
+<section class="card">
+  <h2>No directory or identity provider?</h2>
+  <p>You can run with local accounts only and connect one later under <em>Authentication</em>.
+    Local accounts don't follow your organisation's joiners and leavers, password policy or MFA.</p>
+  <a class="button secondary" href="/setup/finish">Skip: use local accounts only</a>
+</section>
+{% endif %}
+{% else %}
+<div class="page-head"><h1>{{ spec.label }}: choose your provider</h1></div>
+<section class="card">
+  <div class="choices">
+    {% for p in spec.presets | sort(attribute='assist', reverse=true) %}
+    {% set manual = urls.manual ~ '?type=' ~ spec.type.value ~ '&preset=' ~ p.id %}
+    <div class="choice">
+      <h2>{{ p.label }}</h2>
+      {% if p.assist == 'blueprint' %}
+      <p>Majakka makes a blueprint that sets up {{ p.label }}'s side for you.</p>
+      <p class="actions"><a class="button" href="{{ urls.guided }}?type={{ spec.type.value }}">Set up with a blueprint</a>
+        <a href="{{ manual }}&advanced=1">Advanced</a></p>
+      {% elif p.assist == 'discovery' %}
+      <p>Enter your domain, and Majakka finds the servers and settings.</p>
+      <p class="actions"><a class="button" href="{{ manual }}">Set up with discovery</a>
+        <a href="{{ manual }}&advanced=1">Advanced</a></p>
+      {% else %}
+      <p>Enter the settings from your provider yourself.</p>
+      <p class="actions"><a class="button" href="{{ manual }}">Set up manually</a></p>
+      {% endif %}
+    </div>
+    {% endfor %}
+  </div>
+  <p><a href="{{ urls.choose }}">Back</a></p>
+</section>
+{% endif %}
+{% endblock %}

@@ -107,6 +107,7 @@ GENERIC = Preset(
         "(|(member={user_dn})(uniqueMember={user_dn})))",
         "group_name_attribute": "cn",
     },
+    assist="discovery",
 )
 
 ACTIVE_DIRECTORY = Preset(
@@ -127,6 +128,7 @@ ACTIVE_DIRECTORY = Preset(
         "group_filter": "(&(objectClass=group)(member:1.2.840.113556.1.4.1941:={user_dn}))",
         "group_name_attribute": "cn",
     },
+    assist="discovery",
 )
 
 SPEC = ProviderSpec(

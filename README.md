@@ -91,6 +91,8 @@ Completed items move to [CHANGELOG.md](CHANGELOG.md).
 | ✅ | core | Authentication: LDAP (Generic LDAP and Active Directory presets), OIDC, SAML 2.0, with local accounts as fallback / break-glass |
 | ✅ | core | RBAC: read-only and read-write roles from group membership (the higher role wins) |
 | ✅ | core | First-run setup wizard and web UI for configuring sign-in |
+| ✅ | core | Guided sign-in setup: Authentik blueprint (SAML / OIDC), LDAP discovery |
+| ✅ | core | Web UI shell: collapsible sidebar, dark theme, targets / jobs / plugins pages |
 | 📋 | core | Audit log of every action that changes something, with the actor |
 
 ### v0.2: Patching workflows
@@ -99,7 +101,7 @@ Completed items move to [CHANGELOG.md](CHANGELOG.md).
 | 📋 | core | Scheduler: maintenance windows and recurring check/patch jobs |
 | 📋 | core | Patch policies per group/tag (security-only, auto-reboot, ordering, serial vs parallel) |
 | 📋 | core | Pre/post hooks per job (snapshot, drain, health gate) |
-| 📋 | core | Dashboard: pending updates, reboot-required, last patched, failures |
+| 🚧 | core | Dashboard: pending updates, reboot-required, last patched, failures |
 | 📋 | modular | `dnf` / `yum` patch provider (RHEL, Rocky, Alma, Fedora) |
 | 📋 | modular | Notifiers: email (SMTP), ntfy, Gotify, Discord/Slack webhooks |
 
@@ -135,6 +137,7 @@ Completed items move to [CHANGELOG.md](CHANGELOG.md).
 | 💡 | core | Plugin marketplace / registry listing |
 | 💡 | core | Optional per-module RBAC: a role per plugin, still mapped from groups |
 | 💡 | core | API tokens for automation and scripts, scoped to a role |
+| 💡 | core | UI themes and custom colors |
 
 ## Development
 

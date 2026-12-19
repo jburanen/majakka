@@ -20,6 +20,8 @@ from typing import Any
 
 from majakka.core.auth.providers import oidc, saml
 from majakka.core.auth.providers.base import ProviderType
+from majakka.core.auth.urls import parse_origin
+from majakka.core.db import AuthProviderRecord
 
 APP_NAME = "Majakka"
 AUTHORIZATION_FLOW = "default-provider-authorization-implicit-consent"
@@ -32,10 +34,6 @@ SAML_SLUG = "majakka-saml"
 DOCS_URL = "https://docs.goauthentik.io/docs/customize/blueprints/working_with_blueprints/"
 
 _SLUG_FROM_DISCOVERY = re.compile(r"/application/o/([a-z0-9_-]+)/", re.IGNORECASE)
-_HOST = re.compile(
-    r"^(?:(https?)://)?([a-z0-9](?:[a-z0-9.-]*[a-z0-9])?|\[[0-9a-f:]+\])(?::(\d{1,5}))?/?$",
-    re.IGNORECASE,
-)
 
 
 def supports(type_: str, preset: str | None) -> bool:
@@ -43,18 +41,34 @@ def supports(type_: str, preset: str | None) -> bool:
     return preset == "authentik" and type_ in (ProviderType.OIDC, ProviderType.SAML)
 
 
+def incomplete(rec: AuthProviderRecord) -> bool:
+    """Saved, but still missing what only Authentik can supply after the import:
+    the client secret (OIDC) or the IdP metadata (SAML)."""
+    if not supports(rec.type, rec.preset):
+        return False
+    return not rec.config.get("client_secret" if rec.type == ProviderType.OIDC else "idp_entity_id")
+
+
+def unfinished(rec: AuthProviderRecord) -> bool:
+    """A guided login method whose connect step is still to come."""
+    return incomplete(rec) and not rec.enabled
+
+
+def same_host(rec: AuthProviderRecord, host: str) -> bool:
+    saved = parse_origin(str(rec.config.get("authentik_host") or ""))
+    return saved is not None and saved == parse_origin(host)
+
+
 def base_url(host: str) -> str:
     """``https://host[:port]`` from what the admin typed: host[:port], with an
     optional http:// or https:// in front. Raises ValueError."""
-    m = _HOST.match(host.strip())
-    port = m.group(3) if m else None
-    if m is None or (port and not 0 < int(port) < 65536):
+    origin = parse_origin(host)
+    if origin is None:
         raise ValueError(
             "Authentik host: enter a host name, optionally with :port, "
             "such as authentik.example.lan:9443"
         )
-    scheme = (m.group(1) or "https").lower()
-    return f"{scheme}://{m.group(2).lower()}" + (f":{port}" if port else "")
+    return origin
 
 
 def discovery_url(host: str) -> str:

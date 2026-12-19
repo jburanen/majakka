@@ -26,6 +26,7 @@ from majakka.core.auth.passwords import (
 )
 from majakka.core.auth.providers import SPECS, ProviderSpec, ProviderType, ldap_discovery
 from majakka.core.auth.providers.ldap import LdapAuthenticator, LdapConfig
+from majakka.core.auth.urls import parse_origin
 from majakka.core.db import AuthProviderRecord, Database, LocalUserRecord, SettingRecord
 from majakka.core.secrets import SecretNotFoundError, SecretStore
 from majakka.log import get_logger
@@ -88,7 +89,8 @@ class AuthService:
     ) -> None:
         self.db = db
         self.secrets = secrets
-        self.base_url = base_url.rstrip("/")
+        self._configured_url = base_url.rstrip("/")
+        self.public_url: str | None = None  # saved in the web UI
         self.session_seconds = session_hours * 3600
         self.throttle = LoginThrottle()
         self.setup_token: str | None = None
@@ -97,6 +99,7 @@ class AuthService:
     # ------------------------------------------------------------------ setup
     async def init(self) -> None:
         self._setup_complete = bool(await self.get_setting("setup_complete", False))
+        self.public_url = await self.get_setting("public_url")
         if not self._setup_complete:
             self.setup_token = os.environ.get("MAJAKKA_SETUP_TOKEN") or pysecrets.token_urlsafe(18)
             # Printed on purpose: whoever can read the container logs owns the
@@ -107,6 +110,25 @@ class AuthService:
                 url=f"{self.base_url}/setup",
                 setup_token=self.setup_token,
             )
+
+    @property
+    def base_url(self) -> str:
+        """Where browsers reach Majakka: redirect and ACS URLs, blueprints and
+        cookies use it. The address saved in the web UI beats MAJAKKA_BASE_URL."""
+        return self.public_url or self._configured_url
+
+    async def set_public_url(self, url: str) -> None:
+        origin = parse_origin(url)
+        if origin is None:
+            raise AuthError(
+                "Majakka's address: enter the address people open in their browser, without a "
+                "path, such as https://majakka.example.lan"
+            )
+        if origin == self.base_url:
+            return
+        await self.set_setting("public_url", origin)
+        self.public_url = origin
+        log.info("auth.public_url_changed", url=origin)
 
     @property
     def setup_complete(self) -> bool:

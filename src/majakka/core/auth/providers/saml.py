@@ -87,6 +87,7 @@ AUTHENTIK = Preset(
         "email_attribute": "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/emailaddress",
         "groups_attribute": "http://schemas.xmlsoap.org/claims/Group",
     },
+    assist="blueprint",
 )
 ENTRA_ID = Preset(
     "entra_id",

@@ -1,0 +1,25 @@
+{% from "_icons.html" import icon %}
+{% set kinds = {'patch.check': 'Check for updates', 'patch.apply': 'Apply updates'} %}
+{% set icons = {'queued': 'clock', 'running': 'spinner', 'succeeded': 'check', 'partial': 'alert', 'failed': 'x'} %}
+
+{% macro kind_label(kind) %}{{ kinds.get(kind, kind) }}{% endmacro %}
+
+{% macro status(value) %}<span class="status {{ value }}">{{ icon(icons.get(value, 'clock')) }}{{ value }}</span>{% endmacro %}
+
+{% macro job_table(jobs) %}
+<div class="table-wrap"><table>
+  <thead><tr><th>Job</th><th>Status</th><th>Targets</th><th>Requested by</th><th>Created</th><th>Finished</th></tr></thead>
+  <tbody>
+  {% for j in jobs %}
+    <tr>
+      <td><a href="/jobs/{{ j.id }}">{{ kind_label(j.kind) }}</a> <small class="muted">{{ j.id[:8] }}</small></td>
+      <td>{{ status(j.status) }}</td>
+      <td>{{ j.params.get('targets', []) | length }}</td>
+      <td>{{ j.requested_by or '-' }}</td>
+      <td>{{ j.created_at | utc }}</td>
+      <td>{{ j.finished_at | utc }}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table></div>
+{% endmacro %}
