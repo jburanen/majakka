@@ -8,13 +8,14 @@ interfaces from :mod:`majakka.core.plugins.capabilities`.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any, ClassVar, Protocol
 
 from pydantic import BaseModel, Field, model_validator
 
-from majakka.core.models import ToastLevel
+from majakka.core.models import Target, ToastLevel
 from majakka.core.plugins.kinds import TargetKindSpec
 from majakka.core.plugins.panels import ActionResult, PanelContent, PanelSpec
 
@@ -28,7 +29,7 @@ if TYPE_CHECKING:
 # Bump the major number on any breaking change to the plugin-facing API
 # (this module, capabilities.py, kinds.py, panels.py, core/models.py, PluginContext),
 # and the minor number when something is added.
-PLUGIN_API_VERSION = "2.0"
+PLUGIN_API_VERSION = "3.0"
 
 
 class PluginTier(StrEnum):
@@ -57,6 +58,11 @@ class PluginManifest(BaseModel):
     panels: list[PanelSpec] = Field(default_factory=list)
     # Kinds of targets this plugin adds, next to Linux and Windows.
     target_kinds: list[TargetKindSpec] = Field(default_factory=list)
+    # True: the plugin works with targets, so users can choose it on a target or
+    # give it tags. Required for patch providers and health checkers.
+    uses_targets: bool = False
+    # Targets with this tag are the plugin's until the user sets other tags.
+    suggested_tag: str | None = Field(default=None, pattern=r"^[^,\s]{1,64}$")
 
     @model_validator(mode="after")
     def _unique_panels(self) -> PluginManifest:
@@ -64,6 +70,8 @@ class PluginManifest(BaseModel):
             raise ValueError("panel ids must be unique within a plugin")
         if len({k.id for k in self.target_kinds}) != len(self.target_kinds):
             raise ValueError("target kind ids must be unique within a plugin")
+        if self.suggested_tag and not self.uses_targets:
+            raise ValueError("suggested_tag needs uses_targets")
         return self
 
 
@@ -92,6 +100,8 @@ class PluginContext:
     logger: Any
     # Show a short message to every signed-in user who can see this plugin.
     toast: ToastSender = _no_toast
+    # The targets this plugin is to use now. Still empty during setup().
+    targets: Callable[[], list[Target]] = list
 
 
 class Plugin:

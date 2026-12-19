@@ -44,9 +44,11 @@ class AptPlugin(Plugin):
     manifest = PluginManifest(
         id="apt",
         name="APT (Debian/Ubuntu)",
-        version="0.1.1",
+        version="0.1.2",
         description="Check and apply package updates with apt over SSH.",
         tier=PluginTier.MODULAR,
+        uses_targets=True,
+        suggested_tag="apt",
         panels=[
             PanelSpec(
                 id="pending",
@@ -69,8 +71,8 @@ class AptPlugin(Plugin):
         family = str(target.facts.get("os_family", "")).lower()
         if family:
             return family in {"debian", "ubuntu", "proxmox"}
-        # Fall back to explicit tag until fact-gathering lands (see roadmap).
-        return "apt" in target.tags
+        # Not known until fact-gathering lands (see roadmap): the user chose this target.
+        return target.connection.transport == "ssh"
 
     async def check(self, target: Target) -> list[PendingUpdate]:
         async with await self.ctx.transports.open(target) as t:

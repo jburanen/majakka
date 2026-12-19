@@ -10,6 +10,21 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.1.9] - 2026-12-19
+
+### Added
+- [core] "Used by" on a target chooses which plugins use it. The target list and API show the result.
+- [core] Settings page per plugin, with the tags whose targets it uses automatically. Also as
+  `PUT /api/plugins/<id>/target-tags`. A plugin can suggest a tag, which applies until you change the tags.
+- [core] Plugins get their targets with `ctx.targets()`.
+
+### Changed
+- [core] The form to add or change a target is much more compact.
+- [core] Plugin API 3.0. Plugins that work with targets declare `uses_targets` in their manifest, and optionally
+  `suggested_tag`. Patch providers and health checkers do not load without it. Jobs only use a plugin for the
+  targets it is chosen for.
+- [modular:apt] 0.1.2: suggests the tag `apt`, and can be used for other targets too.
+
 ## [0.1.8] - 2026-12-19
 
 ### Added

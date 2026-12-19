@@ -94,6 +94,11 @@ If a plugin is not loaded, targets of its kinds stay, but cannot be connected to
 The database holds the settings, and for secrets only a reference name. The values
 are in the target vault, see [secrets.md](secrets.md).
 
+**Plugins** use a target if they are ticked on it, or if it has one of the plugin's
+tags (`core/target_use.py`). Only plugins that declare `uses_targets` can be chosen.
+The API shows the result as `used_by`, and `PUT /api/plugins/<id>/target-tags` sets
+the tags.
+
 **Ping** (`core/ping.py`) sends ICMP echo requests every minute to the targets that
 ask for it, and right after a change. A target is down after three without an
 answer. The latest result is kept in memory only. It uses unprivileged ICMP

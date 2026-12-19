@@ -10,7 +10,7 @@
 {% set value = v.settings.get(f.name) if chosen and not f.is_secret else none %}
 {% set value = f.default if value is none else value %}
 {% set saved = target and target.kind == kind.id and f.name in target.secret_refs %}
-<div class="field{% if f.type == 'bool' %} bool{% endif %}"{% if f.when %} data-when="{{ f.when | tojson | forceescape }}"{% endif %}>
+<div class="field{% if f.type == 'bool' %} bool{% elif f.type in ('ssh_key', 'secret_text') %} wide{% endif %}"{% if f.when %} data-when="{{ f.when | tojson | forceescape }}"{% endif %}>
   {% if f.type == 'bool' %}
   <label><input type="checkbox" name="{{ name }}" {% if value %}checked{% endif %}> {{ f.label }}</label>
   {% else %}
@@ -20,7 +20,7 @@
     {% for c, label in f.choices.items() %}<option value="{{ c }}" {% if c == value %}selected{% endif %}>{{ label }}</option>{% endfor %}
   </select>
   {% elif f.type in ('ssh_key', 'secret_text') %}
-  <textarea id="f-{{ name }}" name="{{ name }}" rows="4" autocomplete="off" spellcheck="false" placeholder="{{ '(saved: leave empty to keep)' if saved else f.placeholder }}"></textarea>
+  <textarea id="f-{{ name }}" name="{{ name }}" rows="3" autocomplete="off" spellcheck="false" placeholder="{{ '(saved: leave empty to keep)' if saved else f.placeholder }}"></textarea>
   {% elif f.type == 'secret' %}
   <input id="f-{{ name }}" type="password" name="{{ name }}" autocomplete="new-password" placeholder="{{ '(saved: leave empty to keep)' if saved else f.placeholder }}">
   {% else %}
@@ -28,15 +28,14 @@
     {%- if f.min is not none %} min="{{ f.min }}"{% endif %}{% if f.max is not none %} max="{{ f.max }}"{% endif %}>
   {% endif %}
   {% endif %}
-  {% if f.help %}<p class="help">{{ f.help }}</p>{% endif %}
-  {% if f.is_secret %}<p class="help">Stored encrypted. Or enter <code>secret:&lt;name&gt;</code> to use a Docker secret.</p>{% endif %}
+  {% if f.help or f.is_secret %}<p class="help">{{ f.help }}{% if f.is_secret %} Stored encrypted. Or <code>secret:&lt;name&gt;</code> for a Docker secret.{% endif %}</p>{% endif %}
 </div>
 {% endmacro %}
 <div class="page-head"><h1>{{ title }}</h1>
   {% if target and target.connection.transport == 'ssh' %}<div class="actions"><a class="button secondary" href="/targets/{{ target.id }}/host-keys">Host key</a></div>{% endif %}
 </div>
 {{ error_list(errors) }}
-<section class="card">
+<section class="card compact">
   <form method="post" action="{{ '/targets/' ~ target.id ~ '/edit' if target else '/targets/new' }}">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <div class="fields">
@@ -51,28 +50,35 @@
           {% for k in kinds.values() %}<option value="{{ k.id }}" {% if k.id == v.kind %}selected{% endif %}>{{ k.label }}</option>{% endfor %}
         </select></div>
       <div class="field"><label for="f-tags">Tags</label>
-        <input id="f-tags" type="text" name="tags" value="{{ v.tags }}" placeholder="lab, apt">
-        <p class="help">Separated by commas. Plugins can use them: apt handles targets tagged <code>apt</code>.</p></div>
+        <input id="f-tags" type="text" name="tags" value="{{ v.tags }}" placeholder="lab, web"></div>
+      <div class="field" role="radiogroup" aria-labelledby="l-ping"><span class="label" id="l-ping">Ping every minute <span class="req">*</span></span>
+        <div class="inline">
+          <label><input type="radio" name="ping" value="yes" required {% if v.ping == 'yes' %}checked{% endif %}> Yes</label>
+          <label><input type="radio" name="ping" value="no" {% if v.ping == 'no' %}checked{% endif %}> No</label>
+        </div></div>
+      {% if users %}
+      <div class="field" role="group" aria-labelledby="l-used"><span class="label" id="l-used">Used by</span>
+        <div class="inline">
+          {% for id, (name, tags) in users.items() %}
+          <label><input type="checkbox" name="plugins" value="{{ id }}" {% if id in v.plugins %}checked{% endif %}> {{ name }}
+            {% if tags %}<small class="muted" data-auto-tags="{{ tags | tojson | forceescape }}">or tag {{ tags | join(', ') }}</small>{% endif %}</label>
+          {% endfor %}
+        </div></div>
+      {% endif %}
     </div>
-    <fieldset>
-      <legend>Ping to check connectivity <span class="req">*</span></legend>
-      <label><input type="radio" name="ping" value="yes" required {% if v.ping == 'yes' %}checked{% endif %}> Yes, every minute</label>
-      <label><input type="radio" name="ping" value="no" {% if v.ping == 'no' %}checked{% endif %}> No</label>
-    </fieldset>
     {% for k in kinds.values() if k.fields %}
     <fieldset data-kind="{{ k.id }}">
-      <legend>{{ k.label }} settings</legend>
-      {% if k.description %}<p class="help">{{ k.description }}</p>{% endif %}
+      <legend>{{ k.label }} settings{% if k.description %} <small>{{ k.description }}</small>{% endif %}</legend>
       <div class="fields">{% for f in k.fields %}{{ kind_field(k, f) }}{% endfor %}</div>
     </fieldset>
     {% endfor %}
-    <p class="actions"><button type="submit">Save</button> <a href="/targets">Cancel</a></p>
+    <p class="actions"><button type="submit">Save</button> <a href="/targets">Cancel</a>
+      {% if target %}<button type="submit" form="delete-form" class="danger end">Delete target</button>{% endif %}</p>
   </form>
   {% if target %}
-  <form method="post" action="/targets/{{ target.id }}/delete" class="danger-zone"
+  <form id="delete-form" method="post" action="/targets/{{ target.id }}/delete"
         onsubmit="return confirm('Delete this target and its stored credentials? Its job history is kept.')">
     <input type="hidden" name="csrf" value="{{ csrf }}">
-    <button type="submit" class="danger">Delete target</button>
   </form>
   {% endif %}
 </section>

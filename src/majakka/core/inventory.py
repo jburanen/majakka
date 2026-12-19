@@ -65,6 +65,7 @@ class TargetSpec(BaseModel):
     kind: str = Field(max_length=32)
     ping: bool
     tags: list[Label] = Field(default_factory=list)
+    plugins: list[str] = Field(default_factory=list)  # ids of plugins that are to use it
     # The settings of the kind, secrets included. A saved secret may be left out.
     settings: dict[str, str | int | bool | None] = Field(default_factory=dict)
 
@@ -75,7 +76,7 @@ class TargetSpec(BaseModel):
             raise ValueError("enter a hostname or IP address")
         return value
 
-    @field_validator("tags")
+    @field_validator("tags", "plugins")
     @classmethod
     def _unique(cls, value: list[str]) -> list[str]:
         return sorted(set(value))
@@ -126,6 +127,7 @@ class InventoryService:
             connection=connection_for(self.kinds.get(r.kind), r.address, r.settings, r.secret_refs),
             ping=r.ping,
             tags=r.tags,
+            plugins=r.plugins,
             settings=r.settings,
             secret_refs=r.secret_refs,
             source=OWN_SOURCE,
@@ -140,6 +142,7 @@ class InventoryService:
                 raise TargetConflictError(
                     f"There is already a target with the id {target_id} (from {existing.source})."
                 )
+            self._check_plugins(spec, [])
             checked = self._check(spec, {})
             rec = TargetRecord(id=target_id, **_columns(spec), settings=checked.settings)
             rec.secret_refs = self._store(target_id, checked, {})
@@ -166,6 +169,7 @@ class InventoryService:
                 rec = await s.get(TargetRecord, target_id)
                 if rec is None:
                     raise TargetNotFoundError(f"There is no target {target_id}.")
+                self._check_plugins(spec, rec.plugins)
                 # Another kind's password is for something else: ask for a new one.
                 saved = rec.secret_refs if rec.kind == spec.kind else {}
                 checked = self._check(spec, saved)
@@ -210,6 +214,13 @@ class InventoryService:
             raise TargetNotFoundError(f"There is no target {target_id}.")
         if target_id not in self._own:
             raise TargetConflictError(f"{target_id} comes from {target.source}. Change it there.")
+
+    def _check_plugins(self, spec: TargetSpec, saved: list[str]) -> None:
+        # One that is not loaded now may stay chosen.
+        unknown = set(spec.plugins) - self._plugins.target_users().keys() - set(saved)
+        if unknown:
+            names = ", ".join(sorted(unknown))[:100]
+            raise TargetError(f"Used by: no loaded plugin that uses targets is called {names}.")
 
     # ------------------------------------------------------------------ secrets
     def _check(self, spec: TargetSpec, saved: dict[str, str]) -> Checked:

@@ -120,6 +120,7 @@ class TargetRecord(Base):
     address: Mapped[str] = mapped_column(String(253))
     ping: Mapped[bool] = mapped_column(Boolean)
     tags: Mapped[list[str]] = mapped_column(JSON, default=list)
+    plugins: Mapped[list[str]] = mapped_column(JSON, default=list)
     settings: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
     # Field name -> secret reference name. Never a secret.
     secret_refs: Mapped[dict[str, str]] = mapped_column(JSON, default=dict)

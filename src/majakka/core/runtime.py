@@ -21,6 +21,7 @@ from majakka.core.plugins.manager import PluginManager
 from majakka.core.proxies import ProxyService
 from majakka.core.secrets import SecretStore, SecretVault, load_master_key
 from majakka.core.system import SystemSettings
+from majakka.core.target_use import TargetUse
 from majakka.core.toasts import ToastService
 from majakka.core.transport import TransportFactory
 from majakka.log import get_logger
@@ -45,6 +46,7 @@ class Runtime:
     system: SystemSettings
     master_key: bytes
     pings: PingMonitor
+    target_use: TargetUse
 
     @classmethod
     def build(cls, settings: Settings) -> Runtime:
@@ -71,6 +73,7 @@ class Runtime:
                 transports=transports,
                 logger=get_logger(f"majakka.plugin.{plugin_id}"),
                 toast=partial(toasts.add, plugin_id),
+                targets=lambda: target_use.targets_for(plugin_id),
             )
 
         plugins = PluginManager(
@@ -82,8 +85,11 @@ class Runtime:
         )
         inventory = InventoryService(plugins, db, audit, secrets)
         pings = PingMonitor(inventory)
+        target_use = TargetUse(db, audit, plugins, inventory)
         inventory.on_change = pings.check_soon
-        jobs = JobEngine(db, events, inventory, plugins, audit, settings.max_concurrency)
+        jobs = JobEngine(
+            db, events, inventory, plugins, target_use, audit, settings.max_concurrency
+        )
         system = SystemSettings(db, audit, settings)
         auth = AuthService(db, auth_secrets, audit, settings.base_url, system)
         return cls(
@@ -104,6 +110,7 @@ class Runtime:
             system,
             master_key,
             pings,
+            target_use,
         )
 
     async def start(self) -> None:
@@ -111,6 +118,7 @@ class Runtime:
         await self.system.load()
         await self.proxies.load()
         await self.auth.init()
+        await self.target_use.load()
         await self.plugins.load_all()
         await self.inventory.refresh()
         self.audit.start()

@@ -18,8 +18,13 @@ from importlib.metadata import entry_points
 from pathlib import Path
 from typing import Any
 
-from majakka.core.plugins.base import PLUGIN_API_VERSION, Plugin, PluginContext
-from majakka.core.plugins.capabilities import CAPABILITY_PROTOCOLS, Capability
+from majakka.core.plugins.base import PLUGIN_API_VERSION, Plugin, PluginContext, PluginManifest
+from majakka.core.plugins.capabilities import (
+    CAPABILITY_PROTOCOLS,
+    Capability,
+    HealthChecker,
+    PatchProvider,
+)
 from majakka.core.plugins.kinds import CORE_KINDS
 from majakka.log import get_logger
 
@@ -147,6 +152,8 @@ class PluginManager:
                 raise ValueError(
                     f"plugin API {manifest.api_version} incompatible with {PLUGIN_API_VERSION}"
                 )
+            if issubclass(cls, PatchProvider | HealthChecker) and not manifest.uses_targets:
+                raise TypeError("works with targets but does not declare uses_targets")
             if manifest.panels and cls.panel is Plugin.panel:
                 raise TypeError("declares dashboard panels but does not implement panel()")
             if any(p.actions for p in manifest.panels) and cls.panel_action is Plugin.panel_action:
@@ -190,6 +197,11 @@ class PluginManager:
     # ------------------------------------------------------------------ queries
     def with_capability(self, cap: Capability) -> list[Plugin]:
         return [p.instance for p in self.plugins.values() if cap in p.capabilities]
+
+    def target_users(self) -> dict[str, PluginManifest]:
+        """The loaded plugins that work with targets."""
+        found = {i: p.instance.manifest for i, p in self.plugins.items()}
+        return {i: m for i, m in found.items() if m.uses_targets}
 
     def get(self, plugin_id: str) -> Plugin | None:
         loaded = self.plugins.get(plugin_id)

@@ -16,8 +16,10 @@ class MyPlugin(Plugin):
         name="My plugin",
         version="0.1.0",
         tier=PluginTier.MODULAR,  # or CORE for plugins that ship as core features
-        api_version="2.0",  # PLUGIN_API_VERSION this was written for
+        api_version="3.0",  # PLUGIN_API_VERSION this was written for
         requires=[],  # other plugin ids that must load first
+        uses_targets=True,  # only if it works with targets
+        suggested_tag="my-tag",  # optional, see "Using targets"
     )
 
     async def setup(self) -> None: ...  # optional
@@ -44,9 +46,26 @@ PLUGIN = MyPlugin  # needed for drop-in loading
 | `ctx.config` | This plugin's block from `plugins.config.<id>` in `majakka.yaml` |
 | `ctx.secrets` | `get(name)` returns `SecretValue` (call `.reveal()` only at the point of use). For a target's secret: `get(target.secret_refs["password"])` |
 | `ctx.transports` | `await ctx.transports.open(target)` returns a `Transport`. Use it as `async with`, then `await t.run(cmd, sudo=True)` |
+| `ctx.targets()` | The targets this plugin is to use now, see [Using targets](#using-targets) |
 | `ctx.events` | `subscribe(prefix, handler)`, `await publish(Event(...))` |
 | `ctx.toast` | `toast(message, level=ToastLevel.INFO, persistent=False)` shows a short message in the web UI, see [Toasts](#toasts) |
 | `ctx.logger` | structlog logger bound to the plugin id |
+
+## Using targets
+
+A plugin that works with targets sets `uses_targets=True` in its manifest. Patch
+providers and health checkers must, or they do not load. Other plugins, such as
+notifiers, leave it out and are not offered on targets.
+
+The user decides which targets a plugin gets. Either is enough:
+
+- It is ticked under **Used by** on the target.
+- The target has one of the plugin's tags, set under **Plugins → Settings**. Until
+  the user changes them, `suggested_tag` is the only one. Leave it out to suggest none.
+
+Call `self.ctx.targets()` when you need them, not in `setup()`: the list is still
+empty then, and changes later. Core only passes a patch provider targets it is to
+use, and then asks `supports()` whether it can.
 
 ## Target kinds
 

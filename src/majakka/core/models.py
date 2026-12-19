@@ -37,6 +37,8 @@ class Target(BaseModel):
     connection: Connection  # made from the settings, for transports
     ping: bool = False  # check regularly whether it answers
     tags: list[str] = Field(default_factory=list)
+    # Ids of plugins chosen on the target. Others use it because of a tag.
+    plugins: list[str] = Field(default_factory=list)
     groups: list[str] = Field(default_factory=list)
     # The values of the kind's fields. Secret fields are in secret_refs instead:
     # field name -> the name to pass to ctx.secrets.get().

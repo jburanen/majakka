@@ -38,6 +38,7 @@ async def _recent_jobs(rt: Runtime, limit: int) -> list[JobRecord]:
 async def targets(request: Request, _: Reader) -> Response:
     rt = _rt(request)
     inventory = rt.inventory
+    plugins = rt.plugins.target_users()
     found = sorted(inventory.all(), key=lambda t: t.name.lower())
     return await render(
         request,
@@ -46,6 +47,7 @@ async def targets(request: Request, _: Reader) -> Response:
         is_own=inventory.is_own,
         kind_label=inventory.kinds.label,
         ping_status=rt.pings.status,
+        used_by=lambda t: [plugins[i].name for i in rt.target_use.plugins_for(t)],
         host_keys=await rt.host_keys.known_for(found),
     )
 
@@ -100,7 +102,51 @@ async def job_detail(request: Request, job_id: str, _: Reader) -> Response:
 # ------------------------------------------------------------------ plugins
 @router.get("/plugins", response_class=HTMLResponse)
 async def plugins(request: Request, _: Reader) -> Response:
-    manager = _rt(request).plugins
+    rt = _rt(request)
+    manager = rt.plugins
     return await render(
-        request, "plugins.html", plugins=manager.plugins, plugin_errors=manager.errors
+        request,
+        "plugins.html",
+        plugins=manager.plugins,
+        plugin_errors=manager.errors,
+        target_tags=rt.target_use.tags,
     )
+
+
+async def _plugin_page(
+    request: Request, plugin_id: str, tags: str | None = None, error: str = ""
+) -> Response:
+    rt = _rt(request)
+    manifest = rt.plugins.target_users().get(plugin_id)
+    if manifest is None:
+        raise HTTPException(404, "plugin not found, or it has no settings")
+    return await render(
+        request,
+        "plugin.html",
+        status_code=400 if error else 200,
+        m=manifest,
+        tags=", ".join(rt.target_use.tags(plugin_id)) if tags is None else tags,
+        targets=sorted(rt.target_use.targets_for(plugin_id), key=lambda t: t.name.lower()),
+        errors=[error] if error else [],
+    )
+
+
+@router.get("/plugins/{plugin_id}/settings", response_class=HTMLResponse)
+async def plugin_settings(request: Request, plugin_id: str, _: Writer) -> Response:
+    return await _plugin_page(request, plugin_id)
+
+
+@router.post("/plugins/{plugin_id}/settings")
+async def save_plugin_settings(request: Request, plugin_id: str, _: Writer) -> Response:
+    await verify_csrf(request)
+    rt = _rt(request)
+    manifest = rt.plugins.target_users().get(plugin_id)
+    if manifest is None:
+        raise HTTPException(404, "plugin not found, or it has no settings")
+    text = str((await request.form()).get("tags", ""))
+    try:
+        await rt.target_use.save_tags(plugin_id, [t for t in text.split(",") if t.strip()])
+    except ValueError as exc:
+        return await _plugin_page(request, plugin_id, text, str(exc))
+    flash(request, f"Saved {manifest.name}.", "success")
+    return RedirectResponse("/plugins", 303)

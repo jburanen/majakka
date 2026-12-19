@@ -166,6 +166,22 @@
     sync();
   }
 
+  // The target form: say which plugins use the target because of a tag anyway.
+  const tagInput = document.getElementById("f-tags");
+  const hints = document.querySelectorAll("[data-auto-tags]");
+  if (tagInput && hints.length) {
+    const sync = () => {
+      const entered = new Set(tagInput.value.split(",").map((t) => t.trim().toLowerCase()));
+      for (const hint of hints) {
+        const tags = JSON.parse(hint.dataset.autoTags);
+        const match = tags.find((t) => entered.has(t.toLowerCase()));
+        hint.textContent = match ? `✓ by tag ${match}` : `or tag ${tags.join(", ")}`;
+      }
+    };
+    tagInput.addEventListener("input", sync);
+    sync();
+  }
+
   // <input type="checkbox" data-select-all="name"> ticks every checkbox of that name.
   for (const all of document.querySelectorAll("[data-select-all]")) {
     const boxes = [...document.getElementsByName(all.dataset.selectAll)];

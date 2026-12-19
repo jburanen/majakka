@@ -288,4 +288,20 @@ label:has(input[type=checkbox], input[type=radio]), input[type=checkbox], input[
 .grid, .fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 0 1.25rem; align-items: end; }
 .fields { grid-template-columns: repeat(auto-fit, minmax(min(22rem, 100%), 1fr)); align-items: start; }
 .fields > .help { grid-column: 1 / -1; }
+/* Dense forms: <section class="card compact"> */
+.card.compact { max-width: 62rem; padding: .75rem 1rem 1rem; }
+.compact .fields { grid-template-columns: repeat(auto-fit, minmax(min(15rem, 100%), 1fr)); gap: 0 1rem; }
+.compact .field { margin: .35rem 0; }
+.compact .field.wide { grid-column: 1 / -1; }
+.compact .field > label, .compact .label { display: block; margin-bottom: .15rem; font-size: .9rem; }
+.compact .inline { display: flex; flex-wrap: wrap; gap: .1rem 1rem; padding: .3rem 0; }
+.compact .inline label, .compact .field.bool > label { display: flex; align-items: center; gap: .4rem; margin: 0; }
+.compact .field input:not([type=checkbox], [type=radio]), .compact select, .compact textarea { padding: .3rem .5rem; }
+.compact .help { margin: .15rem 0 0; font-size: .8rem; }
+.compact fieldset { margin: .5rem 0 0; padding: .25rem 0 0; border-width: 1px 0 0; border-radius: 0; }
+.compact legend { padding: 0 .5rem 0 0; font-size: .9rem; }
+.compact .bool { align-self: center; }
+.compact .actions { margin: .75rem 0 0; }
+.compact form + h2 { margin-top: 1.25rem; }
+.actions .end { margin-left: auto; }
 pre { background: var(--bg); padding: .5rem; border-radius: 6px; overflow-x: auto; }

@@ -20,9 +20,15 @@ from majakka.core.inventory import InventoryService
 from majakka.core.models import Event, PatchOptions, Target
 from majakka.core.plugins.capabilities import Capability, PatchProvider
 from majakka.core.plugins.manager import PluginManager
+from majakka.core.target_use import TargetUse
 from majakka.log import get_logger
 
 log = get_logger(__name__)
+
+NO_PROVIDER = (
+    "No patch plugin is set to use this target and supports it. Choose one under Used by on the "
+    "target, or give the target one of the plugin's tags."
+)
 
 
 class JobStatus(StrEnum):
@@ -45,6 +51,7 @@ class JobEngine:
         events: EventBus,
         inventory: InventoryService,
         plugins: PluginManager,
+        target_use: TargetUse,
         audit: AuditLog,
         max_concurrency: int = 5,
     ) -> None:
@@ -52,6 +59,7 @@ class JobEngine:
         self._events = events
         self._inventory = inventory
         self._plugins = plugins
+        self._target_use = target_use
         self._audit = audit
         self._sem = asyncio.Semaphore(max_concurrency)
         self._tasks: set[asyncio.Task[None]] = set()
@@ -81,9 +89,11 @@ class JobEngine:
         return job_id
 
     async def _provider_for(self, target: Target) -> PatchProvider | None:
+        chosen = self._target_use.plugins_for(target)
         for p in self._plugins.with_capability(Capability.PATCH_PROVIDER):
+            chosen_here = p.manifest.id in chosen
             assert isinstance(p, PatchProvider)
-            if await p.supports(target):
+            if chosen_here and await p.supports(target):
                 return p
         return None
 
@@ -91,7 +101,7 @@ class JobEngine:
         async with self._sem:
             provider = await self._provider_for(target)
             if provider is None:
-                return {"ok": False, "error": "no patch provider supports this target"}
+                return {"ok": False, "error": NO_PROVIDER}
             try:
                 if kind is JobKind.PATCH_CHECK:
                     updates = await provider.check(target)

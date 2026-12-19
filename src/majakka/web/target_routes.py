@@ -62,14 +62,19 @@ async def _form(
     target: Target | None,
     errors: list[str] | None = None,
 ) -> Response:
-    """``values``: name, address, kind, ping ("yes", "no" or ""), tags, settings."""
+    """``values``: name, address, kind, ping ("yes", "no" or ""), tags, plugins, settings."""
+    rt = _rt(request)
+    users = {i: (m.name, rt.target_use.tags(i)) for i, m in rt.plugins.target_users().items()}
+    for gone in target.plugins if target else []:
+        users.setdefault(gone, (f"{gone} (not loaded)", []))
     return await render(
         request,
         "target.html",
         status_code=400 if errors else 200,
         v=values,
         target=target,
-        kinds=_rt(request).inventory.kinds.all(),
+        kinds=rt.inventory.kinds.all(),
+        users=users,
         errors=errors or [],
     )
 
@@ -81,6 +86,7 @@ async def _save(request: Request, target: Target | None) -> Response:
     values: dict[str, Any] = {
         k: str(form.get(k, "")).strip() for k in ("name", "address", "kind", "ping", "tags")
     }
+    values["plugins"] = [str(p) for p in form.getlist("plugins")]
     kind = rt.inventory.kinds.get(values["kind"])
     values["settings"] = _settings(form, kind) if kind else {}
     try:
@@ -111,7 +117,7 @@ async def _save(request: Request, target: Target | None) -> Response:
 @router.get("/targets/new", response_class=HTMLResponse)
 async def new_target(request: Request, _: Writer) -> Response:
     values = {"name": "", "address": "", "kind": LINUX.id, "ping": "yes", "tags": ""}
-    return await _form(request, {**values, "settings": {}}, None)
+    return await _form(request, {**values, "plugins": [], "settings": {}}, None)
 
 
 @router.post("/targets/new")
@@ -128,6 +134,7 @@ async def edit_target(request: Request, target_id: str, _: Writer) -> Response:
         "kind": target.kind,
         "ping": "yes" if target.ping else "no",
         "tags": ", ".join(target.tags),
+        "plugins": target.plugins,
         "settings": target.settings,
     }
     return await _form(request, values, target)

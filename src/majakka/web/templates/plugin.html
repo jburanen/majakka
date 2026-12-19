@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% from "_macros.html" import errors as error_list %}
+{% block title %}Plugin: {{ m.name }} · Majakka{% endblock %}
+{% block content %}
+<div class="page-head"><h1>Plugin: {{ m.name }}</h1></div>
+{{ error_list(errors) }}
+<section class="card compact">
+  <p class="help">{{ m.description }}</p>
+  <form method="post" action="/plugins/{{ m.id }}/settings">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <div class="field"><label for="f-tags">Use targets with these tags</label>
+      <input id="f-tags" type="text" name="tags" value="{{ tags }}" placeholder="{{ m.suggested_tag or 'lab, web' }}">
+      <p class="help">Separated by commas; one match is enough. Leave empty to choose targets only with <em>Used by</em>
+        on the target.{% if m.suggested_tag %} Suggested by the plugin: <code>{{ m.suggested_tag }}</code>.{% endif %}</p></div>
+    <p class="actions"><button type="submit">Save</button> <a href="/plugins">Cancel</a></p>
+  </form>
+  <h2>Targets in use ({{ targets | length }})</h2>
+  {% if targets %}<p>{% for t in targets %}<span class="tag">{{ t.name }}</span>{% endfor %}</p>
+  {% else %}<p class="muted">None yet.</p>{% endif %}
+</section>
+{% endblock %}

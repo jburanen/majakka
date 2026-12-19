@@ -109,6 +109,9 @@ LINUX = TargetKindSpec(
             required=True,
         ),
         KindField(
+            name="port", label="SSH port", type=FieldType.NUMBER, default=22, min=1, max=65535
+        ),
+        KindField(
             name="ssh_key",
             label="SSH private key",
             type=FieldType.SSH_KEY,
@@ -124,17 +127,13 @@ LINUX = TargetKindSpec(
             required=True,
             when={"auth": "password"},
         ),
-        KindField(
-            name="port", label="SSH port", type=FieldType.NUMBER, default=22, min=1, max=65535
-        ),
         # Named after the exception, so that leaving it out means "check".
         KindField(
             name="skip_host_key_check",
             label="Don't check the SSH host key",
             type=FieldType.BOOL,
             default=False,
-            help="Not recommended: another machine that answers at this address can then receive "
-            "the password and commands. Accept the host key after saving instead.",
+            help="Not recommended: another machine at this address could get the password.",
         ),
     ],
 )

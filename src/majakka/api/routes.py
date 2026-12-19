@@ -65,6 +65,7 @@ async def list_plugins(rt: RuntimeDep) -> dict[str, Any]:
                 "source": p.source,
                 "capabilities": sorted(p.capabilities),
                 "health": await p.instance.health(),
+                "target_tags": rt.target_use.tags(p.id),
             }
             for p in rt.plugins.plugins.values()
         ],
@@ -72,12 +73,33 @@ async def list_plugins(rt: RuntimeDep) -> dict[str, Any]:
     }
 
 
+class TagsRequest(BaseModel):
+    tags: list[str]
+
+
+@router.put("/plugins/{plugin_id}/target-tags")
+async def set_target_tags(plugin_id: str, body: TagsRequest, rt: RuntimeDep) -> dict[str, Any]:
+    """Targets with one of these tags are used by the plugin."""
+    if plugin_id not in rt.plugins.target_users():
+        raise HTTPException(404, "plugin not found, or it does not use targets")
+    try:
+        await rt.target_use.save_tags(plugin_id, body.tags)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return {"tags": rt.target_use.tags(plugin_id)}
+
+
 class TargetInfo(Target):
     ping_status: PingStatus | None = None  # null: not pinged
+    used_by: list[str]  # plugin ids: chosen on the target, or because of a tag
 
 
 def _info(rt: Runtime, target: Target) -> TargetInfo:
-    return TargetInfo(**target.model_dump(), ping_status=rt.pings.status(target))
+    return TargetInfo(
+        **target.model_dump(),
+        ping_status=rt.pings.status(target),
+        used_by=rt.target_use.plugins_for(target),
+    )
 
 
 @router.get("/targets")

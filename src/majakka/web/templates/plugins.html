@@ -11,7 +11,7 @@
 <section class="card">
   {% if plugins %}
   <div class="table-wrap"><table>
-    <thead><tr><th>Name</th><th>Description</th><th>Version</th><th>Tier</th><th>Capabilities</th></tr></thead>
+    <thead><tr><th>Name</th><th>Description</th><th>Version</th><th>Tier</th><th>Capabilities</th><th>Target tags</th>{% if principal.can_write() %}<th></th>{% endif %}</tr></thead>
     <tbody>
     {% for pid, p in plugins.items() %}
       {% set m = p.instance.manifest %}
@@ -22,6 +22,8 @@
         <td>{{ m.tier.value }}</td>
         <td>{% for c in p.capabilities | sort %}<span class="tag">{{ c.value | replace('_', ' ') }}</span>{% endfor %}
           {%- if m.panels %}<span class="tag">dashboard panel</span>{% endif %}</td>
+        <td>{% if m.uses_targets %}{% for t in target_tags(pid) %}<span class="tag">{{ t }}</span>{% else %}<span class="muted">none</span>{% endfor %}{% else %}-{% endif %}</td>
+        {% if principal.can_write() %}<td>{% if m.uses_targets %}<a href="/plugins/{{ pid }}/settings">Settings</a>{% endif %}</td>{% endif %}
       </tr>
     {% endfor %}
     </tbody>

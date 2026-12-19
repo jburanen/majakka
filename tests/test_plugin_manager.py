@@ -85,3 +85,23 @@ async def test_a_plugin_cannot_replace_a_target_kind(tmp_path: Path) -> None:
     await pm.load_all()
     assert "clash" not in pm.plugins
     assert "target kinds already exist" in pm.errors[0].error
+
+
+UNDECLARED = """
+from majakka.core.plugins import Plugin, PluginManifest
+
+class P(Plugin):
+    manifest = PluginManifest(id="checker", name="Checker", version="1")
+    async def run_checks(self, target):
+        return []
+
+PLUGIN = P
+"""
+
+
+async def test_using_targets_must_be_declared(tmp_path: Path) -> None:
+    (tmp_path / "checker").mkdir()
+    (tmp_path / "checker" / "__init__.py").write_text(UNDECLARED)
+    pm = PluginManager(_factory(tmp_path), directory=tmp_path, enabled=["checker"])
+    await pm.load_all()
+    assert "uses_targets" in pm.errors[0].error

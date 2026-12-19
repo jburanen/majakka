@@ -185,6 +185,8 @@ LOCKED_KEY = (
         {**WEB01, "address": "-oProxyCommand=x"},
         {**WEB01, "kind": "toaster"},
         {**WEB01, "ping": None},
+        {**WEB01, "plugins": ["nope"]},
+        {**WEB01, "plugins": ["static_inventory"]},  # does not use targets
         {**WEB01, "settings": {}},
         _with(username=""),
         _with(port=70000),
@@ -248,8 +250,79 @@ def test_readers_cannot_change_targets(reader_client: TestClient) -> None:
     assert c.post("/api/targets", json=WEB01).status_code == 403
     assert c.delete("/api/targets/t1").status_code == 403
     assert c.get("/targets/new").status_code == 403
+    assert c.get("/plugins/apt/settings").status_code == 403
+    assert c.put("/api/plugins/apt/target-tags", json={"tags": []}).status_code == 403
+    assert "/plugins/apt/settings" not in c.get("/plugins").text
     assert c.post("/targets/new").status_code == 403
     assert "/targets/new" not in c.get("/targets").text
+
+
+# ------------------------------------------------------------------ used by
+def _used_by(c: TestClient, target_id: str = "web-01") -> list[str]:
+    return c.get(f"/api/targets/{target_id}").json()["used_by"]  # type: ignore[no-any-return]
+
+
+def test_plugins_are_chosen_on_the_target_or_by_tag(client: TestClient) -> None:
+    c, rt = client, _runtime(client)
+    form = c.get("/targets/new").text
+    assert 'name="plugins" value="apt"' in form and 'value="static_inventory"' not in form
+    _post(c, "/targets/new", {**FORM, "tags": "lab"})
+    assert _used_by(c) == []
+    assert _used_by(c, "t1") == ["apt"]  # the suggested tag, until it is changed
+
+    # Ticked on the target.
+    _post(c, "/targets/web-01/edit", {**FORM, "tags": "lab", "plugins": "apt"})
+    assert _used_by(c) == ["apt"]
+    assert 'value="apt" checked' in c.get("/targets/web-01/edit").text
+    apt = rt.plugins.get("apt")
+    assert apt is not None
+    assert {t.id for t in apt.ctx.targets()} == {"t1", "web-01"}
+    _post(c, "/targets/web-01/edit", {**FORM, "tags": "lab"})
+    assert _used_by(c) == []
+
+    # By the plugin's own tags, which replace the suggested one.
+    assert "Suggested by the plugin: <code>apt</code>" in c.get("/plugins/apt/settings").text
+    assert "Saved" in _post(c, "/plugins/apt/settings", {"tags": "LAB, web,"}).text
+    assert (_used_by(c), _used_by(c, "t1")) == (["apt"], [])
+    entry = c.get("/api/audit", params={"category": "settings"}).json()["entries"][0]
+    assert entry["detail"] == {"old": "apt", "new": "LAB, web"}
+    _post(c, "/plugins/apt/settings", {"tags": ""})
+    assert _used_by(c) == []
+    r = _post(c, "/plugins/apt/settings", {"tags": "x" * 65})
+    assert r.status_code == 400 and "1 to 64" in r.text
+    assert c.put("/api/plugins/apt/target-tags", json={"tags": ["a,b"]}).status_code == 422
+    assert c.put("/api/plugins/static_inventory/target-tags", json={"tags": []}).status_code == 404
+    assert c.get("/plugins/static_inventory/settings").status_code == 404
+
+
+def test_plugin_tags_survive_a_restart(client: TestClient, settings: Settings) -> None:
+    body = {"tags": ["web"]}
+    assert client.put("/api/plugins/apt/target-tags", json=body).json() == body
+    with TestClient(create_app(settings)) as again:
+        assert _runtime(again).target_use.tags("apt") == ["web"]
+
+
+def test_jobs_only_use_chosen_plugins(client: TestClient) -> None:
+    c, rt = client, _runtime(client)
+    c.post("/api/targets", json={**WEB01, "id": "web-01", "tags": []})
+
+    def provider() -> Any:
+        target = rt.inventory.get("web-01")
+        return c.portal.call(rt.jobs._provider_for, target)  # type: ignore[union-attr]
+
+    assert provider() is None
+    c.put("/api/targets/web-01", json={**WEB01, "tags": [], "plugins": ["apt"]})
+    assert provider() is rt.plugins.get("apt")
+
+
+def test_a_chosen_plugin_that_is_not_loaded_stays_chosen(client: TestClient) -> None:
+    c, rt = client, _runtime(client)
+    _post(c, "/targets/new", {**FORM, "tags": "", "plugins": "apt"})
+    del rt.plugins.plugins["apt"]
+    assert "apt (not loaded)" in c.get("/targets/web-01/edit").text
+    _post(c, "/targets/web-01/edit", {**FORM, "tags": "", "plugins": "apt"})
+    saved = c.get("/api/targets/web-01").json()
+    assert (saved["plugins"], saved["used_by"]) == (["apt"], [])
 
 
 # ------------------------------------------------------------------ kinds from plugins
