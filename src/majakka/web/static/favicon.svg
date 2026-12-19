@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  <!-- The 'lighthouse' icon from templates/_icons.html, on a tile so it shows on light and dark tabs. -->
+  <rect width="24" height="24" rx="5" fill="#0f1720"/>
+  <path d="M9 9h6l2 12H7zM9 9V6l3-3 3 3v3M8 15h8M3 5l3 1M21 5l-3 1" fill="none" stroke="#f5b841"
+        stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

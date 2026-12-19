@@ -126,6 +126,6 @@ def test_unknown_job(client: TestClient) -> None:
 def test_assets_load_behind_an_https_proxy(setup_client: TestClient) -> None:
     # Absolute http:// links would be blocked as mixed content on an https page.
     page = setup_client.get("/login", headers={"X-Forwarded-Proto": "https"}).text
-    for asset in ("/static/majakka.css", "/static/majakka.js"):
+    for asset in ("/static/majakka.css", "/static/majakka.js", "/static/favicon.svg"):
         assert f'="{asset}?v=' in page
         assert setup_client.get(asset).status_code == 200
