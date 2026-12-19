@@ -13,12 +13,29 @@ import os
 from typing import Any
 
 import pytest
+import spnego
 from fastapi.testclient import TestClient
 
 from majakka.core.runtime import Runtime
 
 MACHINES: list[dict[str, str]] = json.loads(os.environ.get("MAJAKKA_TEST_MACHINES", "[]"))
 pytestmark = pytest.mark.skipif(not MACHINES, reason="no machines given")
+
+
+@pytest.fixture(autouse=True)
+def remote_client(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Sign in to WinRM with Python's own NTLM, as on Linux, also when this runs on
+    Windows. Windows' own NTLM recognizes a connection to the same machine, and
+    Windows refuses those to accounts that are not administrators (CVE-2019-0543)."""
+    real = spnego.client
+
+    def client(*args: Any, options: Any = spnego.NegotiateOptions.none, **kwargs: Any) -> Any:
+        if kwargs.get("protocol") == "negotiate":  # not the calls it makes itself
+            options |= spnego.NegotiateOptions.use_negotiate
+        return real(*args, options=options, **kwargs)
+
+    monkeypatch.setattr(spnego, "client", client)
+    monkeypatch.setenv("NETBIOS_COMPUTER_NAME", "MAJAKKA")
 
 
 @pytest.mark.parametrize("m", MACHINES, ids=lambda m: m["address"])
@@ -53,6 +70,9 @@ def test_bootstrap(client: TestClient, m: dict[str, str]) -> None:
 
     if m.get("password"):
         assert "refused" in bootstrap(admin_password="wrong").text
+    # A new account without administrator access, then one that has it.
+    r = bootstrap(account="majakka-low", administrator=False)
+    assert r.status_code == 200, r.text
     r = bootstrap()
     assert r.status_code == 200, r.text
     first = dict(r.json()["secret_refs"])
@@ -78,7 +98,9 @@ def test_bootstrap(client: TestClient, m: dict[str, str]) -> None:
         assert run("wc -l < .ssh/authorized_keys").stdout.strip() == "1"
         assert not run("id -u", sudo=True).ok
     else:
-        assert run("Get-Content C:\\Windows\\System32\\config\\SAM").exit_status != 0
+        # PowerShell carries on after such an error, so the exit status says nothing.
+        protected = run("Get-ChildItem C:\\Windows\\System32\\config")
+        assert not protected.stdout and "denied" in protected.stderr
         return
     # Not every image has both.
     present = [name for name in ("sshd", "nobody") if run(f"id -u {name}").ok]

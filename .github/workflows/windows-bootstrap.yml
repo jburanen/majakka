@@ -1,6 +1,7 @@
 name: Windows service account
 
 # Creates service accounts over WinRM on the runner itself, a real Windows Server.
+# The test signs in like Majakka does from Linux, see remote_client there.
 on:
   workflow_dispatch:
   push:
@@ -16,8 +17,12 @@ permissions:
 
 jobs:
   bootstrap:
-    runs-on: windows-latest
-    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
