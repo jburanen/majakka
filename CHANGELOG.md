@@ -10,6 +10,16 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.1.5] - 2026-12-19
+
+### Added
+- [core] Settings page, for read-write users. It sets which reverse proxies are trusted to pass on the client
+  address, and shows how Majakka sees your own connection. Changes apply at once and are in the audit log.
+
+### Removed
+- [core] The environment variable `FORWARDED_ALLOW_IPS`. Its value is taken over at the first start of this
+  version, and it can then be removed from `.env`.
+
 ## [0.1.4] - 2026-12-18
 
 ### Added

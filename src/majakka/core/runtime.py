@@ -17,6 +17,7 @@ from majakka.core.inventory import InventoryService
 from majakka.core.jobs import JobEngine
 from majakka.core.plugins.base import PluginContext
 from majakka.core.plugins.manager import PluginManager
+from majakka.core.proxies import ProxyService
 from majakka.core.secrets import SecretStore, SecretVault, load_master_key
 from majakka.core.toasts import ToastService
 from majakka.core.transport import TransportFactory
@@ -38,6 +39,7 @@ class Runtime:
     auth: AuthService
     dashboard: DashboardService
     toasts: ToastService
+    proxies: ProxyService
     master_key: bytes
 
     @classmethod
@@ -90,11 +92,13 @@ class Runtime:
             auth,
             DashboardService(db, plugins, inventory, audit),
             toasts,
+            ProxyService(db, audit),
             master_key,
         )
 
     async def start(self) -> None:
         await self.db.init()
+        await self.proxies.load()
         await self.auth.init()
         await self.plugins.load_all()
         await self.inventory.refresh()

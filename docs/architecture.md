@@ -107,17 +107,18 @@ Times are stored in UTC. The page shows them in the browser's time zone; the API
 returns UTC.
 
 Behind a reverse proxy, the address comes from the `X-Forwarded-For` header. The
-sign-in lockout uses the same address. By default Majakka reads the header only
-when the connection comes from a private or loopback address, and takes the last
-entry, which is the one the proxy added. Set `FORWARDED_ALLOW_IPS` in `.env` to a
-comma-separated list of proxy addresses or networks if:
+sign-in lockout uses the same address. **Settings** in the web UI sets which
+proxies are trusted to send it:
 
-- the proxy has a public address, or there are several proxies in a row (list them all);
-- people on your network can reach Majakka's port without the proxy. They could
-  otherwise send a made-up address.
+- only listed addresses or networks (recommended). List every proxy if there are
+  several in a row;
+- any private or loopback address. This is the default, so that a proxy works at
+  once, but people who can reach Majakka's port directly could send a made-up address;
+- nobody, if there is no proxy.
 
-When it is set, only those proxies are trusted. Leave it empty
-(`FORWARDED_ALLOW_IPS=`) to ignore the header.
+The page also shows where your own request came from. Versions before 0.1.5 used
+the environment variable `FORWARDED_ALLOW_IPS`. Its value is taken over at the
+first start, and the variable is not read after that.
 
 ## Persistence
 

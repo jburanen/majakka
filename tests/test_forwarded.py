@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 from collections.abc import Iterator
 from typing import Any
 
@@ -10,6 +11,7 @@ from fastapi.testclient import TestClient
 
 from conftest import ADMIN_PASSWORD, csrf_from, login
 from majakka.config import Settings
+from majakka.core.proxies import ProxyMode, ProxyService
 from majakka.main import create_app
 from majakka.web.security import ForwardedClient
 
@@ -24,7 +26,14 @@ def fresh_client(settings: Settings, monkeypatch: pytest.MonkeyPatch) -> Iterato
         yield c
 
 
-async def _seen(peer: str, *headers: str) -> str:
+def _service(mode: ProxyMode = ProxyMode.PRIVATE, *listed: str) -> ProxyService:
+    service = ProxyService(None, None)  # type: ignore[arg-type]
+    service.mode = mode
+    service._networks = tuple(ipaddress.ip_network(p) for p in listed)
+    return service
+
+
+async def _seen(peer: str, *headers: str, service: ProxyService | None = None) -> str:
     seen: list[str] = []
 
     async def app(scope: Any, receive: Any, send: Any) -> None:
@@ -32,7 +41,7 @@ async def _seen(peer: str, *headers: str) -> str:
 
     raw = [(b"x-forwarded-for", h.encode()) for h in headers]
     scope = {"type": "http", "client": (peer, 1), "headers": raw}
-    await ForwardedClient(app)(scope, None, None)  # type: ignore[arg-type]
+    await ForwardedClient(app, service or _service())(scope, None, None)  # type: ignore[arg-type]
     return seen[0]
 
 
@@ -76,9 +85,64 @@ def test_audit_log_and_lockout_use_the_forwarded_address(setup_client: TestClien
     assert not throttle.locked("anyone", PROXY)
 
 
-def test_named_proxies_are_left_to_uvicorn(
-    settings: Settings, monkeypatch: pytest.MonkeyPatch
+async def test_listed_proxies() -> None:
+    service = _service(ProxyMode.LISTED, "203.0.113.1", "198.51.100.0/24")
+    chain = "1.1.1.1, 10.0.0.5, 198.51.100.7"  # made up, client, inner proxy
+    assert await _seen("203.0.113.1", chain, service=service) == "10.0.0.5"
+    assert await _seen("::ffff:203.0.113.1", chain, service=service) == "10.0.0.5"
+    assert await _seen(PROXY, chain, service=service) == PROXY  # private, but not listed
+    none = _service(ProxyMode.NONE)
+    assert await _seen("127.0.0.1", "10.0.0.5", service=none) == "127.0.0.1"
+
+
+def _save(c: TestClient, mode: str, proxies: str = "") -> Any:
+    data = {"mode": mode, "proxies": proxies, "csrf": csrf_from(c, "/settings/system")}
+    return c.post("/settings/system/proxies", data=data)
+
+
+def test_settings_page(client: TestClient, settings: Settings) -> None:
+    c = client
+    c.headers["X-Forwarded-For"] = "203.0.113.7"
+    page = c.get("/settings/system").text
+    assert f"<code>{PROXY}</code>" in page and "<code>203.0.113.7</code>" in page
+    page = _save(c, "listed", "192.0.2.10\n198.51.100.0/24, 192.0.2.10").text
+    assert "Reverse proxy setting saved." in page and "sent, but ignored" in page
+    assert "<code>203.0.113.7</code>" not in page  # applies at once
+    entry = c.get("/api/audit", params={"category": "settings"}).json()["entries"][0]
+    assert entry["detail"] == {"old": "any private address", "new": "192.0.2.10, 198.51.100.0/24"}
+    for bad in ("", "proxy.example.lan", "192.0.2.10/24"):
+        assert _save(c, "listed", bad).status_code == 400
+    assert _save(c, "bogus").status_code == 400
+    with TestClient(create_app(settings)) as again:
+        proxies = again.app.state.runtime.proxies  # type: ignore[attr-defined]
+        assert proxies.listed == ["192.0.2.10", "198.51.100.0/24"]
+
+
+def test_settings_need_read_write(reader_client: TestClient) -> None:
+    assert reader_client.get("/settings/system").status_code == 403
+    assert reader_client.post("/settings/system/proxies").status_code == 403
+    assert 'href="/settings/system"' not in reader_client.get("/").text
+
+
+@pytest.mark.parametrize(
+    ("value", "mode", "listed"),
+    [
+        ("192.0.2.10, 198.51.100.0/24", ProxyMode.LISTED, ["192.0.2.10", "198.51.100.0/24"]),
+        ("192.0.2.10,proxy", ProxyMode.LISTED, ["192.0.2.10"]),
+        ("", ProxyMode.NONE, []),
+        ("proxy", ProxyMode.NONE, []),
+        ("*", ProxyMode.LISTED, ["0.0.0.0/0", "::/0"]),
+    ],
+)
+def test_the_old_variable_is_taken_over_once(
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+    value: str,
+    mode: ProxyMode,
+    listed: list[str],
 ) -> None:
-    monkeypatch.setenv("FORWARDED_ALLOW_IPS", "192.0.2.10")
-    used = [m.cls for m in create_app(settings).user_middleware]
-    assert ForwardedClient not in used
+    for current in (value, "203.0.113.99"):  # the second start no longer reads it
+        monkeypatch.setenv("FORWARDED_ALLOW_IPS", current)
+        with TestClient(create_app(settings)) as c:
+            proxies = c.app.state.runtime.proxies  # type: ignore[attr-defined]
+            assert (proxies.mode, proxies.listed) == (mode, listed)

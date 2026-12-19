@@ -27,7 +27,7 @@ def main() -> None:
             factory=True,
             host=settings.host,
             port=settings.port,
-            proxy_headers=True,
+            proxy_headers=False,  # ForwardedClient does this, set in the web UI
         )
     elif args.cmd == "plugins":
         asyncio.run(_list_plugins())

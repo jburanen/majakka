@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import ipaddress
 import secrets as pysecrets
 from collections.abc import Awaitable, Callable
 from typing import Any
@@ -13,54 +12,39 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from majakka.core import audit
 from majakka.core.auth.models import Principal, Role
+from majakka.core.proxies import ProxyService
 
 SESSION_KEY = "principal"
+PEER_KEY = "majakka.peer"  # in the ASGI scope: who connected, such as the proxy
 SESSION_COOKIE = "majakka_session"
 READ_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 
 
 class ForwardedClient:
-    """Use the address in ``X-Forwarded-For`` when a reverse proxy passes it on.
+    """Use the client address and scheme that a trusted reverse proxy passes on."""
 
-    Only a private or loopback peer is believed, and only the last entry: the
-    one that peer added itself. Anything before it may be made up by the client,
-    and the address counts for the sign-in lockout and the audit log.
-    Not used when FORWARDED_ALLOW_IPS names the proxies: uvicorn then does this.
-    """
-
-    def __init__(self, app: ASGIApp) -> None:
+    def __init__(self, app: ASGIApp, proxies: ProxyService) -> None:
         self.app = app
+        self.proxies = proxies
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        peer = scope.get("client")
-        if scope["type"] in ("http", "websocket") and peer and _is_private(peer[0]):
-            values = [v for k, v in scope["headers"] if k == b"x-forwarded-for"]
-            address = _forwarded_address(values[-1].decode("latin-1")) if values else None
-            if address:
-                scope["client"] = (address, 0)
+        if scope["type"] in ("http", "websocket") and scope.get("client"):
+            peer = scope["client"][0]
+            scope[PEER_KEY] = peer
+            if self.proxies.trusts(peer):
+                self._apply(scope)
         await self.app(scope, receive, send)
 
+    def _apply(self, scope: Scope) -> None:
+        def header(name: bytes) -> str:
+            return b",".join(v for k, v in scope["headers"] if k == name).decode("latin-1")
 
-def _is_private(host: str) -> bool:
-    try:
-        ip = ipaddress.ip_address(host)
-    except ValueError:
-        return False
-    mapped = ip.ipv4_mapped if isinstance(ip, ipaddress.IPv6Address) else None
-    return (mapped or ip).is_private
-
-
-def _forwarded_address(header: str) -> str | None:
-    """The last address in the header, without its port. None if it is not an IP."""
-    host = header.rpartition(",")[2].strip()
-    if host.startswith("["):  # [IPv6]:port
-        host = host[1:].partition("]")[0]
-    elif host.count(":") == 1:  # IPv4:port
-        host = host.partition(":")[0]
-    try:
-        return str(ipaddress.ip_address(host))
-    except ValueError:
-        return None
+        address = self.proxies.client(header(b"x-forwarded-for"))
+        if address:
+            scope["client"] = (address, 0)
+        scheme = header(b"x-forwarded-proto").rpartition(",")[2].strip()
+        if scope["type"] == "http" and scheme in ("http", "https"):
+            scope["scheme"] = scheme
 
 
 class AuditContext:

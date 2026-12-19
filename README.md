@@ -89,7 +89,7 @@ items are complete. Until then, changes are released as 0.1.x.
 | 📋 | core | Authentication: optional role per plugin, still mapped from groups |
 | 📋 | core | Notifications: choose which events go to which notifier |
 | 📋 | core | Incoming webhooks: verified endpoints that plugins can subscribe to |
-| 📋 | core | System settings page, for administrators |
+| 🚧 | core | System settings page, for administrators (so far: trusted reverse proxies) |
 | 📋 | core | User settings page: each user's own profile and preferences |
 | 📋 | core | Fact gathering (OS family/version, kernel, uptime, reboot-required) |
 | 📋 | core | Scheduler for recurring jobs and maintenance windows |
