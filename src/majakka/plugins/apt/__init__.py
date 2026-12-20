@@ -97,7 +97,7 @@ def _action(short_name: str, name: str, description: str, *inputs: InputField) -
 
 
 def _panel(
-    id: str, title: str, description: str, height: int, *actions: str, per_host: bool = False
+    id: str, title: str, description: str, height: int, *actions: str, **more: Any
 ) -> PanelSpec:
     return PanelSpec(
         id=id,
@@ -108,9 +108,14 @@ def _panel(
         height=height,
         refresh_seconds=15,
         actions=list(actions),
-        per_host=per_host,
         dashboard=False,  # to work with, not to look at
+        **more,
     )
+
+
+# What the rings filter the tables by. Each panel: the id, and the name in its view.
+_RING_OF = {"types": "type", "sizes": "size", "hosts": "on", "systems": "os"}
+RINGS = list(_RING_OF.values())
 
 
 def _overview(id: str, title: str, description: str, **more: Any) -> PanelSpec:
@@ -122,7 +127,7 @@ def _overview(id: str, title: str, description: str, **more: Any) -> PanelSpec:
         help="Separated by commas. Leave empty for all hosts of this plugin.",
         max_length=200,
     )
-    size: dict[str, Any] = {"min_width": 260, "width": 4, "height": 4} | more
+    size: dict[str, Any] = {"min_width": 260, "width": 3, "height": 4} | more
     return PanelSpec(
         id=id,
         title=title,
@@ -144,12 +149,12 @@ class AptPlugin(Plugin):
         short_name="APT",
         long_name="Debian APT",
         icon='<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9"/>',
-        version="0.3.5",
+        version="0.3.6",
         author="Majakka contributors",
         source_url="https://github.com/jburanen/majakka/tree/main/src/majakka/plugins/apt",
         description="Find, install, update and remove packages with apt over SSH.",
         tier=PluginTier.CORE,
-        api_version="6.2",
+        api_version="6.3",
         uses_hosts=True,
         default_tag="apt",
         refresh=RefreshSpec(action="list"),  # no apt-get update: that is up to the user
@@ -215,13 +220,25 @@ class AptPlugin(Plugin):
                 "types",
                 "Security",
                 "A ring of all pending updates: for security, or not.",
-                shares=["type", "size"],
+                shares=RINGS,
             ),
             _overview(
                 "sizes",
                 "Update Type",
                 "A ring of all pending updates, by how much the version changes.",
-                shares=["type", "size"],
+                shares=RINGS,
+            ),
+            _overview(
+                "hosts",
+                "Updates by Host",
+                "A ring of all pending updates, by the host that needs them.",
+                shares=RINGS,
+            ),
+            _overview(
+                "systems",
+                "Updates by OS",
+                "A ring of all pending updates, by operating system, such as Debian or Ubuntu.",
+                shares=RINGS,
             ),
             _overview(
                 "pending",
@@ -231,15 +248,17 @@ class AptPlugin(Plugin):
                 width=12,
                 height=6,
                 fit=True,
-                shares=["type", "size"],
+                shares=RINGS,
                 actions=["check"],
             ),
             _panel(
                 "updates",
                 "By Package",
-                "Choose updates and install them, on one host or all.",
+                "Every update of every host, to install one by one or together. The rings on the "
+                "same page filter it.",
                 8,
-                *("check", "apply", "autoremove"),
+                *("apply", "autoremove"),
+                shares=RINGS,
             ),
             _panel(
                 "find",
@@ -516,18 +535,17 @@ class AptPlugin(Plugin):
             hosts = [h for h in hosts if tags & _tags(",".join(h.tags))]
         if not hosts:
             return pages.no_hosts(", ".join(sorted(tags)))
-        if panel_id in ("types", "sizes", "pending"):
+        if panel_id == "pending" or panel_id in _RING_OF:
             states = [(h, self._state(h)) for h in hosts]
             if panel_id == "pending":
                 return pages.overview(states, view, self._in_progress(hosts))
-            return pages.ring(states, "type" if panel_id == "types" else "size")
-        chosen = next((h for h in hosts if h.id == view.get("host")), None)
-        shown = [chosen] if chosen else hosts
-        known = [(h, self._state(h)) for h in shown]
-        working = self._in_progress(shown)
-        at = chosen.id if chosen else pages.ALL
+            return pages.ring(states, _RING_OF[panel_id])
         if panel_id == "updates":
-            return pages.updates(hosts, known, at, working)
+            known = [(h, self._state(h)) for h in hosts]
+            return pages.updates(known, view, self._in_progress(hosts))
+        chosen = next((h for h in hosts if h.id == view.get("host")), None)
+        working = self._in_progress([chosen] if chosen else hosts)
+        at = chosen.id if chosen else pages.ALL
         query = view.get("query", "")
         state = self._state(chosen) if chosen else None
         have = state.versions() if state else {}

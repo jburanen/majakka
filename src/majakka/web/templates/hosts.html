@@ -58,7 +58,7 @@
         <td class="mark">{% if t.connection.transport == 'ssh' %}<a href="/hosts/{{ t.id }}/host-keys">
           {%- if t.connection.verify_host_key %}{{ last_known(host_key_status(t)) }}{% else %}<span class="muted" title="Host key checking is off for this host.">off</span>{% endif %}</a>
           {%- else %}{{ last_known(host_key_status(t)) }}{% endif %}</td>
-        <td class="nowrap">{% if can_test(t) %}{{ uptime_text(uptime(t)) }}{% else %}<span class="muted">-</span>{% endif %}</td>
+        <td class="nowrap"{% if can_test(t) and uptime(t) %} data-sort="{{ uptime(t).seconds }}"{% endif %}>{% if can_test(t) %}{{ uptime_text(uptime(t)) }}{% else %}<span class="muted">-</span>{% endif %}</td>
         <td class="nowrap">{% if os_name(t) %}{{ os_name(t) }}{% else %}<span class="muted" title="The version has not been read yet.">{{ os_label(t.os_type) }}</span>{% endif %}</td>
         <td><code>{{ t.connection.address }}{% if t.connection.port %}:{{ t.connection.port }}{% endif %}</code></td>
         <td>{% for g in t.tags + t.groups %}<span class="tag">{{ g }}</span>{% endfor %}</td>

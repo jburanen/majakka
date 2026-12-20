@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+from datetime import UTC, datetime
 from html import unescape
 from pathlib import Path
 from typing import Any
@@ -19,7 +20,7 @@ from majakka.core.transport.base import CommandResult
 from majakka.plugins import apt
 from majakka.plugins.apt import AptPlugin
 from majakka.plugins.apt.pages import labels
-from majakka.plugins.apt.state import package_names, parse_candidates, parse_search, size
+from majakka.plugins.apt.state import package_names, parse, parse_candidates, parse_search, size
 
 STATE = """@@arch
 amd64
@@ -139,7 +140,7 @@ def _ring(html: str) -> dict[str, int]:
 
 
 def test_overview(client: TestClient, host: FakeHost) -> None:
-    for panel in ("types", "sizes", "pending"):
+    for panel in ("types", "sizes", "hosts", "systems", "pending"):
         assert "ot read yet" in _panel(client, panel)
     assert "Check t1.example.lan for updates" in _panel(client, "pending")  # also the first time
     assert "data-fit" in client.get("/plugins/apt").text
@@ -150,7 +151,7 @@ def test_overview(client: TestClient, host: FakeHost) -> None:
     assert _ring(_panel(client, "types")) == {"security": 1, "other": 1}
     assert _ring(_panel(client, "sizes")) == {"major": 1, "minor": 0, "patch": 1, "other": 0}
 
-    row = '<td><a href="/plugins/apt/hosts/t1">t1.example.lan (2 to upgrade)</a></td>'
+    row = '<td><a href="/plugins/apt/hosts/t1">t1.example.lan</a> (2 to upgrade)</td>'
     page = _panel(client, "pending")
     assert 'data-filter="type"' not in page and 'data-column="Installed"' in page
     assert 'title="Check t1.example.lan for updates. Last: 20' in page
@@ -164,8 +165,59 @@ def test_overview(client: TestClient, host: FakeHost) -> None:
     assert row in _panel(client, "pending", type="nonsense")
 
 
+def test_updates_by_host_and_os(
+    client: TestClient, host: FakeHost, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    host.state = STATE.replace("@@end", '@@os\n"Debian GNU/Linux"\n@@end')
+    t1, plugin = _read(client), _plugin(client)
+    state = plugin._states["t1"]
+    assert state.os == "Debian"
+    assert _ring(_panel(client, "hosts")) == {"t1": 2}
+    assert _ring(_panel(client, "systems")) == {"Debian": 2}
+
+    # More hosts than a ring has parts: t2 to t10, with one update each, or none.
+    hosts = [t1]
+    for i in range(2, 11):
+        hosts.append(t1.model_copy(update={"id": f"t{i}", "name": f"h{i:02}.example.lan"}))
+        more = {"os": "Ubuntu" if i < 5 else "", "updates": state.updates[: i < 10]}
+        plugin._states[f"t{i}"] = state.model_copy(update=more)
+    monkeypatch.setattr(plugin.ctx, "hosts", lambda: hosts)
+    one_each = {f"t{i}": 1 for i in range(2, 8)}
+    assert _ring(_panel(client, "hosts")) == {"t1": 2, **one_each, "*": 2}
+    assert _ring(_panel(client, "systems")) == {"unknown": 5, "Ubuntu": 3, "Debian": 2}
+    assert "3 others" in _panel(client, "hosts") and "Not known" in _panel(client, "systems")
+
+    def shown(**view: str) -> list[str]:
+        return re.findall(r'href="/plugins/apt/hosts/([^"]+)"', _panel(client, "pending", **view))
+
+    assert shown(on="t3") == ["t3"] and shown(on="*") == ["t8", "t9"]  # t10 has no updates
+    assert shown(os="Ubuntu") == ["t2", "t3", "t4"]
+    assert shown(os="Ubuntu", on="t1") == [] and len(shown(on="nonsense")) == 10
+    assert shown(os="Debian", type="security") == ["t1"]
+
+    # By Package follows the rings too, and shows only the updates that fit.
+    def packages(**view: str) -> list[str]:
+        return _keys(_panel(client, "updates", **view))
+
+    first = state.updates[0].package
+    assert len(packages()) == len(packages(on="nonsense")) == 10
+    assert packages(on="t1") == ["openssl on t1.example.lan", "curl on t1.example.lan"]
+    assert packages(on="t1", type="security") == ["openssl on t1.example.lan"]
+    assert packages(on="t1", type="other") == ["curl on t1.example.lan"]
+    assert packages(on="*") == [f"{first} on h08.example.lan", f"{first} on h09.example.lan"]
+    assert packages(os="Debian", size="major") == []
+    assert "No such updates." in _panel(client, "updates", os="Debian", size="major")
+    page = client.get("/plugins/apt").text.split('id="dashboard"')[1]
+    assert page.count('data-shares="type size on os"') == 6  # four rings and two tables
+
+
+def test_proxmox_is_not_debian() -> None:
+    read = STATE.replace("openssl\t", "pve-manager\t").replace("@@end", "@@os\nDebian\n@@end")
+    assert parse(read, "192.0.2.1", datetime.now(UTC), None).os == "Proxmox VE"
+
+
 def test_overview_of_some_hosts(client: TestClient, host: FakeHost) -> None:
-    for panel in ("types", "sizes", "pending"):
+    for panel in ("types", "sizes", "hosts", "systems", "pending"):
         assert "has a tag of: critical" in _panel(client, panel, tags="critical")
         assert "has a tag of" not in _panel(client, panel, tags="critical, APT")
 
@@ -203,12 +255,24 @@ def test_size_of_an_update(old: str | None, new: str, expected: str) -> None:
 def test_check_fills_every_panel(client: TestClient, host: FakeHost) -> None:
     for panel in ("pending", "updates", "host"):
         assert "Not read yet: t1.example.lan" in _panel(client, panel, host="t1")
-    result = _job(client, "updates", "check", host="")
+    result = _job(client, "pending", "check", host="")
     assert result["message"] == "2 update(s) available, 1 for security."
     assert host.changes == ["update -qq"]
     assert "Not read yet" not in _panel(client, "pending")
     page = _panel(client, "updates")  # security first
     assert _keys(page) == ["openssl on t1.example.lan", "curl on t1.example.lan"]
+    assert 'data-filter="host"' not in page and 'data-action="check"' not in page
+    buttons = re.findall(r"<button[^>]*data-action[^>]*>([\w ()]+)</button>", page)
+    assert buttons == [
+        "Install security updates",
+        "Remove unneeded packages (1)",
+        "Upgrade selected",
+        "Simulate",
+    ]
+    assert re.findall(r'title="(Upgrade [^"]+)"', page) == [
+        "Upgrade openssl to 3.0.13-2",
+        "Upgrade curl to 8.5.0-2",
+    ]
     assert '<a href="/plugins/apt/hosts/t1">t1.example.lan</a>' in page
     page = _panel(client, "host", host="t1")
     # Not the one that was removed. The one of another architecture has it in its name.
@@ -244,7 +308,7 @@ def test_filter_and_search_the_packages_of_a_host(
 
 
 def test_packages_are_still_known_after_a_restart(client: TestClient, host: FakeHost) -> None:
-    _job(client, "updates", "check", host="t1")
+    _job(client, "pending", "check", host="t1")
     old = _plugin(client)
     fresh = AptPlugin(old.ctx)
     client.portal.call(fresh.setup)  # type: ignore[union-attr]
@@ -286,8 +350,11 @@ def test_updates(client: TestClient, host: FakeHost, params: dict[str, str], com
     assert ("Only simulated" in result["message"]) is ("dry_run" in params)
 
 
-def test_one_upgrade_from_the_row_of_a_package(client: TestClient, host: FakeHost) -> None:
-    result = _job(client, "host", "apply", host="t1", mode="upgrade", packages="curl")
+@pytest.mark.parametrize("panel", ["host", "updates"])
+def test_one_upgrade_from_the_row_of_a_package(
+    client: TestClient, host: FakeHost, panel: str
+) -> None:
+    result = _job(client, panel, "apply", host="t1", mode="upgrade", packages="curl")
     assert result["ok"] and host.changes == ["install --only-upgrade --no-remove -- curl"]
 
 
@@ -331,9 +398,10 @@ def test_page_of_a_host(client: TestClient, host: FakeHost) -> None:
     assert 'data-panel="apt/numbers"' not in main
     assert "<h2>By Package</h2>" in main
     offered = re.findall(r'data-add="apt/([^"]+)"', client.get("/").text)
-    assert offered == ["types", "sizes", "pending"]
+    assert offered == ["types", "sizes", "hosts", "systems", "pending"]
     page = client.get("/plugins/apt/hosts/t1").text
-    assert re.findall(r'data-panel="([^"]+)"', page) == ["apt/host"]
+    shown = page.split('id="dashboard"')[1]
+    assert re.findall(r'data-panel="([^"]+)"', shown) == ["apt/host"]
     assert '<a href="/plugins/apt">Debian APT</a>' in page and "t1.example.lan</h1>" in page
 
 
@@ -425,7 +493,7 @@ def test_removal_refusals(client: TestClient, host: FakeHost) -> None:
 
 
 def test_autoremove(client: TestClient, host: FakeHost) -> None:
-    _job(client, "updates", "check", host="t1")
+    _job(client, "pending", "check", host="t1")
     assert "Remove unneeded packages (1)" in _panel(client, "updates", host="t1")
     assert _job(client, "updates", "autoremove", host="t1")["ok"]
     assert host.changes[-1] == "autoremove"
@@ -436,7 +504,7 @@ def test_without_hosts(client: TestClient) -> None:
     client.put("/api/plugins/apt/tag", json={"tag": None})
     for panel in ("pending", "updates", "host", "find"):
         assert "No hosts to show" in _panel(client, panel)
-    assert not _press(client, "updates", "check", host="t1").json()["ok"]
+    assert not _press(client, "pending", "check", host="t1").json()["ok"]
 
 
 def test_readers_can_look_but_not_change(reader_client: TestClient, host: FakeHost) -> None:
@@ -445,7 +513,7 @@ def test_readers_can_look_but_not_change(reader_client: TestClient, host: FakeHo
         html = _panel(reader_client, panel, host="t1")
         assert "data-action" not in html and "data-key" not in html and "<form" not in html
     assert 'data-filter="kind"' in _panel(reader_client, "host", host="t1")
-    assert _press(reader_client, "updates", "check", host="t1").status_code == 403
+    assert _press(reader_client, "pending", "check", host="t1").status_code == 403
 
 
 def test_apt_uses_only_the_public_plugin_api() -> None:

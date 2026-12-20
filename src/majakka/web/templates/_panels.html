@@ -1,0 +1,30 @@
+{# The panels of a page: the dashboard, or that of a plugin. They work the same on all of them.
+   Needs what layout_context() returns. #}
+{% from "_icons.html" import icon %}
+{% from "_panel_shell.html" import shell %}
+{% macro draw(p, placed=none) %}
+{%- set by = p.source_name if is_dashboard and p.source != '_core' else '' %}
+{%- set add = ('added' if p.key in on_dashboard and not p.spec.multiple else 'add') if p.for_dashboard and not is_dashboard else none %}
+{{- shell(p, (placed or p.spec).width, (placed or p.spec).height, placed, by=by, view={'host': panel_host} if panel_host else {}, fixed=not customizable, add=add) }}
+{%- endmacro %}
+<noscript><p class="flash warn">This page needs JavaScript. The other pages work without it.</p></noscript>
+{% if customizable %}
+<section class="card" id="picker" hidden>
+  <h2>Add a panel</h2>
+  <p class="help">Drag a panel by its title to move it, and by its corner to resize it. Some panels have settings, and can be added more than once. Nothing changes until you save.</p>
+  <div class="picker">
+    {% for p in available.values() %}
+    <button type="button" class="pick" data-add="{{ p.key }}"{% if p.spec.multiple %} data-multiple{% endif %}>
+      <strong>{{ p.spec.title }}</strong>{% if is_dashboard %} <small class="muted">{{ p.source_name }}</small>{% endif %}
+      {% if p.spec.description %}<span class="help">{{ p.spec.description }}</span>{% endif %}
+      <span class="added">{{ icon('check') }}{{ 'On your dashboard' if is_dashboard else 'On this page' }}</span>
+    </button>
+    <template data-template="{{ p.key }}">{{ draw(p) }}</template>
+    {% endfor %}
+  </div>
+</section>
+{% endif %}
+<div class="dashboard" id="dashboard" data-csrf="{{ csrf }}">
+  {% for item in layout %}{{ draw(available[item.panel], item) }}{% endfor %}
+</div>
+<p class="muted" id="no-panels" hidden>There are no panels here. Choose <strong>Customize</strong> to add some.</p>

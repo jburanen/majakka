@@ -33,7 +33,7 @@ if TYPE_CHECKING:
 # Bump the major number on any breaking change to the plugin-facing API
 # (this package except manager.py, core/models.py, and PluginContext),
 # and the minor number when something is added.
-PLUGIN_API_VERSION = "6.2"
+PLUGIN_API_VERSION = "6.3"
 
 
 class PluginTier(StrEnum):
@@ -86,8 +86,8 @@ class PluginManifest(BaseModel):
     actions: list[ActionSpec] = Field(default_factory=list)
     # True: the plugin gets an entry in the sidebar, for a page with its panels.
     sidebar: bool = False
-    # Whether users can move and resize the panels on that page, and on those of its hosts. On
-    # their dashboard they always can.
+    # Whether users can customize that page, and those of its hosts, as they can always do with
+    # their dashboard: move, resize, remove and add panels.
     customizable: bool = True
     # OS types this plugin adds, next to Linux and Windows.
     os_types: list[OSTypeSpec] = Field(default_factory=list)

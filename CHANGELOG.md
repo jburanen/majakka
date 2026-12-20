@@ -10,6 +10,30 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.1.23] - 2026-12-20
+
+### Added
+- [core] A panel can start a new row, also if it would fit on the one before: drag it below a row, between two, or to the
+  start of one. With the keyboard, press Enter on its handle.
+- [core] Every table can be sorted: click the title of a column, and again for the other direction. An arrow shows which.
+- [core] Plugin API 6.3 (additive): `Cell.note` is plain text after the link in a table cell, and buttons can have the
+  icon `upgrade`.
+- [core] The pages of plugins have Customize, as the dashboard does: remove panels and add them again, give them a
+  title and settings, or go back to the default. Panels work the same on both, also when a plugin has new ones.
+- [modular:apt] 0.3.6: two more rings, Updates by Host and Updates by OS (such as Debian, Ubuntu or Proxmox VE). All
+  rings filter both By Host and By Package. The four fit on one row by default.
+
+### Changed
+- [core] The sizes of panels go in steps that are half as large. Sizes that were saved stay the same.
+- [core] The button to add a panel to the dashboard has an icon that shows the dashboard, with a plus.
+- [core] The legend of a ring is on its right again. Panels with graphs never scroll: they cannot be made smaller than
+  the graphs need, and on a small screen the graphs shrink.
+- [modular:apt] 0.3.6: in the table By Host, only the name of the host is a link, not the number of updates.
+- [modular:apt] The button to upgrade a package shows a package with an arrow up, not a download.
+- [modular:apt] By Package has a button in each row to upgrade that package on that host. The filter by host and the
+  buttons Check for updates, Upgrade and Full upgrade are gone. To upgrade everything on a host, use the action
+  `apt.apply` in a workflow.
+
 ## [0.1.22] - 2026-12-20
 
 ### Added

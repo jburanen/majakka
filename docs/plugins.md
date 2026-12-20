@@ -20,7 +20,7 @@ class MyPlugin(Plugin):
         author="Your name",  # required, shown on the Plugins page
         source_url="https://github.com/example/my-plugin",  # optional, see "README and source"
         tier=PluginTier.MODULAR,  # CORE is only for plugins that ship with Majakka
-        api_version="6.2",  # PLUGIN_API_VERSION this was written for
+        api_version="6.3",  # PLUGIN_API_VERSION this was written for
         requires=[],  # other plugin ids that must load first
         uses_hosts=True,  # only if it works with hosts
         default_tag="my-tag",  # optional, see "Using hosts"
@@ -213,8 +213,9 @@ is there after a restart. `get()` returns `None` or an entry with `value` and `u
 
 With `sidebar=True` the plugin gets an entry in the sidebar, under its long name, or the short one if that does not fit. It can be hidden there with the eye on the **Plugins** page. Its
 page shows all the plugin's [panels](#dashboard-panels), so it needs at least one. Use
-it if people will open the plugin often. Users can move and resize the panels there,
-each for themselves. If your layout should stay as it is, set `customizable=False` in the manifest.
+it if people will open the plugin often. Users can customize that page as they do their dashboard,
+each for themselves: move, resize, remove and add its panels, also more than once with `multiple`, with their
+own title and settings. If your layout should stay as it is, set `customizable=False` in the manifest.
 That also goes for the [pages of hosts](#a-page-for-each-host), but not for the dashboard.
 
 ### A page for each host
@@ -319,7 +320,7 @@ panels = [
         description="Shown in the list of panels to add",
         min_width=320,  # pixels: never drawn narrower than this
         width=4,
-        height=4,  # size when added: columns out of 12, and rows
+        height=4,  # size when added: columns out of 12, and rows. Users can also choose halves
         # fit=True: shrink to the content, until a user chooses another size
         refresh_seconds=60,  # optional: reload while the dashboard is open
         actions=["rescan"],  # what its buttons can trigger, from the manifest's actions
@@ -360,7 +361,7 @@ it then has no such button, and **Customize** does not offer it. That needs `sid
 |---|---|
 | `Text` | A paragraph, with an optional heading and status icon |
 | `Stats` | Headline numbers side by side, with optional notes, status and links |
-| `Table` | Rows of text, numbers, dates, or `Cell`s with a status icon or link. With `dot=True` only a coloured dot, and the text as its tooltip. A `Button` in a row is about that row |
+| `Table` | Rows of text, numbers, dates, or `Cell`s with a status icon or link, and a `note` after it that is not part of the link. With `dot=True` only a coloured dot, and the text as its tooltip. A `Button` in a row is about that row |
 | `Chart` | `line`, `area` or `bar` graph (bars can be stacked), up to 8 series. Or a `ring`: one series, up to 8 parts |
 | `Diagram` | Boxes joined by arrows, laid out left to right |
 | `Buttons` | Buttons that call `panel_action()`, with an optional question first. `icon` shows an icon in place of the label, `last` adds a time to the tooltip |
@@ -376,8 +377,14 @@ hidden columns.
 
 Columns of only numbers or dots are centered by themselves.
 
+**Graphs:** a panel with a `Chart` and no `Table` or `Diagram` never gets a scroll bar. Users cannot make it
+smaller than its graphs need, and on a small screen the graphs shrink.
+
 **Long tables:** pass all rows, with `search=True` and `page_size=50`. Core searches and
 pages them, and sends only the visible rows to the browser.
+
+**Sorting:** users can sort every table by clicking the title of a column. Until then, the rows are in
+your order. Use numbers and `datetime`s rather than text for what they are, and dots sort from good to bad.
 
 **Selecting rows:** give a `Table` buttons in `select`, and a unique key for each row in
 `keys`. `panel_action()` gets the keys of the ticked rows in `params["selected"]`, one per line.

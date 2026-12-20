@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import re
+from datetime import UTC, datetime
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
@@ -14,7 +16,7 @@ from conftest import csrf_from
 from majakka.core.models import HealthStatus
 from majakka.core.plugins import Cell, Table
 from majakka.web import WEB_DIR
-from majakka.web.tables import MAX_PLACE, column_looks, table_columns
+from majakka.web.tables import MAX_PLACE, column_looks, table_columns, table_page
 
 
 def _save(c: TestClient, table: str, columns: object) -> Response:
@@ -53,6 +55,41 @@ def test_numbers_and_circles_are_centered(client: TestClient) -> None:
     assert '<th class="center" data-column="Hosts"' in page and '<td class="center">1</td>' in page
 
 
+def test_sort_by_any_column() -> None:
+    def dot(status: HealthStatus) -> Cell:
+        return Cell(text="x", status=status, dot=True)
+
+    def order(cells: list[Any], sort: str, **view: str) -> str:
+        rows = [[n, c] for n, c in zip("abcd", cells, strict=True)]
+        table = Table(columns=["Name", "It"], rows=rows)
+        return "".join(str(r[0]) for _, r in table_page(table, 0, {"sort.0": sort} | view).rows)
+
+    assert order([10, 9, None, 1.5], "+It") == "dbac"
+    assert order([10, 9, None, 1.5], "-It") == "abdc"  # empty ones stay last
+    assert order(["v1.10", "V1.9", "", "v2"], "+It") == "badc"
+    assert order(["b", 2, "a", Cell(text="1", href="/x")], "+It") == "dbca"
+    states = [HealthStatus.CRITICAL, HealthStatus.OK, HealthStatus.WARNING, HealthStatus.UNKNOWN]
+    assert order([dot(s) for s in states], "+It") == "bdca"
+    times = [datetime(2026, 5, 2), datetime(2026, 5, 1, tzinfo=UTC), None, datetime(2025, 1, 1)]
+    assert order(times, "+It") == "dbac"
+    assert order(["1" * 5000, "b", "a", "c"], "+It") == "acbd"
+    assert order([2, 1, 2, 1], "+It") == "bdac" and order([2, 1, 2, 1], "-It") == "acbd"
+    for wrong in ("", "It", "+", "+Nope", "*It"):
+        assert order([2, 1, 4, 3], wrong) == "abcd"
+
+
+def test_sorting_comes_before_the_pages(client: TestClient) -> None:
+    rows = [[i, f"row {i}"] for i in range(30)]
+    table = Table(columns=["No", "Name"], rows=rows, page_size=10, search=True)
+    page = table_page(table, 0, {"sort.0": "-Name", "page.0": "2"})
+    assert page.sort == "-Name" and page.rows[0][1][0] == 19
+    url = "/dashboard/panels/_core/hosts"
+    assert "aria-sort" not in client.get(url).text
+    for sign, name in (("+", "ascending"), ("-", "descending")):
+        html = client.get(url, params={"sort.0": f"{sign}Hosts"}).text
+        assert re.findall(r'data-column="(\w+)"[^>]* aria-sort="(\w+)"', html) == [("Hosts", name)]
+
+
 def test_a_plugin_defines_the_defaults() -> None:
     assert Table(columns=["A", "B"], rows=[], hidden=["B"]).hidden == ["B"]
     for columns, hidden in ((["A"], ["B"]), (["A", "B"], ["A", "B"]), (["A", ""], [""])):
@@ -83,6 +120,8 @@ def test_every_table_has_the_button(client: TestClient) -> None:
         page = client.get(path).text
         assert page.count("<table") == page.count(" data-choose-columns") > 0, path
         assert page.count("<table") == page.count("<table data-table-id="), path
+        titles = re.findall(r"<th[^>]* data-column=[^>]*>(.{20})", page)
+        assert titles and all(t.startswith("<button type=") for t in titles), path
 
 
 def test_readers_choose_too(reader_client: TestClient) -> None:

@@ -244,7 +244,10 @@ def test_resize_one_panel_of_the_dashboard(client: TestClient, demo: DemoPlugin)
     assert _shown(client) == ["_core/overview", "_core/jobs", "_core/hosts"]
     # Another tab has moved it, or it is gone.
     assert resize(place=0, **jobs) == resize(place=9, **jobs) == resize(place=-1, **jobs) == 409
-    for bad in ({"width": 13}, {"height": 0}, {"height": ""}):
+    assert resize(place=1, **(jobs | {"width": 5.5, "height": 7.5})) == 204  # halves
+    assert 'data-width="5.5" data-height="7.5"' in client.get("/").text
+    assert "--w: 11; --h: 15" in client.get("/").text
+    for bad in ({"width": 13}, {"height": 0}, {"height": ""}, {"width": 5.25}, {"width": "nan"}):
         assert resize(place=1, **(jobs | bad)) == 400
     assert resize(**jobs) == 400
     assert client.post("/dashboard/size", data={"place": 1, **jobs}).status_code == 400  # no csrf
@@ -272,6 +275,15 @@ def test_move_the_panels_of_the_dashboard(client: TestClient, demo: DemoPlugin) 
     assert move(["x"], [hosts]) == move([0], "x") == 400
     assert client.post("/dashboard/order", data={"places": "[]", "panels": "[]"}).status_code == 400
     assert _shown(client) == [hosts, overview, jobs]
+    data = {"csrf": csrf_from(client, "/"), "places": "[0, 1, 2]", "new_rows": "[2]"}
+    data["panels"] = json.dumps([hosts, overview, jobs])
+    assert client.post("/dashboard/order", data=data).status_code == 204
+    grid = client.get("/").text.split('id="dashboard"')[1]
+    assert re.findall(r'data-new-row data-panel="([^"]+)"', grid) == [jobs]
+    assert client.post("/dashboard/order", data=data | {"new_rows": '["x"]'}).status_code == 400
+    saved = [{"panel": jobs, "width": 4, "height": 4, "new_row": True}]  # with Customize
+    form = {"csrf": csrf_from(client, "/"), "layout": json.dumps(saved)}
+    assert "data-new-row" in client.post("/dashboard/layout", data=form).text
     # One that is there twice keeps its own settings and size.
     twice = [
         {"panel": "demo/group", "width": w, "height": 2, "settings": {"tag": tag}}
@@ -382,32 +394,83 @@ def test_buttons_in_rows_are_checked_too() -> None:
 
 
 # ------------------------------------------------------------------ page of a plugin
+def _on_page(client: TestClient, path: str = "/plugins/demo") -> list[str]:
+    grid = client.get(path).text.split('id="dashboard"')[1]
+    return re.findall(r'data-panel="([^"]+)"', grid)
+
+
 def test_sizes_on_the_page_of_a_plugin(setup_client: TestClient, demo: DemoPlugin) -> None:
     c = setup_client
 
     def size(**form: Any) -> int:
-        data = {"csrf": csrf_from(c, "/"), **form}
-        return c.post("/dashboard/panels/demo/all/size", data=data).status_code
+        data = {"csrf": csrf_from(c, "/"), "page": "demo", "place": 0, "panel": "demo/all", **form}
+        return c.post("/dashboard/size", data=data).status_code
 
     def shown() -> str:
-        page = c.get("/plugins/demo").text
-        return page[page.index('data-panel="demo/all"') :].split("data-usual")[0]
+        grid = c.get("/plugins/demo").text.split('id="dashboard"')[1]
+        return grid[grid.index('data-panel="demo/all"') :].split("data-usual")[0]
 
     login(c, "reader", READER_PASSWORD)  # read-only is enough
     usual = shown()
+    assert size(width=8.5, height=9) == 204 and 'data-width="8.5" data-height="9"' in shown()
     assert size(width=7, height=9) == size(width=8, height=9) == 204
     assert 'data-width="8" data-height="9"' in shown()
     assert 'data-width="8" data-height="9"' not in c.get("/").text  # the dashboard has its own
     for bad in ({"width": 13, "height": 1}, {"width": 1, "height": 0}, {"width": 3}):
         assert size(**bad) == 400
-    assert c.post("/dashboard/panels/demo/all/size").status_code == 400  # no csrf
-    assert c.post("/dashboard/panels/demo/nope/size", data={"csrf": "x"}).status_code >= 400
+    assert size(width=8, height=9, place=1) == 409
+    for page in ("nope", "_core", "static_inventory", ""):
+        assert size(width=8, height=9, page=page) == 404
     c.cookies.clear()
     login(c, "admin", ADMIN_PASSWORD)
     assert shown() == usual
-    c.cookies.clear()
-    login(c, "reader", READER_PASSWORD)
-    assert size() == 204 and shown() == usual
+
+
+def test_customize_the_page_of_a_plugin(
+    client: TestClient, demo: DemoPlugin, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def post(what: str, page: str, host: str = "", **form: str) -> Response:
+        data = {"csrf": csrf_from(client, "/"), "page": page, "host": host, **form}
+        return client.post(f"/dashboard/{what}", data=data)
+
+    def save(*panels: dict[str, Any], page: str = "demo", host: str = "") -> Response:
+        layout = json.dumps([{"width": 4, "height": 4} | p for p in panels])
+        return post("layout", page, host, layout=layout)
+
+    usual = _on_page(client)
+    html = client.get("/plugins/demo").text
+    assert 'id="customize"' in html and 'data-add="demo/page"' in html  # also those only for here
+    assert 'data-add="_core/jobs"' not in html and 'data-add="demo/one"' not in html
+
+    tagged = {"panel": "demo/group", "title": "Lab", "settings": {"tag": "lab"}}
+    other = {"panel": "demo/group", "settings": {"tag": "x"}, "new_row": True}
+    r = save({"panel": "demo/page"}, tagged, other)
+    assert r.url.path == "/plugins/demo" and "Page saved." in r.text
+    assert "<h2>Lab</h2>" in r.text and "data-new-row" in r.text
+    assert _on_page(client) == ["demo/page", "demo/group", "demo/group"]
+    assert _shown(client) == ["_core/overview", "_core/jobs", "_core/hosts"]
+    for bad in ("_core/jobs", "apt/pending", "demo/one"):
+        assert "These panels are not available" in save({"panel": bad}).text
+    assert "can only be added once" in save(*[{"panel": "demo/all"}] * 2).text
+
+    # What was removed stays so, but a panel that the plugin gets later is shown.
+    new = PanelSpec(id="new", title="New")
+    monkeypatch.setattr(demo.manifest, "panels", [*demo.manifest.panels, new])
+    assert _on_page(client) == ["demo/page", "demo/new", "demo/group", "demo/group"]
+    save()
+    assert _on_page(client) == []
+    r = post("reset", "demo")
+    assert r.url.path == "/plugins/demo" and _on_page(client) == [*usual, "demo/new"]
+
+    # The pages of hosts have a layout together, and go back to the host.
+    r = save(page="demo/hosts", host="t1")
+    assert r.url.path == "/plugins/demo/hosts/t1" and _on_page(client, r.url.path) == []
+    assert _on_page(client) == [*usual, "demo/new"]
+    assert post("reset", "demo/hosts", "t1").url.path == "/plugins/demo/hosts/t1"
+    assert _on_page(client, "/plugins/demo/hosts/t1") == ["demo/one"]
+    r = post("reset", "demo/hosts", "//evil.example/x")
+    assert r.url.host == "testserver"
+    assert save(page="nope").status_code == post("reset", "nope").status_code == 404
 
 
 def test_add_a_panel_from_the_page_of_its_plugin(
@@ -417,7 +480,7 @@ def test_add_a_panel_from_the_page_of_its_plugin(
     login(c, "reader", READER_PASSWORD)  # read-only is enough
 
     def button(panel: str) -> str:
-        page = c.get("/plugins/demo").text
+        page = c.get("/plugins/demo").text.split('id="dashboard"')[1]
         head = page[page.index(f'data-panel="demo/{panel}"') :].split("</header>")[0]
         found = re.search(r'class="panel-add".*?title="([^"]+)"', head)
         return found[1] if found else ""
@@ -447,47 +510,53 @@ def test_add_a_panel_from_the_page_of_its_plugin(
 def test_order_on_the_page_of_a_plugin(setup_client: TestClient, demo: DemoPlugin) -> None:
     c = setup_client
 
-    def shown() -> list[str]:
-        return re.findall(r'data-panel="([^"]+)"', c.get("/plugins/demo").text)
-
-    def move(panels: list[str]) -> int:
-        data = {"csrf": csrf_from(c, "/"), "panels": json.dumps(panels)}
-        return c.post("/dashboard/order", data=data).status_code
+    def move(places: list[int], panels: list[str], page: str = "demo", **more: str) -> int:
+        data = {"csrf": csrf_from(c, "/"), "page": page, "panels": json.dumps(panels), **more}
+        return c.post("/dashboard/order", data=data | {"places": json.dumps(places)}).status_code
 
     login(c, "reader", READER_PASSWORD)  # read-only is enough
-    usual = shown()
-    assert len(usual) > 2 and move(usual[::-1]) == 204
-    assert shown() == usual[::-1]
-    assert move(["demo/one"]) == 204  # the pages of hosts have their own
-    assert shown() == usual[::-1]
-    for bad in ([], usual[1:], [*usual, "demo/one"], [*usual, usual[0]], ["nope/x"]):
-        assert move(bad) == 409
+    usual = _on_page(c)
+    same, back = list(range(len(usual))), list(range(len(usual)))[::-1]
+    assert len(usual) > 2 and move(back, usual[::-1]) == 204
+    assert _on_page(c) == usual[::-1]
+    assert move([0], ["demo/one"], "demo/hosts") == 204  # the pages of hosts have their own
+    assert _on_page(c) == usual[::-1]
+    assert move(back, usual, new_rows="[1]") == 204
+    page = c.get("/plugins/demo").text
+    assert re.findall(r'data-new-row data-panel="([^"]+)"', page) == [usual[1]]
+    assert move(same, usual) == 204 and "data-new-row" not in c.get("/plugins/demo").text
+    assert move(back, usual) == move([], []) == move(same[1:], usual[1:]) == 409
     c.cookies.clear()
     login(c, "admin", ADMIN_PASSWORD)
-    assert shown() == usual
+    assert _on_page(c) == usual
 
 
 def test_the_author_can_fix_the_panels_on_the_page(
     client: TestClient, demo: DemoPlugin, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def post(path: str, **form: Any) -> int:
-        return client.post(path, data={"csrf": csrf_from(client, "/"), **form}).status_code
+    def post(what: str, **form: Any) -> Response:
+        data = {"csrf": csrf_from(client, "/"), "page": "demo", **form}
+        return client.post(f"/dashboard/{what}", data=data)
 
-    order = [f"demo/{p.id}" for p in demo.manifest.panels if not p.per_host]
-    assert post("/dashboard/order", panels=json.dumps(order[::-1])) == 204
-    size = "/dashboard/panels/demo/all/size"
-    assert post(size, width=7, height=9) == 204
+    order = _on_page(client)
+    size = {"place": 0, "panel": "demo/all", "width": 7, "height": 9}
+    moved = {"places": json.dumps([1, 0, *range(2, len(order))])}
+    moved["panels"] = json.dumps([order[1], order[0], *order[2:]])
+    assert post("size", **size).status_code == post("order", **moved).status_code == 204
     page = client.get("/plugins/demo").text
-    assert 'class="panel-move"' in page and 'class="panel-resize"' in page
+    for part in ('class="panel-move"', 'class="panel-resize"', 'id="customize"', 'id="picker"'):
+        assert part in page
     monkeypatch.setattr(demo.manifest, "customizable", False)
     for path in ("/plugins/demo", "/plugins/demo/hosts/t1"):
         page = client.get(path).text
-        assert 'class="panel-move"' not in page and 'class="panel-resize"' not in page
+        for part in ("panel-move", "panel-resize", "customize", "picker", "layout-form"):
+            assert f'"{part}"' not in page
     page = client.get("/plugins/demo").text
-    assert re.findall(r'data-panel="([^"]+)"', page) == order  # not what was chosen before
+    assert _on_page(client) == order  # not what was chosen before
     assert 'data-width="7" data-height="9"' not in page
-    assert post(size, width=8, height=9) == 409
-    assert post("/dashboard/order", panels=json.dumps(order)) == 409
+    assert post("size", **size).status_code == post("order", **moved).status_code == 409
+    assert "cannot be changed" in post("layout", layout="[]").text
+    assert "cannot be changed" in post("reset").text
     _save(client, ("demo/all", 6, 4))  # the dashboard is up to its user
     assert 'class="panel-move"' in client.get("/").text.split('id="dashboard"')[1]
 
@@ -517,8 +586,9 @@ def test_plugins_can_have_a_page_for_each_host(client: TestClient, demo: DemoPlu
     assert page.count('aria-current="page"') == 1
     content = client.get("/dashboard/panels/demo/one", params={"host": "t1"}).text
     assert "about t1" in content
-    data = {"csrf": csrf_from(client, "/"), "width": 7, "height": 9}
-    assert client.post("/dashboard/panels/demo/one/size", data=data).status_code == 204
+    data: dict[str, Any] = {"csrf": csrf_from(client, "/"), "page": "demo/hosts"}
+    data |= {"place": 0, "panel": "demo/one", "width": 7, "height": 9}
+    assert client.post("/dashboard/size", data=data).status_code == 204
     assert 'data-width="7" data-height="9"' in client.get("/plugins/demo/hosts/t1").text
     for path in ("demo/hosts/nope", "static_inventory/hosts/t1", "nope/hosts/t1"):
         assert client.get(f"/plugins/{path}").status_code == 404
@@ -652,6 +722,7 @@ async def test_declared_panels_must_be_implemented() -> None:
         ),
         lambda: Cell(text="", status=HealthStatus.OK, dot=True),
         lambda: Cell(text="x", dot=True),
+        lambda: Cell(text="x", status=HealthStatus.OK, dot=True, note="y"),
         lambda: _ring(values=[1, -1]),
         lambda: _ring(kind="bar"),
         lambda: _ring(keys=["a"]),

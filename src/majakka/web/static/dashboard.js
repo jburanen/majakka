@@ -1,11 +1,12 @@
 // Dashboard: loads panel contents, draws charts, and lets users arrange panels.
-// The pages of plugins use it too. They have no layout form: panels can only be moved and
-// resized there, if the plugin allows it. On both, that works at any time and is saved at
-// once, except while customizing the dashboard.
+// The pages of plugins use it too, and work the same. Panels can be moved and resized at any
+// time, which is saved at once, except while customizing. Only if the author of the plugin does
+// not allow any of that, there is no layout form.
 (() => {
   const grid = document.getElementById("dashboard");
   const COLUMNS = 12;
   const MAX_ROWS = 20;
+  const TRACKS = 2; // of the grid, for each column and row: sizes go in steps of a half
   const layoutForm = document.getElementById("layout-form");
   const csrf = grid.dataset.csrf;
   const panels = () => [...grid.querySelectorAll(":scope > .panel")];
@@ -22,10 +23,18 @@
     const style = getComputedStyle(grid);
     const gap = parseFloat(style.columnGap);
     const row = parseFloat(style.gridAutoRows);
-    return { gap, row, column: (grid.clientWidth - gap * (COLUMNS - 1)) / COLUMNS };
+    return { gap, row, column: Math.max(1, (grid.clientWidth - gap * (COLUMNS * TRACKS - 1)) / (COLUMNS * TRACKS)) };
   };
-  const minColumns = (panel, { gap, column }) =>
-    clamp(Math.ceil((Number(panel.dataset.minWidth) + gap) / (column + gap) - 0.001), 1, COLUMNS);
+  // A panel with graphs and no table never scrolls: the graphs shrink, and if that is not enough
+  // the panel is drawn larger. Here is what it needs in pixels, with graphs of the usual and of
+  // the smallest size: {width, minWidth, height, minHeight}. Users cannot make it smaller than
+  // the usual graphs need. See drawCharts.
+  const needs = new WeakMap();
+  const columnsFor = (pixels, { gap, column }) =>
+    clamp(Math.ceil((pixels + gap) / (column + gap) - 0.001) / TRACKS, 1, COLUMNS);
+  const rowsFor = (pixels, { gap, row }) => Math.ceil((pixels + gap) / (row + gap) - 0.01) / TRACKS;
+  const minColumns = (panel, m) =>
+    columnsFor(Math.max(Number(panel.dataset.minWidth), needs.get(panel)?.minWidth ?? 0), m);
   const sizeOf = (panel) => `${panel.dataset.width} ${panel.dataset.height}`;
   window.addEventListener("majakka:columns", () => fit()); // a panel may shrink to its content
   const fit = () => {
@@ -38,23 +47,29 @@
         && !p.classList.contains("resizing");
       const again = shrink && p.classList.contains("fitted");
       p.classList.toggle("fitted", shrink);
-      p.style.setProperty("--w", width);
-      p.style.setProperty("--h", p.dataset.height);
+      p.style.setProperty("--w", width * TRACKS);
+      p.style.setProperty("--h", Math.max(Number(p.dataset.height), rowsFor(needs.get(p)?.minHeight ?? 0, m)) * TRACKS);
       if (!shrink) continue;
       if (again && searching(p)) {
         p.style.setProperty("--w", drawn); // not narrower with every letter
       } else {
         p.classList.add("measuring");
-        const columns = Math.ceil((p.offsetWidth + m.gap) / (m.column + m.gap) - 0.001);
+        const columns = Math.ceil((p.offsetWidth + m.gap) / (m.column + m.gap) - 0.001) / TRACKS;
         p.classList.remove("measuring");
-        p.style.setProperty("--w", clamp(columns, minColumns(p, m), width));
+        p.style.setProperty("--w", clamp(columns, minColumns(p, m), width) * TRACKS);
       }
       p.style.setProperty("--h", Math.ceil((p.offsetHeight + m.gap) / (m.row + m.gap) - 0.001));
     }
   };
   const resize = (panel, width, height) => {
-    panel.dataset.width = clamp(width, minColumns(panel, metrics()), COLUMNS);
-    panel.dataset.height = clamp(height, 1, MAX_ROWS);
+    const m = metrics();
+    const need = needs.get(panel);
+    // One that is already smaller, such as on a small screen, can stay so.
+    const least = (wanted, now) => Math.min(wanted, Number(now));
+    const columns = need ? least(columnsFor(need.width, m), panel.dataset.width) : 1;
+    const rows = need ? least(rowsFor(need.height, m), panel.dataset.height) : 1;
+    panel.dataset.width = clamp(width, Math.max(columns, minColumns(panel, m)), COLUMNS);
+    panel.dataset.height = clamp(height, Math.max(rows, 1), MAX_ROWS);
     fit();
   };
 
@@ -96,19 +111,24 @@
   };
 
   const nameOf = (figure, chart) => chart.title || figure.closest(".panel").querySelector("h2").textContent;
+  const RING = 140; // pixels
+  const SMALLEST_RING = 72;
+  const AXES = 170; // the height of the other charts
+  const LOWEST_AXES = 90;
+  const drawn = new WeakMap(); // figure -> {width, minWidth, height, minHeight, now}; now: its height
   // Parts of a total. If the chart is a filter, its parts and the legend are buttons.
-  const drawRing = (figure, plot, width, chart) => {
+  const drawRing = (figure, plot, width, chart, cut) => {
     const panel = figure.closest(".panel");
     const values = chart.series[0].values.map((v) => v ?? 0);
     const total = values.reduce((a, b) => a + b, 0);
     const chosen = chart.filter ? viewOf(panel)[chart.filter] : "";
     const clickable = chart.filter && canFilter(panel, chart.filter);
-    const size = Math.min(140, width);
+    const size = RING; // it is drawn in this size, and scaled below
     const thick = 20;
     const r = (size - thick) / 2;
     const around = 2 * Math.PI * r;
     const ring = html("div", "ring", null, plot);
-    const root = svg("svg", { width: size, height: size, role: "img" }, ring);
+    const root = svg("svg", { width: SMALLEST_RING, height: SMALLEST_RING, viewBox: `0 0 ${size} ${size}`, role: "img" }, ring);
     root.setAttribute("aria-label", `${nameOf(figure, chart)}: ${chart.labels.map((l, i) => `${l} ${number.format(values[i])}`).join(", ")}`);
     const middle = { cx: size / 2, cy: size / 2, r, "stroke-width": thick };
     if (!total) svg("circle", { ...middle, class: "track" }, root);
@@ -160,16 +180,31 @@
     svg("text", { ...text, y: size / 2 + (chart.unit ? 5 : 10), class: "total" }, root).textContent =
       (total >= 10000 ? compact : number).format(total);
     svg("text", { ...text, y: size / 2 + 23 }, root).textContent = chart.unit;
+
+    // The legend is on the right, and the ring gets the space that is left.
+    ring.classList.add("measuring");
+    const beside = Math.ceil(legend.getBoundingClientRect().width) + parseFloat(getComputedStyle(ring).columnGap);
+    ring.classList.remove("measuring");
+    const high = legend.offsetHeight;
+    const free = Math.min(RING, width - beside);
+    const now = clamp(cut ? Math.min(free, Math.max(free, high) - cut) : free, SMALLEST_RING, RING);
+    root.setAttribute("width", now);
+    root.setAttribute("height", now);
+    drawn.set(figure, {
+      width: RING + beside, minWidth: SMALLEST_RING + beside,
+      height: Math.max(RING, high), minHeight: Math.max(SMALLEST_RING, high), now: Math.max(now, high),
+    });
   };
 
-  const drawChart = (figure) => {
+  // ``cut``: how much lower than usual to draw it, in pixels.
+  const drawChart = (figure, cut = 0) => {
     const plot = figure.querySelector(".plot");
     const width = plot.clientWidth;
     if (!width) return;
     const chart = JSON.parse(figure.dataset.chart);
     if (chart.kind === "ring") {
       plot.replaceChildren();
-      drawRing(figure, plot, width, chart);
+      drawRing(figure, plot, width, chart, cut);
       return;
     }
     const { kind, labels, series, stacked, unit } = chart;
@@ -190,7 +225,7 @@
     const [bottom, top] = [marks[0], marks.at(-1)];
     const format = Math.max(Math.abs(bottom), Math.abs(top)) >= 10000 ? compact : number;
 
-    const height = 170;
+    const height = AXES - cut;
     const left = 12 + 7 * Math.max(...marks.map((t) => format.format(t).length));
     const [right, up, down] = [12, 8, 22];
     const root = svg("svg", { width, height, role: "img", tabindex: "0" }, plot);
@@ -276,6 +311,8 @@
         item.append(s.name);
       });
     }
+    const high = plot.offsetHeight;
+    drawn.set(figure, { width: 0, minWidth: 0, height: high + cut, minHeight: high + cut - AXES + LOWEST_AXES, now: high });
 
     // One readout for pointer and keyboard, listing every series.
     const hover = svg("g", { class: "hover" }, root);
@@ -330,13 +367,53 @@
     });
   };
 
-  // Redraw when a panel changes width; a chart's text must not be stretched.
-  const widths = new WeakMap();
+  // All charts of a panel, so that they fit in it.
+  const drawCharts = (panel) => {
+    const body = panel.querySelector(".panel-body");
+    const figures = [...body.querySelectorAll(".chart")];
+    const graphs = figures.length > 0 && !body.querySelector(".table-wrap");
+    panel.classList.toggle("graphs", graphs);
+    for (const f of figures) drawChart(f);
+    const before = JSON.stringify(needs.get(panel));
+    needs.delete(panel);
+    const found = figures.map((f) => drawn.get(f));
+    if (graphs && found.every(Boolean)) {
+      const style = getComputedStyle(body);
+      const [above, below, left, right] = ["Top", "Bottom", "Left", "Right"].map((s) => parseFloat(style[`padding${s}`]));
+      const contents = document.createRange();
+      contents.selectNodeContents(body);
+      const high = contents.getBoundingClientRect().height + above + below;
+      const head = panel.offsetHeight - body.offsetHeight;
+      const sides = panel.offsetWidth - body.clientWidth + left + right;
+      const total = (value) => found.reduce((sum, f) => sum + value(f), 0);
+      needs.set(panel, {
+        width: Math.max(...found.map((f) => f.width)) + sides,
+        minWidth: Math.max(...found.map((f) => f.minWidth)) + sides,
+        height: head + high + total((f) => f.height - f.now),
+        minHeight: head + high - total((f) => f.now - f.minHeight),
+      });
+      // What does not fit is cut from all of them, as far as each can shrink.
+      let over = high - body.clientHeight;
+      if (over > 0.5) {
+        const order = figures.map((f, i) => [f, found[i].now - found[i].minHeight]).sort((a, b) => a[1] - b[1]);
+        order.forEach(([f, spare], i) => {
+          const cut = Math.min(spare, over / (order.length - i));
+          over -= cut;
+          if (cut > 0) drawChart(f, cut);
+        });
+      }
+    }
+    if (JSON.stringify(needs.get(panel)) !== before) fit();
+  };
+
+  // Redraw when a panel changes size; a chart's text must not be stretched.
+  const drawnIn = new WeakMap();
   const observer = new ResizeObserver((entries) => {
     for (const { target, contentRect } of entries) {
-      if (widths.get(target) === contentRect.width) continue;
-      widths.set(target, contentRect.width);
-      target.querySelectorAll(".chart").forEach(drawChart);
+      const size = `${contentRect.width} ${contentRect.height}`;
+      if (drawnIn.get(target) === size) continue;
+      drawnIn.set(target, size);
+      drawCharts(target.closest(".panel"));
     }
   });
 
@@ -364,7 +441,7 @@
     !panel.dataset.shares.split(" ").includes(name) || linked(panel, name).length > 1;
   const typing = new WeakMap();
   const setView = (from, name, value, wait) => {
-    const table = name.match(/^search\.(\d+)$/)?.[1];
+    const table = name.match(/^(?:search|sort)\.(\d+)$/)?.[1];
     for (const panel of table === undefined ? linked(from, name) : [from]) {
       const view = viewOf(panel);
       view[name] = value;
@@ -456,14 +533,20 @@
       const scroll = body.scrollTop;
       const restore = keepInputs(panel, body);
       const segment = body.contains(document.activeElement) && document.activeElement.dataset.segment;
+      const sorted = body.contains(document.activeElement) && document.activeElement.dataset.sort;
+      const sortedIn = sorted && document.activeElement.closest("table").dataset.tableId;
       body.innerHTML = contents;
       restore();
+      if (sorted) {
+        const again = `table[data-table-id="${CSS.escape(sortedIn)}"] [data-sort="${CSS.escape(sorted)}"]`;
+        body.querySelector(again)?.focus({ preventScroll: true });
+      }
       showTicks(panel);
       window.majakka.localTimes(body);
       loaded.add(panel);
       if ("fit" in panel.dataset) fit();
       body.querySelectorAll("details").forEach((d, i) => (d.open = open[i] ?? false));
-      body.querySelectorAll(".chart").forEach(drawChart);
+      drawCharts(panel);
       if (segment) body.querySelector(`button[data-segment="${CSS.escape(segment)}"]`)?.focus({ preventScroll: true });
       body.scrollTop = scroll;
     } catch {
@@ -532,6 +615,10 @@
     else if (button.dataset.page) {
       viewOf(panel)[button.dataset.page] = button.value;
       load(panel);
+    } else if ("sort" in button.dataset) {
+      const number = button.closest("table").dataset.tableId.split("/").at(-1);
+      const down = button.closest("th").getAttribute("aria-sort") === "ascending";
+      setView(panel, `sort.${number}`, (down ? "-" : "+") + button.dataset.sort, 0);
     } else if ("clear" in button.dataset) {
       ticksOf(panel, button.closest("[data-table]").dataset.table).clear();
       showTicks(panel);
@@ -586,11 +673,19 @@
     document.addEventListener("pointercancel", end);
   };
   // While customizing, sizes and places are part of a layout that is not saved yet.
+  const startsRow = (panel) => "newRow" in panel.dataset; // also if it would fit on the row before
+  const setStartsRow = (panel, on) => {
+    if (on) panel.dataset.newRow = "";
+    else delete panel.dataset.newRow;
+  };
+  const newRows = () => JSON.stringify(panels().flatMap((p, i) => (startsRow(p) ? [i] : [])));
   let placed = panels(); // in the order that the server knows
+  let placedRows = newRows();
   let sending = Promise.resolve(); // one after the other: a place depends on what came before
   const send = (address, values, what) => {
     const form = new FormData();
     form.set("csrf", csrf);
+    form.set("page", layoutForm.elements.page.value);
     for (const [name, value] of Object.entries(values)) form.set(name, value);
     sending = sending.then(async () => {
       try {
@@ -621,20 +716,23 @@
     if (editing) return;
     later(panel, () => {
       const size = { width: panel.dataset.width, height: panel.dataset.height };
-      const usual = sizeOf(panel) === panel.dataset.usual;
-      // The same panel can be on the dashboard twice.
-      if (layoutForm) send("/dashboard/size", { place: placed.indexOf(panel), panel: panel.dataset.panel, ...size }, "size of the panel");
-      else send(`${url(panel)}/size`, usual ? {} : size, "size of the panel");
+      // The same panel can be there twice.
+      send("/dashboard/size", { place: placed.indexOf(panel), panel: panel.dataset.panel, ...size }, "size of the panel");
     }, wait);
   };
   const saveOrder = (wait = 0) => {
     if (editing) return;
     later(grid, () => {
       const now = panels();
-      if (now.every((p, i) => p === placed[i])) return;
-      const order = { panels: JSON.stringify(now.map((p) => p.dataset.panel)) };
-      if (layoutForm) order.places = JSON.stringify(now.map((p) => placed.indexOf(p)));
+      const rows = newRows();
+      if (rows === placedRows && now.every((p, i) => p === placed[i])) return;
+      const order = {
+        places: JSON.stringify(now.map((p) => placed.indexOf(p))),
+        panels: JSON.stringify(now.map((p) => p.dataset.panel)),
+        new_rows: rows,
+      };
       placed = now;
+      placedRows = rows;
       send("/dashboard/order", order, "order of the panels");
     }, wait);
   };
@@ -649,7 +747,7 @@
       scrollAtEdge(m);
       const w = box.width + m.clientX + window.scrollX - x;
       const h = box.height + m.clientY + window.scrollY - y;
-      resize(panel, Math.round((w + gap) / (column + gap)), Math.round((h + gap) / (row + gap)));
+      resize(panel, Math.round((w + gap) / (column + gap)) / TRACKS, Math.round((h + gap) / (row + gap)) / TRACKS);
     }, () => {
       fit();
       if (sizeOf(panel) !== before) saveSize(panel);
@@ -662,8 +760,8 @@
     const step = arrow(e);
     if (!step || !e.target.matches(".panel-resize")) return;
     const panel = e.target.closest(".panel");
-    resize(panel, Number(panel.style.getPropertyValue("--w")) + step[0],
-      Number(panel.style.getPropertyValue("--h")) + step[1]);
+    resize(panel, (Number(panel.style.getPropertyValue("--w")) + step[0]) / TRACKS,
+      (Number(panel.style.getPropertyValue("--h")) + step[1]) / TRACKS);
     saveSize(panel, 400);
     e.preventDefault();
   });
@@ -688,24 +786,71 @@
     else if (from > to) panel.after(...all.slice(to, from));
     bodies.forEach((b, i) => ([b.scrollTop, b.scrollLeft] = scrolled[i]));
   };
+  // What a move of the pointer does to the panel being dragged. Over another panel, it takes the
+  // place of that one, also as the start of a row. Over empty space it goes there: below a row,
+  // or between two, it starts a new one.
+  const dragging = (panel) => {
+    const others = panels().filter((p) => p !== panel);
+    const stacked = getComputedStyle(grid).gridTemplateColumns.split(" ").length === 1; // a narrow screen
+    const atLeft = (p) => p.getBoundingClientRect().left - grid.getBoundingClientRect().left < 2;
+    const starts = new Map(others.map((p) => [p, startsRow(p)]));
+    const next = panels()[panels().indexOf(panel) + 1];
+    // If it leaves the row that it started, the rest of that row stays where it is.
+    if (startsRow(panel) && next && next.offsetTop === panel.offsetTop) starts.set(next, true);
+    const put = (index, first, other, otherFirst) => {
+      if (!stacked) {
+        for (const p of others) setStartsRow(p, p === other ? otherFirst : starts.get(p));
+        setStartsRow(panel, first);
+      }
+      const now = panels()[index];
+      if (now !== panel) moveTo(panel, now);
+    };
+    let last = null; // don't swap back and forth with a panel still under the pointer
+    return (m) => {
+      scrollAtEdge(m);
+      const [x, y] = [m.clientX, m.clientY];
+      const over = document.elementFromPoint(x, y)?.closest(".panel") ?? null;
+      if (over === last && over) return;
+      last = over === panel ? null : over;
+      if (over === panel) return;
+      if (over) {
+        const index = others.indexOf(over);
+        if (index < 0) return;
+        const forward = panels().indexOf(panel) <= index;
+        const first = !forward && index > 0 && atLeft(over);
+        if (first) put(index, true, over, false);
+        else put(forward ? index + 1 : index, false);
+        return;
+      }
+      const area = grid.getBoundingClientRect();
+      if (x < area.left || x > area.right || y < area.top) return;
+      const boxes = others.map((p) => p.getBoundingClientRect());
+      const beside = boxes.some((b) => b.top <= y && b.bottom >= y && b.right <= x);
+      const index = boxes.findLastIndex((b) => b.top <= y && !(beside && b.bottom >= y && b.left > x)) + 1;
+      const first = !beside && index > 0;
+      const after = others[index];
+      if (first && after && atLeft(after)) put(index, true, after, true); // between two rows
+      else put(index, first);
+    };
+  };
   grid.addEventListener("pointerdown", (e) => {
     const panel = e.target.closest(".panel");
     if (!panel || e.button !== 0) return;
     // While customizing, the whole title moves the panel.
     if (e.target.closest(editing ? ".panel-head" : ".panel-move") && !e.target.closest(".panel-remove, .panel-settings")) {
-      let last = null; // don't swap back and forth with a panel still under the pointer
-      follow(e, panel, "dragging", (m) => {
-        scrollAtEdge(m);
-        const over = document.elementFromPoint(m.clientX, m.clientY)?.closest(".panel") ?? null;
-        if (over && over !== panel && over !== last) moveTo(panel, over);
-        last = over === panel ? null : over;
-      }, () => saveOrder());
+      follow(e, panel, "dragging", dragging(panel), () => saveOrder());
     }
   });
   grid.addEventListener("keydown", (e) => {
     const step = arrow(e);
-    if (!step || !e.target.matches(".panel-move")) return;
+    if (!e.target.matches(".panel-move")) return;
     const panel = e.target.closest(".panel");
+    if (e.key === "Enter" && !e.repeat) {
+      setStartsRow(panel, !startsRow(panel));
+      saveOrder(400);
+      e.preventDefault();
+    }
+    if (!step) return;
     const all = panels();
     const other = all[all.indexOf(panel) + step[0] + step[1]];
     if (other) {
@@ -780,7 +925,8 @@
     if (!dialog) return;
     const panel = dialog.closest(".panel");
     const fields = [...dialog.querySelectorAll("[data-setting]")];
-    panel.dataset.settings = JSON.stringify(Object.fromEntries(fields.map((f) => [f.dataset.setting, valueOf(f)])));
+    const chosen = Object.fromEntries(fields.map((f) => [f.dataset.setting, valueOf(f)]));
+    panel.dataset.settings = JSON.stringify({ ...settingsOf(panel), ...chosen }); // the host stays
     const title = dialog.querySelector("[data-own-title]");
     panel.dataset.title = title.value.trim();
     const shown = panel.dataset.title || title.placeholder;
@@ -808,12 +954,13 @@
       panel: p.dataset.panel,
       width: Number(p.dataset.width),
       height: Number(p.dataset.height),
+      new_row: startsRow(p),
       title: p.dataset.title,
       settings: settingsOf(p),
     })));
   });
   document.getElementById("reset-form").addEventListener("submit", (e) => {
-    if (!window.confirm("Replace your dashboard with the default panels?")) e.preventDefault();
+    if (!window.confirm("Go back to the default panels?")) e.preventDefault();
   });
 
   grid.addEventListener("click", (e) => {

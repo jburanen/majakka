@@ -44,6 +44,7 @@ echo @@packages; dpkg-query -W -f='{"\\t".join(_FIELDS)}\\n' || exit 4
 echo @@auto; apt-mark showauto
 echo @@updates; apt list --upgradable 2>/dev/null
 echo @@unneeded; apt-get -s autoremove 2>/dev/null
+echo @@os; sed -n 's/^NAME=//p' /etc/os-release 2>/dev/null
 echo @@reboot; [ ! -e /var/run/reboot-required ] || echo yes
 echo @@pro; if grep -Eqs '^ID="?ubuntu"?$' /etc/os-release; then
   [ -e /var/lib/ubuntu-advantage/machine-token.json ] && echo on || echo off
@@ -71,6 +72,7 @@ class HostState(BaseModel):
     updates: list[PendingUpdate] = Field(default_factory=list)
     unneeded: list[str] = Field(default_factory=list)
     reboot_required: bool = False
+    os: str = ""  # such as "Debian"; empty if it is not known
     pro: Literal["", "on", "off"] = ""  # Ubuntu Pro; empty if this is not Ubuntu
 
     def versions(self) -> dict[str, str]:
@@ -122,6 +124,9 @@ def parse(output: str, address: str, read_at: datetime, checked_at: datetime | N
             )
         )
     pro = [line.strip() for line in parts.get("pro", [])]
+    os = "".join(parts.get("os", [])[:1]).strip().strip("\"'").removesuffix(" GNU/Linux")
+    if any(p.name == "pve-manager" for p in packages):  # it says that it is Debian
+        os = "Proxmox VE"
     return HostState(
         address=address,
         read_at=read_at,
@@ -130,6 +135,7 @@ def parse(output: str, address: str, read_at: datetime, checked_at: datetime | N
         updates=sorted(updates, key=lambda u: u.package),
         unneeded=removals("\n".join(parts["unneeded"])),
         reboot_required=bool(parts["reboot"]),
+        os=os[:60],
         pro="on" if pro == ["on"] else "off" if pro == ["off"] else "",
     )
 

@@ -10,8 +10,7 @@
   {%- elif c is string or c is number %}{{ c }}
   {%- elif c.strftime is defined %}<span class="nowrap">{{ c | local_time }}</span>
   {%- elif c.dot %}<span class="dot {{ c.status.value }}" role="img" title="{{ c.text }}" aria-label="{{ c.text }}"></span>
-  {%- elif c.status %}{{ mark(c.status, linked(c.href, c.text)) }}
-  {%- else %}{{ linked(c.href, c.text) }}{% endif -%}
+  {%- else %}{% if c.status %}{{ mark(c.status, linked(c.href, c.text)) }}{% else %}{{ linked(c.href, c.text) }}{% endif %}{% if c.note %} {{ c.note }}{% endif %}{% endif -%}
 {%- endmacro %}
 {% macro button(x, number=None, type='button') %}{% set hint = x.label ~ ('. Last: ' ~ (x.last | utc) if x.last else '') %}<button type="{{ type }}" class="{{ 'danger' if x.danger else 'secondary' }}{% if x.icon %} icon-button{% endif %}"{% if x.icon or x.last %} title="{{ hint }}" data-local-title{% endif %}{% if x.icon %} aria-label="{{ x.label }}"{% endif %} data-action="{{ x.action }}"
   data-params="{{ x.params | tojson | forceescape }}"{% if x.confirm %} data-confirm="{{ x.confirm }}"{% endif %}{% if number is not none %} data-selection="{{ number }}" disabled{% endif %}>{% if x.icon %}{{ icon(x.icon) }}{% else %}{{ x.label }}{% endif %}</button>{% endmacro %}
@@ -48,7 +47,7 @@
   </div>
   {% endif %}
   {% if t.rows %}
-  <div class="table-wrap">{{ table_head(panel_key ~ '/' ~ number, b.columns, b.hidden, ticks=select, looks=looks) }}
+  <div class="table-wrap">{{ table_head(panel_key ~ '/' ~ number, b.columns, b.hidden, ticks=select, looks=looks, sort=t.sort) }}
     <tbody>{% for key, r in t.rows %}<tr>{% if select %}<td class="tick"><input type="checkbox" data-key="{{ key }}" aria-label="Select {{ key }}"></td>{% endif %}{% for c in r %}<td{% if looks[loop.index0] %} class="{{ looks[loop.index0] }}"{% endif %}>{{ cell(c) }}</td>{% endfor %}</tr>{% endfor %}</tbody>
   </table></div>
   {% else %}<p class="muted">Nothing matches.</p>{% endif %}

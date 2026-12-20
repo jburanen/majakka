@@ -317,6 +317,34 @@
     sync();
   }
 
+  // A click on the title of a column sorts the table, and a second one turns that around. Not for
+  // the tables of panels: they can have more pages, so the server sorts them (dashboard.js).
+  const collator = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
+  const sortValue = (cell) => {
+    if (!cell) return "";
+    const text = cell.dataset.sort ?? cell.querySelector("time")?.dateTime ?? cell.textContent.trim();
+    if (text) return ["-", "?"].includes(text) ? "" : text;
+    const hint = cell.querySelector("[title], [aria-label]"); // only an icon
+    return hint?.title || hint?.getAttribute("aria-label") || "";
+  };
+  document.addEventListener("click", (e) => {
+    const button = e.target.closest("button.sort");
+    if (!button || button.closest(".panel")) return;
+    const th = button.closest("th");
+    const table = th.closest("table");
+    const down = th.getAttribute("aria-sort") === "ascending";
+    for (const other of table.tHead.querySelectorAll("[aria-sort]")) other.removeAttribute("aria-sort");
+    th.setAttribute("aria-sort", down ? "descending" : "ascending");
+    for (const body of table.tBodies) {
+      const rows = [...body.rows].map((row) => [sortValue(row.cells[th.cellIndex]), row]);
+      rows.sort(([a], [b]) => {
+        if (!a || !b) return Number(!a) - Number(!b); // empty ones are always last
+        return down ? collator.compare(b, a) : collator.compare(a, b);
+      });
+      body.append(...rows.map(([, row]) => row));
+    }
+  });
+
   // The button at the end of the column titles (_tables.html): which columns to show. The menu
   // changes every table with the same id, and the server keeps what differs from the usual.
   const menu = document.getElementById("column-menu");

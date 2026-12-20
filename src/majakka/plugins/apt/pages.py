@@ -36,6 +36,8 @@ KINDS = {
     "unneeded": "No longer needed",
 }
 TYPES = {"security": "Security", "other": "Not security"}
+PARTS = 8  # of a ring, at most
+OTHERS = "*"  # the key of the part for all that do not fit
 SIZES = {"major": "Major", "minor": "Minor", "patch": "Patch", "other": "Other"}
 Known = Sequence[tuple[Host, HostState | None]]
 WARNING = HealthStatus.WARNING
@@ -63,10 +65,6 @@ def _names(names: list[str]) -> str:
     return f"{', '.join(names[:2])} and {len(names) - 2} more"
 
 
-def _where(known: Known, chosen: str) -> str:
-    return known[0][0].name if chosen else f"all hosts ({len(known)})"
-
-
 def _unread(known: Known) -> list[Text]:
     names = [h.name for h, s in known if s is None]
     if not names:
@@ -82,9 +80,10 @@ def labels(hosts: Iterable[Host]) -> dict[str, Host]:
     return {h.name if names[h.name] == 1 and h.name.isprintable() else h.id: h for h in hosts}
 
 
-def _link(host: Host, more: str = "") -> Cell:
+def _link(host: Host, note: str = "") -> Cell:
     """To the page about the host."""
-    return Cell(text=host.name + more, href=f"/plugins/apt/hosts/{quote(host.id, safe='')}")
+    href = f"/plugins/apt/hosts/{quote(host.id, safe='')}"
+    return Cell(text=host.name, note=note, href=href)
 
 
 def _kind(update: PendingUpdate) -> Cell | str:
@@ -97,13 +96,38 @@ def _security(update: PendingUpdate) -> str:
     return "security" if update.severity is UpdateSeverity.SECURITY else "other"
 
 
+def _group(host: Host, s: HostState, by: str) -> str:
+    return host.id if by == "on" else s.os or "unknown"
+
+
+def _largest(known: Known, by: str) -> tuple[dict[str, str], Counter[str]]:
+    """Names and numbers of updates by host ("on") or by "os", those with the most first."""
+    read = [(h, s) for h, s in known if s]
+    counts: Counter[str] = Counter()
+    for h, s in read:
+        counts[_group(h, s, by)] += len(s.updates)
+    if by == "on":
+        names = {h.id: name for name, h in labels(h for h, _ in known).items()}
+    else:
+        names = {key: key for key in counts} | {"unknown": "Not known"}
+    keys = sorted(counts, key=lambda k: (-counts[k], names[k].lower()))
+    shown = {k: names[k] for k in (keys if len(keys) <= PARTS else keys[: PARTS - 1])}
+    if rest := keys[len(shown) :]:
+        shown[OTHERS] = f"{len(rest)} others"
+        counts[OTHERS] = sum(counts[k] for k in rest)
+    return shown, counts
+
+
 def ring(known: Known, by: str) -> PanelContent:
-    """All pending updates of all hosts, divided by "type" or "size"."""
+    """All pending updates of all hosts, divided by "type", "size", host ("on") or "os"."""
     read = [s for _, s in known if s]
     if not read:
         return PanelContent(blocks=[*_unread(known)])
-    names, kind_of = (TYPES, _security) if by == "type" else (SIZES, size)
-    counts = Counter(kind_of(u) for s in read for u in s.updates)
+    if by in ("on", "os"):
+        names, counts = _largest(known, by)
+    else:
+        names, kind_of = (TYPES, _security) if by == "type" else (SIZES, size)
+        counts = Counter(kind_of(u) for s in read for u in s.updates)
     chart = Chart(
         kind="ring",
         title="",
@@ -142,7 +166,7 @@ def _host_row(host: Host, s: HostState | None) -> list[Cell | Button | str | int
         "off": _dot(HealthStatus.CRITICAL, "Ubuntu Pro is not enabled"),
     }
     return [
-        _link(host, f" ({len(s.updates)} to upgrade)"),
+        _link(host, f"({len(s.updates)} to upgrade)"),
         state,
         len(s.security),
         *(sizes[k] for k in SIZES),
@@ -155,26 +179,41 @@ def _host_row(host: Host, s: HostState | None) -> list[Cell | Button | str | int
     ]
 
 
+def _chosen(known: Known, view: dict[str, str]) -> list[tuple[Host, list[PendingUpdate]]] | None:
+    """The updates that fit the parts chosen in all rings, for each host that has some.
+    ``None`` if no part is chosen."""
+    parts = {"type": TYPES, "size": SIZES} | {by: _largest(known, by)[0] for by in ("on", "os")}
+    chosen = {by: view[by] for by, names in parts.items() if view.get(by) in names}
+    if not chosen:
+        return None
+
+    def part(host: Host, s: HostState, update: PendingUpdate, by: str) -> str:
+        if by in ("type", "size"):
+            return _security(update) if by == "type" else size(update)
+        group = _group(host, s, by)
+        return group if group in parts[by] else OTHERS
+
+    found = []
+    for h, s in known:
+        if s is None:
+            continue
+        fits = [u for u in s.updates if all(part(h, s, u, k) == v for k, v in chosen.items())]
+        if fits:
+            found.append((h, fits))
+    return found
+
+
 def overview(known: Known, view: dict[str, str], working: list[Text]) -> PanelContent:
     """Every host, or those with an update that fits what was chosen in the rings."""
-    chosen = {
-        name: view.get(name, "") if view.get(name) in names else ""
-        for name, names in (("type", TYPES), ("size", SIZES))
-    }
-
-    def fits(s: HostState | None) -> bool:
-        return s is not None and any(
-            chosen["type"] in ("", _security(u)) and chosen["size"] in ("", size(u))
-            for u in s.updates
-        )
-
+    chosen = _chosen(known, view)
+    shown = None if chosen is None else {h.id for h, _ in chosen}
     table = Table(
         columns=[
             *("Host", "Status", "Security"),
             *SIZES.values(),
             *("Restart", "Ubuntu Pro", "Installed", ""),
         ],
-        rows=[_host_row(h, s) for h, s in known if not any(chosen.values()) or fits(s)],
+        rows=[_host_row(h, s) for h, s in known if shown is None or h.id in shown],
         empty="No host has such updates.",
         search=True,
         page_size=PAGE,
@@ -183,85 +222,73 @@ def overview(known: Known, view: dict[str, str], working: list[Text]) -> PanelCo
 
 
 # ------------------------------------------------------------------ updates
-def updates(hosts: list[Host], known: Known, chosen: str, working: list[Text]) -> PanelContent:
+def updates(known: Known, view: dict[str, str], working: list[Text]) -> PanelContent:
+    """A row for each update of each host, or those that fit what was chosen in the rings."""
     read = [(h, s) for h, s in known if s]
-    found = [(u, h) for h, s in read for u in s.updates]
-    security = {u.package for u, _ in found if u.severity is UpdateSeverity.SECURITY}
+    security = {u.package for _, s in read for u in s.security}
+    chosen = _chosen(known, view)
+    fits = [(h, s.updates) for h, s in read] if chosen is None else chosen
+    found = [(u, h) for h, some in fits for u in some]
     found.sort(key=lambda f: (f[0].package not in security, f[0].package, f[1].name.lower()))
-    label = {h.id: name for name, h in labels(hosts).items()}
-    where, here = _where(known, chosen), {"host": chosen}
+    label = {h.id: name for name, h in labels(h for h, _ in known).items()}
+    empty = "No pending updates." if chosen is None else "No such updates."
+    selected = {"host": ALL, "mode": "upgrade"}  # the keys say which hosts
     table = Table(
-        columns=["Package", "Installed", "Available", "Type", "Host"],
+        columns=["Package", "Installed", "Available", "Type", "Host", ""],
         keys=[f"{u.package}{ON}{label[h.id]}" for u, h in found],
         rows=[
-            [u.package, u.current_version, u.available_version, _kind(u), _link(h)]
+            [
+                u.package,
+                u.current_version,
+                u.available_version,
+                _kind(u),
+                _link(h),
+                _upgrade(h, u),
+            ]
             for u, h in found
         ],
-        empty="No pending updates." if read else "Nothing read yet.",
+        empty=empty if read else "Nothing read yet.",
         search=True,
         page_size=PAGE,
         select=[
             Button(
                 action="apply",
-                label="Update selected",
-                params={**here, "mode": "upgrade"},
-                confirm="Install these updates?",
+                label="Upgrade selected",
+                params=selected,
+                confirm="Upgrade these packages?",
             ),
-            Button(
-                action="apply",
-                label="Simulate",
-                params={**here, "mode": "upgrade", "dry_run": "true"},
-            ),
+            Button(action="apply", label="Simulate", params={**selected, "dry_run": "true"}),
         ],
     )
+    buttons = _all_hosts_buttons(read, bool(security))
     return PanelContent(
         blocks=[
-            Filters(fields=[_host_field(hosts, chosen)]),
             *working,
-            Buttons(items=_update_buttons(read, where, here, bool(security))),
+            *([Buttons(items=buttons)] if buttons else []),
             *_unread(known),
             table,
         ]
     )
 
 
-def _update_buttons(
-    read: list[tuple[Host, HostState]], where: str, here: dict[str, str], security: bool
-) -> list[Button]:
-    buttons = [Button(action="check", label="Check for updates", icon="refresh", params=here)]
+def _all_hosts_buttons(read: list[tuple[Host, HostState]], security: bool) -> list[Button]:
+    buttons = []
     if security:
         buttons.append(
             Button(
                 action="apply",
                 label="Install security updates",
-                params={**here, "mode": "security"},
-                confirm=f"Install all security updates on {where}?",
+                params={"host": ALL, "mode": "security"},
+                confirm="Install all security updates on all hosts?",
             )
         )
-    if any(s.updates for _, s in read):
-        buttons += [
-            Button(
-                action="apply",
-                label="Upgrade",
-                params={**here, "mode": "upgrade"},
-                confirm=f"Install all updates on {where}? Updates that need to remove a "
-                "package are kept back.",
-            ),
-            Button(
-                action="apply",
-                label="Full upgrade",
-                params={**here, "mode": "full"},
-                confirm=f"Install all updates on {where}, also if that removes packages?",
-                danger=True,
-            ),
-        ]
     if unneeded := sum(len(s.unneeded) for _, s in read):
         buttons.append(
             Button(
                 action="autoremove",
                 label=f"Remove unneeded packages ({unneeded})",
-                params=here,
-                confirm=f"Remove the packages that nothing needs any more from {where}?",
+                params={"host": ALL},
+                confirm="Remove the packages that nothing needs any more from all hosts?",
             )
         )
     return buttons
@@ -334,7 +361,7 @@ def _upgrade(host: Host, update: PendingUpdate) -> Button:
     return Button(
         action="apply",
         label=f"Upgrade {to}",
-        icon="download",
+        icon="upgrade",
         params={"host": host.id, "mode": "upgrade", "packages": update.package},
         confirm=f"Upgrade {to} on {host.name}?",
     )

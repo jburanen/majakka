@@ -18,10 +18,10 @@ from majakka.core.db import (
     ActivityRecord,
     AuditRecord,
     Base,
-    DashboardRecord,
     Database,
     HostRecord,
     JobRecord,
+    LayoutRecord,
 )
 from majakka.core.secrets import SecretVault, move_old_vault
 
@@ -145,6 +145,54 @@ async def test_targets_from_before_kinds_had_settings(tmp_path: Path) -> None:
     await db.close()
 
 
+async def test_layouts_of_dashboards_and_pages_in_one_table(tmp_path: Path) -> None:
+    """0015 and back."""
+    db = _db(tmp_path)
+    await db.init()
+    jobs = {"panel": "_core/jobs", "width": 4, "height": 5}
+
+    async def rows(conn: Any, table: str) -> list[Any]:
+        return [tuple(r) for r in (await conn.execute(text(f"SELECT * FROM {table}"))).all()]
+
+    async with db.engine.begin() as conn:
+        await conn.run_sync(_back, "0014")
+        await conn.execute(
+            text("INSERT INTO dashboards VALUES ('local/a', :panels, '2026-01-01 00:00:00')"),
+            {"panels": json.dumps([jobs])},
+        )
+        await conn.execute(
+            text("INSERT INTO panel_orders VALUES ('local/a', 'apt', :panels)"),
+            {"panels": json.dumps(["apt/pending", "apt/types"])},
+        )
+        for owner, panel in (
+            *(("local/a", "apt/types"), ("local/a", "apt/host")),
+            *(("local/b", "apt/pending"), ("local/b", "apt/types")),  # without an order
+        ):
+            await conn.execute(
+                text("INSERT INTO panel_sizes VALUES (:owner, :panel, 6, 3)"),
+                {"owner": owner, "panel": panel},
+            )
+        before = {t: sorted(await rows(conn, t)) for t in ("dashboards", "panel_sizes")}
+    await db.init()
+    async with db.session() as s:
+        found = {(r.owner, r.page): r for r in (await s.scalars(select(LayoutRecord))).all()}
+    size = {"width": 6, "height": 3}
+    assert {k: r.panels for k, r in found.items()} == {
+        ("local/a", "_dashboard"): [jobs],
+        ("local/a", "apt"): [{"panel": "apt/pending"}, {"panel": "apt/types", **size}],
+        ("local/a", "apt/hosts"): [{"panel": "apt/host", **size}],
+        ("local/b", "apt"): [{"panel": "apt/types", **size}, {"panel": "apt/pending", **size}],
+    }
+    assert all(r.removed == [] for r in found.values())
+    async with db.engine.begin() as conn:
+        await conn.run_sync(_back, "0014")
+        after = {t: sorted(await rows(conn, t)) for t in ("dashboards", "panel_sizes")}
+    assert [r[0] for r in after["dashboards"]] == ["local/a"]
+    assert json.loads(after["dashboards"][0][1]) == [jobs]
+    assert after["panel_sizes"] == before["panel_sizes"]
+    await db.close()
+
+
 async def test_targets_become_hosts(tmp_path: Path) -> None:
     """0008: names, one tag per plugin, and the split of the audit log."""
     db = _db(tmp_path)
@@ -203,7 +251,7 @@ async def test_targets_become_hosts(tmp_path: Path) -> None:
     async with db.session() as s:
         hosts = {h.id: h for h in (await s.scalars(select(HostRecord))).all()}
         job = (await s.scalars(select(JobRecord))).one()
-        panels = (await s.scalars(select(DashboardRecord))).one().panels
+        panels = (await s.scalars(select(LayoutRecord))).one().panels
         changes = (await s.scalars(select(AuditRecord).order_by(AuditRecord.id))).all()
         activity = (await s.scalars(select(ActivityRecord).order_by(ActivityRecord.id))).all()
     assert hosts["web"].os_type == "linux"

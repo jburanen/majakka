@@ -15,12 +15,12 @@ such as Proxmox VE. It is a core plugin: it ships with Majakka, and can be disab
 
 | Panel | What it does |
 |---|---|
-| Security, Update Type | Two rings of all pending updates: for security or not, and major, minor, patch or other. Click a part to filter the table of hosts, and again to clear it |
+| Security, Update Type, Updates by Host, Updates by OS | Four rings of all pending updates: for security or not; major, minor, patch or other; by host; and by operating system, such as Debian, Ubuntu or Proxmox VE. With more than 8 hosts, the 7 with the most updates have their own part, and the rest share one. Point at a part to see its number. Click it to filter By Host and By Package, and again to clear it |
 | By Host | Every host, with a link to [its page](#the-page-of-a-host), with the number of its updates, whether it needs a restart, and whether Ubuntu Pro is enabled (blank if it is not Ubuntu), and how many packages are installed. A button checks one host for updates, and its tooltip says when that was last done |
-| By Package | Every update, with a row for each host that needs it. Install all updates, only those for security, or the ones you select, on one host or all. A selected update is only installed on the host in its row |
+| By Package | Every update, with a row for each host that needs it. The button in a row upgrades that package on that host. Or select rows to upgrade together, or to simulate that: each package is only upgraded on the hosts you selected it for. Also installs all security updates, and removes packages that nothing needs any more, on all hosts |
 | Install apt packages | Search what a host can install, or enter names |
 
-The two rings and By Host can be added to the dashboard, also more than once, each for the hosts
+The four rings and By Host can be added to the dashboard, also more than once, each for the hosts
 with other tags.
 
 ## The page of a host

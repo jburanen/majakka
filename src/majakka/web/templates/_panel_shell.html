@@ -1,19 +1,19 @@
 {% from "_icons.html" import icon %}
 {% from "_panel_inputs.html" import input %}
-{# ``placed``: the Placement, on a dashboard. ``by``: the name of the plugin, where panels of several are together.
-   ``view``: what a panel that is not on a dashboard gets in place of settings.
+{# ``placed``: the Placement, if it is on the page. ``by``: the name of the plugin, where panels of several are together.
+   ``view``: what the panel gets besides its settings.
    ``fixed``: it cannot be moved or resized.
    ``add``: "add" for a button that adds it to the dashboard, "added" if it is there already. #}
 {% macro shell(p, width, height, placed=none, by='', view={}, fixed=false, add=none) %}
 {% set title = (placed.title if placed) or p.spec.title %}
-<section class="panel"{% if p.spec.fit %} data-fit{% endif %} data-panel="{{ p.key }}" data-title="{{ placed.title if placed else '' }}" data-min-width="{{ p.spec.min_width }}"
-         data-width="{{ width }}" data-height="{{ height }}" data-usual="{{ p.spec.width }} {{ p.spec.height }}" data-refresh="{{ p.spec.refresh_seconds or '' }}"
-         data-settings="{{ (placed.settings if placed else view) | tojson | forceescape }}" data-shares="{{ p.spec.shares | join(' ') }}"
-         style="--w: {{ width }}; --h: {{ height }}" aria-label="{{ title }}">
+<section class="panel"{% if p.spec.fit %} data-fit{% endif %}{% if placed and placed.new_row %} data-new-row{% endif %} data-panel="{{ p.key }}" data-title="{{ placed.title if placed else '' }}" data-min-width="{{ p.spec.min_width }}"
+         data-width="{{ '%g' % width }}" data-height="{{ '%g' % height }}" data-usual="{{ p.spec.width }} {{ p.spec.height }}" data-refresh="{{ p.spec.refresh_seconds or '' }}"
+         data-settings="{{ dict(placed.settings if placed else {}, **view) | tojson | forceescape }}" data-shares="{{ p.spec.shares | join(' ') }}"
+         style="--w: {{ (width * 2) | int }}; --h: {{ (height * 2) | int }}" aria-label="{{ title }}">
   <header class="panel-head">
-    {% if not fixed %}<button type="button" class="panel-move" title="Drag to move" aria-label="Move this panel: drag, or use the arrow keys">{{ icon('grip') }}</button>{% endif %}
+    {% if not fixed %}<button type="button" class="panel-move" title="Drag to move. Drop it below a row to start a new one" aria-label="Move this panel: drag, or use the arrow keys. Enter: start a new row, or not">{{ icon('grip') }}</button>{% endif %}
     <div class="panel-title"><h2>{{ title }}</h2>{% if by %}<small>{{ by }}</small>{% endif %}</div>
-    {% if add %}<button type="button" class="panel-add"{% if p.spec.multiple %} data-multiple{% endif %}{% if add == 'added' %} disabled title="On your dashboard" aria-label="On your dashboard"{% else %} title="Add to dashboard" aria-label="Add to dashboard"{% endif %}>{{ icon('add') }}{{ icon('check') }}</button>{% endif %}
+    {% if add %}<button type="button" class="panel-add"{% if p.spec.multiple %} data-multiple{% endif %}{% if add == 'added' %} disabled title="On your dashboard" aria-label="On your dashboard"{% else %} title="Add to dashboard" aria-label="Add to dashboard"{% endif %}>{{ icon('to_dashboard') }}{{ icon('check') }}</button>{% endif %}
     {% if p.spec.settings %}<button type="button" class="panel-settings" aria-label="Title and settings" title="Title and settings">{{ icon('settings') }}</button>{% endif %}
     <button type="button" class="panel-remove" aria-label="Remove this panel" title="Remove">{{ icon('x') }}</button>
   </header>

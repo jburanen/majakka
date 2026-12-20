@@ -1,16 +1,20 @@
-"""Dashboard page, panel contents, panel buttons, and saving a user's layout."""
+"""Dashboard page, panel contents, panel buttons, and saving a user's layouts.
+
+A layout is for the dashboard, or for the page of a plugin: its ``page`` is in the form."""
 
 from __future__ import annotations
 
 import json
-from typing import Annotated
+from typing import Annotated, Any
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.datastructures import FormData
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from pydantic import Field, TypeAdapter, ValidationError
 
 from majakka.core.auth.models import Principal, Role
-from majakka.core.dashboard import AvailablePanel, PanelError, PanelSize, Placement
+from majakka.core.dashboard import DASHBOARD, AvailablePanel, PanelError, PanelSize, Placement
 from majakka.core.models import ToastLevel
 from majakka.core.plugins import ActionResult
 from majakka.core.runtime import Runtime
@@ -45,15 +49,43 @@ def _panel(request: Request, principal: Principal, source: str, panel: str) -> A
     return found
 
 
+async def layout_context(
+    request: Request, principal: Principal, page: str, url: str, host: str = ""
+) -> dict[str, Any]:
+    """What _panels.html needs. ``host``: the id of the host that the page is about."""
+    service = _rt(request).dashboard
+    return {
+        "available": service.available(principal, page),
+        "layout": await service.layout(principal, page),
+        "panel_page": page,
+        "panel_page_url": url,
+        "panel_host": host,
+        "is_dashboard": page == DASHBOARD,
+        "customizable": service.can_change(page),
+        "on_dashboard": {p.panel for p in await service.layout(principal)},
+    }
+
+
+def _page(request: Request, principal: Principal, form: FormData) -> str:
+    page = str(form.get("page", DASHBOARD))
+    if page != DASHBOARD and not _rt(request).dashboard.available(principal, page):
+        raise HTTPException(404, "page not found")
+    return page
+
+
+def _address(page: str, form: FormData) -> str:
+    """Of a page that exists, see _page()."""
+    if page == DASHBOARD:
+        return "/"
+    plugin, _, hosts = page.partition("/")
+    host = str(form.get("host", ""))
+    return f"/plugins/{plugin}" + (f"/hosts/{quote(host, safe='')}" if hosts and host else "")
+
+
 @router.get("/", response_class=HTMLResponse)
 async def dashboard(request: Request, principal: Reader) -> Response:
-    service = _rt(request).dashboard
-    return await render(
-        request,
-        "index.html",
-        available=service.available(principal),
-        layout=await service.layout(principal),
-    )
+    context = await layout_context(request, principal, DASHBOARD, "/")
+    return await render(request, "index.html", **context)
 
 
 @router.get("/dashboard/panels/{source}/{panel}", response_class=HTMLResponse)
@@ -118,24 +150,6 @@ async def panel_action(
     return JSONResponse({"ok": result.ok, "toast": toast_json(rt, toast), "view": result.view})
 
 
-@router.post("/dashboard/panels/{source}/{panel}/size")
-async def panel_size(request: Request, source: str, panel: str, principal: Reader) -> Response:
-    """The size of a panel on the page of its plugin. Without one: back to the usual size."""
-    await verify_csrf(request)
-    found = _panel(request, principal, source, panel)
-    form = await request.form()
-    given = {k: form[k] for k in ("width", "height") if k in form}
-    try:
-        size = PanelSize.model_validate(given) if given else None
-    except ValidationError as exc:
-        raise HTTPException(400, "the size is not valid") from exc
-    try:
-        await _rt(request).dashboard.save_size(principal, found, size)
-    except ValueError as exc:
-        raise HTTPException(409, str(exc)) from exc
-    return Response(status_code=204)
-
-
 @router.post("/dashboard/add")
 async def add_to_dashboard(request: Request, principal: Reader) -> Response:
     """Add a panel, from the page of its plugin."""
@@ -150,21 +164,19 @@ async def add_to_dashboard(request: Request, principal: Reader) -> Response:
 
 @router.post("/dashboard/order")
 async def reorder(request: Request, principal: Reader) -> Response:
-    """The order of the panels: their keys in ``panels``, as JSON. On the dashboard, where one
-    can be more than once, also the ``places`` where they were. Else on the page of a plugin."""
+    """The order of the panels: their keys in ``panels``, as JSON, and the ``places`` where
+    they were. ``new_rows`` has the places, in this order, of those that start a new row."""
     await verify_csrf(request)
     form = await request.form()
     try:
         keys = _keys.validate_json(str(form.get("panels", "")))
-        places = _places.validate_json(str(form["places"])) if "places" in form else None
+        places = _places.validate_json(str(form.get("places", "")))
+        new_rows = _places.validate_json(str(form.get("new_rows", "[]")))
     except ValidationError as exc:
         raise HTTPException(400, "the order is not valid") from exc
-    service = _rt(request).dashboard
+    page = _page(request, principal, form)
     try:
-        if places is None:
-            await service.save_order(principal, keys)
-        else:
-            await service.reorder(principal, places, keys)
+        await _rt(request).dashboard.reorder(principal, places, keys, new_rows, page)
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from exc
     return Response(status_code=204)
@@ -172,7 +184,7 @@ async def reorder(request: Request, principal: Reader) -> Response:
 
 @router.post("/dashboard/size")
 async def resize(request: Request, principal: Reader) -> Response:
-    """The size of one panel on the dashboard: the one at ``place``, from 0."""
+    """The size of one panel: the one at ``place``, from 0."""
     await verify_csrf(request)
     form = await request.form()
     try:
@@ -180,8 +192,9 @@ async def resize(request: Request, principal: Reader) -> Response:
         size = PanelSize.model_validate({k: form.get(k) for k in ("width", "height")})
     except ValidationError as exc:
         raise HTTPException(400, "the size is not valid") from exc
+    page, panel = _page(request, principal, form), str(form.get("panel", ""))
     try:
-        await _rt(request).dashboard.resize(principal, place, str(form.get("panel", "")), size)
+        await _rt(request).dashboard.resize(principal, place, panel, size, page)
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from exc
     return Response(status_code=204)
@@ -191,20 +204,28 @@ async def resize(request: Request, principal: Reader) -> Response:
 async def save_layout(request: Request, principal: Reader) -> Response:
     await verify_csrf(request)
     form = await request.form()
+    page = _page(request, principal, form)
+    what = "dashboard" if page == DASHBOARD else "page"
     try:
         placements = _placements.validate_python(json.loads(str(form.get("layout", ""))))
-        await _rt(request).dashboard.save_layout(principal, placements)
-        flash(request, "Dashboard saved.", "success")
+        await _rt(request).dashboard.save_layout(principal, placements, page)
+        flash(request, f"{what.capitalize()} saved.", "success")
     except (ValidationError, json.JSONDecodeError):
-        flash(request, "The dashboard could not be saved: the layout is not valid.", "error")
+        flash(request, f"The {what} could not be saved: the layout is not valid.", "error")
     except ValueError as exc:
-        flash(request, f"The dashboard could not be saved. {exc}", "error")
-    return RedirectResponse("/", 303)
+        flash(request, f"The {what} could not be saved. {exc}", "error")
+    return RedirectResponse(_address(page, form), 303)
 
 
 @router.post("/dashboard/reset")
 async def reset_layout(request: Request, principal: Reader) -> Response:
     await verify_csrf(request)
-    await _rt(request).dashboard.reset_layout(principal)
-    flash(request, "Dashboard reset to the default panels.", "success")
-    return RedirectResponse("/", 303)
+    form = await request.form()
+    page = _page(request, principal, form)
+    what = "Dashboard" if page == DASHBOARD else "Page"
+    try:
+        await _rt(request).dashboard.reset_layout(principal, page)
+        flash(request, f"{what} reset to the default panels.", "success")
+    except ValueError as exc:
+        flash(request, str(exc), "error")
+    return RedirectResponse(_address(page, form), 303)

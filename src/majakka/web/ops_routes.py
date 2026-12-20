@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from typing import Annotated
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
@@ -10,7 +11,7 @@ from sqlalchemy import select
 
 from majakka.core.access import AccessState
 from majakka.core.auth.models import Principal, Role
-from majakka.core.dashboard import ACTIVE, AvailablePanel
+from majakka.core.dashboard import ACTIVE
 from majakka.core.db import JobRecord
 from majakka.core.host_keys import KeySource
 from majakka.core.models import Host
@@ -18,6 +19,7 @@ from majakka.core.plugins import PluginManifest, PluginTier
 from majakka.core.runtime import Runtime
 from majakka.core.schedule import MIN_MINUTES
 from majakka.web import render
+from majakka.web.dashboard_routes import layout_context
 from majakka.web.security import flash, require_page, verify_csrf
 
 router = APIRouter(include_in_schema=False)
@@ -194,24 +196,13 @@ async def _panels_page(
     request: Request, principal: Principal, m: PluginManifest, host: Host | None = None
 ) -> Response:
     """The panels of a plugin: those about a host, or else all others."""
-    service = _rt(request).dashboard
-    panels = [
-        AvailablePanel(m.id, m.long_name, p) for p in m.panels if p.per_host is (host is not None)
-    ]
-    if not panels:
+    page, url = m.id, f"/plugins/{m.id}"
+    if host:
+        page, url = f"{page}/hosts", f"{url}/hosts/{quote(host.id, safe='')}"
+    context = await layout_context(request, principal, page, url, host.id if host else "")
+    if not context["available"]:
         raise HTTPException(404, "this plugin has no page for hosts")
-    if m.customizable:
-        by_key = {p.key: p for p in panels}
-        panels = [by_key[k] for k in await service.on_page(principal, panels)]
-    return await render(
-        request,
-        "plugin_page.html",
-        m=m,
-        sizes=await service.sizes(principal) if m.customizable else {},
-        host=host,
-        panels=panels,
-        on_dashboard={p.panel for p in await service.layout(principal)},
-    )
+    return await render(request, "plugin_page.html", m=m, host=host, **context)
 
 
 @router.get("/plugins/{plugin_id}/hosts/{host_id}", response_class=HTMLResponse)

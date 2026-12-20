@@ -179,13 +179,19 @@ tbody tr:hover { background: var(--hover); }
 .facts dt { color: var(--muted); font-size: .85rem; }
 .facts dd { margin: 0; overflow-wrap: anywhere; }
 
-/* ---- dashboard: panels on a 12-column grid, sized by --w and --h ---- */
+/* ---- dashboard: a grid with two tracks for each of 12 columns and for each row. --w and --h
+   are tracks, so panels have sizes in steps of a half ---- */
 [hidden] { display: none !important; }
-.dashboard { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); grid-auto-rows: 4.5rem; gap: 1rem; }
+.dashboard { display: grid; grid-template-columns: repeat(24, minmax(0, 1fr)); grid-auto-rows: 1.75rem; gap: 1rem; }
 .panel { position: relative; display: flex; flex-direction: column; min-width: 0; overflow: hidden;
   grid-column: span var(--w); grid-row: span var(--h);
   background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
-@media (max-width: 800px) { .panel { grid-column: 1 / -1; } }
+.panel[data-new-row] { grid-column: 1 / span var(--w); }
+.dashboard:has(> .dragging) { padding-bottom: 8rem; } /* room to drop a panel below the last row */
+@media (max-width: 800px) {
+  .dashboard { grid-template-columns: minmax(0, 1fr); }
+  .panel, .panel[data-new-row] { grid-column: 1 / -1; }
+}
 /* PanelSpec.fit: as high as the content. .measuring: as wide as it would like to be. */
 .panel.fitted { align-self: start; max-height: 100%; }
 .panel.measuring { width: max-content; }
@@ -202,6 +208,7 @@ tbody tr:hover { background: var(--hover); }
 .panel-add { flex: none; }
 .panel-add:enabled .icon + .icon, .panel-add:disabled .icon:first-child { display: none; }
 .editing .panel-settings, .editing .panel-remove { display: block; }
+.editing .panel-add { display: none; }
 .editing .panel { border-style: dashed; border-color: var(--muted); }
 .editing .panel-head { cursor: grab; touch-action: none; user-select: none; }
 .panel-move { flex: none; margin-left: -.35rem; cursor: grab; touch-action: none; }
@@ -260,13 +267,19 @@ button:disabled { opacity: .55; }
 .tip { position: absolute; top: 0; z-index: 2; padding: .4rem .6rem; background: var(--bg); border: 1px solid var(--line);
   border-radius: 6px; font-size: .85rem; pointer-events: none; }
 .tip div { display: flex; align-items: center; gap: .4rem; white-space: nowrap; }
-.ring { display: flex; flex-direction: column; align-items: center; gap: .5rem; }
+/* Panels with graphs never scroll, see needs in dashboard.js. Their tooltips may stick out. */
+.panel.graphs, .graphs .panel-body { overflow: visible; }
+.graphs .panel-body { min-height: 0; }
+.panel.graphs:hover { z-index: 1; }
+.ring { display: flex; align-items: center; justify-content: center; gap: 1rem; }
+.ring svg { flex: none; }
+.ring.measuring .legend { flex: none; white-space: nowrap; }
 .ring circle { fill: none; transition: opacity .15s; }
 .ring .track { stroke: var(--line); }
 .ring .off { opacity: .25; }
 .ring [data-segment] { cursor: pointer; }
 .ring .total { fill: var(--fg); font-size: 28px; font-weight: 600; }
-.ring .legend { justify-content: center; gap: .1rem .25rem; margin: 0; }
+.ring .legend { flex-flow: column; align-items: stretch; gap: .1rem; min-width: 0; margin: 0; }
 .ring .legend > * { display: flex; align-items: center; gap: .5rem; padding: .2rem .4rem; background: none; border-radius: 6px; color: var(--fg); text-align: left; }
 .ring button:hover, .ring button[aria-pressed=true] { background: var(--hover); }
 .ring button[aria-pressed=true] { box-shadow: inset 0 0 0 1px var(--muted); }
@@ -423,6 +436,11 @@ th.choose { width: 1%; padding: 0 .25rem; text-align: right; }
 .column-menu-head { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
 .column-menu label { display: flex; align-items: center; gap: .5rem; margin: 0; padding: .25rem 0; cursor: pointer; }
 th { color: var(--muted); font-weight: normal; }
+button.sort { display: inline-flex; align-items: center; gap: .25rem; padding: 0; background: none; color: inherit; text-align: inherit; }
+button.sort:hover, [aria-sort] button.sort { color: var(--fg); }
+button.sort .icon { display: none; flex: none; width: .9rem; height: .9rem; }
+[aria-sort] button.sort .icon { display: block; }
+[aria-sort=descending] button.sort .icon { transform: rotate(180deg); }
 details { margin: 1rem 0; }
 summary { width: fit-content; cursor: pointer; }
 summary:hover { color: var(--accent); }

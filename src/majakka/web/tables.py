@@ -1,13 +1,15 @@
-"""Searching and paging the tables of panels, so that plugins don't have to, and the columns
-of all tables."""
+"""Searching, sorting and paging the tables of panels, so that plugins don't have to, and the
+columns of all tables."""
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
+from majakka.core.models import HealthStatus
 from majakka.core.plugins import Button, Cell, Table
 
 MAX_PLACE = 40  # as far as the hide-... rules in majakka.css go
@@ -47,7 +49,7 @@ def table_columns(
 def _centered(cell: Any) -> bool:
     """Only a number, or the circle of a status."""
     if isinstance(cell, Cell):
-        return cell.dot or (cell.status is None and cell.text.isdecimal())
+        return cell.dot or (cell.status is None and not cell.note and cell.text.isdecimal())
     return isinstance(cell, int | float)
 
 
@@ -71,12 +73,50 @@ class TablePage:
     page: int  # from 1
     pages: int
     total: int  # rows that match
+    sort: str  # the title of a column, after "+" or "-" for the direction; or empty
 
 
 def _text(cell: Any) -> str:
     if cell is None or isinstance(cell, datetime | Button):
         return ""  # times are shown in the browser's time zone, which is not known here
-    return cell.text if isinstance(cell, Cell) else str(cell)
+    return f"{cell.text} {cell.note}" if isinstance(cell, Cell) else str(cell)
+
+
+_PARTS = re.compile(r"[0-9]{1,18}|[^0-9]+")
+_SEVERITY = {
+    HealthStatus.OK: 0,
+    HealthStatus.UNKNOWN: 1,
+    HealthStatus.WARNING: 2,
+    HealthStatus.CRITICAL: 3,
+}
+_SortKey = tuple[tuple[int, float, str], ...]
+
+
+def _sort_key(cell: Any) -> _SortKey:
+    """Numbers come before text, and those in a text count as numbers: 9 is before 10. Dots go
+    from good to bad."""
+    if isinstance(cell, datetime):
+        aware = cell if cell.tzinfo else cell.replace(tzinfo=UTC)  # as it is shown
+        return ((0, aware.timestamp(), ""),)
+    if isinstance(cell, int | float):
+        return ((0, cell, ""),)
+    parts = _PARTS.findall(_text(cell).casefold())
+    key = tuple((0, int(p), "") if p.isdecimal() else (1, 0, p) for p in parts)
+    if isinstance(cell, Cell) and cell.dot and cell.status:
+        return ((0, _SEVERITY[cell.status], ""), *key)
+    return key
+
+
+def _sorted(table: Table, rows: list[Any], sort: str) -> tuple[list[Any], str]:
+    """The rows, and ``sort`` if it is valid. Empty cells are always last."""
+    direction, title = sort[:1], sort[1:]
+    if direction not in ("+", "-") or not title or title not in table.columns:
+        return rows, ""
+    place = table.columns.index(title)
+    filled = [r for r in rows if not _blank(r[1][place])]
+    empty = [r for r in rows if _blank(r[1][place])]
+    filled.sort(key=lambda r: _sort_key(r[1][place]), reverse=direction == "-")
+    return filled + empty, sort
 
 
 def table_page(table: Table, number: int, view: Mapping[str, str]) -> TablePage:
@@ -88,12 +128,13 @@ def table_page(table: Table, number: int, view: Mapping[str, str]) -> TablePage:
     if words := search.casefold().split():
         texts = [" ".join(map(_text, row)).casefold() for _, row in rows]
         rows = [r for r, text in zip(rows, texts, strict=True) if all(w in text for w in words)]
+    rows, sort = _sorted(table, rows, view.get(f"sort.{number}", ""))
     total = len(rows)
     if table.page_size is None:
-        return TablePage(rows, search, 1, 1, total)
+        return TablePage(rows, search, 1, 1, total, sort)
     pages = max(1, -(-total // table.page_size))
     asked = view.get(f"page.{number}", "1")
     page = int(asked) if asked.isascii() and asked.isdecimal() and len(asked) < 9 else 1
     page = min(max(page, 1), pages)
     start = (page - 1) * table.page_size
-    return TablePage(rows[start : start + table.page_size], search, page, pages, total)
+    return TablePage(rows[start : start + table.page_size], search, page, pages, total, sort)

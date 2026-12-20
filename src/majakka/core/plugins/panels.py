@@ -116,16 +116,17 @@ class Cell(_Strict):
     text: str
     status: HealthStatus | None = None
     href: Href | None = None
+    note: str = ""  # plain text after it, which is not part of the link
     dot: bool = False  # only a dot in the colour of the status; the text is its tooltip
 
     @model_validator(mode="after")
     def _consistent(self) -> Cell:
-        if self.dot and (self.status is None or not self.text or self.href):
-            raise ValueError("a dot needs a status and a text, and cannot be a link")
+        if self.dot and (self.status is None or not self.text or self.href or self.note):
+            raise ValueError("a dot needs a status and a text, and cannot have a link or a note")
         return self
 
 
-ButtonIcon = Literal["add", "delete", "download", "refresh", "run", "search"]
+ButtonIcon = Literal["add", "delete", "download", "refresh", "run", "search", "upgrade"]
 
 
 class Button(_Strict):

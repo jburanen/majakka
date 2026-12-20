@@ -64,6 +64,7 @@ async def test_everything() -> None:
     assert any(p.auto for p in state.packages) and not all(p.auto for p in state.packages)
 
     assert state.pro == ("off" if UBUNTU else "")
+    assert state.os == ("Ubuntu" if UBUNTU else "Debian")
 
     found = await plugin._search(HOST, "jq json")
     assert found.ok

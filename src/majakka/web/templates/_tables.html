@@ -1,10 +1,13 @@
 {# Import it "with context": it reads the choices of the user. #}
-{% from "_icons.html" import icon_button %}
+{% from "_icons.html" import icon, icon_button %}
 {# The start of a table, up to the rows: <table> and its <thead>. Each column is a title, or
    [title, class, tooltip]. One without a title, such as that of the buttons of a row, is always
    shown. "hidden" has the columns that users have to turn on. The id has to be unique among all
-   tables. See table_columns() in web/tables.py. #}
-{% macro table_head(id, columns, hidden=[], ticks=false, looks=[]) %}
+   tables. See table_columns() in web/tables.py.
+   A click on a title sorts the rows: majakka.js does that, by the text of the cells, or data-sort
+   on a <td> if that says it better. The tables of panels are sorted by the server, and have
+   "sort": the title of the column, after "+" or "-" for the direction. #}
+{% macro table_head(id, columns, hidden=[], ticks=false, looks=[], sort='') %}
 {% set choice = (column_choices or {}).get(id, {}) %}
 {% set cols = table_columns(columns, hidden, choice, 1 if ticks else 0) %}
 {% set choose = cols | selectattr('can_hide') | list | length > 1 %}
@@ -13,7 +16,9 @@
   <thead><tr>
     {%- if ticks %}<th class="tick"><input type="checkbox" data-select-all aria-label="Select all on this page"></th>{% endif %}
     {%- for c in cols %}{% if c.title or not loop.last %}<th{% set look = c.look or looks[loop.index0] %}{% if look %} class="{{ look }}"{% endif %}{% if c.hint %} title="{{ c.hint }}"{% endif %}
-      {%- if c.can_hide %} data-column="{{ c.title }}" data-place="{{ c.place }}"{% if c.usual %} data-usual{% endif %}{% endif %}>{{ c.title }}</th>{% endif %}{% endfor %}
+      {%- if c.can_hide %} data-column="{{ c.title }}" data-place="{{ c.place }}"{% if c.usual %} data-usual{% endif %}{% endif %}
+      {%- if c.title and sort[1:] == c.title %} aria-sort="{{ 'descending' if sort[0] == '-' else 'ascending' }}"{% endif %}>
+      {%- if c.title %}<button type="button" class="sort" data-sort="{{ c.title }}">{{ c.title }}{{ icon('up') }}</button>{% endif %}</th>{% endif %}{% endfor %}
     {%- if choose or not cols[-1].title %}<th class="choose">{% if choose %}{% call icon_button('columns', 'Choose the columns', look='quiet', type='button') %} data-choose-columns{% endcall %}{% endif %}</th>{% endif -%}
   </tr></thead>
 {%- endmacro %}

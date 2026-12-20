@@ -68,16 +68,16 @@ Conventions:
 - Columns that show a status circle or a number are centered: `mark` for circles, `center` for
   numbers. In the tables of panels that happens by itself.
 - Start every table with `table_head` from `_tables.html`, imported `with context`. It adds the
-  button to choose the columns; `hidden` has those that are off by default.
+  titles that sort the table when clicked, and the button to choose the columns; `hidden` has those that are off by default.
 - A page below another one has `crumbs` from `_crumbs.html` as its title. Add `?from={{ here | urlencode }}` to a
   link to it if it can be opened from several pages.
 - What a button does to one row is in that row, not at the top of the page.
 
 The dashboard consists of panels, from plugins plus a few built in. Each one loads
 separately (`/dashboard/panels/<plugin>/<panel>`), so a slow or broken plugin only
-affects its own panels. Layouts are stored per user and login method, in the
-`dashboards` table. The sizes of panels on the pages of plugins are in `panel_sizes`, their order in
-`panel_orders`, and the columns
+affects its own panels. The pages of plugins are made of the same panels, and users customize them in the
+same way: what works on one works on the other, through the same code (`_panels.html`, `dashboard.js` and
+`DashboardService`). Layouts are stored per page, user and login method, in the `layouts` table, and the columns
 that users chose for tables in `table_columns`.
 
 ## Access control

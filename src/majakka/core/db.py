@@ -188,38 +188,20 @@ class HostAccessRecord(Base):
     known: Mapped[dict[str, Any]] = mapped_column(JSON)  # see access.Known. Never a secret.
 
 
-class DashboardRecord(Base):
-    """One user's dashboard: which panels, in what order and size."""
+class LayoutRecord(Base):
+    """The panels one user has on a page: which ones, in what order and size."""
 
-    __tablename__ = "dashboards"
+    __tablename__ = "layouts"
 
     # "<provider>/<username>": the same name at two login methods is two people.
     owner: Mapped[str] = mapped_column(String(320), primary_key=True)
-    panels: Mapped[list[dict[str, Any]]] = mapped_column(JSON)
+    page: Mapped[str] = mapped_column(String(140), primary_key=True)  # DASHBOARD, or of a plugin
+    panels: Mapped[list[dict[str, Any]]] = mapped_column(JSON)  # see Placement
+    # Keys of the usual panels that the user removed, to tell them from those that are new.
+    removed: Mapped[list[str]] = mapped_column(JSON, default=list)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=_now, onupdate=_now
     )
-
-
-class PanelSizeRecord(Base):
-    """The size one user gave a panel on the page of its plugin."""
-
-    __tablename__ = "panel_sizes"
-
-    owner: Mapped[str] = mapped_column(String(320), primary_key=True)  # as in DashboardRecord
-    panel: Mapped[str] = mapped_column(String(140), primary_key=True)  # as in Placement
-    width: Mapped[int] = mapped_column(Integer)
-    height: Mapped[int] = mapped_column(Integer)
-
-
-class PanelOrderRecord(Base):
-    """The order one user gave the panels on a page of a plugin."""
-
-    __tablename__ = "panel_orders"
-
-    owner: Mapped[str] = mapped_column(String(320), primary_key=True)  # as in DashboardRecord
-    page: Mapped[str] = mapped_column(String(140), primary_key=True)  # see AvailablePanel.page
-    panels: Mapped[list[str]] = mapped_column(JSON)  # keys, as in Placement
 
 
 class TableColumnsRecord(Base):
@@ -227,7 +209,7 @@ class TableColumnsRecord(Base):
 
     __tablename__ = "table_columns"
 
-    owner: Mapped[str] = mapped_column(String(320), primary_key=True)  # as in DashboardRecord
+    owner: Mapped[str] = mapped_column(String(320), primary_key=True)  # as in LayoutRecord
     table_id: Mapped[str] = mapped_column(String(200), primary_key=True)  # see _tables.html
     columns: Mapped[dict[str, bool]] = mapped_column(JSON)  # title -> whether it is shown
 
@@ -237,7 +219,7 @@ class SidebarRecord(Base):
 
     __tablename__ = "sidebars"
 
-    owner: Mapped[str] = mapped_column(String(320), primary_key=True)  # as in DashboardRecord
+    owner: Mapped[str] = mapped_column(String(320), primary_key=True)  # as in LayoutRecord
     entries: Mapped[dict[str, list[str]]] = mapped_column(JSON)  # section -> addresses
 
 
