@@ -94,7 +94,7 @@ def ring(known: Known, by: str) -> PanelContent:
     counts = Counter(kind_of(u) for s in read for u in s.updates)
     chart = Chart(
         kind="ring",
-        title="Pending updates",
+        title="",
         unit="updates",
         labels=list(names.values()),
         keys=list(names),

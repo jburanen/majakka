@@ -10,7 +10,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Resp
 from pydantic import TypeAdapter, ValidationError
 
 from majakka.core.auth.models import Principal, Role
-from majakka.core.dashboard import AvailablePanel, PanelError, Placement
+from majakka.core.dashboard import AvailablePanel, PanelError, PanelSize, Placement
 from majakka.core.models import ToastLevel
 from majakka.core.plugins import ActionResult
 from majakka.core.runtime import Runtime
@@ -106,6 +106,21 @@ async def panel_action(
         job_id=result.job_id,
     )
     return JSONResponse({"ok": result.ok, "toast": toast_json(rt, toast), "view": result.view})
+
+
+@router.post("/dashboard/panels/{source}/{panel}/size")
+async def panel_size(request: Request, source: str, panel: str, principal: Reader) -> Response:
+    """The size of a panel on the page of its plugin. Without one: back to the usual size."""
+    await verify_csrf(request)
+    found = _panel(request, principal, source, panel)
+    form = await request.form()
+    given = {k: form[k] for k in ("width", "height") if k in form}
+    try:
+        size = PanelSize.model_validate(given) if given else None
+    except ValidationError as exc:
+        raise HTTPException(400, "the size is not valid") from exc
+    await _rt(request).dashboard.save_size(principal, found, size)
+    return Response(status_code=204)
 
 
 @router.post("/dashboard/layout")

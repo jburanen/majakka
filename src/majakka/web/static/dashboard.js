@@ -1,5 +1,6 @@
 // Dashboard: loads panel contents, draws charts, and lets users arrange panels.
-// The pages of plugins use it too, without arranging: they have no layout form.
+// The pages of plugins use it too. They have no layout form: only the size of a panel
+// can be changed there, at any time, and is saved at once.
 (() => {
   const grid = document.getElementById("dashboard");
   const COLUMNS = 12;
@@ -72,6 +73,7 @@
       : `M${x} ${y}V${y + h - r}Q${x} ${y + h} ${x + r} ${y + h}H${x + w - r}Q${x + w} ${y + h} ${x + w} ${y + h - r}V${y}Z`;
   };
 
+  const nameOf = (figure, chart) => chart.title || figure.closest(".panel").querySelector("h2").textContent;
   // Parts of a total. If the chart is a filter, its parts and the legend are buttons.
   const drawRing = (figure, plot, width, chart) => {
     const panel = figure.closest(".panel");
@@ -85,7 +87,7 @@
     const around = 2 * Math.PI * r;
     const ring = html("div", "ring", null, plot);
     const root = svg("svg", { width: size, height: size, role: "img" }, ring);
-    root.setAttribute("aria-label", `${chart.title}: ${chart.labels.map((l, i) => `${l} ${number.format(values[i])}`).join(", ")}`);
+    root.setAttribute("aria-label", `${nameOf(figure, chart)}: ${chart.labels.map((l, i) => `${l} ${number.format(values[i])}`).join(", ")}`);
     const middle = { cx: size / 2, cy: size / 2, r, "stroke-width": thick };
     if (!total) svg("circle", { ...middle, class: "track" }, root);
     const legend = html("div", "legend", null, ring);
@@ -170,7 +172,7 @@
     const left = 12 + 7 * Math.max(...marks.map((t) => format.format(t).length));
     const [right, up, down] = [12, 8, 22];
     const root = svg("svg", { width, height, role: "img", tabindex: "0" }, plot);
-    root.setAttribute("aria-label", `${chart.title}. Use the arrow keys to read values.`);
+    root.setAttribute("aria-label", `${nameOf(figure, chart)}. Use the arrow keys to read values.`);
     const y = (v) => up + (1 - (v - bottom) / (top - bottom)) * (height - up - down);
     const inner = width - left - right;
     const band = inner / labels.length;
@@ -539,7 +541,87 @@
     showTicks(panel);
   });
 
+  // ---------------------------------------------------------------- resize
+  const scrollAtEdge = ({ clientY, movementY }) => {
+    if (clientY < 50 && movementY < 0) window.scrollBy(0, -14);
+    else if (clientY > window.innerHeight - 50 && movementY > 0) window.scrollBy(0, 14);
+  };
+  // Follow the pointer until it is released.
+  const follow = (e, panel, className, move, done = () => {}) => {
+    e.preventDefault();
+    panel.classList.add(className);
+    const end = () => {
+      panel.classList.remove(className);
+      done();
+      document.removeEventListener("pointermove", move);
+      document.removeEventListener("pointerup", end);
+      document.removeEventListener("pointercancel", end);
+    };
+    document.addEventListener("pointermove", move);
+    document.addEventListener("pointerup", end);
+    document.addEventListener("pointercancel", end);
+  };
+  // On the page of a plugin. A layout is saved as a whole instead.
+  const saving = new WeakMap();
+  const sizeOf = (panel) => `${panel.dataset.width} ${panel.dataset.height}`;
+  const saveSize = (panel, wait = 0) => {
+    if (layoutForm) return;
+    clearTimeout(saving.get(panel));
+    saving.set(panel, setTimeout(async () => {
+      const form = new FormData();
+      form.set("csrf", csrf);
+      if (sizeOf(panel) !== panel.dataset.usual) {
+        form.set("width", panel.dataset.width);
+        form.set("height", panel.dataset.height);
+      }
+      try {
+        const response = await fetch(`${url(panel)}/size`, { method: "POST", body: form, keepalive: true });
+        if (leftTheApp(response)) return;
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      } catch {
+        window.majakka.toast({ message: "The size of the panel could not be saved.", level: "error" });
+      }
+    }, wait));
+  };
+  grid.addEventListener("pointerdown", (e) => {
+    const panel = e.target.closest(".panel-resize")?.closest(".panel");
+    if (!panel || e.button !== 0) return;
+    const { gap, row, column } = metrics();
+    const [x, y] = [e.clientX + window.scrollX, e.clientY + window.scrollY];
+    const box = panel.getBoundingClientRect();
+    const before = sizeOf(panel);
+    follow(e, panel, "resizing", (m) => {
+      scrollAtEdge(m);
+      const w = box.width + m.clientX + window.scrollX - x;
+      const h = box.height + m.clientY + window.scrollY - y;
+      resize(panel, Math.round((w + gap) / (column + gap)), Math.round((h + gap) / (row + gap)));
+    }, () => {
+      if (sizeOf(panel) !== before) saveSize(panel);
+    });
+  });
+  const arrow = (e) => ({
+    ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1],
+  })[e.key];
+  grid.addEventListener("keydown", (e) => {
+    const step = arrow(e);
+    if (!step || !e.target.matches(".panel-resize")) return;
+    const panel = e.target.closest(".panel");
+    resize(panel, Number(panel.style.getPropertyValue("--w")) + step[0], Number(panel.dataset.height) + step[1]);
+    saveSize(panel, 400);
+    e.preventDefault();
+  });
+
   if (!layoutForm) {
+    for (const handle of grid.querySelectorAll(".panel-resize")) {
+      handle.title = "Drag to resize, double-click for the usual size";
+    }
+    grid.addEventListener("dblclick", (e) => {
+      const panel = e.target.closest(".panel-resize")?.closest(".panel");
+      if (!panel) return;
+      [panel.dataset.width, panel.dataset.height] = panel.dataset.usual.split(" ");
+      fit();
+      saveSize(panel);
+    });
     new ResizeObserver(fit).observe(grid);
     fit();
     panels().forEach(start);
@@ -624,38 +706,10 @@
     if (from < to) panel.before(...all.slice(from + 1, to + 1));
     else if (from > to) panel.after(...all.slice(to, from));
   };
-  const scrollAtEdge = ({ clientY, movementY }) => {
-    if (clientY < 50 && movementY < 0) window.scrollBy(0, -14);
-    else if (clientY > window.innerHeight - 50 && movementY > 0) window.scrollBy(0, 14);
-  };
-  // Follow the pointer until it is released.
-  const follow = (e, panel, className, move) => {
-    e.preventDefault();
-    panel.classList.add(className);
-    const end = () => {
-      panel.classList.remove(className);
-      document.removeEventListener("pointermove", move);
-      document.removeEventListener("pointerup", end);
-      document.removeEventListener("pointercancel", end);
-    };
-    document.addEventListener("pointermove", move);
-    document.addEventListener("pointerup", end);
-    document.addEventListener("pointercancel", end);
-  };
   grid.addEventListener("pointerdown", (e) => {
     const panel = e.target.closest(".panel");
     if (!editing || !panel || e.button !== 0) return;
-    if (e.target.closest(".panel-resize")) {
-      const { gap, row, column } = metrics();
-      const [x, y] = [e.clientX + window.scrollX, e.clientY + window.scrollY];
-      const box = panel.getBoundingClientRect();
-      follow(e, panel, "resizing", (m) => {
-        scrollAtEdge(m);
-        const w = box.width + m.clientX + window.scrollX - x;
-        const h = box.height + m.clientY + window.scrollY - y;
-        resize(panel, Math.round((w + gap) / (column + gap)), Math.round((h + gap) / (row + gap)));
-      });
-    } else if (e.target.closest(".panel-head") && !e.target.closest(".panel-remove, .panel-settings")) {
+    if (e.target.closest(".panel-head") && !e.target.closest(".panel-remove, .panel-settings")) {
       let last = null; // don't swap back and forth with a panel still under the pointer
       follow(e, panel, "dragging", (m) => {
         scrollAtEdge(m);
@@ -677,19 +731,12 @@
     sync();
   });
   grid.addEventListener("keydown", (e) => {
-    const [dx, dy] = {
-      ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1],
-    }[e.key] ?? [0, 0];
+    const step = arrow(e);
+    if (!editing || !step || !e.target.matches(".panel-move")) return;
     const panel = e.target.closest(".panel");
-    if (!editing || !panel || (!dx && !dy)) return;
-    if (e.target.matches(".panel-resize")) {
-      const drawn = Number(panel.style.getPropertyValue("--w"));
-      resize(panel, drawn + dx, Number(panel.dataset.height) + dy);
-    } else if (e.target.matches(".panel-move")) {
-      const all = panels();
-      const other = all[all.indexOf(panel) + dx + dy];
-      if (other) moveTo(panel, other);
-    } else return;
+    const all = panels();
+    const other = all[all.indexOf(panel) + step[0] + step[1]];
+    if (other) moveTo(panel, other);
     e.preventDefault();
   });
 

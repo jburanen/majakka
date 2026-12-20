@@ -171,6 +171,7 @@ async def plugin_page(request: Request, plugin_id: str, principal: Reader) -> Re
         request,
         "plugin_page.html",
         m=m,
+        sizes=await _rt(request).dashboard.sizes(principal),
         panels=[AvailablePanel(plugin_id, m.long_name, p) for p in m.panels],
     )
 

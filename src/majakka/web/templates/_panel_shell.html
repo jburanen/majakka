@@ -4,7 +4,7 @@
 {% macro shell(p, width, height, placed=none, by='') %}
 {% set title = (placed.title if placed) or p.spec.title %}
 <section class="panel" data-panel="{{ p.key }}" data-title="{{ placed.title if placed else '' }}" data-min-width="{{ p.spec.min_width }}"
-         data-width="{{ width }}" data-height="{{ height }}" data-refresh="{{ p.spec.refresh_seconds or '' }}"
+         data-width="{{ width }}" data-height="{{ height }}" data-usual="{{ p.spec.width }} {{ p.spec.height }}" data-refresh="{{ p.spec.refresh_seconds or '' }}"
          data-settings="{{ (placed.settings if placed else {}) | tojson | forceescape }}" data-shares="{{ p.spec.shares | join(' ') }}"
          style="--w: {{ width }}; --h: {{ height }}" aria-label="{{ title }}">
   <header class="panel-head">

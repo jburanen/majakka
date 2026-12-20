@@ -201,6 +201,17 @@ class DashboardRecord(Base):
     )
 
 
+class PanelSizeRecord(Base):
+    """The size one user gave a panel on the page of its plugin."""
+
+    __tablename__ = "panel_sizes"
+
+    owner: Mapped[str] = mapped_column(String(320), primary_key=True)  # as in DashboardRecord
+    panel: Mapped[str] = mapped_column(String(140), primary_key=True)  # as in Placement
+    width: Mapped[int] = mapped_column(Integer)
+    height: Mapped[int] = mapped_column(Integer)
+
+
 class SidebarRecord(Base):
     """The order one user chose for the sidebar."""
 

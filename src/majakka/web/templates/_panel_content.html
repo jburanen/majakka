@@ -59,7 +59,7 @@
 {% else %}<p class="block muted">{{ b.empty }}</p>{% endif %}
 {% elif b.type == 'chart' %}
 <figure class="block chart" data-chart="{{ b.model_dump_json() }}">
-  <figcaption>{{ b.title }}{% if b.unit and b.kind != 'ring' %} <small class="muted">({{ b.unit }})</small>{% endif %}</figcaption>
+  {% if b.title %}<figcaption>{{ b.title }}{% if b.unit and b.kind != 'ring' %} <small class="muted">({{ b.unit }})</small>{% endif %}</figcaption>{% endif %}
   <div class="plot"></div>
 </figure>
 {% elif b.type == 'diagram' %}

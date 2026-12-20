@@ -69,7 +69,7 @@ Conventions:
 The dashboard consists of panels, from plugins plus a few built in. Each one loads
 separately (`/dashboard/panels/<plugin>/<panel>`), so a slow or broken plugin only
 affects its own panels. Layouts are stored per user and login method, in the
-`dashboards` table.
+`dashboards` table. The sizes of panels on the pages of plugins are in `panel_sizes`.
 
 ## Access control
 

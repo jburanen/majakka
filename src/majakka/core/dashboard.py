@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 
 from majakka.core.auth.models import Principal
-from majakka.core.db import DashboardRecord, Database, JobRecord
+from majakka.core.db import DashboardRecord, Database, JobRecord, PanelSizeRecord
 from majakka.core.inventory import InventoryService
 from majakka.core.jobs import JobStatus, job_title
 from majakka.core.logbook import ActivityLog, AuditLog
@@ -84,13 +84,16 @@ CORE_PANELS = (
 )
 
 
-class Placement(BaseModel):
+class PanelSize(BaseModel):
+    width: int = Field(ge=1, le=GRID_COLUMNS)
+    height: int = Field(ge=1, le=MAX_ROWS)
+
+
+class Placement(PanelSize):
     """One panel on a user's dashboard. List order is screen order. A panel can be there
     more than once if its PanelSpec says so."""
 
     panel: str = Field(max_length=140)  # "<plugin id>/<panel id>"
-    width: int = Field(ge=1, le=GRID_COLUMNS)
-    height: int = Field(ge=1, le=MAX_ROWS)
     title: str = Field(default="", max_length=80)  # in place of the panel's own
     # The values of PanelSpec.settings, as text.
     settings: dict[str, Annotated[str, Field(max_length=500)]] = Field(default_factory=dict)
@@ -270,6 +273,26 @@ class DashboardService:
             await s.delete(rec)
             await s.commit()
         await self._audit.record("dashboard.edit", reset=True)
+
+    # ------------------------------------------------------------------ pages of plugins
+    async def sizes(self, principal: Principal) -> dict[str, PanelSize]:
+        """The sizes this user chose on the pages of plugins, by the key of the panel."""
+        query = select(PanelSizeRecord).where(PanelSizeRecord.owner == principal.key)
+        async with self._db.session() as s:
+            found = (await s.execute(query)).scalars().all()
+        return {r.panel: PanelSize(width=r.width, height=r.height) for r in found}
+
+    async def save_size(
+        self, principal: Principal, panel: AvailablePanel, size: PanelSize | None
+    ) -> None:
+        """``None``: back to the size from the plugin. Not logged: it happens all the time."""
+        async with self._db.session() as s:
+            if size is not None:
+                chosen = size.model_dump()
+                await s.merge(PanelSizeRecord(owner=principal.key, panel=panel.key, **chosen))
+            elif rec := await s.get(PanelSizeRecord, (principal.key, panel.key)):
+                await s.delete(rec)
+            await s.commit()
 
     # ------------------------------------------------------------------ built-in panels
     async def _core_panel(self, panel_id: str) -> PanelContent:

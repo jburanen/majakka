@@ -191,7 +191,7 @@ is there after a restart. `get()` returns `None` or an entry with `value` and `u
 
 With `sidebar=True` the plugin gets an entry in the sidebar, under its long name, or the short one if that does not fit. Its
 page shows all the plugin's [panels](#dashboard-panels), so it needs at least one. Use
-it if people will open the plugin often.
+it if people will open the plugin often. Users can resize the panels there, each for themselves.
 
 ## OS types
 

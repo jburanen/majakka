@@ -8,7 +8,7 @@
   {% if m.uses_hosts and principal.can_write(m.id) %}{{ icon_link('settings', 'Settings', '/plugins/' ~ m.id ~ '/settings') }}{% endif %}
 </div>
 <noscript><p class="flash warn">This page needs JavaScript. The other pages work without it.</p></noscript>
-<div class="dashboard" id="dashboard" data-csrf="{{ csrf }}">
-  {% for p in panels %}{{ shell(p, p.spec.width, p.spec.height) }}{% endfor %}
+<div class="dashboard resizable" id="dashboard" data-csrf="{{ csrf }}">
+  {% for p in panels %}{% set size = sizes.get(p.key, p.spec) %}{{ shell(p, size.width, size.height) }}{% endfor %}
 </div>
 {% endblock %}

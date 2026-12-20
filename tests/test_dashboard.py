@@ -309,6 +309,34 @@ def test_refresh_inventory_from_the_dashboard(client: TestClient) -> None:
 
 
 # ------------------------------------------------------------------ page of a plugin
+def test_sizes_on_the_page_of_a_plugin(setup_client: TestClient, demo: DemoPlugin) -> None:
+    c = setup_client
+
+    def size(**form: Any) -> int:
+        data = {"csrf": csrf_from(c, "/"), **form}
+        return c.post("/dashboard/panels/demo/all/size", data=data).status_code
+
+    def shown() -> str:
+        page = c.get("/plugins/demo").text
+        return page[page.index('data-panel="demo/all"') :].split("data-usual")[0]
+
+    login(c, "reader", READER_PASSWORD)  # read-only is enough
+    usual = shown()
+    assert size(width=7, height=9) == size(width=8, height=9) == 204
+    assert 'data-width="8" data-height="9"' in shown()
+    assert 'data-width="8" data-height="9"' not in c.get("/").text  # the dashboard has its own
+    for bad in ({"width": 13, "height": 1}, {"width": 1, "height": 0}, {"width": 3}):
+        assert size(**bad) == 400
+    assert c.post("/dashboard/panels/demo/all/size").status_code == 400  # no csrf
+    assert c.post("/dashboard/panels/demo/nope/size", data={"csrf": "x"}).status_code >= 400
+    c.cookies.clear()
+    login(c, "admin", ADMIN_PASSWORD)
+    assert shown() == usual
+    c.cookies.clear()
+    login(c, "reader", READER_PASSWORD)
+    assert size() == 204 and shown() == usual
+
+
 def test_plugins_can_have_a_page_in_the_sidebar(client: TestClient, demo: DemoPlugin) -> None:
     page = client.get("/plugins/demo").text
     assert page.count('aria-current="page"') == 1  # and not Plugins too

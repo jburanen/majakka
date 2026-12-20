@@ -10,6 +10,15 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.1.19] - 2026-12-20
+
+### Added
+- [core] The panels on the page of a plugin can be resized, by their corner or with the arrow keys. Each user has their own
+  sizes, saved at once. A double click on the corner brings back the usual size.
+
+### Changed
+- [modular:apt] 0.3.2: the rings no longer have a subtitle.
+
 ## [0.1.18] - 2026-12-19
 
 ### Added

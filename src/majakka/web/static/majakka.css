@@ -177,7 +177,10 @@ tbody tr:hover { background: var(--hover); }
 .editing .panel-move { cursor: grab; }
 .editing .panel-body { pointer-events: none; opacity: .75; }
 .panel-resize { position: absolute; right: 0; bottom: 0; cursor: nwse-resize; touch-action: none; }
-.editing .panel.dragging, .editing .panel.resizing { border: 1px solid var(--accent); box-shadow: 0 0 1.5rem var(--shadow); user-select: none; }
+.resizable .panel-resize { display: block; opacity: 0; }
+.resizable .panel:hover .panel-resize, .resizable .panel-resize:focus-visible, .resizable .resizing .panel-resize { opacity: 1; }
+@media (hover: none) { .resizable .panel-resize { opacity: .6; } }
+.panel.dragging, .panel.resizing { border: 1px solid var(--accent); box-shadow: 0 0 1.5rem var(--shadow); user-select: none; }
 .dragging .panel-head, .dragging .panel-move { cursor: grabbing; }
 .panel dialog { width: min(26rem, 90vw); margin: auto; color: var(--fg); }
 .panel dialog::backdrop { background: var(--shadow); }

@@ -167,7 +167,7 @@ class Chart(_Strict):
 
     type: Literal["chart"] = "chart"
     kind: Literal["line", "area", "bar", "ring"] = "line"
-    title: str
+    title: str  # may be empty if the title of the panel says enough
     labels: list[str] = Field(min_length=1, max_length=1000)
     series: list[Series] = Field(min_length=1, max_length=MAX_SERIES)
     unit: str = ""  # e.g. "%", "GB"
