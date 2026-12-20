@@ -7,14 +7,14 @@
 {% if p %}
 {% set look = ping_looks[p.state.value] %}
 {% set hint = {'up': 'Answers' ~ (' in ' ~ p.latency_ms ~ ' ms' if p.latency_ms is not none else '') ~ '.', 'down': (p.message or 'No reply').rstrip('.') ~ '.', 'waiting': 'No result yet.', 'unavailable': p.message.rstrip('.') ~ '.'}[p.state.value] ~ (' Checked ' ~ (p.checked_at | utc) ~ '.' if p.checked_at else '') %}
-<span class="{{ look[0] }}" role="img" title="{{ hint }}" aria-label="{{ hint }}">{{ look[1] }}</span>
+<span class="{{ look[0] }}" role="img" title="{{ hint }}" aria-label="{{ hint }}" data-local-title>{{ look[1] }}</span>
 {% else %}<span class="muted" title="Ping is off for this host.">off</span>{% endif %}
 {% endmacro %}
 {% set access_looks = {'working': ('dot ok', ''), 'refused': ('dot bad', ''), 'unknown': ('muted', '?'), 'not_applicable': ('muted', 'n/a')} %}
 {% macro last_known(s) %}
 {% set look = access_looks[s.state.value] %}
 {% set hint = s.message ~ (' Tested ' ~ (s.checked_at | utc) ~ '.' if s.checked_at else '') ~ (' Last attempt ' ~ (s.attempted_at | utc) ~ ': ' ~ s.attempt if s.attempt else '') %}
-<span class="{{ look[0] }}" role="img" title="{{ hint }}" aria-label="{{ hint }}">{{ look[1] }}</span>
+<span class="{{ look[0] }}" role="img" title="{{ hint }}" aria-label="{{ hint }}" data-local-title>{{ look[1] }}</span>
 {% endmacro %}
 {% set writer = principal.can_write() %}
 <div class="page-head">

@@ -11,6 +11,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from conftest import ADMIN_PASSWORD, csrf_from, login
+from majakka import web
 from majakka.core import logbook
 from majakka.core.auth.models import RoleMapping
 from majakka.core.auth.providers import ProviderType
@@ -297,3 +298,29 @@ def test_times_are_marked_for_the_browsers_time_zone(client: TestClient) -> None
     assert len(times) >= 2  # the oldest entry, and each row
     for machine, text in times:
         assert datetime.fromisoformat(machine).strftime("%Y-%m-%d %H:%M:%S UTC") == text
+
+
+def test_no_page_shows_utc_to_the_browser(client: TestClient) -> None:
+    """Every time is marked for majakka.js, in texts and in tooltips."""
+    host = {"name": "box", "address": "192.0.2.10", "os_type": "linux", "ping": True, "tags": []}
+    settings = {"username": "majakka", "auth": "password", "password": "CHANGEME"}
+    assert client.post("/api/hosts", json={**host, "settings": settings}).status_code < 300
+    client.portal.call(_rt(client).pings.check_all)  # type: ignore[union-attr]
+    time = r"\d{4}-\d\d-\d\d[ T]\d\d:\d\d"
+    shown = 0
+    for path in ("/hosts", "/settings/auth", "/audit", "/activity"):
+        r = client.get(path)
+        assert r.status_code == 200
+        marked = r"<time [^>]*data-local-time>[^<]*</time>|<[^>]* data-local-title>"
+        shown += len(re.findall(time, r.text))
+        assert not re.search(time, re.sub(marked, "", r.text)), path
+    assert shown
+
+
+def test_templates_do_not_format_times_themselves() -> None:
+    templates = Path(web.__file__).parent / "templates"
+    for file in templates.rglob("*.html"):
+        text = file.read_text(encoding="utf-8")
+        assert ".strftime(" not in text, file.name
+        if re.search(r"\| *utc\b", text):
+            assert "data-local-title" in text, file.name

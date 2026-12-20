@@ -57,7 +57,7 @@
     <thead><tr><th>Type</th><th>Fingerprint</th><th>Added</th>{% if writer %}<th></th>{% endif %}</tr></thead>
     <tbody>
     {% for k in stored %}
-      <tr><td>{{ k.algorithm }}</td><td><code>{{ k.fingerprint }}</code></td><td class="nowrap">{{ k.added_at | utc }}</td>
+      <tr><td>{{ k.algorithm }}</td><td><code>{{ k.fingerprint }}</code></td><td class="nowrap">{{ k.added_at | local_time }}</td>
         {% if writer %}<td><form method="post" action="/hosts/{{ host.id }}/host-keys/{{ k.id }}/delete" data-confirm="Delete this host key?">
           <input type="hidden" name="csrf" value="{{ csrf }}">
           <button type="submit" class="secondary" aria-label="Delete the {{ k.algorithm }} key">Delete</button></form></td>{% endif %}</tr>

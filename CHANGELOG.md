@@ -10,6 +10,13 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.1.15] - 2026-12-19
+
+### Changed
+- [core] All times in the web UI are in the browser's time zone: also those of jobs, SSH host keys, the last sign-in of
+  users, the panels of plugins, and the tooltips on the Hosts page. The logs no longer show UTC when you hover over a
+  time. The API still returns UTC.
+
 ## [0.1.14] - 2026-12-19
 
 ### Added

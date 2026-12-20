@@ -13,8 +13,8 @@
       <td>{{ status(j.status) }}</td>
       <td>{{ j.params.get('hosts', []) | length }}</td>
       <td>{{ j.requested_by or '-' }}</td>
-      <td>{{ j.created_at | utc }}</td>
-      <td>{{ j.finished_at | utc }}</td>
+      <td>{{ j.created_at | local_time }}</td>
+      <td>{{ j.finished_at | local_time }}</td>
     </tr>
   {% endfor %}
   </tbody>

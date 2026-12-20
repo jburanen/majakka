@@ -187,8 +187,10 @@ Entries older than the retention limit (90 days by default, set on the page of e
 log, 0 = forever) are deleted at startup and every six hours. With SQLite the
 freed space is reused, but the database file itself does not shrink.
 
-Times are stored in UTC. The page shows them in the browser's time zone; the API
-returns UTC.
+Times are stored in UTC, and the API returns UTC. The web UI shows all times in the
+browser's time zone: templates use the `local_time` filter, or `utc` in the title of an
+element with `data-local-title`, and `majakka.js` converts them. Plugins put a `datetime`
+in a table cell of a panel, not a formatted time in a text.
 
 Behind a reverse proxy, the address comes from the `X-Forwarded-For` header. The
 sign-in lockout uses the same address. **Settings → Reverse proxy** sets which

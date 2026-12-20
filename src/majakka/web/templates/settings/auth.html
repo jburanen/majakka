@@ -41,7 +41,7 @@
         <td>{{ u.display_name }}</td>
         <td>{{ Role(u.role).label }}</td>
         <td>{% if u.break_glass %}break-glass {% endif %}{% if u.disabled %}<span class="warn">disabled</span>{% endif %}</td>
-        <td>{{ u.last_login_at.strftime('%Y-%m-%d %H:%M') if u.last_login_at else 'never' }}</td>
+        <td>{{ u.last_login_at | local_time if u.last_login_at else 'never' }}</td>
       </tr>
     {% endfor %}
     </tbody>

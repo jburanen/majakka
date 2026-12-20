@@ -16,9 +16,9 @@
   <dl class="facts">
     <div><dt>Job</dt><dd><code>{{ job.id }}</code></dd></div>
     <div><dt>Requested by</dt><dd>{{ job.requested_by or '-' }}</dd></div>
-    <div><dt>Created</dt><dd>{{ job.created_at | utc }}</dd></div>
-    <div><dt>Started</dt><dd>{{ job.started_at | utc }}</dd></div>
-    <div><dt>Finished</dt><dd>{{ job.finished_at | utc }}</dd></div>
+    <div><dt>Created</dt><dd>{{ job.created_at | local_time }}</dd></div>
+    <div><dt>Started</dt><dd>{{ job.started_at | local_time }}</dd></div>
+    <div><dt>Finished</dt><dd>{{ job.finished_at | local_time }}</dd></div>
   </dl>
   {% if job.error %}<div class="flash error">{{ job.error }}</div>{% endif %}
   {% if active %}<p class="help">This page reloads until the job finishes.</p>{% endif %}

@@ -10,6 +10,7 @@ from typing import Any
 from fastapi import Request
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
+from markupsafe import Markup
 
 from majakka import __version__
 from majakka.core.auth.models import Role
@@ -31,14 +32,27 @@ NAV_COOKIE = "majakka_nav"
 
 
 def utc_time(value: datetime | None) -> str:
-    """Timestamps are stored in UTC; SQLite returns them without a timezone."""
+    """Timestamps are stored in UTC; SQLite returns them without a timezone.
+
+    Use it only in the title of an element with ``data-local-title``, where
+    majakka.js changes it to the browser's time zone. Elsewhere use ``local_time``."""
     if value is None:
         return "-"
     aware = value if value.tzinfo else value.replace(tzinfo=UTC)
     return aware.astimezone(UTC).strftime("%Y-%m-%d %H:%M:%S UTC")
 
 
+def local_time(value: datetime | None) -> str:
+    """A time that majakka.js shows in the browser's time zone. Without it, it stays in UTC."""
+    text = utc_time(value)
+    if value is None:
+        return text
+    machine = text.removesuffix(" UTC").replace(" ", "T") + "Z"
+    return Markup('<time datetime="{}" data-local-time>{}</time>').format(machine, text)
+
+
 templates.env.filters["utc"] = utc_time
+templates.env.filters["local_time"] = local_time
 
 
 async def render(

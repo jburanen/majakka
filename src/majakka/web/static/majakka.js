@@ -132,19 +132,32 @@
     input.value = window.location.origin;
   }
 
-  // <time data-local-time>: from UTC to the browser's time zone. UTC stays as the tooltip.
-  for (const el of document.querySelectorAll("time[data-local-time]")) {
-    const at = new Date(el.dateTime);
-    if (Number.isNaN(at.getTime())) continue;
-    const two = (n) => String(n).padStart(2, "0");
+  // Times come from the server in UTC. Show them in the browser's time zone: the text of
+  // <time data-local-time>, and any time in the tooltip of an element with data-local-title.
+  const two = (n) => String(n).padStart(2, "0");
+  const zoneName = new Intl.DateTimeFormat(undefined, { timeZoneName: "short" });
+  const localTime = (at) => {
     const date = [at.getFullYear(), two(at.getMonth() + 1), two(at.getDate())].join("-");
     const time = [at.getHours(), at.getMinutes(), at.getSeconds()].map(two).join(":");
-    const zone = new Intl.DateTimeFormat(undefined, { timeZoneName: "short" })
-      .formatToParts(at)
-      .find((p) => p.type === "timeZoneName");
-    el.title = el.textContent;
-    el.textContent = `${date} ${time} ${zone?.value ?? ""}`.trim();
-  }
+    const zone = zoneName.formatToParts(at).find((p) => p.type === "timeZoneName");
+    return `${date} ${time} ${zone?.value ?? ""}`.trim();
+  };
+  const localTimes = (root) => {
+    for (const el of root.querySelectorAll("time[data-local-time]")) {
+      const at = new Date(el.dateTime);
+      if (!Number.isNaN(at.getTime())) el.textContent = localTime(at);
+    }
+    for (const el of root.querySelectorAll("[data-local-title]")) {
+      for (const name of ["title", "aria-label"]) {
+        const text = el.getAttribute(name);
+        if (!text) continue;
+        el.setAttribute(name, text.replace(/(\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d) UTC/g,
+          (_, date, time) => localTime(new Date(`${date}T${time}Z`))));
+      }
+    }
+  };
+  localTimes(document);
+  window.majakka = { ...window.majakka, localTimes }; // for contents that are loaded later
 
   // The host form has the settings of every OS type: show those of the chosen one,
   // and fields with data-when only for the choices they belong to.

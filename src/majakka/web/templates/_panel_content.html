@@ -5,7 +5,7 @@
 {% macro cell(c) -%}
   {%- if c is none %}-
   {%- elif c is string or c is number %}{{ c }}
-  {%- elif c.strftime is defined %}<span class="nowrap">{{ c | utc }}</span>
+  {%- elif c.strftime is defined %}<span class="nowrap">{{ c | local_time }}</span>
   {%- elif c.status %}{{ mark(c.status, linked(c.href, c.text)) }}
   {%- else %}{{ linked(c.href, c.text) }}{% endif -%}
 {%- endmacro %}

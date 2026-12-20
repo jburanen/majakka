@@ -273,6 +273,7 @@
       const open = [...body.querySelectorAll("details")].map((d) => d.open);
       const scroll = body.scrollTop;
       body.innerHTML = await response.text(); // rendered and escaped by the server
+      window.majakka.localTimes(body);
       body.querySelectorAll("details").forEach((d, i) => (d.open = open[i] ?? false));
       body.querySelectorAll(".chart").forEach(drawChart);
       body.scrollTop = scroll;
