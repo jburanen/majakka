@@ -75,12 +75,11 @@ async def render(
     show_idp_nudge = bool(
         principal and principal.can_write() and not await rt.auth.has_external_provider()
     )
-    manifests = [p.instance.manifest for p in rt.plugins.plugins.values()]
     nav = []
     if principal:
         async with rt.db.session() as s:
             order = await s.get(SidebarRecord, principal.key)
-        nav = nav_for(principal, manifests, order.entries if order else None)
+        nav = nav_for(principal, rt.plugin_switch.sidebar(), order.entries if order else None)
     settings_nav = settings_for(principal) if principal else []
     return templates.TemplateResponse(
         request,

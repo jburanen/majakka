@@ -38,6 +38,7 @@ from majakka.core.plugins import (
 )
 from majakka.core.plugins.manager import LoadedPlugin, PluginManager
 from majakka.web.diagram import layout as diagram_layout
+from majakka.web.tables import table_page
 
 EVIL = "<script>alert(1)</script>"
 
@@ -47,6 +48,7 @@ ICON = "<path d='M4 4h16'/>"
 
 class DemoPlugin(Plugin):
     manifest = PluginManifest(
+        author="Someone",
         icon=ICON,
         id="demo",
         short_name="demo",
@@ -224,6 +226,29 @@ def test_a_panel_more_than_once_with_its_own_settings(client: TestClient, demo: 
     assert " big=true" in client.get(url).text  # the defaults
 
 
+def test_resize_one_panel_of_the_dashboard(client: TestClient, demo: DemoPlugin) -> None:
+    def resize(**form: Any) -> int:
+        data = {"csrf": csrf_from(client, "/"), **form}
+        return client.post("/dashboard/size", data=data).status_code
+
+    jobs = {"panel": "_core/jobs", "width": 5, "height": 7}
+    assert resize(place=1, **jobs) == 204  # also if it was still the default layout
+    assert 'data-width="5" data-height="7"' in client.get("/").text
+    assert _shown(client) == ["_core/overview", "_core/jobs", "_core/hosts"]
+    # Another tab has moved it, or it is gone.
+    assert resize(place=0, **jobs) == resize(place=9, **jobs) == resize(place=-1, **jobs) == 409
+    for bad in ({"width": 13}, {"height": 0}, {"height": ""}):
+        assert resize(place=1, **(jobs | bad)) == 400
+    assert resize(**jobs) == 400
+    assert client.post("/dashboard/size", data={"place": 1, **jobs}).status_code == 400  # no csrf
+    # A panel of a plugin that is off now stays.
+    _save(client, ("demo/all", 6, 4), ("_core/jobs", 6, 4))
+    loaded = _plugins(client).pop("demo")
+    assert resize(place=0, **jobs) == 204
+    _plugins(client)["demo"] = loaded
+    assert sorted(_shown(client)) == ["_core/jobs", "demo/all"]
+
+
 def test_saving_needs_sign_in_and_csrf(client: TestClient) -> None:
     assert client.post("/dashboard/layout", data={"layout": "[]"}).status_code == 400
     assert client.post("/dashboard/reset").status_code == 400
@@ -308,6 +333,12 @@ def test_refresh_inventory_from_the_dashboard(client: TestClient) -> None:
     assert r.json()["toast"]["message"] == "Inventory refreshed: 1 host(s)."
 
 
+def test_buttons_in_rows_are_checked_too() -> None:
+    table = Table(columns=["a", ""], rows=[["x", Button(action="go", label="Go")]], search=True)
+    assert [b.action for b in PanelContent(blocks=[table]).buttons()] == ["go"]
+    assert table_page(table, 0, {"search.0": "go"}).total == 0  # the label is not searched
+
+
 # ------------------------------------------------------------------ page of a plugin
 def test_sizes_on_the_page_of_a_plugin(setup_client: TestClient, demo: DemoPlugin) -> None:
     c = setup_client
@@ -365,6 +396,7 @@ def test_rings() -> None:
 async def test_declared_panels_must_be_implemented() -> None:
     class NoPanel(Plugin):
         manifest = PluginManifest(
+            author="Someone",
             icon=ICON,
             id="no_panel",
             short_name="x1",
@@ -375,6 +407,7 @@ async def test_declared_panels_must_be_implemented() -> None:
 
     class NoAction(Plugin):
         manifest = PluginManifest(
+            author="Someone",
             icon=ICON,
             id="no_action",
             short_name="x1",
@@ -400,6 +433,7 @@ async def test_declared_panels_must_be_implemented() -> None:
         lambda: PanelSpec(id="a", title="A", min_width=5),
         lambda: PanelSpec(id="a", title="A", min_widht=300),
         lambda: PluginManifest(
+            author="Someone",
             icon=ICON,
             id="xx",
             short_name="x1",
@@ -408,6 +442,7 @@ async def test_declared_panels_must_be_implemented() -> None:
             panels=[PanelSpec(id="a", title="A")] * 2,
         ),
         lambda: PluginManifest(  # the button's action is not declared
+            author="Someone",
             icon=ICON,
             id="xx",
             short_name="xx",
@@ -416,9 +451,17 @@ async def test_declared_panels_must_be_implemented() -> None:
             panels=[PanelSpec(id="a", title="A", actions=["go"])],
         ),
         lambda: PluginManifest(  # a page needs panels
-            icon=ICON, id="xx", short_name="xx", long_name="x", version="1", sidebar=True
+            author="Someone",
+            icon=ICON,
+            id="xx",
+            short_name="xx",
+            long_name="x",
+            version="1",
+            sidebar=True,
         ),
-        lambda: PluginManifest(icon=ICON, id="xx", short_name="a.b", long_name="x", version="1"),
+        lambda: PluginManifest(
+            author="Someone", icon=ICON, id="xx", short_name="a.b", long_name="x", version="1"
+        ),
         lambda: Stat(label="x", value=1, href="javascript:alert(1)"),
         lambda: Stat(label="x", value=1, href="//evil.example"),
         lambda: Table(columns=["a"], rows=[["1", "2"]]),

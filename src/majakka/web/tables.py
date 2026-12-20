@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
-from majakka.core.plugins import Cell, Table
+from majakka.core.plugins import Button, Cell, Table
 
 
 @dataclass(frozen=True)
@@ -20,7 +20,7 @@ class TablePage:
 
 
 def _text(cell: Any) -> str:
-    if cell is None or isinstance(cell, datetime):
+    if cell is None or isinstance(cell, datetime | Button):
         return ""  # times are shown in the browser's time zone, which is not known here
     return cell.text if isinstance(cell, Cell) else str(cell)
 

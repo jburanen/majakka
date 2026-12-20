@@ -10,6 +10,31 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.1.20] - 2026-12-20
+
+### Added
+- [core] Plugin API 6.0 (breaking): every plugin has to name its `author` in the manifest. Plugins written for
+  API 5 do not load until they have one, and `api_version="6.0"`.
+- [core] Also new in API 6.0: buttons in the rows of a table, the time of the last run in the tooltip of a button
+  (`Button.last`), and panels that shrink to their content (`PanelSpec.fit`).
+- [core] Every plugin has a settings page, also one without settings or that is disabled. It starts with a summary: the
+  description, author, source and actions. Read-only users can open it too.
+- [core] The Plugins page has a button for each plugin to show it in the sidebar or not, for all users. Also in the API as
+  `PUT /api/plugins/{id}/sidebar`.
+
+### Changed
+- [core] The Plugins page shows the author of each plugin in place of its tier, or "core". The descriptions and actions are
+  on the settings pages.
+- [core] The panels on the dashboard can be resized at any time, as on the pages of plugins.
+- [core] The button to collapse the sidebar is at its top. A collapsed sidebar opens over the page while the mouse is in it.
+- [core] The button to sign out is next to the name of the user. If the full name does not fit, only the given name is shown.
+- [modular:apt] 0.3.3: the table of pending updates is called By Host and is only as large as its content. The number of
+  updates is next to the name of the host. Each host has its own button to check for updates, with the time of the last
+  check as its tooltip, in place of the button for all hosts.
+
+### Removed
+- [modular:apt] The filters above that table. The rings still filter it.
+
 ## [0.1.19] - 2026-12-20
 
 ### Added

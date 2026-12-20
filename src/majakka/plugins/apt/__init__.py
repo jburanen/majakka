@@ -139,11 +139,12 @@ class AptPlugin(Plugin):
         short_name="APT",
         long_name="Debian APT",
         icon='<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9"/>',
-        version="0.3.2",
+        version="0.3.3",
+        author="Majakka contributors",
         source_url="https://github.com/jburanen/majakka/tree/main/src/majakka/plugins/apt",
         description="Find, install, update and remove packages with apt over SSH.",
         tier=PluginTier.CORE,
-        api_version="5.2",
+        api_version="6.0",
         uses_hosts=True,
         default_tag="apt",
         sidebar=True,
@@ -223,11 +224,12 @@ class AptPlugin(Plugin):
             ),
             _overview(
                 "pending",
-                "Pending apt updates",
-                "A table of the hosts. The rings filter it, if they are on the same page.",
+                "By Host",
+                "A table of the hosts and their updates. The rings on the same page filter it.",
                 min_width=480,
                 width=12,
                 height=6,
+                fit=True,
                 shares=["type", "size"],
                 actions=["check"],
             ),
@@ -509,9 +511,7 @@ class AptPlugin(Plugin):
             if panel_id == "numbers":
                 return pages.numbers(states)
             if panel_id == "pending":
-                return pages.overview(
-                    states, ",".join(sorted(tags)), view, self._in_progress(hosts)
-                )
+                return pages.overview(states, view, self._in_progress(hosts))
             return pages.ring(states, "type" if panel_id == "types" else "size")
         chosen = next((h for h in hosts if h.id == view.get("host")), None)
         shown = [chosen] if chosen else hosts
@@ -535,8 +535,6 @@ class AptPlugin(Plugin):
         at = params.get("host", pages.ALL)
         if at != pages.ALL:
             hosts = [h for h in hosts if h.id == at]
-        if tags := _tags(params.get("tags", "")):
-            hosts = [h for h in hosts if tags & _tags(",".join(h.tags))]
         if not hosts:
             return ActionResult(
                 ok=False,

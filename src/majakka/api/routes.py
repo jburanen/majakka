@@ -86,6 +86,7 @@ async def list_plugins(rt: RuntimeDep) -> dict[str, Any]:
                 "version": f.manifest.version,
                 "tier": f.tier,
                 "source": f.source,
+                "author": f.manifest.author,
                 "source_url": f.manifest.source_url,
             }
             for i, f in rt.plugins.found.items()
@@ -127,6 +128,24 @@ async def set_plugin_enabled(
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from exc
     return {"enabled": plugin_id in rt.plugins.plugins}
+
+
+class SidebarRequest(BaseModel):
+    shown: bool
+
+
+@router.put("/plugins/{plugin_id}/sidebar")
+async def set_plugin_in_sidebar(
+    plugin_id: str, body: SidebarRequest, rt: RuntimeDep
+) -> dict[str, bool]:
+    """Show the page of a plugin in the sidebar, or not. For all users."""
+    if plugin_id not in rt.plugins.found:
+        raise HTTPException(404, "plugin not found")
+    try:
+        await rt.plugin_switch.show(plugin_id, body.shown)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    return {"shown": rt.plugin_switch.in_sidebar(plugin_id)}
 
 
 class HostInfo(Host):

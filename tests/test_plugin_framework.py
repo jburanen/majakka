@@ -48,6 +48,7 @@ GO = Button(action="go", label="Go")
 
 class Lab(Plugin):
     manifest = PluginManifest(
+        author="Someone",
         icon="<path d='M4 4h16'/>",
         id="lab",
         short_name="lab",
@@ -282,8 +283,8 @@ def test_mistakes_in_blocks_are_reported(make: Any) -> None:
 DROPIN = """
 from majakka.core.plugins import Plugin, PluginManifest, PluginTier
 class P(Plugin):
-    manifest = PluginManifest(icon="<path d='M4 4h16'/>", id="{id}", short_name="{id}x",
-        long_name="From elsewhere", version="9", tier=PluginTier.CORE)
+    manifest = PluginManifest(author="Someone", icon="<path d='M4 4h16'/>", id="{id}",
+        short_name="{id}x", long_name="From elsewhere", version="9", tier=PluginTier.CORE)
 PLUGIN = P
 """
 
@@ -305,6 +306,7 @@ def test_core_plugins_cannot_be_replaced_or_imitated(settings: Settings, tmp_pat
 def test_another_plugin_can_do_the_work_of_a_core_plugin(client: TestClient) -> None:
     class OtherApt(Plugin):
         manifest = PluginManifest(
+            author="Someone",
             icon="<path d='M4 4h16'/>",
             id="other_apt",
             short_name="apt",
@@ -401,6 +403,33 @@ def test_shipped_plugins_have_a_readme_and_a_source(client: TestClient) -> None:
             PluginManifest(**{**Lab.manifest.model_dump(), "source_url": bad})
 
 
+def test_every_plugin_names_its_author(client: TestClient, lab: Lab) -> None:
+    given = Lab.manifest.model_dump()
+    for bad in ("", " ", "Core", "x" * 81):
+        with pytest.raises(ValidationError):
+            PluginManifest(**{**given, "author": bad})
+    del given["author"]
+    with pytest.raises(ValidationError, match="author"):
+        PluginManifest(**given)
+    page = client.get("/plugins").text
+    assert "<td>core</td>" in page and "<td>Someone</td>" in page
+
+
+def test_every_plugin_has_a_settings_page(client: TestClient) -> None:
+    page = client.get("/plugins/apt/settings").text
+    url = "https://github.com/jburanen/majakka/tree/main/src/majakka/plugins/apt"
+    assert f">{url}</a>" in page and "Majakka contributors" in page
+    assert "<code>apt.check</code>" in page and "Refresh the package lists" in page
+    assert 'name="tag"' in page
+    page = client.get("/plugins/static_inventory/settings").text
+    assert "has no settings" in page and "has no actions" in page and 'name="tag"' not in page
+    _switch(client, "apt", False)
+    page = client.get("/plugins/apt/settings").text
+    assert "not in use now" in page and "<code>apt.check</code>" in page
+    assert 'href="/plugins/apt/settings"' in client.get("/plugins").text
+    assert client.get("/plugins/nope/settings").status_code == 404
+
+
 def test_readers_cannot_switch_plugins(reader_client: TestClient) -> None:
     page = reader_client.get("/plugins").text
     assert "/enabled" not in page and 'title="Enabled"' in page
@@ -431,6 +460,7 @@ def test_not_while_it_works_or_others_need_it(client: TestClient, lab: Lab) -> N
 
     class Needy(Plugin):
         manifest = PluginManifest(
+            author="Someone",
             icon="<path d='M4 4h16'/>",
             id="needy",
             short_name="needy",

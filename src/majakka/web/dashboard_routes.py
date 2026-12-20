@@ -123,6 +123,23 @@ async def panel_size(request: Request, source: str, panel: str, principal: Reade
     return Response(status_code=204)
 
 
+@router.post("/dashboard/size")
+async def resize(request: Request, principal: Reader) -> Response:
+    """The size of one panel on the dashboard: the one at ``place``, from 0."""
+    await verify_csrf(request)
+    form = await request.form()
+    try:
+        place = TypeAdapter(int).validate_python(form.get("place"))
+        size = PanelSize.model_validate({k: form.get(k) for k in ("width", "height")})
+    except ValidationError as exc:
+        raise HTTPException(400, "the size is not valid") from exc
+    try:
+        await _rt(request).dashboard.resize(principal, place, str(form.get("panel", "")), size)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    return Response(status_code=204)
+
+
 @router.post("/dashboard/layout")
 async def save_layout(request: Request, principal: Reader) -> Response:
     await verify_csrf(request)

@@ -1,6 +1,7 @@
 // Dashboard: loads panel contents, draws charts, and lets users arrange panels.
 // The pages of plugins use it too. They have no layout form: only the size of a panel
-// can be changed there, at any time, and is saved at once.
+// can be changed there. On both, that works at any time and is saved at once, except while
+// customizing the dashboard.
 (() => {
   const grid = document.getElementById("dashboard");
   const COLUMNS = 12;
@@ -11,6 +12,8 @@
   const url = (panel) => `/dashboard/panels/${panel.dataset.panel}`;
   const clamp = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
   let editing = false;
+  const loaded = new WeakSet(); // panels that have shown their contents
+  const searching = (panel) => Object.entries(viewOf(panel)).some(([k, v]) => k.startsWith("search.") && v);
 
   // ---------------------------------------------------------------- sizes
   // A panel keeps the width its user chose, but is drawn wider when that many
@@ -23,11 +26,29 @@
   };
   const minColumns = (panel, { gap, column }) =>
     clamp(Math.ceil((Number(panel.dataset.minWidth) + gap) / (column + gap) - 0.001), 1, COLUMNS);
+  const sizeOf = (panel) => `${panel.dataset.width} ${panel.dataset.height}`;
   const fit = () => {
     const m = metrics();
     for (const p of panels()) {
-      p.style.setProperty("--w", Math.max(Number(p.dataset.width), minColumns(p, m)));
+      const drawn = p.style.getPropertyValue("--w");
+      const width = Math.max(Number(p.dataset.width), minColumns(p, m));
+      // PanelSpec.fit: at its usual size, a panel is only as large as its content.
+      const shrink = "fit" in p.dataset && loaded.has(p) && sizeOf(p) === p.dataset.usual
+        && !p.classList.contains("resizing");
+      const again = shrink && p.classList.contains("fitted");
+      p.classList.toggle("fitted", shrink);
+      p.style.setProperty("--w", width);
       p.style.setProperty("--h", p.dataset.height);
+      if (!shrink) continue;
+      if (again && searching(p)) {
+        p.style.setProperty("--w", drawn); // not narrower with every letter
+      } else {
+        p.classList.add("measuring");
+        const columns = Math.ceil((p.offsetWidth + m.gap) / (m.column + m.gap) - 0.001);
+        p.classList.remove("measuring");
+        p.style.setProperty("--w", clamp(columns, minColumns(p, m), width));
+      }
+      p.style.setProperty("--h", Math.ceil((p.offsetHeight + m.gap) / (m.row + m.gap) - 0.001));
     }
   };
   const resize = (panel, width, height) => {
@@ -438,6 +459,8 @@
       restore();
       showTicks(panel);
       window.majakka.localTimes(body);
+      loaded.add(panel);
+      if ("fit" in panel.dataset) fit();
       body.querySelectorAll("details").forEach((d, i) => (d.open = open[i] ?? false));
       body.querySelectorAll(".chart").forEach(drawChart);
       if (segment) body.querySelector(`button[data-segment="${CSS.escape(segment)}"]`)?.focus({ preventScroll: true });
@@ -561,25 +584,29 @@
     document.addEventListener("pointerup", end);
     document.addEventListener("pointercancel", end);
   };
-  // On the page of a plugin. A layout is saved as a whole instead.
+  // While customizing, the size is part of a layout that is not saved yet.
   const saving = new WeakMap();
-  const sizeOf = (panel) => `${panel.dataset.width} ${panel.dataset.height}`;
   const saveSize = (panel, wait = 0) => {
-    if (layoutForm) return;
     clearTimeout(saving.get(panel));
+    if (editing) return;
+    const place = panels().indexOf(panel); // the same panel can be on the dashboard twice
     saving.set(panel, setTimeout(async () => {
       const form = new FormData();
       form.set("csrf", csrf);
-      if (sizeOf(panel) !== panel.dataset.usual) {
+      if (layoutForm) {
+        form.set("place", place);
+        form.set("panel", panel.dataset.panel);
+      }
+      if (layoutForm || sizeOf(panel) !== panel.dataset.usual) {
         form.set("width", panel.dataset.width);
         form.set("height", panel.dataset.height);
       }
       try {
-        const response = await fetch(`${url(panel)}/size`, { method: "POST", body: form, keepalive: true });
+        const response = await fetch(layoutForm ? "/dashboard/size" : `${url(panel)}/size`, { method: "POST", body: form, keepalive: true });
         if (leftTheApp(response)) return;
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
       } catch {
-        window.majakka.toast({ message: "The size of the panel could not be saved.", level: "error" });
+        window.majakka.toast({ message: "The size of the panel could not be saved. Reload the page and try again.", level: "error" });
       }
     }, wait));
   };
@@ -596,6 +623,7 @@
       const h = box.height + m.clientY + window.scrollY - y;
       resize(panel, Math.round((w + gap) / (column + gap)), Math.round((h + gap) / (row + gap)));
     }, () => {
+      fit();
       if (sizeOf(panel) !== before) saveSize(panel);
     });
   });
@@ -606,22 +634,21 @@
     const step = arrow(e);
     if (!step || !e.target.matches(".panel-resize")) return;
     const panel = e.target.closest(".panel");
-    resize(panel, Number(panel.style.getPropertyValue("--w")) + step[0], Number(panel.dataset.height) + step[1]);
+    resize(panel, Number(panel.style.getPropertyValue("--w")) + step[0],
+      Number(panel.style.getPropertyValue("--h")) + step[1]);
     saveSize(panel, 400);
     e.preventDefault();
   });
 
+  grid.addEventListener("dblclick", (e) => {
+    const panel = e.target.closest(".panel-resize")?.closest(".panel");
+    if (!panel) return;
+    [panel.dataset.width, panel.dataset.height] = panel.dataset.usual.split(" ");
+    fit();
+    saveSize(panel);
+  });
+
   if (!layoutForm) {
-    for (const handle of grid.querySelectorAll(".panel-resize")) {
-      handle.title = "Drag to resize, double-click for the usual size";
-    }
-    grid.addEventListener("dblclick", (e) => {
-      const panel = e.target.closest(".panel-resize")?.closest(".panel");
-      if (!panel) return;
-      [panel.dataset.width, panel.dataset.height] = panel.dataset.usual.split(" ");
-      fit();
-      saveSize(panel);
-    });
     new ResizeObserver(fit).observe(grid);
     fit();
     panels().forEach(start);

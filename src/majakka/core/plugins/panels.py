@@ -52,6 +52,9 @@ class PanelSpec(_Strict):
     # Size when first added: columns out of 12, and rows of about 5 rem.
     width: int = Field(default=4, ge=1, le=GRID_COLUMNS)
     height: int = Field(default=3, ge=1, le=MAX_ROWS)
+    # At this size, shrink the panel to what its content needs. A user who chooses another
+    # size gets exactly that.
+    fit: bool = False
     # Reload the content this often while the dashboard is open.
     refresh_seconds: int | None = Field(default=None, ge=5)
     # Every action a button in this panel may trigger, from PluginManifest.actions.
@@ -121,6 +124,7 @@ class Button(_Strict):
     confirm: str = ""  # ask this question first
     danger: bool = False
     icon: ButtonIcon | None = None  # show this in place of the label, now its tooltip
+    last: datetime | None = None  # when this was last done, for the tooltip
     # Sent back to panel_action(). The browser can change it: check it there.
     params: dict[str, str] = Field(default_factory=dict)
 
@@ -131,7 +135,8 @@ class Table(_Strict):
 
     type: Literal["table"] = "table"
     columns: list[str] = Field(min_length=1)
-    rows: Sequence[Sequence[Cell | str | int | float | datetime | None]]
+    # A Button in a row is about that row. Users without read-write access do not see it.
+    rows: Sequence[Sequence[Cell | Button | str | int | float | datetime | None]]
     empty: str = "Nothing to show."
     search: bool = False  # a search box, for the text in all columns
     page_size: int | None = Field(default=None, ge=1, le=500)  # None = all on one page
@@ -292,6 +297,7 @@ class PanelContent(_Strict):
                 found += b.items
             elif isinstance(b, Table):
                 found += b.select
+                found += [c for row in b.rows for c in row if isinstance(c, Button)]
             elif isinstance(b, Form):
                 found.append(b.button)
         return found

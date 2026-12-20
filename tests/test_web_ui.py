@@ -11,9 +11,11 @@ from fastapi.testclient import TestClient
 
 from conftest import ADMIN_PASSWORD, READER_PASSWORD, csrf_from, login
 from majakka import __version__
+from majakka.config import Settings
 from majakka.core.auth.models import Principal, Role
 from majakka.core.db import JobRecord
 from majakka.core.plugins import PanelSpec, PluginManifest
+from majakka.main import create_app
 from majakka.web.nav import nav_for, new_order
 
 
@@ -79,6 +81,7 @@ def test_each_user_has_their_own_order_of_the_sidebar(setup_client: TestClient) 
 def test_order_of_plugin_pages(client: TestClient) -> None:
     def item(plugin_id: str) -> PluginManifest:
         return PluginManifest(
+            author="Someone",
             id=plugin_id,
             short_name=plugin_id,
             long_name=plugin_id,
@@ -121,10 +124,54 @@ def test_bad_orders_of_the_sidebar(client: TestClient) -> None:
     assert client.post("/sidebar", data={"order": "{}"}).status_code == 400  # no csrf
 
 
+def test_hide_a_plugin_from_the_sidebar(client: TestClient, settings: Settings) -> None:
+    def press(plugin_id: str, shown: str) -> str:
+        data = {"csrf": csrf_from(client, "/plugins"), "shown": shown}
+        return client.post(f"/plugins/{plugin_id}/sidebar", data=data).text
+
+    assert _arrange(client, {"plugins": ["/plugins/apt"]}) == 204
+    assert "/plugins/apt" in _sidebar(client)
+    page = press("apt", "no")
+    assert "no longer in the sidebar" in page and 'title="Not in the sidebar. Show' in page
+    assert "/plugins/apt" not in _sidebar(client)
+    assert client.get("/plugins/apt").status_code == 200  # still there
+    with TestClient(create_app(settings)) as again:
+        login(again, "admin", ADMIN_PASSWORD)
+        assert "/plugins/apt" not in _sidebar(again)
+    assert client.put("/api/plugins/apt/sidebar", json={"shown": True}).json() == {"shown": True}
+    assert "/plugins/apt" in _sidebar(client)
+    entries = client.get("/api/audit", params={"area": "settings"}).json()["entries"]
+    assert [e["detail"]["new"] for e in entries] == ["shown", "hidden"]
+    assert "has no page" in press("static_inventory", "no")
+    assert client.put("/api/plugins/nope/sidebar", json={"shown": True}).status_code == 404
+
+
+def test_readers_cannot_change_the_sidebar_of_others(reader_client: TestClient) -> None:
+    page = reader_client.get("/plugins").text
+    assert "/sidebar" not in page and 'title="In the sidebar"' in page
+    data = {"csrf": csrf_from(reader_client, "/hosts"), "shown": "no"}
+    assert reader_client.post("/plugins/apt/sidebar", data=data).status_code == 403
+
+
 def test_sidebar_state_comes_from_the_cookie(client: TestClient) -> None:
     assert 'class="nav-collapsed"' not in client.get("/").text
     client.cookies.set("majakka_nav", "collapsed")
     assert 'class="nav-collapsed"' in client.get("/").text
+
+
+@pytest.mark.parametrize(
+    ("display", "given"),
+    [
+        ("Alice Example", "Alice"),
+        ("Example, Alice B.", "Alice"),
+        ("Alice,", "Alice"),
+        ("alice", "alice"),
+        ("", "a1"),
+    ],
+)
+def test_given_name(display: str, given: str) -> None:
+    user = Principal(provider="local", username="a1", display_name=display, role=Role.READ_ONLY)
+    assert user.given_name == given
 
 
 def test_no_sidebar_before_sign_in(setup_client: TestClient) -> None:

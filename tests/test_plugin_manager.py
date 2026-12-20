@@ -22,6 +22,7 @@ from majakka.core.models import Event
 
 class P(Plugin):
     manifest = PluginManifest(
+        author="Someone",
         icon="<path d='M4 4h16'/>",
         id="dropin_test", short_name="dropin", long_name="Drop-in", version="0.0.1"
     )
@@ -36,6 +37,7 @@ from majakka.core.plugins import Plugin, PluginManifest
 
 class P(Plugin):
     manifest = PluginManifest(
+        author="Someone",
         icon="<path d='M4 4h16'/>",
         id="future", short_name="future", long_name="Future", version="1", api_version="99.0"
     )
@@ -82,6 +84,7 @@ from majakka.core.plugins import Plugin, PluginManifest, OSTypeSpec
 
 class P(Plugin):
     manifest = PluginManifest(
+        author="Someone",
         icon="<path d='M4 4h16'/>",
         id="clash", short_name="clash", long_name="Clash", version="1",
         os_types=[OSTypeSpec(id="linux", label="Other Linux")],
@@ -123,7 +126,8 @@ async def test_mistakes_in_names_and_actions(tmp_path: Path, problem: str) -> No
     (tmp_path / "other").mkdir()
     (tmp_path / "other" / "__init__.py").write_text(
         "from majakka.core.plugins import ActionSpec, InputField, Plugin, PluginManifest\n"
-        f"class P(Plugin):\n    manifest = PluginManifest(icon={ICON!r}, {MISTAKES[problem]})\n"
+        "class P(Plugin):\n    manifest = PluginManifest(author='Someone', "
+        f"icon={ICON!r}, {MISTAKES[problem]})\n"
         "PLUGIN = P\n"
     )
     pm = PluginManager(_factory(tmp_path), directory=tmp_path, enabled=["other"])
@@ -136,6 +140,7 @@ from majakka.core.plugins import Plugin, PluginManifest
 
 class P(Plugin):
     manifest = PluginManifest(
+        author="Someone",
         icon="<path d='M4 4h16'/>",
         id="checker", short_name="checker", long_name="Checker", version="1",
     )
@@ -202,7 +207,8 @@ async def test_an_icon_is_required(tmp_path: Path, icon: str | None, problem: st
     (tmp_path / "other").mkdir()
     (tmp_path / "other" / "__init__.py").write_text(
         "from majakka.core.plugins import Plugin, PluginManifest\n"
-        f"class P(Plugin):\n    manifest = PluginManifest({given}{names})\nPLUGIN = P\n"
+        "class P(Plugin):\n    manifest = PluginManifest(author='Someone', "
+        f"{given}{names})\nPLUGIN = P\n"
     )
     pm = PluginManager(_factory(tmp_path), directory=tmp_path, enabled=["o1"])
     await pm.load_all()

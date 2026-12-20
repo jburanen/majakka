@@ -13,6 +13,7 @@ from majakka.core.auth.models import Principal, Role
 from majakka.core.dashboard import ACTIVE, AvailablePanel
 from majakka.core.db import JobRecord
 from majakka.core.host_keys import KeySource
+from majakka.core.plugins import PluginTier
 from majakka.core.runtime import Runtime
 from majakka.web import render
 from majakka.web.security import flash, require_page, verify_csrf
@@ -140,6 +141,7 @@ async def plugins(request: Request, _: Reader) -> Response:
         plugin_errors=manager.errors,
         disabled=manager.unwanted(),
         plugin_tag=rt.host_use.tag,
+        in_sidebar=rt.plugin_switch.in_sidebar,
     )
 
 
@@ -154,6 +156,23 @@ async def set_enabled(request: Request, plugin_id: str, _: Writer) -> Response:
     try:
         await rt.plugin_switch.set(plugin_id, enabled)
         state = "enabled" if enabled else "disabled"
+        flash(request, f"{found.manifest.long_name} is {state}.", "success")
+    except ValueError as exc:
+        flash(request, str(exc), "error")
+    return RedirectResponse("/plugins", 303)
+
+
+@router.post("/plugins/{plugin_id}/sidebar")
+async def set_in_sidebar(request: Request, plugin_id: str, _: Writer) -> Response:
+    await verify_csrf(request)
+    rt = _rt(request)
+    found = rt.plugins.found.get(plugin_id)
+    if found is None:
+        raise HTTPException(404, "plugin not found")
+    shown = (await request.form()).get("shown") == "yes"
+    try:
+        await rt.plugin_switch.show(plugin_id, shown)
+        state = "now in the sidebar" if shown else "no longer in the sidebar"
         flash(request, f"{found.manifest.long_name} is {state}.", "success")
     except ValueError as exc:
         flash(request, str(exc), "error")
@@ -180,14 +199,17 @@ async def _settings_page(
     request: Request, plugin_id: str, tag: str | None = None, error: str = ""
 ) -> Response:
     rt = _rt(request)
-    manifest = rt.plugins.host_users().get(plugin_id)
-    if manifest is None:
-        raise HTTPException(404, "plugin not found, or it has no settings")
+    found = rt.plugins.found.get(plugin_id)
+    if found is None:
+        raise HTTPException(404, "plugin not found")
+    loaded = rt.plugins.plugins.get(plugin_id)
     return await render(
         request,
         "plugin.html",
         status_code=400 if error else 200,
-        m=manifest,
+        m=found.manifest,
+        core=found.tier is PluginTier.CORE,
+        loaded=loaded is not None,
         tag=rt.host_use.tag(plugin_id) if tag is None else tag,
         hosts=sorted(rt.host_use.hosts_for(plugin_id), key=lambda t: t.name.lower()),
         errors=[error] if error else [],
@@ -195,7 +217,10 @@ async def _settings_page(
 
 
 @router.get("/plugins/{plugin_id}/settings", response_class=HTMLResponse)
-async def plugin_settings(request: Request, plugin_id: str, _: Writer) -> Response:
+async def plugin_settings(request: Request, plugin_id: str, principal: Reader) -> Response:
+    """What the plugin is and does, and its settings. Every plugin has this page."""
+    if not principal.can_read(plugin_id):
+        raise HTTPException(404, "plugin not found")
     return await _settings_page(request, plugin_id)
 
 

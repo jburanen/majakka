@@ -30,7 +30,7 @@ async def save_sidebar(request: Request, principal: Reader) -> Response:
         wanted = _order.validate_json(str((await request.form()).get("order", "")))
     except ValidationError as exc:
         raise HTTPException(400, "the order is not valid") from exc
-    manifests = [p.instance.manifest for p in rt.plugins.plugins.values()]
+    manifests = rt.plugin_switch.sidebar()
     async with rt.db.session() as s:
         rec = await s.get(SidebarRecord, principal.key)
         if wanted:

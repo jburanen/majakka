@@ -16,6 +16,9 @@
   <aside class="sidebar" id="sidebar">
     <div class="brand">
       <a href="/" title="Majakka v{{ version }}">{{ icon('lighthouse', '2 2 20 20') }}<span class="label">{{ brand.title }}<small>{{ brand.subtitle }}</small></span></a>
+      {% set toggle_label = 'Keep the sidebar open' if nav_collapsed else 'Collapse the sidebar' %}
+      <button type="button" class="icon-button quiet" id="nav-toggle" title="{{ toggle_label }}" aria-label="{{ toggle_label }}"
+              aria-controls="sidebar" aria-expanded="{{ 'false' if nav_collapsed else 'true' }}">{{ icon('panel') }}</button>
     </div>
     <nav aria-label="Main">
       {% for section in nav %}
@@ -37,15 +40,12 @@
     <div class="sidebar-foot">
       <div class="who" title="{{ principal.display_name }} ({{ principal.role.label }}, {{ principal.provider_name or principal.provider }})">
         <span class="avatar" aria-hidden="true">{{ (principal.display_name or principal.username)[:1] | upper }}</span>
-        <span class="label">{{ principal.display_name or principal.username }}<small>{{ principal.role.label }}</small></span>
+        <span class="label"><span class="name" data-short="{{ principal.given_name }}">{{ principal.display_name or principal.username }}</span><small>{{ principal.role.label }}</small></span>
+        <form method="post" action="/logout">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          {{ icon_button('logout', 'Sign out', look='quiet') }}
+        </form>
       </div>
-      <form method="post" action="/logout">
-        <input type="hidden" name="csrf" value="{{ csrf }}">
-        <button type="submit" class="nav-item" title="Sign out">{{ icon('logout') }}<span class="label">Sign out</span></button>
-      </form>
-      <button type="button" class="nav-item" id="nav-toggle" title="Toggle sidebar"
-              aria-controls="sidebar" aria-expanded="{{ 'false' if nav_collapsed else 'true' }}">
-        {{ icon('panel') }}<span class="label">{{ 'Expand' if nav_collapsed else 'Collapse' }}</span></button>
       <a class="about" href="/docs" target="_blank" rel="noopener" title="API docs">
         {{ icon('code') }}<span class="label">API docs</span></a>
       <a class="about" href="{{ repo_url }}" target="_blank" rel="noopener" title="Majakka v{{ version }} on GitHub">

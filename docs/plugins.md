@@ -17,9 +17,10 @@ class MyPlugin(Plugin):
         long_name="My plugin",  # everywhere else; may be the same
         icon='<path d="M4 12h16M12 4v16"/>',  # see "The icon"
         version="0.1.0",
+        author="Your name",  # required, shown on the Plugins page
         source_url="https://github.com/example/my-plugin",  # optional, see "README and source"
         tier=PluginTier.MODULAR,  # CORE is only for plugins that ship with Majakka
-        api_version="5.2",  # PLUGIN_API_VERSION this was written for
+        api_version="6.0",  # PLUGIN_API_VERSION this was written for
         requires=[],  # other plugin ids that must load first
         uses_hosts=True,  # only if it works with hosts
         default_tag="my-tag",  # optional, see "Using hosts"
@@ -64,6 +65,13 @@ the Plugins page.
 - The same `default_tag` is fine. Both then claim the same hosts, so if both are enabled,
   both work on them.
 - Workflows refer to plugins by id. Those that use the other plugin need to be edited.
+
+## The settings page
+
+Every plugin has a page under **Plugins → Settings**, also without any settings. Its summary
+shows the `description`, the `author`, the full `source_url` and all `actions` with their
+descriptions, so write those for users. The Plugins page shows the author too, or "core" for
+plugins that ship with Majakka as core.
 
 ## README and source
 
@@ -189,7 +197,7 @@ is there after a restart. `get()` returns `None` or an entry with `value` and `u
 
 ## A page in the sidebar
 
-With `sidebar=True` the plugin gets an entry in the sidebar, under its long name, or the short one if that does not fit. Its
+With `sidebar=True` the plugin gets an entry in the sidebar, under its long name, or the short one if that does not fit. It can be hidden there with the eye on the **Plugins** page. Its
 page shows all the plugin's [panels](#dashboard-panels), so it needs at least one. Use
 it if people will open the plugin often. Users can resize the panels there, each for themselves.
 
@@ -278,6 +286,7 @@ panels = [
         min_width=320,  # pixels: never drawn narrower than this
         width=4,
         height=4,  # size when added: columns out of 12, and rows
+        # fit=True: shrink to the content, until a user chooses another size
         refresh_seconds=60,  # optional: reload while the dashboard is open
         actions=["rescan"],  # what its buttons can trigger, from the manifest's actions
     )
@@ -313,10 +322,10 @@ disappear. They return to the same users' dashboards when it is enabled again.
 |---|---|
 | `Text` | A paragraph, with an optional heading and status icon |
 | `Stats` | Headline numbers side by side, with optional notes, status and links |
-| `Table` | Rows of text, numbers, dates, or `Cell`s with a status icon or link. With `dot=True` only a coloured dot, and the text as its tooltip |
+| `Table` | Rows of text, numbers, dates, or `Cell`s with a status icon or link. With `dot=True` only a coloured dot, and the text as its tooltip. A `Button` in a row is about that row |
 | `Chart` | `line`, `area` or `bar` graph (bars can be stacked), up to 8 series. Or a `ring`: one series, up to 8 parts |
 | `Diagram` | Boxes joined by arrows, laid out left to right |
-| `Buttons` | Buttons that call `panel_action()`, with an optional question first. `icon` shows an icon in place of the label |
+| `Buttons` | Buttons that call `panel_action()`, with an optional question first. `icon` shows an icon in place of the label, `last` adds a time to the tooltip |
 | `Filters` | Fields that choose what the panel shows, see below |
 | `Form` | Fields with a button. `panel_action()` gets the values in `params`, as text (`"true"` or `"false"` for `BOOL`) |
 

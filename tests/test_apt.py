@@ -131,16 +131,20 @@ def _ring(html: str) -> dict[str, int]:
 def test_overview(client: TestClient, host: FakeHost) -> None:
     for panel in ("types", "sizes", "numbers", "pending"):
         assert "ot read yet" in _panel(client, panel)
+    assert "Check t1.example.lan for updates" in _panel(client, "pending")  # also the first time
+    assert "data-fit" in client.get("/plugins/apt").text
     host.state = STATE.replace("8.5.0-2 amd64", "9.0.1-1 amd64").replace(
         "@@end", "@@pro\noff\n@@end"
     )
-    _job(client, "pending", "check", host="", tags="APT")
+    _job(client, "pending", "check", host="")
     assert _ring(_panel(client, "types")) == {"security": 1, "other": 1}
     assert _ring(_panel(client, "sizes")) == {"major": 1, "minor": 0, "patch": 1, "other": 0}
     assert _panel(client, "numbers").count("<strong>1</strong>") == 3
 
-    row = "<td>t1.example.lan</td>"
+    row = "<td>t1.example.lan (2)</td>"
     page = _panel(client, "pending")
+    assert 'data-filter="type"' not in page and "<th>Installed</th>" in page
+    assert 'title="Check t1.example.lan for updates. Last: 20' in page
     assert row in page and 'title="Ubuntu Pro is not enabled"' in page
     assert 'class="dot critical" role="img" title="Security updates are pending"' in page
     assert row in _panel(client, "pending", type="security")
@@ -155,8 +159,6 @@ def test_overview_of_some_hosts(client: TestClient, host: FakeHost) -> None:
     for panel in ("types", "sizes", "numbers", "pending"):
         assert "has a tag of: critical" in _panel(client, panel, tags="critical")
         assert "has a tag of" not in _panel(client, panel, tags="critical, APT")
-    assert not _press(client, "pending", "check", host="", tags="critical").json()["ok"]
-    assert host.changes == []
 
 
 def test_ubuntu_pro_is_blank_elsewhere(client: TestClient, host: FakeHost) -> None:

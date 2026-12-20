@@ -17,7 +17,7 @@ such as Proxmox VE. It is a core plugin: it ships with Majakka, and can be disab
 |---|---|
 | Security, Update Type | Two rings of all pending updates: for security or not, and major, minor, patch or other. Click a part to filter the table of hosts, and again to clear it |
 | apt hosts | The number of hosts, of those with updates, and of those with security updates |
-| Pending apt updates | Every host with its updates, whether it needs a restart, and whether Ubuntu Pro is enabled (blank if it is not Ubuntu) |
+| By Host | Every host with the number of its updates, whether it needs a restart, and whether Ubuntu Pro is enabled (blank if it is not Ubuntu), and how many packages are installed. A button checks one host for updates, and its tooltip says when that was last done |
 | apt updates | Install all updates, only those for security, or the ones you select, on one host or all |
 | Installed apt packages | Search the packages on one host or all, and remove them from one host |
 | Install apt packages | Search what a host can install, or enter names |

@@ -3,7 +3,7 @@
 {# ``placed``: the Placement, on a dashboard. ``by``: the name of the plugin, where panels of several are together. #}
 {% macro shell(p, width, height, placed=none, by='') %}
 {% set title = (placed.title if placed) or p.spec.title %}
-<section class="panel" data-panel="{{ p.key }}" data-title="{{ placed.title if placed else '' }}" data-min-width="{{ p.spec.min_width }}"
+<section class="panel"{% if p.spec.fit %} data-fit{% endif %} data-panel="{{ p.key }}" data-title="{{ placed.title if placed else '' }}" data-min-width="{{ p.spec.min_width }}"
          data-width="{{ width }}" data-height="{{ height }}" data-usual="{{ p.spec.width }} {{ p.spec.height }}" data-refresh="{{ p.spec.refresh_seconds or '' }}"
          data-settings="{{ (placed.settings if placed else {}) | tojson | forceescape }}" data-shares="{{ p.spec.shares | join(' ') }}"
          style="--w: {{ width }}; --h: {{ height }}" aria-label="{{ title }}">
@@ -14,7 +14,7 @@
     <button type="button" class="panel-remove" aria-label="Remove this panel" title="Remove">{{ icon('x') }}</button>
   </header>
   <div class="panel-body"><p class="muted">Loading...</p></div>
-  <button type="button" class="panel-resize" aria-label="Resize this panel: drag, or use the arrow keys">{{ icon('resize') }}</button>
+  <button type="button" class="panel-resize" title="Drag to resize, double-click for the usual size" aria-label="Resize this panel: drag, or use the arrow keys">{{ icon('resize') }}</button>
   {% if p.spec.settings %}
   <dialog class="card" aria-label="Title and settings"><form>
     <h2>{{ p.spec.title }}</h2>

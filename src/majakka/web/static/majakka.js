@@ -6,17 +6,17 @@
   const sidebar = document.getElementById("sidebar");
 
   if (toggle && sidebar) {
-    // On narrow screens the sidebar is an icon rail that opens over the page;
-    // that state is temporary. On wide screens the choice is remembered.
+    // Collapsed, the sidebar is an icon rail that opens over the page on hover (majakka.css).
+    // On narrow screens it always is one, and the button opens it for a moment. On wide screens the choice is remembered.
     const narrow = window.matchMedia("(max-width: 800px)");
     const sync = () => {
       const expanded = narrow.matches
         ? root.classList.contains("nav-open")
         : !root.classList.contains("nav-collapsed");
-      const text = expanded ? "Collapse" : "Expand";
+      const text = expanded ? "Collapse the sidebar" : "Keep the sidebar open";
       toggle.setAttribute("aria-expanded", String(expanded));
-      toggle.querySelector(".label").textContent = text;
-      toggle.title = `${text} sidebar`;
+      toggle.title = text;
+      toggle.setAttribute("aria-label", text);
     };
     const closeOverlay = () => {
       root.classList.remove("nav-open");
@@ -43,7 +43,7 @@
     sync();
   }
 
-  // The long name of a plugin in the sidebar, or its short one if that does not fit.
+  // The long name of a plugin or of the user in the sidebar, or the short one if that does not fit.
   const fit = new ResizeObserver((entries) => {
     for (const { target } of entries) {
       if (target.clientWidth < 2) continue; // icons only
@@ -51,7 +51,7 @@
       if (target.scrollWidth > target.clientWidth) target.textContent = target.dataset.short;
     }
   });
-  for (const label of document.querySelectorAll(".nav-item [data-short]")) {
+  for (const label of document.querySelectorAll(".sidebar [data-short]")) {
     label.dataset.long = label.textContent;
     fit.observe(label);
   }

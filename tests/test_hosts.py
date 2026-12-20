@@ -250,9 +250,11 @@ def test_readers_cannot_change_hosts(reader_client: TestClient) -> None:
     assert c.post("/api/hosts", json=WEB01).status_code == 403
     assert c.delete("/api/hosts/t1").status_code == 403
     assert c.get("/hosts/new").status_code == 403
-    assert c.get("/plugins/apt/settings").status_code == 403
+    page = c.get("/plugins/apt/settings").text  # what it does, without the form
+    assert "<code>apt.check</code>" in page and 'name="tag"' not in page
+    data = {"csrf": csrf_from(c, "/hosts"), "tag": "x"}
+    assert c.post("/plugins/apt/settings", data=data).status_code == 403
     assert c.put("/api/plugins/apt/tag", json={"tag": None}).status_code == 403
-    assert "/plugins/apt/settings" not in c.get("/plugins").text
     assert c.post("/hosts/new").status_code == 403
     assert "/hosts/new" not in c.get("/hosts").text
 
@@ -293,7 +295,8 @@ def test_plugins_are_chosen_on_the_host_or_claim_it_by_tag(client: TestClient) -
     assert r.status_code == 400 and "up to 64" in r.text
     assert c.put("/api/plugins/apt/tag", json={"tag": "a,b"}).status_code == 422
     assert c.put("/api/plugins/static_inventory/tag", json={"tag": "x"}).status_code == 404
-    assert c.get("/plugins/static_inventory/settings").status_code == 404
+    assert c.get("/plugins/static_inventory/settings").status_code == 200
+    assert _post(c, "/plugins/static_inventory/settings", {"tag": "x"}).status_code == 404
 
 
 def test_the_plugin_tag_survives_a_restart(client: TestClient, settings: Settings) -> None:
@@ -332,6 +335,7 @@ ICON = "<path d='M4 4h16'/>"
 
 class NasPlugin(Plugin):
     manifest = PluginManifest(
+        author="Someone",
         icon=ICON,
         id="nas",
         short_name="nas",

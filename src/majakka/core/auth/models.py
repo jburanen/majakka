@@ -75,6 +75,14 @@ class Principal(BaseModel):
     auth_time: float = Field(default_factory=time.time)
 
     @property
+    def given_name(self) -> str:
+        """For where the full name does not fit. Login methods only supply that one, as
+        "Alice Example" or "Example, Alice"."""
+        last, comma, first = self.display_name.partition(",")
+        words = (first if comma and first.strip() else last).split()
+        return words[0] if words else self.username
+
+    @property
     def key(self) -> str:
         """Who this is: the same name at two login methods is two people."""
         return f"{self.provider}/{self.username}"

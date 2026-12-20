@@ -32,7 +32,7 @@ if TYPE_CHECKING:
 # Bump the major number on any breaking change to the plugin-facing API
 # (this package except manager.py, core/models.py, and PluginContext),
 # and the minor number when something is added.
-PLUGIN_API_VERSION = "5.2"
+PLUGIN_API_VERSION = "6.0"
 
 
 class PluginTier(StrEnum):
@@ -55,7 +55,8 @@ class PluginManifest(BaseModel):
     tier: PluginTier = PluginTier.MODULAR
     # Major.minor of PLUGIN_API_VERSION this plugin was written against.
     api_version: str = PLUGIN_API_VERSION
-    author: str | None = None
+    # Who made it, as the Plugins page shows it.
+    author: str = Field(min_length=1, max_length=80)
     homepage: str | None = None
     # Where the source and its README are, for the link on the Plugins page.
     source_url: str | None = Field(default=None, pattern=r"^https?://[^\s/]+(/\S*)?$")
@@ -79,6 +80,8 @@ class PluginManifest(BaseModel):
 
     @model_validator(mode="after")
     def _consistent(self) -> PluginManifest:
+        if self.author.strip().casefold() in ("", "core"):
+            raise ValueError("author needs a name, and 'core' is for plugins of Majakka itself")
         if len({p.id for p in self.panels}) != len(self.panels):
             raise ValueError("panel ids must be unique within a plugin")
         if len({k.id for k in self.os_types}) != len(self.os_types):

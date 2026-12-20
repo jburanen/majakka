@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Sequence
-from datetime import datetime
 
 from majakka.core.models import HealthStatus, Host, PendingUpdate, UpdateSeverity
 from majakka.core.plugins import (
@@ -136,9 +135,16 @@ def _dot(status: HealthStatus, text: str) -> Cell:
     return Cell(text=text, status=status, dot=True)
 
 
-def _host_row(host: Host, s: HostState | None) -> list[Cell | str | int | datetime | None]:
+def _host_row(host: Host, s: HostState | None) -> list[Cell | Button | str | int | None]:
+    check = Button(
+        action="check",
+        label=f"Check {host.name} for updates",
+        icon="refresh",
+        params={"host": host.id},
+        last=s.checked_at if s else None,
+    )
     if s is None:
-        return [host.name, _dot(HealthStatus.UNKNOWN, "Not read yet"), *[None] * 10]
+        return [host.name, _dot(HealthStatus.UNKNOWN, "Not read yet"), *[None] * 8, check]
     sizes = Counter(size(u) for u in s.updates)
     if s.security:
         state = _dot(HealthStatus.CRITICAL, "Security updates are pending")
@@ -151,9 +157,8 @@ def _host_row(host: Host, s: HostState | None) -> list[Cell | str | int | dateti
         "off": _dot(HealthStatus.CRITICAL, "Ubuntu Pro is not enabled"),
     }
     return [
-        host.name,
+        f"{host.name} ({len(s.updates)})",
         state,
-        len(s.updates),
         len(s.security),
         *(sizes[k] for k in SIZES),
         _dot(WARNING, "A restart is needed")
@@ -161,12 +166,12 @@ def _host_row(host: Host, s: HostState | None) -> list[Cell | str | int | dateti
         else _dot(HealthStatus.OK, "No restart is needed"),
         pro.get(s.pro, Cell(text="")),
         len(s.packages),
-        s.checked_at,
+        check,
     ]
 
 
-def overview(known: Known, tags: str, view: dict[str, str], working: list[Text]) -> PanelContent:
-    """Every host, or those with an update that fits both filters."""
+def overview(known: Known, view: dict[str, str], working: list[Text]) -> PanelContent:
+    """Every host, or those with an update that fits what was chosen in the rings."""
     chosen = {
         name: view.get(name, "") if view.get(name) in names else ""
         for name, names in (("type", TYPES), ("size", SIZES))
@@ -178,39 +183,18 @@ def overview(known: Known, tags: str, view: dict[str, str], working: list[Text])
             for u in s.updates
         )
 
-    fields = [
-        InputField(
-            name=name,
-            label=label,
-            type=FieldType.SELECT,
-            choices={"": "All hosts", **names},
-            default=chosen[name],
-        )
-        for name, label, names in (
-            ("type", "With updates of type", TYPES),
-            ("size", "With updates of size", SIZES),
-        )
-    ]
-    check = Button(
-        action="check",
-        label="Check for updates",
-        icon="refresh",
-        params={"host": ALL, "tags": tags},
-    )
     table = Table(
         columns=[
-            *("Host", "Status", "Updates", "Security"),
+            *("Host", "Status", "Security"),
             *SIZES.values(),
-            *("Restart", "Ubuntu Pro", "Packages", "Checked"),
+            *("Restart", "Ubuntu Pro", "Installed", ""),
         ],
         rows=[_host_row(h, s) for h, s in known if not any(chosen.values()) or fits(s)],
         empty="No host has such updates.",
         search=True,
         page_size=PAGE,
     )
-    return PanelContent(
-        blocks=[Filters(fields=fields), *working, Buttons(items=[check]), *_unread(known), table]
-    )
+    return PanelContent(blocks=[*working, *_unread(known), table])
 
 
 # ------------------------------------------------------------------ updates

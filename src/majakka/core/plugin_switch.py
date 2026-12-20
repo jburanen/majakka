@@ -1,4 +1,5 @@
-"""Enabling and disabling plugins in the web UI or API. Takes effect at once."""
+"""Enabling and disabling plugins, and whether they are in the sidebar, in the web UI or API.
+Takes effect at once."""
 
 from __future__ import annotations
 
@@ -9,12 +10,14 @@ from majakka.core.db import Database
 from majakka.core.inventory import InventoryService
 from majakka.core.jobs import JobEngine
 from majakka.core.logbook import AuditLog
+from majakka.core.plugins.base import PluginManifest
 from majakka.core.plugins.manager import PluginManager
 from majakka.log import get_logger
 
 log = get_logger(__name__)
 
 SETTING = "plugins_disabled"  # a list of plugin ids
+HIDDEN_SETTING = "plugins_hidden"  # the same, for those that are not in the sidebar
 
 
 class PluginSwitch:
@@ -34,9 +37,11 @@ class PluginSwitch:
         self._jobs = jobs
         self._configured = configured
         self._changing = asyncio.Lock()
+        self._hidden: set[str] = set()
 
     async def load(self, *, save: bool = True) -> None:
         """Before the plugins load. Takes over the configuration file once."""
+        self._hidden = set(await self._db.get_setting(HIDDEN_SETTING, []))
         disabled = await self._db.get_setting(SETTING)
         if disabled is None:
             if not (self._configured.enabled or self._configured.disabled):
@@ -47,6 +52,34 @@ class PluginSwitch:
                 await self._db.set_setting(SETTING, disabled)
                 log.info("settings.imported", setting=SETTING, value=disabled)
         self._plugins.disable_only(disabled)
+
+    def in_sidebar(self, plugin_id: str) -> bool:
+        """Whether users want it there. It also needs a page, see PluginManifest.sidebar."""
+        return plugin_id not in self._hidden
+
+    def sidebar(self) -> list[PluginManifest]:
+        """The loaded plugins that may be in the sidebar."""
+        loaded = self._plugins.plugins.items()
+        return [p.instance.manifest for i, p in loaded if self.in_sidebar(i)]
+
+    async def show(self, plugin_id: str, shown: bool) -> None:
+        """In the sidebar of every user, or not. Its page stays available."""
+        manifest = self._plugins.found[plugin_id].manifest
+        if not manifest.sidebar:
+            raise ValueError(f"{manifest.long_name} has no page for the sidebar.")
+        async with self._changing:
+            if self.in_sidebar(plugin_id) == shown:
+                return
+            hidden = self._hidden - {plugin_id} if shown else self._hidden | {plugin_id}
+            await self._db.set_setting(HIDDEN_SETTING, sorted(hidden))
+            self._hidden = hidden
+        state = {True: "shown", False: "hidden"}
+        await self._audit.record(
+            "settings.edit",
+            f"Plugin {manifest.short_name} in the sidebar",
+            old=state[not shown],
+            new=state[shown],
+        )
 
     async def set(self, plugin_id: str, enabled: bool) -> None:
         """Raises ValueError, with a message for the user, if it cannot be disabled, or

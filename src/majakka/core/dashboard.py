@@ -151,6 +151,7 @@ class DashboardService:
         self._inventory = inventory
         self._audit = audit
         self._activity = activity
+        self._changing = asyncio.Lock()  # a layout is read, changed and saved as a whole
 
     # ------------------------------------------------------------------ panels
     def available(self, principal: Principal) -> dict[str, AvailablePanel]:
@@ -257,13 +258,27 @@ class DashboardService:
                 p.settings = _checked(spec.settings, p.settings)
             except ValueError as exc:
                 raise ValueError(f"{p.title or spec.title}: {exc}") from None
+        async with self._changing:
+            await self._store(principal, placements)
+        await self._audit.record("dashboard.edit", panels=len(placements))
+
+    async def resize(self, principal: Principal, place: int, panel: str, size: PanelSize) -> None:
+        """Change the size of the panel at ``place``, from 0. Not logged, see save_size()."""
+        async with self._changing:
+            layout = await self.layout(principal)
+            if not 0 <= place < len(layout) or layout[place].panel != panel:
+                raise ValueError("The dashboard was changed meanwhile.")
+            layout[place].width, layout[place].height = size.width, size.height
+            await self._store(principal, layout)
+
+    async def _store(self, principal: Principal, placements: list[Placement]) -> None:
+        available = self.available(principal)
         # Panels of a plugin that is off right now come back with it.
         hidden = [p for p in await self._saved(principal) or [] if p.panel not in available]
         panels = [p.model_dump() for p in [*placements, *hidden][:MAX_PANELS]]
         async with self._db.session() as s:
             await s.merge(DashboardRecord(owner=principal.key, panels=panels))
             await s.commit()
-        await self._audit.record("dashboard.edit", panels=len(placements))
 
     async def reset_layout(self, principal: Principal) -> None:
         async with self._db.session() as s:

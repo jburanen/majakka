@@ -5,7 +5,26 @@
 <div class="page-head"><h1>Plugin: {{ m.long_name }}</h1></div>
 {{ error_list(errors) }}
 <section class="card compact">
-  <p class="help">{{ m.description }}</p>
+  <h2>Summary</h2>
+  {% if m.description %}<p>{{ m.description }}</p>{% endif %}
+  <dl class="facts">
+    <div><dt>Author</dt><dd>{{ m.author }}{% if core %} <span class="tag">core</span>{% endif %}</dd></div>
+    <div><dt>Source</dt><dd>{% if m.source_url %}<a href="{{ m.source_url }}" target="_blank" rel="noopener">{{ m.source_url }}</a>{% else %}<span class="muted">Not given</span>{% endif %}</dd></div>
+  </dl>
+  <h3>Actions</h3>
+  {% if m.actions %}
+  <div class="table-wrap"><table>
+    <thead><tr><th>Name</th><th>Action</th><th>Description</th></tr></thead>
+    <tbody>{% for a in m.actions %}<tr><td><code>{{ m.log_name(a.short_name) }}</code></td><td>{{ a.name }}</td><td>{{ a.description }}</td></tr>{% endfor %}</tbody>
+  </table></div>
+  {% else %}<p class="muted">This plugin has no actions.</p>{% endif %}
+</section>
+<section class="card compact">
+  <h2>Settings</h2>
+  {% if not loaded %}<p class="muted">This plugin is not in use now. Any settings are here once it is enabled and loaded.</p>
+  {% elif not m.uses_hosts %}<p class="muted">This plugin has no settings.</p>
+  {% else %}
+  {% if principal.can_write(m.id) %}
   <form method="post" action="/plugins/{{ m.id }}/settings">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <div class="field"><label for="f-tag">Tag that claims hosts</label>
@@ -14,8 +33,10 @@
         {%- if m.default_tag %} Default: <code>{{ m.default_tag }}</code>.{% endif %}</p></div>
     <p class="actions"><button type="submit">Save</button> <a href="/plugins">Cancel</a></p>
   </form>
+  {% else %}<p>Tag that claims hosts: {% if tag %}<span class="tag">{{ tag }}</span>{% else %}<span class="muted">none</span>{% endif %}</p>{% endif %}
   <h2>Hosts in use ({{ hosts | length }})</h2>
   {% if hosts %}<p>{% for h in hosts %}<span class="tag">{{ h.name }}</span>{% endfor %}</p>
   {% else %}<p class="muted">None yet.</p>{% endif %}
+  {% endif %}
 </section>
 {% endblock %}
