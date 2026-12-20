@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_icons.html" import icon_button, icon_link %}
 {% from "_macros.html" import errors as error_list %}
 {% block title %}Host key: {{ host.name }} · Majakka{% endblock %}
 {% block content %}
@@ -6,7 +7,7 @@
 <div class="page-head">
   <h1>Host key: {{ host.name }}</h1>
   <div class="actions">
-    {% if writer and own %}<a class="button secondary" href="/hosts/{{ host.id }}/edit">Edit host</a>{% endif %}
+    {% if writer and own %}{{ icon_link('pencil', 'Edit host', '/hosts/' ~ host.id ~ '/edit') }}{% endif %}
     {% if writer %}
     <form method="post" action="/hosts/{{ host.id }}/host-keys/scan">
       <input type="hidden" name="csrf" value="{{ csrf }}">
@@ -60,7 +61,7 @@
       <tr><td>{{ k.algorithm }}</td><td><code>{{ k.fingerprint }}</code></td><td class="nowrap">{{ k.added_at | local_time }}</td>
         {% if writer %}<td><form method="post" action="/hosts/{{ host.id }}/host-keys/{{ k.id }}/delete" data-confirm="Delete this host key?">
           <input type="hidden" name="csrf" value="{{ csrf }}">
-          <button type="submit" class="secondary" aria-label="Delete the {{ k.algorithm }} key">Delete</button></form></td>{% endif %}</tr>
+          {{ icon_button('delete', 'Delete the ' ~ k.algorithm ~ ' key') }}</form></td>{% endif %}</tr>
     {% endfor %}
     </tbody>
   </table></div>

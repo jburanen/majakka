@@ -1,10 +1,11 @@
 {% extends "base.html" %}
+{% from "_icons.html" import icon_button, icon_link %}
 {% block title %}Workflows · Majakka{% endblock %}
 {% block content %}
 {% set writer = principal.can_write() %}
 <div class="page-head">
   <h1>Workflows</h1>
-  {% if writer %}<a class="button" href="/workflows/new">Add workflow</a>{% endif %}
+  {% if writer %}{{ icon_link('add', 'Add workflow', '/workflows/new') }}{% endif %}
 </div>
 <section class="card">
   {% if workflows %}
@@ -13,13 +14,13 @@
     <tbody>
     {% for w in workflows %}
       <tr>
-        <td><strong>{% if writer %}<a href="/workflows/{{ w.id }}/edit">{{ w.name }}</a>{% else %}{{ w.name }}{% endif %}</strong>
+        <td>{% if writer %}<a href="/workflows/{{ w.id }}/edit">{{ w.name }}</a>{% else %}{{ w.name }}{% endif %}
           {%- if w.description %}<br><small class="muted">{{ w.description }}</small>{% endif %}</td>
         <td>{% for s in w.steps %}<span class="tag">{{ loop.index }}. {{ labels.get((s.plugin, s.action), s.plugin ~ '.' ~ s.action ~ ' (not available)') }}</span>{% endfor %}</td>
         <td>{% for h in w.steps | map(attribute='hosts') | sum(start=[]) | unique %}<span class="tag">{{ names.get(h, h ~ ' (deleted)') }}</span>{% else %}-{% endfor %}</td>
         {% if writer %}<td><form method="post" action="/workflows/{{ w.id }}/run" data-confirm="Run {{ w.name }} now?">
           <input type="hidden" name="csrf" value="{{ csrf }}">
-          <button type="submit" class="secondary" aria-label="Run {{ w.name }}">Run</button></form></td>{% endif %}
+          {{ icon_button('run', 'Run ' ~ w.name) }}</form></td>{% endif %}
       </tr>
     {% endfor %}
     </tbody>

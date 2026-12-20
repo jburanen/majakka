@@ -117,7 +117,7 @@ items are complete. Until then, changes are released as 0.1.x.
 | 📋 | modular | Windows patch provider (WinRM / OpenSSH + PSWindowsUpdate) |
 | 📋 | core | Patch policies per group/tag (security-only, auto-reboot, ordering, serial vs parallel) |
 | 📋 | core | Pre/post hooks per job (snapshot, drain, health gate) |
-| 🚧 | core | Dashboard panels for: pending updates, reboot-required, last patched, failures |
+| 🚧 | core | Dashboard panels for: last patched, failures (done for apt: pending updates, reboot-required) |
 | 📋 | modular | Notifiers: email (SMTP), ntfy, Gotify, Discord/Slack webhooks |
 
 ### v0.4: Monitoring and oversight

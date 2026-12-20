@@ -17,8 +17,9 @@ class MyPlugin(Plugin):
         long_name="My plugin",  # everywhere else; may be the same
         icon='<path d="M4 12h16M12 4v16"/>',  # see "The icon"
         version="0.1.0",
+        source_url="https://github.com/example/my-plugin",  # optional, see "README and source"
         tier=PluginTier.MODULAR,  # CORE is only for plugins that ship with Majakka
-        api_version="5.1",  # PLUGIN_API_VERSION this was written for
+        api_version="5.2",  # PLUGIN_API_VERSION this was written for
         requires=[],  # other plugin ids that must load first
         uses_hosts=True,  # only if it works with hosts
         default_tag="my-tag",  # optional, see "Using hosts"
@@ -63,6 +64,19 @@ the Plugins page.
 - The same `default_tag` is fine. Both then claim the same hosts, so if both are enabled,
   both work on them.
 - Workflows refer to plugins by id. Those that use the other plugin need to be edited.
+
+## README and source
+
+Put a `README.md` next to the plugin's `__init__.py`. Every plugin that ships with Majakka has
+one, and it is recommended for yours. Cover:
+
+- what the plugin does, and for which systems
+- what it needs: access, permissions, configuration
+- its panels and actions, and what they change on a host
+- what it stores, and which outside services it contacts
+
+Set `source_url` to the place with that README. The Plugins page links to it, with the icon of
+GitHub, GitLab, Bitbucket or Codeberg, or a general one for another site.
 
 ## The icon
 
@@ -291,7 +305,7 @@ async def panel_action(self, panel_id, action, params):
     return ActionResult(message="Scan started.")
 ```
 
-While the plugin is loaded, every user can add its panels with **Customize** on
+While the plugin is loaded, every user can add its panels with **Customize** (the pencil) on
 the dashboard, and arrange and resize them. If the plugin is disabled its panels
 disappear. They return to the same users' dashboards when it is enabled again.
 
@@ -299,10 +313,10 @@ disappear. They return to the same users' dashboards when it is enabled again.
 |---|---|
 | `Text` | A paragraph, with an optional heading and status icon |
 | `Stats` | Headline numbers side by side, with optional notes, status and links |
-| `Table` | Rows of text, numbers, dates, or `Cell`s with a status icon or link |
-| `Chart` | `line`, `area` or `bar` graph (bars can be stacked), up to 8 series |
+| `Table` | Rows of text, numbers, dates, or `Cell`s with a status icon or link. With `dot=True` only a coloured dot, and the text as its tooltip |
+| `Chart` | `line`, `area` or `bar` graph (bars can be stacked), up to 8 series. Or a `ring`: one series, up to 8 parts |
 | `Diagram` | Boxes joined by arrows, laid out left to right |
-| `Buttons` | Buttons that call `panel_action()`, with an optional question first |
+| `Buttons` | Buttons that call `panel_action()`, with an optional question first. `icon` shows an icon in place of the label |
 | `Filters` | Fields that choose what the panel shows, see below |
 | `Form` | Fields with a button. `panel_action()` gets the values in `params`, as text (`"true"` or `"false"` for `BOOL`) |
 
@@ -321,6 +335,28 @@ async def panel_view(self, panel_id, view):
     size = view.get("size") if view.get("size") in SIZES else "all"
     field = InputField(name="size", label="Size", type="select", choices=SIZES, default=size)
     return PanelContent(blocks=[Filters(fields=[field]), self._table(size)])
+```
+
+**Rings as filters:** with `filter="kind"` and a key for each part in `keys`, a click on a part
+puts its key in `view["kind"]`, and a second click clears it.
+
+**Filters for more than one panel:** list the names in `PanelSpec.shares`. If one changes, in a
+ring or in `Filters`, every panel of the plugin on that page that shares the name gets it too,
+as long as it has the same settings. A shared ring only reacts to clicks if there is such a panel.
+
+**Settings, and panels that can be added more than once:** `settings` are fields that users fill
+in when they customize their dashboard, next to a title of their own. `panel_view()` gets them in
+`view`, as text. With `multiple=True` a panel can be added again with other settings, such as a
+status panel for one group of servers. On the page of the plugin, the defaults apply.
+
+```python
+PanelSpec(
+    id="status",
+    title="Status",
+    settings=[InputField(name="tags", label="Only hosts with one of these tags")],
+    multiple=True,
+    shares=["kind"],
+)
 ```
 
 Panels return data, never HTML. Majakka draws it, so it follows the user's
@@ -384,11 +420,23 @@ Enabling makes a new instance and calls `setup()`. A newly installed plugin need
 ## Host prerequisites (SSH-based providers)
 
 Let Majakka [create its account](secrets.md#service-accounts) on the host, or create one
-yourself with key-based auth and the narrowest sudo rule that works, for example:
+yourself with key-based auth and a sudo rule:
 
 ```
 # /etc/sudoers.d/majakka
-majakka ALL=(root) NOPASSWD: /usr/bin/apt-get, /usr/sbin/shutdown
+majakka ALL=(root) ALL
 ```
+
+Majakka then needs the account's password for sudo, so save it for the host too. If
+Majakka only has the SSH key, sudo must not ask for a password. The key alone then gives
+root access:
+
+```
+majakka ALL=(root) NOPASSWD: ALL
+```
+
+A rule that lists single commands, such as `/usr/bin/apt-get`, does not work: Majakka runs
+`sudo sh -c '<command>'`. Allowing only `sh` is no safer, because a shell can run anything.
+Check the file with `visudo -cf <file>`, then test access with the key button of the host on the Hosts page.
 
 See [examples/plugin-template](../examples/plugin-template) for a full working example.

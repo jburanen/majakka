@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+from html import unescape
 from pathlib import Path
 from typing import Any
 
@@ -12,12 +13,12 @@ from fastapi.testclient import TestClient
 from httpx import Response
 
 from conftest import csrf_from
-from majakka.core.models import PatchOptions
+from majakka.core.models import PatchOptions, PendingUpdate
 from majakka.core.plugins import Plugin
 from majakka.core.transport.base import CommandResult
 from majakka.plugins import apt
 from majakka.plugins.apt import AptPlugin
-from majakka.plugins.apt.state import package_names, parse_candidates, parse_search
+from majakka.plugins.apt.state import package_names, parse_candidates, parse_search, size
 
 STATE = """@@arch
 amd64
@@ -118,6 +119,73 @@ def _panel(client: TestClient, panel: str, **view: str) -> str:
 
 def _keys(html: str) -> list[str]:
     return re.findall(r'data-key="([^"]+)"', html)
+
+
+def _ring(html: str) -> dict[str, int]:
+    match = re.search(r'data-chart="([^"]+)"', html)
+    assert match
+    chart = json.loads(unescape(match[1]))
+    return dict(zip(chart["keys"], chart["series"][0]["values"], strict=True))
+
+
+def test_overview(client: TestClient, host: FakeHost) -> None:
+    for panel in ("types", "sizes", "numbers", "pending"):
+        assert "ot read yet" in _panel(client, panel)
+    host.state = STATE.replace("8.5.0-2 amd64", "9.0.1-1 amd64").replace(
+        "@@end", "@@pro\noff\n@@end"
+    )
+    _job(client, "pending", "check", host="", tags="APT")
+    assert _ring(_panel(client, "types")) == {"security": 1, "other": 1}
+    assert _ring(_panel(client, "sizes")) == {"major": 1, "minor": 0, "patch": 1, "other": 0}
+    assert _panel(client, "numbers").count("<strong>1</strong>") == 3
+
+    row = "<td>t1.example.lan</td>"
+    page = _panel(client, "pending")
+    assert row in page and 'title="Ubuntu Pro is not enabled"' in page
+    assert 'class="dot critical" role="img" title="Security updates are pending"' in page
+    assert row in _panel(client, "pending", type="security")
+    assert row in _panel(client, "pending", type="security", size="patch")
+    # Each filter fits an update, but none fits both.
+    page = _panel(client, "pending", type="security", size="major")
+    assert row not in page and "No host has such updates." in page
+    assert row in _panel(client, "pending", type="nonsense")
+
+
+def test_overview_of_some_hosts(client: TestClient, host: FakeHost) -> None:
+    for panel in ("types", "sizes", "numbers", "pending"):
+        assert "has a tag of: critical" in _panel(client, panel, tags="critical")
+        assert "has a tag of" not in _panel(client, panel, tags="critical, APT")
+    assert not _press(client, "pending", "check", host="", tags="critical").json()["ok"]
+    assert host.changes == []
+
+
+def test_ubuntu_pro_is_blank_elsewhere(client: TestClient, host: FakeHost) -> None:
+    _job(client, "pending", "check", host="")
+    assert "Ubuntu Pro is" not in _panel(client, "pending")
+    host.state = STATE.replace("@@end", "@@pro\non\n@@end")
+    _job(client, "pending", "check", host="")
+    assert 'class="dot ok" role="img" title="Ubuntu Pro is enabled"' in _panel(client, "pending")
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "expected"),
+    [
+        ("1.2.3-1", "2.0-1", "major"),
+        ("1:1.2.3-1", "1:1.3.0-1", "minor"),
+        ("1.2", "1.2.1", "patch"),
+        ("3.0.13-0ubuntu3.4", "3.0.13-0ubuntu3.5", "patch"),
+        ("12.4+deb12u8", "12.4+deb12u9", "patch"),
+        ("1:9.6p1-3ubuntu13", "1:9.7p1-3ubuntu13", "minor"),
+        ("2024a-0ubuntu1", "2025b-0ubuntu1", "other"),
+        ("2024a-0ubuntu1", "2024a-0ubuntu2", "patch"),
+        ("20230311", "20240203", "other"),
+        ("1.0-1", "1:0.9-1", "other"),
+        ("git1-1", "git2-1", "other"),
+        (None, "1.0", "other"),
+    ],
+)
+def test_size_of_an_update(old: str | None, new: str, expected: str) -> None:
+    assert size(PendingUpdate(package="x", current_version=old, available_version=new)) == expected
 
 
 # ------------------------------------------------------------------ reading a host

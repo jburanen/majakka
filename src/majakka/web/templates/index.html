@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_icons.html" import icon %}
+{% from "_icons.html" import icon, icon_button, icon_link %}
 {% from "_panel_shell.html" import shell %}
 {% block title %}Dashboard · Majakka{% endblock %}
 {% block head %}<script src="/static/dashboard.js?v={{ asset_version }}" defer></script>{% endblock %}
@@ -7,17 +7,17 @@
 {% block content %}
 <div class="page-head">
   <h1>Dashboard</h1>
-  <button type="button" class="secondary" id="customize">Customize</button>
+  {% call icon_button('pencil', 'Customize', type='button') %} id="customize"{% endcall %}
   <div class="actions" id="edit-actions" hidden>
     <form method="post" action="/dashboard/reset" id="reset-form">
       <input type="hidden" name="csrf" value="{{ csrf }}">
-      <button type="submit" class="link">Reset to default</button>
+      {{ icon_button('undo', 'Reset to default') }}
     </form>
-    <a class="button secondary" href="/">Cancel</a>
+    {{ icon_link('x', 'Cancel', '/') }}
     <form method="post" action="/dashboard/layout" id="layout-form">
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <input type="hidden" name="layout" value="[]">
-      <button type="submit">Save</button>
+      {{ icon_button('check', 'Save', look='') }}
     </form>
   </div>
 </div>
@@ -25,10 +25,10 @@
 
 <section class="card" id="picker" hidden>
   <h2>Add a panel</h2>
-  <p class="help">Drag a panel by its title to move it, and by its corner to resize it. Nothing changes until you save.</p>
+  <p class="help">Drag a panel by its title to move it, and by its corner to resize it. Some panels have settings, and can be added more than once. Nothing changes until you save.</p>
   <div class="picker">
     {% for p in available.values() %}
-    <button type="button" class="pick" data-add="{{ p.key }}">
+    <button type="button" class="pick" data-add="{{ p.key }}"{% if p.spec.multiple %} data-multiple{% endif %}>
       <strong>{{ p.spec.title }}</strong> <small class="muted">{{ p.source_name }}</small>
       {% if p.spec.description %}<span class="help">{{ p.spec.description }}</span>{% endif %}
       <span class="added">{{ icon('check') }}On your dashboard</span>
@@ -39,7 +39,7 @@
 </section>
 
 <div class="dashboard" id="dashboard" data-csrf="{{ csrf }}">
-  {% for item in layout %}{{ shell(available[item.panel], item.width, item.height) }}{% endfor %}
+  {% for item in layout %}{{ shell(available[item.panel], item.width, item.height, item) }}{% endfor %}
 </div>
 <p class="muted" id="no-panels" hidden>Your dashboard is empty. Choose <strong>Customize</strong> to add panels.</p>
 {% endblock %}

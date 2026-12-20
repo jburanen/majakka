@@ -39,6 +39,7 @@ class ExamplePlugin(Plugin):
         # Required: SVG shapes on a 24x24 grid, drawn as outlines in the text colour.
         icon='<path d="M12 4l2.4 5 5.6.8-4 3.9.9 5.5-4.9-2.6-4.9 2.6.9-5.5-4-3.9 5.6-.8z"/>',
         version="0.3.0",
+        source_url="https://github.com/jburanen/majakka/tree/main/examples/plugin-template",
         description="Logs job events; demonstrates the plugin API.",
         tier=PluginTier.MODULAR,
         # Everything this plugin can do. Those with workflow=True can be used in workflows.

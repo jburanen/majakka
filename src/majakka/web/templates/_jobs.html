@@ -3,7 +3,7 @@
 
 {% macro status(value) %}<span class="status {{ value }}">{{ icon(icons.get(value, 'clock')) }}{{ value }}</span>{% endmacro %}
 
-{% macro job_table(jobs) %}
+{% macro job_table(jobs, names) %}
 <div class="table-wrap"><table>
   <thead><tr><th>Job</th><th>Status</th><th>Hosts</th><th>Requested by</th><th>Created</th><th>Finished</th></tr></thead>
   <tbody>
@@ -11,7 +11,8 @@
     <tr>
       <td><a href="/jobs/{{ j.id }}">{{ job_title(j) }}</a> <small class="muted">{{ j.id[:8] }}</small></td>
       <td>{{ status(j.status) }}</td>
-      <td>{{ j.params.get('hosts', []) | length }}</td>
+      {% set hosts = j.params.get('hosts', []) %}
+      <td>{{ names.get(hosts[0], hosts[0]) if hosts | length == 1 else hosts | length }}</td>
       <td>{{ j.requested_by or '-' }}</td>
       <td>{{ j.created_at | local_time }}</td>
       <td>{{ j.finished_at | local_time }}</td>

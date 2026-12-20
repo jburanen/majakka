@@ -222,15 +222,17 @@ class AccessMonitor:
     async def test_all(self) -> dict[str, HostAccess]:
         """Sign in to every host that has a login, and try sudo. Returns what this test
         found by host id, which is not always the last known state."""
-        hosts = [
-            h
-            for h in self._inventory.all()
-            if h.connection.transport in SUPPORTED and not self._inventory.needs_credentials(h)
-        ]
-        results = await asyncio.gather(*(self._test(h) for h in hosts))
+        hosts = [h for h in self._inventory.all() if self.can_test(h)]
+        results = await asyncio.gather(*(self.test(h) for h in hosts))
         return {h.id: r for h, r in zip(hosts, results, strict=True)}
 
-    async def _test(self, host: Host) -> HostAccess:
+    def can_test(self, host: Host) -> bool:
+        """Whether Majakka has a login for it."""
+        known = host.connection.transport in SUPPORTED
+        return known and not self._inventory.needs_credentials(host)
+
+    async def test(self, host: Host) -> HostAccess:
+        """Sign in to one host, and try sudo."""
         uses_sudo = host.connection.transport == "ssh"
         sudo = _untested("Majakka could not sign in.") if uses_sudo else self.sudo_status(host)
         async with self._limit:

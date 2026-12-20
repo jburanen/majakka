@@ -201,6 +201,15 @@ class DashboardRecord(Base):
     )
 
 
+class SidebarRecord(Base):
+    """The order one user chose for the sidebar."""
+
+    __tablename__ = "sidebars"
+
+    owner: Mapped[str] = mapped_column(String(320), primary_key=True)  # as in DashboardRecord
+    entries: Mapped[dict[str, list[str]]] = mapped_column(JSON)  # section -> addresses
+
+
 class PluginCacheRecord(Base):
     """What plugins keep to show it quickly. They can always read it again."""
 

@@ -1,0 +1,57 @@
+# APT (Debian/Ubuntu)
+
+Finds, installs, updates and removes packages with apt on Debian, Ubuntu and derivatives
+such as Proxmox VE. It is a core plugin: it ships with Majakka, and can be disabled.
+
+## What you need
+
+- A host with SSH access and a login in Majakka. Reading needs no root. Refreshing the
+  package lists and every change need sudo: see
+  [host prerequisites](../../../../docs/plugins.md#host-prerequisites-ssh-based-providers).
+- The plugin selected on the host, or its tag on the host. The tag is `apt`, until you
+  change it under **Plugins → Settings**.
+
+## The page
+
+| Panel | What it does |
+|---|---|
+| Two rings | All pending updates: for security or not, and major, minor, patch or other. Click a part to filter the table of hosts, and again to clear it |
+| apt hosts | The number of hosts, of those with updates, and of those with security updates |
+| Pending apt updates | Every host with its updates, whether it needs a restart, and whether Ubuntu Pro is enabled (blank if it is not Ubuntu) |
+| apt updates | Install all updates, only those for security, or the ones you select, on one host or all |
+| Installed apt packages | Search the packages on one host or all, and remove them from one host |
+| Install apt packages | Search what a host can install, or enter names |
+
+All of them can be added to the dashboard. The first four can be added more than once, each
+for the hosts with other tags.
+
+The size of an update comes from the version of the software itself. If that stays the same
+and only the distribution's own part changes, as with most security fixes, it counts as
+patch. Versions that are dates, or that cannot be compared, count as other.
+
+## Actions
+
+They run as jobs. All but `search` can also be steps in workflows.
+
+| Action | What it does |
+|---|---|
+| `apt.check` | Refresh the package lists, and read the updates and packages |
+| `apt.list` | Read the packages, without refreshing the lists |
+| `apt.apply` | Install updates: all (full-upgrade), all without removals (upgrade), only for security, or only some packages |
+| `apt.install` | Install packages and what they need |
+| `apt.remove` | Remove packages, or purge them |
+| `apt.autoremove` | Remove what nothing needs any more |
+| `apt.search` | Search for packages (only on the page) |
+
+## How it protects hosts
+
+- Installing packages, or only some updates, never removes others, unless you allow it.
+- A removal is simulated first, and stops if other packages would go too, unless you allow it.
+- Names are checked, and unknown names are refused: apt could take them for a pattern.
+- Configuration files that were changed on the host are kept.
+- It waits up to 5 minutes for another apt, and runs one thing at a time on each host.
+
+## What it keeps
+
+The last package list of each host, in the plugin's cache, so that the page is there after a
+restart. It is read again with every check and after every change.

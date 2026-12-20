@@ -1,14 +1,27 @@
 {% from "_icons.html" import icon %}
-{% macro shell(p, width, height) %}
-<section class="panel" data-panel="{{ p.key }}" data-title="{{ p.spec.title }}" data-min-width="{{ p.spec.min_width }}"
+{% from "_panel_inputs.html" import input %}
+{# ``placed``: the Placement, on a dashboard. #}
+{% macro shell(p, width, height, placed=none) %}
+{% set title = (placed.title if placed) or p.spec.title %}
+<section class="panel" data-panel="{{ p.key }}" data-title="{{ placed.title if placed else '' }}" data-min-width="{{ p.spec.min_width }}"
          data-width="{{ width }}" data-height="{{ height }}" data-refresh="{{ p.spec.refresh_seconds or '' }}"
-         style="--w: {{ width }}; --h: {{ height }}" aria-label="{{ p.spec.title }}">
+         data-settings="{{ (placed.settings if placed else {}) | tojson | forceescape }}" data-shares="{{ p.spec.shares | join(' ') }}"
+         style="--w: {{ width }}; --h: {{ height }}" aria-label="{{ title }}">
   <header class="panel-head">
-    <button type="button" class="panel-move" aria-label="Move {{ p.spec.title }}: drag, or use the arrow keys">{{ icon('grip') }}</button>
-    <h2>{{ p.spec.title }}</h2>
-    <button type="button" class="panel-remove" aria-label="Remove {{ p.spec.title }}" title="Remove">{{ icon('x') }}</button>
+    <button type="button" class="panel-move" aria-label="Move this panel: drag, or use the arrow keys">{{ icon('grip') }}</button>
+    <h2>{{ title }}</h2>
+    {% if p.spec.settings %}<button type="button" class="panel-settings" aria-label="Title and settings" title="Title and settings">{{ icon('settings') }}</button>{% endif %}
+    <button type="button" class="panel-remove" aria-label="Remove this panel" title="Remove">{{ icon('x') }}</button>
   </header>
   <div class="panel-body"><p class="muted">Loading...</p></div>
-  <button type="button" class="panel-resize" aria-label="Resize {{ p.spec.title }}: drag, or use the arrow keys">{{ icon('resize') }}</button>
+  <button type="button" class="panel-resize" aria-label="Resize this panel: drag, or use the arrow keys">{{ icon('resize') }}</button>
+  {% if p.spec.settings %}
+  <dialog class="card" aria-label="Title and settings"><form>
+    <h2>{{ p.spec.title }}</h2>
+    <div class="field"><label><span>Title</span><input type="text" data-own-title maxlength="80" placeholder="{{ p.spec.title }}" autocomplete="off"></label></div>
+    {% for f in p.spec.settings %}{{ input(f, 'setting') }}{% endfor %}
+    <p class="actions"><button type="submit">OK</button> <button type="button" class="link" data-close>Cancel</button></p>
+  </form></dialog>
+  {% endif %}
 </section>
 {% endmacro %}

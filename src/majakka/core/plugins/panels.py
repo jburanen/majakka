@@ -56,6 +56,22 @@ class PanelSpec(_Strict):
     refresh_seconds: int | None = Field(default=None, ge=5)
     # Every action a button in this panel may trigger, from PluginManifest.actions.
     actions: list[Id] = Field(default_factory=list)
+    # What a user can set on their dashboard for this panel, such as which hosts it is
+    # about. panel_view() gets the values in ``view``, as text, or else the defaults.
+    settings: list[InputField] = Field(default_factory=list)
+    # Users can add it more than once, each with its own title and settings.
+    multiple: bool = False
+    # The names in ``view`` that this panel has in common with other panels of the plugin
+    # on the same page that share them too, and have the same settings. If someone
+    # changes one in a filter or a chart, all of those panels follow.
+    shares: list[Id] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _consistent(self) -> PanelSpec:
+        _check_inputs(self.settings)
+        if self.multiple and not self.settings:
+            raise ValueError("a panel that can be added more than once needs settings")
+        return self
 
 
 # ------------------------------------------------------------------ content blocks
@@ -87,6 +103,16 @@ class Cell(_Strict):
     text: str
     status: HealthStatus | None = None
     href: Href | None = None
+    dot: bool = False  # only a dot in the colour of the status; the text is its tooltip
+
+    @model_validator(mode="after")
+    def _consistent(self) -> Cell:
+        if self.dot and (self.status is None or not self.text or self.href):
+            raise ValueError("a dot needs a status and a text, and cannot be a link")
+        return self
+
+
+ButtonIcon = Literal["add", "delete", "download", "refresh", "run", "search"]
 
 
 class Button(_Strict):
@@ -94,6 +120,7 @@ class Button(_Strict):
     label: str
     confirm: str = ""  # ask this question first
     danger: bool = False
+    icon: ButtonIcon | None = None  # show this in place of the label, now its tooltip
     # Sent back to panel_action(). The browser can change it: check it there.
     params: dict[str, str] = Field(default_factory=dict)
 
@@ -135,15 +162,20 @@ class Series(_Strict):
 
 
 class Chart(_Strict):
-    """A graph. All series share the x labels and one y axis."""
+    """A graph. All series share the x labels and one y axis. A ring has one series, and
+    shows how a total is divided over the labels."""
 
     type: Literal["chart"] = "chart"
-    kind: Literal["line", "area", "bar"] = "line"
+    kind: Literal["line", "area", "bar", "ring"] = "line"
     title: str
     labels: list[str] = Field(min_length=1, max_length=1000)
     series: list[Series] = Field(min_length=1, max_length=MAX_SERIES)
     unit: str = ""  # e.g. "%", "GB"
     stacked: bool = False  # bar charts only
+    # Rings only: a click on a part sets this name in ``view`` to the key of that part,
+    # and a second click clears it.
+    filter: Id | None = None
+    keys: list[str] = Field(default_factory=list)  # one for each label
 
     @model_validator(mode="after")
     def _consistent(self) -> Chart:
@@ -154,6 +186,18 @@ class Chart(_Strict):
                 raise ValueError("only bar charts can be stacked")
             if any((v or 0) < 0 for s in self.series for v in s.values):
                 raise ValueError("stacked bars cannot be negative")
+        if self.kind == "ring":
+            if len(self.series) != 1 or len(self.labels) > MAX_SERIES:
+                raise ValueError(f"a ring has one series, and up to {MAX_SERIES} parts")
+            if any((v or 0) < 0 for v in self.series[0].values):
+                raise ValueError("the parts of a ring cannot be negative")
+        elif self.filter:
+            raise ValueError("only a ring can be a filter")
+        if self.filter or self.keys:
+            if not self.filter or len(self.keys) != len(self.labels):
+                raise ValueError("a filter needs one key per label")
+            if not all(self.keys) or len(set(self.keys)) != len(self.keys):
+                raise ValueError("every part needs its own key")
         return self
 
 

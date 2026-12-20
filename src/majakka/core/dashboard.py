@@ -10,7 +10,7 @@ from collections import Counter
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Annotated, Any
 
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
@@ -21,6 +21,8 @@ from majakka.core.inventory import InventoryService
 from majakka.core.jobs import JobStatus, job_title
 from majakka.core.logbook import ActivityLog, AuditLog
 from majakka.core.models import HealthStatus
+from majakka.core.os_types import check_value
+from majakka.core.plugins.fields import FieldType, InputField
 from majakka.core.plugins.manager import PluginManager
 from majakka.core.plugins.panels import (
     GRID_COLUMNS,
@@ -83,11 +85,15 @@ CORE_PANELS = (
 
 
 class Placement(BaseModel):
-    """One panel on a user's dashboard. List order is screen order."""
+    """One panel on a user's dashboard. List order is screen order. A panel can be there
+    more than once if its PanelSpec says so."""
 
     panel: str = Field(max_length=140)  # "<plugin id>/<panel id>"
     width: int = Field(ge=1, le=GRID_COLUMNS)
     height: int = Field(ge=1, le=MAX_ROWS)
+    title: str = Field(default="", max_length=80)  # in place of the panel's own
+    # The values of PanelSpec.settings, as text.
+    settings: dict[str, Annotated[str, Field(max_length=500)]] = Field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -103,6 +109,29 @@ class AvailablePanel:
 
 class PanelError(Exception):
     """A plugin's panel code failed, timed out, or returned the wrong thing."""
+
+
+def _as_text(value: str | int | bool | None) -> str:
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    return "" if value is None else str(value)
+
+
+def _checked(fields: list[InputField], given: dict[str, str]) -> dict[str, str]:
+    """The values of the settings that a panel has now. Raises ValueError."""
+    found = {}
+    for f in fields:
+        value = given.get(f.name, _as_text(f.default)).strip()
+        try:
+            if value or f.type is FieldType.SELECT:
+                typed = value == "true" if f.type is FieldType.BOOL else value
+                value = _as_text(check_value(f, typed))
+            elif f.required:
+                raise ValueError("enter a value")
+        except ValueError as exc:
+            raise ValueError(f"{f.label}: {exc}.") from None
+        found[f.name] = value
+    return found
 
 
 class DashboardService:
@@ -133,11 +162,13 @@ class DashboardService:
     async def content(
         self, panel: AvailablePanel, view: dict[str, str] | None = None
     ) -> PanelContent:
+        defaults = {f.name: _as_text(f.default) for f in panel.spec.settings}
+
         async def load() -> Any:
             if panel.source == CORE:
                 return await self._core_panel(panel.spec.id)
             plugin = self._plugins.plugins[panel.source].instance
-            return await plugin.panel_view(panel.spec.id, view or {})
+            return await plugin.panel_view(panel.spec.id, defaults | (view or {}))
 
         content = await self._guard(panel, load, PanelContent, PANEL_TIMEOUT)
         for b in content.buttons():
@@ -208,11 +239,21 @@ class DashboardService:
 
     async def save_layout(self, principal: Principal, placements: list[Placement]) -> None:
         available = self.available(principal)
-        keys = [p.panel for p in placements]
-        if len(set(keys)) != len(keys) or len(keys) > MAX_PANELS:
-            raise ValueError("Each panel can be on the dashboard only once.")
-        if unknown := [k for k in keys if k not in available]:
+        if len(placements) > MAX_PANELS:
+            raise ValueError(f"A dashboard has up to {MAX_PANELS} panels.")
+        counts = Counter(p.panel for p in placements)
+        if unknown := [k for k in counts if k not in available]:
             raise ValueError(f"These panels are not available: {', '.join(unknown)}")
+        if twice := [available[k].spec for k, n in counts.items() if n > 1]:
+            if once := [s.title for s in twice if not s.multiple]:
+                raise ValueError(f"These panels can only be added once: {', '.join(once)}")
+        for p in placements:
+            spec = available[p.panel].spec
+            p.title = " ".join(p.title.split())
+            try:
+                p.settings = _checked(spec.settings, p.settings)
+            except ValueError as exc:
+                raise ValueError(f"{p.title or spec.title}: {exc}") from None
         # Panels of a plugin that is off right now come back with it.
         hidden = [p for p in await self._saved(principal) or [] if p.panel not in available]
         panels = [p.model_dump() for p in [*placements, *hidden][:MAX_PANELS]]
@@ -237,6 +278,7 @@ class DashboardService:
         if panel_id == "jobs":
             return await self._recent_jobs()
         types = Counter(self._inventory.os_types.label(t.os_type) for t in self._inventory.all())
+        refresh = Button(action="refresh", label="Refresh inventory", icon="refresh")
         return PanelContent(
             blocks=[
                 Table(
@@ -244,7 +286,7 @@ class DashboardService:
                     rows=[[k, n] for k, n in types.most_common()],
                     empty="No hosts yet. Add some on the Hosts page.",
                 ),
-                Buttons(items=[Button(action="refresh", label="Refresh inventory")]),
+                *([Buttons(items=[refresh])] if self._inventory.has_sources() else []),
             ]
         )
 
@@ -290,6 +332,14 @@ class DashboardService:
         ]
         return PanelContent(blocks=[Stats(items=items)])
 
+    def _hosts_of(self, job: JobRecord) -> str | int:
+        """The name of the host, or how many there are."""
+        hosts = job.params.get("hosts", [])
+        if len(hosts) != 1:
+            return len(hosts)
+        host = self._inventory.get(hosts[0])
+        return host.name if host else str(hosts[0])
+
     async def _recent_jobs(self) -> PanelContent:
         async with self._db.session() as s:
             query = select(JobRecord).order_by(JobRecord.created_at.desc()).limit(10)
@@ -305,7 +355,7 @@ class DashboardService:
                                 text=j.status,
                                 status=JOB_STATUS.get(JobStatus(j.status), HealthStatus.UNKNOWN),
                             ),
-                            len(j.params.get("hosts", [])),
+                            self._hosts_of(j),
                             j.requested_by,
                             j.created_at,
                         ]

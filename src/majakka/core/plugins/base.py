@@ -32,7 +32,7 @@ if TYPE_CHECKING:
 # Bump the major number on any breaking change to the plugin-facing API
 # (this package except manager.py, core/models.py, and PluginContext),
 # and the minor number when something is added.
-PLUGIN_API_VERSION = "5.1"
+PLUGIN_API_VERSION = "5.2"
 
 
 class PluginTier(StrEnum):
@@ -57,6 +57,8 @@ class PluginManifest(BaseModel):
     api_version: str = PLUGIN_API_VERSION
     author: str | None = None
     homepage: str | None = None
+    # Where the source and its README are, for the link on the Plugins page.
+    source_url: str | None = Field(default=None, pattern=r"^https?://[^\s/]+(/\S*)?$")
     # Other plugin ids that must be loaded first.
     requires: list[str] = Field(default_factory=list)
     # Pydantic model describing the plugin's config block (optional).

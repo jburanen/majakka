@@ -43,6 +43,90 @@
     sync();
   }
 
+  // The order of the sidebar, within each section: drag the entries, or move them with the arrow keys.
+  const tools = document.getElementById("nav-tools");
+  if (tools) {
+    const sections = [...sidebar.querySelectorAll("[data-nav]")];
+    const entries = (section) => [...section.querySelectorAll("[data-move]")];
+    const all = () => sections.flatMap(entries);
+    const arranging = () => sidebar.classList.contains("arranging");
+    let before = [];
+    const edit = (on) => {
+      sidebar.classList.toggle("arranging", on);
+      for (const el of all()) el.draggable = !on; // no browser drag of the link itself
+    };
+    const save = async (order) => {
+      const body = new FormData();
+      body.set("csrf", document.getElementById("toasts").dataset.csrf);
+      body.set("order", JSON.stringify(order));
+      try {
+        const response = await fetch("/sidebar", { method: "POST", body });
+        if (response.ok && !response.redirected) return true;
+      } catch {
+        // said below
+      }
+      window.majakka.toast({ message: "The order could not be saved. Reload the page and try again.", level: "error", persistent: true });
+      return false;
+    };
+    const actions = {
+      edit: () => {
+        before = sections.map((s) => [s, entries(s)]);
+        edit(true);
+      },
+      cancel: () => {
+        for (const [section, items] of before) section.append(...items);
+        edit(false);
+      },
+      save: async () => {
+        const order = sections.map((s) => [s.dataset.nav, entries(s).map((a) => a.getAttribute("href"))]);
+        if (await save(Object.fromEntries(order))) edit(false);
+      },
+      reset: async () => {
+        if (await save({})) location.reload();
+      },
+    };
+    tools.addEventListener("click", (e) => actions[e.target.closest("[data-nav-do]")?.dataset.navDo]?.());
+    sidebar.addEventListener("click", (e) => {
+      if (arranging() && e.target.closest("[data-move]")) e.preventDefault();
+    });
+    sidebar.addEventListener("pointerdown", (e) => {
+      const item = e.target.closest("[data-move]");
+      if (!arranging() || !item || e.button !== 0) return;
+      e.preventDefault();
+      item.focus();
+      item.classList.add("dragging");
+      const section = item.closest("[data-nav]"); // it stays in there
+      const move = (m) => {
+        const next = entries(section).find((other) => {
+          const box = other.getBoundingClientRect();
+          return other !== item && m.clientY < box.top + box.height / 2;
+        });
+        if (next) {
+          if (next.previousElementSibling !== item) next.before(item);
+        } else if (section.lastElementChild !== item) section.append(item);
+      };
+      const end = () => {
+        item.classList.remove("dragging");
+        document.removeEventListener("pointermove", move);
+        document.removeEventListener("pointerup", end);
+        document.removeEventListener("pointercancel", end);
+      };
+      document.addEventListener("pointermove", move);
+      document.addEventListener("pointerup", end);
+      document.addEventListener("pointercancel", end);
+    });
+    sidebar.addEventListener("keydown", (e) => {
+      const item = e.target.closest("[data-move]");
+      const step = { ArrowUp: -1, ArrowDown: 1 }[e.key];
+      if (!arranging() || !item || !step) return;
+      e.preventDefault();
+      const items = entries(item.closest("[data-nav]"));
+      const other = items[items.indexOf(item) + step];
+      if (other) step < 0 ? other.before(item) : other.after(item);
+      item.focus();
+    });
+  }
+
   // Toasts. Transient ones fade, unless someone is reading them; persistent ones
   // stay until dismissed. Those with an id come from the server, which remembers
   // who dismissed them.

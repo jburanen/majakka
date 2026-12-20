@@ -23,6 +23,8 @@ from majakka.core.plugins import (
     Chart,
     Diagram,
     Edge,
+    FieldType,
+    InputField,
     Node,
     PanelContent,
     PanelSpec,
@@ -58,11 +60,25 @@ class DemoPlugin(Plugin):
             PanelSpec(id="slow", title="Slow"),
             PanelSpec(id="wrong", title="Wrong"),
             PanelSpec(id="undeclared", title="Undeclared action"),
+            PanelSpec(
+                id="group",
+                title="Group",
+                settings=[
+                    InputField(name="tag", label="Tag", required=True),
+                    InputField(name="big", label="Big", type=FieldType.BOOL, default=True),
+                ],
+                multiple=True,
+            ),
         ],
     )
 
     def __init__(self) -> None:
         self.pressed: list[tuple[str, str, dict[str, str]]] = []
+
+    async def panel_view(self, panel_id: str, view: dict[str, str]) -> PanelContent:
+        if panel_id == "group":
+            return PanelContent(blocks=[Text(text=f"{view['tag']} big={view['big']}")])
+        return await self.panel(panel_id)
 
     async def panel(self, panel_id: str) -> PanelContent:
         button = Button(action="restart", label="Restart it", params={"vm": 'a"b'}, confirm="Sure?")
@@ -186,6 +202,28 @@ def test_bad_layouts_are_refused(client: TestClient, layout: str) -> None:
     assert len(_shown(client)) == 3
 
 
+def test_a_panel_more_than_once_with_its_own_settings(client: TestClient, demo: DemoPlugin) -> None:
+    def save(*panels: dict[str, Any]) -> str:
+        size = {"panel": "demo/group", "width": 4, "height": 2}
+        layout = json.dumps([size | p for p in panels])
+        data = {"csrf": csrf_from(client, "/"), "layout": layout}
+        return client.post("/dashboard/layout", data=data).text
+
+    critical = {"title": " Critical <b> ", "settings": {"tag": "critical", "big": "false"}}
+    page = save(critical, {"settings": {"tag": "lab", "gone": "x"}})
+    assert "Dashboard saved." in page and _shown(client) == ["demo/group"] * 2
+    grid = page.split('id="dashboard"')[1]
+    assert "<h2>Critical &lt;b&gt;</h2>" in grid and "<h2>Group</h2>" in grid
+    assert "&#34;big&#34;: &#34;false&#34;" in grid and "gone" not in grid
+    assert "Group: Tag: enter a value." in save({})
+    assert "could not be saved" in save({"settings": {"tag": "x" * 501}})
+    assert "can only be added once: Everything" in save(*[{"panel": "demo/all"}] * 2)
+
+    url = "/dashboard/panels/demo/group"
+    assert "critical big=false" in client.get(url, params=critical["settings"]).text
+    assert " big=true" in client.get(url).text  # the defaults
+
+
 def test_saving_needs_sign_in_and_csrf(client: TestClient) -> None:
     assert client.post("/dashboard/layout", data={"layout": "[]"}).status_code == 400
     assert client.post("/dashboard/reset").status_code == 400
@@ -283,6 +321,16 @@ def test_plugins_can_have_a_page_in_the_sidebar(client: TestClient, demo: DemoPl
 
 
 # ------------------------------------------------------------------ plugin API
+def _ring(values: list[float] | None = None, **changed: Any) -> Chart:
+    given = {"kind": "ring", "labels": ["A", "B"], "keys": ["a", "b"], "filter": "kind"} | changed
+    return Chart(title="c", series=[Series(name="s", values=values or [1, 2])], **given)
+
+
+def test_rings() -> None:
+    assert _ring().keys == ["a", "b"]
+    assert _ring(filter=None, keys=[]).filter is None
+
+
 async def test_declared_panels_must_be_implemented() -> None:
     class NoPanel(Plugin):
         manifest = PluginManifest(
@@ -346,6 +394,17 @@ async def test_declared_panels_must_be_implemented() -> None:
         lambda: Chart(title="c", labels=["a"], series=[Series(name="s", values=[1, 2])]),
         lambda: Chart(title="c", labels=["a"], series=[Series(name="s", values=[float("nan")])]),
         lambda: Chart(title="c", labels=["a"], series=[Series(name="s", values=[1])] * 9),
+        lambda: PanelSpec(id="a", title="A", multiple=True),
+        lambda: PanelSpec(
+            id="a", title="A", settings=[InputField(name="p", label="P", type=FieldType.SECRET)]
+        ),
+        lambda: Cell(text="", status=HealthStatus.OK, dot=True),
+        lambda: Cell(text="x", dot=True),
+        lambda: _ring(values=[1, -1]),
+        lambda: _ring(kind="bar"),
+        lambda: _ring(keys=["a"]),
+        lambda: _ring(keys=["a", "a"]),
+        lambda: _ring(filter=None),
         lambda: Diagram(
             title="d", nodes=[Node(id="a", label="A")], edges=[Edge(source="a", target="b")]
         ),

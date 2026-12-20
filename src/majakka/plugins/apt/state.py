@@ -6,7 +6,8 @@ import re
 import shlex
 from collections.abc import Iterable
 from datetime import datetime
-from typing import NamedTuple
+from itertools import zip_longest
+from typing import Literal, NamedTuple
 
 from pydantic import BaseModel, Field
 
@@ -21,9 +22,11 @@ _UPGRADABLE = re.compile(
     r"\[upgradable from: (?P<old>[^\]]+)\]"
 )
 _PLANNED = re.compile(r"^(?:Remv|Purg) (\S+)", re.MULTILINE)
+_NUMBERS = re.compile(r"^\d+(?:\.\d+)*")
 _SUMMARY = re.compile(r"^\d+ upgraded, \d+ newly installed, .*$", re.MULTILINE)
 
-# Needs no root. Each part starts with a line "@@<name>".
+# Needs no root. Each part starts with a line "@@<name>". Ubuntu Pro: its client keeps that
+# file while the host is attached. Asking "pro status" takes seconds, and needs a home.
 _FIELDS = (
     "${Package}",
     "${Architecture}",
@@ -42,6 +45,9 @@ echo @@auto; apt-mark showauto
 echo @@updates; apt list --upgradable 2>/dev/null
 echo @@unneeded; apt-get -s autoremove 2>/dev/null
 echo @@reboot; [ ! -e /var/run/reboot-required ] || echo yes
+echo @@pro; if grep -Eqs '^ID="?ubuntu"?$' /etc/os-release; then
+  [ -e /var/lib/ubuntu-advantage/machine-token.json ] && echo on || echo off
+fi
 echo @@end
 """
 READ_COMMAND = f"sh -c {shlex.quote(_READ)}"
@@ -65,6 +71,7 @@ class HostState(BaseModel):
     updates: list[PendingUpdate] = Field(default_factory=list)
     unneeded: list[str] = Field(default_factory=list)
     reboot_required: bool = False
+    pro: Literal["", "on", "off"] = ""  # Ubuntu Pro; empty if this is not Ubuntu
 
     def versions(self) -> dict[str, str]:
         return {p.name: p.version for p in self.packages}
@@ -114,6 +121,7 @@ def parse(output: str, address: str, read_at: datetime, checked_at: datetime | N
                 metadata={"suite": m["suite"]},
             )
         )
+    pro = [line.strip() for line in parts.get("pro", [])]
     return HostState(
         address=address,
         read_at=read_at,
@@ -122,7 +130,31 @@ def parse(output: str, address: str, read_at: datetime, checked_at: datetime | N
         updates=sorted(updates, key=lambda u: u.package),
         unneeded=removals("\n".join(parts["unneeded"])),
         reboot_required=bool(parts["reboot"]),
+        pro="on" if pro == ["on"] else "off" if pro == ["off"] else "",
     )
+
+
+def size(update: PendingUpdate) -> str:
+    """How far an update goes: major, minor, patch, or other if the versions don't say.
+
+    Looks at the version of the software itself. If that stays the same, the distribution
+    has patched it, which is how most security updates are made."""
+    versions = (update.current_version or "", update.available_version or "")
+    (old_epoch, old), (new_epoch, new) = (v.rpartition(":")[::2] for v in versions)
+    if not old or not new or (old_epoch or "0") != (new_epoch or "0"):
+        return "other"  # a new epoch: the numbering has changed
+    old, new = (v.rpartition("-")[0] or v for v in (old, new))
+    if old == new:
+        return "patch"
+    before, after = _NUMBERS.match(old), _NUMBERS.match(new)
+    if not before or not after:
+        return "other"
+    a, b = ([int(n) for n in m[0].split(".")] for m in (before, after))
+    if a[0] >= 1000 or b[0] >= 1000:
+        return "other"  # a date, such as 2025b or 20240203
+    pairs = enumerate(zip_longest(a, b, fillvalue=0))
+    first = next((i for i, (x, y) in pairs if x != y), 2)
+    return ("major", "minor")[first] if first < 2 else "patch"
 
 
 def removals(simulation: str) -> list[str]:

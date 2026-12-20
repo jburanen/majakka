@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from sqlalchemy import select
 
-from majakka.core.access import AccessState, AccessStatus
+from majakka.core.access import AccessState
 from majakka.core.auth.models import Principal, Role
 from majakka.core.dashboard import ACTIVE, AvailablePanel
 from majakka.core.db import JobRecord
@@ -22,6 +22,7 @@ Reader = Annotated[Principal, Depends(require_page(Role.READ_ONLY))]
 Writer = Annotated[Principal, Depends(require_page(Role.READ_WRITE))]
 
 JOB_LIST_LIMIT = 100
+NOT_APPLICABLE = AccessState.NOT_APPLICABLE
 
 
 def _rt(request: Request) -> Runtime:
@@ -47,11 +48,13 @@ async def hosts(request: Request, _: Reader) -> Response:
         "hosts.html",
         hosts=found,
         is_own=inventory.is_own,
+        has_sources=inventory.has_sources(),
         os_label=inventory.os_types.label,
         needs_credentials=inventory.needs_credentials,
         ping_status=rt.pings.status,
         access_status=rt.access.status,
         sudo_status=rt.access.sudo_status,
+        can_test=rt.access.can_test,
         used_by=lambda t: [plugins[i] for i in rt.host_use.plugins_for(t)],
         host_key_status=lambda t: rt.access.host_key_status(
             t, trusted=keys[t.id][1] is not KeySource.NONE
@@ -69,37 +72,38 @@ async def refresh_hosts(request: Request, _: Writer) -> Response:
     return RedirectResponse("/hosts", 303)
 
 
-@router.post("/hosts/test-access")
-async def test_access(request: Request, _: Writer) -> Response:
+@router.post("/hosts/{host_id}/test-access")
+async def test_access(request: Request, host_id: str, _: Writer) -> Response:
     await verify_csrf(request)
-    found = (await _rt(request).access.test_all()).values()
-    if found:
-        logins, sudos = [r.login for r in found], [r.sudo for r in found]
-        bad = any(s.state is AccessState.REFUSED for s in [*logins, *sudos])
-        flash(
-            request,
-            f"Service accounts: {_counts(logins)}. sudo: {_counts(sudos)}.",
-            "error" if bad else "info",
-        )
-    else:
-        flash(request, "No host has a service account to test.", "info")
+    rt = _rt(request)
+    host = rt.inventory.get(host_id)
+    if host is None:
+        raise HTTPException(404, "host not found")
+    if not rt.access.can_test(host):
+        flash(request, f"{host.name} has no service account to test.", "info")
+        return RedirectResponse("/hosts", 303)
+    found = await rt.access.test(host)
+    parts = [found.login]
+    if found.login.state is AccessState.WORKING and found.sudo.state is not NOT_APPLICABLE:
+        parts.append(found.sudo)  # without a login, sudo was not tried
+    states = {p.state for p in parts}
+    bad = AccessState.REFUSED in states
+    level = "error" if bad else "success" if states == {AccessState.WORKING} else "info"
+    flash(request, f"{host.name}: {' '.join(p.message for p in parts)}", level)
     return RedirectResponse("/hosts", 303)
-
-
-def _counts(results: list[AccessStatus]) -> str:
-    states = [r.state for r in results]
-    return (
-        f"{states.count(AccessState.WORKING)} working, "
-        f"{states.count(AccessState.REFUSED)} refused, "
-        f"{states.count(AccessState.UNKNOWN)} undetermined"
-    )
 
 
 # ------------------------------------------------------------------ jobs
 @router.get("/jobs", response_class=HTMLResponse)
 async def jobs(request: Request, _: Reader) -> Response:
-    recent = await _recent_jobs(_rt(request), JOB_LIST_LIMIT)
-    return await render(request, "jobs.html", jobs=recent, limit=JOB_LIST_LIMIT)
+    rt = _rt(request)
+    return await render(
+        request,
+        "jobs.html",
+        jobs=await _recent_jobs(rt, JOB_LIST_LIMIT),
+        names={h.id: h.name for h in rt.inventory.all()},
+        limit=JOB_LIST_LIMIT,
+    )
 
 
 @router.get("/jobs/{job_id}", response_class=HTMLResponse)
@@ -126,10 +130,12 @@ async def plugins(request: Request, _: Reader) -> Response:
     return await render(
         request,
         "plugins.html",
-        plugins=manager.plugins,
+        # Those that are off or failed to load are last.
+        rows=sorted(
+            ((i, f, manager.plugins.get(i)) for i, f in manager.found.items()),
+            key=lambda row: (row[2] is None, row[1].manifest.long_name.lower()),
+        ),
         plugin_errors=manager.errors,
-        # Installed, but off or failed to load.
-        not_loaded={i: f for i, f in manager.found.items() if i not in manager.plugins},
         disabled=manager.unwanted(),
         plugin_tag=rt.host_use.tag,
     )

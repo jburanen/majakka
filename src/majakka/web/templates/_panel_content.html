@@ -1,4 +1,5 @@
 {% from "_icons.html" import icon %}
+{% from "_panel_inputs.html" import input %}
 {% set status_icons = {'ok': 'check', 'warning': 'alert', 'critical': 'x', 'unknown': 'clock'} %}
 {% macro mark(status, text) %}<span class="status {{ status.value }}">{{ icon(status_icons[status.value]) }}{{ text }}</span>{% endmacro %}
 {% macro linked(href, text) %}{% if href %}<a href="{{ href }}"{% if not href.startswith('/') %} target="_blank" rel="noopener"{% endif %}>{{ text }}</a>{% else %}{{ text }}{% endif %}{% endmacro %}
@@ -6,23 +7,12 @@
   {%- if c is none %}-
   {%- elif c is string or c is number %}{{ c }}
   {%- elif c.strftime is defined %}<span class="nowrap">{{ c | local_time }}</span>
+  {%- elif c.dot %}<span class="dot {{ c.status.value }}" role="img" title="{{ c.text }}" aria-label="{{ c.text }}"></span>
   {%- elif c.status %}{{ mark(c.status, linked(c.href, c.text)) }}
   {%- else %}{{ linked(c.href, c.text) }}{% endif -%}
 {%- endmacro %}
-{% macro button(x, number=None, type='button') %}<button type="{{ type }}" class="{{ 'danger' if x.danger else 'secondary' }}" data-action="{{ x.action }}"
-  data-params="{{ x.params | tojson | forceescape }}"{% if x.confirm %} data-confirm="{{ x.confirm }}"{% endif %}{% if number is not none %} data-selection="{{ number }}" disabled{% endif %}>{{ x.label }}</button>{% endmacro %}
-{# ``kind``: "filter" or "field", for dashboard.js. #}
-{% macro input(f, kind) %}
-{% set attrs %}data-{{ kind }}="{{ f.name }}"{% if f.required %} required{% endif %}{% endset %}
-<div class="field {{ f.type.value }}"><label>
-  {% if f.type.value == 'bool' %}<input type="checkbox" {{ attrs }}{% if f.default %} checked{% endif %}> {{ f.label }}
-  {% else %}<span>{{ f.label }}</span>
-  {% if f.type.value == 'select' %}<select {{ attrs }}>{% for value, label in f.choices.items() %}<option value="{{ value }}"{% if value == f.default %} selected{% endif %}>{{ label }}</option>{% endfor %}</select>
-  {% elif f.type.value == 'number' %}<input type="number" {{ attrs }} value="{{ f.default if f.default is not none else '' }}"{% if f.min is not none %} min="{{ f.min }}"{% endif %}{% if f.max is not none %} max="{{ f.max }}"{% endif %}>
-  {% else %}<input type="text" {{ attrs }} value="{{ f.default or '' }}" placeholder="{{ f.placeholder }}" maxlength="{{ f.max_length }}" autocomplete="off" spellcheck="false">{% endif %}
-  {% endif %}</label>
-  {% if f.help %}<p class="help">{{ f.help }}</p>{% endif %}</div>
-{% endmacro %}
+{% macro button(x, number=None, type='button') %}<button type="{{ type }}" class="{{ 'danger' if x.danger else 'secondary' }}{% if x.icon %} icon-button" title="{{ x.label }}" aria-label="{{ x.label }}{% endif %}" data-action="{{ x.action }}"
+  data-params="{{ x.params | tojson | forceescape }}"{% if x.confirm %} data-confirm="{{ x.confirm }}"{% endif %}{% if number is not none %} data-selection="{{ number }}" disabled{% endif %}>{% if x.icon %}{{ icon(x.icon) }}{% else %}{{ x.label }}{% endif %}</button>{% endmacro %}
 {% if error %}
 <p class="status failed">{{ icon('x') }}This panel could not be loaded.</p>
 {% if can_write %}<p class="help detail">{{ error }}</p>{% endif %}
@@ -61,15 +51,15 @@
   </table></div>
   {% else %}<p class="muted">Nothing matches.</p>{% endif %}
   {% if t.pages > 1 %}
-  <div class="pager"><button type="button" class="secondary" data-page="page.{{ number }}" value="{{ t.page - 1 }}"{% if t.page == 1 %} disabled{% endif %}>Previous</button>
+  <div class="pager"><button type="button" class="icon-button secondary" title="Previous" aria-label="Previous page" data-page="page.{{ number }}" value="{{ t.page - 1 }}"{% if t.page == 1 %} disabled{% endif %}>{{ icon('previous') }}</button>
     <span class="muted">Page {{ t.page }} of {{ t.pages }}, {{ t.total }} rows</span>
-    <button type="button" class="secondary" data-page="page.{{ number }}" value="{{ t.page + 1 }}"{% if t.page == t.pages %} disabled{% endif %}>Next</button></div>
+    <button type="button" class="icon-button secondary" title="Next" aria-label="Next page" data-page="page.{{ number }}" value="{{ t.page + 1 }}"{% if t.page == t.pages %} disabled{% endif %}>{{ icon('next') }}</button></div>
   {% endif %}
 </div>
 {% else %}<p class="block muted">{{ b.empty }}</p>{% endif %}
 {% elif b.type == 'chart' %}
 <figure class="block chart" data-chart="{{ b.model_dump_json() }}">
-  <figcaption>{{ b.title }}{% if b.unit %} <small class="muted">({{ b.unit }})</small>{% endif %}</figcaption>
+  <figcaption>{{ b.title }}{% if b.unit and b.kind != 'ring' %} <small class="muted">({{ b.unit }})</small>{% endif %}</figcaption>
   <div class="plot"></div>
   <details><summary>Show as table</summary>
     <div class="table-wrap"><table>

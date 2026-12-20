@@ -90,7 +90,7 @@ def check(
                 elif required:
                     raise ValueError("enter a value")
             elif not missing:
-                out.settings[f.name] = _plain(f, value)
+                out.settings[f.name] = check_value(f, value)
             elif f.default is not None:
                 out.settings[f.name] = f.default
             elif required:
@@ -100,7 +100,8 @@ def check(
     return out
 
 
-def _plain(f: InputField, value: Any) -> str | int | bool:
+def check_value(f: InputField, value: Any) -> str | int | bool:
+    """The value of a field that is not a secret. Raises ValueError with what is wrong."""
     if f.type is FieldType.BOOL:
         if not isinstance(value, bool):
             raise ValueError("choose yes or no")

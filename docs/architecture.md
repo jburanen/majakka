@@ -53,9 +53,17 @@ Pages are server-rendered Jinja templates that extend `web/templates/base.html`.
 Signed-in users get the sidebar; sign-in and setup pages do not. To add a page
 to the sidebar, add a `NavItem` in `web/nav.py` with the role it needs, and an
 icon in `templates/_icons.html`. Plugins with `sidebar=True` get an entry by
-themselves, for a page with their panels. Use the color variables at the top of
+themselves, for a page with their panels. Users can change the order
+within a section, stored in the `sidebars` table, except of the dashboard and of System. Use the color variables at the top of
 `static/majakka.css` in styles, never literal colors, so that themes can replace
 them.
+
+Conventions:
+- Names in tables are plain text or a link, never bold.
+- Buttons are icons where an icon is clear: use `icon_button` and `icon_link` from
+  `_icons.html`, whose label is the tooltip. Keep words for the button that submits a form,
+  and where an icon cannot tell the choices apart.
+- What a button does to one row is in that row, not at the top of the page.
 
 The dashboard consists of panels, from plugins plus a few built in. Each one loads
 separately (`/dashboard/panels/<plugin>/<panel>`), so a slow or broken plugin only
@@ -150,7 +158,7 @@ allowed, such as on Windows, the status is *unavailable* rather than *down*.
 
 **Access** (`core/access.py`) is whether Majakka's own login works on a host, and whether
 that account can use sudo. Each `ctx.transports.open()` updates the first. Creating a service
-account and the **Test access** button update both. This is the last known state, stored in
+account and the button to test access on the Hosts page update both. This is the last known state, stored in
 the database. Only a login or sudo that the host refused counts as bad. If an attempt cannot
 tell, because the host is out of reach or its host key is not trusted, the earlier result
 stays and the attempt is added to it. A changed login or address starts over. OS types with

@@ -1,6 +1,6 @@
 {# The audit log and the activity log (activity=True). #}
 {% extends "base.html" %}
-{% from "_icons.html" import icon %}
+{% from "_icons.html" import icon, icon_button %}
 {% block title %}{{ title }} · Majakka{% endblock %}
 {% macro show(v) %}{% if v is boolean %}{{ 'yes' if v else 'no' }}{% elif v is string or v is number %}{{ v }}{% elif v %}{{ v | join(', ') }}{% else %}none{% endif %}{% endmacro %}
 {% block content %}
@@ -17,7 +17,7 @@
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <label for="f-days">Keep entries for (days)</label>
     <div class="actions"><input id="f-days" type="number" name="days" min="0" max="{{ max_retention }}" value="{{ retention }}" required>
-      <button type="submit" class="secondary">Save</button></div>
+      {{ icon_button('check', 'Save') }}</div>
     <small>0 keeps them forever. Older entries are deleted automatically.</small>
   </form>
   {% endif %}
@@ -30,7 +30,7 @@
       <option value="">All actions</option>
       {% for a in areas %}<option value="{{ a }}" {% if a == area %}selected{% endif %}>{{ a }}</option>{% endfor %}
     </select>
-    <button type="submit" class="secondary">Filter</button>
+    {{ icon_button('search', 'Filter') }}
     {% if host %}<span class="tag">host: {{ host }}</span>{% endif %}
     {% if filtered %}<a href="{{ path }}">Newest, unfiltered</a>{% endif %}
   </form>

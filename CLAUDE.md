@@ -51,6 +51,8 @@ Ask if it isn't stated. Rules:
 
 ## Docs to keep current
 
+- Every bundled plugin has a `README.md` in its folder and a `source_url` in its manifest.
+  Update the README when what the plugin does changes.
 - `README.md`: roadmap tables. Update the status when work starts or finishes.
 - Version: every functional change (feature, fix, behavior) raises the third
   number of `__version__` in `src/majakka/__init__.py`, the only place it is

@@ -1,8 +1,14 @@
-"""Sidebar navigation: which entries a user sees and which one is active."""
+"""Sidebar navigation: which entries a user sees, in what order, and which one is active.
+
+Each user can change the order, except of the dashboard (first) and the System section
+(last). Entries stay in their section.
+"""
 
 from __future__ import annotations
 
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from urllib.parse import urlsplit
 
 from majakka.core.auth.models import Principal, Role
 from majakka.core.plugins.base import PluginManifest
@@ -21,6 +27,12 @@ class NavItem:
 class NavSection:
     label: str
     entries: tuple[NavItem, ...]
+    key: str = ""  # for the sections whose entries can move
+
+
+HOME = "/"
+OPERATE, PLUGINS = "operate", "plugins"
+Order = Mapping[str, list[str]]  # the key of a section -> the addresses in it
 
 
 @dataclass(frozen=True)
@@ -56,13 +68,14 @@ NAV = (
             NavItem("Hosts", "/hosts", "server"),
             NavItem("Workflows", "/workflows", "workflow"),
             NavItem("Jobs", "/jobs", "activity"),
-            NavItem("Activity log", "/activity", "history"),
         ),
+        OPERATE,
     ),
     NavSection(
         "System",
         (
             NavItem("Plugins", "/plugins", "plugin"),
+            NavItem("Activity log", "/activity", "history"),
             NavItem("Audit log", "/audit", "log", Role.READ_WRITE),
             NavItem("Settings", "/settings", "settings", Role.READ_WRITE),
         ),
@@ -70,16 +83,63 @@ NAV = (
 )
 
 
-def nav_for(principal: Principal, manifests: list[PluginManifest]) -> list[NavSection]:
-    """The sections and entries this user's role can open, with those of plugins."""
+def nav_for(
+    principal: Principal, manifests: list[PluginManifest], order: Order | None = None
+) -> list[NavSection]:
+    """The sections and entries this user's role can open, with those of plugins, in the
+    order they chose. What is not in ``order`` yet comes after what is."""
     role = principal.role_for()
-    first, *rest = (NavSection(s.label, tuple(i for i in s.entries if role >= i.role)) for s in NAV)
+    first, *rest = (
+        NavSection(s.label, tuple(i for i in s.entries if role >= i.role), s.key) for s in NAV
+    )
     added = tuple(
         NavItem(m.short_name, f"/plugins/{m.id}", "plugin", plugin=m)
         for m in sorted(manifests, key=lambda m: m.short_name.lower())
         if m.sidebar and principal.can_read(m.id)
     )
-    return [s for s in (first, NavSection("Plugin pages", added), *rest) if s.entries]
+    home = tuple(i for i in first.entries if i.href == HOME)
+    rest_of_first = [i for i in first.entries if i.href != HOME]
+    sections = [
+        NavSection(first.label, (*home, *_sorted(rest_of_first, order, OPERATE)), OPERATE),
+        NavSection("Plugin pages", _sorted(added, order, PLUGINS), PLUGINS),
+    ]
+    return [s for s in (*sections, *rest) if s.entries]
+
+
+# A part of the host name, as GitLab and Forgejo also run on people's own servers.
+SOURCE_SITES = (
+    ("github", "github", "GitHub"),
+    ("gitlab", "gitlab", "GitLab"),
+    ("bitbucket", "bitbucket", "Bitbucket"),
+    ("codeberg", "codeberg", "Codeberg"),
+)
+
+
+def _sorted(items: Iterable[NavItem], order: Order | None, key: str) -> tuple[NavItem, ...]:
+    place = {href: n for n, href in enumerate((order or {}).get(key, []))}
+    return tuple(sorted(items, key=lambda i: place.get(i.href, len(place))))
+
+
+def new_order(nav: list[NavSection], wanted: Order, saved: Order) -> dict[str, list[str]]:
+    """What to store: the entries of each section that were named, and those that the user
+    does not have now, such as the page of a plugin that is off."""
+    found = {key: list(saved.get(key, [])) for key in (OPERATE, PLUGINS)}
+    for section in nav:
+        if section.key:
+            mine = {i.href for i in section.entries} - {HOME}
+            named = [h for h in dict.fromkeys(wanted.get(section.key, [])) if h in mine]
+            hidden = [h for h in found[section.key] if h not in mine]
+            found[section.key] = named + hidden
+    return found
+
+
+def source_site(url: str) -> tuple[str, str]:
+    """The icon and the name of the site that has the source of a plugin."""
+    host = (urlsplit(url).hostname or "").lower()
+    for part, icon, name in SOURCE_SITES:
+        if part in host:
+            return icon, name
+    return "repository", host
 
 
 def active_item(nav: list[NavSection], path: str) -> NavItem | None:

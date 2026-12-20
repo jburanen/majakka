@@ -8,4 +8,7 @@ Copy this folder to start a new plugin. There are two ways to install a plugin.
 2. **As a pip package.** Build and install it alongside Majakka. It registers
    itself through the `majakka.plugins` entry point in `pyproject.toml`.
 
+Replace this README with your own: what the plugin does, what it needs, and what it changes.
+Set `source_url` in the manifest, so that the Plugins page links to it.
+
 See [docs/plugins.md](../../docs/plugins.md) for the full plugin API.

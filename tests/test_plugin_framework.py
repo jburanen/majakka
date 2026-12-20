@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import sys
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -38,6 +39,7 @@ from majakka.core.plugins import (
 from majakka.core.plugins.manager import FoundPlugin
 from majakka.core.runtime import Runtime
 from majakka.main import create_app
+from majakka.web.nav import source_site
 from majakka.web.tables import table_page
 
 ROWS = [[f"row {i}", i] for i in range(25)]
@@ -347,7 +349,7 @@ def test_disabling_takes_effect_at_once(client: TestClient, lab: Lab) -> None:
     assert client.get("/plugins/lab").status_code == 404
     assert client.get("/dashboard/panels/lab/all").status_code == 404
     assert 'href="/plugins/lab"' not in client.get("/").text
-    assert "Not in use" in client.get("/plugins").text
+    assert "Disabled. Enable Lab" in client.get("/plugins").text
     assert [p["id"] for p in client.get("/api/plugins").json()["disabled"]] == ["lab"]
 
     assert _switch(client, "lab", True).json() == {"enabled": True}
@@ -363,14 +365,45 @@ def test_the_switch_on_the_plugins_page(client: TestClient) -> None:
         return client.post("/plugins/static_inventory/enabled", data=data).text
 
     assert [h["id"] for h in client.get("/api/hosts").json()] == ["t1"]
+    for page in ("/hosts", "/dashboard/panels/_core/hosts"):
+        assert "Refresh inventory" in client.get(page).text
     assert "Static inventory is disabled." in press("no")
     assert client.get("/api/hosts").json() == []  # its hosts go with it
+    for page in ("/hosts", "/dashboard/panels/_core/hosts"):
+        assert "Refresh inventory" not in client.get(page).text
     assert "Static inventory is enabled." in press("yes")
     assert [h["id"] for h in client.get("/api/hosts").json()] == ["t1"]
 
 
+@pytest.mark.parametrize(
+    ("url", "icon"),
+    [
+        ("https://github.com/example/x", "github"),
+        ("https://gitlab.example.lan/x", "gitlab"),
+        ("https://codeberg.org/example/x", "codeberg"),
+        ("https://git.example.lan/x", "repository"),
+    ],
+)
+def test_the_source_has_the_icon_of_its_site(url: str, icon: str) -> None:
+    assert source_site(url)[0] == icon
+
+
+def test_shipped_plugins_have_a_readme_and_a_source(client: TestClient) -> None:
+    page = client.get("/plugins").text
+    for plugin_id, found in _rt(client).plugins.found.items():
+        module = sys.modules[found.cls.__module__]
+        assert module.__file__ and (Path(module.__file__).parent / "README.md").is_file()
+        url = found.manifest.source_url
+        assert url and url.endswith(f"/src/majakka/plugins/{plugin_id}")
+        assert f'href="{url}"' in page
+    for bad in ("javascript:alert(1)", "example.lan/x", "https://"):
+        with pytest.raises(ValidationError):
+            PluginManifest(**{**Lab.manifest.model_dump(), "source_url": bad})
+
+
 def test_readers_cannot_switch_plugins(reader_client: TestClient) -> None:
-    assert "/enabled" not in reader_client.get("/plugins").text
+    page = reader_client.get("/plugins").text
+    assert "/enabled" not in page and 'title="Enabled"' in page
     assert _switch(reader_client, "apt", False).status_code == 403
     data = {"csrf": csrf_from(reader_client, "/hosts"), "enabled": "no"}
     assert reader_client.post("/plugins/apt/enabled", data=data).status_code == 403

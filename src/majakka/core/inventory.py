@@ -314,6 +314,10 @@ class InventoryService:
                 self._vault.delete(ref)
 
     # ------------------------------------------------------------------ queries
+    def has_sources(self) -> bool:
+        """Whether a plugin provides hosts: without one there is nothing to refresh."""
+        return bool(self._plugins.with_capability(Capability.INVENTORY_SOURCE))
+
     def all(self) -> list[Host]:
         # Majakka's own definition wins over a plugin's with the same id.
         return list({**self._discovered, **self._own}.values())

@@ -72,11 +72,83 @@
       : `M${x} ${y}V${y + h - r}Q${x} ${y + h} ${x + r} ${y + h}H${x + w - r}Q${x + w} ${y + h} ${x + w} ${y + h - r}V${y}Z`;
   };
 
+  // Parts of a total. If the chart is a filter, its parts and the legend are buttons.
+  const drawRing = (figure, plot, width, chart) => {
+    const panel = figure.closest(".panel");
+    const values = chart.series[0].values.map((v) => v ?? 0);
+    const total = values.reduce((a, b) => a + b, 0);
+    const chosen = chart.filter ? viewOf(panel)[chart.filter] : "";
+    const clickable = chart.filter && canFilter(panel, chart.filter);
+    const size = Math.min(140, width);
+    const thick = 20;
+    const r = (size - thick) / 2;
+    const around = 2 * Math.PI * r;
+    const ring = html("div", "ring", null, plot);
+    const root = svg("svg", { width: size, height: size, role: "img" }, ring);
+    root.setAttribute("aria-label", `${chart.title}: ${chart.labels.map((l, i) => `${l} ${number.format(values[i])}`).join(", ")}`);
+    const middle = { cx: size / 2, cy: size / 2, r, "stroke-width": thick };
+    if (!total) svg("circle", { ...middle, class: "track" }, root);
+    const legend = html("div", "legend", null, ring);
+    const tip = html("div", "tip", null, plot);
+    tip.hidden = true;
+    const parts = values.filter((v) => v > 0).length;
+    let start = 0;
+    chart.labels.forEach((label, i) => {
+      const key = chart.keys[i];
+      const off = chosen && chosen !== key;
+      const choose = () => setView(panel, chart.filter, chosen === key ? "" : key, 0);
+      if (values[i] > 0) {
+        const length = (values[i] / total) * around;
+        const drawn = parts > 1 ? Math.max(1, length - 2) : length; // 2px between the parts
+        const arc = svg("circle", {
+          ...middle, stroke: `var(--series-${i + 1})`, class: off ? "off" : "", "pointer-events": "stroke",
+          "stroke-dasharray": `${drawn} ${around - drawn}`, "stroke-dashoffset": -start,
+          transform: `rotate(-90 ${size / 2} ${size / 2})`,
+        }, root);
+        start += length;
+        arc.addEventListener("pointermove", (e) => {
+          const box = plot.getBoundingClientRect();
+          tip.replaceChildren();
+          const row = html("div", "", null, tip);
+          html("strong", "", `${label}: ${number.format(values[i])}`, row);
+          html("span", "muted", `${Math.round((values[i] / total) * 100)}%`, row);
+          tip.hidden = false;
+          tip.style.left = `${clamp(e.clientX - box.left + 12, 0, Math.max(0, width - tip.offsetWidth))}px`;
+          tip.style.top = `${e.clientY - box.top + 12}px`;
+        });
+        arc.addEventListener("pointerleave", () => (tip.hidden = true));
+        if (clickable) {
+          arc.dataset.segment = key;
+          arc.addEventListener("click", choose);
+        }
+      }
+      const item = html(clickable ? "button" : "span", off ? "off" : "", null, legend);
+      html("i", "swatch", null, item).style.background = `var(--series-${i + 1})`;
+      html("span", "", label, item);
+      html("strong", "", number.format(values[i]), item);
+      if (clickable) {
+        item.type = "button";
+        item.dataset.segment = key;
+        item.setAttribute("aria-pressed", String(chosen === key));
+        item.addEventListener("click", choose);
+      }
+    });
+    const text = { x: size / 2, "text-anchor": "middle" };
+    svg("text", { ...text, y: size / 2 + (chart.unit ? 5 : 10), class: "total" }, root).textContent =
+      (total >= 10000 ? compact : number).format(total);
+    svg("text", { ...text, y: size / 2 + 23 }, root).textContent = chart.unit;
+  };
+
   const drawChart = (figure) => {
     const plot = figure.querySelector(".plot");
     const width = plot.clientWidth;
     if (!width) return;
     const chart = JSON.parse(figure.dataset.chart);
+    if (chart.kind === "ring") {
+      plot.replaceChildren();
+      drawRing(figure, plot, width, chart);
+      return;
+    }
     const { kind, labels, series, stacked, unit } = chart;
     const color = (i) => `var(--series-${i + 1})`;
     plot.replaceChildren();
@@ -255,6 +327,35 @@
     const all = ticked.get(panel) ?? ticked.set(panel, {}).get(panel);
     return (all[number] ??= new Set());
   };
+  const settingsOf = (panel) => JSON.parse(panel.dataset.settings);
+  // The panels that show `name` the same way: see PanelSpec.shares.
+  const linked = (panel, name) => {
+    const about = (p) => JSON.stringify(Object.entries(settingsOf(p)).filter(([, v]) => v !== "").sort());
+    const source = (p) => p.dataset.panel.split("/")[0];
+    const shares = (p) => p.dataset.shares.split(" ").includes(name);
+    if (!shares(panel)) return [panel];
+    return panels().filter((p) => shares(p) && source(p) === source(panel) && about(p) === about(panel));
+  };
+  // A shared filter does nothing without another panel to follow it.
+  const canFilter = (panel, name) =>
+    !panel.dataset.shares.split(" ").includes(name) || linked(panel, name).length > 1;
+  const typing = new WeakMap();
+  const setView = (from, name, value, wait) => {
+    const table = name.match(/^search\.(\d+)$/)?.[1];
+    for (const panel of table === undefined ? linked(from, name) : [from]) {
+      const view = viewOf(panel);
+      view[name] = value;
+      if (table !== undefined) delete view[`page.${table}`];
+      else {
+        // Other contents, such as of another host: nothing stays ticked.
+        for (const key of Object.keys(view)) if (key.startsWith("page.")) delete view[key];
+        ticked.delete(panel);
+        showTicks(panel);
+      }
+      clearTimeout(typing.get(panel));
+      typing.set(panel, setTimeout(() => load(panel), wait));
+    }
+  };
   const valueOf = (el) => (el.type === "checkbox" ? String(el.checked) : el.value);
   const showTicks = (panel) => {
     for (const table of panel.querySelectorAll("[data-table]")) {
@@ -322,7 +423,7 @@
     newest.set(panel, request);
     const outdated = () => newest.get(panel) !== request;
     try {
-      const query = new URLSearchParams(viewOf(panel)).toString();
+      const query = new URLSearchParams({ ...settingsOf(panel), ...viewOf(panel) }).toString();
       const response = await fetch(query ? `${url(panel)}?${query}` : url(panel));
       if (leftTheApp(response)) return;
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
@@ -331,12 +432,14 @@
       const open = [...body.querySelectorAll("details")].map((d) => d.open);
       const scroll = body.scrollTop;
       const restore = keepInputs(panel, body);
+      const segment = body.contains(document.activeElement) && document.activeElement.dataset.segment;
       body.innerHTML = contents;
       restore();
       showTicks(panel);
       window.majakka.localTimes(body);
       body.querySelectorAll("details").forEach((d, i) => (d.open = open[i] ?? false));
       body.querySelectorAll(".chart").forEach(drawChart);
+      if (segment) body.querySelector(`button[data-segment="${CSS.escape(segment)}"]`)?.focus({ preventScroll: true });
       body.scrollTop = scroll;
     } catch {
       if (outdated()) return;
@@ -417,23 +520,9 @@
     press(button, Object.fromEntries(fields.map((f) => [f.dataset.field, valueOf(f)])));
   });
 
-  const typing = new WeakMap();
   const filter = (el, wait) => {
     const panel = el.closest(".panel");
-    const view = viewOf(panel);
-    const name = el.dataset.filter;
-    if (view[name] === valueOf(el)) return;
-    view[name] = valueOf(el);
-    const table = name.match(/^search\.(\d+)$/)?.[1];
-    if (table !== undefined) delete view[`page.${table}`];
-    else {
-      // Other contents, such as of another host: nothing stays ticked.
-      for (const key of Object.keys(view)) if (key.startsWith("page.")) delete view[key];
-      ticked.delete(panel);
-      showTicks(panel);
-    }
-    clearTimeout(typing.get(panel));
-    typing.set(panel, setTimeout(() => load(panel), wait));
+    if (viewOf(panel)[el.dataset.filter] !== valueOf(el)) setView(panel, el.dataset.filter, valueOf(el), wait);
   };
   grid.addEventListener("input", (e) => {
     if (e.target.dataset.filter) filter(e.target, 300);
@@ -462,7 +551,7 @@
   const picks = [...document.querySelectorAll("[data-add]")];
   const onGrid = (key) => panels().find((p) => p.dataset.panel === key);
   const sync = () => {
-    for (const b of picks) b.disabled = Boolean(onGrid(b.dataset.add));
+    for (const b of picks) b.disabled = !("multiple" in b.dataset) && Boolean(onGrid(b.dataset.add));
     document.getElementById("no-panels").hidden = panels().length > 0;
   };
   const startEditing = () => {
@@ -474,6 +563,34 @@
   };
   document.getElementById("customize").addEventListener("click", startEditing);
 
+  // Title and settings. They are part of the layout: nothing is saved before that is.
+  const configure = (panel) => {
+    const dialog = panel.querySelector("dialog");
+    const settings = settingsOf(panel);
+    dialog.querySelector("[data-own-title]").value = panel.dataset.title;
+    for (const field of dialog.querySelectorAll("[data-setting]")) {
+      const value = settings[field.dataset.setting];
+      if (value === undefined) continue; // still the default, as drawn
+      if (field.type === "checkbox") field.checked = value === "true";
+      else field.value = value;
+    }
+    dialog.showModal();
+  };
+  grid.addEventListener("submit", (e) => {
+    const dialog = e.target.closest("dialog");
+    if (!dialog) return;
+    const panel = dialog.closest(".panel");
+    const fields = [...dialog.querySelectorAll("[data-setting]")];
+    panel.dataset.settings = JSON.stringify(Object.fromEntries(fields.map((f) => [f.dataset.setting, valueOf(f)])));
+    const title = dialog.querySelector("[data-own-title]");
+    panel.dataset.title = title.value.trim();
+    const shown = panel.dataset.title || title.placeholder;
+    panel.querySelector("h2").textContent = shown;
+    panel.setAttribute("aria-label", shown);
+    dialog.close();
+    load(panel);
+  });
+
   for (const b of picks) {
     b.addEventListener("click", () => {
       const template = [...document.querySelectorAll("[data-template]")]
@@ -484,6 +601,7 @@
       sync();
       start(panel);
       panel.scrollIntoView({ block: "nearest" });
+      if ("multiple" in b.dataset) configure(panel);
     });
   }
   layoutForm.addEventListener("submit", () => {
@@ -491,6 +609,8 @@
       panel: p.dataset.panel,
       width: Number(p.dataset.width),
       height: Number(p.dataset.height),
+      title: p.dataset.title,
+      settings: settingsOf(p),
     })));
   });
   document.getElementById("reset-form").addEventListener("submit", (e) => {
@@ -536,7 +656,7 @@
         const h = box.height + m.clientY + window.scrollY - y;
         resize(panel, Math.round((w + gap) / (column + gap)), Math.round((h + gap) / (row + gap)));
       });
-    } else if (e.target.closest(".panel-head") && !e.target.closest(".panel-remove")) {
+    } else if (e.target.closest(".panel-head") && !e.target.closest(".panel-remove, .panel-settings")) {
       let last = null; // don't swap back and forth with a panel still under the pointer
       follow(e, panel, "dragging", (m) => {
         scrollAtEdge(m);
@@ -547,6 +667,8 @@
     }
   });
   grid.addEventListener("click", (e) => {
+    if (e.target.closest(".panel-settings")) configure(e.target.closest(".panel"));
+    if (e.target.closest("[data-close]")) e.target.closest("dialog").close();
     const button = e.target.closest(".panel-remove");
     if (!button) return;
     const panel = button.closest(".panel");

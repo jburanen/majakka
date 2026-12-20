@@ -47,6 +47,7 @@ AUDIT_ACTIONS = {
     "workflow.edit": "Change a workflow",
     "workflow.delete": "Delete a workflow",
     "dashboard.edit": "Change their dashboard",
+    "sidebar.edit": "Change the order of their sidebar",
     "user.add": "Add a local account",
     "user.edit": "Change a local account",
     "user.delete": "Delete a local account",

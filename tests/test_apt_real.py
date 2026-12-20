@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -20,6 +21,9 @@ from majakka.plugins.apt import AptPlugin
 
 pytestmark = pytest.mark.skipif(
     os.environ.get("MAJAKKA_TEST_APT") != "1", reason="only in a throwaway container"
+)
+UBUNTU = "\nID=ubuntu\n" in (
+    Path("/etc/os-release").read_text() if Path("/etc/os-release").exists() else ""
 )
 HOST = Host(id="here", name="here", connection=Connection(address="localhost"))
 
@@ -59,6 +63,8 @@ async def test_everything() -> None:
     assert state is not None and state.versions()["dpkg"] and state.checked_at
     assert any(p.auto for p in state.packages) and not all(p.auto for p in state.packages)
 
+    assert state.pro == ("off" if UBUNTU else "")
+
     found = await plugin._search(HOST, "jq json")
     assert found.ok
     results = {f.name: f.candidate for f in plugin._searches[("here", "jq json")]}
@@ -96,5 +102,9 @@ async def test_everything() -> None:
         # Updating a dependency must not turn it into one that was asked for.
         now = {p.name for p in plugin._states["here"].packages if p.auto}
         assert (pending[0] in auto) == (pending[0] in now)
+    if UBUNTU:  # as if the host were attached
+        token = "/var/lib/ubuntu-advantage/machine-token.json"
+        await Here().run(f"mkdir -p /var/lib/ubuntu-advantage && touch {token}")
+        assert (await do("list")).ok and plugin._states["here"].pro == "on"
     assert (await do("apply", mode="full")).ok
     assert plugin._states["here"].updates == []

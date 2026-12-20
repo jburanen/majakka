@@ -86,6 +86,7 @@ async def list_plugins(rt: RuntimeDep) -> dict[str, Any]:
                 "version": f.manifest.version,
                 "tier": f.tier,
                 "source": f.source,
+                "source_url": f.manifest.source_url,
             }
             for i, f in rt.plugins.found.items()
             if i in rt.plugins.unwanted()
@@ -171,6 +172,17 @@ async def test_access(rt: RuntimeDep) -> dict[str, HostAccess]:
     """Sign in to every host that has a login, and try sudo. Returns what this test
     found by host id. The hosts themselves show the last known state."""
     return await rt.access.test_all()
+
+
+@router.post("/hosts/{host_id}/test-access")
+async def test_host_access(host_id: str, rt: RuntimeDep) -> HostAccess:
+    """The same for one host."""
+    host = rt.inventory.get(host_id)
+    if host is None:
+        raise HTTPException(404, "host not found")
+    if not rt.access.can_test(host):
+        raise HTTPException(409, "there is no service account for this host")
+    return await rt.access.test(host)
 
 
 def _host_failure(exc: HostError) -> HTTPException:

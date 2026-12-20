@@ -14,14 +14,16 @@ from markupsafe import Markup
 
 from majakka import __version__
 from majakka.core.auth.models import Role
+from majakka.core.db import SidebarRecord
 from majakka.core.jobs import job_title
-from majakka.web.nav import active_item, nav_for, settings_for, settings_section
+from majakka.web.nav import active_item, nav_for, settings_for, settings_section, source_site
 from majakka.web.security import csrf_token, current_principal, pop_flashes
 
 WEB_DIR = Path(__file__).parent
 templates = Jinja2Templates(directory=WEB_DIR / "templates")
 templates.env.globals["Role"] = Role
 templates.env.globals["job_title"] = job_title
+templates.env.globals["source_site"] = source_site
 templates.env.globals["repo_url"] = "https://github.com/jburanen/majakka"
 # In the asset links, so browsers fetch new styles and scripts after an upgrade.
 templates.env.globals["asset_version"] = hashlib.sha256(
@@ -64,7 +66,11 @@ async def render(
         principal and principal.can_write() and not await rt.auth.has_external_provider()
     )
     manifests = [p.instance.manifest for p in rt.plugins.plugins.values()]
-    nav = nav_for(principal, manifests) if principal else []
+    nav = []
+    if principal:
+        async with rt.db.session() as s:
+            order = await s.get(SidebarRecord, principal.key)
+        nav = nav_for(principal, manifests, order.entries if order else None)
     settings_nav = settings_for(principal) if principal else []
     return templates.TemplateResponse(
         request,

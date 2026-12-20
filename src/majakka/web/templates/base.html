@@ -1,4 +1,4 @@
-{% from "_icons.html" import icon, plugin_icon -%}
+{% from "_icons.html" import icon, icon_button, plugin_icon -%}
 <!DOCTYPE html>
 <html lang="en" data-theme="dark"{% if nav_collapsed %} class="nav-collapsed"{% endif %}>
 <head>
@@ -19,10 +19,15 @@
     </div>
     <nav aria-label="Main">
       {% for section in nav %}
-      <div class="nav-section">
-        <h2><span class="label">{{ section.label }}</span></h2>
+      <div class="nav-section"{% if section.key %} data-nav="{{ section.key }}"{% endif %}>
+        <h2><span class="label">{{ section.label }}</span>
+          {%- if loop.first %}<span class="nav-tools" id="nav-tools">
+            {%- call icon_button('pencil', 'Change the order', look='link', type='button') %} data-nav-do="edit"{% endcall %}
+            {%- call icon_button('check', 'Save the order', look='link', type='button') %} data-nav-do="save"{% endcall %}
+            {%- call icon_button('undo', 'Back to the usual order', look='link', type='button') %} data-nav-do="reset"{% endcall %}
+            {%- call icon_button('x', 'Cancel', look='link', type='button') %} data-nav-do="cancel"{% endcall %}</span>{% endif %}</h2>
         {% for item in section.entries %}
-        <a class="nav-item" href="{{ item.href }}" title="{{ item.label }}"
+        <a{% if section.key and item.href != '/' %} data-move{% endif %} class="nav-item" href="{{ item.href }}" title="{{ item.label }}"
            {%- if item == nav_active %} aria-current="page"{% endif %}>
           {{ plugin_icon(item.plugin) if item.plugin else icon(item.icon) }}<span class="label">{{ item.label }}</span></a>
         {% endfor %}

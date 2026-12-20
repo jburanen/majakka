@@ -108,16 +108,42 @@ def _panel(id: str, title: str, description: str, height: int, *actions: str) ->
     )
 
 
+def _overview(id: str, title: str, description: str, **more: Any) -> PanelSpec:
+    """For all hosts, or for a group of them: users can add these more than once."""
+    tags = InputField(
+        name="tags",
+        label="Only hosts with one of these tags",
+        placeholder="critical",
+        help="Separated by commas. Leave empty for all hosts of this plugin.",
+        max_length=200,
+    )
+    size: dict[str, Any] = {"min_width": 260, "width": 4, "height": 4} | more
+    return PanelSpec(
+        id=id,
+        title=title,
+        description=description,
+        refresh_seconds=30,
+        settings=[tags],
+        multiple=True,
+        **size,
+    )
+
+
+def _tags(text: str) -> set[str]:
+    return {t.strip().casefold() for t in text.split(",")} - {""}
+
+
 class AptPlugin(Plugin):
     manifest = PluginManifest(
         id="apt",
         short_name="apt",
         long_name="APT (Debian/Ubuntu)",
         icon='<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9"/>',
-        version="0.2.0",
+        version="0.3.0",
+        source_url="https://github.com/jburanen/majakka/tree/main/src/majakka/plugins/apt",
         description="Find, install, update and remove packages with apt over SSH.",
         tier=PluginTier.CORE,
-        api_version="5.1",
+        api_version="5.2",
         uses_hosts=True,
         default_tag="apt",
         sidebar=True,
@@ -178,12 +204,32 @@ class AptPlugin(Plugin):
             ActionSpec(short_name="search", name="Search for apt packages", uses_hosts=True),
         ],
         panels=[
-            _panel(
+            _overview(
+                "types",
+                "apt updates: security",
+                "A ring of all pending updates: for security, or not.",
+                shares=["type", "size"],
+            ),
+            _overview(
+                "sizes",
+                "apt updates: major, minor, patch",
+                "A ring of all pending updates, by how much the version changes.",
+                shares=["type", "size"],
+            ),
+            _overview(
+                "numbers",
+                "apt hosts",
+                "How many hosts there are, and how many have updates and security updates.",
+            ),
+            _overview(
                 "pending",
                 "Pending apt updates",
-                "How many updates each host has.",
-                7,
-                "check",
+                "A table of the hosts. The rings filter it, if they are on the same page.",
+                min_width=480,
+                width=12,
+                height=6,
+                shares=["type", "size"],
+                actions=["check"],
             ),
             _panel(
                 "updates",
@@ -453,15 +499,25 @@ class AptPlugin(Plugin):
 
     async def panel_view(self, panel_id: str, view: dict[str, str]) -> PanelContent:
         hosts = await self._hosts()
+        tags = _tags(view.get("tags", ""))
+        if tags:
+            hosts = [h for h in hosts if tags & _tags(",".join(h.tags))]
         if not hosts:
-            return pages.no_hosts()
+            return pages.no_hosts(", ".join(sorted(tags)))
+        if panel_id in ("types", "sizes", "numbers", "pending"):
+            states = [(h, self._state(h)) for h in hosts]
+            if panel_id == "numbers":
+                return pages.numbers(states)
+            if panel_id == "pending":
+                return pages.overview(
+                    states, ",".join(sorted(tags)), view, self._in_progress(hosts)
+                )
+            return pages.ring(states, "type" if panel_id == "types" else "size")
         chosen = next((h for h in hosts if h.id == view.get("host")), None)
         shown = [chosen] if chosen else hosts
         known = [(h, self._state(h)) for h in shown]
         working = self._in_progress(shown)
         at = chosen.id if chosen else pages.ALL
-        if panel_id == "pending":
-            return pages.pending(known, working)
         if panel_id == "updates":
             return pages.updates(hosts, known, at, working)
         if panel_id == "installed":
@@ -479,6 +535,8 @@ class AptPlugin(Plugin):
         at = params.get("host", pages.ALL)
         if at != pages.ALL:
             hosts = [h for h in hosts if h.id == at]
+        if tags := _tags(params.get("tags", "")):
+            hosts = [h for h in hosts if tags & _tags(",".join(h.tags))]
         if not hosts:
             return ActionResult(
                 ok=False,

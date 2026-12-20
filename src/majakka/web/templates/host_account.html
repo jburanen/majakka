@@ -1,10 +1,11 @@
 {% extends "base.html" %}
+{% from "_icons.html" import icon_button, icon_link %}
 {% from "_macros.html" import errors as error_list %}
 {% block title %}Service account: {{ host.name }} · Majakka{% endblock %}
 {% block content %}
 {% set linux = host.os_type == 'linux' %}
 <div class="page-head"><h1>Create a service account on {{ host.name }}</h1>
-  <div class="actions"><a class="button secondary" href="/hosts/{{ host.id }}/edit">Edit host</a></div>
+  <div class="actions">{{ icon_link('pencil', 'Edit host', '/hosts/' ~ host.id ~ '/edit') }}</div>
 </div>
 {{ error_list(errors) }}
 <section class="card compact">

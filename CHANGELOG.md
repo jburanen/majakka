@@ -10,6 +10,36 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.1.17] - 2026-12-19
+
+### Added
+- [core] Panels can be on a dashboard more than once, each with its own title and settings, if the plugin allows it. For
+  example one for all hosts, and one for those with the tag `critical`.
+- [modular:apt] 0.3.0: an overview at the top of the page, also for the dashboard: rings of the pending updates, by
+  security and by major, minor or patch, and the number of hosts with updates. A click on a ring filters the table of hosts
+  below. That table now has a status, the size of the updates, and whether Ubuntu Pro is enabled on Ubuntu hosts.
+- [core] Plugin API 5.2 (additive): ring charts that can be filters (`Chart`), filters that panels share
+  (`PanelSpec.shares`), panel settings (`PanelSpec.settings`, `multiple`), dots in tables (`Cell.dot`), and buttons with
+  an icon (`Button.icon`).
+- [core] Access can be tested for one host, with a button in its row on the Hosts page, or in the API with
+  `POST /api/hosts/{id}/test-access`.
+- [core] The sidebar can be put in an order of one's own, with the pencil at its top: drag the entries, or use the arrow
+  keys. Entries stay in their section, the dashboard stays first, and the System section does not change. Each user has
+  their own order.
+- [core] Each plugin that ships with Majakka has a README.
+
+### Changed
+- [core] The activity log is in the System section of the sidebar, above the audit log.
+- [core] Many buttons are icons now, with their name as a tooltip, such as a pencil to customize the dashboard.
+- [core] The lists of jobs show the name of the host if there is only one.
+- [core] Names in tables are no longer bold. On the Plugins page, the short name is below the long one.
+- [core] The Plugins page has one table for all plugins. The column Enabled shows the state with an icon, which also
+  changes it. The column Source links to the source of the plugin (`PluginManifest.source_url`, new in API 5.2).
+- [core] The button to refresh the inventory is only shown if a plugin provides hosts, such as Static inventory.
+
+### Removed
+- [core] The button to test access to all hosts at once. The API still has it.
+
 ## [0.1.16] - 2026-12-19
 
 ### Added

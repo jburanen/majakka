@@ -54,8 +54,9 @@ def _access(client: TestClient, host_id: str = "web01") -> dict[str, Any]:
     return client.get(f"/api/hosts/{host_id}").json()["access_status"]  # type: ignore[no-any-return]
 
 
-def _test(client: TestClient) -> str:
-    return client.post("/hosts/test-access", data={"csrf": csrf_from(client, "/hosts")}).text
+def _test(client: TestClient, host_id: str = "web01") -> str:
+    data = {"csrf": csrf_from(client, "/hosts")}
+    return client.post(f"/hosts/{host_id}/test-access", data=data).text
 
 
 def test_states_on_the_hosts_page(client: TestClient, answers: dict[str, Any]) -> None:
@@ -63,8 +64,9 @@ def test_states_on_the_hosts_page(client: TestClient, answers: dict[str, Any]) -
     assert 'class="dot' not in client.get("/hosts").text
 
     page = _test(client)
-    assert "Service accounts: 1 working, 0 refused, 1 undetermined." in page
-    assert "sudo: 1 working, 0 refused, 1 undetermined." in page
+    assert "sudo works." in page
+    assert _access(client, "t1")["message"] == "Not tested yet."  # only the one asked for
+    assert "No route to host" in _test(client, "t1")
     assert 'class="dot ok"' in page and 'class="dot bad"' not in page
     assert _access(client)["state"] == "working"
     # Out of reach says nothing about the account.
@@ -165,12 +167,18 @@ def test_hosts_without_a_service_account(client: TestClient) -> None:
     assert client.post("/api/hosts", json=later).status_code == 201
     assert _access(client)["message"] == "There is no service account yet."
     assert "web01" not in client.post("/api/hosts/test-access").json()
+    assert client.post("/api/hosts/web01/test-access").status_code == 409
+    page = client.get("/hosts").text
+    assert "/hosts/web01/test-access" not in page and "/hosts/t1/test-access" in page
+    assert "no service account to test" in _test(client)
+    assert client.post("/api/hosts/nope/test-access").status_code == 404
 
 
 def test_readers_see_it_but_cannot_test(reader_client: TestClient) -> None:
     page = reader_client.get("/hosts").text
     assert "Svc Acct" in page and "Test access" not in page
-    assert reader_client.post("/hosts/test-access").status_code == 403
+    assert reader_client.post("/hosts/t1/test-access").status_code == 403
+    assert reader_client.post("/api/hosts/t1/test-access").status_code == 403
     assert reader_client.post("/api/hosts/test-access").status_code == 403
 
 

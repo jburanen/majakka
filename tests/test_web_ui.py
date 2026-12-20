@@ -2,12 +2,19 @@
 
 from __future__ import annotations
 
+import json
+import re
+from typing import Any
+
 import pytest
 from fastapi.testclient import TestClient
 
-from conftest import csrf_from
+from conftest import ADMIN_PASSWORD, READER_PASSWORD, csrf_from, login
 from majakka import __version__
+from majakka.core.auth.models import Principal, Role
 from majakka.core.db import JobRecord
+from majakka.core.plugins import PanelSpec, PluginManifest
+from majakka.web.nav import nav_for, new_order
 
 
 @pytest.mark.parametrize(
@@ -34,6 +41,84 @@ def test_sidebar_follows_role(reader_client: TestClient) -> None:
     assert 'href="/settings/auth"' not in page.text
     assert reader_client.get("/plugins").status_code == 200
     assert reader_client.post("/hosts/refresh").status_code == 403
+
+
+def _sidebar(client: TestClient) -> list[str]:
+    nav = client.get("/hosts").text.split('<nav aria-label="Main">')[1].split("</nav>")[0]
+    return re.findall(r'class="nav-item" href="([^"]+)"', nav)
+
+
+def _arrange(client: TestClient, order: Any) -> int:
+    data = {"csrf": csrf_from(client, "/hosts"), "order": json.dumps(order)}
+    return client.post("/sidebar", data=data).status_code
+
+
+SYSTEM = ["/plugins", "/activity", "/audit", "/settings"]
+
+
+def test_each_user_has_their_own_order_of_the_sidebar(setup_client: TestClient) -> None:
+    client = setup_client
+    login(client, "reader", READER_PASSWORD)  # read-only is enough
+    usual = ["/", "/hosts", "/workflows", "/jobs", "/plugins/apt"]
+    assert _sidebar(client) == [*usual, "/plugins", "/activity"]
+    # Entries stay in their section, and the dashboard and System stay as they are. One
+    # that is not named goes to the end.
+    order = {
+        "operate": ["/plugins/apt", "/jobs", "/", "/jobs", "/hosts", "/settings", "//evil.example"],
+        "plugins": ["/workflows"],
+        "system": ["/activity"],
+    }
+    assert _arrange(client, order) == 204
+    mine = ["/", "/jobs", "/hosts", "/workflows", "/plugins/apt", "/plugins", "/activity"]
+    assert _sidebar(client) == mine
+    client.cookies.clear()
+    login(client, "admin", ADMIN_PASSWORD)
+    assert _sidebar(client) == [*usual, *SYSTEM]
+
+
+def test_order_of_plugin_pages(client: TestClient) -> None:
+    def item(plugin_id: str) -> PluginManifest:
+        return PluginManifest(
+            id=plugin_id,
+            short_name=plugin_id,
+            long_name=plugin_id,
+            version="1",
+            icon="<path d='M4 4h16'/>",
+            sidebar=True,
+            panels=[PanelSpec(id="a", title="A")],
+        )
+
+    user = Principal(provider="local", username="a", role=Role.READ_ONLY)
+    ids = ["aa", "bb", "cc"]
+    everything = [item(i) for i in ids]
+
+    def pages(order: dict[str, list[str]], *manifests: PluginManifest) -> list[str]:
+        (section,) = [s for s in nav_for(user, list(manifests), order) if s.key == "plugins"]
+        return [i.label for i in section.entries]
+
+    wanted = {"plugins": ["/plugins/cc", "/plugins/bb", "/plugins/aa"]}
+    order = new_order(nav_for(user, everything), wanted, {})
+    assert pages(order, *everything) == ["cc", "bb", "aa"]
+    # One that is off now is not forgotten when the others change.
+    some = everything[:2]
+    swapped = {"plugins": ["/plugins/aa", "/plugins/bb"]}
+    order = new_order(nav_for(user, some, order), swapped, order)
+    assert pages(order, *some) == ["aa", "bb"]
+    assert pages(order, *everything) == ["aa", "bb", "cc"]
+
+
+def test_reset_the_sidebar(client: TestClient) -> None:
+    usual = _sidebar(client)
+    assert _arrange(client, {"operate": ["/jobs"]}) == 204
+    assert _sidebar(client)[:2] == ["/", "/jobs"]
+    assert _arrange(client, {}) == 204
+    assert _sidebar(client) == usual
+
+
+def test_bad_orders_of_the_sidebar(client: TestClient) -> None:
+    for order in (None, [], {"operate": "x"}, {"operate": ["x" * 201]}):
+        assert _arrange(client, order) == 400
+    assert client.post("/sidebar", data={"order": "{}"}).status_code == 400  # no csrf
 
 
 def test_sidebar_state_comes_from_the_cookie(client: TestClient) -> None:
@@ -90,6 +175,23 @@ def test_job_page_shows_results_per_host(client: TestClient) -> None:
     assert "t1.example.lan" in page and "openssl" in page
     assert "&lt;b&gt;unreachable" in page  # output from hosts is escaped
     assert 'http-equiv="refresh"' not in page
+
+
+def test_jobs_on_one_host_show_its_name(client: TestClient) -> None:
+    db = client.app.state.runtime.db  # type: ignore[attr-defined]
+
+    async def add() -> None:
+        async with db.session() as s:
+            for i, hosts in enumerate((["t1"], ["gone"], ["t1", "gone"])):
+                params = {"hosts": hosts}
+                s.add(JobRecord(id=f"j{i}", kind="patch.check", status="succeeded", params=params))
+            await s.commit()
+
+    client.portal.call(add)  # type: ignore[union-attr]
+    for page in ("/jobs", "/dashboard/panels/_core/jobs"):
+        text = client.get(page).text
+        for shown in ("t1.example.lan", "gone", "2"):
+            assert f"<td>{shown}</td>" in text
 
 
 def test_unknown_job(client: TestClient) -> None:

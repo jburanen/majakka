@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_icons.html" import plugin_icon %}
+{% from "_icons.html" import icon_button, icon_link, plugin_icon %}
 {% block title %}Hosts · Majakka{% endblock %}
 {% block content %}
 {% set ping_looks = {'up': ('dot ok', ''), 'down': ('dot bad', ''), 'waiting': ('muted', '?'), 'unavailable': ('muted', '?')} %}
@@ -21,17 +21,11 @@
   <h1>Hosts</h1>
   {% if writer %}
   <div class="actions">
-    <a class="button{% if hosts %} secondary{% endif %}" href="/hosts/new">Add host</a>
-    <form method="post" action="/hosts/refresh">
+    {{ icon_link('add', 'Add host', '/hosts/new') }}
+    {% if has_sources %}<form method="post" action="/hosts/refresh">
       <input type="hidden" name="csrf" value="{{ csrf }}">
-      <button type="submit" class="secondary">Refresh inventory</button>
-    </form>
-    {% if hosts %}
-    <form method="post" action="/hosts/test-access">
-      <input type="hidden" name="csrf" value="{{ csrf }}">
-      <button type="submit" class="secondary">Test access</button>
-    </form>
-    {% endif %}
+      {{ icon_button('refresh', 'Refresh inventory') }}
+    </form>{% endif %}
   </div>
   {% endif %}
 </div>
@@ -39,12 +33,12 @@
   {% if hosts %}
   <div class="table-wrap"><table>
     <thead><tr>
-      <th>Name</th><th class="mark">Ping</th><th class="mark">Svc Acct</th><th class="mark">Sudo</th><th class="mark">Host key</th><th>OS type</th><th>Address</th><th>Tags</th><th>Plugins</th><th>Source</th>
+      <th>Name</th><th class="mark">Ping</th><th class="mark">Svc Acct</th><th class="mark">Sudo</th><th class="mark">Host key</th><th>OS type</th><th>Address</th><th>Tags</th><th>Plugins</th><th>Source</th>{% if writer %}<th></th>{% endif %}
     </tr></thead>
     <tbody>
     {% for t in hosts %}
       <tr>
-        <td><strong>{% if writer and is_own(t.id) %}<a href="/hosts/{{ t.id }}/edit">{{ t.name }}</a>{% else %}{{ t.name }}{% endif %}</strong>
+        <td>{% if writer and is_own(t.id) %}<a href="/hosts/{{ t.id }}/edit">{{ t.name }}</a>{% else %}{{ t.name }}{% endif %}
           {%- if needs_credentials(t) %}<br>{% if writer %}<a href="/hosts/{{ t.id }}/bootstrap"><small>create its account</small></a>{% else %}<small class="muted">no account yet</small>{% endif %}{% endif %}</td>
         <td class="mark">{{ ping_mark(ping_status(t)) }}</td>
         <td class="mark">{{ last_known(access_status(t)) }}</td>
@@ -61,6 +55,9 @@
           {%- else %}<span title="{{ m.long_name }}">{{ plugin_icon(m, true) }}</span>{% endif %}
           {%- else %}-{% endfor %}</span></td>
         <td>{{ t.source }}</td>
+        {% if writer %}<td>{% if can_test(t) %}<form method="post" action="/hosts/{{ t.id }}/test-access">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          {{ icon_button('key', 'Test access to ' ~ t.name) }}</form>{% endif %}</td>{% endif %}
       </tr>
     {% endfor %}
     </tbody>
