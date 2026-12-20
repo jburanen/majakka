@@ -143,7 +143,7 @@ def test_overview(client: TestClient, host: FakeHost) -> None:
 
     row = "<td>t1.example.lan (2)</td>"
     page = _panel(client, "pending")
-    assert 'data-filter="type"' not in page and "<th>Installed</th>" in page
+    assert 'data-filter="type"' not in page and 'data-column="Installed"' in page
     assert 'title="Check t1.example.lan for updates. Last: 20' in page
     assert row in page and 'title="Ubuntu Pro is not enabled"' in page
     assert 'class="dot critical" role="img" title="Security updates are pending"' in page

@@ -1,11 +1,13 @@
 {% extends "base.html" %}
+{% from "_crumbs.html" import crumbs with context %}
+{% from "_tables.html" import table_head with context %}
 {% from "_icons.html" import icon_button, icon_link %}
 {% from "_macros.html" import errors as error_list %}
 {% block title %}Host key: {{ host.name }} · Majakka{% endblock %}
 {% block content %}
 {% set writer = principal.can_write() %}
 <div class="page-head">
-  <h1>Host key: {{ host.name }}</h1>
+  {{ crumbs('Host key: ' ~ host.name, '/hosts', 'Hosts') }}
   <div class="actions">
     {% if writer and own %}{{ icon_link('pencil', 'Edit host', '/hosts/' ~ host.id ~ '/edit') }}{% endif %}
     {% if writer %}
@@ -29,8 +31,7 @@
   <div class="flash error"><strong>The host key has changed.</strong> This is expected after a reinstall. Otherwise,
     another machine may be answering at this address. Compare the fingerprints on the machine itself before you accept.</div>
   {% endif %}
-  <div class="table-wrap"><table>
-    <thead><tr><th>Type</th><th>Fingerprint</th><th>Status</th></tr></thead>
+  <div class="table-wrap">{{ table_head('host-keys/offered', ['Type', 'Fingerprint', 'Status']) }}
     <tbody>
     {% for k in offered %}
       <tr><td>{{ k.algorithm }}</td><td><code>{{ k.fingerprint }}</code></td><td>{{ states[k.fingerprint].value }}</td></tr>
@@ -54,8 +55,7 @@
 <section class="card">
   <h2>Trusted for <code>{{ address }}</code></h2>
   {% if stored %}
-  <div class="table-wrap"><table>
-    <thead><tr><th>Type</th><th>Fingerprint</th><th>Added</th>{% if writer %}<th></th>{% endif %}</tr></thead>
+  <div class="table-wrap">{{ table_head('host-keys/stored', ['Type', 'Fingerprint', 'Added'] + ([''] if writer else [])) }}
     <tbody>
     {% for k in stored %}
       <tr><td>{{ k.algorithm }}</td><td><code>{{ k.fingerprint }}</code></td><td class="nowrap">{{ k.added_at | local_time }}</td>
@@ -66,8 +66,7 @@
     </tbody>
   </table></div>
   {% elif known %}
-  <div class="table-wrap"><table>
-    <thead><tr><th>Type</th><th>Fingerprint</th></tr></thead>
+  <div class="table-wrap">{{ table_head('host-keys/known', ['Type', 'Fingerprint']) }}
     <tbody>{% for k in known %}<tr><td>{{ k.algorithm }}</td><td><code>{{ k.fingerprint }}</code></td></tr>{% endfor %}</tbody>
   </table></div>
   {% endif %}

@@ -36,12 +36,19 @@ They run as jobs. All but `search` can also be steps in workflows.
 | Action | What it does |
 |---|---|
 | `apt.check` | Refresh the package lists, and read the updates and packages |
-| `apt.list` | Read the packages, without refreshing the lists |
+| `apt.list` | Read the packages and the updates that the host knows of, without refreshing the lists |
 | `apt.apply` | Install updates: all (full-upgrade), all without removals (upgrade), only for security, or only some packages |
 | `apt.install` | Install packages and what they need |
 | `apt.remove` | Remove packages, or purge them |
 | `apt.autoremove` | Remove what nothing needs any more |
 | `apt.search` | Search for packages (only on the page) |
+
+## Regular refresh
+
+`apt.list` runs by itself on all hosts of the plugin, along with the regular refresh of the
+hosts. So the page shows what is installed now, and the updates as of the last time the package
+lists were refreshed, by `apt.check` or by the host itself. Under **Plugins → Settings** you can
+give it its own schedule, as in crontab. To also refresh the lists, run `apt.check`.
 
 ## How it protects hosts
 

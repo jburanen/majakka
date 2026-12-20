@@ -21,6 +21,7 @@ from majakka.core.logbook import ActivityLog, AuditLog
 from majakka.core.models import Host
 from majakka.core.ping import PingMonitor
 from majakka.core.plugin_cache import DatabaseCache, purge
+from majakka.core.plugin_refresh import PluginRefresh
 from majakka.core.plugin_switch import PluginSwitch
 from majakka.core.plugins.base import PluginContext
 from majakka.core.plugins.manager import PluginManager
@@ -66,6 +67,7 @@ class Runtime:
     workflows: WorkflowService
     plugin_switch: PluginSwitch
     host_refresh: HostRefresh
+    plugin_refresh: PluginRefresh
 
     @classmethod
     def build(cls, settings: Settings) -> Runtime:
@@ -148,6 +150,8 @@ class Runtime:
         system = SystemSettings(db, audit, settings)
         host_refresh = HostRefresh(system, access)
         system.on_reschedule = host_refresh.rescheduled
+        plugin_refresh = PluginRefresh(db, audit, plugins, host_use, inventory, jobs, system)
+        host_refresh.after = plugin_refresh.with_hosts
         auth = AuthService(db, auth_secrets, audit, settings.base_url, system)
         return cls(
             settings,
@@ -174,6 +178,7 @@ class Runtime:
             WorkflowService(db, audit, plugins, inventory, host_use),
             PluginSwitch(db, audit, plugins, inventory, jobs, settings.plugins),
             host_refresh,
+            plugin_refresh,
         )
 
     async def start(self) -> None:
@@ -183,6 +188,7 @@ class Runtime:
         await self.proxies.load()
         await self.auth.init()
         await self.host_use.load()
+        await self.plugin_refresh.load()
         await purge(self.db)
         await self.plugin_switch.load()
         await self.plugins.load_all()
@@ -192,8 +198,10 @@ class Runtime:
         self.activity.start()
         self.pings.start()
         self.host_refresh.start()
+        self.plugin_refresh.start()
 
     async def stop(self) -> None:
+        await self.plugin_refresh.stop()
         await self.host_refresh.stop()
         await self.pings.stop()
         await self.activity.stop()

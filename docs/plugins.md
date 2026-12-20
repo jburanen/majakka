@@ -20,7 +20,7 @@ class MyPlugin(Plugin):
         author="Your name",  # required, shown on the Plugins page
         source_url="https://github.com/example/my-plugin",  # optional, see "README and source"
         tier=PluginTier.MODULAR,  # CORE is only for plugins that ship with Majakka
-        api_version="6.0",  # PLUGIN_API_VERSION this was written for
+        api_version="6.1",  # PLUGIN_API_VERSION this was written for
         requires=[],  # other plugin ids that must load first
         uses_hosts=True,  # only if it works with hosts
         default_tag="my-tag",  # optional, see "Using hosts"
@@ -125,6 +125,20 @@ The user decides which hosts a plugin gets. Either is enough:
 Call `self.ctx.hosts()` when you need them, not in `setup()`: the list is still
 empty then, and changes later. Core only passes a plugin hosts it is to use. A patch
 provider is then asked with `supports()` whether it can.
+
+### Keeping data about hosts up to date
+
+Name the action that reads your hosts again, and core runs it regularly as a job:
+
+```python
+refresh = RefreshSpec(action="list")  # along with the regular refresh of the hosts
+refresh = RefreshSpec(action="list", schedule="0 */6 * * *")  # or by default on its own
+```
+
+The action needs `uses_hosts=True` and no required inputs, and should only read. Keep what it
+finds in `self.ctx.cache`. Users can change the schedule on the settings page of the plugin,
+in either direction. Along with the host refresh, only hosts that Majakka could just sign in to
+are read.
 
 ## Actions
 
@@ -328,6 +342,15 @@ disappear. They return to the same users' dashboards when it is enabled again.
 | `Buttons` | Buttons that call `panel_action()`, with an optional question first. `icon` shows an icon in place of the label, `last` adds a time to the tooltip |
 | `Filters` | Fields that choose what the panel shows, see below |
 | `Form` | Fields with a button. `panel_action()` gets the values in `params`, as text (`"true"` or `"false"` for `BOOL`) |
+
+**Columns:** users can choose the columns of every table. You define the defaults: set
+`hidden=["Description"]` to the titles of those that most users don't need, and they stay
+hidden until a user turns them on. Without `hidden`, all are shown. A column without a title
+(for buttons) is always shown. Keep the titles the same from one load to the next, since the
+choices are kept by title, and by the place of the table in the panel. A search also looks in
+hidden columns.
+
+Columns of only numbers or dots are centered by themselves.
 
 **Long tables:** pass all rows, with `search=True` and `page_size=50`. Core searches and
 pages them, and sends only the visible rows to the browser.

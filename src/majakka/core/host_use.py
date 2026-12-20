@@ -42,13 +42,18 @@ class HostUse:
             return ""
         return self._saved.get(plugin_id, manifest.default_tag or "")
 
-    async def save_tag(self, plugin_id: str, tag: str) -> None:
-        manifest = self._plugins.host_users()[plugin_id]
-        new = tag.strip()
+    @staticmethod
+    def check_tag(tag: str) -> str:
+        """Raises ValueError with a message for the user."""
+        tag = tag.strip()
         try:
-            new = _TAG.validate_python(new) if new else ""
+            return _TAG.validate_python(tag) if tag else ""
         except ValidationError as exc:
             raise ValueError("Enter one tag of up to 64 characters, without commas.") from exc
+
+    async def save_tag(self, plugin_id: str, tag: str) -> None:
+        manifest = self._plugins.host_users()[plugin_id]
+        new = self.check_tag(tag)
         old = self.tag(plugin_id)
         self._saved = {**self._saved, plugin_id: new}
         await self._db.set_setting(SETTING, self._saved)

@@ -368,7 +368,7 @@ async def _try_sudo(transport: Transport, host: Host) -> AccessStatus:
     reason = lines[-1][:300] if lines else "it did not give root access"
     return AccessStatus(
         state=AccessState.REFUSED,
-        message=f"sudo does not work: {reason}",
+        message=f"sudo does not work: {reason.rstrip('.')}.",
         checked_at=datetime.now(UTC),
     )
 

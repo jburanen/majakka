@@ -1,3 +1,4 @@
+{% from "_tables.html" import table_head with context %}
 {% from "_icons.html" import icon %}
 {% from "_panel_inputs.html" import input %}
 {% set status_icons = {'ok': 'check', 'warning': 'alert', 'critical': 'x', 'unknown': 'clock'} %}
@@ -36,6 +37,7 @@
 {% set tables.seen = number + 1 %}
 {% if b.rows %}
 {% set t = table_page(b, number, view) %}
+{% set looks = column_looks(b) %}
 {% set select = can_write and b.select %}
 <div class="block"{% if select %} data-table="{{ number }}"{% endif %}>
   {% if b.search or select %}
@@ -46,9 +48,8 @@
   </div>
   {% endif %}
   {% if t.rows %}
-  <div class="table-wrap"><table>
-    <thead><tr>{% if select %}<th class="tick"><input type="checkbox" data-select-all aria-label="Select all on this page"></th>{% endif %}{% for c in b.columns %}<th>{{ c }}</th>{% endfor %}</tr></thead>
-    <tbody>{% for key, r in t.rows %}<tr>{% if select %}<td class="tick"><input type="checkbox" data-key="{{ key }}" aria-label="Select {{ key }}"></td>{% endif %}{% for c in r %}<td>{{ cell(c) }}</td>{% endfor %}</tr>{% endfor %}</tbody>
+  <div class="table-wrap">{{ table_head(panel_key ~ '/' ~ number, b.columns, b.hidden, ticks=select, looks=looks) }}
+    <tbody>{% for key, r in t.rows %}<tr>{% if select %}<td class="tick"><input type="checkbox" data-key="{{ key }}" aria-label="Select {{ key }}"></td>{% endif %}{% for c in r %}<td{% if looks[loop.index0] %} class="{{ looks[loop.index0] }}"{% endif %}>{{ cell(c) }}</td>{% endfor %}</tr>{% endfor %}</tbody>
   </table></div>
   {% else %}<p class="muted">Nothing matches.</p>{% endif %}
   {% if t.pages > 1 %}

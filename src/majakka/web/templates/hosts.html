@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_tables.html" import table_head with context %}
 {% from "_icons.html" import icon_button, icon_link, plugin_icon %}
 {% block title %}Hosts · Majakka{% endblock %}
 {% block content %}
@@ -11,9 +12,18 @@
 {% else %}<span class="muted" title="Ping is off for this host.">off</span>{% endif %}
 {% endmacro %}
 {% set access_looks = {'working': ('dot ok', ''), 'refused': ('dot bad', ''), 'unknown': ('muted', '?'), 'not_applicable': ('muted', 'n/a')} %}
+{% macro known_hint(s) %}{{ s.message }}{% if s.checked_at %} Tested {{ s.checked_at | utc }}.{% endif %}{% if s.attempt %} Last attempt {{ s.attempted_at | utc }}: {{ s.attempt }}{% endif %}{% endmacro %}
+{# The login, and in yellow if it works but the account is no administrator there. #}
+{% macro login_mark(login, sudo) %}
+{% if login.state.value != 'working' %}{{ last_known(login) }}
+{% else %}
+{% set hint = known_hint(login) ~ ' ' ~ known_hint(sudo) %}
+<span class="dot {{ 'warning' if sudo.state.value == 'refused' else 'ok' }}" role="img" title="{{ hint }}" aria-label="{{ hint }}" data-local-title></span>
+{% endif %}
+{% endmacro %}
 {% macro last_known(s) %}
 {% set look = access_looks[s.state.value] %}
-{% set hint = s.message ~ (' Tested ' ~ (s.checked_at | utc) ~ '.' if s.checked_at else '') ~ (' Last attempt ' ~ (s.attempted_at | utc) ~ ': ' ~ s.attempt if s.attempt else '') %}
+{% set hint = known_hint(s) %}
 <span class="{{ look[0] }}" role="img" title="{{ hint }}" aria-label="{{ hint }}" data-local-title>{{ look[1] }}</span>
 {% endmacro %}
 {% macro uptime_text(u) %}
@@ -35,18 +45,16 @@
 </div>
 <section class="card">
   {% if hosts %}
-  <div class="table-wrap"><table>
-    <thead><tr>
-      <th>Name</th><th class="mark">Ping</th><th class="mark">Svc Acct</th><th class="mark" title="sudo, or administrator rights on Windows">Sudo/Admin</th><th class="mark">Host key</th><th>Uptime</th><th>OS</th><th>Address</th><th>Tags</th><th>Plugins</th><th>Source</th>{% if writer %}<th></th>{% endif %}
-    </tr></thead>
+  <div class="table-wrap">{{ table_head('hosts', ['Name', ['Ping', 'mark'], ['Login', 'mark', 'Yellow: it works, but without sudo or administrator rights'],
+      ['Host key', 'mark'],
+      'Uptime', 'OS', 'Address', 'Tags', 'Plugins', 'Source'] + ([''] if writer else [])) }}
     <tbody>
     {% for t in hosts %}
       <tr>
         <td>{% if writer and is_own(t.id) %}<a href="/hosts/{{ t.id }}/edit">{{ t.name }}</a>{% else %}{{ t.name }}{% endif %}
           {%- if needs_credentials(t) %}<br>{% if writer %}<a href="/hosts/{{ t.id }}/bootstrap"><small>create its account</small></a>{% else %}<small class="muted">no account yet</small>{% endif %}{% endif %}</td>
         <td class="mark">{{ ping_mark(ping_status(t)) }}</td>
-        <td class="mark">{{ last_known(access_status(t)) }}</td>
-        <td class="mark">{{ last_known(sudo_status(t)) }}</td>
+        <td class="mark">{{ login_mark(access_status(t), sudo_status(t)) }}</td>
         <td class="mark">{% if t.connection.transport == 'ssh' %}<a href="/hosts/{{ t.id }}/host-keys">
           {%- if t.connection.verify_host_key %}{{ last_known(host_key_status(t)) }}{% else %}<span class="muted" title="Host key checking is off for this host.">off</span>{% endif %}</a>
           {%- else %}{{ last_known(host_key_status(t)) }}{% endif %}</td>

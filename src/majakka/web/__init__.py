@@ -11,19 +11,29 @@ from fastapi import Request
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
 from markupsafe import Markup
+from sqlalchemy import select
 
 from majakka import __version__
-from majakka.core.auth.models import Role
-from majakka.core.db import SidebarRecord
+from majakka.core.auth.models import Principal, Role
+from majakka.core.db import Database, SidebarRecord, TableColumnsRecord
 from majakka.core.jobs import job_title
-from majakka.web.nav import active_item, nav_for, settings_for, settings_section, source_site
+from majakka.web.nav import (
+    active_item,
+    back_to,
+    nav_for,
+    settings_for,
+    settings_section,
+    source_site,
+)
 from majakka.web.security import csrf_token, current_principal, pop_flashes
+from majakka.web.tables import table_columns
 
 WEB_DIR = Path(__file__).parent
 templates = Jinja2Templates(directory=WEB_DIR / "templates")
 templates.env.globals["Role"] = Role
 templates.env.globals["job_title"] = job_title
 templates.env.globals["source_site"] = source_site
+templates.env.globals["table_columns"] = table_columns
 templates.env.globals["repo_url"] = "https://github.com/jburanen/majakka"
 # In the asset links, so browsers fetch new styles and scripts after an upgrade.
 templates.env.globals["asset_version"] = hashlib.sha256(
@@ -67,6 +77,13 @@ templates.env.filters["utc"] = utc_time
 templates.env.filters["local_time"] = local_time
 
 
+async def column_choices(db: Database, principal: Principal) -> dict[str, dict[str, bool]]:
+    """The columns that the user shows or hides, for each table. For _tables.html."""
+    query = select(TableColumnsRecord).where(TableColumnsRecord.owner == principal.key)
+    async with db.session() as s:
+        return {r.table_id: r.columns for r in (await s.execute(query)).scalars()}
+
+
 async def render(
     request: Request, template: str, status_code: int = 200, **ctx: Any
 ) -> HTMLResponse:
@@ -89,6 +106,9 @@ async def render(
             "brand": rt.system,  # its title and subtitle
             "principal": principal,
             "nav": nav,
+            "column_choices": await column_choices(rt.db, principal) if principal else {},
+            "here": request.url.path + (f"?{request.url.query}" if request.url.query else ""),
+            "back": back_to(nav, request.query_params.get("from", "")),
             "nav_active": active_item(nav, request.url.path),
             "settings_nav": settings_nav,
             "settings_section": settings_section(settings_nav, request.url.path),

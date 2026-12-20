@@ -269,7 +269,14 @@ def test_built_in_panels(client: TestClient) -> None:
 def test_every_content_type_is_drawn_and_escaped(client: TestClient, demo: DemoPlugin) -> None:
     html = client.get("/dashboard/panels/demo/all").text
     assert "<script" not in html and "&lt;script&gt;" in html
-    for part in ("42", "<table>", "data-chart=", "<svg", "Restart it", 'data-confirm="Sure?"'):
+    for part in (
+        "42",
+        "<table data-table-id=",
+        "data-chart=",
+        "<svg",
+        "Restart it",
+        'data-confirm="Sure?"',
+    ):
         assert part in html
 
 

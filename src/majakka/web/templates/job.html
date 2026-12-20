@@ -1,8 +1,10 @@
 {% extends "base.html" %}
-{% from "_jobs.html" import status %}
+{% from "_crumbs.html" import crumbs with context %}
+{% from "_tables.html" import table_head with context %}
+{% from "_jobs.html" import status with context %}
+{% from "_macros.html" import details %}
 {% macro updates(rows) %}
-<div class="table-wrap"><table>
-  <thead><tr><th>Package</th><th>Installed</th><th>Available</th><th>Severity</th></tr></thead>
+<div class="table-wrap">{{ table_head('job/updates', ['Package', 'Installed', 'Available', 'Severity']) }}
   <tbody>{% for u in rows %}
     <tr><td><code>{{ u.package }}</code></td><td>{{ u.current_version or '-' }}</td><td>{{ u.available_version or '-' }}</td><td>{{ u.severity }}</td></tr>
   {% endfor %}</tbody>
@@ -11,15 +13,18 @@
 {% block head %}{% if active %}<meta http-equiv="refresh" content="4">{% endif %}{% endblock %}
 {% block title %}{{ job_title(job) }} · Majakka{% endblock %}
 {% block content %}
-<div class="page-head"><h1>{{ job_title(job) }}</h1>{{ status(job.status) }}</div>
+<div class="page-head">{{ crumbs(job_title(job), '/jobs', 'Jobs') }}{{ status(job.status) }}</div>
 <section class="card">
   <dl class="facts">
     <div><dt>Job</dt><dd><code>{{ job.id }}</code></dd></div>
+    <div><dt>Hosts</dt><dd>{% for h in job.params.get('hosts', []) %}<span class="tag">{{ names.get(h, h) }}</span>{% else %}-{% endfor %}</dd></div>
     <div><dt>Requested by</dt><dd>{{ job.requested_by or '-' }}</dd></div>
     <div><dt>Created</dt><dd>{{ job.created_at | local_time }}</dd></div>
     <div><dt>Started</dt><dd>{{ job.started_at | local_time }}</dd></div>
     <div><dt>Finished</dt><dd>{{ job.finished_at | local_time }}</dd></div>
   </dl>
+  {% set options = job.params | dictsort | rejectattr(0, 'in', ['hosts', 'steps', 'workflow', 'title']) | list %}
+  {% if options %}<p class="detail">{{ details(dict(options)) }}</p>{% endif %}
   {% if job.error %}<div class="flash error">{{ job.error }}</div>{% endif %}
   {% if active %}<p class="help">This page reloads until the job finishes.</p>{% endif %}
 </section>
@@ -31,6 +36,8 @@
 {% for s in job.results.get('steps', []) %}
 <section class="card">
   <div class="card-head"><h2>{{ loop.index }}. {{ s.name }} <small class="muted"><code>{{ s.action }}</code></small></h2>{{ status(s.status) }}</div>
+  {% set step = job.params.get('steps', [])[loop.index0] %}
+  {% if step and step.inputs %}<p class="detail">{{ details(step.inputs) }}</p>{% endif %}
   {% if s.outcome is defined %}{{ outcome(s.outcome) }}{% endif %}
   {% for host_id, r in s.hosts.items() %}
   <h3>{{ names.get(host_id, host_id) }} {{ status('succeeded' if r.ok else 'failed') }}</h3>

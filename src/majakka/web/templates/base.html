@@ -67,7 +67,8 @@
     {% endfor %}{% endif %}
     {% if settings_section %}
     {# Settings: a menu of sections (web/nav.py), with the page next to it. #}
-    <div class="page-head"><h1>Settings</h1></div>
+    <div class="page-head">{% if request.url.path == settings_section.href %}<h1>Settings</h1>
+      {%- else %}<h1 class="crumbs">Settings<span aria-hidden="true">&rsaquo;</span><a href="{{ settings_section.href }}">{{ settings_section.label }}</a><span aria-hidden="true">&rsaquo;</span>{{ self.title() | replace(' · Majakka', '') }}</h1>{% endif %}</div>
     <div class="card settings">
     <nav class="settings-nav" aria-label="Settings">
       {% for group in settings_nav %}
@@ -85,6 +86,11 @@
     {% if settings_section %}</div></div>{% endif %}
   </main>
   {% if principal %}
+  {# The columns of a table, see _tables.html. majakka.js fills it. #}
+  <div class="column-menu" id="column-menu" popover role="group" aria-label="Columns">
+    <div class="column-menu-head"><strong>Columns</strong>{% call icon_button('undo', 'Back to the usual columns', look='quiet', type='button') %} data-usual-columns{% endcall %}</div>
+    <div data-list></div>
+  </div>
   {# majakka.js adds the close button, fades the transient ones and fetches new ones. #}
   <div class="toasts" id="toasts" data-csrf="{{ csrf }}" aria-live="polite">
     {% for level, message in flashes %}

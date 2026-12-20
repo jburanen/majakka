@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_tables.html" import table_head with context %}
 {% block title %}Authentication · Majakka{% endblock %}
 {% block content %}
 <section class="card">
@@ -6,8 +7,7 @@
   <p class="help">Password sign-ins try local accounts first, then each enabled LDAP directory in order.
     OIDC and SAML appear as buttons on the sign-in page.</p>
   {% if providers %}
-  <div class="table-wrap"><table>
-    <thead><tr><th>Name</th><th>Type</th><th>Status</th><th>Read-only groups</th><th>Read-write groups</th></tr></thead>
+  <div class="table-wrap">{{ table_head('login-methods', ['Name', 'Type', 'Status', 'Read-only groups', 'Read-write groups']) }}
     <tbody>
     {% for p in providers %}
       {% set spec = specs[p.type] %}
@@ -32,8 +32,7 @@
   <h2>Local accounts</h2>
   <p class="help">A fallback for labs without a directory, plus break-glass access when the directory
     or identity provider is down. At least one enabled read-write break-glass account always remains.</p>
-  <div class="table-wrap"><table>
-    <thead><tr><th>Username</th><th>Name</th><th>Role</th><th>Flags</th><th>Last sign-in</th></tr></thead>
+  <div class="table-wrap">{{ table_head('local-accounts', ['Username', 'Name', 'Role', 'Flags', 'Last sign-in']) }}
     <tbody>
     {% for u in users %}
       <tr>

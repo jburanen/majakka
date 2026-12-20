@@ -110,6 +110,7 @@ class ExamplePlugin(Plugin):
                 ),
                 Table(
                     columns=["Event", "When"],
+                    hidden=[],  # titles of columns that users have to turn on
                     rows=[[e.type, e.occurred_at] for e in reversed(self.seen[-5:])],
                     empty="No events yet.",
                 ),

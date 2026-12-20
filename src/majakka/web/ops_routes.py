@@ -15,6 +15,7 @@ from majakka.core.db import JobRecord
 from majakka.core.host_keys import KeySource
 from majakka.core.plugins import PluginTier
 from majakka.core.runtime import Runtime
+from majakka.core.schedule import MIN_MINUTES
 from majakka.web import render
 from majakka.web.security import flash, require_page, verify_csrf
 
@@ -196,9 +197,9 @@ async def plugin_page(request: Request, plugin_id: str, principal: Reader) -> Re
 
 
 async def _settings_page(
-    request: Request, plugin_id: str, tag: str | None = None, error: str = ""
+    request: Request, plugin_id: str, given: dict[str, str] | None = None, error: str = ""
 ) -> Response:
-    rt = _rt(request)
+    rt, given = _rt(request), given or {}
     found = rt.plugins.found.get(plugin_id)
     if found is None:
         raise HTTPException(404, "plugin not found")
@@ -210,7 +211,13 @@ async def _settings_page(
         m=found.manifest,
         core=found.tier is PluginTier.CORE,
         loaded=loaded is not None,
-        tag=rt.host_use.tag(plugin_id) if tag is None else tag,
+        # What was entered, to correct it, or else what is saved.
+        tag=given.get("tag", rt.host_use.tag(plugin_id)),
+        refresh=given.get("refresh", rt.plugin_refresh.schedule(plugin_id)),
+        next_refresh=rt.plugin_refresh.next_run(plugin_id),
+        host_refresh=rt.system.host_refresh,
+        time_zone=rt.system.time_zone,
+        min_minutes=MIN_MINUTES,
         hosts=sorted(rt.host_use.hosts_for(plugin_id), key=lambda t: t.name.lower()),
         errors=[error] if error else [],
     )
@@ -231,10 +238,15 @@ async def save_plugin_settings(request: Request, plugin_id: str, _: Writer) -> R
     manifest = rt.plugins.host_users().get(plugin_id)
     if manifest is None:
         raise HTTPException(404, "plugin not found, or it has no settings")
-    tag = str((await request.form()).get("tag", ""))
+    form = await request.form()
+    given = {k: str(form[k]) for k in ("tag", "refresh") if k in form}
     try:
-        await rt.host_use.save_tag(plugin_id, tag)
+        rt.plugin_refresh.check(given.get("refresh", ""))  # before anything is saved
+        if "tag" in given:
+            await rt.host_use.save_tag(plugin_id, given["tag"])
+        if "refresh" in given and manifest.refresh:
+            await rt.plugin_refresh.save(plugin_id, given["refresh"])
     except ValueError as exc:
-        return await _settings_page(request, plugin_id, tag, str(exc))
+        return await _settings_page(request, plugin_id, given, str(exc))
     flash(request, f"Saved {manifest.long_name}.", "success")
     return RedirectResponse("/plugins", 303)

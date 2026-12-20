@@ -124,7 +124,10 @@ def test_sudo(client: TestClient, answers: dict[str, Any]) -> None:
     _test(client)
     assert sudo()["state"] == "working"
     FakeSSH.sudo = CommandResult(1, "", "noise\nsudo: a password is required\n")
-    assert 'class="dot bad"' in _test(client)
+    page = _test(client)
+    assert 'class="dot warning"' in page and 'class="dot bad"' not in page
+    hint = page[page.index('class="dot warning"') :].partition(">")[0]
+    assert "can sign in" in hint and "sudo does not work: sudo: a password is required." in hint
     assert sudo()["state"] == "refused" and "a password is required" in sudo()["message"]
     assert _access(client)["state"] == "working"
 
@@ -257,7 +260,7 @@ def test_hosts_without_a_service_account(client: TestClient) -> None:
 
 def test_readers_see_it_but_cannot_test(reader_client: TestClient) -> None:
     page = reader_client.get("/hosts").text
-    assert "Svc Acct" in page and "test-access" not in page
+    assert 'data-column="Login"' in page and "Sudo/Admin" not in page and "test-access" not in page
     assert reader_client.post("/hosts/t1/test-access").status_code == 403
     assert reader_client.post("/api/hosts/t1/test-access").status_code == 403
     assert reader_client.post("/api/hosts/test-access").status_code == 403

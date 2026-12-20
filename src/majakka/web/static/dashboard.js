@@ -27,6 +27,7 @@
   const minColumns = (panel, { gap, column }) =>
     clamp(Math.ceil((Number(panel.dataset.minWidth) + gap) / (column + gap) - 0.001), 1, COLUMNS);
   const sizeOf = (panel) => `${panel.dataset.width} ${panel.dataset.height}`;
+  window.addEventListener("majakka:columns", () => fit()); // a panel may shrink to its content
   const fit = () => {
     const m = metrics();
     for (const p of panels()) {

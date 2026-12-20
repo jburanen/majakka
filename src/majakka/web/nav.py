@@ -143,6 +143,27 @@ def source_site(url: str) -> tuple[str, str]:
     return "repository", host
 
 
+@dataclass(frozen=True)
+class Crumb:
+    label: str
+    href: str
+
+
+def back_to(nav: list[NavSection], address: str) -> Crumb | None:
+    """The page a user came from, to go back to: ``address`` is from a link, so anyone can
+    write it. It has to be an entry of the sidebar, with its search or filters."""
+    try:
+        given = urlsplit(address)
+    except ValueError:
+        return None
+    if given.scheme or given.netloc or len(address) > 1000:
+        return None
+    for item in (i for s in nav for i in s.entries):
+        if given.path == item.href:
+            return Crumb(item.label, item.href + (f"?{given.query}" if given.query else ""))
+    return None
+
+
 def active_item(nav: list[NavSection], path: str) -> NavItem | None:
     """The entry a page belongs to: the one with the longest matching address, as
     /plugins/apt is below /plugins."""

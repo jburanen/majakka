@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_tables.html" import table_head with context %}
 {% from "_icons.html" import icon_button, icon_link %}
 {% block title %}Workflows · Majakka{% endblock %}
 {% block content %}
@@ -9,8 +10,7 @@
 </div>
 <section class="card">
   {% if workflows %}
-  <div class="table-wrap"><table>
-    <thead><tr><th>Name</th><th>Steps</th><th>Hosts</th>{% if writer %}<th></th>{% endif %}</tr></thead>
+  <div class="table-wrap">{{ table_head('workflows', ['Name', 'Steps', 'Hosts'] + ([''] if writer else [])) }}
     <tbody>
     {% for w in workflows %}
       <tr>

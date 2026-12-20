@@ -128,6 +128,11 @@ h3 { font-size: 1rem; }
 main { padding: 1.25rem 1.5rem; }
 .page-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem 1rem;
   min-height: 2.5rem; margin-bottom: 1.25rem; }
+/* A link back, and then the title. */
+.crumbs { display: flex; flex-wrap: wrap; gap: 0 .6rem; }
+.crumbs a { color: var(--muted); text-decoration: none; }
+.crumbs a:hover { color: var(--accent); text-decoration: underline; }
+.crumbs span { color: var(--muted); font-weight: 400; }
 .card-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .5rem; }
 
 /* ---- sign-in and first-run setup: no sidebar ---- */
@@ -392,7 +397,29 @@ button.danger { background: var(--danger); color: var(--on-danger); }
 .choice.disabled { opacity: .55; }
 .presets a { margin-right: .4rem; }
 table { width: 100%; border-collapse: collapse; margin: .5rem 0 1rem; }
-th, td { text-align: left; padding: .4rem .5rem; border-bottom: 1px solid var(--line); }
+th, td { text-align: left; padding: .4rem .5rem; }
+tr { border-bottom: 1px solid var(--line); }
+.center { text-align: center; } /* columns of numbers or status circles */
+/* The button to choose the columns, and what it hides: see _tables.html. */
+th.choose { width: 1%; padding: 0 .25rem; text-align: right; }
+.hide-1 > * > tr > :nth-child(1), .hide-2 > * > tr > :nth-child(2), .hide-3 > * > tr > :nth-child(3),
+.hide-4 > * > tr > :nth-child(4), .hide-5 > * > tr > :nth-child(5), .hide-6 > * > tr > :nth-child(6),
+.hide-7 > * > tr > :nth-child(7), .hide-8 > * > tr > :nth-child(8), .hide-9 > * > tr > :nth-child(9),
+.hide-10 > * > tr > :nth-child(10), .hide-11 > * > tr > :nth-child(11), .hide-12 > * > tr > :nth-child(12),
+.hide-13 > * > tr > :nth-child(13), .hide-14 > * > tr > :nth-child(14), .hide-15 > * > tr > :nth-child(15),
+.hide-16 > * > tr > :nth-child(16), .hide-17 > * > tr > :nth-child(17), .hide-18 > * > tr > :nth-child(18),
+.hide-19 > * > tr > :nth-child(19), .hide-20 > * > tr > :nth-child(20), .hide-21 > * > tr > :nth-child(21),
+.hide-22 > * > tr > :nth-child(22), .hide-23 > * > tr > :nth-child(23), .hide-24 > * > tr > :nth-child(24),
+.hide-25 > * > tr > :nth-child(25), .hide-26 > * > tr > :nth-child(26), .hide-27 > * > tr > :nth-child(27),
+.hide-28 > * > tr > :nth-child(28), .hide-29 > * > tr > :nth-child(29), .hide-30 > * > tr > :nth-child(30),
+.hide-31 > * > tr > :nth-child(31), .hide-32 > * > tr > :nth-child(32), .hide-33 > * > tr > :nth-child(33),
+.hide-34 > * > tr > :nth-child(34), .hide-35 > * > tr > :nth-child(35), .hide-36 > * > tr > :nth-child(36),
+.hide-37 > * > tr > :nth-child(37), .hide-38 > * > tr > :nth-child(38), .hide-39 > * > tr > :nth-child(39),
+.hide-40 > * > tr > :nth-child(40) { display: none; }
+.column-menu { position: fixed; inset: auto; margin: 0; padding: .5rem .75rem .75rem; min-width: 12rem; overflow-y: auto;
+  background: var(--panel); color: var(--fg); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 0 2rem var(--shadow); }
+.column-menu-head { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+.column-menu label { display: flex; align-items: center; gap: .5rem; margin: 0; padding: .25rem 0; cursor: pointer; }
 th { color: var(--muted); font-weight: normal; }
 details { margin: 1rem 0; }
 summary { width: fit-content; cursor: pointer; }

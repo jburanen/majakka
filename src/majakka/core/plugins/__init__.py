@@ -7,6 +7,7 @@ from majakka.core.plugins.base import (
     PluginContext,
     PluginManifest,
     PluginTier,
+    RefreshSpec,
 )
 from majakka.core.plugins.cache import CacheEntry, PluginCache
 from majakka.core.plugins.capabilities import (
@@ -69,6 +70,7 @@ __all__ = [
     "PluginContext",
     "PluginManifest",
     "PluginTier",
+    "RefreshSpec",
     "Series",
     "Stat",
     "Stats",

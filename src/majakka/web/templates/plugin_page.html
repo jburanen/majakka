@@ -5,7 +5,7 @@
 {% block head %}<script src="/static/dashboard.js?v={{ asset_version }}" defer></script>{% endblock %}
 {% block content %}
 <div class="page-head"><h1>{{ m.long_name }}</h1>
-  {{ icon_link('settings', 'Settings', '/plugins/' ~ m.id ~ '/settings') }}
+  {{ icon_link('settings', 'Settings', '/plugins/' ~ m.id ~ '/settings?from=/plugins/' ~ m.id) }}
 </div>
 <noscript><p class="flash warn">This page needs JavaScript. The other pages work without it.</p></noscript>
 <div class="dashboard" id="dashboard" data-csrf="{{ csrf }}">

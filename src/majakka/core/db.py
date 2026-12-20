@@ -212,6 +212,16 @@ class PanelSizeRecord(Base):
     height: Mapped[int] = mapped_column(Integer)
 
 
+class TableColumnsRecord(Base):
+    """The columns of a table that one user shows or hides, other than usual."""
+
+    __tablename__ = "table_columns"
+
+    owner: Mapped[str] = mapped_column(String(320), primary_key=True)  # as in DashboardRecord
+    table_id: Mapped[str] = mapped_column(String(200), primary_key=True)  # see _tables.html
+    columns: Mapped[dict[str, bool]] = mapped_column(JSON)  # title -> whether it is shown
+
+
 class SidebarRecord(Base):
     """The order one user chose for the sidebar."""
 

@@ -34,6 +34,7 @@ from majakka.web import (
     render,
     setup_routes,
     system_routes,
+    table_routes,
     toast_routes,
     workflow_routes,
 )
@@ -151,6 +152,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(dashboard_routes.router)
     app.include_router(toast_routes.router)
     app.include_router(nav_routes.router)
+    app.include_router(table_routes.router)
     app.include_router(ops_routes.router)
     app.include_router(host_routes.router)
     app.include_router(workflow_routes.router)

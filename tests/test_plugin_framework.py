@@ -158,7 +158,7 @@ def test_a_plugin_can_run_its_own_actions_as_jobs(client: TestClient, lab: Lab) 
     )
     assert job["results"]["steps"][0]["hosts"]["t1"]["message"] == "t1 at 7"
     page = client.get(f"/jobs/{job['id']}").text
-    assert "<h1>Go there</h1>" in page and "t1 at 7" in page
+    assert "</span>Go there</h1>" in page and "t1 at 7" in page
     assert "Go there" in client.get("/jobs").text
     entries = client.get("/api/activity").json()["entries"][:2]
     assert [(e["action"], e["subject"], e["actor"]) for e in entries] == [

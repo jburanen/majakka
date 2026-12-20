@@ -35,6 +35,7 @@ src/majakka/
 │   ├── plugin_switch.py Enabling and disabling plugins
 │   ├── plugin_cache.py  The caches of plugins, in the database
 │   ├── schedule.py      The regular refresh of the hosts
+│   ├── plugin_refresh.py The same for what plugins know about their hosts
 │   ├── events.py        Async pub/sub event bus
 │   ├── secrets.py       SecretStore (Docker secrets / vault / env), encrypted vault
 │   ├── auth/            Login methods (LDAP, OIDC, SAML, local), RBAC, AuthService
@@ -64,12 +65,19 @@ Conventions:
 - Buttons are icons where an icon is clear: use `icon_button` and `icon_link` from
   `_icons.html`, whose label is the tooltip. Keep words for the button that submits a form,
   and where an icon cannot tell the choices apart.
+- Columns that show a status circle or a number are centered: `mark` for circles, `center` for
+  numbers. In the tables of panels that happens by itself.
+- Start every table with `table_head` from `_tables.html`, imported `with context`. It adds the
+  button to choose the columns; `hidden` has those that are off by default.
+- A page below another one has `crumbs` from `_crumbs.html` as its title. Add `?from={{ here | urlencode }}` to a
+  link to it if it can be opened from several pages.
 - What a button does to one row is in that row, not at the top of the page.
 
 The dashboard consists of panels, from plugins plus a few built in. Each one loads
 separately (`/dashboard/panels/<plugin>/<panel>`), so a slow or broken plugin only
 affects its own panels. Layouts are stored per user and login method, in the
-`dashboards` table. The sizes of panels on the pages of plugins are in `panel_sizes`.
+`dashboards` table. The sizes of panels on the pages of plugins are in `panel_sizes`, and the columns
+that users chose for tables in `table_columns`.
 
 ## Access control
 
@@ -163,7 +171,8 @@ account, the refresh button of a host on the Hosts page and the regular refresh 
 the database. Only a login or sudo that the host refused counts as bad. If an attempt cannot
 tell, because the host is out of reach or its host key is not trusted, the earlier result
 stays and the attempt is added to it. A changed login or address starts over. OS types with
-another transport than SSH or WinRM have no state. On Windows, whether the account is an administrator takes the place of sudo. If a host
+another transport than SSH or WinRM have no state. On Windows, whether the account is an administrator takes the place of sudo.
+The Hosts page shows both as one circle: green, yellow if only sudo is refused, or red. If a host
 presents another SSH key than the trusted one, that is kept too, until a key is accepted.
 
 The button and the refresh also read the **uptime** and the **name and version of the OS**, from
@@ -173,7 +182,8 @@ read stays as it was last read. The OS type is shown until the version is known.
 **Refresh** (`core/schedule.py`) does the same for all hosts that have a login on a schedule, daily at 1:00
 by default. **Settings → General** has the schedule, as a crontab expression, and its time zone,
 which is UTC until it is changed. Two runs are at least 15 minutes apart. Runs that were due while
-Majakka was not running are skipped.
+Majakka was not running are skipped. Then the plugins with a `refresh` in their manifest read
+their hosts again, as jobs, unless they have their own schedule (`core/plugin_refresh.py`).
 
 `InventorySource` plugins can supply more hosts. Those are read-only in
 Majakka, kept in memory and read again on every refresh. The bundled

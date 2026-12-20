@@ -270,7 +270,8 @@ class PluginManager:
                 a.short_name for a in manifest.actions
             }:
                 raise TypeError("a patch provider needs to declare the actions check and apply")
-            if any(a.workflow for a in manifest.actions) and cls.run_action is Plugin.run_action:
+            runs = manifest.refresh or any(a.workflow for a in manifest.actions)
+            if runs and cls.run_action is Plugin.run_action:
                 raise TypeError("offers actions for workflows but does not implement run_action()")
             if (
                 manifest.panels

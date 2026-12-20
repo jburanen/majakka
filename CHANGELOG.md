@@ -10,6 +10,29 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.1.21] - 2026-12-20
+
+### Added
+- [core] Every table has a button at the end of the column titles to choose which columns to show. Each user has their own
+  choice, which is kept for the next visit.
+- [core] Plugins can read their data about the hosts again regularly: along with the host refresh, or on their own schedule,
+  which users set on the settings page of the plugin, as in crontab. Also in the API as `PUT /api/plugins/{id}/refresh`.
+- [modular:apt] 0.3.4: the installed packages and pending updates are read along with the host refresh, without refreshing
+  the package lists. The settings page has a field for another schedule.
+- [core] Plugin API 6.1 (additive): `Table.hidden` names the columns of a table that are hidden until a user turns them on,
+  and `PluginManifest.refresh` the action that reads the hosts again.
+
+### Changed
+- [core] The table on the Plugins page has the descriptions and the actions again, hidden until you turn them on.
+- [core] The Hosts page has one column Login in place of Svc Acct and Sudo/Admin. It is yellow if the account can sign in
+  but has no sudo or administrator rights, with the reason in the tooltip.
+- [core] The activity log has a column Host, with the name of the host for jobs too. For more than one host it has their
+  number, with a link to the job. The page of a job names its hosts and options.
+- [core] The titles of pages below another one start with a link back to it, such as Activity log › Check for updates. From
+  a job, that is the page you came from, with its search and filters.
+- [core] Table columns that show a status circle or a number are centered, also in the panels of plugins.
+- [core] On the settings page of a plugin, the link to the source is under the author, and the actions are collapsed.
+
 ## [0.1.20] - 2026-12-20
 
 ### Added

@@ -1,13 +1,67 @@
-"""Searching and paging the tables of panels, so that plugins don't have to."""
+"""Searching and paging the tables of panels, so that plugins don't have to, and the columns
+of all tables."""
 
 from __future__ import annotations
 
-from collections.abc import Mapping
-from dataclasses import dataclass
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any
 
 from majakka.core.plugins import Button, Cell, Table
+
+MAX_PLACE = 40  # as far as the hide-... rules in majakka.css go
+
+
+@dataclass(frozen=True)
+class Column:
+    title: str
+    look: str  # CSS class
+    hint: str
+    place: int  # in the row, from 1
+    can_hide: bool
+    usual: bool  # shown unless the user chose otherwise
+    shown: bool
+
+
+def table_columns(
+    columns: Sequence[str | Sequence[str]],
+    hidden: Sequence[str],
+    choice: Mapping[str, bool],
+    offset: int = 0,
+) -> list[Column]:
+    """What to show of a table: ``hidden`` has the titles that are off by default, and
+    ``choice`` what the user changed. ``offset`` cells come before the first column."""
+    found = []
+    for place, c in enumerate(columns, offset + 1):
+        title, look, hint = [*([c] if isinstance(c, str) else c), "", ""][:3]
+        can_hide = bool(title) and place <= MAX_PLACE
+        usual = not can_hide or title not in hidden
+        shown = choice.get(title, usual) if can_hide else True
+        found.append(Column(title, look, hint, place, can_hide, usual, shown))
+    if not any(c.shown for c in found if c.title):  # the plugin may have renamed the others
+        return [replace(c, shown=c.usual) for c in found]
+    return found
+
+
+def _centered(cell: Any) -> bool:
+    """Only a number, or the circle of a status."""
+    if isinstance(cell, Cell):
+        return cell.dot or (cell.status is None and cell.text.isdecimal())
+    return isinstance(cell, int | float)
+
+
+def column_looks(table: Table) -> list[str]:
+    """The CSS class of each column: those of numbers and circles are centered."""
+    looks = []
+    for place in range(len(table.columns)):
+        cells = [c for row in table.rows if not _blank(c := row[place])]
+        looks.append("center" if cells and all(map(_centered, cells)) else "")
+    return looks
+
+
+def _blank(cell: Any) -> bool:
+    return cell is None or cell == "" or (isinstance(cell, Cell) and not cell.text)
 
 
 @dataclass(frozen=True)

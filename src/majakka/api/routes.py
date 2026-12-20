@@ -76,6 +76,7 @@ async def list_plugins(rt: RuntimeDep) -> dict[str, Any]:
                 "capabilities": sorted(p.capabilities),
                 "health": await p.instance.health(),
                 "tag": rt.host_use.tag(p.id) or None,
+                "refresh_schedule": rt.plugin_refresh.schedule(p.id) or None,
             }
             for p in rt.plugins.plugins.values()
         ],
@@ -110,6 +111,24 @@ async def set_plugin_tag(plugin_id: str, body: TagRequest, rt: RuntimeDep) -> di
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
     return {"tag": rt.host_use.tag(plugin_id) or None}
+
+
+class RefreshRequest(BaseModel):
+    schedule: str | None  # crontab; null: along with the refresh of the hosts
+
+
+@router.put("/plugins/{plugin_id}/refresh")
+async def set_plugin_refresh(
+    plugin_id: str, body: RefreshRequest, rt: RuntimeDep
+) -> dict[str, Any]:
+    """When the plugin reads its data about the hosts again."""
+    if plugin_id not in rt.plugin_refresh.users():
+        raise HTTPException(404, "plugin not found, or it has nothing to refresh")
+    try:
+        await rt.plugin_refresh.save(plugin_id, body.schedule or "")
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return {"schedule": rt.plugin_refresh.schedule(plugin_id) or None}
 
 
 class EnabledRequest(BaseModel):

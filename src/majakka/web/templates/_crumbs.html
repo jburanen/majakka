@@ -1,0 +1,3 @@
+{# Import it "with context". The title of a page below another one, after a link back to that: the
+   page in "?from=" if there is one (nav.back_to), or else the one given here. #}
+{% macro crumbs(title, href, label) %}<h1 class="crumbs"><a href="{{ back.href if back else href }}">{{ back.label if back else label }}</a><span aria-hidden="true">&rsaquo;</span>{{ title }}</h1>{% endmacro %}

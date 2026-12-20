@@ -388,7 +388,7 @@ class DashboardService:
                     columns=["Job", "Status", "Hosts", "Requested by", "Created"],
                     rows=[
                         [
-                            Cell(text=job_title(j), href=f"/jobs/{j.id}"),
+                            Cell(text=job_title(j), href=f"/jobs/{j.id}?from=/"),
                             Cell(
                                 text=j.status,
                                 status=JOB_STATUS.get(JobStatus(j.status), HealthStatus.UNKNOWN),

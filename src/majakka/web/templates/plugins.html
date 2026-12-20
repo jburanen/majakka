@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_tables.html" import table_head with context %}
 {% from "_icons.html" import icon, icon_button, icon_link, plugin_icon %}
 {# The state, and for those who may change it, a button that does. #}
 {% macro enabled(pid, name, on, loaded) %}
@@ -30,8 +31,8 @@
 {% endif %}
 <section class="card">
   {% if rows %}
-  <div class="table-wrap"><table>
-    <thead><tr><th>Name</th><th class="mark">Enabled</th><th class="mark">Sidebar</th><th>Version</th><th>Author</th><th>Capabilities</th><th>Tag</th><th class="mark">Source</th><th></th></tr></thead>
+  <div class="table-wrap">{{ table_head('plugins', ['Name', ['Enabled', 'mark'], ['Sidebar', 'mark'], 'Description', 'Version', 'Author',
+      'Capabilities', 'Actions', 'Tag', ['Source', 'mark'], ''], hidden=['Description', 'Actions']) }}
     <tbody>
     {% for pid, p, loaded in rows %}
       {% set m = p.manifest %}
@@ -39,10 +40,12 @@
         <td><span class="plugin-name">{{ plugin_icon(m) }}<span>{% if loaded and m.sidebar %}<a href="/plugins/{{ pid }}">{{ m.long_name }}</a>{% else %}{{ m.long_name }}{% endif %}<br><small class="muted">{{ m.short_name }}</small></span></span></td>
         <td class="mark">{{ enabled(pid, m.long_name, pid not in disabled, loaded) }}</td>
         <td class="mark">{% if m.sidebar %}{{ sidebar(pid, m.long_name, in_sidebar(pid)) }}{% else %}<span class="muted" title="This plugin has no page.">-</span>{% endif %}</td>
+        <td>{{ m.description }}</td>
         <td>{{ m.version }}</td>
         <td>{{ 'core' if p.tier.value == 'core' else m.author }}</td>
         <td>{% if loaded %}{% for c in loaded.capabilities | sort %}<span class="tag">{{ c.value | replace('_', ' ') }}</span>{% endfor %}{% endif %}
           {%- if m.panels %}<span class="tag">dashboard panel</span>{% endif %}</td>
+        <td>{% for a in m.actions %}<span class="tag" title="{{ a.name }}">{{ m.log_name(a.short_name) }}</span>{% else %}-{% endfor %}</td>
         <td>{% if m.uses_hosts %}{% if plugin_tag(pid) %}<span class="tag">{{ plugin_tag(pid) }}</span>{% else %}<span class="muted">none</span>{% endif %}{% else %}-{% endif %}</td>
         <td class="mark">{% if m.source_url %}{% set site = source_site(m.source_url) %}<a class="source" href="{{ m.source_url }}" target="_blank" rel="noopener" title="Source on {{ site[1] }}" aria-label="Source of {{ m.long_name }} on {{ site[1] }}">{{ icon(site[0]) }}</a>{% else %}-{% endif %}</td>
         <td>{{ icon_link('settings', 'Settings of ' ~ m.long_name, '/plugins/' ~ pid ~ '/settings') }}</td>

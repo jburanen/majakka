@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -165,7 +166,49 @@ def test_actions_on_hosts_are_in_the_activity_log_only(
     assert {e["action"] for e in _activity(c, host="t1")} == {"apt.check", "apt.apply"}
     page = c.get("/activity?host=t1").text
     assert "<code>apt.check</code>" in page and "Check for apt updates" in page
-    assert f'href="/jobs/{job}"' in page and "job.start</code>" not in page
+    assert f'href="/jobs/{job}?from=/activity%3Fhost%3Dt1"' in page
+    assert "job.start</code>" not in page
+    assert '<a href="/activity">Activity log</a>' in page  # back to all hosts
+
+
+def test_the_host_of_a_job_is_in_the_host_column(client: TestClient) -> None:
+    def row(**entry: Any) -> str:
+        client.portal.call(partial(_rt(client).activity.record, **entry))  # type: ignore[union-attr]
+        page = client.get("/activity").text
+        cells = page[page.index("<tbody>") :].split("<td")[4:7]  # host, details, job
+        return " ".join("".join(cells).split())
+
+    start: Any = {"action": "job.start", "subject": "apt.check", "job": "j-1"}
+    one = row(**start, detail={"hosts": ["t1"], "dry_run": True})
+    assert '<a href="/activity?host=t1">t1.example.lan</a>' in one
+    assert "action:</span> apt.check" in one and "dry run:</span> yes" in one
+    assert "hosts:" not in one
+    two = row(**start, detail={"hosts": ["t1", "gone"]})
+    assert 'href="/jobs/j-1?from=/activity" title="Show the hosts">2</a>' in two
+    run = row(action="workflow.run", subject="Nightly", job="j-2", detail={"hosts": ["gone"]})
+    assert "workflow:</span> Nightly" in run and ">gone</a>" in run
+    assert "> 3</td>" in row(action="inventory.refresh", detail={"hosts": 3}).replace(">3", "> 3")
+
+
+def test_links_back(client: TestClient) -> None:
+    job = client.post("/api/jobs", json={"kind": "patch.check", "hosts": ["t1"]}).json()["job_id"]
+    _settle(client)
+
+    def back(address: str) -> str:
+        page = client.get(f"/jobs/{job}", params={"from": address} if address else {}).text
+        return page.partition('<h1 class="crumbs">')[2].partition("<span")[0]
+
+    assert back("") == '<a href="/jobs">Jobs</a>'
+    assert back("/activity?q=a&area=job") == '<a href="/activity?q=a&amp;area=job">Activity log</a>'
+    assert back("/") == '<a href="/">Dashboard</a>'
+    for other in ("https://evil.example/activity", "//evil.example/jobs", "/nope", "javascript:a"):
+        assert back(other) == '<a href="/jobs">Jobs</a>'
+    page = client.get(f"/jobs/{job}").text
+    assert '<span class="tag">t1.example.lan</span>' in page
+    assert '<a href="/hosts">Hosts</a>' in client.get("/hosts/new").text
+    assert '<a href="/settings/auth">Authentication</a>' in client.get("/settings/auth/add").text
+    page = client.get("/plugins/apt/settings?from=/plugins/apt").text
+    assert '<a href="/plugins/apt">Debian APT</a>' in page and "</span>Settings</h1>" in page
 
 
 def test_a_host_no_plugin_can_patch_is_logged(client: TestClient) -> None:
@@ -210,7 +253,7 @@ def test_readers_see_activity_without_addresses(reader_client: TestClient) -> No
     assert "client" not in _activity(c)[0]
     page = c.get("/activity").text
     assert "inventory.refresh" in page
-    assert "<th>Address</th>" not in page and "/activity/retention" not in page
+    assert 'data-column="Address"' not in page and "/activity/retention" not in page
     assert c.post("/activity/retention").status_code == 403
 
 

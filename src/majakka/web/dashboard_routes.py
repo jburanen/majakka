@@ -14,10 +14,10 @@ from majakka.core.dashboard import AvailablePanel, PanelError, PanelSize, Placem
 from majakka.core.models import ToastLevel
 from majakka.core.plugins import ActionResult
 from majakka.core.runtime import Runtime
-from majakka.web import render, templates
+from majakka.web import column_choices, render, templates
 from majakka.web.diagram import layout as diagram_layout
 from majakka.web.security import Forbidden, flash, require_page, verify_csrf
-from majakka.web.tables import table_page
+from majakka.web.tables import column_looks, table_page
 from majakka.web.toast_routes import toast_json
 
 router = APIRouter(include_in_schema=False)
@@ -27,6 +27,7 @@ Reader = Annotated[Principal, Depends(require_page(Role.READ_ONLY))]
 _placements = TypeAdapter(list[Placement])
 templates.env.globals["diagram_layout"] = diagram_layout
 templates.env.globals["table_page"] = table_page
+templates.env.globals["column_looks"] = column_looks
 MAX_VIEW = 50  # values that choose what a panel shows
 MAX_VIEW_TEXT = 1000
 
@@ -71,7 +72,14 @@ async def panel_content(request: Request, source: str, panel: str, principal: Re
     return templates.TemplateResponse(
         request,
         "_panel_content.html",
-        {"content": content, "error": error, "can_write": can_write, "view": view},
+        {
+            "content": content,
+            "error": error,
+            "can_write": can_write,
+            "view": view,
+            "panel_key": found.key,
+            "column_choices": await column_choices(_rt(request).db, principal),
+        },
     )
 
 

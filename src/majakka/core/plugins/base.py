@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any, ClassVar, Protocol
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from majakka.core.models import Host, ToastLevel
 from majakka.core.plugins.actions import ActionSpec
@@ -21,6 +21,7 @@ from majakka.core.plugins.cache import MemoryCache, PluginCache
 from majakka.core.plugins.icons import Icon
 from majakka.core.plugins.os_types import OSTypeSpec
 from majakka.core.plugins.panels import ActionResult, PanelContent, PanelSpec
+from majakka.core.schedule import check_cron
 
 if TYPE_CHECKING:
     from fastapi import APIRouter
@@ -32,7 +33,7 @@ if TYPE_CHECKING:
 # Bump the major number on any breaking change to the plugin-facing API
 # (this package except manager.py, core/models.py, and PluginContext),
 # and the minor number when something is added.
-PLUGIN_API_VERSION = "6.0"
+PLUGIN_API_VERSION = "6.1"
 
 
 class PluginTier(StrEnum):
@@ -41,6 +42,21 @@ class PluginTier(StrEnum):
 
     CORE = "core"
     MODULAR = "modular"
+
+
+class RefreshSpec(BaseModel):
+    """How core keeps the plugin's data about its hosts up to date: it runs this action on
+    them as a job, so the action should only read."""
+
+    action: str  # the short name of an action with uses_hosts, which needs no inputs
+    # Until the user sets another: "" runs along with the regular refresh of the hosts, and
+    # a crontab expression, such as "0 */6 * * *", on its own.
+    schedule: str = ""
+
+    @field_validator("schedule")
+    @classmethod
+    def _valid(cls, value: str) -> str:
+        return check_cron(value) if value.strip() else ""
 
 
 class PluginManifest(BaseModel):
@@ -75,6 +91,8 @@ class PluginManifest(BaseModel):
     # True: the plugin works with hosts, so users can choose it on a host or set the
     # tag that claims hosts for it. Required for patch providers and health checkers.
     uses_hosts: bool = False
+    # Set it to read the hosts again regularly. Users can change when, on the settings page.
+    refresh: RefreshSpec | None = None
     # The tag that claims hosts for this plugin, until the user sets another.
     default_tag: str | None = Field(default=None, pattern=r"^[^,\s]{1,64}$")
 
@@ -93,6 +111,12 @@ class PluginManifest(BaseModel):
             raise ValueError("action short names must be unique within a plugin")
         if any(a.uses_hosts for a in self.actions) and not self.uses_hosts:
             raise ValueError("actions with uses_hosts need uses_hosts on the plugin too")
+        if self.refresh:
+            spec = self.action(self.refresh.action)
+            if spec is None or not spec.uses_hosts:
+                raise ValueError("refresh needs one of the actions, with uses_hosts")
+            if any(f.required and f.default is None for f in spec.inputs):
+                raise ValueError("the action for refresh cannot have inputs that are required")
         undeclared = {a for p in self.panels for a in p.actions} - actions
         if undeclared:
             raise ValueError(f"panel actions missing from actions: {sorted(undeclared)}")

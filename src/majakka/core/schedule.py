@@ -1,5 +1,5 @@
 """The regular refresh of the hosts: whether Majakka's login and sudo work, the uptime and
-the version of the OS.
+the version of the OS. Plugins can go along with it, see plugin_refresh.py.
 
 When it runs is a crontab expression, read in the time zone from the settings. Runs that
 were due while Majakka was not running are skipped, as cron does.
@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from functools import cache
 from itertools import islice, pairwise
@@ -20,7 +21,7 @@ from cronsim import CronSim, CronSimError
 from majakka.log import get_logger
 
 if TYPE_CHECKING:
-    from majakka.core.access import AccessMonitor
+    from majakka.core.access import AccessMonitor, HostAccess
     from majakka.core.system import SystemSettings
 
 log = get_logger(__name__)
@@ -71,6 +72,7 @@ class HostRefresh:
     def __init__(self, system: SystemSettings, access: AccessMonitor) -> None:
         self._system = system
         self._access = access
+        self.after: Callable[[dict[str, HostAccess]], Awaitable[None]] | None = None
         self._wake = asyncio.Event()
         self._task: asyncio.Task[None] | None = None
 
@@ -97,6 +99,8 @@ class HostRefresh:
             try:
                 found = await self._access.test_all()
                 log.info("hosts.refreshed", hosts=len(found))
+                if self.after:
+                    await self.after(found)
             except Exception as exc:  # noqa: BLE001 - try again next time
                 log.error("hosts.refresh_failed", error=repr(exc))
 

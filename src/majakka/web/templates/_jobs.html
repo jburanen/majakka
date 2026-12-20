@@ -1,11 +1,11 @@
+{% from "_tables.html" import table_head with context %}
 {% from "_icons.html" import icon %}
 {% set icons = {'queued': 'clock', 'running': 'spinner', 'succeeded': 'check', 'partial': 'alert', 'failed': 'x', 'skipped': 'clock'} %}
 
 {% macro status(value) %}<span class="status {{ value }}">{{ icon(icons.get(value, 'clock')) }}{{ value }}</span>{% endmacro %}
 
 {% macro job_table(jobs, names) %}
-<div class="table-wrap"><table>
-  <thead><tr><th>Job</th><th>Status</th><th>Hosts</th><th>Requested by</th><th>Created</th><th>Finished</th></tr></thead>
+<div class="table-wrap">{{ table_head('jobs', ['Job', 'Status', 'Hosts', 'Requested by', 'Created', 'Finished']) }}
   <tbody>
   {% for j in jobs %}
     <tr>

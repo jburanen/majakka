@@ -29,6 +29,7 @@ from majakka.core.plugins import (
     PluginContext,
     PluginManifest,
     PluginTier,
+    RefreshSpec,
     Text,
 )
 
@@ -139,14 +140,15 @@ class AptPlugin(Plugin):
         short_name="APT",
         long_name="Debian APT",
         icon='<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9"/>',
-        version="0.3.3",
+        version="0.3.4",
         author="Majakka contributors",
         source_url="https://github.com/jburanen/majakka/tree/main/src/majakka/plugins/apt",
         description="Find, install, update and remove packages with apt over SSH.",
         tier=PluginTier.CORE,
-        api_version="6.0",
+        api_version="6.1",
         uses_hosts=True,
         default_tag="apt",
+        refresh=RefreshSpec(action="list"),  # no apt-get update: that is up to the user
         sidebar=True,
         actions=[
             _action(
@@ -156,8 +158,8 @@ class AptPlugin(Plugin):
             ),
             _action(
                 "list",
-                "Read installed apt packages",
-                "Read the installed packages again, without refreshing the package lists.",
+                "Read the state of apt packages",
+                "Read the installed packages and pending updates, without refreshing the lists.",
             ),
             _action(
                 "apply",
@@ -474,7 +476,9 @@ class AptPlugin(Plugin):
     async def _run_list(self, host: Host, inputs: dict[str, Any]) -> ActionResult:
         async with self._connect(host, "reading packages") as t:
             state = await self._read(t, host)
-        return ActionResult(message=f"{len(state.packages)} package(s) installed.")
+        installed, total = len(state.packages), len(state.updates)
+        message = f"{installed} package(s) installed, {total} update(s) available."
+        return ActionResult(message=message)
 
     async def _run_apply(self, host: Host, inputs: dict[str, Any]) -> ActionResult:
         options = PatchOptions(

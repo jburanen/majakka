@@ -6,6 +6,7 @@ addresses and failed sign-ins.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import Annotated, Any
 from urllib.parse import urlencode
 
@@ -39,6 +40,37 @@ def _rt(request: Request) -> Runtime:
 def _plugin_actions(rt: Runtime) -> dict[str, str]:
     manifests = [p.instance.manifest for p in rt.plugins.plugins.values()]
     return {m.log_name(a.short_name): a.name for m in manifests for a in m.actions}
+
+
+# The actions whose subject is not a host, and what it is.
+SUBJECTS = {"job.start": "action", "workflow.run": "workflow"}
+
+
+@dataclass(frozen=True)
+class About:
+    """What an entry of the activity log is about: one host, or a number of them."""
+
+    host: str | None
+    host_id: str | None
+    count: int | None
+    detail: dict[str, Any]  # the rest
+
+
+def _about(entry: ActivityRecord, names: dict[str, str]) -> About:
+    detail = dict(entry.detail)
+    if entry.host_id:
+        return About(entry.subject or entry.host_id, entry.host_id, None, detail)
+    hosts = detail.pop("hosts", None)  # ids, or how many
+    host = entry.subject
+    if host and (kind := SUBJECTS.get(entry.action)):
+        detail, host = {kind: host, **detail}, None
+    if isinstance(hosts, int):
+        return About(host, None, hosts, detail)
+    if hosts and len(hosts) > 1:
+        return About(host, None, len(hosts), detail)
+    if hosts:
+        return About(names.get(hosts[0], hosts[0]), hosts[0], None, detail)
+    return About(host, None, None, detail)
 
 
 async def _page(
@@ -96,6 +128,7 @@ async def activity_page(
     host: str = "",
 ) -> Response:
     rt = _rt(request)
+    names = {h.id: h.name for h in rt.inventory.all()}
     return await _page(
         request,
         rt.activity,
@@ -107,6 +140,8 @@ async def activity_page(
         title="Activity log",
         intro="What Majakka and its plugins did to your hosts.",
         activity=True,
+        about=lambda e: _about(e, names),
+        host_name=names.get(host, host),
     )
 
 

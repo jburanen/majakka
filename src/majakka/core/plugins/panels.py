@@ -135,6 +135,9 @@ class Table(_Strict):
 
     type: Literal["table"] = "table"
     columns: list[str] = Field(min_length=1)
+    # The columns that are hidden until a user turns them on. Users can choose from all that
+    # have a title; their choice is kept by title, and by the place of the table in the panel.
+    hidden: list[str] = Field(default_factory=list)
     # A Button in a row is about that row. Users without read-write access do not see it.
     rows: Sequence[Sequence[Cell | Button | str | int | float | datetime | None]]
     empty: str = "Nothing to show."
@@ -149,6 +152,11 @@ class Table(_Strict):
     def _rows_match(self) -> Table:
         if any(len(r) != len(self.columns) for r in self.rows):
             raise ValueError("every row needs one cell per column")
+        titles = {c for c in self.columns if c}
+        if unknown := set(self.hidden) - titles:
+            raise ValueError(f"hidden has titles that are not in columns: {sorted(unknown)}")
+        if self.hidden and titles == set(self.hidden):
+            raise ValueError("a table needs at least one column that is not hidden")
         if bool(self.select) and self.keys is None:
             raise ValueError("rows can only be selected if they have keys")
         if self.keys is not None:

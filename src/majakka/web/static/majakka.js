@@ -193,7 +193,7 @@
       text.append(message); // as text: plugins may pass on what a host said
       if (job) {
         const link = document.createElement("a");
-        link.href = `/jobs/${encodeURIComponent(job)}`;
+        link.href = `/jobs/${encodeURIComponent(job)}?from=${encodeURIComponent(location.pathname + location.search)}`;
         link.textContent = "Show the job";
         text.append(" ", link);
       }
@@ -315,6 +315,100 @@
     };
     tagInput.addEventListener("input", sync);
     sync();
+  }
+
+  // The button at the end of the column titles (_tables.html): which columns to show. The menu
+  // changes every table with the same id, and the server keeps what differs from the usual.
+  const menu = document.getElementById("column-menu");
+  if (menu) {
+    const list = menu.querySelector("[data-list]");
+    let opener = null;
+    let table = null; // its id: a panel may load again while the menu is open
+    let choice = {};
+    let sending = Promise.resolve(); // one by one, so that the last choice wins
+    const found = () => document.querySelectorAll(`table[data-table-id="${CSS.escape(table)}"]`);
+    const isShown = (th) => choice[th.dataset.column] ?? "usual" in th.dataset;
+    const apply = () => {
+      for (const el of found()) {
+        el.dataset.choice = JSON.stringify(choice);
+        for (const th of el.tHead.querySelectorAll("[data-column]")) {
+          el.classList.toggle(`hide-${th.dataset.place}`, !isShown(th));
+        }
+      }
+      window.dispatchEvent(new Event("majakka:columns"));
+    };
+    const oneStays = () => {
+      const on = list.querySelectorAll("input:checked");
+      for (const box of list.querySelectorAll("input")) box.disabled = on.length === 1 && box.checked;
+    };
+    const fill = () => {
+      const titles = found()[0]?.tHead.querySelectorAll("[data-column]") ?? [];
+      list.replaceChildren(...[...titles].map((th) => {
+        const label = document.createElement("label");
+        const box = document.createElement("input");
+        box.type = "checkbox";
+        box.checked = isShown(th);
+        box.dataset.title = th.dataset.column;
+        box.dataset.usual = String("usual" in th.dataset);
+        label.append(box, th.dataset.column);
+        return label;
+      }));
+      oneStays();
+    };
+    const save = () => {
+      const body = new FormData();
+      body.set("csrf", document.getElementById("toasts").dataset.csrf);
+      body.set("table", table);
+      body.set("columns", JSON.stringify(choice));
+      sending = sending.then(async () => {
+        try {
+          const response = await fetch("/tables/columns", { method: "POST", body, keepalive: true });
+          if (response.ok && !response.redirected) return;
+        } catch {
+          // said below
+        }
+        window.majakka.toast({ message: "The columns could not be saved. Reload the page and try again.", level: "error", persistent: true });
+      });
+    };
+    document.addEventListener("click", (e) => {
+      const button = e.target.closest("[data-choose-columns]");
+      if (!button) return;
+      if (opener !== button) {
+        if (opener) opener.popoverTargetElement = null;
+        opener = button;
+        button.popoverTargetElement = menu; // the browser opens and closes it
+      }
+      if (menu.matches(":popover-open")) return;
+      const own = button.closest("table");
+      table = own.dataset.tableId;
+      choice = JSON.parse(own.dataset.choice);
+      fill();
+      const box = button.getBoundingClientRect();
+      const { clientWidth, clientHeight } = root;
+      const below = clientHeight - box.bottom;
+      const above = below < 260 && box.top > below;
+      menu.style.right = `${Math.max(8, clientWidth - box.right)}px`;
+      menu.style.top = above ? "auto" : `${box.bottom + 4}px`;
+      menu.style.bottom = above ? `${clientHeight - box.top + 4}px` : "auto";
+      menu.style.maxHeight = `${(above ? box.top : below) - 12}px`;
+    });
+    list.addEventListener("change", ({ target: box }) => {
+      const usual = box.dataset.usual === "true";
+      if (box.checked === usual) delete choice[box.dataset.title];
+      else choice[box.dataset.title] = box.checked;
+      oneStays();
+      apply();
+      save();
+    });
+    menu.querySelector("[data-usual-columns]").addEventListener("click", () => {
+      choice = {};
+      fill();
+      apply();
+      save();
+    });
+    window.addEventListener("scroll", () => {
+      if (menu.matches(":popover-open")) menu.hidePopover();
+    });
   }
 
   // <form data-confirm="question">

@@ -36,3 +36,6 @@
 {% macro errors(list) %}
 {% if list %}<div class="flash error"><ul>{% for e in list %}<li>{{ e }}</li>{% endfor %}</ul></div>{% endif %}
 {% endmacro %}
+
+{% macro show(v) %}{% if v is boolean %}{{ 'yes' if v else 'no' }}{% elif v is string or v is number %}{{ v }}{% elif v %}{{ v | join(', ') }}{% else %}none{% endif %}{% endmacro %}
+{% macro details(found) %}{% for k, v in found.items() %}<span class="muted">{{ k | replace('_', ' ') }}:</span> {{ show(v) }}{% if not loop.last %}; {% endif %}{% endfor %}{% endmacro %}
