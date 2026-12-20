@@ -16,7 +16,13 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 
 from majakka.core.auth.models import Principal
-from majakka.core.db import DashboardRecord, Database, JobRecord, PanelSizeRecord
+from majakka.core.db import (
+    DashboardRecord,
+    Database,
+    JobRecord,
+    PanelOrderRecord,
+    PanelSizeRecord,
+)
 from majakka.core.inventory import InventoryService
 from majakka.core.jobs import JobStatus, job_title
 from majakka.core.logbook import ActivityLog, AuditLog
@@ -109,6 +115,15 @@ class AvailablePanel:
     def key(self) -> str:
         return f"{self.source}/{self.spec.id}"
 
+    @property
+    def for_dashboard(self) -> bool:
+        return self.spec.dashboard and not self.spec.per_host
+
+    @property
+    def page(self) -> str:
+        """The page of the plugin that it is on. Those of all hosts count as one."""
+        return f"{self.source}/hosts" if self.spec.per_host else self.source
+
 
 class PanelError(Exception):
     """A plugin's panel code failed, timed out, or returned the wrong thing."""
@@ -155,7 +170,11 @@ class DashboardService:
 
     # ------------------------------------------------------------------ panels
     def available(self, principal: Principal) -> dict[str, AvailablePanel]:
-        """Every panel this user can add. Plugins that are not loaded have none."""
+        """Every panel this user can add to the dashboard."""
+        return {k: p for k, p in self.panels(principal).items() if p.for_dashboard}
+
+    def panels(self, principal: Principal) -> dict[str, AvailablePanel]:
+        """Every panel this user can see, on any page. Plugins that are not loaded have none."""
         found = [AvailablePanel(CORE, "Majakka", s) for s in CORE_PANELS]
         for plugin_id, loaded in self._plugins.plugins.items():
             if principal.can_read(plugin_id):
@@ -262,6 +281,29 @@ class DashboardService:
             await self._store(principal, placements)
         await self._audit.record("dashboard.edit", panels=len(placements))
 
+    async def add(self, principal: Principal, key: str) -> AvailablePanel:
+        """Put a panel at the end of the dashboard, with its usual size and settings."""
+        panel = self.available(principal).get(key)
+        if panel is None:
+            raise ValueError("This panel is not available for the dashboard.")
+        spec = panel.spec
+        try:
+            settings = _checked(spec.settings, {})
+        except ValueError:
+            raise ValueError(
+                f"{spec.title} needs settings. Add it with Customize on the dashboard."
+            ) from None
+        async with self._changing:
+            layout = await self.layout(principal)
+            if not spec.multiple and any(p.panel == key for p in layout):
+                raise ValueError(f"{spec.title} is already on your dashboard.")
+            if len(layout) >= MAX_PANELS:
+                raise ValueError(f"A dashboard has up to {MAX_PANELS} panels.")
+            new = Placement(panel=key, width=spec.width, height=spec.height, settings=settings)
+            await self._store(principal, [*layout, new])
+        await self._audit.record("dashboard.edit", panels=len(layout) + 1)
+        return panel
+
     async def resize(self, principal: Principal, place: int, panel: str, size: PanelSize) -> None:
         """Change the size of the panel at ``place``, from 0. Not logged, see save_size()."""
         async with self._changing:
@@ -270,6 +312,18 @@ class DashboardService:
                 raise ValueError("The dashboard was changed meanwhile.")
             layout[place].width, layout[place].height = size.width, size.height
             await self._store(principal, layout)
+
+    async def reorder(self, principal: Principal, places: list[int], panels: list[str]) -> None:
+        """Move the panels. ``places``: where each one was, from 0, in the new order.
+        ``panels``: their keys, in the new order too. Not logged, see save_size()."""
+        async with self._changing:
+            layout = await self.layout(principal)
+            if sorted(places) != list(range(len(layout))):
+                raise ValueError("The dashboard was changed meanwhile.")
+            moved = [layout[i] for i in places]
+            if [p.panel for p in moved] != panels:
+                raise ValueError("The dashboard was changed meanwhile.")
+            await self._store(principal, moved)
 
     async def _store(self, principal: Principal, placements: list[Placement]) -> None:
         available = self.available(principal)
@@ -297,10 +351,38 @@ class DashboardService:
             found = (await s.execute(query)).scalars().all()
         return {r.panel: PanelSize(width=r.width, height=r.height) for r in found}
 
+    async def on_page(self, principal: Principal, panels: list[AvailablePanel]) -> list[str]:
+        """The keys of the panels on one page of a plugin, in the order this user chose."""
+        keys = [p.key for p in panels]
+        async with self._db.session() as s:
+            saved = await s.get(PanelOrderRecord, (principal.key, panels[0].page))
+        place = {key: n for n, key in enumerate(saved.panels if saved else [])}
+        return sorted(keys, key=lambda k: place.get(k, len(place)))  # new ones are last
+
+    def _check_customizable(self, panel: AvailablePanel) -> None:
+        plugin = self._plugins.get(panel.source)
+        if plugin is None or not plugin.manifest.customizable:
+            raise ValueError("The panels on this page cannot be changed.")
+
+    async def save_order(self, principal: Principal, keys: list[str]) -> None:
+        """The order of all panels on one page of a plugin. Not logged, see save_size()."""
+        available = self.panels(principal)
+        found = [available[k] for k in keys if k in available]
+        if not found:
+            raise ValueError("There are no such panels.")
+        page = found[0].page
+        if sorted(keys) != sorted(k for k, p in available.items() if p.page == page):
+            raise ValueError("The panels of this page were changed meanwhile.")
+        self._check_customizable(found[0])
+        async with self._db.session() as s:
+            await s.merge(PanelOrderRecord(owner=principal.key, page=page, panels=keys))
+            await s.commit()
+
     async def save_size(
         self, principal: Principal, panel: AvailablePanel, size: PanelSize | None
     ) -> None:
         """``None``: back to the size from the plugin. Not logged: it happens all the time."""
+        self._check_customizable(panel)
         async with self._db.session() as s:
             if size is not None:
                 chosen = size.model_dump()

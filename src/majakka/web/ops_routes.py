@@ -13,7 +13,8 @@ from majakka.core.auth.models import Principal, Role
 from majakka.core.dashboard import ACTIVE, AvailablePanel
 from majakka.core.db import JobRecord
 from majakka.core.host_keys import KeySource
-from majakka.core.plugins import PluginTier
+from majakka.core.models import Host
+from majakka.core.plugins import PluginManifest, PluginTier
 from majakka.core.runtime import Runtime
 from majakka.core.schedule import MIN_MINUTES
 from majakka.web import render
@@ -186,14 +187,46 @@ async def plugin_page(request: Request, plugin_id: str, principal: Reader) -> Re
     plugin = _rt(request).plugins.get(plugin_id)
     if plugin is None or not plugin.manifest.sidebar or not principal.can_read(plugin_id):
         raise HTTPException(404, "plugin not found, or it has no page")
-    m = plugin.manifest
+    return await _panels_page(request, principal, plugin.manifest)
+
+
+async def _panels_page(
+    request: Request, principal: Principal, m: PluginManifest, host: Host | None = None
+) -> Response:
+    """The panels of a plugin: those about a host, or else all others."""
+    service = _rt(request).dashboard
+    panels = [
+        AvailablePanel(m.id, m.long_name, p) for p in m.panels if p.per_host is (host is not None)
+    ]
+    if not panels:
+        raise HTTPException(404, "this plugin has no page for hosts")
+    if m.customizable:
+        by_key = {p.key: p for p in panels}
+        panels = [by_key[k] for k in await service.on_page(principal, panels)]
     return await render(
         request,
         "plugin_page.html",
         m=m,
-        sizes=await _rt(request).dashboard.sizes(principal),
-        panels=[AvailablePanel(plugin_id, m.long_name, p) for p in m.panels],
+        sizes=await service.sizes(principal) if m.customizable else {},
+        host=host,
+        panels=panels,
+        on_dashboard={p.panel for p in await service.layout(principal)},
     )
+
+
+@router.get("/plugins/{plugin_id}/hosts/{host_id}", response_class=HTMLResponse)
+async def plugin_host_page(
+    request: Request, plugin_id: str, host_id: str, principal: Reader
+) -> Response:
+    """What the plugin shows about one of its hosts: its panels with ``per_host``."""
+    rt = _rt(request)
+    plugin = rt.plugins.get(plugin_id)
+    if plugin is None or not principal.can_read(plugin_id):
+        raise HTTPException(404, "plugin not found")
+    host = next((h for h in rt.host_use.hosts_for(plugin_id) if h.id == host_id), None)
+    if host is None:
+        raise HTTPException(404, "this plugin has no such host")
+    return await _panels_page(request, principal, plugin.manifest, host)
 
 
 async def _settings_page(

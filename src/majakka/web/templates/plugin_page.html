@@ -1,14 +1,15 @@
 {% extends "base.html" %}
+{% from "_crumbs.html" import crumbs with context %}
 {% from "_icons.html" import icon_link %}
 {% from "_panel_shell.html" import shell %}
-{% block title %}{{ m.long_name }} · Majakka{% endblock %}
+{% block title %}{% if host %}{{ host.name }} · {% endif %}{{ m.long_name }} · Majakka{% endblock %}
 {% block head %}<script src="/static/dashboard.js?v={{ asset_version }}" defer></script>{% endblock %}
 {% block content %}
-<div class="page-head"><h1>{{ m.long_name }}</h1>
-  {{ icon_link('settings', 'Settings', '/plugins/' ~ m.id ~ '/settings?from=/plugins/' ~ m.id) }}
+<div class="page-head">{% if host %}{{ crumbs(host.name, '/plugins/' ~ m.id, m.long_name) }}{% else %}<h1>{{ m.long_name }}</h1>
+  {{ icon_link('settings', 'Settings', '/plugins/' ~ m.id ~ '/settings?from=/plugins/' ~ m.id) }}{% endif %}
 </div>
 <noscript><p class="flash warn">This page needs JavaScript. The other pages work without it.</p></noscript>
 <div class="dashboard" id="dashboard" data-csrf="{{ csrf }}">
-  {% for p in panels %}{% set size = sizes.get(p.key, p.spec) %}{{ shell(p, size.width, size.height) }}{% endfor %}
+  {% for p in panels %}{% set size = sizes.get(p.key, p.spec) %}{% set add = ('added' if p.key in on_dashboard and not p.spec.multiple else 'add') if p.for_dashboard else none %}{{ shell(p, size.width, size.height, view={'host': host.id} if host else {}, fixed=not m.customizable, add=add) }}{% endfor %}
 </div>
 {% endblock %}

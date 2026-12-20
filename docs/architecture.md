@@ -55,7 +55,7 @@ Pages are server-rendered Jinja templates that extend `web/templates/base.html`.
 Signed-in users get the sidebar; sign-in and setup pages do not. To add a page
 to the sidebar, add a `NavItem` in `web/nav.py` with the role it needs, and an
 icon in `templates/_icons.html`. Plugins with `sidebar=True` get an entry by
-themselves, for a page with their panels. Users can change the order
+themselves, for a page with their panels, and can have a page for each host below it. Users can change the order
 within a section, stored in the `sidebars` table, except of the dashboard and of System. Use the color variables at the top of
 `static/majakka.css` in styles, never literal colors, so that themes can replace
 them.
@@ -76,7 +76,8 @@ Conventions:
 The dashboard consists of panels, from plugins plus a few built in. Each one loads
 separately (`/dashboard/panels/<plugin>/<panel>`), so a slow or broken plugin only
 affects its own panels. Layouts are stored per user and login method, in the
-`dashboards` table. The sizes of panels on the pages of plugins are in `panel_sizes`, and the columns
+`dashboards` table. The sizes of panels on the pages of plugins are in `panel_sizes`, their order in
+`panel_orders`, and the columns
 that users chose for tables in `table_columns`.
 
 ## Access control

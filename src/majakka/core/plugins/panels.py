@@ -68,10 +68,20 @@ class PanelSpec(_Strict):
     # on the same page that share them too, and have the same settings. If someone
     # changes one in a filter or a chart, all of those panels follow.
     shares: list[Id] = Field(default_factory=list)
+    # This panel is about one host. It is not on the dashboard or the page of the plugin, but
+    # on a page for each host: /plugins/<plugin id>/hosts/<host id>. panel_view() gets the id
+    # of the host as ``view["host"]``, from the browser: check it.
+    per_host: bool = False
+    # Whether users can add it to their dashboard. Those with per_host never are.
+    dashboard: bool = True
 
     @model_validator(mode="after")
     def _consistent(self) -> PanelSpec:
         _check_inputs(self.settings)
+        if self.per_host and (self.settings or self.multiple):
+            raise ValueError("settings and multiple are for the dashboard, not for per_host")
+        if not self.dashboard and (self.settings or self.multiple):
+            raise ValueError("settings and multiple are for the dashboard")
         if self.multiple and not self.settings:
             raise ValueError("a panel that can be added more than once needs settings")
         return self

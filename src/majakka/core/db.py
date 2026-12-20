@@ -212,6 +212,16 @@ class PanelSizeRecord(Base):
     height: Mapped[int] = mapped_column(Integer)
 
 
+class PanelOrderRecord(Base):
+    """The order one user gave the panels on a page of a plugin."""
+
+    __tablename__ = "panel_orders"
+
+    owner: Mapped[str] = mapped_column(String(320), primary_key=True)  # as in DashboardRecord
+    page: Mapped[str] = mapped_column(String(140), primary_key=True)  # see AvailablePanel.page
+    panels: Mapped[list[str]] = mapped_column(JSON)  # keys, as in Placement
+
+
 class TableColumnsRecord(Base):
     """The columns of a table that one user shows or hides, other than usual."""
 

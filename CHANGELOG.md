@@ -10,6 +10,31 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.1.22] - 2026-12-20
+
+### Added
+- [modular:apt] 0.3.5: a page for each host, with all of its packages and their updates. Each package with an update has
+  a button to upgrade it. Packages are also removed here. The names of hosts on the apt page link to it.
+- [core] Plugin API 6.2 (additive): with `PanelSpec.per_host`, a plugin has a page for each of its hosts, at
+  `/plugins/<plugin>/hosts/<host>`. With `PluginManifest.customizable=False`, users cannot move or resize the panels
+  on its pages.
+- [core] Panels on the pages of plugins have a button to add them to the dashboard. Plugins can keep a panel off the
+  dashboard with `PanelSpec.dashboard=False`, also in plugin API 6.2.
+- [core] The sidebar has a link to the documentation for authors of plugins, below the API docs.
+- [core] Panels on the pages of plugins can be moved. Each user has their own order.
+
+### Changed
+- [core] Panels always have a handle to drag them by, also on the dashboard, where a move is saved at once without
+  clicking Customize.
+- [modular:apt] The panel apt updates is now called By Package. It has a row for each host that can upgrade a package,
+  and selected updates are only installed on the host in their row.
+- [modular:apt] The table By Host shows the number of updates as "(2 to upgrade)".
+
+### Removed
+- [modular:apt] The panel Installed apt packages, also from dashboards. The page of each host replaces it.
+- [modular:apt] The panel apt hosts, also from dashboards.
+- [modular:apt] By Package and Install apt packages are only on the apt page, and no longer on dashboards.
+
 ## [0.1.21] - 2026-12-20
 
 ### Added

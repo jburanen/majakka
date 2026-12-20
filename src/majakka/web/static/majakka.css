@@ -196,13 +196,15 @@ tbody tr:hover { background: var(--hover); }
 .panel-title small { color: var(--muted); font-size: .8rem; }
 .panel-body { flex: 1; overflow: auto; padding: .1rem 1.1rem .8rem; transition: opacity .15s; }
 .panel.loading .panel-body { opacity: .6; }
-.panel-move, .panel-settings, .panel-remove { display: none; }
-.panel-move, .panel-settings, .panel-remove, .panel-resize { padding: .15rem; background: none; color: var(--muted); line-height: 0; }
-.panel-settings:hover, .panel-remove:hover, .panel-move:hover, .panel-resize:hover { color: var(--fg); }
-.editing .panel-move, .editing .panel-settings, .editing .panel-remove { display: block; }
+.panel-settings, .panel-remove { display: none; }
+.panel-move, .panel-add, .panel-settings, .panel-remove, .panel-resize { padding: .15rem; background: none; color: var(--muted); line-height: 0; }
+.panel-add:hover:enabled, .panel-settings:hover, .panel-remove:hover, .panel-move:hover, .panel-resize:hover { color: var(--fg); }
+.panel-add { flex: none; }
+.panel-add:enabled .icon + .icon, .panel-add:disabled .icon:first-child { display: none; }
+.editing .panel-settings, .editing .panel-remove { display: block; }
 .editing .panel { border-style: dashed; border-color: var(--muted); }
 .editing .panel-head { cursor: grab; touch-action: none; user-select: none; }
-.editing .panel-move { cursor: grab; }
+.panel-move { flex: none; margin-left: -.35rem; cursor: grab; touch-action: none; }
 .editing .panel-body { pointer-events: none; opacity: .75; }
 .panel-resize { position: absolute; right: 0; bottom: 0; opacity: 0; cursor: nwse-resize; touch-action: none; }
 .panel:hover .panel-resize, .panel-resize:focus-visible, .resizing .panel-resize, .editing .panel-resize { opacity: 1; }

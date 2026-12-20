@@ -7,7 +7,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
-from pydantic import TypeAdapter, ValidationError
+from pydantic import Field, TypeAdapter, ValidationError
 
 from majakka.core.auth.models import Principal, Role
 from majakka.core.dashboard import AvailablePanel, PanelError, PanelSize, Placement
@@ -25,6 +25,8 @@ router = APIRouter(include_in_schema=False)
 Reader = Annotated[Principal, Depends(require_page(Role.READ_ONLY))]
 
 _placements = TypeAdapter(list[Placement])
+_keys = TypeAdapter(Annotated[list[str], Field(max_length=1000)])
+_places = TypeAdapter(Annotated[list[int], Field(max_length=1000)])
 templates.env.globals["diagram_layout"] = diagram_layout
 templates.env.globals["table_page"] = table_page
 templates.env.globals["column_looks"] = column_looks
@@ -37,7 +39,7 @@ def _rt(request: Request) -> Runtime:
 
 
 def _panel(request: Request, principal: Principal, source: str, panel: str) -> AvailablePanel:
-    found = _rt(request).dashboard.available(principal).get(f"{source}/{panel}")
+    found = _rt(request).dashboard.panels(principal).get(f"{source}/{panel}")
     if found is None:
         raise HTTPException(404, "panel not found")
     return found
@@ -127,7 +129,44 @@ async def panel_size(request: Request, source: str, panel: str, principal: Reade
         size = PanelSize.model_validate(given) if given else None
     except ValidationError as exc:
         raise HTTPException(400, "the size is not valid") from exc
-    await _rt(request).dashboard.save_size(principal, found, size)
+    try:
+        await _rt(request).dashboard.save_size(principal, found, size)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    return Response(status_code=204)
+
+
+@router.post("/dashboard/add")
+async def add_to_dashboard(request: Request, principal: Reader) -> Response:
+    """Add a panel, from the page of its plugin."""
+    await verify_csrf(request)
+    form = await request.form()
+    try:
+        panel = await _rt(request).dashboard.add(principal, str(form.get("panel", "")))
+    except ValueError as exc:
+        return JSONResponse({"ok": False, "message": str(exc)}, 409)
+    return JSONResponse({"ok": True, "message": f"Added {panel.spec.title} to your dashboard."})
+
+
+@router.post("/dashboard/order")
+async def reorder(request: Request, principal: Reader) -> Response:
+    """The order of the panels: their keys in ``panels``, as JSON. On the dashboard, where one
+    can be more than once, also the ``places`` where they were. Else on the page of a plugin."""
+    await verify_csrf(request)
+    form = await request.form()
+    try:
+        keys = _keys.validate_json(str(form.get("panels", "")))
+        places = _places.validate_json(str(form["places"])) if "places" in form else None
+    except ValidationError as exc:
+        raise HTTPException(400, "the order is not valid") from exc
+    service = _rt(request).dashboard
+    try:
+        if places is None:
+            await service.save_order(principal, keys)
+        else:
+            await service.reorder(principal, places, keys)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
     return Response(status_code=204)
 
 

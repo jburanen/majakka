@@ -33,7 +33,7 @@ if TYPE_CHECKING:
 # Bump the major number on any breaking change to the plugin-facing API
 # (this package except manager.py, core/models.py, and PluginContext),
 # and the minor number when something is added.
-PLUGIN_API_VERSION = "6.1"
+PLUGIN_API_VERSION = "6.2"
 
 
 class PluginTier(StrEnum):
@@ -86,6 +86,9 @@ class PluginManifest(BaseModel):
     actions: list[ActionSpec] = Field(default_factory=list)
     # True: the plugin gets an entry in the sidebar, for a page with its panels.
     sidebar: bool = False
+    # Whether users can move and resize the panels on that page, and on those of its hosts. On
+    # their dashboard they always can.
+    customizable: bool = True
     # OS types this plugin adds, next to Linux and Windows.
     os_types: list[OSTypeSpec] = Field(default_factory=list)
     # True: the plugin works with hosts, so users can choose it on a host or set the
@@ -120,8 +123,12 @@ class PluginManifest(BaseModel):
         undeclared = {a for p in self.panels for a in p.actions} - actions
         if undeclared:
             raise ValueError(f"panel actions missing from actions: {sorted(undeclared)}")
-        if self.sidebar and not self.panels:
+        if not self.sidebar and any(not p.dashboard for p in self.panels):
+            raise ValueError("panels that are not for the dashboard need sidebar")
+        if self.sidebar and all(p.per_host for p in self.panels):
             raise ValueError("sidebar needs panels: they are what its page shows")
+        if any(p.per_host for p in self.panels) and not (self.sidebar and self.uses_hosts):
+            raise ValueError("panels with per_host need sidebar and uses_hosts")
         return self
 
     def action(self, short_name: str) -> ActionSpec | None:

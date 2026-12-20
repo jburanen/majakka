@@ -20,7 +20,7 @@ class MyPlugin(Plugin):
         author="Your name",  # required, shown on the Plugins page
         source_url="https://github.com/example/my-plugin",  # optional, see "README and source"
         tier=PluginTier.MODULAR,  # CORE is only for plugins that ship with Majakka
-        api_version="6.1",  # PLUGIN_API_VERSION this was written for
+        api_version="6.2",  # PLUGIN_API_VERSION this was written for
         requires=[],  # other plugin ids that must load first
         uses_hosts=True,  # only if it works with hosts
         default_tag="my-tag",  # optional, see "Using hosts"
@@ -213,7 +213,27 @@ is there after a restart. `get()` returns `None` or an entry with `value` and `u
 
 With `sidebar=True` the plugin gets an entry in the sidebar, under its long name, or the short one if that does not fit. It can be hidden there with the eye on the **Plugins** page. Its
 page shows all the plugin's [panels](#dashboard-panels), so it needs at least one. Use
-it if people will open the plugin often. Users can resize the panels there, each for themselves.
+it if people will open the plugin often. Users can move and resize the panels there,
+each for themselves. If your layout should stay as it is, set `customizable=False` in the manifest.
+That also goes for the [pages of hosts](#a-page-for-each-host), but not for the dashboard.
+
+### A page for each host
+
+A panel with `per_host=True` is about one host. It is not on the dashboard or the page of the plugin,
+but on a page for each host that the plugin uses, at `/plugins/<plugin id>/hosts/<host id>`. All
+such panels of the plugin are there. It needs `sidebar=True`, `uses_hosts=True` and at least one other panel.
+
+```python
+PanelSpec(id="host", title="Packages", per_host=True, actions=["apply"])
+
+
+async def panel_view(self, panel_id, view):
+    host = next((h for h in self.ctx.hosts() if h.id == view.get("host")), None)
+```
+
+Core puts the id of the host in `view["host"]`. Like all of `view`, it comes from the browser, so look
+it up in `ctx.hosts()`. Put the id in the `params` of buttons too: `panel_action()` does not get `view`.
+Link to the page with `Cell(text=host.name, href=...)`, with the id through `urllib.parse.quote`.
 
 ## OS types
 
@@ -331,6 +351,10 @@ async def panel_action(self, panel_id, action, params):
 While the plugin is loaded, every user can add its panels with **Customize** (the pencil) on
 the dashboard, and arrange and resize them. If the plugin is disabled its panels
 disappear. They return to the same users' dashboards when it is enabled again.
+
+On the page of the plugin, each panel has a button to add it to the dashboard, with its usual size and
+the defaults of its settings. For a panel that only makes sense on that page, set `dashboard=False`:
+it then has no such button, and **Customize** does not offer it. That needs `sidebar=True`.
 
 | Block | Shows |
 |---|---|

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 from typing import Any
 
 import pytest
@@ -71,13 +72,19 @@ class DemoPlugin(Plugin):
                 ],
                 multiple=True,
             ),
+            PanelSpec(id="one", title="About a host", per_host=True),
+            PanelSpec(id="page", title="Only on the page", dashboard=False),
         ],
+        uses_hosts=True,
+        default_tag="apt",  # the tag of t1
     )
 
     def __init__(self) -> None:
         self.pressed: list[tuple[str, str, dict[str, str]]] = []
 
     async def panel_view(self, panel_id: str, view: dict[str, str]) -> PanelContent:
+        if panel_id == "one":
+            return PanelContent(blocks=[Text(text=f"about {view.get('host')}")])
         if panel_id == "group":
             return PanelContent(blocks=[Text(text=f"{view['tag']} big={view['big']}")])
         return await self.panel(panel_id)
@@ -249,6 +256,34 @@ def test_resize_one_panel_of_the_dashboard(client: TestClient, demo: DemoPlugin)
     assert sorted(_shown(client)) == ["_core/jobs", "demo/all"]
 
 
+def test_move_the_panels_of_the_dashboard(client: TestClient, demo: DemoPlugin) -> None:
+    def move(places: Any, panels: Any) -> int:
+        data = {"places": json.dumps(places), "panels": json.dumps(panels)}
+        data["csrf"] = csrf_from(client, "/")
+        return client.post("/dashboard/order", data=data).status_code
+
+    overview, jobs, hosts = "_core/overview", "_core/jobs", "_core/hosts"
+    assert move([2, 0, 1], [hosts, overview, jobs]) == 204  # also the default layout
+    assert _shown(client) == [hosts, overview, jobs]
+    # Another tab has moved them, or the request is wrong.
+    assert move([2, 0, 1], [hosts, overview, jobs]) == 409
+    assert move([0, 1], [hosts, overview]) == move([0, 0, 1], [hosts, hosts, overview]) == 409
+    assert move([0, 1, -1], [hosts, overview, jobs]) == 409
+    assert move(["x"], [hosts]) == move([0], "x") == 400
+    assert client.post("/dashboard/order", data={"places": "[]", "panels": "[]"}).status_code == 400
+    assert _shown(client) == [hosts, overview, jobs]
+    # One that is there twice keeps its own settings and size.
+    twice = [
+        {"panel": "demo/group", "width": w, "height": 2, "settings": {"tag": tag}}
+        for w, tag in ((3, "a"), (5, "b"))
+    ]
+    data = {"csrf": csrf_from(client, "/"), "layout": json.dumps(twice)}
+    client.post("/dashboard/layout", data=data)
+    assert move([1, 0], ["demo/group"] * 2) == 204
+    grid = client.get("/").text.split('id="dashboard"')[1]
+    assert re.findall(r'data-width="(\d)"', grid) == ["5", "3"]
+
+
 def test_saving_needs_sign_in_and_csrf(client: TestClient) -> None:
     assert client.post("/dashboard/layout", data={"layout": "[]"}).status_code == 400
     assert client.post("/dashboard/reset").status_code == 400
@@ -375,6 +410,88 @@ def test_sizes_on_the_page_of_a_plugin(setup_client: TestClient, demo: DemoPlugi
     assert size() == 204 and shown() == usual
 
 
+def test_add_a_panel_from_the_page_of_its_plugin(
+    setup_client: TestClient, demo: DemoPlugin, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    c = setup_client
+    login(c, "reader", READER_PASSWORD)  # read-only is enough
+
+    def button(panel: str) -> str:
+        page = c.get("/plugins/demo").text
+        head = page[page.index(f'data-panel="demo/{panel}"') :].split("</header>")[0]
+        found = re.search(r'class="panel-add".*?title="([^"]+)"', head)
+        return found[1] if found else ""
+
+    def add(panel: str) -> Response:
+        return c.post("/dashboard/add", data={"csrf": csrf_from(c, "/"), "panel": panel})
+
+    usual = _shown(c)
+    assert button("all") == button("group") == "Add to dashboard" and button("page") == ""
+    assert "panel-add" not in c.get("/plugins/demo/hosts/t1").text
+    assert "demo/page" not in c.get("/").text  # not offered there either
+    assert add("demo/all").json() == {"ok": True, "message": "Added Everything to your dashboard."}
+    assert _shown(c) == [*usual, "demo/all"] and button("all") == "On your dashboard"
+    for panel in ("demo/all", "demo/page", "demo/one", "nope/x", ""):
+        assert add(panel).status_code == 409
+    assert "needs settings" in add("demo/group").json()["message"]  # one without a default
+    group = next(p for p in demo.manifest.panels if p.id == "group")
+    tag, *others = group.settings
+    with_default = tag.model_copy(update={"default": "lab"})
+    monkeypatch.setattr(group, "settings", [with_default, *others])
+    assert add("demo/group").status_code == add("demo/group").status_code == 200
+    assert _shown(c) == [*usual, "demo/all", "demo/group", "demo/group"]
+    assert button("group") == "Add to dashboard"  # again, with other settings
+    assert c.post("/dashboard/add", data={"panel": "demo/broken"}).status_code == 400  # no csrf
+
+
+def test_order_on_the_page_of_a_plugin(setup_client: TestClient, demo: DemoPlugin) -> None:
+    c = setup_client
+
+    def shown() -> list[str]:
+        return re.findall(r'data-panel="([^"]+)"', c.get("/plugins/demo").text)
+
+    def move(panels: list[str]) -> int:
+        data = {"csrf": csrf_from(c, "/"), "panels": json.dumps(panels)}
+        return c.post("/dashboard/order", data=data).status_code
+
+    login(c, "reader", READER_PASSWORD)  # read-only is enough
+    usual = shown()
+    assert len(usual) > 2 and move(usual[::-1]) == 204
+    assert shown() == usual[::-1]
+    assert move(["demo/one"]) == 204  # the pages of hosts have their own
+    assert shown() == usual[::-1]
+    for bad in ([], usual[1:], [*usual, "demo/one"], [*usual, usual[0]], ["nope/x"]):
+        assert move(bad) == 409
+    c.cookies.clear()
+    login(c, "admin", ADMIN_PASSWORD)
+    assert shown() == usual
+
+
+def test_the_author_can_fix_the_panels_on_the_page(
+    client: TestClient, demo: DemoPlugin, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def post(path: str, **form: Any) -> int:
+        return client.post(path, data={"csrf": csrf_from(client, "/"), **form}).status_code
+
+    order = [f"demo/{p.id}" for p in demo.manifest.panels if not p.per_host]
+    assert post("/dashboard/order", panels=json.dumps(order[::-1])) == 204
+    size = "/dashboard/panels/demo/all/size"
+    assert post(size, width=7, height=9) == 204
+    page = client.get("/plugins/demo").text
+    assert 'class="panel-move"' in page and 'class="panel-resize"' in page
+    monkeypatch.setattr(demo.manifest, "customizable", False)
+    for path in ("/plugins/demo", "/plugins/demo/hosts/t1"):
+        page = client.get(path).text
+        assert 'class="panel-move"' not in page and 'class="panel-resize"' not in page
+    page = client.get("/plugins/demo").text
+    assert re.findall(r'data-panel="([^"]+)"', page) == order  # not what was chosen before
+    assert 'data-width="7" data-height="9"' not in page
+    assert post(size, width=8, height=9) == 409
+    assert post("/dashboard/order", panels=json.dumps(order)) == 409
+    _save(client, ("demo/all", 6, 4))  # the dashboard is up to its user
+    assert 'class="panel-move"' in client.get("/").text.split('id="dashboard"')[1]
+
+
 def test_plugins_can_have_a_page_in_the_sidebar(client: TestClient, demo: DemoPlugin) -> None:
     page = client.get("/plugins/demo").text
     assert page.count('aria-current="page"') == 1  # and not Plugins too
@@ -387,6 +504,24 @@ def test_plugins_can_have_a_page_in_the_sidebar(client: TestClient, demo: DemoPl
     assert client.get("/plugins/nope").status_code == 404
     del _plugins(client)["demo"]
     assert 'href="/plugins/demo"' not in client.get("/").text
+
+
+def test_plugins_can_have_a_page_for_each_host(client: TestClient, demo: DemoPlugin) -> None:
+    for path in ("/", "/plugins/demo"):  # it is on neither
+        assert "demo/one" not in client.get(path).text
+    assert "These panels are not available: demo/one" in _save(client, ("demo/one", 4, 4)).text
+    page = client.get("/plugins/demo/hosts/t1").text
+    assert 'data-panel="demo/one"' in page and 'data-panel="demo/all"' not in page
+    assert 'data-settings="{&#34;host&#34;: &#34;t1&#34;}"' in page
+    assert '<a href="/plugins/demo">Demo plugin</a>' in page and "t1.example.lan</h1>" in page
+    assert page.count('aria-current="page"') == 1
+    content = client.get("/dashboard/panels/demo/one", params={"host": "t1"}).text
+    assert "about t1" in content
+    data = {"csrf": csrf_from(client, "/"), "width": 7, "height": 9}
+    assert client.post("/dashboard/panels/demo/one/size", data=data).status_code == 204
+    assert 'data-width="7" data-height="9"' in client.get("/plugins/demo/hosts/t1").text
+    for path in ("demo/hosts/nope", "static_inventory/hosts/t1", "nope/hosts/t1"):
+        assert client.get(f"/plugins/{path}").status_code == 404
 
 
 # ------------------------------------------------------------------ plugin API
@@ -476,6 +611,42 @@ async def test_declared_panels_must_be_implemented() -> None:
         lambda: Chart(title="c", labels=["a"], series=[Series(name="s", values=[float("nan")])]),
         lambda: Chart(title="c", labels=["a"], series=[Series(name="s", values=[1])] * 9),
         lambda: PanelSpec(id="a", title="A", multiple=True),
+        lambda: PanelSpec(
+            id="a", title="A", dashboard=False, settings=[InputField(name="p", label="P")]
+        ),
+        lambda: PluginManifest(  # a panel that would be nowhere
+            author="Someone",
+            icon=ICON,
+            id="xx",
+            short_name="xx",
+            long_name="x",
+            version="1",
+            panels=[PanelSpec(id="a", title="A", dashboard=False)],
+        ),
+        lambda: PanelSpec(
+            id="a", title="A", per_host=True, settings=[InputField(name="p", label="P")]
+        ),
+        lambda: PluginManifest(  # its own page needs a panel too
+            author="Someone",
+            icon=ICON,
+            id="xx",
+            short_name="xx",
+            long_name="x",
+            version="1",
+            uses_hosts=True,
+            sidebar=True,
+            panels=[PanelSpec(id="a", title="A", per_host=True)],
+        ),
+        lambda: PluginManifest(  # without hosts there is nothing to show
+            author="Someone",
+            icon=ICON,
+            id="xx",
+            short_name="xx",
+            long_name="x",
+            version="1",
+            sidebar=True,
+            panels=[PanelSpec(id="a", title="A"), PanelSpec(id="b", title="B", per_host=True)],
+        ),
         lambda: PanelSpec(
             id="a", title="A", settings=[InputField(name="p", label="P", type=FieldType.SECRET)]
         ),

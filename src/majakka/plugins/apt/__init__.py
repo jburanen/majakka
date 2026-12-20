@@ -96,7 +96,9 @@ def _action(short_name: str, name: str, description: str, *inputs: InputField) -
     )
 
 
-def _panel(id: str, title: str, description: str, height: int, *actions: str) -> PanelSpec:
+def _panel(
+    id: str, title: str, description: str, height: int, *actions: str, per_host: bool = False
+) -> PanelSpec:
     return PanelSpec(
         id=id,
         title=title,
@@ -106,6 +108,8 @@ def _panel(id: str, title: str, description: str, height: int, *actions: str) ->
         height=height,
         refresh_seconds=15,
         actions=list(actions),
+        per_host=per_host,
+        dashboard=False,  # to work with, not to look at
     )
 
 
@@ -140,12 +144,12 @@ class AptPlugin(Plugin):
         short_name="APT",
         long_name="Debian APT",
         icon='<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9"/>',
-        version="0.3.4",
+        version="0.3.5",
         author="Majakka contributors",
         source_url="https://github.com/jburanen/majakka/tree/main/src/majakka/plugins/apt",
         description="Find, install, update and remove packages with apt over SSH.",
         tier=PluginTier.CORE,
-        api_version="6.1",
+        api_version="6.2",
         uses_hosts=True,
         default_tag="apt",
         refresh=RefreshSpec(action="list"),  # no apt-get update: that is up to the user
@@ -220,11 +224,6 @@ class AptPlugin(Plugin):
                 shares=["type", "size"],
             ),
             _overview(
-                "numbers",
-                "apt hosts",
-                "How many hosts there are, and how many have updates and security updates.",
-            ),
-            _overview(
                 "pending",
                 "By Host",
                 "A table of the hosts and their updates. The rings on the same page filter it.",
@@ -237,17 +236,10 @@ class AptPlugin(Plugin):
             ),
             _panel(
                 "updates",
-                "apt updates",
+                "By Package",
                 "Choose updates and install them, on one host or all.",
                 8,
                 *("check", "apply", "autoremove"),
-            ),
-            _panel(
-                "installed",
-                "Installed apt packages",
-                "Search the packages on one host or all, and remove them.",
-                9,
-                *("list", "remove"),
             ),
             _panel(
                 "find",
@@ -255,6 +247,14 @@ class AptPlugin(Plugin):
                 "Search for packages that a host can install.",
                 8,
                 *("search", "install"),
+            ),
+            _panel(
+                "host",
+                "Packages",
+                "The packages on one host, and their updates.",
+                14,
+                *("check", "apply", "remove"),
+                per_host=True,
             ),
         ],
     )
@@ -505,15 +505,19 @@ class AptPlugin(Plugin):
 
     async def panel_view(self, panel_id: str, view: dict[str, str]) -> PanelContent:
         hosts = await self._hosts()
+        if panel_id == "host":
+            host = next((h for h in hosts if h.id == view.get("host")), None)
+            if host is None:
+                return pages.no_hosts()
+            kind = view.get("kind", "")
+            return pages.packages(host, self._state(host), kind, self._in_progress([host]))
         tags = _tags(view.get("tags", ""))
         if tags:
             hosts = [h for h in hosts if tags & _tags(",".join(h.tags))]
         if not hosts:
             return pages.no_hosts(", ".join(sorted(tags)))
-        if panel_id in ("types", "sizes", "numbers", "pending"):
+        if panel_id in ("types", "sizes", "pending"):
             states = [(h, self._state(h)) for h in hosts]
-            if panel_id == "numbers":
-                return pages.numbers(states)
             if panel_id == "pending":
                 return pages.overview(states, view, self._in_progress(hosts))
             return pages.ring(states, "type" if panel_id == "types" else "size")
@@ -524,8 +528,6 @@ class AptPlugin(Plugin):
         at = chosen.id if chosen else pages.ALL
         if panel_id == "updates":
             return pages.updates(hosts, known, at, working)
-        if panel_id == "installed":
-            return pages.installed(hosts, known, at, view.get("kind", ""), working)
         query = view.get("query", "")
         state = self._state(chosen) if chosen else None
         have = state.versions() if state else {}
@@ -546,18 +548,16 @@ class AptPlugin(Plugin):
             )
         if action == "search":
             return await self._search(hosts[0], params.get("query", ""))
-        if action == "remove" and at == pages.ALL:
-            return ActionResult(ok=False, message="Choose one host to remove packages from.")
+        if panel_id == "host" and at == pages.ALL:
+            return ActionResult(ok=False, message="This works on one host at a time.")
         spec = self.manifest.action(action)
         assert spec is not None  # core only passes on what a panel declares
         given = dict(params)
+        if panel_id == "updates" and "selected" in given:
+            return await self._apply_selected(hosts, given)
         if "selected" in given:
             given["packages"] = ", ".join(given["selected"].splitlines())
-        inputs = {
-            f.name: given[f.name] == "true" if f.type is FieldType.BOOL else given[f.name]
-            for f in spec.inputs
-            if f.name in given
-        }
+        inputs = _inputs(spec, given)
         try:
             if "packages" in given and not package_names(given["packages"]):
                 raise ValueError("Choose at least one package.")  # and not all of them
@@ -566,6 +566,38 @@ class AptPlugin(Plugin):
             return ActionResult(ok=False, message=str(exc))
         where = hosts[0].name if len(hosts) == 1 else f"{len(hosts)} hosts"
         return ActionResult(message=f"{spec.name}: started on {where}.", job_id=job)
+
+    async def _apply_selected(self, hosts: list[Host], given: dict[str, str]) -> ActionResult:
+        """Updates chosen for each host by itself. Hosts with the same choice share a job."""
+        spec = self.manifest.action("apply")
+        assert spec is not None
+        names = pages.labels(hosts)
+        chosen: dict[str, list[str]] = {}  # host id -> packages
+        try:
+            for key in filter(None, given["selected"].splitlines()):
+                package, _, label = key.partition(pages.ON)
+                if label not in names:
+                    raise ValueError(f"No such host: {label[:100]}. Reload the page.")
+                chosen.setdefault(names[label].id, []).extend(package_names(package))
+            groups: dict[tuple[str, ...], list[Host]] = {}
+            for h in hosts:
+                if packages := chosen.get(h.id):
+                    groups.setdefault(tuple(sorted(set(packages))), []).append(h)
+            if not groups:
+                raise ValueError("Choose at least one package.")
+            jobs = [
+                await self.ctx.start_job(
+                    "apply", group, _inputs(spec, {**given, "packages": ", ".join(packages)})
+                )
+                for packages, group in groups.items()
+            ]
+        except ValueError as exc:
+            return ActionResult(ok=False, message=str(exc))
+        count = sum(map(len, groups.values()))
+        where = next(iter(groups.values()))[0].name if count == 1 else f"{count} hosts"
+        if len(jobs) == 1:
+            return ActionResult(message=f"{spec.name}: started on {where}.", job_id=jobs[0])
+        return ActionResult(message=f"{spec.name}: started {len(jobs)} jobs on {where}.")
 
     async def _search(self, host: Host, query: str) -> ActionResult:
         words = query.split()
@@ -589,6 +621,15 @@ class AptPlugin(Plugin):
             self._searches.popitem(last=False)
         view = {"host": host.id, "query": query}
         return ActionResult(message=f"{len(found)} package(s) found.", view=view)
+
+
+def _inputs(spec: ActionSpec, given: dict[str, str]) -> dict[str, Any]:
+    """The values for an action, from the text that a panel sends."""
+    return {
+        f.name: given[f.name] == "true" if f.type is FieldType.BOOL else given[f.name]
+        for f in spec.inputs
+        if f.name in given
+    }
 
 
 def _output(result: Any) -> str:

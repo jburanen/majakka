@@ -258,5 +258,6 @@ def test_sidebar_links_to_the_project(client: TestClient) -> None:
     foot = page[page.index('class="sidebar-foot"') :]
     assert page.count('href="/docs"') == 1
     assert 0 < foot.index('class="about" href="/docs"') < foot.index('href="https://github.com')
+    assert foot.index('href="/docs"') < foot.index("/blob/main/docs/plugins.md")
     assert 'href="https://github.com/jburanen/majakka"' in page
     assert f'<span class="label">v{__version__}</span>' in page

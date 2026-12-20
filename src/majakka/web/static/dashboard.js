@@ -1,7 +1,7 @@
 // Dashboard: loads panel contents, draws charts, and lets users arrange panels.
-// The pages of plugins use it too. They have no layout form: only the size of a panel
-// can be changed there. On both, that works at any time and is saved at once, except while
-// customizing the dashboard.
+// The pages of plugins use it too. They have no layout form: panels can only be moved and
+// resized there, if the plugin allows it. On both, that works at any time and is saved at
+// once, except while customizing the dashboard.
 (() => {
   const grid = document.getElementById("dashboard");
   const COLUMNS = 12;
@@ -585,31 +585,58 @@
     document.addEventListener("pointerup", end);
     document.addEventListener("pointercancel", end);
   };
-  // While customizing, the size is part of a layout that is not saved yet.
-  const saving = new WeakMap();
-  const saveSize = (panel, wait = 0) => {
-    clearTimeout(saving.get(panel));
-    if (editing) return;
-    const place = panels().indexOf(panel); // the same panel can be on the dashboard twice
-    saving.set(panel, setTimeout(async () => {
-      const form = new FormData();
-      form.set("csrf", csrf);
-      if (layoutForm) {
-        form.set("place", place);
-        form.set("panel", panel.dataset.panel);
-      }
-      if (layoutForm || sizeOf(panel) !== panel.dataset.usual) {
-        form.set("width", panel.dataset.width);
-        form.set("height", panel.dataset.height);
-      }
+  // While customizing, sizes and places are part of a layout that is not saved yet.
+  let placed = panels(); // in the order that the server knows
+  let sending = Promise.resolve(); // one after the other: a place depends on what came before
+  const send = (address, values, what) => {
+    const form = new FormData();
+    form.set("csrf", csrf);
+    for (const [name, value] of Object.entries(values)) form.set(name, value);
+    sending = sending.then(async () => {
       try {
-        const response = await fetch(layoutForm ? "/dashboard/size" : `${url(panel)}/size`, { method: "POST", body: form, keepalive: true });
+        const response = await fetch(address, { method: "POST", body: form, keepalive: true });
         if (leftTheApp(response)) return;
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
       } catch {
-        window.majakka.toast({ message: "The size of the panel could not be saved. Reload the page and try again.", level: "error" });
+        window.majakka.toast({ message: `The ${what} could not be saved. Reload the page and try again.`, level: "error" });
       }
-    }, wait));
+    });
+  };
+  const waiting = new Map(); // a panel, or the grid for the order -> [timer, what to do]
+  const later = (key, action, wait) => {
+    clearTimeout(waiting.get(key)?.[0]);
+    const run = () => {
+      waiting.delete(key);
+      action();
+    };
+    waiting.set(key, [setTimeout(run, wait), run]);
+  };
+  const saveNow = () => {
+    for (const [timer, run] of [...waiting.values()]) {
+      clearTimeout(timer);
+      run();
+    }
+  };
+  const saveSize = (panel, wait = 0) => {
+    if (editing) return;
+    later(panel, () => {
+      const size = { width: panel.dataset.width, height: panel.dataset.height };
+      const usual = sizeOf(panel) === panel.dataset.usual;
+      // The same panel can be on the dashboard twice.
+      if (layoutForm) send("/dashboard/size", { place: placed.indexOf(panel), panel: panel.dataset.panel, ...size }, "size of the panel");
+      else send(`${url(panel)}/size`, usual ? {} : size, "size of the panel");
+    }, wait);
+  };
+  const saveOrder = (wait = 0) => {
+    if (editing) return;
+    later(grid, () => {
+      const now = panels();
+      if (now.every((p, i) => p === placed[i])) return;
+      const order = { panels: JSON.stringify(now.map((p) => p.dataset.panel)) };
+      if (layoutForm) order.places = JSON.stringify(now.map((p) => placed.indexOf(p)));
+      placed = now;
+      send("/dashboard/order", order, "order of the panels");
+    }, wait);
   };
   grid.addEventListener("pointerdown", (e) => {
     const panel = e.target.closest(".panel-resize")?.closest(".panel");
@@ -649,6 +676,68 @@
     saveSize(panel);
   });
 
+  // ---------------------------------------------------------------- move
+  // Move `panel` to where `other` is. The panels in between are the ones that
+  // change place in the page, so the one being dragged keeps its pointer events.
+  const moveTo = (panel, other) => {
+    const all = panels();
+    const [from, to] = [all.indexOf(panel), all.indexOf(other)];
+    const bodies = all.map((p) => p.querySelector(".panel-body"));
+    const scrolled = bodies.map((b) => [b.scrollTop, b.scrollLeft]); // lost when a panel moves
+    if (from < to) panel.before(...all.slice(from + 1, to + 1));
+    else if (from > to) panel.after(...all.slice(to, from));
+    bodies.forEach((b, i) => ([b.scrollTop, b.scrollLeft] = scrolled[i]));
+  };
+  grid.addEventListener("pointerdown", (e) => {
+    const panel = e.target.closest(".panel");
+    if (!panel || e.button !== 0) return;
+    // While customizing, the whole title moves the panel.
+    if (e.target.closest(editing ? ".panel-head" : ".panel-move") && !e.target.closest(".panel-remove, .panel-settings")) {
+      let last = null; // don't swap back and forth with a panel still under the pointer
+      follow(e, panel, "dragging", (m) => {
+        scrollAtEdge(m);
+        const over = document.elementFromPoint(m.clientX, m.clientY)?.closest(".panel") ?? null;
+        if (over && over !== panel && over !== last) moveTo(panel, over);
+        last = over === panel ? null : over;
+      }, () => saveOrder());
+    }
+  });
+  grid.addEventListener("keydown", (e) => {
+    const step = arrow(e);
+    if (!step || !e.target.matches(".panel-move")) return;
+    const panel = e.target.closest(".panel");
+    const all = panels();
+    const other = all[all.indexOf(panel) + step[0] + step[1]];
+    if (other) {
+      moveTo(panel, other);
+      saveOrder(400);
+    }
+    e.preventDefault();
+  });
+
+  // ---------------------------------------------------------------- add to the dashboard
+  grid.addEventListener("click", async (e) => {
+    const button = e.target.closest(".panel-add");
+    if (!button) return;
+    button.disabled = true; // not twice
+    const form = new FormData();
+    form.set("csrf", csrf);
+    form.set("panel", button.closest(".panel").dataset.panel);
+    let result = { ok: false, message: "The panel could not be added. Reload the page and try again." };
+    try {
+      const response = await fetch("/dashboard/add", { method: "POST", body: form });
+      if (leftTheApp(response)) return;
+      if (response.ok || response.status === 409) result = await response.json();
+    } catch {
+      // keep the result above
+    }
+    window.majakka.toast({ message: result.message, level: result.ok ? "success" : "error" });
+    if (result.ok && !("multiple" in button.dataset)) {
+      button.title = "On your dashboard";
+      button.setAttribute("aria-label", button.title);
+    } else button.disabled = false;
+  });
+
   if (!layoutForm) {
     new ResizeObserver(fit).observe(grid);
     fit();
@@ -664,6 +753,7 @@
     document.getElementById("no-panels").hidden = panels().length > 0;
   };
   const startEditing = () => {
+    saveNow();
     editing = true;
     grid.classList.add("editing");
     document.getElementById("customize").hidden = true;
@@ -726,27 +816,6 @@
     if (!window.confirm("Replace your dashboard with the default panels?")) e.preventDefault();
   });
 
-  // Move `panel` to where `other` is. The panels in between are the ones that
-  // change place in the page, so the one being dragged keeps its pointer events.
-  const moveTo = (panel, other) => {
-    const all = panels();
-    const [from, to] = [all.indexOf(panel), all.indexOf(other)];
-    if (from < to) panel.before(...all.slice(from + 1, to + 1));
-    else if (from > to) panel.after(...all.slice(to, from));
-  };
-  grid.addEventListener("pointerdown", (e) => {
-    const panel = e.target.closest(".panel");
-    if (!editing || !panel || e.button !== 0) return;
-    if (e.target.closest(".panel-head") && !e.target.closest(".panel-remove, .panel-settings")) {
-      let last = null; // don't swap back and forth with a panel still under the pointer
-      follow(e, panel, "dragging", (m) => {
-        scrollAtEdge(m);
-        const over = document.elementFromPoint(m.clientX, m.clientY)?.closest(".panel") ?? null;
-        if (over && over !== panel && over !== last) moveTo(panel, over);
-        last = over === panel ? null : over;
-      });
-    }
-  });
   grid.addEventListener("click", (e) => {
     if (e.target.closest(".panel-settings")) configure(e.target.closest(".panel"));
     if (e.target.closest("[data-close]")) e.target.closest("dialog").close();
@@ -758,16 +827,6 @@
     panel.remove();
     sync();
   });
-  grid.addEventListener("keydown", (e) => {
-    const step = arrow(e);
-    if (!editing || !step || !e.target.matches(".panel-move")) return;
-    const panel = e.target.closest(".panel");
-    const all = panels();
-    const other = all[all.indexOf(panel) + step[0] + step[1]];
-    if (other) moveTo(panel, other);
-    e.preventDefault();
-  });
-
   new ResizeObserver(fit).observe(grid);
   fit();
   sync();

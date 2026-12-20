@@ -16,14 +16,22 @@ such as Proxmox VE. It is a core plugin: it ships with Majakka, and can be disab
 | Panel | What it does |
 |---|---|
 | Security, Update Type | Two rings of all pending updates: for security or not, and major, minor, patch or other. Click a part to filter the table of hosts, and again to clear it |
-| apt hosts | The number of hosts, of those with updates, and of those with security updates |
-| By Host | Every host with the number of its updates, whether it needs a restart, and whether Ubuntu Pro is enabled (blank if it is not Ubuntu), and how many packages are installed. A button checks one host for updates, and its tooltip says when that was last done |
-| apt updates | Install all updates, only those for security, or the ones you select, on one host or all |
-| Installed apt packages | Search the packages on one host or all, and remove them from one host |
+| By Host | Every host, with a link to [its page](#the-page-of-a-host), with the number of its updates, whether it needs a restart, and whether Ubuntu Pro is enabled (blank if it is not Ubuntu), and how many packages are installed. A button checks one host for updates, and its tooltip says when that was last done |
+| By Package | Every update, with a row for each host that needs it. Install all updates, only those for security, or the ones you select, on one host or all. A selected update is only installed on the host in its row |
 | Install apt packages | Search what a host can install, or enter names |
 
-All of them can be added to the dashboard. The first four can be added more than once, each
-for the hosts with other tags.
+The two rings and By Host can be added to the dashboard, also more than once, each for the hosts
+with other tags.
+
+## The page of a host
+
+Click the name of a host to see every package on it, with the available version if there is an
+update. Those with updates are first. The button in the row of a package upgrades only that one, and
+never removes others. Select packages to remove them, or to simulate that first. You can also show
+only the packages with an update, those installed on request or as a dependency, and those that
+nothing needs any more.
+
+## Sizes of updates
 
 The size of an update comes from the version of the software itself. If that stays the same
 and only the distribution's own part changes, as with most security fixes, it counts as

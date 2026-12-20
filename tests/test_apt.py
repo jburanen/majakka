@@ -13,11 +13,12 @@ from fastapi.testclient import TestClient
 from httpx import Response
 
 from conftest import csrf_from
-from majakka.core.models import PatchOptions, PendingUpdate
+from majakka.core.models import Host, PatchOptions, PendingUpdate
 from majakka.core.plugins import Plugin
 from majakka.core.transport.base import CommandResult
 from majakka.plugins import apt
 from majakka.plugins.apt import AptPlugin
+from majakka.plugins.apt.pages import labels
 from majakka.plugins.apt.state import package_names, parse_candidates, parse_search, size
 
 STATE = """@@arch
@@ -42,6 +43,7 @@ Remv libcurl4 [8.5.0-1]
 @@reboot
 @@end
 """
+AT = " on t1.example.lan"  # after a package that was selected
 DONE = "1 upgraded, 0 newly installed, 0 to remove and 1 not upgraded."
 
 
@@ -72,13 +74,13 @@ class FakeHost:
 
 
 @pytest.fixture
-def host(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> FakeHost:
+def host(setup_client: TestClient, monkeypatch: pytest.MonkeyPatch) -> FakeHost:
     fake = FakeHost()
 
     async def open_(_: Any) -> FakeHost:
         return fake
 
-    monkeypatch.setattr(_plugin(client).ctx.transports, "open", open_)
+    monkeypatch.setattr(_plugin(setup_client).ctx.transports, "open", open_)
     return fake
 
 
@@ -117,6 +119,14 @@ def _panel(client: TestClient, panel: str, **view: str) -> str:
     return r.text
 
 
+def _read(client: TestClient) -> Host:
+    """As the regular refresh does."""
+    plugin = _plugin(client)
+    (t1,) = plugin.ctx.hosts()
+    assert client.portal.call(plugin.run_action, "list", t1, {}).ok  # type: ignore[union-attr]
+    return t1
+
+
 def _keys(html: str) -> list[str]:
     return re.findall(r'data-key="([^"]+)"', html)
 
@@ -129,7 +139,7 @@ def _ring(html: str) -> dict[str, int]:
 
 
 def test_overview(client: TestClient, host: FakeHost) -> None:
-    for panel in ("types", "sizes", "numbers", "pending"):
+    for panel in ("types", "sizes", "pending"):
         assert "ot read yet" in _panel(client, panel)
     assert "Check t1.example.lan for updates" in _panel(client, "pending")  # also the first time
     assert "data-fit" in client.get("/plugins/apt").text
@@ -139,9 +149,8 @@ def test_overview(client: TestClient, host: FakeHost) -> None:
     _job(client, "pending", "check", host="")
     assert _ring(_panel(client, "types")) == {"security": 1, "other": 1}
     assert _ring(_panel(client, "sizes")) == {"major": 1, "minor": 0, "patch": 1, "other": 0}
-    assert _panel(client, "numbers").count("<strong>1</strong>") == 3
 
-    row = "<td>t1.example.lan (2)</td>"
+    row = '<td><a href="/plugins/apt/hosts/t1">t1.example.lan (2 to upgrade)</a></td>'
     page = _panel(client, "pending")
     assert 'data-filter="type"' not in page and 'data-column="Installed"' in page
     assert 'title="Check t1.example.lan for updates. Last: 20' in page
@@ -156,7 +165,7 @@ def test_overview(client: TestClient, host: FakeHost) -> None:
 
 
 def test_overview_of_some_hosts(client: TestClient, host: FakeHost) -> None:
-    for panel in ("types", "sizes", "numbers", "pending"):
+    for panel in ("types", "sizes", "pending"):
         assert "has a tag of: critical" in _panel(client, panel, tags="critical")
         assert "has a tag of" not in _panel(client, panel, tags="critical, APT")
 
@@ -192,18 +201,21 @@ def test_size_of_an_update(old: str | None, new: str, expected: str) -> None:
 
 # ------------------------------------------------------------------ reading a host
 def test_check_fills_every_panel(client: TestClient, host: FakeHost) -> None:
-    for panel in ("pending", "updates", "installed"):
-        assert "Not read yet: t1.example.lan" in _panel(client, panel)
+    for panel in ("pending", "updates", "host"):
+        assert "Not read yet: t1.example.lan" in _panel(client, panel, host="t1")
     result = _job(client, "updates", "check", host="")
     assert result["message"] == "2 update(s) available, 1 for security."
     assert host.changes == ["update -qq"]
     assert "Not read yet" not in _panel(client, "pending")
-    assert _keys(_panel(client, "updates")) == ["openssl", "curl"]  # security first
-    page = _panel(client, "installed", host="t1")
+    page = _panel(client, "updates")  # security first
+    assert _keys(page) == ["openssl on t1.example.lan", "curl on t1.example.lan"]
+    assert '<a href="/plugins/apt/hosts/t1">t1.example.lan</a>' in page
+    page = _panel(client, "host", host="t1")
     # Not the one that was removed. The one of another architecture has it in its name.
-    assert _keys(page) == ["curl", "libc6", "libc6:i386", "libcurl4", "openssl"]
+    assert _keys(page) == ["openssl", "curl", "libc6", "libc6:i386", "libcurl4"]
     assert "&lt;b&gt;URLs" in page and "<b>URLs" not in page
-    assert _keys(_panel(client, "installed")) == []  # all hosts: only for looking
+    assert 'title="Upgrade openssl to 3.0.13-2"' in page and page.count('data-action="apply"') == 2
+    assert "3.0.13-2</td>" in page
     entries = client.get("/api/activity").json()["entries"]
     assert [(e["action"], e["actor"]) for e in entries if e["job_id"]] == [
         ("apt.check", "admin"),
@@ -214,20 +226,21 @@ def test_check_fills_every_panel(client: TestClient, host: FakeHost) -> None:
 @pytest.mark.parametrize(
     ("view", "expected"),
     [
-        ({"kind": "manual"}, ["curl", "openssl"]),
+        ({"kind": "manual"}, ["openssl", "curl"]),
+        ({"kind": "updates"}, ["openssl", "curl"]),
         ({"kind": "auto"}, ["libc6", "libc6:i386", "libcurl4"]),
         ({"kind": "unneeded"}, ["libcurl4"]),
-        ({"kind": "nonsense"}, ["curl", "libc6", "libc6:i386", "libcurl4", "openssl"]),
+        ({"kind": "nonsense"}, ["openssl", "curl", "libc6", "libc6:i386", "libcurl4"]),
         ({"search.0": "CURL tool"}, ["curl"]),
         ({"search.0": "nothing-like-it"}, []),
     ],
 )
-def test_filter_and_search_installed(
+def test_filter_and_search_the_packages_of_a_host(
     client: TestClient, host: FakeHost, view: dict[str, str], expected: list[str]
 ) -> None:
-    _job(client, "installed", "list", host="t1")
+    _read(client)
     assert host.changes == []  # needs no root
-    assert _keys(_panel(client, "installed", host="t1", **view)) == expected
+    assert _keys(_panel(client, "host", host="t1", **view)) == expected
 
 
 def test_packages_are_still_known_after_a_restart(client: TestClient, host: FakeHost) -> None:
@@ -245,7 +258,7 @@ def test_packages_are_still_known_after_a_restart(client: TestClient, host: Fake
 
 def test_a_host_without_apt(client: TestClient, host: FakeHost) -> None:
     host.answers["@@packages"] = CommandResult(3, "", "This host does not have apt.")
-    result = _job(client, "installed", "list", host="t1")
+    result = _job(client, "host", "check", host="t1")
     assert not result["ok"] and "does not have apt" in result["message"]
 
 
@@ -257,11 +270,11 @@ def test_a_host_without_apt(client: TestClient, host: FakeHost) -> None:
         ({"mode": "upgrade"}, "upgrade --with-new-pkgs"),
         ({"mode": "security"}, "install --only-upgrade --no-remove -- openssl"),
         (
-            {"mode": "upgrade", "selected": "openssl\ncurl\ngone"},
+            {"mode": "upgrade", "selected": f"openssl{AT}\ncurl{AT}\ngone{AT}"},
             "install --only-upgrade --no-remove -- curl openssl",
         ),
         (
-            {"mode": "upgrade", "selected": "curl", "dry_run": "true"},
+            {"mode": "upgrade", "selected": f"curl{AT}", "dry_run": "true"},
             "--simulate install --only-upgrade --no-remove -- curl",
         ),
     ],
@@ -271,6 +284,57 @@ def test_updates(client: TestClient, host: FakeHost, params: dict[str, str], com
     assert host.changes == [command]
     assert result["ok"] and DONE in result["message"]
     assert ("Only simulated" in result["message"]) is ("dry_run" in params)
+
+
+def test_one_upgrade_from_the_row_of_a_package(client: TestClient, host: FakeHost) -> None:
+    result = _job(client, "host", "apply", host="t1", mode="upgrade", packages="curl")
+    assert result["ok"] and host.changes == ["install --only-upgrade --no-remove -- curl"]
+
+
+def test_each_host_gets_only_the_updates_chosen_for_it(
+    client: TestClient, host: FakeHost, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    t1, plugin = _read(client), _plugin(client)
+    # One with a name of its own, and two that share theirs.
+    more = {"t2": "t2.example.lan", "t3": "twin", "t4": "twin"}
+    hosts = [t1, *(t1.model_copy(update={"id": i, "name": n}) for i, n in more.items())]
+    for h in hosts:
+        plugin._states[h.id] = plugin._states["t1"]
+    started: list[tuple[list[str], str]] = []
+
+    async def start(action: str, chosen: list[Host], inputs: dict[str, Any]) -> str:
+        assert (action, inputs["mode"]) == ("apply", "upgrade")
+        started.append(([h.id for h in chosen], inputs["packages"]))
+        return "j-1"
+
+    monkeypatch.setattr(plugin.ctx, "hosts", lambda: hosts)
+    monkeypatch.setattr(plugin.ctx, "start_job", start)
+    assert list(labels(hosts)) == ["t1.example.lan", "t2.example.lan", "t3", "t4"]
+    page = _panel(client, "updates")  # a row for each host
+    names = ("t1.example.lan", "t2.example.lan", "t3", "t4")
+    assert _keys(page) == [f"{p} on {n}" for p in ("openssl", "curl") for n in names]
+
+    chosen = ["curl on t1.example.lan", "openssl on t2.example.lan", "curl on t3"]
+    body = _press(client, "updates", "apply", host="", mode="upgrade", selected="\n".join(chosen))
+    assert body.json()["ok"] and "started 2 jobs on 3 hosts" in body.json()["toast"]["message"]
+    assert started == [(["t1", "t3"], "curl"), (["t2"], "openssl")]
+    for bad in ("curl on nowhere", "curl", "curl;reboot on t3", "curl on t3\ncurl on x"):
+        assert not _press(client, "updates", "apply", host="", selected=bad).json()["ok"]
+    # A host that is not shown.
+    assert not _press(client, "updates", "apply", host="t2", selected="curl on t3").json()["ok"]
+    assert len(started) == 2
+
+
+def test_page_of_a_host(client: TestClient, host: FakeHost) -> None:
+    main = client.get("/plugins/apt").text
+    assert 'data-panel="apt/host"' not in main and 'data-panel="apt/installed"' not in main
+    assert 'data-panel="apt/numbers"' not in main
+    assert "<h2>By Package</h2>" in main
+    offered = re.findall(r'data-add="apt/([^"]+)"', client.get("/").text)
+    assert offered == ["types", "sizes", "pending"]
+    page = client.get("/plugins/apt/hosts/t1").text
+    assert re.findall(r'data-panel="([^"]+)"', page) == ["apt/host"]
+    assert '<a href="/plugins/apt">Debian APT</a>' in page and "t1.example.lan</h1>" in page
 
 
 def test_security_only_and_what_was_applied(client: TestClient, host: FakeHost) -> None:
@@ -323,7 +387,7 @@ def test_unknown_names_are_not_taken_for_patterns(client: TestClient, host: Fake
 
 @pytest.mark.parametrize("name", ["curl;reboot", "--yes", "curl-", "$(id)", "Curl", "a b;c", "*"])
 def test_bad_names_never_reach_the_host(client: TestClient, host: FakeHost, name: str) -> None:
-    for panel, action in (("find", "install"), ("installed", "remove"), ("updates", "apply")):
+    for panel, action in (("find", "install"), ("host", "remove"), ("updates", "apply")):
         body = _press(client, panel, action, host="t1", packages=name).json()
         assert not body["ok"] and "Not valid" in body["toast"]["message"]
     assert host.changes == []
@@ -335,27 +399,27 @@ PLAN = CommandResult(0, "Remv openssl [3]\nRemv curl [8]\n" + DONE, "")
 
 def test_remove_stops_if_others_need_it(client: TestClient, host: FakeHost) -> None:
     host.answers["--simulate remove"] = PLAN
-    result = _job(client, "installed", "remove", host="t1", selected="openssl")
+    result = _job(client, "host", "remove", host="t1", selected="openssl")
     assert not result["ok"] and "would go too: curl" in result["message"]
     assert host.changes == ["--simulate remove -- openssl"]
-    result = _job(client, "installed", "remove", host="t1", selected="openssl", dependents="true")
+    result = _job(client, "host", "remove", host="t1", selected="openssl", dependents="true")
     assert result["ok"] and host.changes[-1] == "remove -- openssl"
 
 
 def test_simulated_removal_names_the_others(client: TestClient, host: FakeHost) -> None:
     host.answers["--simulate purge"] = PLAN
     params = {"host": "t1", "selected": "openssl", "purge": "true", "dry_run": "true"}
-    result = _job(client, "installed", "remove", **params)
+    result = _job(client, "host", "remove", **params)
     assert result["ok"] and "would go: curl" in result["message"]
     assert host.changes == ["--simulate purge -- openssl"]
 
 
 def test_removal_refusals(client: TestClient, host: FakeHost) -> None:
-    assert not _press(client, "installed", "remove", host="", selected="curl").json()["ok"]
-    result = _job(client, "installed", "remove", host="t1", selected="nginx")
+    assert not _press(client, "host", "remove", host="", selected="curl").json()["ok"]
+    result = _job(client, "host", "remove", host="t1", selected="nginx")
     assert not result["ok"] and "Not installed: nginx" in result["message"]
     host.answers["--simulate remove"] = CommandResult(100, "", "E: Essential packages")
-    result = _job(client, "installed", "remove", host="t1", selected="libc6")
+    result = _job(client, "host", "remove", host="t1", selected="libc6")
     assert not result["ok"] and "Essential" in result["output"]
     assert not any(c.startswith("remove") for c in host.changes)
 
@@ -370,16 +434,17 @@ def test_autoremove(client: TestClient, host: FakeHost) -> None:
 # ------------------------------------------------------------------ who may do what
 def test_without_hosts(client: TestClient) -> None:
     client.put("/api/plugins/apt/tag", json={"tag": None})
-    for panel in ("pending", "updates", "installed", "find"):
+    for panel in ("pending", "updates", "host", "find"):
         assert "No hosts to show" in _panel(client, panel)
     assert not _press(client, "updates", "check", host="t1").json()["ok"]
 
 
-def test_readers_can_look_but_not_change(reader_client: TestClient) -> None:
-    for panel in ("pending", "updates", "installed", "find"):
-        html = _panel(reader_client, panel)
+def test_readers_can_look_but_not_change(reader_client: TestClient, host: FakeHost) -> None:
+    _read(reader_client)
+    for panel in ("pending", "updates", "host", "find"):
+        html = _panel(reader_client, panel, host="t1")
         assert "data-action" not in html and "data-key" not in html and "<form" not in html
-    assert 'data-filter="host"' in _panel(reader_client, "installed")
+    assert 'data-filter="kind"' in _panel(reader_client, "host", host="t1")
     assert _press(reader_client, "updates", "check", host="t1").status_code == 403
 
 
