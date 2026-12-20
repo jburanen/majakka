@@ -17,6 +17,7 @@ from majakka.core.runtime import Runtime
 from majakka.web import render, templates
 from majakka.web.diagram import layout as diagram_layout
 from majakka.web.security import Forbidden, flash, require_page, verify_csrf
+from majakka.web.tables import table_page
 from majakka.web.toast_routes import toast_json
 
 router = APIRouter(include_in_schema=False)
@@ -25,6 +26,9 @@ Reader = Annotated[Principal, Depends(require_page(Role.READ_ONLY))]
 
 _placements = TypeAdapter(list[Placement])
 templates.env.globals["diagram_layout"] = diagram_layout
+templates.env.globals["table_page"] = table_page
+MAX_VIEW = 50  # values that choose what a panel shows
+MAX_VIEW_TEXT = 1000
 
 
 def _rt(request: Request) -> Runtime:
@@ -53,16 +57,21 @@ async def dashboard(request: Request, principal: Reader) -> Response:
 async def panel_content(request: Request, source: str, panel: str, principal: Reader) -> Response:
     found = _panel(request, principal, source, panel)
     can_write = principal.can_write(source)
+    view = dict(request.query_params)
+    if len(view) > MAX_VIEW or any(len(k) + len(v) > MAX_VIEW_TEXT for k, v in view.items()):
+        raise HTTPException(400, "too many or too long values")
     content, error = None, ""
     try:
-        content = await _rt(request).dashboard.content(found)
+        # Names with a dot are core's: the search and page of tables.
+        own = {k: v for k, v in view.items() if "." not in k}
+        content = await _rt(request).dashboard.content(found, own)
     except PanelError as exc:
         error = str(exc)
     # Not render(): that would use up messages meant for the next full page.
     return templates.TemplateResponse(
         request,
         "_panel_content.html",
-        {"content": content, "error": error, "can_write": can_write},
+        {"content": content, "error": error, "can_write": can_write, "view": view},
     )
 
 
@@ -89,9 +98,14 @@ async def panel_action(
     level = ToastLevel.SUCCESS if result.ok else ToastLevel.ERROR
     # For the user who pressed the button; a persistent one follows them to other pages.
     toast = rt.toasts.add(
-        source, result.message, level=level, persistent=result.persistent, owner=principal.key
+        source,
+        result.message,
+        level=level,
+        persistent=result.persistent,
+        owner=principal.key,
+        job_id=result.job_id,
     )
-    return JSONResponse({"ok": result.ok, "toast": toast_json(rt, toast)})
+    return JSONResponse({"ok": result.ok, "toast": toast_json(rt, toast), "view": result.view})
 
 
 @router.post("/dashboard/layout")

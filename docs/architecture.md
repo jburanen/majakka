@@ -31,7 +31,9 @@ src/majakka/
 │   ├── bootstrap.py     Creates service accounts on hosts
 │   ├── host_keys.py     Trusted SSH host keys: stored, imported, known_hosts file
 │   ├── workflows.py     Workflows: stored steps, and the actions plugins offer
-│   ├── jobs.py          Job engine: patch jobs and workflow runs, results, events
+│   ├── jobs.py          Job engine: patch jobs, workflow runs, actions plugins start
+│   ├── plugin_switch.py Enabling and disabling plugins
+│   ├── plugin_cache.py  The caches of plugins, in the database
 │   ├── events.py        Async pub/sub event bus
 │   ├── secrets.py       SecretStore (Docker secrets / vault / env), encrypted vault
 │   ├── auth/            Login methods (LDAP, OIDC, SAML, local), RBAC, AuthService
@@ -41,7 +43,7 @@ src/majakka/
 │   ├── migrations/      Alembic database migrations
 │   ├── transport/       SSH and WinRM (later HTTPS) transports
 │   └── db.py            Operational state and settings; runs migrations
-├── plugins/             MODULAR (bundled): static_inventory, apt, ...
+├── plugins/             Bundled plugins. Core: static_inventory, apt
 └── web/                 UI: pages, first-run wizard, sign-in routes, sessions/CSRF, templates
 ```
 
@@ -210,4 +212,6 @@ first start, and the variable is not read after that.
 
 SQLite in `/data` by default. PostgreSQL is optional (compose profile
 `postgres`). Only operational state and Majakka's own settings, such as
-the hosts you define, are stored. Hosts from plugins are not.
+the hosts you define, are stored. Hosts from plugins are not. Plugins can keep a cache
+of what they can read again, up to 100 MB each. Entries not written for 90 days are
+deleted at startup.

@@ -1,0 +1,186 @@
+"""What is on a host: reading it with the tools of dpkg and apt, and keeping it."""
+
+from __future__ import annotations
+
+import re
+import shlex
+from collections.abc import Iterable
+from datetime import datetime
+from typing import NamedTuple
+
+from pydantic import BaseModel, Field
+
+from majakka.core.models import PendingUpdate, UpdateSeverity
+
+# C.UTF-8: never translated, so that the output can be read.
+LOCALE = "LC_ALL=C.UTF-8"
+# The names that apt takes. Not all that Debian allows: "name-" means "remove name" to apt.
+SAFE_PACKAGE = re.compile(r"^[a-z0-9][a-z0-9+.\-]*[a-z0-9+.](:[a-z0-9\-]*[a-z0-9])?$")
+_UPGRADABLE = re.compile(
+    r"^(?P<pkg>[^/\s]+)/(?P<suite>\S+)\s+(?P<new>\S+)\s+(?P<arch>\S+)\s+"
+    r"\[upgradable from: (?P<old>[^\]]+)\]"
+)
+_PLANNED = re.compile(r"^(?:Remv|Purg) (\S+)", re.MULTILINE)
+_SUMMARY = re.compile(r"^\d+ upgraded, \d+ newly installed, .*$", re.MULTILINE)
+
+# Needs no root. Each part starts with a line "@@<name>".
+_FIELDS = (
+    "${Package}",
+    "${Architecture}",
+    "${Version}",
+    "${db:Status-Status}",
+    "${Installed-Size}",
+    "${binary:Summary}",
+)
+_READ = f"""
+export {LOCALE}
+command -v apt-get >/dev/null && command -v dpkg-query >/dev/null ||
+  {{ echo "This host does not have apt." >&2; exit 3; }}
+echo @@arch; dpkg --print-architecture || exit 4
+echo @@packages; dpkg-query -W -f='{"\\t".join(_FIELDS)}\\n' || exit 4
+echo @@auto; apt-mark showauto
+echo @@updates; apt list --upgradable 2>/dev/null
+echo @@unneeded; apt-get -s autoremove 2>/dev/null
+echo @@reboot; [ ! -e /var/run/reboot-required ] || echo yes
+echo @@end
+"""
+READ_COMMAND = f"sh -c {shlex.quote(_READ)}"
+
+
+class Package(NamedTuple):
+    name: str  # with ":<architecture>" if that is not the host's own
+    version: str
+    auto: bool  # installed because another package needs it
+    size: int  # KiB
+    summary: str
+
+
+class HostState(BaseModel):
+    """What was read from a host. Goes in the cache as JSON."""
+
+    address: str  # another address can be another machine
+    read_at: datetime
+    checked_at: datetime | None = None  # when the package lists were last refreshed
+    packages: list[Package] = Field(default_factory=list)
+    updates: list[PendingUpdate] = Field(default_factory=list)
+    unneeded: list[str] = Field(default_factory=list)
+    reboot_required: bool = False
+
+    def versions(self) -> dict[str, str]:
+        return {p.name: p.version for p in self.packages}
+
+    @property
+    def security(self) -> list[PendingUpdate]:
+        return [u for u in self.updates if u.severity is UpdateSeverity.SECURITY]
+
+
+def parse(output: str, address: str, read_at: datetime, checked_at: datetime | None) -> HostState:
+    """What READ_COMMAND printed."""
+    parts: dict[str, list[str]] = {}
+    current: list[str] = []
+    for line in output.split("\n"):
+        if line.startswith("@@"):
+            current = parts.setdefault(line[2:].strip(), [])
+        elif line.strip():
+            current.append(line)
+    if "end" not in parts or not parts["arch"]:
+        raise RuntimeError("the list of packages is incomplete")
+    native = parts["arch"][0].strip()
+
+    def full(name: str, arch: str) -> str:
+        return name if arch in (native, "all") else f"{name}:{arch}"
+
+    auto = {n.strip().removesuffix(f":{native}") for n in parts["auto"]}
+    packages = []
+    for line in parts["packages"]:
+        fields = line.split("\t", 5)
+        if len(fields) != 6 or fields[3] != "installed":
+            continue  # such as removed, with its configuration files still there
+        name = full(fields[0], fields[1])
+        size = int(fields[4]) if fields[4].isdecimal() else 0
+        packages.append(Package(name, fields[2], name in auto, size, fields[5].strip()))
+    updates = []
+    for line in parts["updates"]:
+        if not (m := _UPGRADABLE.match(line)):
+            continue
+        # "noble-security", or "stable-updates,stable-security"
+        security = "security" in m["suite"]
+        updates.append(
+            PendingUpdate(
+                package=full(m["pkg"], m["arch"]),
+                current_version=m["old"],
+                available_version=m["new"],
+                severity=UpdateSeverity.SECURITY if security else UpdateSeverity.UNKNOWN,
+                metadata={"suite": m["suite"]},
+            )
+        )
+    return HostState(
+        address=address,
+        read_at=read_at,
+        checked_at=checked_at,
+        packages=sorted(packages),
+        updates=sorted(updates, key=lambda u: u.package),
+        unneeded=removals("\n".join(parts["unneeded"])),
+        reboot_required=bool(parts["reboot"]),
+    )
+
+
+def removals(simulation: str) -> list[str]:
+    """The packages that ``apt-get -s`` says it would remove."""
+    return sorted(set(_PLANNED.findall(simulation)))
+
+
+def summary(output: str) -> str:
+    """apt's own count of what it did, such as "2 upgraded, 0 newly installed, ..."."""
+    found = _SUMMARY.findall(output)
+    return str(found[-1]).strip() if found else ""
+
+
+def package_names(text: str) -> list[str]:
+    """From "curl, htop jq" or one per line. Raises ValueError for what is not a name."""
+    names = list(dict.fromkeys(text.replace(",", " ").split()))
+    if bad := [n[:60] for n in names if not SAFE_PACKAGE.match(n)]:
+        raise ValueError(f"Not valid as a package name: {', '.join(bad[:5])}")
+    return names
+
+
+def quoted(words: Iterable[str]) -> str:
+    return " ".join(shlex.quote(w) for w in words)
+
+
+class Found(NamedTuple):
+    """A package that matches a search."""
+
+    name: str
+    summary: str
+    candidate: str = ""  # the version that would be installed
+
+
+def parse_search(output: str, words: list[str]) -> list[Found]:
+    """What ``apt-cache search`` printed, with the best matches first."""
+    found = set()
+    for line in output.splitlines():
+        name, separator, text = line.partition(" - ")
+        if separator and SAFE_PACKAGE.match(name):
+            found.add(Found(name, text.strip()))
+    lower = [w.lower() for w in words]
+
+    def rank(f: Found) -> tuple[int, int, str]:
+        if f.name in lower:
+            return (0, 0, f.name)
+        if f.name.startswith(lower[0]):
+            return (1, len(f.name), f.name)
+        return (2 if all(w in f.name for w in lower) else 3, 0, f.name)
+
+    return sorted(found, key=rank)
+
+
+def parse_candidates(output: str) -> dict[str, str]:
+    """What ``apt-cache policy`` printed: package -> candidate version."""
+    found, name = {}, ""
+    for line in output.splitlines():
+        if line and not line[0].isspace():
+            name = line.rstrip(":")
+        elif line.startswith("  Candidate: ") and not line.endswith("(none)"):
+            found[name] = line.removeprefix("  Candidate: ")
+    return found

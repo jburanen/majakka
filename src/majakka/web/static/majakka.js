@@ -78,7 +78,7 @@
       wait();
     };
 
-    const toast = ({ id, source, message, level = "info", persistent = false }) => {
+    const toast = ({ id, source, message, level = "info", persistent = false, job = null }) => {
       if (id) {
         if (!persistent) sessionStorage.setItem(SEEN, Math.max(seen(), id));
         if (toasts.querySelector(`[data-id="${id}"]`)) return;
@@ -94,6 +94,12 @@
         text.append(from);
       }
       text.append(message); // as text: plugins may pass on what a host said
+      if (job) {
+        const link = document.createElement("a");
+        link.href = `/jobs/${encodeURIComponent(job)}`;
+        link.textContent = "Show the job";
+        text.append(" ", link);
+      }
       el.append(text);
       activate(el, persistent, id);
       toasts.append(el);

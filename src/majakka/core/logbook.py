@@ -83,6 +83,11 @@ def set_actor(username: str) -> None:
     _actor.set(username)
 
 
+def current_actor() -> str:
+    """The user of the request this runs in or was started by, or "system"."""
+    return _actor.get()
+
+
 @dataclass(frozen=True)
 class LogStats:
     entries: int

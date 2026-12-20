@@ -245,8 +245,60 @@
     }
   });
 
+  // ---------------------------------------------------------------- filters and selections
+  // What a panel shows (its filters, and the search and page of its tables) and which
+  // rows are ticked. Kept here, because loading a panel replaces its contents.
+  const views = new WeakMap(); // panel -> {name: value}
+  const ticked = new WeakMap(); // panel -> {table number: Set of keys}
+  const viewOf = (panel) => views.get(panel) ?? views.set(panel, {}).get(panel);
+  const ticksOf = (panel, number) => {
+    const all = ticked.get(panel) ?? ticked.set(panel, {}).get(panel);
+    return (all[number] ??= new Set());
+  };
+  const valueOf = (el) => (el.type === "checkbox" ? String(el.checked) : el.value);
+  const showTicks = (panel) => {
+    for (const table of panel.querySelectorAll("[data-table]")) {
+      const keys = ticksOf(panel, table.dataset.table);
+      const boxes = [...table.querySelectorAll("[data-key]")];
+      for (const box of boxes) box.checked = keys.has(box.dataset.key);
+      const all = table.querySelector("[data-select-all]");
+      if (all) {
+        all.checked = boxes.length > 0 && boxes.every((b) => b.checked);
+        all.indeterminate = !all.checked && boxes.some((b) => b.checked);
+      }
+      table.querySelector("[data-count]").textContent = keys.size ? `${keys.size} selected` : "";
+      table.querySelector("[data-clear]").hidden = !keys.size;
+      for (const b of table.querySelectorAll("[data-selection]")) b.disabled = !keys.size;
+    }
+  };
+  // What someone typed in a form, or is typing in a filter, survives a reload.
+  const keepInputs = (panel, body) => {
+    const fields = [...body.querySelectorAll("[data-field]")];
+    const typed = fields.filter((f) => f.dataset.touched).map((f) => [f.dataset.field, valueOf(f)]);
+    const active = body.contains(document.activeElement) ? document.activeElement : null;
+    const attribute = ["data-filter", "data-field"].find((a) => active?.hasAttribute(a));
+    const at = attribute && `[${attribute}="${CSS.escape(active.getAttribute(attribute))}"]`;
+    const caret = active?.matches("[type=text], [type=search]") ? active.selectionStart : null;
+    return () => {
+      for (const [name, value] of typed) {
+        const field = body.querySelector(`[data-field="${CSS.escape(name)}"]`);
+        if (!field) continue;
+        if (field.type === "checkbox") field.checked = value === "true";
+        else if (field.tagName !== "SELECT" || [...field.options].some((o) => o.value === value)) field.value = value;
+        field.dataset.touched = "1";
+      }
+      const again = at && body.querySelector(at);
+      if (!again) return;
+      const now = viewOf(panel)[again.dataset.filter];
+      if (now !== undefined && again.type !== "checkbox" && again.tagName !== "SELECT") again.value = now;
+      again.focus({ preventScroll: true });
+      if (caret !== null) again.setSelectionRange(caret, caret);
+    };
+  };
+
   // ---------------------------------------------------------------- contents
   const timers = new WeakMap();
+  const newest = new WeakMap(); // panel -> number of the last request: older answers are dropped
   const schedule = (panel) => {
     clearTimeout(timers.get(panel));
     const seconds = Number(panel.dataset.refresh);
@@ -266,22 +318,34 @@
   const load = async (panel) => {
     const body = panel.querySelector(".panel-body");
     panel.classList.add("loading"); // the previous content stays, dimmed
+    const request = (newest.get(panel) ?? 0) + 1;
+    newest.set(panel, request);
+    const outdated = () => newest.get(panel) !== request;
     try {
-      const response = await fetch(url(panel));
+      const query = new URLSearchParams(viewOf(panel)).toString();
+      const response = await fetch(query ? `${url(panel)}?${query}` : url(panel));
       if (leftTheApp(response)) return;
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const contents = await response.text(); // rendered and escaped by the server
+      if (outdated()) return;
       const open = [...body.querySelectorAll("details")].map((d) => d.open);
       const scroll = body.scrollTop;
-      body.innerHTML = await response.text(); // rendered and escaped by the server
+      const restore = keepInputs(panel, body);
+      body.innerHTML = contents;
+      restore();
+      showTicks(panel);
       window.majakka.localTimes(body);
       body.querySelectorAll("details").forEach((d, i) => (d.open = open[i] ?? false));
       body.querySelectorAll(".chart").forEach(drawChart);
       body.scrollTop = scroll;
     } catch {
+      if (outdated()) return;
       body.replaceChildren(html("p", "muted", "This panel could not be loaded. Majakka may be restarting."));
     } finally {
-      panel.classList.remove("loading");
-      schedule(panel);
+      if (!outdated()) {
+        panel.classList.remove("loading");
+        schedule(panel);
+      }
     }
   };
   const start = (panel) => {
@@ -289,14 +353,23 @@
     load(panel);
   };
 
-  grid.addEventListener("click", async (e) => {
-    const button = e.target.closest("[data-action]");
-    if (!button || editing) return;
-    if (button.dataset.confirm && !window.confirm(button.dataset.confirm)) return;
+  const press = async (button, extra = {}) => {
     const panel = button.closest(".panel");
+    const params = { ...JSON.parse(button.dataset.params), ...extra };
+    const number = button.dataset.selection;
+    let question = button.dataset.confirm;
+    if (number !== undefined) {
+      const keys = [...ticksOf(panel, number)];
+      if (!keys.length) return;
+      params.selected = keys.join("\n");
+      // Some may be on another page, or not match the search any more: name them.
+      const more = keys.length > 20 ? `\nand ${keys.length - 20} more` : "";
+      if (question) question += `\n\n${keys.slice(0, 20).join("\n")}${more}`;
+    }
+    if (question && !window.confirm(question)) return;
     const form = new FormData();
     form.set("csrf", csrf);
-    form.set("params", button.dataset.params);
+    form.set("params", JSON.stringify(params));
     const buttons = panel.querySelectorAll("[data-action]");
     buttons.forEach((b) => (b.disabled = true));
     let result = {
@@ -315,7 +388,67 @@
     }
     window.majakka.toast(result.toast);
     buttons.forEach((b) => (b.disabled = false));
-    if (result.ok) load(panel);
+    showTicks(panel);
+    if (!result.ok) return;
+    ticked.delete(panel);
+    for (const field of panel.querySelectorAll("[data-field]")) delete field.dataset.touched;
+    if (result.view) views.set(panel, { ...result.view });
+    load(panel);
+  };
+  grid.addEventListener("click", (e) => {
+    if (editing) return;
+    const panel = e.target.closest(".panel");
+    const button = e.target.closest("button");
+    if (!panel || !button) return;
+    if (button.dataset.action && button.type !== "submit") press(button);
+    else if (button.dataset.page) {
+      viewOf(panel)[button.dataset.page] = button.value;
+      load(panel);
+    } else if ("clear" in button.dataset) {
+      ticksOf(panel, button.closest("[data-table]").dataset.table).clear();
+      showTicks(panel);
+    }
+  });
+  grid.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const button = e.target.querySelector("[data-action]");
+    if (editing || !button || button.disabled) return;
+    const fields = [...e.target.querySelectorAll("[data-field]")];
+    press(button, Object.fromEntries(fields.map((f) => [f.dataset.field, valueOf(f)])));
+  });
+
+  const typing = new WeakMap();
+  const filter = (el, wait) => {
+    const panel = el.closest(".panel");
+    const view = viewOf(panel);
+    const name = el.dataset.filter;
+    if (view[name] === valueOf(el)) return;
+    view[name] = valueOf(el);
+    const table = name.match(/^search\.(\d+)$/)?.[1];
+    if (table !== undefined) delete view[`page.${table}`];
+    else {
+      // Other contents, such as of another host: nothing stays ticked.
+      for (const key of Object.keys(view)) if (key.startsWith("page.")) delete view[key];
+      ticked.delete(panel);
+      showTicks(panel);
+    }
+    clearTimeout(typing.get(panel));
+    typing.set(panel, setTimeout(() => load(panel), wait));
+  };
+  grid.addEventListener("input", (e) => {
+    if (e.target.dataset.filter) filter(e.target, 300);
+    else if (e.target.dataset.field) e.target.dataset.touched = "1";
+  });
+  grid.addEventListener("change", (e) => {
+    const el = e.target;
+    const table = el.closest("[data-table]");
+    if (el.dataset.filter) filter(el, 0);
+    if (!table || !("key" in el.dataset || "selectAll" in el.dataset)) return;
+    const panel = el.closest(".panel");
+    const keys = ticksOf(panel, table.dataset.table);
+    const boxes = "key" in el.dataset ? [el] : table.querySelectorAll("[data-key]");
+    for (const box of boxes) el.checked ? keys.add(box.dataset.key) : keys.delete(box.dataset.key);
+    showTicks(panel);
   });
 
   if (!layoutForm) {

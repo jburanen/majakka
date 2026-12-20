@@ -11,11 +11,13 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.routing import BaseRoute
 
 from majakka import __version__
 from majakka.api.routes import public_router
 from majakka.api.routes import router as api_router
 from majakka.config import Settings, get_settings
+from majakka.core.plugins.manager import LoadedPlugin
 from majakka.core.runtime import Runtime
 from majakka.core.secrets import derive_key
 from majakka.log import configure_logging
@@ -62,19 +64,33 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         await runtime.start()
-        for loaded in runtime.plugins.plugins.values():
-            plugin_router = loaded.instance.router()
-            if plugin_router is not None:
-                app.include_router(
-                    plugin_router,
-                    prefix=f"/api/plugins/{loaded.id}",
-                    dependencies=[Depends(authorize_api)],
-                )
         yield
         await runtime.stop()
 
     app = FastAPI(title="Majakka", version=__version__, lifespan=lifespan)
     app.state.runtime = runtime
+    plugin_routes: dict[str, list[BaseRoute]] = {}
+
+    def add_routes(loaded: LoadedPlugin) -> None:
+        plugin_router = loaded.instance.router()
+        if plugin_router is None:
+            return
+        before = len(app.router.routes)
+        app.include_router(
+            plugin_router,
+            prefix=f"/api/plugins/{loaded.id}",
+            dependencies=[Depends(authorize_api)],
+        )
+        plugin_routes[loaded.id] = app.router.routes[before:]
+        app.openapi_schema = None  # made again when someone asks for it
+
+    def remove_routes(loaded: LoadedPlugin) -> None:
+        gone = plugin_routes.pop(loaded.id, [])
+        app.router.routes[:] = [r for r in app.router.routes if r not in gone]
+        app.openapi_schema = None
+
+    runtime.plugins.on_load = add_routes
+    runtime.plugins.on_unload = remove_routes
 
     async def setup_gate(
         request: Request, call_next: Callable[[Request], Awaitable[Response]]

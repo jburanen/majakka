@@ -1,32 +1,26 @@
-"""APT patch provider (Debian/Ubuntu and derivatives, incl. Proxmox VE hosts) over SSH.
+"""Packages on Debian, Ubuntu and derivatives (also Proxmox VE) with apt, over SSH.
 
-Reference implementation of the PatchProvider capability. Uses only the
-distribution's own tooling: ``apt-get`` and ``apt list --upgradable``.
+A core plugin: it ships with Majakka, and uses nothing but the public plugin API. It is
+also the reference implementation of the PatchProvider capability.
 
-Requires the SSH user to have passwordless sudo for apt-get (see docs/plugins.md).
+It only runs the distribution's own tools, see state.py for how it reads a host. Changes
+need sudo. What was read is kept in the plugin's cache.
 """
 
 from __future__ import annotations
 
 import asyncio
-import re
+import shlex
+from collections import OrderedDict
+from collections.abc import AsyncIterator, Iterable
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from typing import Any
 
-from majakka.core.models import (
-    Host,
-    PatchOptions,
-    PatchResult,
-    PendingUpdate,
-    ToastLevel,
-    UpdateSeverity,
-)
+from majakka.core.models import Host, PatchOptions, PatchResult, PendingUpdate
 from majakka.core.plugins import (
     ActionResult,
     ActionSpec,
-    Button,
-    Buttons,
-    Chart,
     FieldType,
     InputField,
     PanelContent,
@@ -35,19 +29,83 @@ from majakka.core.plugins import (
     PluginContext,
     PluginManifest,
     PluginTier,
-    Series,
-    Stat,
-    Stats,
-    Table,
     Text,
 )
 
-_UPGRADABLE = re.compile(
-    r"^(?P<pkg>[^/\s]+)/(?P<suite>\S+)\s+(?P<new>\S+)\s+\S+\s+\[upgradable from: (?P<old>[^\]]+)\]"
+from . import pages
+from .state import (
+    LOCALE,
+    READ_COMMAND,
+    Found,
+    HostState,
+    package_names,
+    parse,
+    parse_candidates,
+    parse_search,
+    quoted,
+    removals,
+    summary,
 )
-_SAFE_PKG = re.compile(r"^[a-z0-9][a-z0-9+.\-]+$")
-_ENV = "DEBIAN_FRONTEND=noninteractive"
-_MAX_CHECKS = 5  # hosts checked at the same time from the panel
+
+# Waits for another apt that is busy. Keeps configuration files that were changed, as
+# nobody is there to answer dpkg's question.
+_APT = (
+    f"{LOCALE} DEBIAN_FRONTEND=noninteractive apt-get -y -o DPkg::Lock::Timeout=300 "
+    "-o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold"
+)
+_CHANGE_TIMEOUT = 3600
+_MAX_OUTPUT = 20_000
+_MAX_RESULTS = 200  # of a search
+_MAX_SEARCHES = 20  # kept in memory
+MODES = {
+    "full": "All, also if packages must be removed (full-upgrade)",
+    "upgrade": "All that need no removals (upgrade)",
+    "security": "Only security updates",
+}
+
+
+def _packages(label: str, *, required: bool, help: str) -> InputField:
+    return InputField(
+        name="packages",
+        label=label,
+        placeholder="openssl, curl",
+        required=required,
+        help=help,
+        max_length=20_000,
+    )
+
+
+def _switch(name: str, label: str) -> InputField:
+    return InputField(name=name, label=label, type=FieldType.BOOL, default=False)
+
+
+_DRY_RUN = _switch("dry_run", "Only simulate")
+_PURGE = _switch("purge", "Also remove configuration files (purge)")
+
+
+def _action(short_name: str, name: str, description: str, *inputs: InputField) -> ActionSpec:
+    return ActionSpec(
+        short_name=short_name,
+        name=name,
+        description=description,
+        uses_hosts=True,
+        workflow=True,
+        inputs=list(inputs),
+        timeout_seconds=7200 if inputs else 1200,
+    )
+
+
+def _panel(id: str, title: str, description: str, height: int, *actions: str) -> PanelSpec:
+    return PanelSpec(
+        id=id,
+        title=title,
+        description=description,
+        min_width=480,
+        width=12,
+        height=height,
+        refresh_seconds=15,
+        actions=list(actions),
+    )
 
 
 class AptPlugin(Plugin):
@@ -56,74 +114,119 @@ class AptPlugin(Plugin):
         short_name="apt",
         long_name="APT (Debian/Ubuntu)",
         icon='<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9"/>',
-        version="0.1.5",
-        description="Check and apply package updates with apt over SSH.",
-        tier=PluginTier.MODULAR,
+        version="0.2.0",
+        description="Find, install, update and remove packages with apt over SSH.",
+        tier=PluginTier.CORE,
+        api_version="5.1",
         uses_hosts=True,
         default_tag="apt",
         sidebar=True,
         actions=[
-            ActionSpec(
-                short_name="check",
-                name="Check for apt updates",
-                description="Refresh the package lists and count the pending updates.",
-                uses_hosts=True,
-                workflow=True,
-                timeout_seconds=900,
+            _action(
+                "check",
+                "Check for apt updates",
+                "Refresh the package lists, and read the pending updates and installed packages.",
             ),
-            ActionSpec(
-                short_name="apply",
-                name="Install apt updates",
-                description="Install all pending updates, or only some packages.",
-                uses_hosts=True,
-                workflow=True,
-                timeout_seconds=7200,
-                inputs=[
-                    InputField(
-                        name="packages",
-                        label="Only these packages",
-                        placeholder="openssl, curl",
-                        help="Separated by commas. Leave empty for all.",
-                    ),
-                    InputField(
-                        name="dry_run",
-                        label="Only simulate",
-                        type=FieldType.BOOL,
-                        default=False,
-                    ),
-                    InputField(
-                        name="allow_reboot",
-                        label="Restart the host if an update needs it",
-                        type=FieldType.BOOL,
-                        default=False,
-                    ),
-                ],
+            _action(
+                "list",
+                "Read installed apt packages",
+                "Read the installed packages again, without refreshing the package lists.",
             ),
+            _action(
+                "apply",
+                "Install apt updates",
+                "Install all pending updates, or only some.",
+                InputField(
+                    name="mode",
+                    label="Which updates",
+                    type=FieldType.SELECT,
+                    choices=MODES,
+                    default="full",
+                ),
+                _packages(
+                    "Only these packages",
+                    required=False,
+                    help="Separated by commas. Leave empty for all.",
+                ),
+                _DRY_RUN,
+                _switch("allow_reboot", "Restart the host if an update needs it"),
+            ),
+            _action(
+                "install",
+                "Install apt packages",
+                "Install packages, and the packages that they need.",
+                _packages("Packages", required=True, help="Separated by commas."),
+                _switch("allow_removals", "Remove packages that are in conflict with them"),
+                _DRY_RUN,
+            ),
+            _action(
+                "remove",
+                "Remove apt packages",
+                "Remove packages. Stops if other packages need them, unless you allow it.",
+                _packages("Packages", required=True, help="Separated by commas."),
+                _switch("dependents", "Also remove the packages that need them"),
+                _PURGE,
+                _DRY_RUN,
+            ),
+            _action(
+                "autoremove",
+                "Remove unneeded apt packages",
+                "Remove packages that were installed for others, and that nothing needs any more.",
+                _PURGE,
+                _DRY_RUN,
+            ),
+            ActionSpec(short_name="search", name="Search for apt packages", uses_hosts=True),
         ],
         panels=[
-            PanelSpec(
-                id="pending",
-                title="Pending apt updates",
-                description="Updates found by the latest check of each host.",
-                min_width=320,
-                width=6,
-                height=6,
-                refresh_seconds=30,
-                actions=["check"],
-            )
+            _panel(
+                "pending",
+                "Pending apt updates",
+                "How many updates each host has.",
+                7,
+                "check",
+            ),
+            _panel(
+                "updates",
+                "apt updates",
+                "Choose updates and install them, on one host or all.",
+                8,
+                *("check", "apply", "autoremove"),
+            ),
+            _panel(
+                "installed",
+                "Installed apt packages",
+                "Search the packages on one host or all, and remove them.",
+                9,
+                *("list", "remove"),
+            ),
+            _panel(
+                "find",
+                "Install apt packages",
+                "Search for packages that a host can install.",
+                8,
+                *("search", "install"),
+            ),
         ],
     )
 
     def __init__(self, ctx: PluginContext) -> None:
         super().__init__(ctx)
-        # Latest check per host name. In memory only: the jobs keep the history.
-        self._checked: dict[str, tuple[datetime, list[PendingUpdate]]] = {}
-        self._checking: asyncio.Task[None] | None = None  # started from the panel
+        self._states: dict[str, HostState] = {}  # by host id; a copy of the cache
+        self._locks: dict[str, asyncio.Lock] = {}  # by host id: one at a time
+        self._working: dict[str, str] = {}  # host id -> what is going on
+        self._searches: OrderedDict[tuple[str, str], list[Found]] = OrderedDict()
 
-    async def teardown(self) -> None:
-        if self._checking:
-            self._checking.cancel()
+    async def setup(self) -> None:
+        for host_id in await self.ctx.cache.keys():
+            entry = await self.ctx.cache.get(host_id)
+            if entry is None:
+                continue
+            try:
+                self._states[host_id] = HostState.model_validate(entry.value)
+            except ValueError:  # from another version of this plugin
+                await self.ctx.cache.delete(host_id)
 
+    # ------------------------------------------------------------------ hosts
     async def supports(self, host: Host) -> bool:
         family = str(host.facts.get("os_family", "")).lower()
         if family:
@@ -131,170 +234,305 @@ class AptPlugin(Plugin):
         # Not known until fact-gathering lands (see roadmap): the user chose this host.
         return host.connection.transport == "ssh"
 
-    async def check(self, host: Host) -> list[PendingUpdate]:
-        async with await self.ctx.transports.open(host) as t:
-            refresh = await t.run(f"{_ENV} apt-get update -qq", sudo=True, timeout=600)
+    async def _hosts(self) -> list[Host]:
+        found = [h for h in self.ctx.hosts() if await self.supports(h)]
+        return sorted(found, key=lambda h: h.name.lower())
+
+    def _state(self, host: Host) -> HostState | None:
+        state = self._states.get(host.id)
+        return state if state and state.address == host.connection.address else None
+
+    @asynccontextmanager
+    async def _connect(self, host: Host, doing: str) -> AsyncIterator[Any]:
+        """A connection for something that must not run twice at once on a host."""
+        async with self._locks.setdefault(host.id, asyncio.Lock()):
+            self._working[host.id] = doing
+            try:
+                async with await self.ctx.transports.open(host) as t:
+                    yield t
+            finally:
+                del self._working[host.id]
+
+    async def _read(self, t: Any, host: Host, *, checked: bool = False) -> HostState:
+        result = await t.run(READ_COMMAND, timeout=300)
+        if not result.ok:
+            raise RuntimeError(f"Cannot read the packages: {result.stderr.strip()[:500]}")
+        old, now = self._state(host), datetime.now(UTC)
+        checked_at = now if checked else old.checked_at if old else None
+        state = parse(result.stdout, host.connection.address, now, checked_at)
+        self._states[host.id] = state
+        try:
+            await self.ctx.cache.set(host.id, state.model_dump(mode="json"))
+        except ValueError as exc:  # too large: it stays in memory
+            self.ctx.logger.warning("apt.not_cached", host=host.id, error=str(exc))
+        return state
+
+    async def _read_after(self, t: Any, host: Host) -> HostState | None:
+        """After a change. The result of the change counts, also if this fails."""
+        try:
+            return await self._read(t, host)
+        except Exception as exc:  # noqa: BLE001
+            self.ctx.logger.warning("apt.read_failed", host=host.id, error=repr(exc))
+            self._states.pop(host.id, None)  # out of date now
+            await self.ctx.cache.delete(host.id)
+            return None
+
+    # ------------------------------------------------------------------ updates
+    async def _check(self, host: Host) -> tuple[HostState, str]:
+        async with self._connect(host, "checking for updates") as t:
+            refresh = await t.run(f"{_APT} update -qq", sudo=True, timeout=600)
             if not refresh.ok:
                 raise RuntimeError(f"apt-get update failed: {refresh.stderr.strip()[:500]}")
-            res = await t.run("apt list --upgradable 2>/dev/null")
-        updates = []
-        for line in res.stdout.splitlines():
-            m = _UPGRADABLE.match(line)
-            if not m:
-                continue
-            updates.append(
-                PendingUpdate(
-                    package=m["pkg"],
-                    current_version=m["old"],
-                    available_version=m["new"],
-                    severity=(
-                        UpdateSeverity.SECURITY
-                        if "security" in m["suite"]
-                        else UpdateSeverity.UNKNOWN
-                    ),
-                    metadata={"suite": m["suite"]},
-                )
-            )
-        self._checked[host.name] = (datetime.now(UTC), updates)
-        return updates
+            # A source that does not answer is only a warning to apt.
+            return await self._read(t, host, checked=True), refresh.stderr.strip()
 
+    async def check(self, host: Host) -> list[PendingUpdate]:
+        return (await self._check(host))[0].updates
+
+    async def apply(self, host: Host, options: PatchOptions) -> PatchResult:
+        return await self._upgrade(host, options, "security" if options.security_only else "full")
+
+    async def _upgrade(self, host: Host, options: PatchOptions, mode: str) -> PatchResult:
+        try:
+            wanted = package_names(" ".join(options.packages or []))
+            if options.packages is not None and not wanted:
+                raise ValueError("No packages given.")
+        except ValueError as exc:
+            return PatchResult(host_id=host.id, success=False, error=str(exc))
+        async with self._connect(host, "installing updates") as t:
+            before = await self._read(t, host)
+            if wanted or mode == "security":
+                updates = before.security if mode == "security" else before.updates
+                names = [u.package for u in updates if not wanted or u.package in wanted]
+                if not names:
+                    return PatchResult(
+                        host_id=host.id,
+                        success=True,
+                        reboot_required=before.reboot_required,
+                        output="There are no such updates on this host.",
+                    )
+                command = f"install --only-upgrade --no-remove -- {quoted(names)}"
+            else:
+                # Like "apt upgrade": without --with-new-pkgs, kernels are kept back.
+                command = "dist-upgrade" if mode == "full" else "upgrade --with-new-pkgs"
+            res = await self._apt(t, command, options.dry_run)
+            after = before if options.dry_run else await self._read_after(t, host)
+            reboot = after is not None and after.reboot_required
+            rebooted = False
+            if reboot and options.allow_reboot and not options.dry_run and res.ok:
+                restart = await t.run("shutdown -r +1 'majakka: patch reboot'", sudo=True)
+                rebooted = restart.ok
+        old, new = before.versions(), after.versions() if after else {}
+        return PatchResult(
+            host_id=host.id,
+            success=res.ok,
+            applied=[u for u in before.updates if new and new.get(u.package) != old.get(u.package)],
+            reboot_required=reboot,
+            rebooted=rebooted,
+            output=res.stdout[-_MAX_OUTPUT:],
+            error=None if res.ok else res.stderr.strip()[-4000:] or "apt-get failed.",
+        )
+
+    # ------------------------------------------------------------------ packages
+    @staticmethod
+    async def _apt(t: Any, command: str, dry_run: bool) -> Any:
+        simulate = "--simulate " if dry_run else ""
+        return await t.run(f"{_APT} {simulate}{command}", sudo=True, timeout=_CHANGE_TIMEOUT)
+
+    async def _change(self, t: Any, host: Host, command: str, dry_run: bool) -> ActionResult:
+        res = await self._apt(t, command, dry_run)
+        if not dry_run:
+            await self._read_after(t, host)
+        output = _output(res)
+        if not res.ok:
+            return ActionResult(ok=False, message="apt-get failed. See the output.", output=output)
+        done = summary(res.stdout) or "Done."
+        return ActionResult(message=f"Only simulated: {done}" if dry_run else done, output=output)
+
+    async def _install(self, host: Host, inputs: dict[str, Any]) -> ActionResult:
+        names = package_names(inputs["packages"])
+        bare = {n: n.partition(":")[0] for n in names}  # without an architecture
+        async with self._connect(host, "installing packages") as t:
+            # apt takes a name that it does not know for a pattern, and installs what matches.
+            exact = " ".join(f"-e {shlex.quote(b)}" for b in bare.values())
+            found = await t.run(f"{LOCALE} apt-cache pkgnames | grep -Fx {exact}")
+            known = set(found.stdout.split())
+            if unknown := [n for n in names if bare[n] not in known]:
+                return ActionResult(
+                    ok=False,
+                    message=f"Unknown packages: {', '.join(unknown)}. Check the names, or check "
+                    "for updates to refresh the package lists.",
+                )
+            keep = "" if inputs.get("allow_removals") else "--no-remove "
+            command = f"install {keep}-- {quoted(names)}"
+            return await self._change(t, host, command, bool(inputs.get("dry_run")))
+
+    async def _remove(self, host: Host, inputs: dict[str, Any]) -> ActionResult:
+        names = package_names(inputs["packages"])
+        command = f"{'purge' if inputs.get('purge') else 'remove'} -- {quoted(names)}"
+        async with self._connect(host, "removing packages") as t:
+            installed = (await self._read(t, host)).versions()
+            if missing := [n for n in names if n not in installed]:
+                return ActionResult(ok=False, message=f"Not installed: {', '.join(missing)}.")
+            plan = await self._apt(t, command, dry_run=True)
+            others = [n for n in removals(plan.stdout) if n not in names]
+            if not plan.ok:
+                problem = "apt-get refuses to remove this. See the output."
+                return ActionResult(ok=False, message=problem, output=_output(plan))
+            if inputs.get("dry_run"):
+                also = f" Other packages that would go: {', '.join(others)}." if others else ""
+                message = f"Only simulated: {summary(plan.stdout)}{also}"
+                return ActionResult(message=message, output=_output(plan))
+            if others and not inputs.get("dependents"):
+                return ActionResult(
+                    ok=False,
+                    message="Nothing was removed, because these packages would go too: "
+                    f"{', '.join(others)}. Remove with dependents if you want that.",
+                    output=_output(plan),
+                )
+            return await self._change(t, host, command, dry_run=False)
+
+    async def _autoremove(self, host: Host, inputs: dict[str, Any]) -> ActionResult:
+        command = f"{'--purge ' if inputs.get('purge') else ''}autoremove"
+        async with self._connect(host, "removing unneeded packages") as t:
+            return await self._change(t, host, command, bool(inputs.get("dry_run")))
+
+    # ------------------------------------------------------------------ jobs and workflows
     async def run_action(
         self, action: str, host: Host | None, inputs: dict[str, Any]
     ) -> ActionResult:
-        assert host is not None  # both actions use hosts
-        if action == "check":
-            updates = await self.check(host)
-            security = sum(u.severity is UpdateSeverity.SECURITY for u in updates)
-            return ActionResult(
-                message=f"{len(updates)} update(s) available, {security} for security.",
-                output="\n".join(
-                    f"{u.package} {u.current_version} -> {u.available_version}" for u in updates
-                ),
-            )
-        packages = [p.strip() for p in str(inputs.get("packages", "")).split(",") if p.strip()]
-        result = await self.apply(
-            host,
-            PatchOptions(
-                dry_run=inputs.get("dry_run", False),
-                allow_reboot=inputs.get("allow_reboot", False),
-                packages=packages or None,
-            ),
+        assert host is not None  # all actions use hosts
+        if not await self.supports(host):
+            return ActionResult(ok=False, message="This host does not use apt over SSH.")
+        run = {
+            "check": self._run_check,
+            "list": self._run_list,
+            "apply": self._run_apply,
+            "install": self._install,
+            "remove": self._remove,
+            "autoremove": self._autoremove,
+        }[action]
+        return await run(host, inputs)
+
+    async def _run_check(self, host: Host, inputs: dict[str, Any]) -> ActionResult:
+        state, warnings = await self._check(host)
+        lines = [f"{u.package} {u.current_version} -> {u.available_version}" for u in state.updates]
+        total, security = len(state.updates), len(state.security)
+        return ActionResult(
+            message=f"{total} update(s) available, {security} for security.",
+            output="\n".join([*lines, warnings]).strip(),
         )
+
+    async def _run_list(self, host: Host, inputs: dict[str, Any]) -> ActionResult:
+        async with self._connect(host, "reading packages") as t:
+            state = await self._read(t, host)
+        return ActionResult(message=f"{len(state.packages)} package(s) installed.")
+
+    async def _run_apply(self, host: Host, inputs: dict[str, Any]) -> ActionResult:
+        options = PatchOptions(
+            packages=package_names(inputs.get("packages", "")) or None,
+            dry_run=bool(inputs.get("dry_run")),
+            allow_reboot=bool(inputs.get("allow_reboot")),
+        )
+        result = await self._upgrade(host, options, inputs.get("mode", "full"))
         if not result.success:
             return ActionResult(
                 ok=False, message=result.error or "apt-get failed.", output=result.output
             )
-        message = "Simulated only." if inputs.get("dry_run") else "Updates installed."
-        if result.reboot_required:
+        message = summary(result.output) or result.output or "Done."
+        if options.dry_run:
+            message = f"Only simulated: {message}"
+        elif result.reboot_required:
             message += " Restarting." if result.rebooted else " A restart is required."
         return ActionResult(message=message, output=result.output)
+
+    # ------------------------------------------------------------------ panels
+    def _in_progress(self, hosts: Iterable[Host]) -> list[Text]:
+        now = [f"{h.name} ({self._working[h.id]})" for h in hosts if h.id in self._working]
+        return [Text(text=f"In progress: {', '.join(now)}.")] if now else []
+
+    async def panel_view(self, panel_id: str, view: dict[str, str]) -> PanelContent:
+        hosts = await self._hosts()
+        if not hosts:
+            return pages.no_hosts()
+        chosen = next((h for h in hosts if h.id == view.get("host")), None)
+        shown = [chosen] if chosen else hosts
+        known = [(h, self._state(h)) for h in shown]
+        working = self._in_progress(shown)
+        at = chosen.id if chosen else pages.ALL
+        if panel_id == "pending":
+            return pages.pending(known, working)
+        if panel_id == "updates":
+            return pages.updates(hosts, known, at, working)
+        if panel_id == "installed":
+            return pages.installed(hosts, known, at, view.get("kind", ""), working)
+        query = view.get("query", "")
+        state = self._state(chosen) if chosen else None
+        have = state.versions() if state else {}
+        results = self._searches.get((at, query))
+        return pages.find(hosts, chosen, have, query, results, _MAX_RESULTS, working)
 
     async def panel_action(
         self, panel_id: str, action: str, params: dict[str, str]
     ) -> ActionResult:
-        if self._checking and not self._checking.done():
-            return ActionResult(ok=False, message="A check is already running.")
-        hosts = [h for h in self.ctx.hosts() if await self.supports(h)]
+        hosts = await self._hosts()
+        at = params.get("host", pages.ALL)
+        if at != pages.ALL:
+            hosts = [h for h in hosts if h.id == at]
         if not hosts:
             return ActionResult(
                 ok=False,
-                message="No hosts to check. Choose this plugin on a host, or add its tag.",
+                message="No such host. Choose this plugin on a host, or add its tag.",
             )
-        self._checking = asyncio.create_task(self._check_all(hosts))
-        return ActionResult(message=f"Checking {len(hosts)} host(s) for updates.")
+        if action == "search":
+            return await self._search(hosts[0], params.get("query", ""))
+        if action == "remove" and at == pages.ALL:
+            return ActionResult(ok=False, message="Choose one host to remove packages from.")
+        spec = self.manifest.action(action)
+        assert spec is not None  # core only passes on what a panel declares
+        given = dict(params)
+        if "selected" in given:
+            given["packages"] = ", ".join(given["selected"].splitlines())
+        inputs = {
+            f.name: given[f.name] == "true" if f.type is FieldType.BOOL else given[f.name]
+            for f in spec.inputs
+            if f.name in given
+        }
+        try:
+            if "packages" in given and not package_names(given["packages"]):
+                raise ValueError("Choose at least one package.")  # and not all of them
+            job = await self.ctx.start_job(action, hosts, inputs)
+        except ValueError as exc:
+            return ActionResult(ok=False, message=str(exc))
+        where = hosts[0].name if len(hosts) == 1 else f"{len(hosts)} hosts"
+        return ActionResult(message=f"{spec.name}: started on {where}.", job_id=job)
 
-    async def _check_all(self, hosts: list[Host]) -> None:
-        limit = asyncio.Semaphore(_MAX_CHECKS)
-
-        async def one(host: Host) -> bool:
-            async with limit:
-                try:
-                    updates = await self.check(host)
-                except Exception as exc:  # noqa: BLE001
-                    await self.ctx.record("check", host, success=False, reason=repr(exc)[:300])
-                    return False
-            await self.ctx.record("check", host, updates=len(updates))
-            return True
-
-        results = await asyncio.gather(*(one(h) for h in hosts))
-        if failed := results.count(False):
-            self.ctx.toast(
-                f"Could not check {failed} of {len(hosts)} host(s). See the activity log.",
-                level=ToastLevel.ERROR,
-            )
-        else:
-            self.ctx.toast(f"Checked {len(hosts)} host(s).", level=ToastLevel.SUCCESS)
-
-    async def panel(self, panel_id: str) -> PanelContent:
-        button = Buttons(items=[Button(action="check", label="Check for updates")])
-        if not self._checked:
-            return PanelContent(blocks=[button, Text(text="No checks since Majakka started.")])
-        names = sorted(self._checked)
-        total = [len(self._checked[n][1]) for n in names]
-        security = [
-            sum(u.severity is UpdateSeverity.SECURITY for u in self._checked[n][1]) for n in names
-        ]
-        other = [t - s for t, s in zip(total, security, strict=True)]
-        return PanelContent(
-            blocks=[
-                button,
-                Stats(
-                    items=[
-                        Stat(label="Pending updates", value=sum(total)),
-                        Stat(label="Security updates", value=sum(security)),
-                    ]
-                ),
-                Chart(
-                    kind="bar",
-                    title="Pending updates by host",
-                    labels=names,
-                    series=[
-                        Series(name="Security", values=security),
-                        Series(name="Other", values=other),
-                    ],
-                    stacked=True,
-                ),
-                Table(
-                    columns=["Host", "Updates", "Security", "Checked"],
-                    rows=[
-                        [n, t, s, self._checked[n][0]]
-                        for n, t, s in zip(names, total, security, strict=True)
-                    ],
-                ),
-            ]
-        )
-
-    async def apply(self, host: Host, options: PatchOptions) -> PatchResult:
-        if options.packages:
-            bad = [p for p in options.packages if not _SAFE_PKG.match(p)]
-            if bad:
-                return PatchResult(
-                    host_id=host.id, success=False, error=f"invalid package names: {bad}"
-                )
-            cmd = f"{_ENV} apt-get install -y --only-upgrade {' '.join(options.packages)}"
-        else:
-            cmd = f"{_ENV} apt-get -y -o Dpkg::Options::=--force-confold dist-upgrade"
-        if options.dry_run:
-            cmd += " --simulate"
-        # TODO: security_only via unattended-upgrade or a security-only sources list.
-
+    async def _search(self, host: Host, query: str) -> ActionResult:
+        words = query.split()
+        query = " ".join(words)
+        if not words or len(query) > 200 or not query.isprintable():
+            return ActionResult(ok=False, message="Enter up to 200 characters to search for.")
         async with await self.ctx.transports.open(host) as t:
-            res = await t.run(cmd, sudo=True, timeout=3600)
-            reboot = (await t.run("test -f /var/run/reboot-required")).ok
-            rebooted = False
-            if reboot and options.allow_reboot and not options.dry_run and res.ok:
-                await t.run("shutdown -r +1 'majakka: patch reboot'", sudo=True)
-                rebooted = True
-        if not options.dry_run:
-            self._checked.pop(host.name, None)  # out of date now: check again
-        return PatchResult(
-            host_id=host.id,
-            success=res.ok,
-            reboot_required=reboot,
-            rebooted=rebooted,
-            output=res.stdout[-20000:],
-            error=None if res.ok else res.stderr.strip()[-4000:],
-        )
+            res = await t.run(f"{LOCALE} apt-cache search -- {quoted(words)}", timeout=20)
+            if not res.ok:
+                problem = res.stderr.strip()[:300]
+                return ActionResult(ok=False, message=f"The search failed: {problem}")
+            found = parse_search(res.stdout, words)
+            if found:
+                best = quoted(f.name for f in found[:_MAX_RESULTS])
+                policy = await t.run(f"{LOCALE} apt-cache policy -- {best}", timeout=20)
+                versions = parse_candidates(policy.stdout)
+                found = [f._replace(candidate=versions.get(f.name, "")) for f in found]
+        self._searches[(host.id, query)] = found
+        self._searches.move_to_end((host.id, query))
+        while len(self._searches) > _MAX_SEARCHES:
+            self._searches.popitem(last=False)
+        view = {"host": host.id, "query": query}
+        return ActionResult(message=f"{len(found)} package(s) found.", view=view)
+
+
+def _output(result: Any) -> str:
+    return f"{result.stdout}\n{result.stderr}".strip()[-_MAX_OUTPUT:]
 
 
 PLUGIN = AptPlugin

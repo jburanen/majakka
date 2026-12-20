@@ -25,6 +25,9 @@ class EventBus:
         """Subscribe to events whose type starts with ``prefix`` ("" = everything)."""
         self._subs[prefix].append(handler)
 
+    def unsubscribe(self, prefix: str, handler: Handler) -> None:
+        self._subs[prefix].remove(handler)
+
     async def publish(self, event: Event) -> None:
         handlers = [
             h for prefix, hs in self._subs.items() if event.type.startswith(prefix) for h in hs
@@ -33,3 +36,27 @@ class EventBus:
         for r in results:
             if isinstance(r, Exception):
                 log.error("event.handler_failed", event_type=event.type, error=repr(r))
+
+
+class PluginEvents(EventBus):
+    """The bus as one plugin gets it: its subscriptions end when it is disabled."""
+
+    def __init__(self, bus: EventBus) -> None:
+        super().__init__()
+        self._bus = bus
+        self._mine: list[tuple[str, Handler]] = []
+
+    def subscribe(self, prefix: str, handler: Handler) -> None:
+        self._bus.subscribe(prefix, handler)
+        self._mine.append((prefix, handler))
+
+    def unsubscribe(self, prefix: str, handler: Handler) -> None:
+        self._mine.remove((prefix, handler))
+        self._bus.unsubscribe(prefix, handler)
+
+    async def publish(self, event: Event) -> None:
+        await self._bus.publish(event)
+
+    def close(self) -> None:
+        for prefix, handler in list(self._mine):
+            self.unsubscribe(prefix, handler)

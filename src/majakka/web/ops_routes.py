@@ -128,8 +128,28 @@ async def plugins(request: Request, _: Reader) -> Response:
         "plugins.html",
         plugins=manager.plugins,
         plugin_errors=manager.errors,
+        # Installed, but off or failed to load.
+        not_loaded={i: f for i, f in manager.found.items() if i not in manager.plugins},
+        disabled=manager.unwanted(),
         plugin_tag=rt.host_use.tag,
     )
+
+
+@router.post("/plugins/{plugin_id}/enabled")
+async def set_enabled(request: Request, plugin_id: str, _: Writer) -> Response:
+    await verify_csrf(request)
+    rt = _rt(request)
+    found = rt.plugins.found.get(plugin_id)
+    if found is None:
+        raise HTTPException(404, "plugin not found")
+    enabled = (await request.form()).get("enabled") == "yes"
+    try:
+        await rt.plugin_switch.set(plugin_id, enabled)
+        state = "enabled" if enabled else "disabled"
+        flash(request, f"{found.manifest.long_name} is {state}.", "success")
+    except ValueError as exc:
+        flash(request, str(exc), "error")
+    return RedirectResponse("/plugins", 303)
 
 
 @router.get("/plugins/{plugin_id}", response_class=HTMLResponse)

@@ -15,9 +15,11 @@ from typing import Annotated, Literal
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, FiniteFloat, model_validator
 
 from majakka.core.models import HealthStatus
+from majakka.core.plugins.fields import InputField, check_fields
 
 GRID_COLUMNS = 12
 MAX_ROWS = 20
+MAX_SELECTED = 5000  # rows of a table
 MAX_SERIES = 8  # the chart palette has eight colours that stay distinguishable
 
 
@@ -87,16 +89,43 @@ class Cell(_Strict):
     href: Href | None = None
 
 
+class Button(_Strict):
+    action: Id  # one of PanelSpec.actions
+    label: str
+    confirm: str = ""  # ask this question first
+    danger: bool = False
+    # Sent back to panel_action(). The browser can change it: check it there.
+    params: dict[str, str] = Field(default_factory=dict)
+
+
 class Table(_Strict):
+    """Give it every row: core does the searching and paging, so only the rows that
+    are shown go to the browser."""
+
     type: Literal["table"] = "table"
     columns: list[str] = Field(min_length=1)
     rows: Sequence[Sequence[Cell | str | int | float | datetime | None]]
     empty: str = "Nothing to show."
+    search: bool = False  # a search box, for the text in all columns
+    page_size: int | None = Field(default=None, ge=1, le=500)  # None = all on one page
+    # Buttons for the rows a user ticked. panel_action() gets the keys of those rows as
+    # params["selected"], one per line. Users without read-write access see none of it.
+    select: list[Button] = Field(default_factory=list)
+    keys: Sequence[str] | None = None  # for select: what each row stands for
 
     @model_validator(mode="after")
     def _rows_match(self) -> Table:
         if any(len(r) != len(self.columns) for r in self.rows):
             raise ValueError("every row needs one cell per column")
+        if bool(self.select) and self.keys is None:
+            raise ValueError("rows can only be selected if they have keys")
+        if self.keys is not None:
+            if len(self.keys) != len(self.rows) or len(set(self.keys)) != len(self.keys):
+                raise ValueError("every row needs its own key")
+            if not all(k and k.isprintable() for k in self.keys):
+                raise ValueError("keys are printable text")
+        if any("selected" in b.params for b in self.select):
+            raise ValueError("the parameter 'selected' is for the rows")
         return self
 
 
@@ -157,15 +186,6 @@ class Diagram(_Strict):
         return self
 
 
-class Button(_Strict):
-    action: Id  # one of PanelSpec.actions
-    label: str
-    confirm: str = ""  # ask this question first
-    danger: bool = False
-    # Sent back to panel_action(). The browser can change it: check it there.
-    params: dict[str, str] = Field(default_factory=dict)
-
-
 class Buttons(_Strict):
     """Only users who may make changes (read-write) see these."""
 
@@ -173,14 +193,64 @@ class Buttons(_Strict):
     items: list[Button] = Field(min_length=1)
 
 
+def _check_inputs(fields: list[InputField]) -> None:
+    check_fields(fields)
+    if any(f.is_secret for f in fields):
+        raise ValueError("a panel cannot ask for secrets")
+    if any(f.when for f in fields):
+        raise ValueError("fields in a panel cannot use 'when'")
+
+
+class Filters(_Strict):
+    """Fields that choose what the panel shows. A change loads the panel again, and
+    panel_view() gets the values. Changes nothing, so read-only users have it too."""
+
+    type: Literal["filters"] = "filters"
+    # ``default`` is what the field shows: the value that panel_view() got.
+    fields: list[InputField] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def _consistent(self) -> Filters:
+        _check_inputs(self.fields)
+        return self
+
+
+class Form(_Strict):
+    """Fields with a button. panel_action() gets the values as text, with "true" or
+    "false" for BOOL, next to ``params``. Only read-write users see it."""
+
+    type: Literal["form"] = "form"
+    fields: list[InputField] = Field(min_length=1)
+    button: Button
+
+    @model_validator(mode="after")
+    def _consistent(self) -> Form:
+        _check_inputs(self.fields)
+        if {f.name for f in self.fields} & self.button.params.keys():
+            raise ValueError("a field and a parameter have the same name")
+        return self
+
+
 Block = Annotated[
-    Text | Stats | Table | Chart | Diagram | Buttons,
+    Text | Stats | Table | Chart | Diagram | Buttons | Filters | Form,
     Field(discriminator="type"),
 ]
 
 
 class PanelContent(_Strict):
     blocks: list[Block]
+
+    def buttons(self) -> list[Button]:
+        """Every button in it, wherever it is."""
+        found: list[Button] = []
+        for b in self.blocks:
+            if isinstance(b, Buttons):
+                found += b.items
+            elif isinstance(b, Table):
+                found += b.select
+            elif isinstance(b, Form):
+                found.append(b.button)
+        return found
 
 
 class ActionResult(_Strict):
@@ -191,3 +261,7 @@ class ActionResult(_Strict):
     output: str = ""  # longer text, shown with the results of a workflow
     # False: the message fades after a few seconds. True: it stays until dismissed.
     persistent: bool = False
+    # For panel_action(): the job it started, so that the message links to it.
+    job_id: str | None = None
+    # For panel_action(): show the panel with these values for panel_view().
+    view: dict[str, str] | None = None

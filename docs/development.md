@@ -59,6 +59,7 @@ untracked files.
    ```sh
    scripts/deploy-dev.sh up     # sync tracked files, build and start
    scripts/deploy-dev.sh test   # ruff + pytest in a throwaway container
+   scripts/deploy-dev.sh apt    # the apt plugin with real apt, in throwaway containers
    scripts/deploy-dev.sh logs
    ```
 

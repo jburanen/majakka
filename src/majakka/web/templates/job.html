@@ -27,7 +27,7 @@
   <p>{{ r.message }}</p>
   {% if r.output %}<details><summary>Output</summary><pre>{{ r.output }}</pre></details>{% endif %}
 {% endmacro %}
-{% if job.kind == 'workflow.run' %}
+{% if job.kind in ('workflow.run', 'plugin.run') %}
 {% for s in job.results.get('steps', []) %}
 <section class="card">
   <div class="card-head"><h2>{{ loop.index }}. {{ s.name }} <small class="muted"><code>{{ s.action }}</code></small></h2>{{ status(s.status) }}</div>

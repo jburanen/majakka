@@ -16,7 +16,8 @@ Python 3.12, FastAPI, asyncssh and SQLAlchemy, deployed with Docker Compose.
    blocks a commit, fix the content.
 4. Majakka orchestrates. It is not a data store. Persist only operational
    state (jobs, logs, recent check results) and its own settings
-   (hosts, workflows, trusted SSH host keys, login methods, local users). Never write
+   (hosts, workflows, trusted SSH host keys, login methods, local users), and the caches
+   of plugins, which hold only what can be read again. Never write
    secret values to the database: store a reference, with the value in the
    encrypted vault or a Docker secret. Store local passwords only as Argon2id hashes.
 5. Prefer a platform API over SSH. Plugins use `ctx.transports` and
@@ -37,10 +38,12 @@ Python 3.12, FastAPI, asyncssh and SQLAlchemy, deployed with Docker Compose.
 ## Core vs modular
 
 The user decides whether each feature is **core** (`src/majakka/core/`) or
-**modular** (a plugin in `src/majakka/plugins/<id>/` or an external package).
+**modular** (a plugin in `src/majakka/plugins/<id>/` or an external package). A **core
+plugin** (`tier=CORE`, such as apt) ships with Majakka and can be disabled, not removed.
 Ask if it isn't stated. Rules:
 - Plugins import only from `majakka.core.plugins` and `majakka.core.models`
-  (the public plugin API).
+  (the public plugin API). That includes core plugins: they get nothing that an external
+  plugin could not use. If one needs more, ask whether to open up the API for all.
 - A new *kind* of extension point (a capability protocol) is a core change.
   Implementations of it are modular.
 - A breaking change to the plugin API requires bumping `PLUGIN_API_VERSION`

@@ -27,6 +27,7 @@ class Toast:
     level: ToastLevel
     persistent: bool
     owner: str | None  # only for this user; None = everyone who can see the plugin
+    job_id: str | None = None  # link to this job
     dismissed: set[str] = field(default_factory=set)
 
 
@@ -43,11 +44,12 @@ class ToastService:
         level: ToastLevel = ToastLevel.INFO,
         persistent: bool = False,
         owner: str | None = None,
+        job_id: str | None = None,
     ) -> Toast:
         # Microseconds: fits a JavaScript number.
         self._last_id = max(self._last_id + 1, time.time_ns() // 1000)
         text = message if len(message) <= MAX_LENGTH else f"{message[: MAX_LENGTH - 1]}…"
-        toast = Toast(self._last_id, source, text, ToastLevel(level), persistent, owner)
+        toast = Toast(self._last_id, source, text, ToastLevel(level), persistent, owner, job_id)
         self._toasts.setdefault(source, deque(maxlen=PER_SOURCE)).append(toast)
         return toast
 

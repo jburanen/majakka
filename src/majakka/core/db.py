@@ -201,6 +201,18 @@ class DashboardRecord(Base):
     )
 
 
+class PluginCacheRecord(Base):
+    """What plugins keep to show it quickly. They can always read it again."""
+
+    __tablename__ = "plugin_cache"
+
+    plugin_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    key: Mapped[str] = mapped_column(String(200), primary_key=True)
+    value: Mapped[Any] = mapped_column(JSON)
+    size: Mapped[int] = mapped_column(Integer)  # of the value, in bytes as JSON
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
 class SettingRecord(Base):
     """Small key/value store for platform settings edited in the web UI."""
 

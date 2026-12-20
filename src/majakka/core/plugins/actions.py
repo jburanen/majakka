@@ -12,7 +12,8 @@ from majakka.core.plugins.fields import InputField, check_fields
 
 
 class ActionSpec(BaseModel):
-    """One action. Core runs those with ``workflow=True`` through ``Plugin.run_action()``."""
+    """One action. Core runs it through ``Plugin.run_action()`` as a step of a workflow, and
+    in the jobs that the plugin starts with ``ctx.start_job()``."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -26,13 +27,13 @@ class ActionSpec(BaseModel):
     # What a workflow step asks for. A field with the same name and type as one in an
     # earlier step, of any plugin, is filled in with the value entered there.
     inputs: list[InputField] = Field(default_factory=list)
-    # Workflows give up on one run (on one host) after this long.
+    # Jobs give up on one run (on one host) after this long.
     timeout_seconds: int = Field(default=3600, ge=1, le=86_400)
 
     @model_validator(mode="after")
     def _consistent(self) -> ActionSpec:
         check_fields(self.inputs)
         if any(f.is_secret for f in self.inputs):
-            # Workflows are stored in the database, which never holds secrets.
+            # Workflows and jobs are stored in the database, which never holds secrets.
             raise ValueError("inputs cannot be secrets: use the credentials of the host")
         return self

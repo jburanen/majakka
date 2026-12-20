@@ -10,6 +10,29 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.1.16] - 2026-12-19
+
+### Added
+- [modular:apt] 0.2.0: now a core plugin. Its page lists the installed packages of one host or all, with search, and can
+  install, update and remove packages, all or a selection. New actions, also for workflows: `apt.list`, `apt.install`,
+  `apt.remove` and `apt.autoremove`. `apt.apply` can do a full upgrade, one without removals, or only security updates.
+  Everything that changes a host can be simulated first. The package lists are kept after a restart.
+- [core] Plugins can be enabled and disabled on the Plugins page, at once and without a restart. Also in the API as
+  `PUT /api/plugins/{id}/enabled`. `plugins.enabled` and `plugins.disabled` in `majakka.yaml` are taken over once, and
+  are not read after that.
+- [core] Plugin API 5.1. Plugins can start their own actions as jobs (`ctx.start_job`), keep data that they can read
+  again (`ctx.cache`), and use forms, filters, and tables with search, pages and a selection in their panels.
+
+### Changed
+- [core] Only plugins that ship with Majakka can be core. One from elsewhere that says so is shown as modular, and a
+  plugin with the id of a core plugin does not load. Plugins with their own id can do the same work as a core plugin, also
+  under the same short name if the core plugin is disabled.
+- [modular:apt] Installing only some updates no longer removes other packages for it: it fails instead.
+
+### Fixed
+- [modular:apt] `security_only` in a job to apply updates was ignored, and installed all updates.
+- [core] A plugin without a manifest could keep Majakka from starting.
+
 ## [0.1.15] - 2026-12-19
 
 ### Changed

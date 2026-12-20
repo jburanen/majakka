@@ -183,6 +183,15 @@ tbody tr:hover { background: var(--hover); }
 .stat > span a { color: inherit; }
 .stat strong { font-size: 1.75rem; font-weight: 600; line-height: 1.25; }
 .panel-buttons { display: flex; flex-wrap: wrap; gap: .5rem; }
+.panel-fields { display: flex; flex-wrap: wrap; align-items: flex-start; gap: .5rem 1rem; }
+.panel-fields .field { flex: 1 1 12rem; max-width: 24rem; margin: 0; }
+.panel-fields .field.bool, .panel-fields .field.submit { flex: none; align-self: flex-end; }
+.panel-fields .field span { display: block; margin-bottom: .25rem; color: var(--muted); font-size: .9rem; }
+.table-tools { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .75rem; margin-bottom: .5rem; }
+.table-tools input[type=search] { flex: 0 1 18rem; width: auto; }
+.tick { width: 2rem; }
+.pager { display: flex; align-items: center; gap: .75rem; margin-top: .6rem; }
+button:disabled { opacity: .55; }
 .plot { position: relative; }
 .plot svg { display: block; }
 .plot text { fill: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }

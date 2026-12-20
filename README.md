@@ -80,8 +80,10 @@ Majakka create its own service account with an administrator's login that it use
 
 Each feature is either **core** or **modular**:
 
-- **Core** ships in `majakka.core` and is always present.
-- **Modular** ships as a plugin. A plugin can be bundled in
+- **Core** ships with Majakka: in `majakka.core`, or as a core plugin such as `apt`.
+  Core plugins can be disabled, but not removed. They use the same
+  plugin API as any other plugin.
+- **Modular** ships as an optional plugin. It can be bundled in
   `src/majakka/plugins/`, installed with pip, or dropped into `/plugins`.
 
 ## Roadmap
@@ -96,7 +98,7 @@ items are complete. Until then, changes are released as 0.1.x.
 ### v0.2: Core infrastructure
 | Status | Tier | Feature |
 |---|---|---|
-| 📋 | core | Plugin management: enable, disable and configure plugins in the web UI |
+| 🚧 | core | Plugin management: enable, disable and configure plugins in the web UI (so far: enable, disable, tag) |
 | 📋 | core | Authentication: API tokens for automation and scripts, scoped to a role |
 | 📋 | core | Authentication: optional role per plugin, still mapped from groups |
 | 📋 | core | Notifications: choose which events go to which notifier |
@@ -111,7 +113,6 @@ items are complete. Until then, changes are released as 0.1.x.
 ### v0.3: Core Plugins
 | Status | Tier | Feature |
 |---|---|---|
-| 🚧 | modular | `apt` patch provider (Debian / Ubuntu / Proxmox VE): check and apply |
 | 📋 | modular | `dnf` / `yum` patch provider (RHEL, Rocky, Alma, Fedora) |
 | 📋 | modular | Windows patch provider (WinRM / OpenSSH + PSWindowsUpdate) |
 | 📋 | core | Patch policies per group/tag (security-only, auto-reboot, ordering, serial vs parallel) |

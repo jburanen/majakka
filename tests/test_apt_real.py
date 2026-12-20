@@ -1,0 +1,100 @@
+"""The apt plugin with the real apt of this machine. Skipped unless MAJAKKA_TEST_APT=1.
+
+Installs and removes packages here, as root: only run it in a throwaway container, with
+``scripts/deploy-dev.sh apt``.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import os
+from typing import Any
+
+import pytest
+
+from majakka.core.models import Connection, Host, PatchOptions
+from majakka.core.plugins import PluginContext
+from majakka.core.transport.base import CommandResult
+from majakka.log import get_logger
+from majakka.plugins.apt import AptPlugin
+
+pytestmark = pytest.mark.skipif(
+    os.environ.get("MAJAKKA_TEST_APT") != "1", reason="only in a throwaway container"
+)
+HOST = Host(id="here", name="here", connection=Connection(address="localhost"))
+
+
+class Here:
+    async def open(self, host: Host) -> Here:
+        return self
+
+    async def __aenter__(self) -> Here:
+        return self
+
+    async def __aexit__(self, *exc: object) -> None: ...
+
+    async def run(self, command: str, *, timeout: float = 300, sudo: bool = False) -> CommandResult:
+        process = await asyncio.create_subprocess_shell(
+            command,
+            stdin=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        out, err = await asyncio.wait_for(process.communicate(), timeout)
+        return CommandResult(process.returncode or 0, out.decode(), err.decode())
+
+
+async def test_everything() -> None:
+    nothing: Any = None
+    ctx = PluginContext("apt", {}, nothing, nothing, Here(), get_logger("test"))  # type: ignore[arg-type]
+    plugin = AptPlugin(ctx)
+
+    async def do(action: str, **inputs: Any) -> Any:
+        result = await plugin.run_action(action, HOST, inputs)
+        print(action, inputs, result.message, result.output[-600:], sep="\n  ")
+        return result
+
+    assert (await do("check")).ok
+    state = plugin._state(HOST)
+    assert state is not None and state.versions()["dpkg"] and state.checked_at
+    assert any(p.auto for p in state.packages) and not all(p.auto for p in state.packages)
+
+    found = await plugin._search(HOST, "jq json")
+    assert found.ok
+    results = {f.name: f.candidate for f in plugin._searches[("here", "jq json")]}
+    assert results["jq"]
+    assert not (await plugin._search(HOST, "[")).ok  # not a valid expression
+
+    assert (await do("install", packages="jq", dry_run=True)).ok
+    assert "jq" not in plugin._states["here"].versions()
+    assert "Unknown" in (await do("install", packages="jq, libjq.")).message
+    assert (await do("install", packages="jq")).ok
+    versions = plugin._states["here"].versions()
+    assert versions["jq"] == results["jq"] and "libjq1" in versions
+
+    # jq needs libjq1: stops, unless dependents may go too.
+    refused = await do("remove", packages="libjq1")
+    assert not refused.ok and "jq" in refused.message
+    assert "jq" in plugin._states["here"].versions()
+    assert (
+        "Other packages that would go: jq"
+        in (await do("remove", packages="libjq1", dry_run=True)).message
+    )
+    assert (await do("remove", packages="jq", purge=True)).ok
+    assert "libjq1" in plugin._states["here"].unneeded
+    assert (await do("autoremove")).ok
+    assert "libjq1" not in plugin._states["here"].versions()
+    assert not (await do("remove", packages="dpkg", dependents=True)).ok  # essential
+
+    for mode in ("security", "upgrade", "full"):
+        assert (await do("apply", mode=mode, dry_run=True)).ok
+    pending = [u.package for u in plugin._states["here"].updates]
+    if pending:
+        auto = {p.name for p in plugin._states["here"].packages if p.auto}
+        result = await plugin.apply(HOST, PatchOptions(packages=pending[:1]))
+        assert result.success and pending[0] in [u.package for u in result.applied]
+        # Updating a dependency must not turn it into one that was asked for.
+        now = {p.name for p in plugin._states["here"].packages if p.auto}
+        assert (pending[0] in auto) == (pending[0] in now)
+    assert (await do("apply", mode="full")).ok
+    assert plugin._states["here"].updates == []

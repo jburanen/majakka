@@ -8,8 +8,8 @@ interfaces from :mod:`majakka.core.plugins.capabilities`.
 
 from __future__ import annotations
 
-from collections.abc import Callable
-from dataclasses import dataclass
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any, ClassVar, Protocol
 
@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field, model_validator
 
 from majakka.core.models import Host, ToastLevel
 from majakka.core.plugins.actions import ActionSpec
+from majakka.core.plugins.cache import MemoryCache, PluginCache
 from majakka.core.plugins.icons import Icon
 from majakka.core.plugins.os_types import OSTypeSpec
 from majakka.core.plugins.panels import ActionResult, PanelContent, PanelSpec
@@ -31,12 +32,12 @@ if TYPE_CHECKING:
 # Bump the major number on any breaking change to the plugin-facing API
 # (this package except manager.py, core/models.py, and PluginContext),
 # and the minor number when something is added.
-PLUGIN_API_VERSION = "5.0"
+PLUGIN_API_VERSION = "5.1"
 
 
 class PluginTier(StrEnum):
-    """Core plugins ship with Majakka and are expected to be present;
-    modular plugins are optional and may be bundled or third-party."""
+    """Core plugins ship with Majakka: they can be disabled, but not removed.
+    Modular plugins are optional. Those from elsewhere are always modular."""
 
     CORE = "core"
     MODULAR = "modular"
@@ -116,6 +117,22 @@ class ToastSender(Protocol):
     ) -> object: ...
 
 
+class JobStarter(Protocol):
+    async def __call__(
+        self,
+        action: str,
+        hosts: Iterable[Host] = (),
+        inputs: dict[str, Any] | None = None,
+    ) -> str: ...
+
+
+async def _no_jobs(
+    action: str, hosts: Iterable[Host] = (), inputs: dict[str, Any] | None = None
+) -> str:
+    """Used where there is no job engine, such as in a plugin's own tests."""
+    raise RuntimeError("there is no job engine here")
+
+
 def _no_toast(
     message: str, *, level: ToastLevel = ToastLevel.INFO, persistent: bool = False
 ) -> None:
@@ -140,6 +157,11 @@ class PluginContext:
     # Add an action the plugin started by itself to the activity log. Core already
     # records jobs, workflow steps and panel buttons.
     record: ActivityRecorder = _no_record
+    # Run one of the plugin's own actions as a job, and return the id of the job. Core
+    # calls run_action() for each host, and keeps the results and output.
+    start_job: JobStarter = _no_jobs
+    # Keeps data across restarts that the plugin can read again. See cache.py.
+    cache: PluginCache = field(default_factory=MemoryCache)
 
 
 class Plugin:
@@ -172,6 +194,14 @@ class Plugin:
         """
         raise NotImplementedError
 
+    async def panel_view(self, panel_id: str, view: dict[str, str]) -> PanelContent:
+        """Like panel(), for panels with ``Filters``: implement this one instead.
+
+        ``view`` has the values of the filters by name, as text. It is empty at first,
+        and comes from the browser: check it.
+        """
+        return await self.panel(panel_id)
+
     async def panel_action(
         self, panel_id: str, action: str, params: dict[str, str]
     ) -> ActionResult:
@@ -185,7 +215,7 @@ class Plugin:
     async def run_action(
         self, action: str, host: Host | None, inputs: dict[str, Any]
     ) -> ActionResult:
-        """Run a step of a workflow: an action declared with ``workflow=True``.
+        """Run an action: as a step of a workflow, or in a job from ``ctx.start_job()``.
 
         Called once per host, or once with ``host=None`` if the action does not use
         hosts. ``inputs`` was checked against the action's input fields; optional

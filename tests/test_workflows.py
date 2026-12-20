@@ -117,7 +117,8 @@ def _log(c: TestClient, log: str, area: str) -> list[dict[str, Any]]:
 
 def test_plugins_advertise_actions(client: TestClient, lab: LabPlugin) -> None:
     found = {a["label"]: a for a in client.get("/api/actions").json()}
-    assert {"apt.check", "apt.apply", "lab.rename", "lab.announce"} == found.keys()
+    assert {"apt.check", "apt.install", "lab.rename", "lab.announce"} <= found.keys()
+    assert "apt.search" not in found  # only for its page
     assert [i["name"] for i in found["lab.rename"]["inputs"]] == ["domain", "ttl"]
 
 

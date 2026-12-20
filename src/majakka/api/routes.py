@@ -71,12 +71,24 @@ async def list_plugins(rt: RuntimeDep) -> dict[str, Any]:
         "loaded": [
             {
                 **p.instance.manifest.model_dump(exclude={"config_schema"}),
+                "tier": p.tier,
                 "source": p.source,
                 "capabilities": sorted(p.capabilities),
                 "health": await p.instance.health(),
                 "tag": rt.host_use.tag(p.id) or None,
             }
             for p in rt.plugins.plugins.values()
+        ],
+        "disabled": [
+            {
+                "id": i,
+                "long_name": f.manifest.long_name,
+                "version": f.manifest.version,
+                "tier": f.tier,
+                "source": f.source,
+            }
+            for i, f in rt.plugins.found.items()
+            if i in rt.plugins.unwanted()
         ],
         "errors": [e.__dict__ for e in rt.plugins.errors],
     }
@@ -96,6 +108,24 @@ async def set_plugin_tag(plugin_id: str, body: TagRequest, rt: RuntimeDep) -> di
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
     return {"tag": rt.host_use.tag(plugin_id) or None}
+
+
+class EnabledRequest(BaseModel):
+    enabled: bool
+
+
+@router.put("/plugins/{plugin_id}/enabled")
+async def set_plugin_enabled(
+    plugin_id: str, body: EnabledRequest, rt: RuntimeDep
+) -> dict[str, bool]:
+    """Enable or disable a plugin. Takes effect at once, and is kept after a restart."""
+    if plugin_id not in rt.plugins.found:
+        raise HTTPException(404, "plugin not found")
+    try:
+        await rt.plugin_switch.set(plugin_id, body.enabled)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    return {"enabled": plugin_id in rt.plugins.plugins}
 
 
 class HostInfo(Host):

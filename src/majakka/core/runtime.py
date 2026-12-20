@@ -12,7 +12,7 @@ from majakka.core.auth.service import AuthService
 from majakka.core.bootstrap import BootstrapService
 from majakka.core.dashboard import DashboardService
 from majakka.core.db import Database
-from majakka.core.events import EventBus
+from majakka.core.events import EventBus, PluginEvents
 from majakka.core.host_keys import HostKeyService, endpoint
 from majakka.core.host_use import HostUse
 from majakka.core.inventory import InventoryService
@@ -20,6 +20,8 @@ from majakka.core.jobs import JobEngine
 from majakka.core.logbook import ActivityLog, AuditLog
 from majakka.core.models import Host
 from majakka.core.ping import PingMonitor
+from majakka.core.plugin_cache import DatabaseCache, purge
+from majakka.core.plugin_switch import PluginSwitch
 from majakka.core.plugins.base import PluginContext
 from majakka.core.plugins.manager import PluginManager
 from majakka.core.proxies import ProxyService
@@ -61,6 +63,7 @@ class Runtime:
     host_use: HostUse
     bootstrap: BootstrapService
     workflows: WorkflowService
+    plugin_switch: PluginSwitch
 
     @classmethod
     def build(cls, settings: Settings) -> Runtime:
@@ -100,12 +103,15 @@ class Runtime:
                 plugin_id=plugin_id,
                 config=config,
                 secrets=secrets,
-                events=events,
+                events=PluginEvents(events),
                 transports=transports,
                 logger=get_logger(f"majakka.plugin.{plugin_id}"),
                 toast=partial(toasts.add, plugin_id),
                 hosts=lambda: host_use.hosts_for(plugin_id),
                 record=partial(record, plugin_id),
+                # A function: the job engine does not exist yet here.
+                start_job=lambda *args, **kwargs: jobs.start_action(plugin_id, *args, **kwargs),
+                cache=DatabaseCache(db, plugin_id),
             )
 
         plugins = PluginManager(
@@ -162,6 +168,7 @@ class Runtime:
             host_use,
             BootstrapService(inventory, transports, host_keys, activity, access),
             WorkflowService(db, audit, plugins, inventory, host_use),
+            PluginSwitch(db, audit, plugins, inventory, jobs, settings.plugins),
         )
 
     async def start(self) -> None:
@@ -171,6 +178,8 @@ class Runtime:
         await self.proxies.load()
         await self.auth.init()
         await self.host_use.load()
+        await purge(self.db)
+        await self.plugin_switch.load()
         await self.plugins.load_all()
         await self.access.load()
         await self.inventory.refresh()

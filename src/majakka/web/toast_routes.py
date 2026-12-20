@@ -28,6 +28,7 @@ def toast_json(rt: Runtime, toast: Toast) -> dict[str, Any]:
         "message": toast.message,
         "level": toast.level.value,
         "persistent": toast.persistent,
+        "job": toast.job_id,
     }
 
 

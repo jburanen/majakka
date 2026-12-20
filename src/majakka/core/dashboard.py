@@ -130,18 +130,19 @@ class DashboardService:
                 found += [AvailablePanel(plugin_id, m.long_name, s) for s in m.panels]
         return {p.key: p for p in found}
 
-    async def content(self, panel: AvailablePanel) -> PanelContent:
+    async def content(
+        self, panel: AvailablePanel, view: dict[str, str] | None = None
+    ) -> PanelContent:
         async def load() -> Any:
             if panel.source == CORE:
                 return await self._core_panel(panel.spec.id)
-            return await self._plugins.plugins[panel.source].instance.panel(panel.spec.id)
+            plugin = self._plugins.plugins[panel.source].instance
+            return await plugin.panel_view(panel.spec.id, view or {})
 
         content = await self._guard(panel, load, PanelContent, PANEL_TIMEOUT)
-        for block in content.blocks:
-            if isinstance(block, Buttons):
-                for b in block.items:
-                    if b.action not in panel.spec.actions:
-                        raise PanelError(f"action {b.action!r} is not in PanelSpec.actions")
+        for b in content.buttons():
+            if b.action not in panel.spec.actions:
+                raise PanelError(f"action {b.action!r} is not in PanelSpec.actions")
         return content
 
     async def run_action(
@@ -162,6 +163,8 @@ class DashboardService:
         except PanelError:
             await self._activity.record(label, success=False, detail={"panel": panel.spec.title})
             raise
+        if result.job_id:
+            return result  # the job has its own entries, with the hosts
         # Values stay out of the log: core can't know whether one is sensitive.
         detail: dict[str, Any] = {"panel": panel.spec.title}
         if params:

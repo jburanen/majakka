@@ -7,6 +7,7 @@ max_concurrency: 5
 ssh_known_hosts: /config/known_hosts   # optional; host keys can be accepted in the web UI
 
 plugins:
+  # Only read at the first start: after that, use the Plugins page.
   # Empty `enabled` = load every discovered plugin.
   enabled: []
   disabled: []

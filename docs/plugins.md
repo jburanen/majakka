@@ -17,8 +17,8 @@ class MyPlugin(Plugin):
         long_name="My plugin",  # everywhere else; may be the same
         icon='<path d="M4 12h16M12 4v16"/>',  # see "The icon"
         version="0.1.0",
-        tier=PluginTier.MODULAR,  # or CORE for plugins that ship as core features
-        api_version="5.0",  # PLUGIN_API_VERSION this was written for
+        tier=PluginTier.MODULAR,  # CORE is only for plugins that ship with Majakka
+        api_version="5.1",  # PLUGIN_API_VERSION this was written for
         requires=[],  # other plugin ids that must load first
         uses_hosts=True,  # only if it works with hosts
         default_tag="my-tag",  # optional, see "Using hosts"
@@ -52,6 +52,18 @@ The short name has up to 24 letters, digits, `-` or `_`. A plugin does not load 
 another one has the same short name, or if it is the first part of one of Majakka's own
 [log names](architecture.md#logs), such as `host` or `auth`.
 
+### Doing the same as another plugin
+
+A plugin may do the same work as another one, also as a core plugin. Give it its own `id`:
+the ids of core plugins cannot be taken. Users can then disable the one they do not want on
+the Plugins page.
+
+- With the same short name or the same OS types, only one of the two can be enabled. The
+  other one loads as soon as the first is disabled. With names of their own, both can be used.
+- The same `default_tag` is fine. Both then claim the same hosts, so if both are enabled,
+  both work on them.
+- Workflows refer to plugins by id. Those that use the other plugin need to be edited.
+
 ## The icon
 
 Every plugin needs an `icon`. It stands for the plugin in the sidebar and on the Hosts page.
@@ -69,6 +81,8 @@ in the colour of the text, like its own icons. Allowed are the shapes `path`, `c
 | `ctx.transports` | `await ctx.transports.open(host)` returns a `Transport`. Use it as `async with`, then `await t.run(cmd, sudo=True)`. On Windows hosts, `cmd` is PowerShell and `sudo` has no effect |
 | `ctx.hosts()` | The hosts this plugin is to use now, see [Using hosts](#using-hosts) |
 | `ctx.record` | `await record(action, host=None, success=True, **detail)` adds an entry to the activity log, see [Actions](#actions) |
+| `ctx.start_job` | `await start_job(action, hosts, inputs)` runs one of the plugin's actions as a job and returns its id, see [Jobs](#jobs) |
+| `ctx.cache` | `await get(key)`, `set(key, value)`, `delete(key)` and `keys()`, see [Cache](#cache) |
 | `ctx.events` | `subscribe(prefix, handler)`, `await publish(Event(...))` |
 | `ctx.toast` | `toast(message, level=ToastLevel.INFO, persistent=False)` shows a short message in the web UI, see [Toasts](#toasts) |
 | `ctx.logger` | structlog logger bound to the plugin id |
@@ -132,6 +146,32 @@ async def run_action(self, action, host, inputs):
   event. The action must be in the manifest. Inputs and messages are
   logged, so never put secrets in them.
 - A patch provider must list the actions `check` and `apply`.
+
+## Jobs
+
+Use a job for anything that takes longer than a few seconds, or that has output someone
+may want to read. A plugin can start its own actions, on hosts it is set to use:
+
+```python
+async def panel_action(self, panel_id, action, params):
+    job = await self.ctx.start_job("install", self.ctx.hosts(), {"packages": "htop"})
+    return ActionResult(message="Started.", job_id=job)  # the message links to the job
+```
+
+Core checks the inputs against the action's fields, calls `run_action()` for each host with
+the usual limits, and keeps the results on the Jobs page. The job is in the name of the user
+who pressed the button. The action needs no `workflow=True`. Mistakes raise `ValueError`.
+Never start a job from `panel()` or `panel_view()`: read-only users can load those.
+
+## Cache
+
+`ctx.cache` keeps data that the plugin can read again from where it came from, so that it
+is there after a restart. `get()` returns `None` or an entry with `value` and `updated_at`.
+
+- Values are what JSON can hold, up to 4 MB each and 100 MB for the plugin. Beyond that,
+  `set()` raises `ValueError`.
+- Entries that were not written for 90 days are deleted. Never keep the only copy of
+  something here, and never a secret.
 
 ## A page in the sidebar
 
@@ -263,6 +303,25 @@ disappear. They return to the same users' dashboards when it is enabled again.
 | `Chart` | `line`, `area` or `bar` graph (bars can be stacked), up to 8 series |
 | `Diagram` | Boxes joined by arrows, laid out left to right |
 | `Buttons` | Buttons that call `panel_action()`, with an optional question first |
+| `Filters` | Fields that choose what the panel shows, see below |
+| `Form` | Fields with a button. `panel_action()` gets the values in `params`, as text (`"true"` or `"false"` for `BOOL`) |
+
+**Long tables:** pass all rows, with `search=True` and `page_size=50`. Core searches and
+pages them, and sends only the visible rows to the browser.
+
+**Selecting rows:** give a `Table` buttons in `select`, and a unique key for each row in
+`keys`. `panel_action()` gets the keys of the ticked rows in `params["selected"]`, one per line.
+
+**Filters:** implement `panel_view(panel_id, view)` instead of `panel(panel_id)`. `view` has
+the values by name, as text, and is empty at first. Return each field with its current value
+as `default`. After an action, `ActionResult(view={...})` sets them.
+
+```python
+async def panel_view(self, panel_id, view):
+    size = view.get("size") if view.get("size") in SIZES else "all"
+    field = InputField(name="size", label="Size", type="select", choices=SIZES, default=size)
+    return PanelContent(blocks=[Filters(fields=[field]), self._table(size)])
+```
 
 Panels return data, never HTML. Majakka draws it, so it follows the user's
 theme and text from a host cannot inject anything. A new block type is a core
@@ -306,7 +365,7 @@ per plugin, and are gone after a restart.
 
 - Import only from `majakka.core.plugins` and `majakka.core.models`.
 - Never log secret values, and never put them in a `PatchResult` or an `Event`.
-- Validate anything that goes into a shell command (see `_SAFE_PKG` in the
+- Validate anything that goes into a shell command (see `SAFE_PACKAGE` in the
   apt plugin). Quote everything else with `shlex.quote`.
 - Use the platform's own tools or API. Don't copy packages around yourself.
 - If a plugin fails, it should raise or return a failed result. It must
@@ -318,8 +377,9 @@ per plugin, and are gone after a restart.
 - **Pip package:** declare `[project.entry-points."majakka.plugins"]` in your own package.
 - **Drop-in:** put the package directory in the `/plugins` volume.
 
-Choose which plugins load in `majakka.yaml`, using `plugins.enabled` and
-`plugins.disabled`.
+Enable and disable plugins on the **Plugins** page. It takes effect at once: core calls
+`teardown()`, ends event subscriptions and removes the plugin's pages and API routes.
+Enabling makes a new instance and calls `setup()`. A newly installed plugin needs a restart.
 
 ## Host prerequisites (SSH-based providers)
 

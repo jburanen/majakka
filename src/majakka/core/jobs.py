@@ -1,8 +1,8 @@
 """Job engine: runs operations on hosts with bounded concurrency, records the
 results, writes the activity log, and emits events.
 
-A job is either one operation on a set of hosts (check for updates, apply them),
-or a run of a workflow: actions of plugins, in order.
+A job is one operation on a set of hosts (check for updates, apply them), a run of a
+workflow (actions of plugins, in order), or one action that a plugin started itself.
 
 Initial implementation runs jobs in-process with asyncio. The interface is
 kept narrow so a separate worker container / queue can replace it later.
@@ -11,8 +11,10 @@ kept narrow so a separate worker container / queue can replace it later.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import uuid
-from collections.abc import Coroutine
+from collections import Counter
+from collections.abc import Coroutine, Iterable, Iterator
 from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Any
@@ -21,9 +23,10 @@ from majakka.core.db import Database, JobRecord
 from majakka.core.events import EventBus
 from majakka.core.host_use import HostUse
 from majakka.core.inventory import InventoryService
-from majakka.core.logbook import ActivityLog
+from majakka.core.logbook import ActivityLog, current_actor
 from majakka.core.models import Event, Host, PatchOptions
 from majakka.core.os_types import check
+from majakka.core.plugins.base import Plugin
 from majakka.core.plugins.capabilities import Capability, PatchProvider
 from majakka.core.plugins.manager import PluginManager
 from majakka.core.plugins.panels import ActionResult
@@ -37,6 +40,7 @@ NO_PROVIDER = (
     "host, or give the host the plugin's tag."
 )
 WORKFLOW_RUN = "workflow.run"  # JobRecord.kind of workflows
+PLUGIN_RUN = "plugin.run"  # JobRecord.kind of actions that plugins started
 MAX_OUTPUT = 20_000  # characters kept per action and host
 Outcome = dict[str, Any]
 
@@ -60,6 +64,8 @@ JOB_KINDS = {JobKind.PATCH_CHECK: "Check for updates", JobKind.PATCH_APPLY: "App
 def job_title(job: JobRecord) -> str:
     if job.kind == WORKFLOW_RUN:
         return f"Workflow: {job.params['workflow']['name']}"
+    if job.kind == PLUGIN_RUN:
+        return str(job.params["title"])
     return JOB_KINDS[JobKind(job.kind)] if job.kind in JOB_KINDS else job.kind
 
 
@@ -82,6 +88,7 @@ class JobEngine:
         self._activity = activity
         self._sem = asyncio.Semaphore(max_concurrency)
         self._tasks: set[asyncio.Task[None]] = set()
+        self._working: Counter[str] = Counter()  # plugin id -> running actions
 
     async def submit(
         self, kind: JobKind, host_ids: list[str], params: dict[str, Any], actor: str
@@ -108,8 +115,59 @@ class JobEngine:
             actor=actor,
             detail={"steps": len(workflow.steps), "hosts": params["hosts"]},
         )
-        self._start(self._run_steps(job_id, workflow.steps))
+        self._start(self._run_steps(job_id, WORKFLOW_RUN, workflow.steps))
         return job_id
+
+    async def start_action(
+        self,
+        plugin_id: str,
+        action: str,
+        hosts: Iterable[Host] = (),
+        inputs: dict[str, Any] | None = None,
+    ) -> str:
+        """For ``ctx.start_job()``: a plugin runs one of its own actions. Its mistakes
+        are ValueErrors, and so are inputs that do not fit the action's fields."""
+        plugin = self._plugins.plugins[plugin_id].instance
+        m = plugin.manifest
+        spec = m.action(action)
+        if spec is None:
+            raise ValueError(f"{action!r} is not in the plugin's actions")
+        if type(plugin).run_action is Plugin.run_action:
+            raise ValueError("the plugin does not implement run_action()")
+        host_ids = list(dict.fromkeys(h.id for h in hosts))
+        if spec.uses_hosts != bool(host_ids):
+            raise ValueError("choose a host" if spec.uses_hosts else "this action uses no hosts")
+        usable = {h.id for h in self._host_use.hosts_for(plugin_id)}
+        if not_its := sorted(set(host_ids) - usable):
+            raise ValueError(f"the plugin is not set to use these hosts: {', '.join(not_its)}")
+        checked = check(spec.inputs, spec.name, inputs or {}, [])
+        if checked.errors:
+            raise ValueError(" ".join(checked.errors))
+        step = StepSpec(plugin=plugin_id, action=action, hosts=host_ids, inputs=checked.settings)
+        actor = current_actor()
+        params = {"title": spec.name, "hosts": host_ids, "steps": [step.model_dump()]}
+        job_id = await self._create(PLUGIN_RUN, params, actor)
+        await self._activity.record(
+            "job.start",
+            subject=self._label(step),
+            job=job_id,
+            actor=actor,
+            detail={"hosts": host_ids, **checked.settings},
+        )
+        self._start(self._run_steps(job_id, PLUGIN_RUN, [step]))
+        return job_id
+
+    def is_working(self, plugin_id: str) -> bool:
+        """An action of the plugin is running in a job now."""
+        return self._working[plugin_id] > 0
+
+    @contextlib.contextmanager
+    def _work(self, plugin_id: str) -> Iterator[None]:
+        self._working[plugin_id] += 1
+        try:
+            yield
+        finally:
+            self._working[plugin_id] -= 1
 
     async def _create(self, kind: str, params: dict[str, Any], actor: str) -> str:
         job_id = str(uuid.uuid4())
@@ -154,11 +212,13 @@ class JobEngine:
                     assert hasattr(provider, "manifest")
                     label = f"{provider.manifest.short_name}.{kind.split('.')[1]}"
                     if kind is JobKind.PATCH_CHECK:
-                        updates = await provider.check(host)
+                        with self._work(provider.manifest.id):
+                            updates = await provider.check(host)
                         detail["updates"] = len(updates)
                         outcome = {"ok": True, "pending": [u.model_dump() for u in updates]}
                     else:
-                        result = await provider.apply(host, PatchOptions(**params))
+                        with self._work(provider.manifest.id):
+                            result = await provider.apply(host, PatchOptions(**params))
                         outcome = {"ok": result.success, "result": result.model_dump()}
                         if result.error:
                             detail["reason"] = result.error[:300]
@@ -181,7 +241,7 @@ class JobEngine:
         await self._finish(job_id, kind, _status([r["ok"] for r in results.values()]), results)
 
     # ------------------------------------------------------------------ workflows
-    async def _run_steps(self, job_id: str, steps: list[StepSpec]) -> None:
+    async def _run_steps(self, job_id: str, kind: str, steps: list[StepSpec]) -> None:
         """One step after the other. After one that failed anywhere, the rest is skipped."""
         done: list[dict[str, Any]] = [
             {"action": self._label(s), "name": self._name(s), "status": "queued", "hosts": {}}
@@ -198,10 +258,12 @@ class JobEngine:
             done[number] = {**done[number], "status": "running"}
             await self._update(job_id, results={"steps": done})
             if step.hosts:
-                outcomes = await asyncio.gather(*(self._act(job_id, step, h) for h in step.hosts))
+                outcomes = await asyncio.gather(
+                    *(self._act(job_id, kind, step, h) for h in step.hosts)
+                )
                 found = {"hosts": dict(zip(step.hosts, outcomes, strict=True))}
             else:
-                outcomes = [await self._act(job_id, step, None)]
+                outcomes = [await self._act(job_id, kind, step, None)]
                 found = {"outcome": outcomes[0]}
             status = _status([o["ok"] for o in outcomes])
             failed = status is not JobStatus.SUCCEEDED
@@ -212,7 +274,7 @@ class JobEngine:
             overall = JobStatus.FAILED
         else:
             overall = JobStatus.PARTIAL
-        await self._finish(job_id, WORKFLOW_RUN, overall, {"steps": done})
+        await self._finish(job_id, kind, overall, {"steps": done})
 
     def _label(self, step: StepSpec) -> str:
         plugin = self._plugins.get(step.plugin)
@@ -223,12 +285,12 @@ class JobEngine:
         spec = plugin.manifest.action(step.action) if plugin else None
         return spec.name if spec else step.action
 
-    async def _act(self, job_id: str, step: StepSpec, host_id: str | None) -> Outcome:
+    async def _act(self, job_id: str, kind: str, step: StepSpec, host_id: str | None) -> Outcome:
         """Run a step on one host, or without one. Never raises."""
         host = self._inventory.get(host_id) if host_id else None
         async with self._sem:
             try:
-                result = await self._run_action(step, host_id, host)
+                result = await self._run_action(kind, step, host_id, host)
                 outcome: Outcome = {
                     "ok": result.ok,
                     "message": result.message,
@@ -252,12 +314,12 @@ class JobEngine:
         return outcome
 
     async def _run_action(
-        self, step: StepSpec, host_id: str | None, host: Host | None
+        self, kind: str, step: StepSpec, host_id: str | None, host: Host | None
     ) -> ActionResult:
-        # Everything may have changed since the workflow was saved.
+        # Everything may have changed since the workflow was saved or the job started.
         plugin = self._plugins.get(step.plugin)
         spec = plugin.manifest.action(step.action) if plugin else None
-        if plugin is None or spec is None or not spec.workflow:
+        if plugin is None or spec is None or (kind == WORKFLOW_RUN and not spec.workflow):
             raise _NotPossible(f"No enabled plugin offers {step.plugin}.{step.action}.")
         if spec.uses_hosts != (host_id is not None):
             raise _NotPossible("Choose the hosts of this step again.")
@@ -271,8 +333,9 @@ class JobEngine:
         checked = check(spec.inputs, spec.name, step.inputs, [])
         if checked.errors:
             raise _NotPossible(" ".join(checked.errors))
-        async with asyncio.timeout(spec.timeout_seconds):
-            result: Any = await plugin.run_action(spec.short_name, host, checked.settings)
+        with self._work(step.plugin):
+            async with asyncio.timeout(spec.timeout_seconds):
+                result: Any = await plugin.run_action(spec.short_name, host, checked.settings)
         if not isinstance(result, ActionResult):
             raise TypeError(f"returned {type(result).__name__}, not ActionResult")
         return result

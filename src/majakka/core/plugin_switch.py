@@ -1,0 +1,82 @@
+"""Enabling and disabling plugins in the web UI or API. Takes effect at once."""
+
+from __future__ import annotations
+
+import asyncio
+
+from majakka.config import PluginSettings
+from majakka.core.db import Database
+from majakka.core.inventory import InventoryService
+from majakka.core.jobs import JobEngine
+from majakka.core.logbook import AuditLog
+from majakka.core.plugins.manager import PluginManager
+from majakka.log import get_logger
+
+log = get_logger(__name__)
+
+SETTING = "plugins_disabled"  # a list of plugin ids
+
+
+class PluginSwitch:
+    def __init__(
+        self,
+        db: Database,
+        audit: AuditLog,
+        plugins: PluginManager,
+        inventory: InventoryService,
+        jobs: JobEngine,
+        configured: PluginSettings,
+    ) -> None:
+        self._db = db
+        self._audit = audit
+        self._plugins = plugins
+        self._inventory = inventory
+        self._jobs = jobs
+        self._configured = configured
+        self._changing = asyncio.Lock()
+
+    async def load(self, *, save: bool = True) -> None:
+        """Before the plugins load. Takes over the configuration file once."""
+        disabled = await self._db.get_setting(SETTING)
+        if disabled is None:
+            if not (self._configured.enabled or self._configured.disabled):
+                return
+            self._plugins.discover()
+            disabled = sorted(self._plugins.unwanted() | set(self._configured.disabled))
+            if save:
+                await self._db.set_setting(SETTING, disabled)
+                log.info("settings.imported", setting=SETTING, value=disabled)
+        self._plugins.disable_only(disabled)
+
+    async def set(self, plugin_id: str, enabled: bool) -> None:
+        """Raises ValueError, with a message for the user, if it cannot be disabled, or
+        if it does not load. In that last case it stays enabled."""
+        async with self._changing:
+            found = self._plugins.found[plugin_id]
+            was = plugin_id not in self._plugins.unwanted()
+            if enabled:
+                await self._plugins.enable(plugin_id)
+            else:
+                if self._jobs.is_working(plugin_id):
+                    raise ValueError(
+                        f"{found.manifest.long_name} is working on a job. Try again later."
+                    )
+                await self._plugins.disable(plugin_id)
+            saved = set(await self._db.get_setting(SETTING, []))
+            new = saved - {plugin_id} if enabled else saved | {plugin_id}
+            await self._db.set_setting(SETTING, sorted(new))
+            # Its hosts and OS types come or go with it.
+            await self._inventory.refresh()
+        if was != enabled:
+            state = {True: "enabled", False: "disabled"}
+            await self._audit.record(
+                "settings.edit",
+                f"Plugin {found.manifest.short_name}",
+                old=state[was],
+                new=state[enabled],
+            )
+        if enabled and plugin_id not in self._plugins.plugins:
+            reasons = [e.error for e in self._plugins.errors if e.name == plugin_id]
+            raise ValueError(
+                f"{found.manifest.long_name} is enabled, but did not load: {' '.join(reasons)}"
+            )

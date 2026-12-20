@@ -43,6 +43,7 @@ class InputField(BaseModel):
     choices: dict[str, str] = Field(default_factory=dict)  # SELECT: value -> label
     min: int | None = None  # NUMBER
     max: int | None = None
+    max_length: int = Field(default=1000, ge=1, le=20_000)  # TEXT, in characters
     # Only asked for (and required) when earlier SELECT fields have these values.
     when: dict[str, str] = Field(default_factory=dict)
 

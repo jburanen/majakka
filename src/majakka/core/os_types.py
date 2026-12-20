@@ -13,7 +13,6 @@ from majakka.core.plugins.fields import FieldType, InputField
 from majakka.core.plugins.manager import PluginManager
 from majakka.core.plugins.os_types import CORE_OS_TYPES, OSTypeSpec
 
-MAX_TEXT = 1000
 # Where Majakka can create its own account (bootstrap.py) -> longest account name.
 ACCOUNT_OS_TYPES = {"linux": 32, "windows": 20}
 MAX_SECRET = 64_000
@@ -118,7 +117,7 @@ def _plain(f: InputField, value: Any) -> str | int | bool:
         raise ValueError("enter text")
     if f.type is FieldType.SELECT and value not in f.choices:
         raise ValueError("choose one from the list")
-    if len(value) > MAX_TEXT or not value.isprintable():
+    if len(value) > f.max_length or not value.isprintable():
         raise ValueError("is too long or has characters that are not allowed")
     return value
 
