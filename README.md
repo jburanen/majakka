@@ -98,14 +98,14 @@ items are complete. Until then, changes are released as 0.1.x.
 ### v0.2: Core infrastructure
 | Status | Tier | Feature |
 |---|---|---|
-| 🚧 | core | Plugin management: enable, disable and configure plugins in the web UI (so far: enable, disable, tag) |
+| 🚧 | core | Plugin management: enable, disable and configure plugins in the web UI (so far: enable, disable, the tag that claims hosts, the refresh schedule) |
 | 📋 | core | Authentication: API tokens for automation and scripts, scoped to a role |
 | 📋 | core | Authentication: optional role per plugin, still mapped from groups |
 | 📋 | core | Notifications: choose which events go to which notifier |
 | 📋 | core | Incoming webhooks: verified endpoints that plugins can subscribe to |
 | 🚧 | core | System settings page, for administrators (so far: title, session length, host refresh, time zone, log level, trusted reverse proxies) |
 | 📋 | core | User settings page: each user's own profile and preferences |
-| 🚧 | core | Fact gathering: OS family/version, kernel, uptime, reboot-required (so far: OS version, uptime) |
+| 🚧 | core | Fact gathering: OS family/version, kernel, uptime, reboot-required (so far: OS and version, uptime, and whether login, sudo and ping work; plugins get them in `Host.facts`) |
 | 📋 | core | Scheduler for recurring jobs, workflows and maintenance windows |
 | 📋 | core | Health-check framework, plus status history with retention limits |
 | 📋 | core | Live UI updates (SSE/WebSocket) |
@@ -117,7 +117,7 @@ items are complete. Until then, changes are released as 0.1.x.
 | 📋 | modular | Windows patch provider (WinRM / OpenSSH + PSWindowsUpdate) |
 | 📋 | core | Patch policies per group/tag (security-only, auto-reboot, ordering, serial vs parallel) |
 | 📋 | core | Pre/post hooks per job (snapshot, drain, health gate) |
-| 🚧 | core | Dashboard panels for: last patched, failures (done for apt: pending updates, reboot-required) |
+| 🚧 | core | Dashboard panels for: last patched, failures (so far: hosts, unreachable hosts, operating systems and plugin usage on the Hosts page; for apt: pending updates by type, size, host and OS version, reboot-required) |
 | 📋 | modular | Notifiers: email (SMTP), ntfy, Gotify, Discord/Slack webhooks |
 
 ### v0.4: Monitoring and oversight
