@@ -9,7 +9,7 @@ from sqlalchemy import select
 
 from majakka import __version__
 from majakka.api.deps import current_actor, get_runtime
-from majakka.core.access import AccessStatus, HostAccess
+from majakka.core.access import AccessStatus, HostAccess, Uptime
 from majakka.core.auth.models import Principal, Role
 from majakka.core.bootstrap import BootstrapRequest
 from majakka.core.db import ActivityRecord, AuditRecord, JobRecord
@@ -132,7 +132,9 @@ async def set_plugin_enabled(
 class HostInfo(Host):
     ping_status: PingStatus | None = None  # null: not pinged
     access_status: AccessStatus  # last known: whether Majakka's own login works
-    sudo_status: AccessStatus  # last known: whether that account can use sudo
+    sudo_status: AccessStatus  # last known: the same for sudo, or administrator rights on Windows
+    uptime: Uptime | None = None  # as last read, null: not read yet
+    os: str | None = None  # name and version as last read, such as "Ubuntu 24.04"
     needs_credentials: bool
     used_by: list[str]  # plugin ids: chosen on the host, or claimed by tag
 
@@ -143,6 +145,8 @@ def _info(rt: Runtime, host: Host) -> HostInfo:
         ping_status=rt.pings.status(host),
         access_status=rt.access.status(host),
         sudo_status=rt.access.sudo_status(host),
+        uptime=rt.access.uptime(host),
+        os=rt.access.os(host) or None,
         needs_credentials=rt.inventory.needs_credentials(host),
         used_by=rt.host_use.plugins_for(host),
     )
@@ -169,8 +173,8 @@ async def refresh_hosts(rt: RuntimeDep) -> dict[str, int]:
 
 @router.post("/hosts/test-access")
 async def test_access(rt: RuntimeDep) -> dict[str, HostAccess]:
-    """Sign in to every host that has a login, and try sudo. Returns what this test
-    found by host id. The hosts themselves show the last known state."""
+    """Sign in to every host that has a login, read its uptime and OS, and try sudo. Returns
+    what this test found by host id. The hosts themselves show the last known state."""
     return await rt.access.test_all()
 
 

@@ -32,7 +32,7 @@ def _switch_user(client: TestClient, username: str, password: str) -> None:
 def test_transient_toast_is_shown_once(client: TestClient, apt: PluginContext) -> None:
     apt.toast("Scan finished.", level=ToastLevel.SUCCESS)
     (toast,) = _toasts(client)
-    assert toast["message"] == "Scan finished." and toast["source"] == "APT (Debian/Ubuntu)"
+    assert toast["message"] == "Scan finished." and toast["source"] == "Debian APT"
     assert (toast["level"], toast["persistent"]) == ("success", False)
     assert _toasts(client, after=toast["id"]) == []
 

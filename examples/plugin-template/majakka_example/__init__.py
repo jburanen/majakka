@@ -34,7 +34,7 @@ from majakka.core.plugins import (
 class ExamplePlugin(Plugin):
     manifest = PluginManifest(
         id="example",
-        short_name="example",  # in the sidebar, and in the logs as "example.clear"
+        short_name="example",  # in the logs, as "example.clear"
         long_name="Example plugin",
         # Required: SVG shapes on a 24x24 grid, drawn as outlines in the text colour.
         icon='<path d="M12 4l2.4 5 5.6.8-4 3.9.9 5.5-4.9-2.6-4.9 2.6.9-5.5-4-3.9 5.6-.8z"/>',

@@ -1,4 +1,4 @@
-# APT (Debian/Ubuntu)
+# Debian APT
 
 Finds, installs, updates and removes packages with apt on Debian, Ubuntu and derivatives
 such as Proxmox VE. It is a core plugin: it ships with Majakka, and can be disabled.
@@ -15,7 +15,7 @@ such as Proxmox VE. It is a core plugin: it ships with Majakka, and can be disab
 
 | Panel | What it does |
 |---|---|
-| Two rings | All pending updates: for security or not, and major, minor, patch or other. Click a part to filter the table of hosts, and again to clear it |
+| Security, Update Type | Two rings of all pending updates: for security or not, and major, minor, patch or other. Click a part to filter the table of hosts, and again to clear it |
 | apt hosts | The number of hosts, of those with updates, and of those with security updates |
 | Pending apt updates | Every host with its updates, whether it needs a restart, and whether Ubuntu Pro is enabled (blank if it is not Ubuntu) |
 | apt updates | Install all updates, only those for security, or the ones you select, on one host or all |

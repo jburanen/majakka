@@ -19,6 +19,20 @@
     <input id="f-hours" type="number" name="session_hours" min="1" max="{{ max_hours }}" value="{{ session_hours }}" required aria-describedby="h-hours">
   </div>
   <div class="setting">
+    <div><label for="f-refresh">Host refresh</label>
+      <p class="help" id="h-refresh">When to update the access, uptime and OS version of all hosts, as in crontab: <code>minute hour day month weekday</code>.
+        <code>0 1 * * *</code> is daily at 1:00, <code>0 */6 * * *</code> every 6 hours. At least {{ min_minutes }} minutes apart.
+        Next: {{ next_refresh | local_time }}.</p></div>
+    <input id="f-refresh" type="text" name="host_refresh" value="{{ host_refresh }}" placeholder="{{ default_refresh }}" autocomplete="off" spellcheck="false" aria-describedby="h-refresh">
+  </div>
+  <div class="setting">
+    <div><label for="f-zone">Time zone</label>
+      <p class="help" id="h-zone">For the schedule above. Times on pages are in your browser's time zone.</p></div>
+    <select id="f-zone" name="time_zone" aria-describedby="h-zone">
+      {% for z in time_zones %}<option value="{{ z }}" {% if z == time_zone %}selected{% endif %}>{{ z }}</option>{% endfor %}
+    </select>
+  </div>
+  <div class="setting">
     <div><label for="f-level">Log level</label>
       <p class="help" id="h-level">What goes to the container log. Debug writes a lot. The audit log is not affected.</p></div>
     <select id="f-level" name="log_level" aria-describedby="h-level">

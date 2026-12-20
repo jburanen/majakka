@@ -210,7 +210,7 @@ class JobEngine:
                     outcome: Outcome = {"ok": False, "error": NO_PROVIDER}
                 else:
                     assert hasattr(provider, "manifest")
-                    label = f"{provider.manifest.short_name}.{kind.split('.')[1]}"
+                    label = provider.manifest.log_name(kind.split(".")[1])
                     if kind is JobKind.PATCH_CHECK:
                         with self._work(provider.manifest.id):
                             updates = await provider.check(host)
@@ -278,7 +278,9 @@ class JobEngine:
 
     def _label(self, step: StepSpec) -> str:
         plugin = self._plugins.get(step.plugin)
-        return f"{plugin.manifest.short_name if plugin else step.plugin}.{step.action}"
+        if plugin is None:
+            return f"{step.plugin}.{step.action}"
+        return plugin.manifest.log_name(step.action)
 
     def _name(self, step: StepSpec) -> str:
         plugin = self._plugins.get(step.plugin)

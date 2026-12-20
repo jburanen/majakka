@@ -86,7 +86,7 @@ class WorkflowService:
         for plugin_id, loaded in self._plugins.plugins.items():
             m = loaded.instance.manifest
             found += [
-                AvailableAction(plugin_id, m.long_name, f"{m.short_name}.{a.short_name}", a)
+                AvailableAction(plugin_id, m.long_name, m.log_name(a.short_name), a)
                 for a in m.actions
                 if a.workflow
             ]

@@ -188,7 +188,7 @@ class DashboardService:
         label = "inventory.refresh"
         if panel.source != CORE:
             m = self._plugins.plugins[panel.source].instance.manifest
-            label = f"{m.short_name}.{action}"
+            label = m.log_name(action)
         try:
             result = await self._guard(panel, run, ActionResult, ACTION_TIMEOUT)
         except PanelError:

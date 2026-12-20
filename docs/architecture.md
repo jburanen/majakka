@@ -34,6 +34,7 @@ src/majakka/
 │   ├── jobs.py          Job engine: patch jobs, workflow runs, actions plugins start
 │   ├── plugin_switch.py Enabling and disabling plugins
 │   ├── plugin_cache.py  The caches of plugins, in the database
+│   ├── schedule.py      The regular refresh of the hosts
 │   ├── events.py        Async pub/sub event bus
 │   ├── secrets.py       SecretStore (Docker secrets / vault / env), encrypted vault
 │   ├── auth/            Login methods (LDAP, OIDC, SAML, local), RBAC, AuthService
@@ -158,12 +159,21 @@ allowed, such as on Windows, the status is *unavailable* rather than *down*.
 
 **Access** (`core/access.py`) is whether Majakka's own login works on a host, and whether
 that account can use sudo. Each `ctx.transports.open()` updates the first. Creating a service
-account and the button to test access on the Hosts page update both. This is the last known state, stored in
+account, the refresh button of a host on the Hosts page and the regular refresh update both. This is the last known state, stored in
 the database. Only a login or sudo that the host refused counts as bad. If an attempt cannot
 tell, because the host is out of reach or its host key is not trusted, the earlier result
 stays and the attempt is added to it. A changed login or address starts over. OS types with
-another transport than SSH or WinRM have no state, and Windows has none for sudo. If a host
+another transport than SSH or WinRM have no state. On Windows, whether the account is an administrator takes the place of sudo. If a host
 presents another SSH key than the trusted one, that is kept too, until a key is accepted.
+
+The button and the refresh also read the **uptime** and the **name and version of the OS**, from
+`/proc/uptime` and `/etc/os-release` on Linux, and with PowerShell on Windows. What cannot be
+read stays as it was last read. The OS type is shown until the version is known.
+
+**Refresh** (`core/schedule.py`) does the same for all hosts that have a login on a schedule, daily at 1:00
+by default. **Settings → General** has the schedule, as a crontab expression, and its time zone,
+which is UTC until it is changed. Two runs are at least 15 minutes apart. Runs that were due while
+Majakka was not running are skipped.
 
 `InventorySource` plugins can supply more hosts. Those are read-only in
 Majakka, kept in memory and read again on every refresh. The bundled

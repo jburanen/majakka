@@ -103,9 +103,9 @@ items are complete. Until then, changes are released as 0.1.x.
 | 📋 | core | Authentication: optional role per plugin, still mapped from groups |
 | 📋 | core | Notifications: choose which events go to which notifier |
 | 📋 | core | Incoming webhooks: verified endpoints that plugins can subscribe to |
-| 🚧 | core | System settings page, for administrators (so far: title, session length, log level, trusted reverse proxies) |
+| 🚧 | core | System settings page, for administrators (so far: title, session length, host refresh, time zone, log level, trusted reverse proxies) |
 | 📋 | core | User settings page: each user's own profile and preferences |
-| 📋 | core | Fact gathering (OS family/version, kernel, uptime, reboot-required) |
+| 🚧 | core | Fact gathering: OS family/version, kernel, uptime, reboot-required (so far: OS version, uptime) |
 | 📋 | core | Scheduler for recurring jobs, workflows and maintenance windows |
 | 📋 | core | Health-check framework, plus status history with retention limits |
 | 📋 | core | Live UI updates (SSE/WebSocket) |
@@ -141,6 +141,7 @@ items are complete. Until then, changes are released as 0.1.x.
 | 💡 | modular | GitHub |
 | 💡 | modular | Windows Server |
 | 💡 | modular | Windows 11 |
+| 💡 | modular | Raspberry Pi |
 | 💡 | modular | TrueNAS, pfSense/OPNsense, UniFi, Synology appliance plugins |
 | 💡 | modular | Secret backends: HashiCorp Vault, 1Password, Bitwarden |
 | 💡 | modular | Inventory sources: NetBox, DHCP leases, Tailscale |

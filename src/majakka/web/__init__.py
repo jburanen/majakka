@@ -53,6 +53,16 @@ def local_time(value: datetime | None) -> str:
     return Markup('<time datetime="{}" data-local-time>{}</time>').format(machine, text)
 
 
+def duration(seconds: int) -> str:
+    """Its two largest units, such as "12d 4h"."""
+    minutes = seconds // 60
+    days, hours, minutes = minutes // 1440, minutes // 60 % 24, minutes % 60
+    if days:
+        return f"{days}d {hours}h"
+    return f"{hours}h {minutes}m" if hours else f"{minutes}m"
+
+
+templates.env.filters["duration"] = duration
 templates.env.filters["utc"] = utc_time
 templates.env.filters["local_time"] = local_time
 

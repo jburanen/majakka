@@ -61,12 +61,6 @@
 <figure class="block chart" data-chart="{{ b.model_dump_json() }}">
   <figcaption>{{ b.title }}{% if b.unit and b.kind != 'ring' %} <small class="muted">({{ b.unit }})</small>{% endif %}</figcaption>
   <div class="plot"></div>
-  <details><summary>Show as table</summary>
-    <div class="table-wrap"><table>
-      <thead><tr><th></th>{% for s in b.series %}<th>{{ s.name }}</th>{% endfor %}</tr></thead>
-      <tbody>{% for label in b.labels %}{% set i = loop.index0 %}<tr><td>{{ label }}</td>{% for s in b.series %}<td>{{ cell(s['values'][i]) }}</td>{% endfor %}</tr>{% endfor %}</tbody>
-    </table></div>
-  </details>
 </figure>
 {% elif b.type == 'diagram' %}
 {% set d = diagram_layout(b) %}

@@ -21,6 +21,7 @@ class NavItem:
     icon: str  # a name in templates/_icons.html
     role: Role = Role.READ_ONLY
     plugin: PluginManifest | None = None  # draw this plugin's icon instead
+    short: str = ""  # majakka.js shows this if the label does not fit
 
 
 @dataclass(frozen=True)
@@ -93,8 +94,8 @@ def nav_for(
         NavSection(s.label, tuple(i for i in s.entries if role >= i.role), s.key) for s in NAV
     )
     added = tuple(
-        NavItem(m.short_name, f"/plugins/{m.id}", "plugin", plugin=m)
-        for m in sorted(manifests, key=lambda m: m.short_name.lower())
+        NavItem(m.long_name, f"/plugins/{m.id}", "plugin", plugin=m, short=m.short_name)
+        for m in sorted(manifests, key=lambda m: m.long_name.lower())
         if m.sidebar and principal.can_read(m.id)
     )
     home = tuple(i for i in first.entries if i.href == HOME)

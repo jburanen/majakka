@@ -29,7 +29,7 @@
         {% for item in section.entries %}
         <a{% if section.key and item.href != '/' %} data-move{% endif %} class="nav-item" href="{{ item.href }}" title="{{ item.label }}"
            {%- if item == nav_active %} aria-current="page"{% endif %}>
-          {{ plugin_icon(item.plugin) if item.plugin else icon(item.icon) }}<span class="label">{{ item.label }}</span></a>
+          {{ plugin_icon(item.plugin) if item.plugin else icon(item.icon) }}<span class="label"{% if item.short %} data-short="{{ item.short }}"{% endif %}>{{ item.label }}</span></a>
         {% endfor %}
       </div>
       {% endfor %}

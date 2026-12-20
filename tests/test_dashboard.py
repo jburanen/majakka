@@ -312,7 +312,10 @@ def test_refresh_inventory_from_the_dashboard(client: TestClient) -> None:
 def test_plugins_can_have_a_page_in_the_sidebar(client: TestClient, demo: DemoPlugin) -> None:
     page = client.get("/plugins/demo").text
     assert page.count('aria-current="page"') == 1  # and not Plugins too
-    assert 'href="/plugins/demo" title="demo" aria-current="page"' in page
+    assert 'href="/plugins/demo" title="Demo plugin" aria-current="page"' in page
+    assert 'data-short="demo">Demo plugin<' in page
+    assert "<small>Demo plugin</small>" not in page  # only on the dashboard
+    assert "<small>Demo plugin</small>" in client.get("/").text
     assert "<h1>Demo plugin</h1>" in page and 'data-panel="demo/all"' in page
     assert client.get("/plugins/static_inventory").status_code == 404
     assert client.get("/plugins/nope").status_code == 404

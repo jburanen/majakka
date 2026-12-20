@@ -136,10 +136,10 @@ def _tags(text: str) -> set[str]:
 class AptPlugin(Plugin):
     manifest = PluginManifest(
         id="apt",
-        short_name="apt",
-        long_name="APT (Debian/Ubuntu)",
+        short_name="APT",
+        long_name="Debian APT",
         icon='<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9"/>',
-        version="0.3.0",
+        version="0.3.1",
         source_url="https://github.com/jburanen/majakka/tree/main/src/majakka/plugins/apt",
         description="Find, install, update and remove packages with apt over SSH.",
         tier=PluginTier.CORE,
@@ -206,13 +206,13 @@ class AptPlugin(Plugin):
         panels=[
             _overview(
                 "types",
-                "apt updates: security",
+                "Security",
                 "A ring of all pending updates: for security, or not.",
                 shares=["type", "size"],
             ),
             _overview(
                 "sizes",
-                "apt updates: major, minor, patch",
+                "Update Type",
                 "A ring of all pending updates, by how much the version changes.",
                 shares=["type", "size"],
             ),

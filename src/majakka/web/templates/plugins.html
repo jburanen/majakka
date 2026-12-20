@@ -34,7 +34,7 @@
         <td>{{ p.tier.value }}</td>
         <td>{% if loaded %}{% for c in loaded.capabilities | sort %}<span class="tag">{{ c.value | replace('_', ' ') }}</span>{% endfor %}{% endif %}
           {%- if m.panels %}<span class="tag">dashboard panel</span>{% endif %}</td>
-        <td>{% for a in m.actions %}<span class="tag" title="{{ a.name }}">{{ m.short_name }}.{{ a.short_name }}</span>{% else %}-{% endfor %}</td>
+        <td>{% for a in m.actions %}<span class="tag" title="{{ a.name }}">{{ m.log_name(a.short_name) }}</span>{% else %}-{% endfor %}</td>
         <td>{% if m.uses_hosts %}{% if plugin_tag(pid) %}<span class="tag">{{ plugin_tag(pid) }}</span>{% else %}<span class="muted">none</span>{% endif %}{% else %}-{% endif %}</td>
         <td class="mark">{% if m.source_url %}{% set site = source_site(m.source_url) %}<a class="source" href="{{ m.source_url }}" target="_blank" rel="noopener" title="Source on {{ site[1] }}" aria-label="Source of {{ m.long_name }} on {{ site[1] }}">{{ icon(site[0]) }}</a>{% else %}-{% endif %}</td>
         {% if principal.can_write() %}<td>{% if loaded and m.uses_hosts %}{{ icon_link('settings', 'Settings of ' ~ m.long_name, '/plugins/' ~ pid ~ '/settings') }}{% endif %}</td>{% endif %}

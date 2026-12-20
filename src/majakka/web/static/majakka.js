@@ -43,6 +43,19 @@
     sync();
   }
 
+  // The long name of a plugin in the sidebar, or its short one if that does not fit.
+  const fit = new ResizeObserver((entries) => {
+    for (const { target } of entries) {
+      if (target.clientWidth < 2) continue; // icons only
+      target.textContent = target.dataset.long;
+      if (target.scrollWidth > target.clientWidth) target.textContent = target.dataset.short;
+    }
+  });
+  for (const label of document.querySelectorAll(".nav-item [data-short]")) {
+    label.dataset.long = label.textContent;
+    fit.observe(label);
+  }
+
   // The order of the sidebar, within each section: drag the entries, or move them with the arrow keys.
   const tools = document.getElementById("nav-tools");
   if (tools) {

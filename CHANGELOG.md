@@ -10,6 +10,30 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.1.18] - 2026-12-19
+
+### Added
+- [core] The Hosts page shows the uptime of each Linux and Windows host, as it was when last read. Also in the API, as
+  `uptime`.
+- [core] All hosts are refreshed regularly: whether Majakka can sign in and use sudo, the uptime and the OS version. By
+  default that is daily at 1:00. The schedule under Settings, General is a crontab expression, with at least 15 minutes between two runs.
+- [core] The Hosts page shows the name and version of the OS, such as Ubuntu 24.04 or Windows 11 26H2, in place of the OS
+  type. Also in the API, as `os`.
+- [core] For Windows hosts, the Hosts page shows whether the account is an administrator. The column is now Sudo/Admin.
+- [core] Time zone for that schedule, under Settings, General. It is UTC until you change it.
+
+### Changed
+- [core] The button to test access to a host is now a refresh button, and also reads its uptime and OS version.
+- [core] The legend of a ring chart is below it, without numbers. They are in the tooltip of each part.
+- [modular:apt] 0.3.1: the panels with rings are called Security and Update Type, and the
+  plugin is called Debian APT, or APT for short. Its actions are still named `apt.check` and so on in the logs.
+- [core] On the dashboard, the name of the plugin is below the title of each of its panels.
+- [core] The sidebar shows the long name of a plugin if it fits, and otherwise the short one. Short names are in lower
+  case in the names of actions.
+
+### Removed
+- [core] The option to show a chart as a table.
+
 ## [0.1.17] - 2026-12-19
 
 ### Added

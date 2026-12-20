@@ -10,6 +10,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from majakka.core.auth.models import Principal, Role
 from majakka.core.proxies import ProxyMode
 from majakka.core.runtime import Runtime
+from majakka.core.schedule import DEFAULT_CRON, MIN_MINUTES, time_zones
 from majakka.core.system import DEFAULT_SUBTITLE, DEFAULT_TITLE, MAX_SESSION_HOURS, MAX_TITLE
 from majakka.log import LEVELS
 from majakka.web import render
@@ -47,22 +48,22 @@ async def settings(principal: Writer) -> Response:
 
 
 # ------------------------------------------------------------------ general
-async def _general(
-    request: Request, hours: str, level: str, title: str, subtitle: str, error: str = ""
-) -> Response:
+async def _general(request: Request, values: dict[str, str], error: str = "") -> Response:
+    """``values``: what the form shows, by the name of the field."""
     return await _section(
         request,
         "settings/general.html",
         error,
-        session_hours=hours,
+        **values,
         max_hours=MAX_SESSION_HOURS,
-        log_level=level,
         levels=LEVELS,
-        title=title,
-        subtitle=subtitle,
         default_title=DEFAULT_TITLE,
         default_subtitle=DEFAULT_SUBTITLE,
         max_title=MAX_TITLE,
+        default_refresh=DEFAULT_CRON,
+        min_minutes=MIN_MINUTES,
+        next_refresh=_rt(request).system.next_host_refresh(),
+        time_zones=time_zones(),
     )
 
 
@@ -71,10 +72,14 @@ async def general(request: Request, _: Writer) -> Response:
     system = _rt(request).system
     return await _general(
         request,
-        str(system.session_hours),
-        system.log_level,
-        system.own_title,
-        system.own_subtitle,
+        {
+            "session_hours": str(system.session_hours),
+            "log_level": system.log_level,
+            "title": system.own_title,
+            "subtitle": system.own_subtitle,
+            "host_refresh": system.host_refresh,
+            "time_zone": system.time_zone,
+        },
     )
 
 
@@ -82,14 +87,15 @@ async def general(request: Request, _: Writer) -> Response:
 async def save_general(request: Request, _: Writer) -> Response:
     await verify_csrf(request)
     form = await request.form()
-    raw, level = str(form.get("session_hours", "")).strip(), str(form.get("log_level", ""))
-    title, subtitle = str(form.get("title", "")), str(form.get("subtitle", ""))
+    names = ("session_hours", "log_level", "title", "subtitle", "host_refresh", "time_zone")
+    values = {name: str(form.get(name, "")) for name in names}
+    raw = values["session_hours"].strip()
     # isdecimal: int() would also take "1_0" or "+5". 0 is refused by save().
     hours = int(raw) if raw.isascii() and raw.isdecimal() and len(raw) < 6 else 0
     try:
-        await _rt(request).system.save(hours, level, title, subtitle)
+        await _rt(request).system.save(hours, *(values[n] for n in names[1:]))
     except ValueError as exc:
-        return await _general(request, raw, level, title, subtitle, str(exc))
+        return await _general(request, values, str(exc))
     flash(request, "Settings saved.", "success")
     return RedirectResponse("/settings/general", 303)
 

@@ -27,12 +27,12 @@ Python 3.12, FastAPI, asyncssh and SQLAlchemy, deployed with Docker Compose.
 
 - **Host**: a system with an OS that Majakka connects to. Never call it a target.
 - **OS type**: decides which settings a host needs. Plugins can add some.
-- **Plugin**: defines actions. Has a short name (sidebar, logs) and a long name
-  (everywhere else), and at most one tag that claims hosts.
+- **Plugin**: defines actions. Has a short name (logs, and the sidebar if the long one does not
+  fit) and a long name (everywhere else), and at most one tag that claims hosts.
 - **Workflow**: ordered plugin actions on one or more hosts.
 - **Audit log**: changes to Majakka and sign-ins. **Activity log**: actions on hosts.
   Entries are named `<area>.<verb>` (`host.add`), and those of plugins
-  `<plugin short name>.<action short name>` (`apt.check`). Keep both parts short and
+  `<plugin short name>.<action short name>` in lower case (`apt.check`). Keep both parts short and
   readable, and add core ones to `core/logbook.py`.
 
 ## Core vs modular

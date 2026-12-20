@@ -25,6 +25,7 @@ from majakka.core.plugin_switch import PluginSwitch
 from majakka.core.plugins.base import PluginContext
 from majakka.core.plugins.manager import PluginManager
 from majakka.core.proxies import ProxyService
+from majakka.core.schedule import HostRefresh
 from majakka.core.secrets import (
     HOST_VAULT,
     SecretStore,
@@ -64,6 +65,7 @@ class Runtime:
     bootstrap: BootstrapService
     workflows: WorkflowService
     plugin_switch: PluginSwitch
+    host_refresh: HostRefresh
 
     @classmethod
     def build(cls, settings: Settings) -> Runtime:
@@ -95,7 +97,7 @@ class Runtime:
                 raise ValueError(f"{action!r} is not in the plugin's actions")
             # Not the user of the request this may run in: the plugin acts by itself.
             await activity.record(
-                f"{m.short_name}.{action}", host, actor="system", success=success, detail=detail
+                m.log_name(action), host, actor="system", success=success, detail=detail
             )
 
         def context_factory(plugin_id: str, config: dict[str, Any]) -> PluginContext:
@@ -144,6 +146,8 @@ class Runtime:
             db, events, inventory, plugins, host_use, activity, settings.max_concurrency
         )
         system = SystemSettings(db, audit, settings)
+        host_refresh = HostRefresh(system, access)
+        system.on_reschedule = host_refresh.rescheduled
         auth = AuthService(db, auth_secrets, audit, settings.base_url, system)
         return cls(
             settings,
@@ -169,6 +173,7 @@ class Runtime:
             BootstrapService(inventory, transports, host_keys, activity, access),
             WorkflowService(db, audit, plugins, inventory, host_use),
             PluginSwitch(db, audit, plugins, inventory, jobs, settings.plugins),
+            host_refresh,
         )
 
     async def start(self) -> None:
@@ -186,8 +191,10 @@ class Runtime:
         self.audit.start()
         self.activity.start()
         self.pings.start()
+        self.host_refresh.start()
 
     async def stop(self) -> None:
+        await self.host_refresh.stop()
         await self.pings.stop()
         await self.activity.stop()
         await self.audit.stop()

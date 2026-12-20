@@ -5,6 +5,7 @@
 {% block head %}<script src="/static/dashboard.js?v={{ asset_version }}" defer></script>{% endblock %}
 
 {% block content %}
+{% macro plugin_of(p) %}{% if p.source != '_core' %}{{ p.source_name }}{% endif %}{% endmacro %}
 <div class="page-head">
   <h1>Dashboard</h1>
   {% call icon_button('pencil', 'Customize', type='button') %} id="customize"{% endcall %}
@@ -33,13 +34,13 @@
       {% if p.spec.description %}<span class="help">{{ p.spec.description }}</span>{% endif %}
       <span class="added">{{ icon('check') }}On your dashboard</span>
     </button>
-    <template data-template="{{ p.key }}">{{ shell(p, p.spec.width, p.spec.height) }}</template>
+    <template data-template="{{ p.key }}">{{ shell(p, p.spec.width, p.spec.height, by=plugin_of(p)) }}</template>
     {% endfor %}
   </div>
 </section>
 
 <div class="dashboard" id="dashboard" data-csrf="{{ csrf }}">
-  {% for item in layout %}{{ shell(available[item.panel], item.width, item.height, item) }}{% endfor %}
+  {% for item in layout %}{{ shell(available[item.panel], item.width, item.height, item, by=plugin_of(available[item.panel])) }}{% endfor %}
 </div>
 <p class="muted" id="no-panels" hidden>Your dashboard is empty. Choose <strong>Customize</strong> to add panels.</p>
 {% endblock %}

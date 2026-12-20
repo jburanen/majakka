@@ -16,6 +16,10 @@
 {% set hint = s.message ~ (' Tested ' ~ (s.checked_at | utc) ~ '.' if s.checked_at else '') ~ (' Last attempt ' ~ (s.attempted_at | utc) ~ ': ' ~ s.attempt if s.attempt else '') %}
 <span class="{{ look[0] }}" role="img" title="{{ hint }}" aria-label="{{ hint }}" data-local-title>{{ look[1] }}</span>
 {% endmacro %}
+{% macro uptime_text(u) %}
+{% if u %}<span title="Running since {{ u.since | utc }}. Read {{ u.checked_at | utc }}." data-local-title>{{ u.seconds | duration }}</span>
+{% else %}<span class="muted" title="Not read yet.">?</span>{% endif %}
+{% endmacro %}
 {% set writer = principal.can_write() %}
 <div class="page-head">
   <h1>Hosts</h1>
@@ -33,7 +37,7 @@
   {% if hosts %}
   <div class="table-wrap"><table>
     <thead><tr>
-      <th>Name</th><th class="mark">Ping</th><th class="mark">Svc Acct</th><th class="mark">Sudo</th><th class="mark">Host key</th><th>OS type</th><th>Address</th><th>Tags</th><th>Plugins</th><th>Source</th>{% if writer %}<th></th>{% endif %}
+      <th>Name</th><th class="mark">Ping</th><th class="mark">Svc Acct</th><th class="mark" title="sudo, or administrator rights on Windows">Sudo/Admin</th><th class="mark">Host key</th><th>Uptime</th><th>OS</th><th>Address</th><th>Tags</th><th>Plugins</th><th>Source</th>{% if writer %}<th></th>{% endif %}
     </tr></thead>
     <tbody>
     {% for t in hosts %}
@@ -46,7 +50,8 @@
         <td class="mark">{% if t.connection.transport == 'ssh' %}<a href="/hosts/{{ t.id }}/host-keys">
           {%- if t.connection.verify_host_key %}{{ last_known(host_key_status(t)) }}{% else %}<span class="muted" title="Host key checking is off for this host.">off</span>{% endif %}</a>
           {%- else %}{{ last_known(host_key_status(t)) }}{% endif %}</td>
-        <td>{{ os_label(t.os_type) }}</td>
+        <td class="nowrap">{% if can_test(t) %}{{ uptime_text(uptime(t)) }}{% else %}<span class="muted">-</span>{% endif %}</td>
+        <td class="nowrap">{% if os_name(t) %}{{ os_name(t) }}{% else %}<span class="muted" title="The version has not been read yet.">{{ os_label(t.os_type) }}</span>{% endif %}</td>
         <td><code>{{ t.connection.address }}{% if t.connection.port %}:{{ t.connection.port }}{% endif %}</code></td>
         <td>{% for g in t.tags + t.groups %}<span class="tag">{{ g }}</span>{% endfor %}</td>
         <td><span class="plugin-icons">
@@ -57,7 +62,7 @@
         <td>{{ t.source }}</td>
         {% if writer %}<td>{% if can_test(t) %}<form method="post" action="/hosts/{{ t.id }}/test-access">
           <input type="hidden" name="csrf" value="{{ csrf }}">
-          {{ icon_button('key', 'Test access to ' ~ t.name) }}</form>{% endif %}</td>{% endif %}
+          {{ icon_button('refresh', 'Refresh ' ~ t.name) }}</form>{% endif %}</td>{% endif %}
       </tr>
     {% endfor %}
     </tbody>

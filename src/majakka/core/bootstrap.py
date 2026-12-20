@@ -114,7 +114,7 @@ class BootstrapService:
         finally:
             self._busy.discard(host_id)
         # _verify() has just used it.
-        sudo = request.administrator and host.os_type == "linux"
+        sudo = request.administrator
         self._access.verified(saved, sudo=sudo)
         await self._activity.record("host.create_account", host, detail=detail)
         return saved

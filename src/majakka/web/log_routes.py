@@ -38,7 +38,7 @@ def _rt(request: Request) -> Runtime:
 
 def _plugin_actions(rt: Runtime) -> dict[str, str]:
     manifests = [p.instance.manifest for p in rt.plugins.plugins.values()]
-    return {f"{m.short_name}.{a.short_name}": a.name for m in manifests for a in m.actions}
+    return {m.log_name(a.short_name): a.name for m in manifests for a in m.actions}
 
 
 async def _page(

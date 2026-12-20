@@ -45,7 +45,7 @@ class PluginTier(StrEnum):
 
 class PluginManifest(BaseModel):
     id: str = Field(pattern=r"^[a-z][a-z0-9_]{1,63}$")
-    # Names the plugin in the sidebar, and its actions in the activity log.
+    # For the sidebar if the long name does not fit, and in lower case for the logs.
     short_name: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,23}$")
     long_name: str = Field(min_length=1, max_length=80)  # everywhere else; may be the same
     # SVG shapes on a 24x24 grid, see icons.py. Stands for the plugin where space is short.
@@ -99,6 +99,10 @@ class PluginManifest(BaseModel):
 
     def action(self, short_name: str) -> ActionSpec | None:
         return next((a for a in self.actions if a.short_name == short_name), None)
+
+    def log_name(self, action: str) -> str:
+        """The name of an action in the logs, such as "apt.check"."""
+        return f"{self.short_name.lower()}.{action}"
 
 
 class ActivityRecorder(Protocol):

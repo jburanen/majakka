@@ -1,7 +1,7 @@
 {% from "_icons.html" import icon %}
 {% from "_panel_inputs.html" import input %}
-{# ``placed``: the Placement, on a dashboard. #}
-{% macro shell(p, width, height, placed=none) %}
+{# ``placed``: the Placement, on a dashboard. ``by``: the name of the plugin, where panels of several are together. #}
+{% macro shell(p, width, height, placed=none, by='') %}
 {% set title = (placed.title if placed) or p.spec.title %}
 <section class="panel" data-panel="{{ p.key }}" data-title="{{ placed.title if placed else '' }}" data-min-width="{{ p.spec.min_width }}"
          data-width="{{ width }}" data-height="{{ height }}" data-refresh="{{ p.spec.refresh_seconds or '' }}"
@@ -9,7 +9,7 @@
          style="--w: {{ width }}; --h: {{ height }}" aria-label="{{ title }}">
   <header class="panel-head">
     <button type="button" class="panel-move" aria-label="Move this panel: drag, or use the arrow keys">{{ icon('grip') }}</button>
-    <h2>{{ title }}</h2>
+    <div class="panel-title"><h2>{{ title }}</h2>{% if by %}<small>{{ by }}</small>{% endif %}</div>
     {% if p.spec.settings %}<button type="button" class="panel-settings" aria-label="Title and settings" title="Title and settings">{{ icon('settings') }}</button>{% endif %}
     <button type="button" class="panel-remove" aria-label="Remove this panel" title="Remove">{{ icon('x') }}</button>
   </header>

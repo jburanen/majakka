@@ -54,6 +54,8 @@ async def hosts(request: Request, _: Reader) -> Response:
         ping_status=rt.pings.status,
         access_status=rt.access.status,
         sudo_status=rt.access.sudo_status,
+        uptime=rt.access.uptime,
+        os_name=rt.access.os,
         can_test=rt.access.can_test,
         used_by=lambda t: [plugins[i] for i in rt.host_use.plugins_for(t)],
         host_key_status=lambda t: rt.access.host_key_status(

@@ -9,9 +9,12 @@ from fastapi.testclient import TestClient
 
 from conftest import ADMIN_PASSWORD, csrf_from, login
 from majakka.config import Settings
+from majakka.core.access import READ_FACTS, os_name
+from majakka.core.bootstrap_scripts import WINDOWS_CHECK
 from majakka.core.models import Connection, Host
 from majakka.core.transport import CommandResult, LoginRefusedError
 from majakka.core.transport.ssh import SSHTransport
+from majakka.core.transport.winrm import WinRMTransport
 from majakka.main import create_app
 
 SETTINGS = {"username": "majakka", "auth": "password", "password": "first-password"}
@@ -26,8 +29,11 @@ WEB01 = {
 
 class FakeSSH:
     sudo = CommandResult(0, "0\n", "")
+    facts = CommandResult(0, '1051200.55 4000000.10\nNAME="Ubuntu"\nVERSION_ID="24.04"\n', "")
 
     async def run(self, command: str, *, timeout: float = 300, sudo: bool = False) -> CommandResult:
+        if command == READ_FACTS["ssh"]:
+            return FakeSSH.facts
         assert (command, sudo) == ("id -u", True)
         return FakeSSH.sudo
 
@@ -46,6 +52,7 @@ def answers(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> dict[str, Ex
 
     monkeypatch.setattr(SSHTransport, "connect", connect)
     monkeypatch.setattr(FakeSSH, "sudo", FakeSSH.sudo)  # restored after the test
+    monkeypatch.setattr(FakeSSH, "facts", FakeSSH.facts)
     assert client.post("/api/hosts", json=WEB01).status_code == 201
     return found
 
@@ -122,6 +129,80 @@ def test_sudo(client: TestClient, answers: dict[str, Any]) -> None:
     assert _access(client)["state"] == "working"
 
 
+def test_uptime_and_os(client: TestClient, answers: dict[str, Any], settings: Settings) -> None:
+    def facts(c: TestClient) -> Any:
+        host = c.get("/api/hosts/web01").json()
+        return host["uptime"], host["os"]
+
+    assert facts(client) == (None, None)
+    assert "Ubuntu 24.04" not in client.get("/hosts").text
+    page = _test(client)
+    assert "12d 4h" in page and "Ubuntu 24.04" in page
+    read = facts(client)
+    assert read[0]["seconds"] == 1051200 and read[1] == "Ubuntu 24.04"
+    # What cannot be read does not replace it, and says nothing about the login.
+    for bad in (CommandResult(1, "", "no such file"), CommandResult(0, "", "")):
+        FakeSSH.facts = bad
+        assert client.post("/api/hosts/web01/test-access").json()["login"]["state"] == "working"
+        assert facts(client) == read
+    FakeSSH.facts = CommandResult(1, "NAME=Alpine\n", "")  # one without the other
+    _test(client)
+    assert facts(client) == (read[0], "Alpine")
+    client.portal.call(client.app.state.runtime.access.stop)  # type: ignore[attr-defined, union-attr]
+    with TestClient(create_app(settings)) as restarted:
+        login(restarted, "admin", ADMIN_PASSWORD)
+        assert facts(restarted) == (read[0], "Alpine")
+    changed = {**WEB01, "address": "192.0.2.11"}
+    assert client.put("/api/hosts/web01", json=changed).status_code == 200
+    assert facts(client) == (None, None)  # could be another machine
+
+
+@pytest.mark.parametrize(
+    ("text", "name"),
+    [
+        ('NAME="Debian GNU/Linux"\nVERSION_ID="12"\n', "Debian 12"),
+        ("NAME='Fedora Linux'\nVERSION_ID=41\n", "Fedora Linux 41"),
+        ('NAME="Arch Linux"\nID=arch\n', "Arch Linux"),
+        ("CAPTION='Microsoft Windows 11 Pro'\nRELEASE='26H2'\n", "Windows 11 26H2"),
+        ("CAPTION='Microsoft Windows Server 2025 Standard'\nRELEASE='24H2'", "Windows Server 2025"),
+        ("CAPTION='Microsoft Windows Server 2012 R2 Standard'", "Windows Server 2012 R2"),
+        ("NAME='unfinished\n", ""),
+        ("", ""),
+    ],
+)
+def test_os_names(text: str, name: str) -> None:
+    assert os_name(f"123.45 1.0\n{text}") == name
+
+
+def test_windows(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    class FakeWinRM:
+        admin = "True"
+
+        async def run(self, command: str, *, timeout: float = 300, sudo: bool = False) -> Any:
+            assert not sudo
+            if command == WINDOWS_CHECK:
+                return CommandResult(0, FakeWinRM.admin, "")
+            assert command == READ_FACTS["winrm"]
+            text = "90000\nCAPTION='Microsoft Windows 11 Pro'\nRELEASE='26H2'"
+            return CommandResult(0, text, "")
+
+        async def close(self) -> None: ...
+
+    async def connect(host: Host, login: Any) -> FakeWinRM:
+        return FakeWinRM()
+
+    monkeypatch.setattr(WinRMTransport, "connect", connect)
+    account = {"username": "majakka", "password": "first-password"}
+    pc = {**WEB01, "name": "pc01", "os_type": "windows", "settings": account}
+    assert client.post("/api/hosts", json=pc).status_code == 201
+    page = _test(client, "pc01")
+    assert "is an administrator" in page and "1d 1h" in page and "Windows 11 26H2" in page
+    FakeWinRM.admin = "False"
+    assert "The account is not an administrator." in _test(client, "pc01")
+    host = client.get("/api/hosts/pc01").json()
+    assert (host["access_status"]["state"], host["sudo_status"]["state"]) == ("working", "refused")
+
+
 def test_the_last_known_state_stays(
     client: TestClient, answers: dict[str, Any], settings: Settings
 ) -> None:
@@ -161,7 +242,7 @@ def test_hosts_without_a_service_account(client: TestClient) -> None:
     assert access.status(nas).state == access.sudo_status(nas).state == "not_applicable"
     box = Host(id="w", name="w", connection=Connection(transport="winrm", address="192.0.2.8"))
     assert access.status(box).state == "unknown"
-    assert access.sudo_status(box).state == "not_applicable"
+    assert access.sudo_status(box).state == "unknown"
     assert access.host_key_status(box, trusted=False).state == "not_applicable"
     later = {**WEB01, "settings": {}, "credentials_later": True}
     assert client.post("/api/hosts", json=later).status_code == 201
@@ -176,7 +257,7 @@ def test_hosts_without_a_service_account(client: TestClient) -> None:
 
 def test_readers_see_it_but_cannot_test(reader_client: TestClient) -> None:
     page = reader_client.get("/hosts").text
-    assert "Svc Acct" in page and "Test access" not in page
+    assert "Svc Acct" in page and "test-access" not in page
     assert reader_client.post("/hosts/t1/test-access").status_code == 403
     assert reader_client.post("/api/hosts/t1/test-access").status_code == 403
     assert reader_client.post("/api/hosts/test-access").status_code == 403
@@ -186,6 +267,6 @@ def test_plugins_are_shown_by_icon(client: TestClient) -> None:
     page = client.get("/hosts").text
     row = page[page.index('class="plugin-icons"') :]
     row = row[: row.index("</td>")]
-    assert 'href="/plugins/apt" title="APT (Debian/Ubuntu)"' in row
-    assert 'aria-label="APT (Debian/Ubuntu)"' in row and "<path" in row
+    assert 'href="/plugins/apt" title="Debian APT"' in row
+    assert 'aria-label="Debian APT"' in row and "<path" in row
     assert ">APT" not in row

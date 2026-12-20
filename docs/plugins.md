@@ -13,7 +13,7 @@ from majakka.core.plugins import ActionSpec, Plugin, PluginManifest, PluginTier
 class MyPlugin(Plugin):
     manifest = PluginManifest(
         id="my_plugin",  # lowercase, [a-z0-9_]
-        short_name="my-plugin",  # in the sidebar and the logs
+        short_name="my-plugin",  # in the logs, and where the long name does not fit
         long_name="My plugin",  # everywhere else; may be the same
         icon='<path d="M4 12h16M12 4v16"/>',  # see "The icon"
         version="0.1.0",
@@ -121,7 +121,7 @@ provider is then asked with `supports()` whether it can.
 ## Actions
 
 List everything the plugin can do in `actions`. The activity log names each action
-`<plugin short name>.<action short name>`, for example `apt.check`.
+`<plugin short name>.<action short name>` in lower case, for example `apt.check`.
 
 ```python
 # in the manifest:
@@ -189,7 +189,7 @@ is there after a restart. `get()` returns `None` or an entry with `value` and `u
 
 ## A page in the sidebar
 
-With `sidebar=True` the plugin gets an entry in the sidebar, under its short name. Its
+With `sidebar=True` the plugin gets an entry in the sidebar, under its long name, or the short one if that does not fit. Its
 page shows all the plugin's [panels](#dashboard-panels), so it needs at least one. Use
 it if people will open the plugin often.
 
@@ -359,6 +359,9 @@ PanelSpec(
 )
 ```
 
+On the dashboard, Majakka shows the long name of the plugin below the title of each of its panels.
+On the page of the plugin it does not. So a title does not need to name the plugin.
+
 Panels return data, never HTML. Majakka draws it, so it follows the user's
 theme and text from a host cannot inject anything. A new block type is a core
 change: see `core/plugins/panels.py`.
@@ -437,6 +440,6 @@ majakka ALL=(root) NOPASSWD: ALL
 
 A rule that lists single commands, such as `/usr/bin/apt-get`, does not work: Majakka runs
 `sudo sh -c '<command>'`. Allowing only `sh` is no safer, because a shell can run anything.
-Check the file with `visudo -cf <file>`, then test access with the key button of the host on the Hosts page.
+Check the file with `visudo -cf <file>`, then use the refresh button of the host on the Hosts page.
 
 See [examples/plugin-template](../examples/plugin-template) for a full working example.

@@ -1,19 +1,23 @@
-"""Access: whether Majakka's own login and sudo work on each host.
+"""Access: whether Majakka's own login and sudo work on each host, its uptime and OS.
 
 This is the last known state. It is stored, so a restart does not lose it, and an attempt
 that could not tell (the host is out of reach, its host key is not trusted) does not replace
 an earlier result: it is only added to it. A changed login starts over.
 
-Every sign-in with a host's own login counts as a test. sudo is only tested on request, and
-when Majakka creates an administrator account: a failed command says little about sudo.
+Every sign-in with a host's own login counts as a test. sudo is only tested on request, by
+the regular refresh (see schedule.py), and when Majakka creates an administrator account: a
+failed command says little about sudo. On Windows, "sudo" is whether the account is an
+administrator. A test also reads the uptime, and the name and version of the OS.
 """
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
+import re
+import shlex
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from typing import Literal
 
@@ -21,6 +25,7 @@ import asyncssh
 from pydantic import BaseModel, ValidationError
 from sqlalchemy import select
 
+from majakka.core.bootstrap_scripts import WINDOWS_CHECK
 from majakka.core.db import Database, HostAccessRecord
 from majakka.core.host_keys import Endpoint, HostKeyChangedError, HostKeyError
 from majakka.core.inventory import InventoryService
@@ -33,6 +38,19 @@ log = get_logger(__name__)
 
 TIMEOUT = 20  # seconds per host, for signing in and for sudo
 CONCURRENCY = 50
+# Transport -> the command that prints the seconds since the host started, and then lines as
+# in os-release. A line that is missing is not known.
+READ_FACTS = {
+    "ssh": "cat /proc/uptime /etc/os-release 2>/dev/null",
+    "winrm": """\
+$os = Get-CimInstance Win32_OperatingSystem
+[int64]((Get-Date) - $os.LastBootUpTime).TotalSeconds
+"CAPTION='$($os.Caption)'"
+$v = Get-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion'
+"RELEASE='$(if ($v.DisplayVersion) { $v.DisplayVersion } else { $v.ReleaseId })'"
+""",
+}
+MAX_OS = 60  # characters
 
 
 class AccessState(StrEnum):
@@ -56,6 +74,17 @@ class HostAccess(BaseModel):
     sudo: AccessStatus
 
 
+class Uptime(BaseModel):
+    """How long a host had been running when it was last read."""
+
+    seconds: int
+    checked_at: datetime
+
+    @property
+    def since(self) -> datetime:
+        return self.checked_at - timedelta(seconds=self.seconds)
+
+
 class Known(BaseModel):
     """What is stored for a host."""
 
@@ -64,6 +93,8 @@ class Known(BaseModel):
     sudo: AccessStatus | None = None
     # The host presented another key than the trusted one, and none was accepted since.
     key_problem: AccessStatus | None = None
+    uptime: Uptime | None = None
+    os: str = ""  # such as "Ubuntu 24.04"
 
 
 Check = Literal["login", "sudo"]
@@ -105,10 +136,7 @@ class AccessMonitor:
         return self._status(host, "login")
 
     def sudo_status(self, host: Host) -> AccessStatus:
-        if host.connection.transport == "winrm":
-            return AccessStatus(
-                state=AccessState.NOT_APPLICABLE, message="Windows does not use sudo."
-            )
+        """Whether the account can use sudo, or on Windows, is an administrator."""
         return self._status(host, "sudo")
 
     def host_key_status(self, host: Host, trusted: bool) -> AccessStatus:
@@ -126,6 +154,20 @@ class AccessMonitor:
         if known and known.key_problem and known.connection == host.connection:
             return known.key_problem
         return AccessStatus(state=AccessState.WORKING, message="The host key is trusted.")
+
+    def uptime(self, host: Host) -> Uptime | None:
+        """As last read. None if that has not worked yet."""
+        known = self._current(host)
+        return known.uptime if known else None
+
+    def os(self, host: Host) -> str:
+        """The name and version as last read. Empty if that has not worked yet."""
+        known = self._current(host)
+        return known.os if known else ""
+
+    def _current(self, host: Host) -> Known | None:
+        known = self._known.get(host.id)
+        return known if known and known.connection == host.connection else None
 
     def _status(self, host: Host, check: Check) -> AccessStatus:
         transport = host.connection.transport
@@ -165,7 +207,7 @@ class AccessMonitor:
         before = self._changes.get(host.id, 0)
         self._put(host, before, "login", _result(None))
         if sudo:
-            self._put(host, before, "sudo", _sudo_works())
+            self._put(host, before, "sudo", _sudo_works(host))
 
     def _put(self, host: Host, before: int, check: Check, new: AccessStatus) -> None:
         if self._changes.get(host.id, 0) != before:
@@ -183,6 +225,12 @@ class AccessMonitor:
         known = self._known.get(host.id)  # _put() has just made it
         if known and self._changes.get(host.id, 0) == before and known.key_problem != problem:
             self._known[host.id] = known.model_copy(update={"key_problem": problem})
+            self._save(host.id)
+
+    def _set_facts(self, host: Host, before: int, facts: dict[str, Uptime | str]) -> None:
+        known = self._known.get(host.id)  # the sign-in has just made it
+        if facts and known and self._changes.get(host.id, 0) == before:
+            self._known[host.id] = known.model_copy(update=facts)
             self._save(host.id)
 
     def keys_changed(self, at: Endpoint) -> None:
@@ -220,7 +268,7 @@ class AccessMonitor:
 
     # ------------------------------------------------------------------ tests
     async def test_all(self) -> dict[str, HostAccess]:
-        """Sign in to every host that has a login, and try sudo. Returns what this test
+        """Test every host that has a login, see test(). Returns what this test
         found by host id, which is not always the last known state."""
         hosts = [h for h in self._inventory.all() if self.can_test(h)]
         results = await asyncio.gather(*(self.test(h) for h in hosts))
@@ -232,9 +280,8 @@ class AccessMonitor:
         return known and not self._inventory.needs_credentials(host)
 
     async def test(self, host: Host) -> HostAccess:
-        """Sign in to one host, and try sudo."""
-        uses_sudo = host.connection.transport == "ssh"
-        sudo = _untested("Majakka could not sign in.") if uses_sudo else self.sudo_status(host)
+        """Sign in to one host, read its uptime and OS, and try sudo."""
+        sudo = _untested("Majakka could not sign in.")
         async with self._limit:
             before = self._changes.get(host.id, 0)
             try:
@@ -247,9 +294,9 @@ class AccessMonitor:
                 login = _result(exc)
             else:
                 login = _result(None)
-                if uses_sudo:
-                    sudo = await _try_sudo(transport)
-                    self._put(host, before, "sudo", sudo)
+                self._set_facts(host, before, await _read_facts(transport, host))
+                sudo = await _try_sudo(transport, host)
+                self._put(host, before, "sudo", sudo)
                 with contextlib.suppress(Exception):
                     async with asyncio.timeout(TIMEOUT):
                         await transport.close()
@@ -259,17 +306,64 @@ class AccessMonitor:
         return HostAccess(login=login, sudo=sudo)
 
 
-async def _try_sudo(transport: Transport) -> AccessStatus:
-    """Become root the way plugins do."""
+async def _read_facts(transport: Transport, host: Host) -> dict[str, Uptime | str]:
+    """Fields of Known: those that could be read."""
     try:
         async with asyncio.timeout(TIMEOUT):
-            done = await transport.run("id -u", sudo=True, timeout=TIMEOUT)
+            done = await transport.run(READ_FACTS[host.connection.transport], timeout=TIMEOUT)
+    except Exception as exc:  # noqa: BLE001 - says nothing about the access
+        log.info("facts.not_read", host=host.id, error=type(exc).__name__)
+        return {}
+    facts: dict[str, Uptime | str] = {}
+    if up := re.match(r"\s*(\d{1,10})(?:\.\d+)?\b", done.stdout):
+        facts["uptime"] = Uptime(seconds=int(up[1]), checked_at=datetime.now(UTC))
+    if os := os_name(done.stdout):
+        facts["os"] = os
+    return facts
+
+
+def os_name(text: str) -> str:
+    """A short name with the version, such as "Ubuntu 24.04" or "Windows 11 26H2"."""
+    found: dict[str, str] = {}
+    for line in text.splitlines():
+        key, is_pair, value = line.strip().partition("=")
+        if is_pair:
+            try:
+                found[key] = " ".join(shlex.split(value))
+            except ValueError:  # quotes that do not match
+                continue
+    if caption := found.get("CAPTION"):
+        # Without the edition. The name of a server version already says which one it is.
+        windows = re.search(r"Windows (Server )?\d[\d.]*( R2)?", caption)
+        name = windows[0] if windows else caption
+        release = "" if windows and windows[1] else found.get("RELEASE", "")
+    else:
+        name = found.get("NAME", "").replace(" GNU/Linux", "")
+        release = found.get("VERSION_ID", "")
+    return f"{name} {release}".strip()[:MAX_OS] if name else ""
+
+
+async def _try_sudo(transport: Transport, host: Host) -> AccessStatus:
+    """Become root the way plugins do. On Windows, see if the account is an administrator."""
+    windows = host.connection.transport == "winrm"
+    command, expected = (WINDOWS_CHECK, "True") if windows else ("id -u", "0")
+    try:
+        async with asyncio.timeout(TIMEOUT):
+            done = await transport.run(command, sudo=not windows, timeout=TIMEOUT)
     except Exception as exc:  # noqa: BLE001 - says nothing about sudo
         return _result(exc)
-    if done.ok and done.stdout.strip() == "0":
-        return _sudo_works()
+    if done.ok and done.stdout.strip() == expected:
+        return _sudo_works(host)
     if done.exit_status < 0:
         return _untested("The test was interrupted.", datetime.now(UTC))
+    if windows:
+        if not done.ok:
+            return _untested("The test for administrator rights failed.", datetime.now(UTC))
+        return AccessStatus(
+            state=AccessState.REFUSED,
+            message="The account is not an administrator.",
+            checked_at=datetime.now(UTC),
+        )
     lines = [line.strip() for line in done.stderr.splitlines() if line.strip()]
     reason = lines[-1][:300] if lines else "it did not give root access"
     return AccessStatus(
@@ -279,10 +373,10 @@ async def _try_sudo(transport: Transport) -> AccessStatus:
     )
 
 
-def _sudo_works() -> AccessStatus:
-    return AccessStatus(
-        state=AccessState.WORKING, message="sudo works.", checked_at=datetime.now(UTC)
-    )
+def _sudo_works(host: Host) -> AccessStatus:
+    windows = host.connection.transport == "winrm"
+    message = "The account is an administrator." if windows else "sudo works."
+    return AccessStatus(state=AccessState.WORKING, message=message, checked_at=datetime.now(UTC))
 
 
 def _untested(message: str, at: datetime | None = None) -> AccessStatus:
