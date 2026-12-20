@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import re
-from datetime import UTC, datetime
 from html import unescape
 from pathlib import Path
 from typing import Any
@@ -14,13 +13,14 @@ from fastapi.testclient import TestClient
 from httpx import Response
 
 from conftest import csrf_from
+from majakka.core.access import Known
 from majakka.core.models import Host, PatchOptions, PendingUpdate
 from majakka.core.plugins import Plugin
 from majakka.core.transport.base import CommandResult
 from majakka.plugins import apt
 from majakka.plugins.apt import AptPlugin
 from majakka.plugins.apt.pages import labels
-from majakka.plugins.apt.state import package_names, parse, parse_candidates, parse_search, size
+from majakka.plugins.apt.state import package_names, parse_candidates, parse_search, size
 
 STATE = """@@arch
 amd64
@@ -168,18 +168,24 @@ def test_overview(client: TestClient, host: FakeHost) -> None:
 def test_updates_by_host_and_os(
     client: TestClient, host: FakeHost, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    host.state = STATE.replace("@@end", '@@os\n"Debian GNU/Linux"\n@@end')
     t1, plugin = _read(client), _plugin(client)
     state = plugin._states["t1"]
-    assert state.os == "Debian"
     assert _ring(_panel(client, "hosts")) == {"t1": 2}
+    assert _ring(_panel(client, "systems")) == {"unknown": 2}
+    # As soon as Majakka knows the OS, without reading the packages again.
+    access = client.app.state.runtime.access  # type: ignore[attr-defined]
+    access._known["t1"] = Known(connection=t1.connection, os="Debian 12")
     assert _ring(_panel(client, "systems")) == {"Debian": 2}
+    (t1,) = plugin.ctx.hosts()
 
     # More hosts than a ring has parts: t2 to t10, with one update each, or none.
     hosts = [t1]
     for i in range(2, 11):
-        hosts.append(t1.model_copy(update={"id": f"t{i}", "name": f"h{i:02}.example.lan"}))
-        more = {"os": "Ubuntu" if i < 5 else "", "updates": state.updates[: i < 10]}
+        new = {"id": f"t{i}", "name": f"h{i:02}.example.lan"}
+        # Two versions of Ubuntu are one part.
+        facts = {"os": "Ubuntu 24.04" if i < 4 else "Ubuntu 26.04"} if i < 5 else {}
+        hosts.append(t1.model_copy(update={**new, "facts": facts}))
+        more = {"updates": state.updates[: i < 10]}
         plugin._states[f"t{i}"] = state.model_copy(update=more)
     monkeypatch.setattr(plugin.ctx, "hosts", lambda: hosts)
     one_each = {f"t{i}": 1 for i in range(2, 8)}
@@ -211,9 +217,10 @@ def test_updates_by_host_and_os(
     assert page.count('data-shares="type size on os"') == 6  # four rings and two tables
 
 
-def test_proxmox_is_not_debian() -> None:
-    read = STATE.replace("openssl\t", "pve-manager\t").replace("@@end", "@@os\nDebian\n@@end")
-    assert parse(read, "192.0.2.1", datetime.now(UTC), None).os == "Proxmox VE"
+def test_proxmox_is_not_debian(client: TestClient, host: FakeHost) -> None:
+    host.state = STATE.replace("openssl\t", "pve-manager\t")
+    _read(client)
+    assert _ring(_panel(client, "systems")) == {"Proxmox VE": 2}
 
 
 def test_overview_of_some_hosts(client: TestClient, host: FakeHost) -> None:

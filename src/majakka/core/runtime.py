@@ -13,6 +13,7 @@ from majakka.core.bootstrap import BootstrapService
 from majakka.core.dashboard import DashboardService
 from majakka.core.db import Database
 from majakka.core.events import EventBus, PluginEvents
+from majakka.core.facts import known_facts
 from majakka.core.host_keys import HostKeyService, endpoint
 from majakka.core.host_use import HostUse
 from majakka.core.inventory import InventoryService
@@ -130,6 +131,7 @@ class Runtime:
         host_use = HostUse(db, audit, plugins, inventory)
         inventory.on_change = pings.check_soon
         access = AccessMonitor(db, inventory, transports, activity)
+        inventory.facts = partial(known_facts, access=access, pings=pings)
         transports.observe = access.observe
         inventory.on_login_change = access.forget
         host_keys.on_change = access.keys_changed
@@ -166,7 +168,7 @@ class Runtime:
             host_keys,
             jobs,
             auth,
-            DashboardService(db, plugins, inventory, audit, activity),
+            DashboardService(db, plugins, inventory, audit, activity, host_use),
             toasts,
             ProxyService(db, audit),
             system,

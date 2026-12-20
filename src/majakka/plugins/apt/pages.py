@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections import Counter
 from collections.abc import Iterable, Sequence
 from urllib.parse import quote
@@ -28,6 +29,7 @@ from .state import Found, HostState, size
 ALL = ""  # the choice "All hosts"
 ON = " on "  # between the package and the host, in what a user selects
 PAGE = 50  # rows
+_VERSION = re.compile(r" \d[\d.]*$")
 KINDS = {
     "all": "All packages",
     "updates": "With an update",
@@ -96,8 +98,15 @@ def _security(update: PendingUpdate) -> str:
     return "security" if update.severity is UpdateSeverity.SECURITY else "other"
 
 
+def _system(host: Host, s: HostState) -> str:
+    """Such as "Debian", without the version. Empty if Majakka has not read it yet."""
+    if any(p.name == "pve-manager" for p in s.packages):  # it says that it is Debian
+        return "Proxmox VE"
+    return _VERSION.sub("", str(host.facts.get("os", "")))
+
+
 def _group(host: Host, s: HostState, by: str) -> str:
-    return host.id if by == "on" else s.os or "unknown"
+    return host.id if by == "on" else _system(host, s) or "unknown"
 
 
 def _largest(known: Known, by: str) -> tuple[dict[str, str], Counter[str]]:

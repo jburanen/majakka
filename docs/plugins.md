@@ -20,7 +20,7 @@ class MyPlugin(Plugin):
         author="Your name",  # required, shown on the Plugins page
         source_url="https://github.com/example/my-plugin",  # optional, see "README and source"
         tier=PluginTier.MODULAR,  # CORE is only for plugins that ship with Majakka
-        api_version="6.3",  # PLUGIN_API_VERSION this was written for
+        api_version="6.4",  # PLUGIN_API_VERSION this was written for
         requires=[],  # other plugin ids that must load first
         uses_hosts=True,  # only if it works with hosts
         default_tag="my-tag",  # optional, see "Using hosts"
@@ -125,6 +125,24 @@ The user decides which hosts a plugin gets. Either is enough:
 Call `self.ctx.hosts()` when you need them, not in `setup()`: the list is still
 empty then, and changes later. Core only passes a plugin hosts it is to use. A patch
 provider is then asked with `supports()` whether it can.
+
+### What is known about a host
+
+A `Host` has what the user entered, such as `name`, `os_type`, `tags` and `connection.address`, but
+never the value of a secret. What Majakka itself found out is in `host.facts`, so do not read it
+from the host again:
+
+| Key | Value |
+|---|---|
+| `os` | Name and version of the OS, such as `"Ubuntu 24.04"` |
+| `up_since` | When the host started, as a `datetime` |
+| `login` | Whether Majakka can sign in: `"working"` or `"refused"` |
+| `sudo` | The same for sudo, or on Windows for administrator rights |
+| `ping` | `"up"` or `"down"` |
+
+This is the same as on the Hosts page. A key is missing while its value is not known, so use
+`host.facts.get("os")`. The facts are those of the moment you call `ctx.hosts()`: do not keep them.
+An inventory source can add other facts to the hosts it supplies.
 
 ### Keeping data about hosts up to date
 

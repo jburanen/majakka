@@ -1,6 +1,7 @@
 """Dashboard page, panel contents, panel buttons, and saving a user's layouts.
 
-A layout is for the dashboard, or for the page of a plugin: its ``page`` is in the form."""
+A layout is for the dashboard, the Hosts page, or the page of a plugin: its ``page`` is in
+the form."""
 
 from __future__ import annotations
 
@@ -14,7 +15,14 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Resp
 from pydantic import Field, TypeAdapter, ValidationError
 
 from majakka.core.auth.models import Principal, Role
-from majakka.core.dashboard import DASHBOARD, AvailablePanel, PanelError, PanelSize, Placement
+from majakka.core.dashboard import (
+    DASHBOARD,
+    HOSTS,
+    AvailablePanel,
+    PanelError,
+    PanelSize,
+    Placement,
+)
 from majakka.core.models import ToastLevel
 from majakka.core.plugins import ActionResult
 from majakka.core.runtime import Runtime
@@ -77,6 +85,8 @@ def _address(page: str, form: FormData) -> str:
     """Of a page that exists, see _page()."""
     if page == DASHBOARD:
         return "/"
+    if page == HOSTS:
+        return "/hosts"
     plugin, _, hosts = page.partition("/")
     host = str(form.get("host", ""))
     return f"/plugins/{plugin}" + (f"/hosts/{quote(host, safe='')}" if hosts and host else "")

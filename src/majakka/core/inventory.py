@@ -101,6 +101,8 @@ class InventoryService:
         self.on_login_change: Callable[[str], None] = lambda _: None
         # With a host as it was, if its address or port changed, or it was deleted.
         self.on_moved: Callable[[Host], Awaitable[None]] = _nothing
+        # What is known about a host now, for Host.facts.
+        self.facts: Callable[[Host], dict[str, Any]] = lambda _: {}
         self._plugins = plugins
         self._db = db
         self._audit = audit
@@ -320,10 +322,15 @@ class InventoryService:
 
     def all(self) -> list[Host]:
         # Majakka's own definition wins over a plugin's with the same id.
-        return list({**self._discovered, **self._own}.values())
+        return [self._with_facts(h) for h in {**self._discovered, **self._own}.values()]
 
     def get(self, host_id: str) -> Host | None:
-        return self._own.get(host_id) or self._discovered.get(host_id)
+        host = self._own.get(host_id) or self._discovered.get(host_id)
+        return self._with_facts(host) if host else None
+
+    def _with_facts(self, host: Host) -> Host:
+        # A copy: what is known changes, and must not stay after it is not known any more.
+        return host.model_copy(update={"facts": {**host.facts, **self.facts(host)}})
 
     def is_own(self, host_id: str) -> bool:
         """Defined in Majakka, so it can be changed here."""

@@ -10,6 +10,20 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.1.24] - 2026-12-20
+
+### Added
+- [core] Plugin API 6.4 (additive): plugins get what Majakka knows about a host in `Host.facts`: the name and version of
+  its OS, when it started, whether the login and sudo work, and whether it answers to a ping.
+- [core] The Hosts page has panels above the table: the number of hosts and how many are unreachable, a ring of their
+  operating systems, and a ring of how many hosts use each plugin. They can be moved, resized, customized and added to
+  the dashboard, as on the pages of plugins.
+- [core] The legend of a ring shows the number of each part.
+
+### Fixed
+- [modular:apt] 0.3.7: Updates by OS showed "Not known" until a host was read again. It now uses the OS that is on the
+  Hosts page.
+
 ## [0.1.23] - 2026-12-20
 
 ### Added

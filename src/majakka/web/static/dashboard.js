@@ -169,6 +169,7 @@
       const item = html(clickable ? "button" : "span", off ? "off" : "", null, legend);
       html("i", "swatch", null, item).style.background = `var(--series-${i + 1})`;
       html("span", "", label, item);
+      html("span", "count", number.format(values[i]), item);
       if (clickable) {
         item.type = "button";
         item.dataset.segment = key;

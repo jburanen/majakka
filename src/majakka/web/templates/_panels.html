@@ -1,4 +1,4 @@
-{# The panels of a page: the dashboard, or that of a plugin. They work the same on all of them.
+{# The panels of a page: the dashboard, Hosts, or that of a plugin. They work the same on all of them.
    Needs what layout_context() returns. #}
 {% from "_icons.html" import icon %}
 {% from "_panel_shell.html" import shell %}
@@ -7,7 +7,7 @@
 {%- set add = ('added' if p.key in on_dashboard and not p.spec.multiple else 'add') if p.for_dashboard and not is_dashboard else none %}
 {{- shell(p, (placed or p.spec).width, (placed or p.spec).height, placed, by=by, view={'host': panel_host} if panel_host else {}, fixed=not customizable, add=add) }}
 {%- endmacro %}
-<noscript><p class="flash warn">This page needs JavaScript. The other pages work without it.</p></noscript>
+<noscript><p class="flash warn">The panels on this page need JavaScript. The rest of Majakka works without it.</p></noscript>
 {% if customizable %}
 <section class="card" id="picker" hidden>
   <h2>Add a panel</h2>

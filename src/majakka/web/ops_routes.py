@@ -11,7 +11,7 @@ from sqlalchemy import select
 
 from majakka.core.access import AccessState
 from majakka.core.auth.models import Principal, Role
-from majakka.core.dashboard import ACTIVE
+from majakka.core.dashboard import ACTIVE, HOSTS
 from majakka.core.db import JobRecord
 from majakka.core.host_keys import KeySource
 from majakka.core.models import Host
@@ -42,7 +42,7 @@ async def _recent_jobs(rt: Runtime, limit: int) -> list[JobRecord]:
 
 # ------------------------------------------------------------------ hosts
 @router.get("/hosts", response_class=HTMLResponse)
-async def hosts(request: Request, _: Reader) -> Response:
+async def hosts(request: Request, principal: Reader) -> Response:
     rt = _rt(request)
     inventory = rt.inventory
     plugins = rt.plugins.host_users()
@@ -66,6 +66,7 @@ async def hosts(request: Request, _: Reader) -> Response:
         host_key_status=lambda t: rt.access.host_key_status(
             t, trusted=keys[t.id][1] is not KeySource.NONE
         ),
+        **await layout_context(request, principal, HOSTS, "/hosts"),
     )
 
 

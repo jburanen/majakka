@@ -2,6 +2,7 @@
 {% from "_tables.html" import table_head with context %}
 {% from "_icons.html" import icon_button, icon_link, plugin_icon %}
 {% block title %}Hosts · Majakka{% endblock %}
+{% block head %}{% if hosts %}<script src="/static/dashboard.js?v={{ asset_version }}" defer></script>{% endif %}{% endblock %}
 {% block content %}
 {% set ping_looks = {'up': ('dot ok', ''), 'down': ('dot bad', ''), 'waiting': ('muted', '?'), 'unavailable': ('muted', '?')} %}
 {% macro ping_mark(p) %}
@@ -33,16 +34,18 @@
 {% set writer = principal.can_write() %}
 <div class="page-head">
   <h1>Hosts</h1>
-  {% if writer %}
   <div class="actions">
+    {% if hosts %}{% include "_panel_actions.html" %}{% endif %}
+    {% if writer %}
     {{ icon_link('add', 'Add host', '/hosts/new') }}
     {% if has_sources %}<form method="post" action="/hosts/refresh">
       <input type="hidden" name="csrf" value="{{ csrf }}">
       {{ icon_button('refresh', 'Refresh inventory') }}
     </form>{% endif %}
+    {% endif %}
   </div>
-  {% endif %}
 </div>
+{% if hosts %}{% include "_panels.html" %}{% endif %}
 <section class="card">
   {% if hosts %}
   <div class="table-wrap">{{ table_head('hosts', ['Name', ['Ping', 'mark'], ['Login', 'mark', 'Yellow: it works, but without sudo or administrator rights'],

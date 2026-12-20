@@ -22,6 +22,7 @@ from majakka.core.db import (
     JobRecord,
     LayoutRecord,
 )
+from majakka.core.host_use import HostUse
 from majakka.core.inventory import InventoryService
 from majakka.core.jobs import JobStatus, job_title
 from majakka.core.logbook import ActivityLog, AuditLog
@@ -32,15 +33,19 @@ from majakka.core.plugins.manager import PluginManager
 from majakka.core.plugins.panels import (
     GRID_COLUMNS,
     MAX_ROWS,
+    MAX_SERIES,
     ActionResult,
     Button,
     Buttons,
     Cell,
+    Chart,
     PanelContent,
     PanelSpec,
+    Series,
     Stat,
     Stats,
     Table,
+    Text,
 )
 from majakka.log import get_logger
 
@@ -48,6 +53,7 @@ log = get_logger(__name__)
 
 CORE = "_core"  # not a valid plugin id, so it can never clash with one
 DASHBOARD = "_dashboard"  # the page; others are in AvailablePanel.page
+HOSTS = "_hosts"  # the Hosts page
 PANEL_TIMEOUT = 10.0
 ACTION_TIMEOUT = 30.0
 MAX_PANELS = 100
@@ -88,6 +94,37 @@ CORE_PANELS = (
         actions=["refresh"],
     ),
 )
+# On the Hosts page, above the table. They can be added to the dashboard.
+HOST_PANELS = (
+    PanelSpec(
+        id="reachable",
+        title="Hosts at a glance",
+        description="How many hosts there are, and how many do not answer to a ping.",
+        min_width=260,
+        width=4,
+        height=3,
+        refresh_seconds=30,
+    ),
+    PanelSpec(
+        id="systems",
+        title="Operating systems",
+        description="A ring of the hosts by operating system and version.",
+        min_width=260,
+        width=4,
+        height=3,
+        refresh_seconds=60,
+    ),
+    PanelSpec(
+        id="plugin_use",
+        title="Plugin usage",
+        description="A ring of the plugins by how many hosts use them. A host counts once for "
+        "each of its plugins.",
+        min_width=260,
+        width=4,
+        height=3,
+        refresh_seconds=60,
+    ),
+)
 
 
 class PanelSize(BaseModel):
@@ -124,7 +161,9 @@ class AvailablePanel:
 
     @property
     def page(self) -> str:
-        """The page of the plugin that it is on. Those of all hosts count as one."""
+        """The page that it is on. Those that a plugin has for each host count as one."""
+        if self.source == CORE:
+            return HOSTS if self.spec in HOST_PANELS else DASHBOARD
         return f"{self.source}/hosts" if self.spec.per_host else self.source
 
 
@@ -155,6 +194,24 @@ def _checked(fields: list[InputField], given: dict[str, str]) -> dict[str, str]:
     return found
 
 
+def _ring(counts: Counter[str], unit: str, empty: str) -> PanelContent:
+    """The largest first. What does not fit in a ring shares the last part."""
+    if not counts:
+        return PanelContent(blocks=[Text(text=empty)])
+    found = sorted(counts.items(), key=lambda c: (-c[1], c[0].lower()))
+    if len(found) > MAX_SERIES:
+        rest = found[MAX_SERIES - 1 :]
+        found = [*found[: MAX_SERIES - 1], (f"{len(rest)} others", sum(n for _, n in rest))]
+    chart = Chart(
+        kind="ring",
+        title="",
+        unit=unit,
+        labels=[name for name, _ in found],
+        series=[Series(name=unit, values=[n for _, n in found])],
+    )
+    return PanelContent(blocks=[chart])
+
+
 class DashboardService:
     def __init__(
         self,
@@ -163,12 +220,14 @@ class DashboardService:
         inventory: InventoryService,
         audit: AuditLog,
         activity: ActivityLog,
+        host_use: HostUse,
     ) -> None:
         self._db = db
         self._plugins = plugins
         self._inventory = inventory
         self._audit = audit
         self._activity = activity
+        self._host_use = host_use
         self._changing = asyncio.Lock()  # a layout is read, changed and saved as a whole
 
     # ------------------------------------------------------------------ panels
@@ -177,18 +236,18 @@ class DashboardService:
         found = self.panels(principal).items()
         if page == DASHBOARD:
             return {k: p for k, p in found if p.for_dashboard}
-        return {k: p for k, p in found if p.source != CORE and p.page == page}
+        return {k: p for k, p in found if p.page == page}
 
     def can_change(self, page: str) -> bool:
-        """Users can always change their dashboard. The author decides about a plugin's pages."""
-        if page == DASHBOARD:
+        """Always on pages of Majakka itself. The author decides about a plugin's pages."""
+        if page in (DASHBOARD, HOSTS):
             return True
         plugin = self._plugins.get(page.split("/")[0])
         return plugin is not None and plugin.manifest.customizable
 
     def panels(self, principal: Principal) -> dict[str, AvailablePanel]:
         """Every panel this user can see, on any page. Plugins that are not loaded have none."""
-        found = [AvailablePanel(CORE, "Majakka", s) for s in CORE_PANELS]
+        found = [AvailablePanel(CORE, "Majakka", s) for s in CORE_PANELS + HOST_PANELS]
         for plugin_id, loaded in self._plugins.plugins.items():
             if principal.can_read(plugin_id):
                 m = loaded.instance.manifest
@@ -257,8 +316,8 @@ class DashboardService:
     # ------------------------------------------------------------------ layouts
     @staticmethod
     def _default(page: str, available: dict[str, AvailablePanel]) -> list[Placement]:
-        """The built-in panels on the dashboard, and all of its panels on a plugin's page."""
-        specs = [(k, p.spec) for k, p in available.items() if page != DASHBOARD or p.source == CORE]
+        """All of the page's own panels: on the dashboard, the built-in ones."""
+        specs = [(k, p.spec) for k, p in available.items() if p.page == page]
         return [Placement(panel=k, width=s.width, height=s.height) for k, s in specs]
 
     async def _saved(self, principal: Principal, page: str) -> LayoutRecord | None:
@@ -414,6 +473,13 @@ class DashboardService:
             return await self._overview()
         if panel_id == "jobs":
             return await self._recent_jobs()
+        if panel_id == "reachable":
+            return self._reachable()
+        if panel_id == "systems":
+            found = Counter(h.facts.get("os") or "Not known" for h in self._inventory.all())
+            return _ring(found, "hosts", "No hosts yet.")
+        if panel_id == "plugin_use":
+            return self._plugin_use()
         types = Counter(self._inventory.os_types.label(t.os_type) for t in self._inventory.all())
         refresh = Button(action="refresh", label="Refresh inventory", icon="refresh")
         return PanelContent(
@@ -426,6 +492,31 @@ class DashboardService:
                 *([Buttons(items=[refresh])] if self._inventory.has_sources() else []),
             ]
         )
+
+    def _reachable(self) -> PanelContent:
+        hosts = self._inventory.all()
+        pings = Counter(h.facts.get("ping") for h in hosts)
+        down, unknown = pings["down"], pings[None]
+        note = "no answer to a ping"
+        if unknown:  # ping is off for them, or there is no result yet
+            note += f", {unknown} not checked"
+        status = HealthStatus.CRITICAL if down else HealthStatus.OK if pings["up"] else None
+        return PanelContent(
+            blocks=[
+                Stats(
+                    items=[
+                        Stat(label="Hosts", value=len(hosts), note="in total"),
+                        Stat(label="Unreachable", value=down, note=note, status=status),
+                    ]
+                )
+            ]
+        )
+
+    def _plugin_use(self) -> PanelContent:
+        loaded = self._plugins.host_users()
+        used = Counter(i for h in self._inventory.all() for i in self._host_use.plugins_for(h))
+        names = Counter({loaded[i].long_name: n for i, n in used.items()})
+        return _ring(names, "uses", "No host is used by a plugin yet.")
 
     async def _core_action(self) -> ActionResult:
         await self._inventory.refresh()

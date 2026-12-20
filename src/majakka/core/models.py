@@ -44,7 +44,7 @@ class Host(BaseModel):
     # field name -> the name to pass to ctx.secrets.get().
     settings: dict[str, Any] = Field(default_factory=dict)
     secret_refs: dict[str, str] = Field(default_factory=dict)
-    # Facts discovered at runtime (os family, version, ...). Not persisted config.
+    # What was last found out about it, see facts.py. An inventory source can add others.
     facts: dict[str, Any] = Field(default_factory=dict)
     # Which inventory source produced this host.
     source: str = "static"

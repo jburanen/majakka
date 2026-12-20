@@ -77,7 +77,7 @@ The dashboard consists of panels, from plugins plus a few built in. Each one loa
 separately (`/dashboard/panels/<plugin>/<panel>`), so a slow or broken plugin only
 affects its own panels. The pages of plugins are made of the same panels, and users customize them in the
 same way: what works on one works on the other, through the same code (`_panels.html`, `dashboard.js` and
-`DashboardService`). Layouts are stored per page, user and login method, in the `layouts` table, and the columns
+`DashboardService`). The Hosts page has panels of core itself, which work the same. Layouts are stored per page, user and login method, in the `layouts` table, and the columns
 that users chose for tables in `table_columns`.
 
 ## Access control
@@ -179,6 +179,9 @@ presents another SSH key than the trusted one, that is kept too, until a key is 
 The button and the refresh also read the **uptime** and the **name and version of the OS**, from
 `/proc/uptime` and `/etc/os-release` on Linux, and with PowerShell on Windows. What cannot be
 read stays as it was last read. The OS type is shown until the version is known.
+
+Plugins get all of this with each host, in `Host.facts` (`core/facts.py`): the OS, when the host
+started, whether the login and sudo work, and whether it answers to a ping.
 
 **Refresh** (`core/schedule.py`) does the same for all hosts that have a login on a schedule, daily at 1:00
 by default. **Settings → General** has the schedule, as a crontab expression, and its time zone,

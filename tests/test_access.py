@@ -12,6 +12,7 @@ from majakka.config import Settings
 from majakka.core.access import READ_FACTS, os_name
 from majakka.core.bootstrap_scripts import WINDOWS_CHECK
 from majakka.core.models import Connection, Host
+from majakka.core.ping import PingState, PingStatus
 from majakka.core.transport import CommandResult, LoginRefusedError
 from majakka.core.transport.ssh import SSHTransport
 from majakka.core.transport.winrm import WinRMTransport
@@ -158,6 +159,28 @@ def test_uptime_and_os(client: TestClient, answers: dict[str, Any], settings: Se
     changed = {**WEB01, "address": "192.0.2.11"}
     assert client.put("/api/hosts/web01", json=changed).status_code == 200
     assert facts(client) == (None, None)  # could be another machine
+
+
+def test_plugins_get_what_is_known(client: TestClient, answers: dict[str, Any]) -> None:
+    rt = client.app.state.runtime  # type: ignore[attr-defined]
+    tagged = {**WEB01, "tags": ["apt"]}
+    assert client.put("/api/hosts/web01", json=tagged).status_code == 200
+
+    def facts() -> dict[str, Any]:
+        found = rt.plugins.get("apt").ctx.hosts()
+        return next(h.facts for h in found if h.id == "web01")  # type: ignore[no-any-return]
+
+    assert facts() == {}
+    _test(client)
+    known = facts()
+    assert known.pop("up_since") == rt.access.uptime(rt.inventory.get("web01")).since
+    assert known == {"os": "Ubuntu 24.04", "login": "working", "sudo": "working"}
+    moved = {**tagged, "address": "192.0.2.11", "ping": True}
+    assert client.put("/api/hosts/web01", json=moved).status_code == 200
+    assert "os" not in facts() and "login" not in facts()  # could be another machine
+    up = PingStatus(state=PingState.UP)
+    rt.pings._results["web01"] = ("192.0.2.11", up)
+    assert facts() == {"ping": "up"}
 
 
 @pytest.mark.parametrize(

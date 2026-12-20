@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+from html import unescape
 from typing import Any
 
 import pytest
@@ -752,3 +753,75 @@ def test_diagram_columns_follow_the_arrows_even_in_a_loop() -> None:
     assert len(drawing.paths) == len(edges)
     spots = {(b.x, b.y) for b in drawing.boxes}
     assert len(spots) == 4
+
+
+# ------------------------------------------------------------------ Hosts page
+def test_panels_on_the_hosts_page(client: TestClient) -> None:
+    usual = ["_core/reachable", "_core/systems", "_core/plugin_use"]
+    html = client.get("/hosts").text
+    assert _on_page(client, "/hosts") == usual and 'id="customize"' in html
+    assert 'data-add="_core/jobs"' not in html and 'class="panel-add"' in html
+    assert _shown(client) == ["_core/overview", "_core/jobs", "_core/hosts"]
+
+    def post(what: str, **form: Any) -> Response:
+        data = {"csrf": csrf_from(client, "/hosts"), "page": "_hosts", **form}
+        return client.post(f"/dashboard/{what}", data=data)
+
+    moved = [usual[2], usual[0], usual[1]]
+    order = {"places": "[2, 0, 1]", "panels": json.dumps(moved), "new_rows": "[1]"}
+    assert post("order", **order).status_code == 204
+    assert post("size", place=0, panel=usual[2], width=6.5, height=4).status_code == 204
+    assert _on_page(client, "/hosts") == moved
+    assert 'data-width="6.5" data-height="4"' in client.get("/hosts").text
+    layout = json.dumps([{"panel": usual[1], "width": 4, "height": 3}])
+    r = post("layout", layout=layout)
+    assert r.url.path == "/hosts" and "Page saved." in r.text
+    assert _on_page(client, "/hosts") == [usual[1]]
+    r = post("reset")
+    assert r.url.path == "/hosts" and _on_page(client, "/hosts") == usual
+    assert post("add", panel=usual[1]).json()["ok"]
+    assert _shown(client)[-1] == usual[1]
+
+
+def test_what_the_panels_on_the_hosts_page_show(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rt = client.app.state.runtime  # type: ignore[attr-defined]
+    (t1,) = rt.inventory.all()
+
+    def hosts(*facts: dict[str, str], plugins: list[str]) -> None:
+        more = [{"id": f"h{i}", "facts": f, "plugins": plugins} for i, f in enumerate(facts)]
+        found = [t1.model_copy(update={**m, "tags": []}) for m in more]
+        monkeypatch.setattr(rt.inventory, "all", lambda: found)
+
+    def panel(name: str) -> str:
+        return unescape(client.get(f"/dashboard/panels/_core/{name}").text)
+
+    def ring(name: str) -> dict[str, int]:
+        match = re.search(r'data-chart="(\{.*\})"', panel(name))
+        assert match
+        chart = json.loads(match[1])
+        return dict(zip(chart["labels"], chart["series"][0]["values"], strict=True))
+
+    up, down = {"os": "Debian 12", "ping": "up"}, {"os": "Ubuntu 24.04", "ping": "down"}
+    hosts(up, up, down, {}, plugins=["apt"])
+    page = panel("reachable")
+    assert "<strong>4</strong>" in page and "<strong>1</strong>" in page
+    assert "no answer to a ping, 1 not checked" in page and "critical" in page
+    assert ring("systems") == {"Debian 12": 2, "Not known": 1, "Ubuntu 24.04": 1}
+    assert ring("plugin_use") == {"Debian APT": 4}
+
+    # A host counts for each of its plugins.
+    use = {"h0": ["One", "Two"], "h1": ["Two"]}
+    apt = rt.plugins.host_users()["apt"]
+    names = {n: apt.model_copy(update={"long_name": n}) for n in use["h0"]}
+    monkeypatch.setattr(rt.plugins, "host_users", lambda: names)
+    monkeypatch.setattr(rt.host_use, "plugins_for", lambda h: use.get(h.id, []))
+    assert ring("plugin_use") == {"Two": 2, "One": 1}
+    monkeypatch.setattr(rt.host_use, "plugins_for", lambda h: [])
+    assert "No host is used by a plugin yet." in panel("plugin_use")
+
+    hosts(*({"os": f"OS {i}"} for i in range(10)), plugins=[])  # more than a ring has parts
+    parts = ring("systems")
+    assert len(parts) == 8 and parts["3 others"] == 3
+    assert "critical" not in panel("reachable")
