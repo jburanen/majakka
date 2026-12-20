@@ -10,6 +10,44 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.1.27] - 2026-12-20
+
+### Added
+- [modular:apt] 0.3.9: install packages on several hosts at once. Select hosts in By Host and enter what to look for. A new
+  page shows what was found, and what would be installed on each host, with all dependencies. Hosts that differ are
+  split into as few groups as there are outcomes, to install, search again or cancel for each.
+- [core] Plugin API 6.6 (additive): plugins can have more pages (`PluginManifest.pages`, `PanelSpec.page`), go to a page
+  after a button (`ActionResult.href`), ask for values next to the buttons for selected rows (`Table.fields`), and load a
+  panel again soon while something is going on (`PanelContent.reload_seconds`).
+
+### Changed
+- [modular:apt] 0.3.9: Updates by OS has a part for each version, such as Ubuntu 22.04 and Ubuntu 24.04. It is wider by
+  default, and the tables below are as wide as the rings together.
+- [core] Hosts at a glance has no green check when every host answers, only a red mark when one does not.
+
+### Removed
+- [modular:apt] 0.3.9: the panel Install apt packages. Use By Host, or the action `apt.install` in a workflow.
+- [modular:apt] 0.3.9: the lines "Not read yet" below the rings, By Host and By Package. The status in By Host still says it.
+
+### Fixed
+- [core] The outline of a focused search box at the top of a panel was cut off.
+
+## [0.1.26] - 2026-12-20
+
+### Added
+- [core] The table on the Hosts page grows with its hosts until the bottom of the window, and then scrolls below its
+  column titles. Drag its corner for another height, which the browser remembers, and double-click to fit the window again.
+
+## [0.1.25] - 2026-12-20
+
+### Added
+- [core] Plugin API 6.5 (additive): the width and height of a `PanelSpec` can be halves, such as 2.5.
+
+### Changed
+- [core] New default layout of the Hosts page: smaller panels, so that the table is higher up. Layouts that users
+  changed stay as they are, here and on the apt page.
+- [modular:apt] 0.3.8: new default layout: smaller rings, and lower tables that are as wide as the rings together.
+
 ## [0.1.24] - 2026-12-20
 
 ### Added

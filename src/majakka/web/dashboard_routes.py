@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import json
 from typing import Annotated, Any
-from urllib.parse import quote
+from urllib.parse import parse_qsl, quote, urlencode
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.datastructures import FormData
@@ -58,16 +58,24 @@ def _panel(request: Request, principal: Principal, source: str, panel: str) -> A
 
 
 async def layout_context(
-    request: Request, principal: Principal, page: str, url: str, host: str = ""
+    request: Request,
+    principal: Principal,
+    page: str,
+    url: str,
+    host: str = "",
+    query: dict[str, str] | None = None,
 ) -> dict[str, Any]:
-    """What _panels.html needs. ``host``: the id of the host that the page is about."""
+    """What _panels.html needs. ``host``: the id of the host that the page is about.
+    ``query``: what follows "?" in the address, if the panels are to get it."""
     service = _rt(request).dashboard
     return {
         "available": service.available(principal, page),
         "layout": await service.layout(principal, page),
         "panel_page": page,
-        "panel_page_url": url,
+        "panel_page_url": f"{url}?{urlencode(query)}" if query else url,
         "panel_host": host,
+        "panel_query": urlencode(query or {}),
+        "panel_view": {"host": host} if host else query or {},
         "is_dashboard": page == DASHBOARD,
         "customizable": service.can_change(page),
         "on_dashboard": {p.panel for p in await service.layout(principal)},
@@ -87,9 +95,12 @@ def _address(page: str, form: FormData) -> str:
         return "/"
     if page == HOSTS:
         return "/hosts"
-    plugin, _, hosts = page.partition("/")
+    plugin, _, rest = page.partition("/")
+    if rest.startswith("pages/"):
+        query = urlencode(parse_qsl(str(form.get("query", ""))))
+        return f"/plugins/{page}" + (f"?{query}" if query else "")
     host = str(form.get("host", ""))
-    return f"/plugins/{plugin}" + (f"/hosts/{quote(host, safe='')}" if hosts and host else "")
+    return f"/plugins/{plugin}" + (f"/hosts/{quote(host, safe='')}" if rest and host else "")
 
 
 @router.get("/", response_class=HTMLResponse)
@@ -157,7 +168,8 @@ async def panel_action(
         owner=principal.key,
         job_id=result.job_id,
     )
-    return JSONResponse({"ok": result.ok, "toast": toast_json(rt, toast), "view": result.view})
+    answer = {"ok": result.ok, "toast": toast_json(rt, toast)}
+    return JSONResponse(answer | {"view": result.view, "href": result.href})
 
 
 @router.post("/dashboard/add")

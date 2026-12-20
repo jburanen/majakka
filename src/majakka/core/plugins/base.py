@@ -20,7 +20,7 @@ from majakka.core.plugins.actions import ActionSpec
 from majakka.core.plugins.cache import MemoryCache, PluginCache
 from majakka.core.plugins.icons import Icon
 from majakka.core.plugins.os_types import OSTypeSpec
-from majakka.core.plugins.panels import ActionResult, PanelContent, PanelSpec
+from majakka.core.plugins.panels import ActionResult, PageSpec, PanelContent, PanelSpec
 from majakka.core.schedule import check_cron
 
 if TYPE_CHECKING:
@@ -33,7 +33,7 @@ if TYPE_CHECKING:
 # Bump the major number on any breaking change to the plugin-facing API
 # (this package except manager.py, core/models.py, and PluginContext),
 # and the minor number when something is added.
-PLUGIN_API_VERSION = "6.4"
+PLUGIN_API_VERSION = "6.6"
 
 
 class PluginTier(StrEnum):
@@ -82,6 +82,8 @@ class PluginManifest(BaseModel):
     config_schema: dict[str, Any] | None = None
     # Dashboard panels this plugin offers; leave empty for none.
     panels: list[PanelSpec] = Field(default_factory=list)
+    # More pages of the plugin, next to the one in the sidebar and those of its hosts.
+    pages: list[PageSpec] = Field(default_factory=list)
     # Everything the plugin can do, also what its panel buttons do.
     actions: list[ActionSpec] = Field(default_factory=list)
     # True: the plugin gets an entry in the sidebar, for a page with its panels.
@@ -125,7 +127,14 @@ class PluginManifest(BaseModel):
             raise ValueError(f"panel actions missing from actions: {sorted(undeclared)}")
         if not self.sidebar and any(not p.dashboard for p in self.panels):
             raise ValueError("panels that are not for the dashboard need sidebar")
-        if self.sidebar and all(p.per_host for p in self.panels):
+        pages = {p.id for p in self.pages}
+        if len(pages) != len(self.pages):
+            raise ValueError("page ids must be unique within a plugin")
+        if pages != {p.page for p in self.panels if p.page}:
+            raise ValueError("every page needs a panel, and every PanelSpec.page must be in pages")
+        if pages and not self.sidebar:
+            raise ValueError("pages need sidebar")
+        if self.sidebar and all(p.per_host or p.page for p in self.panels):
             raise ValueError("sidebar needs panels: they are what its page shows")
         if any(p.per_host for p in self.panels) and not (self.sidebar and self.uses_hosts):
             raise ValueError("panels with per_host need sidebar and uses_hosts")

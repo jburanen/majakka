@@ -503,11 +503,13 @@
   const newest = new WeakMap(); // panel -> number of the last request: older answers are dropped
   const schedule = (panel) => {
     clearTimeout(timers.get(panel));
-    const seconds = Number(panel.dataset.refresh);
+    // PanelContent.reload_seconds: something is going on, so don't wait until nobody uses it.
+    const soon = Number(panel.querySelector("[data-reload]")?.dataset.reload);
+    const seconds = soon || Number(panel.dataset.refresh);
     if (!seconds || !panel.isConnected) return;
     timers.set(panel, setTimeout(() => {
       // Don't replace what someone is using, and don't work for a hidden tab.
-      const busy = document.hidden || editing || panel.querySelector(".panel-body").matches(":hover, :focus-within");
+      const busy = document.hidden || editing || (!soon && panel.querySelector(".panel-body").matches(":hover, :focus-within"));
       if (busy) schedule(panel);
       else load(panel);
     }, seconds * 1000));
@@ -519,7 +521,8 @@
   };
   const load = async (panel) => {
     const body = panel.querySelector(".panel-body");
-    panel.classList.add("loading"); // the previous content stays, dimmed
+    // The previous content stays, dimmed. Not if that would be every few seconds.
+    if (!body.querySelector("[data-reload]")) panel.classList.add("loading");
     const request = (newest.get(panel) ?? 0) + 1;
     newest.set(panel, request);
     const outdated = () => newest.get(panel) !== request;
@@ -574,6 +577,10 @@
       const keys = [...ticksOf(panel, number)];
       if (!keys.length) return;
       params.selected = keys.join("\n");
+      for (const field of button.closest(".table-tools").querySelectorAll("[data-field]")) {
+        if (!field.reportValidity()) return;
+        params[field.dataset.field] = valueOf(field);
+      }
       // Some may be on another page, or not match the search any more: name them.
       const more = keys.length > 20 ? `\nand ${keys.length - 20} more` : "";
       if (question) question += `\n\n${keys.slice(0, 20).join("\n")}${more}`;
@@ -597,6 +604,10 @@
       if (response.ok) result = await response.json();
     } catch {
       // keep the result above
+    }
+    if (result.ok && result.href) {
+      location.assign(result.href);
+      return;
     }
     window.majakka.toast(result.toast);
     buttons.forEach((b) => (b.disabled = false));
@@ -631,6 +642,12 @@
     if (editing || !button || button.disabled) return;
     const fields = [...e.target.querySelectorAll("[data-field]")];
     press(button, Object.fromEntries(fields.map((f) => [f.dataset.field, valueOf(f)])));
+  });
+
+  // Enter in a field next to the buttons for the selected rows presses the first of them.
+  grid.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter" || editing || !e.target.matches(".table-tools [data-field]")) return;
+    e.target.closest(".table-tools").querySelector("[data-selection]").click();
   });
 
   const filter = (el, wait) => {

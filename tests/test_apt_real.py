@@ -65,18 +65,33 @@ async def test_everything() -> None:
 
     assert state.pro == ("off" if UBUNTU else "")
 
-    found = await plugin._search(HOST, "jq json")
-    assert found.ok
-    results = {f.name: f.candidate for f in plugin._searches[("here", "jq json")]}
-    assert results["jq"]
-    assert not (await plugin._search(HOST, "[")).ok  # not a valid expression
+    async def search(query: str) -> Any:
+        new = plugin._installer.start([HOST], query)
+        for task in list(plugin._installer._tasks):
+            await task
+        (group,) = new.groups
+        return new, group
+
+    _, group = await search("[")  # not a valid expression
+    assert group.step == "failed"
+    assert (await search("no-such-package-at-all"))[1].step == "nothing"
+    found, group = await search("jq json, dpkg")
+    assert group.step == "choose" and group.offers["here"]["dpkg"].installed
+    offer = group.offers["here"]["jq"]
+    assert offer.candidate and not offer.installed
+    plugin._installer.choose(found, str(group.id), ["jq", "dpkg"])
+    for task in list(plugin._installer._tasks):
+        await task
+    (group,) = found.groups
+    plan = {c.name: c.new for c in group.plan.changes}
+    assert group.step == "ready" and plan["jq"] == offer.candidate and "libjq1" in plan
 
     assert (await do("install", packages="jq", dry_run=True)).ok
     assert "jq" not in plugin._states["here"].versions()
     assert "Unknown" in (await do("install", packages="jq, libjq.")).message
     assert (await do("install", packages="jq")).ok
     versions = plugin._states["here"].versions()
-    assert versions["jq"] == results["jq"] and "libjq1" in versions
+    assert versions["jq"] == offer.candidate and "libjq1" in versions
 
     # jq needs libjq1: stops, unless dependents may go too.
     refused = await do("remove", packages="libjq1")

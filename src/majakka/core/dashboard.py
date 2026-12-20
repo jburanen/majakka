@@ -101,8 +101,8 @@ HOST_PANELS = (
         title="Hosts at a glance",
         description="How many hosts there are, and how many do not answer to a ping.",
         min_width=260,
-        width=4,
-        height=3,
+        width=3,
+        height=2,
         refresh_seconds=30,
     ),
     PanelSpec(
@@ -110,8 +110,8 @@ HOST_PANELS = (
         title="Operating systems",
         description="A ring of the hosts by operating system and version.",
         min_width=260,
-        width=4,
-        height=3,
+        width=2.5,
+        height=2.5,
         refresh_seconds=60,
     ),
     PanelSpec(
@@ -120,15 +120,15 @@ HOST_PANELS = (
         description="A ring of the plugins by how many hosts use them. A host counts once for "
         "each of its plugins.",
         min_width=260,
-        width=4,
-        height=3,
+        width=2.5,
+        height=2.5,
         refresh_seconds=60,
     ),
 )
 
 
 class PanelSize(BaseModel):
-    """In the units of PanelSpec, but users can also choose halves."""
+    """In the units of PanelSpec."""
 
     width: float = Field(ge=1, le=GRID_COLUMNS, multiple_of=0.5)
     height: float = Field(ge=1, le=MAX_ROWS, multiple_of=0.5)
@@ -157,13 +157,15 @@ class AvailablePanel:
 
     @property
     def for_dashboard(self) -> bool:
-        return self.spec.dashboard and not self.spec.per_host
+        return self.spec.dashboard and not self.spec.per_host and not self.spec.page
 
     @property
     def page(self) -> str:
         """The page that it is on. Those that a plugin has for each host count as one."""
         if self.source == CORE:
             return HOSTS if self.spec in HOST_PANELS else DASHBOARD
+        if self.spec.page:
+            return f"{self.source}/pages/{self.spec.page}"
         return f"{self.source}/hosts" if self.spec.per_host else self.source
 
 
@@ -500,7 +502,7 @@ class DashboardService:
         note = "no answer to a ping"
         if unknown:  # ping is off for them, or there is no result yet
             note += f", {unknown} not checked"
-        status = HealthStatus.CRITICAL if down else HealthStatus.OK if pings["up"] else None
+        status = HealthStatus.CRITICAL if down else None  # only a mark if something is wrong
         return PanelContent(
             blocks=[
                 Stats(

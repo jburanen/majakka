@@ -4,6 +4,7 @@
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <input type="hidden" name="page" value="{{ panel_page }}">
       <input type="hidden" name="host" value="{{ panel_host }}">
+      <input type="hidden" name="query" value="{{ panel_query }}">
 {% endmacro %}
 {% if customizable %}
   {% call icon_button('pencil', 'Customize', type='button') %} id="customize"{% endcall %}

@@ -20,7 +20,7 @@ class MyPlugin(Plugin):
         author="Your name",  # required, shown on the Plugins page
         source_url="https://github.com/example/my-plugin",  # optional, see "README and source"
         tier=PluginTier.MODULAR,  # CORE is only for plugins that ship with Majakka
-        api_version="6.4",  # PLUGIN_API_VERSION this was written for
+        api_version="6.6",  # PLUGIN_API_VERSION this was written for
         requires=[],  # other plugin ids that must load first
         uses_hosts=True,  # only if it works with hosts
         default_tag="my-tag",  # optional, see "Using hosts"
@@ -338,7 +338,7 @@ panels = [
         description="Shown in the list of panels to add",
         min_width=320,  # pixels: never drawn narrower than this
         width=4,
-        height=4,  # size when added: columns out of 12, and rows. Users can also choose halves
+        height=4,  # size when added: columns out of 12, and rows. Halves such as 2.5 work too
         # fit=True: shrink to the content, until a user chooses another size
         refresh_seconds=60,  # optional: reload while the dashboard is open
         actions=["rescan"],  # what its buttons can trigger, from the manifest's actions
@@ -407,6 +407,9 @@ your order. Use numbers and `datetime`s rather than text for what they are, and 
 **Selecting rows:** give a `Table` buttons in `select`, and a unique key for each row in
 `keys`. `panel_action()` gets the keys of the ticked rows in `params["selected"]`, one per line.
 
+To ask for more at the same time, put `InputField`s in `fields`: they are next to the buttons, and
+their values are in `params` too.
+
 **Filters:** implement `panel_view(panel_id, view)` instead of `panel(panel_id)`. `view` has
 the values by name, as text, and is empty at first. Return each field with its current value
 as `default`. After an action, `ActionResult(view={...})` sets them.
@@ -442,6 +445,19 @@ PanelSpec(
 
 On the dashboard, Majakka shows the long name of the plugin below the title of each of its panels.
 On the page of the plugin it does not. So a title does not need to name the plugin.
+
+**More pages:** declare a `PageSpec` in `PluginManifest.pages`, and name it in `PanelSpec.page` of the
+panels that are on it. The page is at `/plugins/<plugin id>/pages/<page id>`, and is not in the
+sidebar. Link to it, or go there after a button with `ActionResult(href=...)`. `panel_view()` gets what
+follows `?` in the address in `view`, so a page can be about something, such as `?id=42`.
+
+```python
+pages = [PageSpec(id="install", title="Install packages")]
+panels = [..., PanelSpec(id="found", title="Found", page="install")]
+```
+
+**While something is going on:** with `PanelContent(reload_seconds=2)` the panel loads again after 2
+seconds, also if someone is using it. Leave it out of the contents once the work is done.
 
 Panels return data, never HTML. Majakka draws it, so it follows the user's
 theme and text from a host cannot inject anything. A new block type is a core

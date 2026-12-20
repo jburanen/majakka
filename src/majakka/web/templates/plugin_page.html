@@ -1,13 +1,13 @@
 {% extends "base.html" %}
 {% from "_crumbs.html" import crumbs with context %}
 {% from "_icons.html" import icon_link %}
-{% block title %}{% if host %}{{ host.name }} · {% endif %}{{ m.long_name }} · Majakka{% endblock %}
+{% block title %}{% set about = host.name if host else page.title if page else '' %}{% if about %}{{ about }} · {% endif %}{{ m.long_name }} · Majakka{% endblock %}
 {% block head %}<script src="/static/dashboard.js?v={{ asset_version }}" defer></script>{% endblock %}
 {% block content %}
-<div class="page-head">{% if host %}{{ crumbs(host.name, '/plugins/' ~ m.id, m.long_name) }}{% else %}<h1>{{ m.long_name }}</h1>{% endif %}
+<div class="page-head">{% if host or page %}{{ crumbs(host.name if host else page.title, '/plugins/' ~ m.id, m.long_name) }}{% else %}<h1>{{ m.long_name }}</h1>{% endif %}
   <div class="actions">
     {% include "_panel_actions.html" %}
-    {% if not host %}{{ icon_link('settings', 'Settings', '/plugins/' ~ m.id ~ '/settings?from=/plugins/' ~ m.id) }}{% endif %}
+    {% if not host and not page %}{{ icon_link('settings', 'Settings', '/plugins/' ~ m.id ~ '/settings?from=/plugins/' ~ m.id) }}{% endif %}
   </div>
 </div>
 {% include "_panels.html" %}

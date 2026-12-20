@@ -7,7 +7,7 @@
 {% macro shell(p, width, height, placed=none, by='', view={}, fixed=false, add=none) %}
 {% set title = (placed.title if placed) or p.spec.title %}
 <section class="panel"{% if p.spec.fit %} data-fit{% endif %}{% if placed and placed.new_row %} data-new-row{% endif %} data-panel="{{ p.key }}" data-title="{{ placed.title if placed else '' }}" data-min-width="{{ p.spec.min_width }}"
-         data-width="{{ '%g' % width }}" data-height="{{ '%g' % height }}" data-usual="{{ p.spec.width }} {{ p.spec.height }}" data-refresh="{{ p.spec.refresh_seconds or '' }}"
+         data-width="{{ '%g' % width }}" data-height="{{ '%g' % height }}" data-usual="{{ '%g' % p.spec.width }} {{ '%g' % p.spec.height }}" data-refresh="{{ p.spec.refresh_seconds or '' }}"
          data-settings="{{ dict(placed.settings if placed else {}, **view) | tojson | forceescape }}" data-shares="{{ p.spec.shares | join(' ') }}"
          style="--w: {{ (width * 2) | int }}; --h: {{ (height * 2) | int }}" aria-label="{{ title }}">
   <header class="panel-head">

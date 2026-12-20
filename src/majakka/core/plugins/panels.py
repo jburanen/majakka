@@ -49,9 +49,9 @@ class PanelSpec(_Strict):
     # The panel is never drawn narrower than this many pixels (or the whole
     # dashboard, when the window itself is narrower).
     min_width: int = Field(default=240, ge=120, le=1200)
-    # Size when first added: columns out of 12, and rows of about 5 rem.
-    width: int = Field(default=4, ge=1, le=GRID_COLUMNS)
-    height: int = Field(default=3, ge=1, le=MAX_ROWS)
+    # Size when first added: columns out of 12, and rows of about 5 rem. Halves work too.
+    width: float = Field(default=4, ge=1, le=GRID_COLUMNS, multiple_of=0.5)
+    height: float = Field(default=3, ge=1, le=MAX_ROWS, multiple_of=0.5)
     # At this size, shrink the panel to what its content needs. A user who chooses another
     # size gets exactly that.
     fit: bool = False
@@ -72,7 +72,10 @@ class PanelSpec(_Strict):
     # on a page for each host: /plugins/<plugin id>/hosts/<host id>. panel_view() gets the id
     # of the host as ``view["host"]``, from the browser: check it.
     per_host: bool = False
-    # Whether users can add it to their dashboard. Those with per_host never are.
+    # The id of one of ``PluginManifest.pages``: this panel is only there, and not on the dashboard
+    # or the main page of the plugin.
+    page: Id | None = None
+    # Whether users can add it to their dashboard. Those with per_host or page never are.
     dashboard: bool = True
 
     @model_validator(mode="after")
@@ -80,11 +83,23 @@ class PanelSpec(_Strict):
         _check_inputs(self.settings)
         if self.per_host and (self.settings or self.multiple):
             raise ValueError("settings and multiple are for the dashboard, not for per_host")
+        if self.page and (self.per_host or self.settings or self.multiple):
+            raise ValueError("per_host, settings and multiple are not for a panel with a page")
         if not self.dashboard and (self.settings or self.multiple):
             raise ValueError("settings and multiple are for the dashboard")
         if self.multiple and not self.settings:
             raise ValueError("a panel that can be added more than once needs settings")
         return self
+
+
+class PageSpec(_Strict):
+    """Another page of the plugin, at ``/plugins/<plugin id>/pages/<id>``, for the panels that
+    name it in ``PanelSpec.page``. It is not in the sidebar: link to it with ``Cell.href``, or
+    go there with ``ActionResult.href``. What follows "?" in its address is in the ``view``
+    that panel_view() gets."""
+
+    id: Id
+    title: str = Field(min_length=1, max_length=80)
 
 
 # ------------------------------------------------------------------ content blocks
@@ -158,6 +173,8 @@ class Table(_Strict):
     # params["selected"], one per line. Users without read-write access see none of it.
     select: list[Button] = Field(default_factory=list)
     keys: Sequence[str] | None = None  # for select: what each row stands for
+    # Asked for next to those buttons. panel_action() gets the values as text, by name.
+    fields: list[InputField] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def _rows_match(self) -> Table:
@@ -177,6 +194,13 @@ class Table(_Strict):
                 raise ValueError("keys are printable text")
         if any("selected" in b.params for b in self.select):
             raise ValueError("the parameter 'selected' is for the rows")
+        if self.fields:
+            _check_inputs(self.fields)
+            if not self.select:
+                raise ValueError("fields are for the buttons in select")
+            taken = {"selected", *(name for b in self.select for name in b.params)}
+            if taken & {f.name for f in self.fields}:
+                raise ValueError("a field and a parameter have the same name")
         return self
 
 
@@ -307,6 +331,9 @@ Block = Annotated[
 
 class PanelContent(_Strict):
     blocks: list[Block]
+    # Load the panel again after this many seconds, also while someone uses it. For something
+    # that is going on now and ends soon: leave it out once that is done.
+    reload_seconds: int | None = Field(default=None, ge=1, le=60)
 
     def buttons(self) -> list[Button]:
         """Every button in it, wherever it is."""
@@ -334,3 +361,11 @@ class ActionResult(_Strict):
     job_id: str | None = None
     # For panel_action(): show the panel with these values for panel_view().
     view: dict[str, str] | None = None
+    # For panel_action(): go to this page of Majakka, such as "/plugins/apt/pages/install?id=1".
+    href: Href | None = None
+
+    @model_validator(mode="after")
+    def _stays_here(self) -> ActionResult:
+        if self.href and not self.href.startswith("/"):
+            raise ValueError("href is for pages of Majakka, and starts with /")
+        return self

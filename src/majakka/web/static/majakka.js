@@ -439,6 +439,67 @@
     });
   }
 
+  // <section data-fit-screen="name">: a long table grows until the bottom of the window, and then
+  // scrolls. Its handle gives it a height instead. The browser remembers that, not the server:
+  // what is right depends on the screen.
+  for (const card of document.querySelectorAll("[data-fit-screen]")) {
+    const handle = card.querySelector(".table-resize");
+    const key = `majakka.height.${card.dataset.fitScreen}`;
+    const LOWEST = 160; // pixels
+    const LOWEST_USUAL = 320; // if there is hardly any room below the panels
+    let chosen = null;
+    try {
+      chosen = Number(localStorage.getItem(key)) || null;
+    } catch { /* storage is off: the height lasts until the page is left */ }
+    const remember = () => {
+      try {
+        if (chosen) localStorage.setItem(key, chosen);
+        else localStorage.removeItem(key);
+      } catch { /* see above */ }
+    };
+    const fit = () => {
+      const below = parseFloat(getComputedStyle(card.parentElement).paddingBottom);
+      const top = card.getBoundingClientRect().top + window.scrollY;
+      card.style.height = chosen ? `${chosen}px` : "";
+      card.style.maxHeight = chosen ? "" : `${Math.max(LOWEST_USUAL, Math.floor(window.innerHeight - top - below))}px`;
+    };
+    const choose = (height) => {
+      chosen = Math.max(LOWEST, Math.round(height));
+      fit();
+    };
+    handle.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      const from = card.offsetHeight - e.clientY - window.scrollY;
+      const move = (m) => choose(from + m.clientY + window.scrollY);
+      const end = () => {
+        card.classList.remove("resizing");
+        handle.removeEventListener("pointermove", move);
+        remember();
+      };
+      card.classList.add("resizing");
+      handle.setPointerCapture(e.pointerId);
+      handle.addEventListener("pointermove", move);
+      handle.addEventListener("lostpointercapture", end, { once: true });
+    });
+    handle.addEventListener("keydown", (e) => {
+      const step = { ArrowUp: -44, ArrowDown: 44 }[e.key]; // half a row of the panels
+      if (!step) return;
+      e.preventDefault();
+      choose(card.offsetHeight + step);
+      remember();
+    });
+    handle.addEventListener("dblclick", () => {
+      chosen = null;
+      fit();
+      remember();
+    });
+    window.addEventListener("resize", fit);
+    const above = document.getElementById("dashboard"); // its panels get their size later
+    if (above) new ResizeObserver(fit).observe(above);
+    fit();
+  }
+
   // <form data-confirm="question">
   for (const form of document.querySelectorAll("form[data-confirm]")) {
     form.addEventListener("submit", (e) => {

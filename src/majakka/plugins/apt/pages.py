@@ -24,12 +24,13 @@ from majakka.core.plugins import (
     Text,
 )
 
-from .state import Found, HostState, size
+from .install import Group, Installation
+from .state import HostState, size
 
 ALL = ""  # the choice "All hosts"
 ON = " on "  # between the package and the host, in what a user selects
 PAGE = 50  # rows
-_VERSION = re.compile(r" \d[\d.]*$")
+_RELEASE = re.compile(r"\d+(?:\.\d+)?")  # such as 8.2, from 8.2.4
 KINDS = {
     "all": "All packages",
     "updates": "With an update",
@@ -50,15 +51,6 @@ def no_hosts(tags: str = "") -> PanelContent:
         return PanelContent(blocks=[Text(text=f"No host with this plugin has a tag of: {tags}.")])
     text = "No hosts to show. Choose this plugin on a host, or give the host the plugin's tag."
     return PanelContent(blocks=[Text(text=text)])
-
-
-def _host_field(hosts: Iterable[Host], chosen: str, *, everyone: bool = True) -> InputField:
-    choices = {ALL: "All hosts"} if everyone else {}
-    choices |= {h.id: h.name for h in hosts}
-    default = chosen if chosen in choices else next(iter(choices))
-    return InputField(
-        name="host", label="Host", type=FieldType.SELECT, choices=choices, default=default
-    )
 
 
 def _names(names: list[str]) -> str:
@@ -99,10 +91,12 @@ def _security(update: PendingUpdate) -> str:
 
 
 def _system(host: Host, s: HostState) -> str:
-    """Such as "Debian", without the version. Empty if Majakka has not read it yet."""
-    if any(p.name == "pve-manager" for p in s.packages):  # it says that it is Debian
-        return "Proxmox VE"
-    return _VERSION.sub("", str(host.facts.get("os", "")))
+    """Such as "Debian 12", with the version. Empty if Majakka has not read it yet."""
+    pve = next((p for p in s.packages if p.name == "pve-manager"), None)
+    if pve:  # it says that it is Debian
+        release = _RELEASE.match(pve.version)
+        return f"Proxmox VE {release[0]}" if release else "Proxmox VE"
+    return str(host.facts.get("os", ""))
 
 
 def _group(host: Host, s: HostState, by: str) -> str:
@@ -131,7 +125,7 @@ def ring(known: Known, by: str) -> PanelContent:
     """All pending updates of all hosts, divided by "type", "size", host ("on") or "os"."""
     read = [s for _, s in known if s]
     if not read:
-        return PanelContent(blocks=[*_unread(known)])
+        return PanelContent(blocks=[Text(text="Nothing read yet.")])
     if by in ("on", "os"):
         names, counts = _largest(known, by)
     else:
@@ -146,7 +140,7 @@ def ring(known: Known, by: str) -> PanelContent:
         filter=by,
         series=[Series(name="Updates", values=[counts[k] for k in names])],
     )
-    return PanelContent(blocks=[chart, *_unread(known)])
+    return PanelContent(blocks=[chart])
 
 
 def _dot(status: HealthStatus, text: str) -> Cell:
@@ -212,22 +206,38 @@ def _chosen(known: Known, view: dict[str, str]) -> list[tuple[Host, list[Pending
     return found
 
 
-def overview(known: Known, view: dict[str, str], working: list[Text]) -> PanelContent:
-    """Every host, or those with an update that fits what was chosen in the rings."""
+def overview(
+    known: Known, view: dict[str, str], working: list[Text], names: dict[str, Host]
+) -> PanelContent:
+    """Every host, or those with an update that fits what was chosen in the rings.
+    ``names``: the labels() of all hosts of the plugin."""
     chosen = _chosen(known, view)
     shown = None if chosen is None else {h.id for h, _ in chosen}
+    label = {h.id: name for name, h in names.items()}
+    rows = [(h, s) for h, s in known if shown is None or h.id in shown]
     table = Table(
         columns=[
             *("Host", "Status", "Security"),
             *SIZES.values(),
             *("Restart", "Ubuntu Pro", "Installed", ""),
         ],
-        rows=[_host_row(h, s) for h, s in known if shown is None or h.id in shown],
+        keys=[label[h.id] for h, _ in rows],
+        rows=[_host_row(h, s) for h, s in rows],
         empty="No host has such updates.",
         search=True,
         page_size=PAGE,
+        fields=[
+            InputField(
+                name="query",
+                label="Install packages",
+                placeholder="nginx, web server",
+                required=True,
+                max_length=200,
+            )
+        ],
+        select=[Button(action="search", label="Find on selected hosts")],
     )
-    return PanelContent(blocks=[*working, *_unread(known), table])
+    return PanelContent(blocks=[*working, table])
 
 
 # ------------------------------------------------------------------ updates
@@ -274,7 +284,6 @@ def updates(known: Known, view: dict[str, str], working: list[Text]) -> PanelCon
         blocks=[
             *working,
             *([Buttons(items=buttons)] if buttons else []),
-            *_unread(known),
             table,
         ]
     )
@@ -406,70 +415,146 @@ def _remove_buttons(host: Host) -> list[Button]:
     ]
 
 
-# ------------------------------------------------------------------ find
-def find(
-    hosts: list[Host],
-    chosen: Host | None,
-    have: dict[str, str],
-    query: str,
-    results: list[Found] | None,
-    limit: int,
-    working: list[Text],
-) -> PanelContent:
-    """``have``: the installed versions on the chosen host."""
-    at = chosen.id if chosen else ALL
-    search = Form(
+# ------------------------------------------------------------------ installing
+def gone() -> PanelContent:
+    text = "This installation is gone: it is too long ago, or Majakka has restarted. "
+    return PanelContent(blocks=[Text(text=f"{text}Choose the hosts in By Host again.")])
+
+
+def _same(values: dict[str, str]) -> str:
+    """Values by host: the one that all have, or else which hosts have which."""
+    by: dict[str, list[str]] = {}
+    for name, value in values.items():
+        by.setdefault(value, []).append(name)
+    if len(by) == 1:
+        return next(iter(by))
+    return ", ".join(f"{value or 'none'} ({_names(names)})" for value, names in by.items())
+
+
+def _count(number: int, what: str) -> str:
+    return f"{number} {what}{'' if number == 1 else 's'}"
+
+
+def installation(of: Installation) -> PanelContent:
+    """Every group of hosts, and what can be done with it."""
+    blocks = [b for g in of.groups for b in _group_blocks(of, g)]
+    return PanelContent(blocks=blocks, reload_seconds=2 if of.working else None)
+
+
+def _group_blocks(of: Installation, g: Group) -> list[Block]:
+    names = {h.id: name for name, h in labels(g.hosts).items()}
+    heading = ", ".join(names.values())
+    here = {"id": of.id, "group": str(g.id)}
+    hosts = _count(len(g.hosts), "host")
+    if g.step == "started":
+        job = Cell(text="Show the job", href=f"/jobs/{g.job}")
+        started = Text(heading=heading, text="The installation has started.")
+        return [started, Table(columns=["Job"], rows=[[job]])]
+    cancel = Button(
+        action="cancel",
+        label="Cancel" if len(of.groups) == 1 else f"Cancel for {hosts}",
+        params=here,
+    )
+    if g.step in ("searching", "planning"):
+        search = g.step == "searching"
+        doing = f"Searching for {g.query}..." if search else "Finding out what is needed..."
+        return [Text(heading=heading, text=doing), Buttons(items=[cancel])]
+    buttons = [cancel]
+    blocks: list[Block]
+    if g.step == "choose":
+        blocks = _choose(g, heading, names, here)
+    elif g.step == "ready":
+        blocks = _outcome(g, heading, names)
+        if g.plan.changes:
+            buttons.insert(0, Button(action="install", label=f"Install on {hosts}", params=here))
+    elif g.step == "nothing":
+        text = f"Nothing found for {g.query}. Check for updates first if the lists may be old."
+        blocks = [Text(heading=heading, text=text, status=WARNING)]
+    else:
+        blocks = [_problems(heading, {names[h.id]: g.problems[h.id] for h in g.hosts})]
+    again = Form(
         fields=[
-            _host_field(hosts, at, everyone=False),
             InputField(
-                name="query",
-                label="Search for",
-                placeholder="web server",
-                default=query or None,
+                name=f"query{g.id}",  # each group has its own
+                label="Search again",
+                default=g.query,
                 required=True,
                 max_length=200,
-                help="Finds names and descriptions with all of these words.",
-            ),
+            )
         ],
-        button=Button(action="search", label="Search", icon="search"),
+        button=Button(action="search", label="Search", icon="search", params=here),
     )
-    blocks: list[Block] = [*working, search]
-    if chosen and results is not None:
-        if len(results) > limit:
-            note = f"The best {limit} of {len(results)} results. Add a word to find fewer."
-            blocks.append(Text(text=note))
-        blocks.append(_results(chosen, have, results[:limit]))
-    elif query:
-        blocks.append(Text(text="These results are gone. Search again."))
-    by_name = Form(
-        fields=[
-            _host_field(hosts, at or hosts[0].id),  # all hosts only if asked for
-            InputField(name="packages", label="Packages", placeholder="htop, jq", required=True),
-            InputField(name="dry_run", label="Only simulate", type=FieldType.BOOL, default=False),
-        ],
-        button=Button(action="install", label="Install", confirm="Install these packages?"),
-    )
-    note = "Also installs the packages that they need."
-    return PanelContent(blocks=[*blocks, Text(heading="Install by name", text=note), by_name])
+    return [*blocks, Buttons(items=buttons), again]
 
 
-def _results(host: Host, have: dict[str, str], results: list[Found]) -> Table:
-    here = {"host": host.id}
-    return Table(
-        columns=["Package", "Installed", "Available", "Description"],
-        keys=[f.name for f in results],
-        rows=[[f.name, have.get(f.name), f.candidate or None, f.summary] for f in results],
-        empty=f"{host.name} knows no such packages. Its package lists may be out of date: "
-        "check for updates.",
+def _problems(heading: str, problems: dict[str, str]) -> Text:
+    different = len(set(problems.values())) > 1
+    lines = [f"{name}: {p}" for name, p in problems.items()] if different else problems.values()
+    text = "\n".join(dict.fromkeys(lines))
+    return Text(heading=heading, text=text, status=HealthStatus.CRITICAL)
+
+
+def _choose(g: Group, heading: str, names: dict[str, str], here: dict[str, str]) -> list[Block]:
+    rows: list[list[str | None]] = []
+    for f in g.results:
+        offers = {names[h.id]: o for h in g.hosts if (o := g.offers[h.id].get(f.name))}
+        have = {name: o.installed for name, o in offers.items()}
+        everywhere = len(offers) == len(g.hosts)
+        rows.append(
+            [
+                f.name,
+                "All hosts" if everywhere and len(names) > 1 else _names(list(offers)),
+                _same({name: o.candidate for name, o in offers.items()}),
+                _same(have) or None,
+                f.summary,
+            ]
+        )
+    text = "Choose what to install. The next step shows what that means for each host."
+    if g.total > len(g.results):
+        text += f" These are the best {len(g.results)} of {g.total} results."
+    table = Table(
+        columns=["Package", "Found on", "Available", "Installed", "Description"],
+        keys=[f.name for f in g.results],
+        rows=rows,
         search=True,
         page_size=20,
-        select=[
-            Button(
-                action="install",
-                label="Install selected",
-                params=here,
-                confirm=f"Install these packages on {host.name}, with the packages they need?",
-            ),
-            Button(action="install", label="Simulate", params={**here, "dry_run": "true"}),
-        ],
+        select=[Button(action="plan", label="Continue with selected", params=here)],
     )
+    return [Text(heading=heading, text=text), table]
+
+
+def _outcome(g: Group, heading: str, names: dict[str, str]) -> list[Block]:
+    plan = g.plan
+    blocks: list[Block] = []
+    if plan.problem:
+        blocks.append(_problems(heading, {names[h.id]: g.plans[h.id].problem for h in g.hosts}))
+    elif plan.changes:
+        wanted = [c.name for c in plan.changes if c.name in g.chosen]
+        needed = len(plan.changes) - len(wanted)
+        text = f"Installs {', '.join(wanted) or 'only what is needed'}"
+        if needed:
+            text += f", with {_count(needed, 'other package')} for its dependencies"
+        blocks.append(Text(heading=heading, text=f"{text}."))
+    else:
+        blocks.append(Text(heading=heading, text="There is nothing to install.", status=WARNING))
+    if plan.missing:
+        text = f"Not available here: {', '.join(plan.missing)}."
+        blocks.append(Text(text=text, status=WARNING))
+    if plan.current:
+        text = f"Already installed in the newest version: {', '.join(plan.current)}."
+        blocks.append(Text(text=text, status=HealthStatus.OK))
+    if plan.changes:
+        # The versions that are there now can differ within a group.
+        old = {names[h.id]: {c.name: c.old for c in g.plans[h.id].changes} for h in g.hosts}
+        rows = [
+            [
+                c.name,
+                _same({name: versions[c.name] for name, versions in old.items()}) or None,
+                c.new,
+                "chosen" if c.name in g.chosen else "dependency",
+            ]
+            for c in sorted(plan.changes, key=lambda c: (c.name not in g.chosen, c.name))
+        ]
+        columns = ["Package", "Installed now", "Will be installed", "Reason"]
+        blocks.append(Table(columns=columns, rows=rows))
+    return blocks

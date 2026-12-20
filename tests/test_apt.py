@@ -20,7 +20,7 @@ from majakka.core.transport.base import CommandResult
 from majakka.plugins import apt
 from majakka.plugins.apt import AptPlugin
 from majakka.plugins.apt.pages import labels
-from majakka.plugins.apt.state import package_names, parse_candidates, parse_search, size
+from majakka.plugins.apt.state import package_names, parse_policy, parse_search, size
 
 STATE = """@@arch
 amd64
@@ -141,9 +141,11 @@ def _ring(html: str) -> dict[str, int]:
 
 def test_overview(client: TestClient, host: FakeHost) -> None:
     for panel in ("types", "sizes", "hosts", "systems", "pending"):
-        assert "ot read yet" in _panel(client, panel)
+        assert "read yet" in _panel(client, panel)
     assert "Check t1.example.lan for updates" in _panel(client, "pending")  # also the first time
-    assert "data-fit" in client.get("/plugins/apt").text
+    grid = client.get("/plugins/apt").text.split('id="dashboard"')[1]
+    sizes = re.findall(r'data-width="(\S+)" data-height="(\S+)"', grid)
+    assert sizes[:6] == [("2.5", "2.5")] * 3 + [("3", "2.5"), ("10.5", "2.5"), ("10.5", "6.5")]
     host.state = STATE.replace("8.5.0-2 amd64", "9.0.1-1 amd64").replace(
         "@@end", "@@pro\noff\n@@end"
     )
@@ -175,14 +177,14 @@ def test_updates_by_host_and_os(
     # As soon as Majakka knows the OS, without reading the packages again.
     access = client.app.state.runtime.access  # type: ignore[attr-defined]
     access._known["t1"] = Known(connection=t1.connection, os="Debian 12")
-    assert _ring(_panel(client, "systems")) == {"Debian": 2}
+    assert _ring(_panel(client, "systems")) == {"Debian 12": 2}
     (t1,) = plugin.ctx.hosts()
 
     # More hosts than a ring has parts: t2 to t10, with one update each, or none.
     hosts = [t1]
     for i in range(2, 11):
         new = {"id": f"t{i}", "name": f"h{i:02}.example.lan"}
-        # Two versions of Ubuntu are one part.
+        # Every version of Ubuntu is a part.
         facts = {"os": "Ubuntu 24.04" if i < 4 else "Ubuntu 26.04"} if i < 5 else {}
         hosts.append(t1.model_copy(update={**new, "facts": facts}))
         more = {"updates": state.updates[: i < 10]}
@@ -190,16 +192,17 @@ def test_updates_by_host_and_os(
     monkeypatch.setattr(plugin.ctx, "hosts", lambda: hosts)
     one_each = {f"t{i}": 1 for i in range(2, 8)}
     assert _ring(_panel(client, "hosts")) == {"t1": 2, **one_each, "*": 2}
-    assert _ring(_panel(client, "systems")) == {"unknown": 5, "Ubuntu": 3, "Debian": 2}
+    systems = {"unknown": 5, "Ubuntu 24.04": 2, "Ubuntu 26.04": 1, "Debian 12": 2}
+    assert _ring(_panel(client, "systems")) == systems
     assert "3 others" in _panel(client, "hosts") and "Not known" in _panel(client, "systems")
 
     def shown(**view: str) -> list[str]:
         return re.findall(r'href="/plugins/apt/hosts/([^"]+)"', _panel(client, "pending", **view))
 
     assert shown(on="t3") == ["t3"] and shown(on="*") == ["t8", "t9"]  # t10 has no updates
-    assert shown(os="Ubuntu") == ["t2", "t3", "t4"]
-    assert shown(os="Ubuntu", on="t1") == [] and len(shown(on="nonsense")) == 10
-    assert shown(os="Debian", type="security") == ["t1"]
+    assert shown(os="Ubuntu 24.04") == ["t2", "t3"]
+    assert shown(os="Ubuntu 26.04", on="t1") == [] and len(shown(on="nonsense")) == 10
+    assert shown(os="Debian 12", type="security") == ["t1"]
 
     # By Package follows the rings too, and shows only the updates that fit.
     def packages(**view: str) -> list[str]:
@@ -211,16 +214,16 @@ def test_updates_by_host_and_os(
     assert packages(on="t1", type="security") == ["openssl on t1.example.lan"]
     assert packages(on="t1", type="other") == ["curl on t1.example.lan"]
     assert packages(on="*") == [f"{first} on h08.example.lan", f"{first} on h09.example.lan"]
-    assert packages(os="Debian", size="major") == []
-    assert "No such updates." in _panel(client, "updates", os="Debian", size="major")
+    assert packages(os="Debian 12", size="major") == []
+    assert "No such updates." in _panel(client, "updates", os="Debian 12", size="major")
     page = client.get("/plugins/apt").text.split('id="dashboard"')[1]
     assert page.count('data-shares="type size on os"') == 6  # four rings and two tables
 
 
 def test_proxmox_is_not_debian(client: TestClient, host: FakeHost) -> None:
-    host.state = STATE.replace("openssl\t", "pve-manager\t")
+    host.state = STATE.replace("openssl\tamd64\t3.0.13-1", "pve-manager\tall\t8.2.4")
     _read(client)
-    assert _ring(_panel(client, "systems")) == {"Proxmox VE": 2}
+    assert _ring(_panel(client, "systems")) == {"Proxmox VE 8.2": 2}
 
 
 def test_overview_of_some_hosts(client: TestClient, host: FakeHost) -> None:
@@ -261,7 +264,8 @@ def test_size_of_an_update(old: str | None, new: str, expected: str) -> None:
 # ------------------------------------------------------------------ reading a host
 def test_check_fills_every_panel(client: TestClient, host: FakeHost) -> None:
     for panel in ("pending", "updates", "host"):
-        assert "Not read yet: t1.example.lan" in _panel(client, panel, host="t1")
+        shown = "Not read yet: t1.example.lan" in _panel(client, panel, host="t1")
+        assert shown is (panel == "host")
     result = _job(client, "pending", "check", host="")
     assert result["message"] == "2 update(s) available, 1 for security."
     assert host.changes == ["update -qq"]
@@ -402,7 +406,7 @@ def test_each_host_gets_only_the_updates_chosen_for_it(
 def test_page_of_a_host(client: TestClient, host: FakeHost) -> None:
     main = client.get("/plugins/apt").text
     assert 'data-panel="apt/host"' not in main and 'data-panel="apt/installed"' not in main
-    assert 'data-panel="apt/numbers"' not in main
+    assert 'data-panel="apt/numbers"' not in main and 'data-panel="apt/install"' not in main
     assert "<h2>By Package</h2>" in main
     offered = re.findall(r'data-add="apt/([^"]+)"', client.get("/").text)
     assert offered == ["types", "sizes", "hosts", "systems", "pending"]
@@ -437,32 +441,225 @@ def test_nothing_selected_does_not_mean_everything(client: TestClient, host: Fak
 
 
 # ------------------------------------------------------------------ installing
-def test_search_and_install(client: TestClient, host: FakeHost) -> None:
-    host.answers = {
-        "apt-cache search": CommandResult(
-            0, "bashtop - like htop\nhtop - interactive processes viewer\n", ""
-        ),
-        "apt-cache policy": CommandResult(0, "htop:\n  Installed: (none)\n  Candidate: 3.3\n", ""),
+def _sim(*packages: str) -> CommandResult:
+    """A simulation of apt: "htop 3.3", or "libc6 2.1>2.2" for an upgrade."""
+    lines = []
+    for p in packages:
+        name, _, version = p.partition(" ")
+        old, _, new = version.rpartition(">")
+        lines.append(f"Inst {name} {f'[{old}] ' if old else ''}({new} Debian:12/stable [amd64])")
+    return CommandResult(0, "\n".join(lines) + "\n" + DONE, "")
+
+
+def _repository(plan: CommandResult, **versions: str) -> FakeHost:
+    """A host that has these packages, and what it says to installing some of them."""
+    fake = FakeHost()
+    found = "".join(f"{n} - about {n}\n" for n in versions)
+    policy = "".join(
+        f"{n}:\n  Installed: (none)\n  Candidate: {v}\n  Version table:\n     {v} 500\n"
+        for n, v in versions.items()
+    )
+    fake.answers = {
+        "apt-cache search": CommandResult(0, found, ""),
+        "apt-cache policy": CommandResult(0, policy, ""),
+        "--simulate install": plan,
     }
-    body = _press(client, "find", "search", host="t1", query="  htop ").json()
-    assert body["view"] == {"host": "t1", "query": "htop"}
-    page = _panel(client, "find", **body["view"])
-    assert _keys(page) == ["htop", "bashtop"] and "<td>3.3</td>" in page
-    result = _job(client, "find", "install", host="t1", selected="htop")
-    assert result["ok"] and host.changes == ["install --no-remove -- htop"]
+    return fake
+
+
+Started = list[tuple[list[str], str]]
+
+
+@pytest.fixture
+def lab(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> tuple[dict[str, Any], Started]:
+    """Hosts by name, for the test to fill, and the installations that were started."""
+    plugin = _plugin(client)
+    (t1,) = plugin.ctx.hosts()
+    fakes: dict[str, Any] = {}
+    started: Started = []
+
+    async def open_(host: Host) -> FakeHost:
+        fake = fakes[host.name]
+        if isinstance(fake, Exception):
+            raise fake
+        assert isinstance(fake, FakeHost)
+        return fake
+
+    async def start(action: str, chosen: list[Host], inputs: dict[str, Any]) -> str:
+        assert action == "install"
+        started.append(([h.name for h in chosen], inputs["packages"]))
+        return f"j-{len(started)}"
+
+    def hosts() -> list[Host]:
+        return [t1.model_copy(update={"id": f"id-{n}", "name": n}) for n in fakes]
+
+    monkeypatch.setattr(plugin.ctx, "hosts", hosts)
+    monkeypatch.setattr(plugin.ctx, "start_job", start)
+    monkeypatch.setattr(plugin.ctx.transports, "open", open_)
+    return fakes, started
+
+
+def _settle(client: TestClient) -> None:
+    tasks = _plugin(client)._installer._tasks
+
+    async def wait() -> None:
+        for task in list(tasks):
+            await task
+
+    client.portal.call(wait)  # type: ignore[union-attr]
+
+
+class Wizard:
+    """The page for installing, as someone uses it."""
+
+    def __init__(self, client: TestClient, hosts: list[str], query: str) -> None:
+        self.client = client
+        body = _press(client, "pending", "search", selected="\n".join(hosts), query=query).json()
+        assert body["ok"], body
+        self.address = body["href"]
+        assert self.address.startswith("/plugins/apt/pages/install?id=")
+        self.id = self.address.split("=")[1]
+        _settle(client)
+
+    @property
+    def page(self) -> str:
+        return unescape(_panel(self.client, "install", id=self.id))
+
+    @property
+    def groups(self) -> dict[str, str]:
+        """The number of each group, by the names of its hosts."""
+        found = _plugin(self.client)._installer.get(self.id)
+        assert found
+        return {", ".join(h.name for h in g.hosts): str(g.id) for g in found.groups}
+
+    def press(self, action: str, hosts: str, **params: str) -> dict[str, Any]:
+        params |= {"id": self.id, "group": self.groups[hosts]}
+        body = _press(self.client, "install", action, **params).json()
+        _settle(self.client)
+        return body  # type: ignore[no-any-return]
+
+
+def test_install_on_hosts_that_differ(
+    client: TestClient, lab: tuple[dict[str, Any], Started]
+) -> None:
+    fakes, started = lab
+    same = _sim("htop 3.3", "libnl 1.0", "libc6 2.1>2.2")
+    fakes["a"] = _repository(same, htop="3.3", atop="2.0")
+    fakes["b"] = _repository(_sim("htop 3.0"), htop="3.0")  # an older OS, without atop
+    # Like a, although another version of libc6 is there now.
+    fakes["c"] = _repository(_sim("htop 3.3", "libnl 1.0", "libc6 2.0>2.2"), htop="3.3", atop="2.0")
+    fakes["d"] = _repository(same)  # has neither
+    fakes["e"] = OSError("No route to host")
+    fakes["f"] = _repository(same, htop="3.3", atop="2.0")  # not selected
+
+    w = Wizard(client, ["a", "b", "c", "d", "e"], "htop, atop")
+    assert "Install packages</h1>" in client.get(w.address).text
+    assert list(w.groups) == ["a, b, c", "d", "e"]
+    page = w.page
+    assert "Nothing found for htop, atop" in page and "No route to host" in page
+    assert _keys(page) == ["htop", "atop"] and "data-reload" not in page
+    assert "<td>All hosts</td><td>3.3 (a, c), 3.0 (b)</td>" in page
+    assert "<td>a, c</td><td>2.0</td>" in page
+    assert not w.press("plan", "a, b, c", selected="")["ok"]
+    assert not w.press("plan", "a, b, c", selected="nginx")["ok"]
+
+    assert w.press("plan", "a, b, c", selected="htop\natop")["ok"]
+    assert list(w.groups) == ["a, c", "b", "d", "e"]  # as few as there are outcomes
+    page = w.page
+    assert "Installs htop, with 2 other packages for its dependencies." in page
+    assert "Not available here: atop." in page
+    assert "<td>2.1 (a), 2.0 (c)</td><td>2.2</td><td>dependency</td>" in page
+    assert "Install on 2 hosts" in page and "Install on 1 host<" in page
+    assert started == [] and not any(f.changes for f in fakes.values() if isinstance(f, FakeHost))
+
+    # Every group goes its own way.
+    old = w.groups["a, c"]
+    assert w.press("install", "a, c")["href"] is None
+    again = _press(client, "install", "install", id=w.id, group=old).json()
+    assert not again["ok"] and "changed meanwhile" in again["toast"]["message"]
+    assert 'href="/jobs/j-1"' in w.page
+    assert w.press("cancel", "d")["href"] is None and "d" not in w.groups
+    fakes["e"] = _repository(_sim("jq 1.7"), jq="1.7")
+    assert w.press("search", "e", **{f"query{w.groups['e']}": "jq"})["ok"]
+    assert _keys(w.page) == ["jq"]
+    assert w.press("plan", "e", selected="jq")["ok"]
+    assert w.press("install", "b")["href"] is None
+    assert w.press("install", "e")["href"] == "/jobs"  # nothing is left to decide
+    assert started == [(["a", "c"], "htop, atop"), (["b"], "htop"), (["e"], "jq")]
+
+
+def test_nothing_to_install_or_refused(
+    client: TestClient, lab: tuple[dict[str, Any], Started]
+) -> None:
+    fakes, started = lab
+    fakes["a"] = _repository(CommandResult(0, DONE, ""), curl="8")
+    unmet = "The following packages have unmet dependencies:\n curl : Depends: libx (= 1)\n"
+    fakes["b"] = _repository(CommandResult(100, unmet, "E: Broken packages\n"), curl="8")
+    w = Wizard(client, ["a", "b"], "curl")
+    assert w.press("plan", "a, b", selected="curl")["ok"]
+    page = w.page
+    assert "Already installed in the newest version: curl." in page
+    assert "curl : Depends: libx (= 1)" in page and "E: Broken packages" in page
+    assert 'data-action="install"' not in page and list(w.groups) == ["a", "b"]
+    assert not w.press("install", "a")["ok"] and not w.press("install", "b")["ok"]
+    assert w.press("cancel", "a")["href"] is None
+    assert w.press("cancel", "b")["href"] == "/plugins/apt" and started == []
+
+
+def test_what_can_be_searched_for(client: TestClient, lab: tuple[dict[str, Any], Started]) -> None:
+    fakes, _ = lab
+    fakes["a"] = _repository(_sim("htop 3.3"), htop="3.3")
+    for selected, query in (("", "htop"), ("nope", "htop"), ("a", " , "), ("a", "x" * 201)):
+        assert not _press(client, "pending", "search", selected=selected, query=query).json()["ok"]
+    commands: list[str] = []
+    real = fakes["a"].run
+
+    async def run(command: str, **kwargs: Any) -> CommandResult:
+        commands.append(command)
+        return await real(command, **kwargs)  # type: ignore[no-any-return]
+
+    fakes["a"].run = run
+    Wizard(client, ["a"], "web server, $(reboot)")
+    assert commands[0].endswith("apt-cache search -- web server")
+    assert commands[1].endswith("apt-cache search -- '$(reboot)'")
+    assert "This installation is gone" in _panel(client, "install", id="nope")
+    assert "This installation is gone" in _panel(client, "install")
+    assert not _press(client, "install", "cancel", id="nope", group="1").json()["ok"]
+
+
+def test_install_as_a_job(client: TestClient, host: FakeHost) -> None:
+    host.answers = _repository(_sim("htop 3.3"), htop="3.3").answers
+    page = _panel(client, "pending")
+    assert _keys(page) == ["t1.example.lan"] and 'data-field="query"' in page
+    w = Wizard(client, ["t1.example.lan"], "htop")
+    assert w.press("plan", "t1.example.lan", selected="htop")["ok"]
+    assert host.changes == []
+    body = w.press("install", "t1.example.lan")
+    assert body["href"] == f"/jobs/{body['toast']['job']}"
+    engine = client.app.state.runtime.jobs  # type: ignore[attr-defined]
+
+    async def settle() -> None:
+        for task in list(engine._tasks):
+            await task
+
+    client.portal.call(settle)  # type: ignore[union-attr]
+    assert host.changes == ["install --no-remove -- htop"]
     entry = client.get("/api/activity", params={"area": "apt"}).json()["entries"][0]
     assert (entry["action"], entry["detail"]["packages"]) == ("apt.install", "htop")
 
 
 def test_unknown_names_are_not_taken_for_patterns(client: TestClient, host: FakeHost) -> None:
-    result = _job(client, "find", "install", host="t1", packages="curl, python3.")
-    assert not result["ok"] and "Unknown packages: python3." in result["message"]
+    plugin = _plugin(client)
+    (t1,) = plugin.ctx.hosts()
+    inputs = {"packages": "curl, python3."}
+    result = client.portal.call(plugin.run_action, "install", t1, inputs)  # type: ignore[union-attr]
+    assert not result.ok and "Unknown packages: python3." in result.message
     assert host.changes == []
 
 
 @pytest.mark.parametrize("name", ["curl;reboot", "--yes", "curl-", "$(id)", "Curl", "a b;c", "*"])
 def test_bad_names_never_reach_the_host(client: TestClient, host: FakeHost, name: str) -> None:
-    for panel, action in (("find", "install"), ("host", "remove"), ("updates", "apply")):
+    for panel, action in (("host", "remove"), ("updates", "apply")):
         body = _press(client, panel, action, host="t1", packages=name).json()
         assert not body["ok"] and "Not valid" in body["toast"]["message"]
     assert host.changes == []
@@ -509,14 +706,14 @@ def test_autoremove(client: TestClient, host: FakeHost) -> None:
 # ------------------------------------------------------------------ who may do what
 def test_without_hosts(client: TestClient) -> None:
     client.put("/api/plugins/apt/tag", json={"tag": None})
-    for panel in ("pending", "updates", "host", "find"):
+    for panel in ("pending", "updates", "host"):
         assert "No hosts to show" in _panel(client, panel)
     assert not _press(client, "pending", "check", host="t1").json()["ok"]
 
 
 def test_readers_can_look_but_not_change(reader_client: TestClient, host: FakeHost) -> None:
     _read(reader_client)
-    for panel in ("pending", "updates", "host", "find"):
+    for panel in ("pending", "updates", "host"):
         html = _panel(reader_client, panel, host="t1")
         assert "data-action" not in html and "data-key" not in html and "<form" not in html
     assert 'data-filter="kind"' in _panel(reader_client, "host", host="t1")
@@ -539,8 +736,8 @@ def test_names() -> None:
     assert package_names(" , ") == []
 
 
-def test_search_order_and_candidates() -> None:
+def test_search_order_and_versions() -> None:
     out = "zz - about web servers\nnginx-core - x\nnginx - small web server\nBad - x\nnonsense\n"
     assert [f.name for f in parse_search(out, ["nginx"])] == ["nginx", "nginx-core", "zz"]
-    policy = "a:\n  Installed: 1\n  Candidate: 2\nb:\n  Candidate: (none)\n"
-    assert parse_candidates(policy) == {"a": "2"}
+    policy = "a:\n  Installed: 1\n  Candidate: 2\nb:\n  Installed: (none)\n  Candidate: (none)\n"
+    assert parse_policy(policy) == {"a": ("1", "2"), "b": ("", "")}

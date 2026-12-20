@@ -28,6 +28,7 @@ from majakka.core.plugins import (
     FieldType,
     InputField,
     Node,
+    PageSpec,
     PanelContent,
     PanelSpec,
     Plugin,
@@ -74,8 +75,10 @@ class DemoPlugin(Plugin):
                 multiple=True,
             ),
             PanelSpec(id="one", title="About a host", per_host=True),
+            PanelSpec(id="extra", title="More", page="more", actions=["restart"]),
             PanelSpec(id="page", title="Only on the page", dashboard=False),
         ],
+        pages=[PageSpec(id="more", title="Another page")],
         uses_hosts=True,
         default_tag="apt",  # the tag of t1
     )
@@ -86,6 +89,11 @@ class DemoPlugin(Plugin):
     async def panel_view(self, panel_id: str, view: dict[str, str]) -> PanelContent:
         if panel_id == "one":
             return PanelContent(blocks=[Text(text=f"about {view.get('host')}")])
+        if panel_id == "extra":
+            select = [Button(action="restart", label="Restart them")]
+            fields = [InputField(name="why", label="Reason", required=True)]
+            table = Table(columns=["VM"], rows=[["x"]], keys=["x"], select=select, fields=fields)
+            return PanelContent(blocks=[Text(text=f"id {view.get('id')}"), table], reload_seconds=2)
         if panel_id == "group":
             return PanelContent(blocks=[Text(text=f"{view['tag']} big={view['big']}")])
         return await self.panel(panel_id)
@@ -126,7 +134,8 @@ class DemoPlugin(Plugin):
         self.pressed.append((panel_id, action, params))
         if params.get("vm") == "bad":
             raise RuntimeError("boom")
-        return ActionResult(message="Restarting.")
+        href = "/jobs" if panel_id == "extra" else None
+        return ActionResult(message="Restarting.", href=href)
 
 
 def _plugins(client: TestClient) -> dict[str, LoadedPlugin]:
@@ -595,10 +604,53 @@ def test_plugins_can_have_a_page_for_each_host(client: TestClient, demo: DemoPlu
         assert client.get(f"/plugins/{path}").status_code == 404
 
 
+def test_plugins_can_have_more_pages(client: TestClient, demo: DemoPlugin) -> None:
+    for path in ("/", "/plugins/demo", "/plugins/demo/hosts/t1"):
+        assert "demo/extra" not in client.get(path).text
+    path = "/plugins/demo/pages/more?id=a%26b"
+    page = client.get(path).text
+    assert _on_page(client, path) == ["demo/extra"]
+    assert "Another page</h1>" in page and '<a href="/plugins/demo">Demo plugin</a>' in page
+    assert 'data-settings="{&#34;id&#34;: &#34;a\\u0026b&#34;}"' in page
+    for missing in ("demo/pages/nope", "apt/pages/more", "nope/pages/more"):
+        assert client.get(f"/plugins/{missing}").status_code == 404
+
+    html = client.get("/dashboard/panels/demo/extra", params={"id": "7"}).text
+    assert "id 7" in html and 'data-reload="2"' in html and 'data-field="why"' in html
+    assert "data-reload" not in client.get("/dashboard/panels/demo/all").text
+    assert _press(client, "demo/extra/actions/restart", {"why": "x"}).json()["href"] == "/jobs"
+
+    # Customizing goes back to the same address.
+    data = {"csrf": csrf_from(client, "/"), "page": "demo/pages/more", "query": "id=a%26b"}
+    item = {"panel": "demo/extra", "width": 7, "height": 9}
+    r = client.post("/dashboard/layout", data=data | {"layout": json.dumps([item])})
+    assert "Page saved." in r.text and str(r.url).endswith(path)
+    assert 'data-width="7" data-height="9"' in r.text
+    assert str(client.post("/dashboard/reset", data=data).url).endswith(path)
+
+
 # ------------------------------------------------------------------ plugin API
 def _ring(values: list[float] | None = None, **changed: Any) -> Chart:
     given = {"kind": "ring", "labels": ["A", "B"], "keys": ["a", "b"], "filter": "kind"} | changed
     return Chart(title="c", series=[Series(name="s", values=values or [1, 2])], **given)
+
+
+def _with_pages(pages: list[PageSpec], page: str | None) -> PluginManifest:
+    panels = [PanelSpec(id="a", title="A"), PanelSpec(id="c", title="C", page=page)]
+    about: dict[str, Any] = {"author": "Someone", "icon": ICON, "version": "1", "sidebar": True}
+    names = {"id": "demo", "short_name": "demo", "long_name": "Demo"}
+    return PluginManifest(**about, **names, panels=panels, pages=pages)
+
+
+def _with_field(name: str) -> Table:
+    select = [Button(action="a", label="A", params={"vm": "1"})]
+    fields = [InputField(name=name, label="B")]
+    return Table(columns=["a"], rows=[["x"]], keys=["x"], select=select, fields=fields)
+
+
+def test_pages_and_fields() -> None:
+    assert _with_pages([PageSpec(id="b", title="B")], page="b").pages[0].id == "b"
+    assert _with_field("why").fields[0].name == "why"
 
 
 def test_rings() -> None:
@@ -644,6 +696,15 @@ async def test_declared_panels_must_be_implemented() -> None:
     "make",
     [
         lambda: PanelSpec(id="a", title="A", min_width=5),
+        lambda: PanelSpec(id="a", title="A", width=2.25),
+        lambda: PanelSpec(id="a", title="A", page="b", per_host=True),
+        lambda: _with_pages([PageSpec(id="b", title="B")], page=None),
+        lambda: _with_pages([], page="b"),
+        lambda: _with_pages([PageSpec(id="b", title="B")] * 2, page="b"),
+        lambda: ActionResult(message="x", href="https://example.com/"),
+        lambda: Table(columns=["a"], rows=[], fields=[InputField(name="b", label="B")]),
+        lambda: _with_field("selected"),
+        lambda: _with_field("vm"),
         lambda: PanelSpec(id="a", title="A", min_widht=300),
         lambda: PluginManifest(
             author="Someone",
@@ -760,6 +821,10 @@ def test_panels_on_the_hosts_page(client: TestClient) -> None:
     usual = ["_core/reachable", "_core/systems", "_core/plugin_use"]
     html = client.get("/hosts").text
     assert _on_page(client, "/hosts") == usual and 'id="customize"' in html
+    grid = html.split('id="dashboard"')[1]
+    sizes = re.findall(r'data-width="(\S+)" data-height="(\S+)" data-usual="([^"]+)"', grid)
+    assert sizes == [("3", "2", "3 2")] + [("2.5", "2.5", "2.5 2.5")] * 2
+    assert 'data-fit-screen="hosts"' in html and "table-resize" in html
     assert 'data-add="_core/jobs"' not in html and 'class="panel-add"' in html
     assert _shown(client) == ["_core/overview", "_core/jobs", "_core/hosts"]
 
@@ -825,3 +890,5 @@ def test_what_the_panels_on_the_hosts_page_show(
     parts = ring("systems")
     assert len(parts) == 8 and parts["3 others"] == 3
     assert "critical" not in panel("reachable")
+    hosts(up, up, plugins=[])  # all answer: nothing to mark
+    assert "status ok" not in panel("reachable")

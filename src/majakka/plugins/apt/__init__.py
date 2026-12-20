@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import asyncio
 import shlex
-from collections import OrderedDict
 from collections.abc import AsyncIterator, Iterable
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
@@ -23,6 +22,7 @@ from majakka.core.plugins import (
     ActionSpec,
     FieldType,
     InputField,
+    PageSpec,
     PanelContent,
     PanelSpec,
     Plugin,
@@ -34,15 +34,13 @@ from majakka.core.plugins import (
 )
 
 from . import pages
+from .install import Installation, Installer
 from .state import (
     LOCALE,
     READ_COMMAND,
-    Found,
     HostState,
     package_names,
     parse,
-    parse_candidates,
-    parse_search,
     quoted,
     removals,
     summary,
@@ -56,8 +54,6 @@ _APT = (
 )
 _CHANGE_TIMEOUT = 3600
 _MAX_OUTPUT = 20_000
-_MAX_RESULTS = 200  # of a search
-_MAX_SEARCHES = 20  # kept in memory
 MODES = {
     "full": "All, also if packages must be removed (full-upgrade)",
     "upgrade": "All that need no removals (upgrade)",
@@ -97,22 +93,22 @@ def _action(short_name: str, name: str, description: str, *inputs: InputField) -
 
 
 def _panel(
-    id: str, title: str, description: str, height: int, *actions: str, **more: Any
+    id: str, title: str, description: str, height: float, *actions: str, **more: Any
 ) -> PanelSpec:
     return PanelSpec(
         id=id,
         title=title,
         description=description,
         min_width=480,
-        width=12,
         height=height,
         refresh_seconds=15,
         actions=list(actions),
         dashboard=False,  # to work with, not to look at
-        **more,
+        **{"width": 12, **more},
     )
 
 
+_TABLE_WIDTH = 10.5  # as wide as the four rings above
 # What the rings filter the tables by. Each panel: the id, and the name in its view.
 _RING_OF = {"types": "type", "sizes": "size", "hosts": "on", "systems": "os"}
 RINGS = list(_RING_OF.values())
@@ -127,7 +123,7 @@ def _overview(id: str, title: str, description: str, **more: Any) -> PanelSpec:
         help="Separated by commas. Leave empty for all hosts of this plugin.",
         max_length=200,
     )
-    size: dict[str, Any] = {"min_width": 260, "width": 3, "height": 4} | more
+    size: dict[str, Any] = {"min_width": 260, "width": 2.5, "height": 2.5} | more
     return PanelSpec(
         id=id,
         title=title,
@@ -149,12 +145,12 @@ class AptPlugin(Plugin):
         short_name="APT",
         long_name="Debian APT",
         icon='<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9"/>',
-        version="0.3.7",
+        version="0.3.9",
         author="Majakka contributors",
         source_url="https://github.com/jburanen/majakka/tree/main/src/majakka/plugins/apt",
         description="Find, install, update and remove packages with apt over SSH.",
         tier=PluginTier.CORE,
-        api_version="6.4",
+        api_version="6.6",
         uses_hosts=True,
         default_tag="apt",
         refresh=RefreshSpec(action="list"),  # no apt-get update: that is up to the user
@@ -214,7 +210,10 @@ class AptPlugin(Plugin):
                 _DRY_RUN,
             ),
             ActionSpec(short_name="search", name="Search for apt packages", uses_hosts=True),
+            ActionSpec(short_name="plan", name="See what apt would install", uses_hosts=True),
+            ActionSpec(short_name="cancel", name="Cancel before anything is installed"),
         ],
+        pages=[PageSpec(id="install", title="Install packages")],
         panels=[
             _overview(
                 "types",
@@ -237,35 +236,38 @@ class AptPlugin(Plugin):
             _overview(
                 "systems",
                 "Updates by OS",
-                "A ring of all pending updates, by operating system, such as Debian or Ubuntu.",
+                "A ring of all pending updates, by operating system and version.",
+                width=3,
                 shares=RINGS,
             ),
             _overview(
                 "pending",
                 "By Host",
-                "A table of the hosts and their updates. The rings on the same page filter it.",
+                "A table of the hosts and their updates. Select hosts to install packages on "
+                "them. The rings on the same page filter it.",
                 min_width=480,
-                width=12,
-                height=6,
-                fit=True,
+                width=_TABLE_WIDTH,
+                height=2.5,
                 shares=RINGS,
-                actions=["check"],
+                actions=["check", "search"],
             ),
             _panel(
                 "updates",
                 "By Package",
                 "Every update of every host, to install one by one or together. The rings on the "
                 "same page filter it.",
-                8,
+                6.5,
                 *("apply", "autoremove"),
+                width=_TABLE_WIDTH,
                 shares=RINGS,
             ),
             _panel(
-                "find",
-                "Install apt packages",
-                "Search for packages that a host can install.",
-                8,
-                *("search", "install"),
+                "install",
+                "Packages to install",
+                "What was found on the chosen hosts, and what would be installed.",
+                14,
+                *("search", "plan", "install", "cancel"),
+                page="install",
             ),
             _panel(
                 "host",
@@ -283,7 +285,7 @@ class AptPlugin(Plugin):
         self._states: dict[str, HostState] = {}  # by host id; a copy of the cache
         self._locks: dict[str, asyncio.Lock] = {}  # by host id: one at a time
         self._working: dict[str, str] = {}  # host id -> what is going on
-        self._searches: OrderedDict[tuple[str, str], list[Found]] = OrderedDict()
+        self._installer = Installer(lambda host: self.ctx.transports.open(host), ctx.logger)
 
     async def setup(self) -> None:
         for host_id in await self.ctx.cache.keys():
@@ -294,6 +296,9 @@ class AptPlugin(Plugin):
                 self._states[host_id] = HostState.model_validate(entry.value)
             except ValueError:  # from another version of this plugin
                 await self.ctx.cache.delete(host_id)
+
+    async def teardown(self) -> None:
+        self._installer.close()
 
     # ------------------------------------------------------------------ hosts
     async def supports(self, host: Host) -> bool:
@@ -523,7 +528,11 @@ class AptPlugin(Plugin):
         return [Text(text=f"In progress: {', '.join(now)}.")] if now else []
 
     async def panel_view(self, panel_id: str, view: dict[str, str]) -> PanelContent:
+        if panel_id == "install":
+            found = self._installer.get(view.get("id", ""))
+            return pages.installation(found) if found else pages.gone()
         hosts = await self._hosts()
+        names = pages.labels(hosts)
         if panel_id == "host":
             host = next((h for h in hosts if h.id == view.get("host")), None)
             if host is None:
@@ -538,24 +547,19 @@ class AptPlugin(Plugin):
         if panel_id == "pending" or panel_id in _RING_OF:
             states = [(h, self._state(h)) for h in hosts]
             if panel_id == "pending":
-                return pages.overview(states, view, self._in_progress(hosts))
+                return pages.overview(states, view, self._in_progress(hosts), names)
             return pages.ring(states, _RING_OF[panel_id])
-        if panel_id == "updates":
-            known = [(h, self._state(h)) for h in hosts]
-            return pages.updates(known, view, self._in_progress(hosts))
-        chosen = next((h for h in hosts if h.id == view.get("host")), None)
-        working = self._in_progress([chosen] if chosen else hosts)
-        at = chosen.id if chosen else pages.ALL
-        query = view.get("query", "")
-        state = self._state(chosen) if chosen else None
-        have = state.versions() if state else {}
-        results = self._searches.get((at, query))
-        return pages.find(hosts, chosen, have, query, results, _MAX_RESULTS, working)
+        known = [(h, self._state(h)) for h in hosts]
+        return pages.updates(known, view, self._in_progress(hosts))
 
     async def panel_action(
         self, panel_id: str, action: str, params: dict[str, str]
     ) -> ActionResult:
+        if panel_id == "install":
+            return await self._continue(action, params)
         hosts = await self._hosts()
+        if action == "search":
+            return self._find(hosts, params)
         at = params.get("host", pages.ALL)
         if at != pages.ALL:
             hosts = [h for h in hosts if h.id == at]
@@ -564,8 +568,6 @@ class AptPlugin(Plugin):
                 ok=False,
                 message="No such host. Choose this plugin on a host, or add its tag.",
             )
-        if action == "search":
-            return await self._search(hosts[0], params.get("query", ""))
         if panel_id == "host" and at == pages.ALL:
             return ActionResult(ok=False, message="This works on one host at a time.")
         spec = self.manifest.action(action)
@@ -617,28 +619,65 @@ class AptPlugin(Plugin):
             return ActionResult(message=f"{spec.name}: started on {where}.", job_id=jobs[0])
         return ActionResult(message=f"{spec.name}: started {len(jobs)} jobs on {where}.")
 
-    async def _search(self, host: Host, query: str) -> ActionResult:
-        words = query.split()
-        query = " ".join(words)
-        if not words or len(query) > 200 or not query.isprintable():
-            return ActionResult(ok=False, message="Enter up to 200 characters to search for.")
-        async with await self.ctx.transports.open(host) as t:
-            res = await t.run(f"{LOCALE} apt-cache search -- {quoted(words)}", timeout=20)
-            if not res.ok:
-                problem = res.stderr.strip()[:300]
-                return ActionResult(ok=False, message=f"The search failed: {problem}")
-            found = parse_search(res.stdout, words)
-            if found:
-                best = quoted(f.name for f in found[:_MAX_RESULTS])
-                policy = await t.run(f"{LOCALE} apt-cache policy -- {best}", timeout=20)
-                versions = parse_candidates(policy.stdout)
-                found = [f._replace(candidate=versions.get(f.name, "")) for f in found]
-        self._searches[(host.id, query)] = found
-        self._searches.move_to_end((host.id, query))
-        while len(self._searches) > _MAX_SEARCHES:
-            self._searches.popitem(last=False)
-        view = {"host": host.id, "query": query}
-        return ActionResult(message=f"{len(found)} package(s) found.", view=view)
+    # ------------------------------------------------------------------ installing, see install.py
+    def _find(self, hosts: list[Host], params: dict[str, str]) -> ActionResult:
+        """Search on the hosts selected in By Host, and go to the page for the rest."""
+        names = pages.labels(hosts)
+        selected = list(dict.fromkeys(filter(None, params.get("selected", "").splitlines())))
+        if not selected:
+            return ActionResult(ok=False, message="Choose at least one host.")
+        if unknown := [n for n in selected if n not in names]:
+            problem = f"No such host: {unknown[0][:100]}. Reload the page."
+            return ActionResult(ok=False, message=problem)
+        try:
+            new = self._installer.start([names[n] for n in selected], params.get("query", ""))
+        except ValueError as exc:
+            return ActionResult(ok=False, message=str(exc))
+        return ActionResult(message="Searching.", href=f"/plugins/apt/pages/install?id={new.id}")
+
+    async def _continue(self, action: str, params: dict[str, str]) -> ActionResult:
+        """A button on the page for installing. Each is about one group of hosts."""
+        found = self._installer.get(params.get("id", ""))
+        if found is None:
+            return ActionResult(ok=False, message="This installation is gone. Start again.")
+        group = params.get("group", "")
+        try:
+            if action == "search":
+                self._installer.search_again(found, group, params.get(f"query{group}", ""))
+                return ActionResult(message="Searching.")
+            if action == "plan":
+                names = list(filter(None, params.get("selected", "").splitlines()))
+                self._installer.choose(found, group, names)
+                return ActionResult(message="Finding out what is needed.")
+            if action == "cancel":
+                self._installer.cancel(found, group)
+                return ActionResult(message="Cancelled.", href=self._after(found))
+            return await self._install_group(found, group)
+        except ValueError as exc:
+            return ActionResult(ok=False, message=str(exc))
+
+    async def _install_group(self, found: Installation, id: str) -> ActionResult:
+        group = found.group(id, "ready")
+        if not group.plan.changes:
+            raise ValueError("There is nothing to install here.")
+        group.step = "started"  # at once: a second press must not start it again
+        try:
+            inputs = {"packages": ", ".join(group.packages)}
+            group.job = await self.ctx.start_job("install", group.hosts, inputs)
+        except BaseException:
+            group.step = "ready"
+            raise
+        where = group.hosts[0].name if len(group.hosts) == 1 else f"{len(group.hosts)} hosts"
+        message = f"Install apt packages: started on {where}."
+        return ActionResult(message=message, job_id=group.job, href=self._after(found))
+
+    @staticmethod
+    def _after(found: Installation) -> str | None:
+        """Where to go once nothing is left to decide: to what was started."""
+        if found.open:
+            return None
+        jobs = [g.job for g in found.groups]
+        return f"/jobs/{jobs[0]}" if len(jobs) == 1 else "/jobs" if jobs else "/plugins/apt"
 
 
 def _inputs(spec: ActionSpec, given: dict[str, str]) -> dict[str, Any]:

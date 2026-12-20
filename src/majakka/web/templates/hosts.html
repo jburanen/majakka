@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "_tables.html" import table_head with context %}
-{% from "_icons.html" import icon_button, icon_link, plugin_icon %}
+{% from "_icons.html" import icon, icon_button, icon_link, plugin_icon %}
 {% block title %}Hosts · Majakka{% endblock %}
 {% block head %}{% if hosts %}<script src="/static/dashboard.js?v={{ asset_version }}" defer></script>{% endif %}{% endblock %}
 {% block content %}
@@ -46,7 +46,7 @@
   </div>
 </div>
 {% if hosts %}{% include "_panels.html" %}{% endif %}
-<section class="card">
+<section class="card{% if hosts %} fit-screen" data-fit-screen="hosts{% endif %}">
   {% if hosts %}
   <div class="table-wrap">{{ table_head('hosts', ['Name', ['Ping', 'mark'], ['Login', 'mark', 'Yellow: it works, but without sudo or administrator rights'],
       ['Host key', 'mark'],
@@ -78,6 +78,7 @@
     {% endfor %}
     </tbody>
   </table></div>
+  <button type="button" class="panel-resize table-resize" title="Drag to resize, double-click to fit the window" aria-label="Height of the table: drag, or use the up and down arrow keys">{{ icon('resize') }}</button>
   {% else %}
   <p class="muted">No hosts yet.{% if writer %} <a href="/hosts/new">Add the first one</a>.{% endif %}</p>
   {% endif %}

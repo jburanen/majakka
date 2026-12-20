@@ -19,6 +19,7 @@
 {% if can_write %}<p class="help detail">{{ error }}</p>{% endif %}
 {% else %}
 {# Tables are numbered among themselves: other blocks may come and go between reloads. #}
+{% if content.reload_seconds %}<span hidden data-reload="{{ content.reload_seconds }}"></span>{% endif %}
 {% set tables = namespace(seen=0) %}
 {% for b in content.blocks %}
 {% if b.type == 'text' %}
@@ -42,7 +43,7 @@
   {% if b.search or select %}
   <div class="table-tools">
     {% if b.search %}<input type="search" data-filter="search.{{ number }}" value="{{ t.search }}" placeholder="Search" aria-label="Search this table" autocomplete="off" spellcheck="false">{% endif %}
-    {% if select %}{% for x in b.select %}{{ button(x, number) }}{% endfor %}
+    {% if select %}{% for f in b.fields %}{{ input(f, 'field') }}{% endfor %}{% for x in b.select %}{{ button(x, number) }}{% endfor %}
     <span class="muted" data-count></span><button type="button" class="link" data-clear hidden>Clear selection</button>{% endif %}
   </div>
   {% endif %}

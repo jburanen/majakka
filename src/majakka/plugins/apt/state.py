@@ -185,7 +185,6 @@ class Found(NamedTuple):
 
     name: str
     summary: str
-    candidate: str = ""  # the version that would be installed
 
 
 def parse_search(output: str, words: list[str]) -> list[Found]:
@@ -207,12 +206,17 @@ def parse_search(output: str, words: list[str]) -> list[Found]:
     return sorted(found, key=rank)
 
 
-def parse_candidates(output: str) -> dict[str, str]:
-    """What ``apt-cache policy`` printed: package -> candidate version."""
-    found, name = {}, ""
+def parse_policy(output: str) -> dict[str, tuple[str, str]]:
+    """What ``apt-cache policy`` printed: package -> installed and candidate version, or ""."""
+    found: dict[str, tuple[str, str]] = {}
+    name = installed = ""
     for line in output.splitlines():
         if line and not line[0].isspace():
-            name = line.rstrip(":")
-        elif line.startswith("  Candidate: ") and not line.endswith("(none)"):
-            found[name] = line.removeprefix("  Candidate: ")
+            name, installed = line.rstrip(":"), ""
+        elif line.startswith(("  Installed: ", "  Candidate: ")):
+            version = line.split(": ", 1)[1].strip().replace("(none)", "")
+            if line.startswith("  Installed"):
+                installed = version
+            else:
+                found[name] = (installed, version)
     return found

@@ -174,6 +174,11 @@ a.tile:hover { background: var(--hover); }
 .nowrap { white-space: nowrap; }
 .detail { overflow-wrap: anywhere; }
 .table-wrap { overflow-x: auto; }
+/* A table that scrolls below its column titles: see data-fit-screen in majakka.js. */
+.card.fit-screen { position: relative; display: flex; flex-direction: column; margin-bottom: 0; }
+.fit-screen .table-wrap { flex: 1; min-height: 0; overflow: auto; }
+.fit-screen table { margin: 0; }
+.fit-screen thead th { position: sticky; top: 0; z-index: 1; background: var(--panel); box-shadow: inset 0 -1px var(--line); }
 tbody tr:hover { background: var(--hover); }
 .facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); gap: 1rem; margin: 0; }
 .facts dt { color: var(--muted); font-size: .85rem; }
@@ -196,12 +201,13 @@ tbody tr:hover { background: var(--hover); }
 /* PanelSpec.fit: as high as the content. .measuring: as wide as it would like to be. */
 .panel.fitted { align-self: start; max-height: 100%; }
 .panel.measuring { width: max-content; }
-.panel-head { display: flex; align-items: center; gap: .5rem; padding: .7rem 1.1rem .4rem; }
+.panel-head { display: flex; align-items: center; gap: .5rem; padding: .7rem 1.1rem .1rem; }
 .panel-title { flex: 1; min-width: 0; }
 .panel-title h2, .panel-title small { display: block; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .panel-title h2 { font-size: 1rem; }
 .panel-title small { color: var(--muted); font-size: .8rem; }
-.panel-body { flex: 1; overflow: auto; padding: .1rem 1.1rem .8rem; transition: opacity .15s; }
+/* The space at the top is inside, so that the outline of a focused field is not cut off. */
+.panel-body { flex: 1; overflow: auto; padding: .4rem 1.1rem .8rem; transition: opacity .15s; }
 .panel.loading .panel-body { opacity: .6; }
 .panel-settings, .panel-remove { display: none; }
 .panel-move, .panel-add, .panel-settings, .panel-remove, .panel-resize { padding: .15rem; background: none; color: var(--muted); line-height: 0; }
@@ -215,9 +221,10 @@ tbody tr:hover { background: var(--hover); }
 .panel-move { flex: none; margin-left: -.35rem; cursor: grab; touch-action: none; }
 .editing .panel-body { pointer-events: none; opacity: .75; }
 .panel-resize { position: absolute; right: 0; bottom: 0; opacity: 0; cursor: nwse-resize; touch-action: none; }
-.panel:hover .panel-resize, .panel-resize:focus-visible, .resizing .panel-resize, .editing .panel-resize { opacity: 1; }
+.table-resize { cursor: ns-resize; }
+.panel:hover .panel-resize, .fit-screen:hover > .panel-resize, .panel-resize:focus-visible, .resizing .panel-resize, .editing .panel-resize { opacity: 1; }
 @media (hover: none) { .panel-resize { opacity: .6; } }
-.panel.dragging, .panel.resizing { border: 1px solid var(--accent); box-shadow: 0 0 1.5rem var(--shadow); user-select: none; }
+.panel.dragging, .panel.resizing, .fit-screen.resizing { border: 1px solid var(--accent); box-shadow: 0 0 1.5rem var(--shadow); user-select: none; }
 .dragging .panel-head, .dragging .panel-move { cursor: grabbing; }
 .panel dialog { width: min(26rem, 90vw); margin: auto; color: var(--fg); }
 .panel dialog::backdrop { background: var(--shadow); }
@@ -250,6 +257,9 @@ tbody tr:hover { background: var(--hover); }
 .panel-fields .field span { display: block; margin-bottom: .25rem; color: var(--muted); font-size: .9rem; }
 .table-tools { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .75rem; margin-bottom: .5rem; }
 .table-tools input[type=search] { flex: 0 1 18rem; width: auto; }
+.table-tools .field { margin: 0; }
+.table-tools .field label { display: flex; align-items: center; gap: .5rem; color: var(--muted); white-space: nowrap; }
+.table-tools .field input[type=text] { width: 14rem; }
 .tick { width: 2rem; }
 .pager { display: flex; align-items: center; gap: .75rem; margin-top: .6rem; }
 button:disabled { opacity: .55; }

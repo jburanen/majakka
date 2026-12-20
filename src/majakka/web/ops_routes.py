@@ -221,6 +221,23 @@ async def plugin_host_page(
     return await _panels_page(request, principal, plugin.manifest, host)
 
 
+@router.get("/plugins/{plugin_id}/pages/{page_id}", response_class=HTMLResponse)
+async def plugin_extra_page(
+    request: Request, plugin_id: str, page_id: str, principal: Reader
+) -> Response:
+    """One of ``PluginManifest.pages``. Its panels get what follows "?" in the address."""
+    plugin = _rt(request).plugins.get(plugin_id)
+    if plugin is None or not principal.can_read(plugin_id):
+        raise HTTPException(404, "plugin not found")
+    m = plugin.manifest
+    page = next((p for p in m.pages if p.id == page_id), None)
+    if page is None:
+        raise HTTPException(404, "this plugin has no such page")
+    key, query = f"{m.id}/pages/{page.id}", dict(request.query_params)
+    context = await layout_context(request, principal, key, f"/plugins/{key}", query=query)
+    return await render(request, "plugin_page.html", m=m, host=None, page=page, **context)
+
+
 async def _settings_page(
     request: Request, plugin_id: str, given: dict[str, str] | None = None, error: str = ""
 ) -> Response:
