@@ -170,6 +170,28 @@ class Cell(_Strict):
         return self
 
 
+class Link(_Strict):
+    text: str = Field(min_length=1)
+    href: Href
+    pill: str = Field(default="", max_length=12)  # something short before it, such as a score
+    status: HealthStatus | None = None  # the colour of the pill
+    note: str = ""  # the tooltip of the pill
+
+    @model_validator(mode="after")
+    def _about_the_pill(self) -> Link:
+        if not self.pill and (self.status or self.note):
+            raise ValueError("status and note are for the pill of a link")
+        return self
+
+
+class Links(_Strict):
+    """A table cell with any number of links. The first few are shown, and the others after a
+    click: put the most important ones first."""
+
+    links: list[Link]
+    sort: float | None = None  # sort the column by this number, and not by the texts
+
+
 ButtonIcon = Literal[
     "add",
     "delete",
@@ -237,7 +259,7 @@ class Table(_Strict):
     # the rest of the panel. For short things, such as a status or a number.
     fixed: list[str] = Field(default_factory=list)
     # A Button in a row is about that row. Users without read-write access do not see it.
-    rows: Sequence[Sequence[Cell | Button | str | int | float | datetime | None]]
+    rows: Sequence[Sequence[Cell | Links | Button | str | int | float | datetime | None]]
     empty: str = "Nothing to show."
     search: bool = False  # a search box, for the text in all columns
     page_size: int | None = Field(default=None, ge=1, le=500)  # None = all on one page

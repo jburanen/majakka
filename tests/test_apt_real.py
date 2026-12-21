@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -18,6 +19,7 @@ from majakka.core.plugins import PluginContext
 from majakka.core.transport.base import CommandResult
 from majakka.log import get_logger
 from majakka.plugins.apt import AptPlugin
+from majakka.plugins.apt.cves import Change, look_command, parse_look
 
 pytestmark = pytest.mark.skipif(
     os.environ.get("MAJAKKA_TEST_APT") != "1", reason="only in a throwaway container"
@@ -123,3 +125,21 @@ async def test_everything() -> None:
         assert (await do("list")).ok and plugin._states["here"].pro == "on"
     assert (await do("apply", mode="full")).ok
     assert plugin._states["here"].updates == []
+
+
+async def test_changelogs() -> None:
+    """Those of the distribution itself, from before what is installed."""
+    changes = [
+        Change("openssl", "3.0.0-1", version, "openssl")
+        for version in (await _installed("openssl"), "0-no-such")
+    ]
+    result = await Here().run(look_command(changes), timeout=200)
+    found = parse_look(result.stdout, changes, datetime.now(UTC))
+    assert found[changes[0].key].cves and found[changes[1].key].cves is None, result
+
+
+async def _installed(package: str) -> str:
+    """The version that apt offers."""
+    return (
+        (await Here().run(f"apt-cache policy {package}")).stdout.split("Candidate: ")[1].split()[0]
+    )

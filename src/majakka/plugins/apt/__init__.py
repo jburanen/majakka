@@ -34,6 +34,7 @@ from majakka.core.plugins import (
 )
 
 from . import pages
+from .cves import PREFIX, Cves
 from .install import Installation, Installer
 from .state import (
     LOCALE,
@@ -110,7 +111,7 @@ def _panel(
 
 _TABLE_WIDTH = 10.5  # as wide as the four rings above
 # What the rings filter the tables by. Each panel: the id, and the name in its view.
-_RING_OF = {"types": "type", "sizes": "size", "hosts": "on", "systems": "os"}
+_RING_OF = {"types": "severity", "sizes": "size", "hosts": "on", "systems": "os"}
 RINGS = list(_RING_OF.values())
 
 
@@ -145,16 +146,28 @@ class AptPlugin(Plugin):
         short_name="apt",
         long_name="Apt Packages",
         icon='<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9"/>',
-        version="0.3.13",
+        version="0.3.14",
         author="Majakka contributors",
         source_url="https://github.com/jburanen/majakka/tree/main/src/majakka/plugins/apt",
         description="Find, install, update and remove packages with apt over SSH.",
         tier=PluginTier.CORE,
-        api_version="7.0",
+        api_version="7.2",
         uses_hosts=True,
         default_tag="apt",
         refresh=RefreshSpec(action="list"),  # no apt-get update: that is up to the user
         sidebar=True,
+        settings=[
+            InputField(
+                name="cves",
+                category="Updates",
+                label="Look up the CVEs that updates resolve",
+                type=FieldType.BOOL,
+                default=True,
+                help="Hosts get the changelogs of their updates from their distribution. Majakka "
+                "asks cve.org and nvd.nist.gov for the scores, and only sends them the numbers of "
+                "the CVEs.",
+            )
+        ],
         actions=[
             _action(
                 "check",
@@ -218,12 +231,13 @@ class AptPlugin(Plugin):
             _overview(
                 "types",
                 "Security",
-                "A ring of all pending updates: for security, or not.",
+                "A ring of the updates that are labeled as security or resolve a CVE, by the CVSS "
+                "score of the worst one.",
                 shares=RINGS,
             ),
             _overview(
                 "sizes",
-                "Update Type",
+                "Updates by Type",
                 "A ring of all pending updates, by how much the version changes.",
                 shares=RINGS,
             ),
@@ -286,9 +300,13 @@ class AptPlugin(Plugin):
         self._locks: dict[str, asyncio.Lock] = {}  # by host id: one at a time
         self._working: dict[str, str] = {}  # host id -> what is going on
         self._installer = Installer(lambda host: self.ctx.transports.open(host), ctx.logger)
+        self._cves = Cves(ctx, self._with_cves)
 
     async def setup(self) -> None:
+        await self._cves.load()
         for host_id in await self.ctx.cache.keys():
+            if host_id.startswith(PREFIX):
+                continue
             entry = await self.ctx.cache.get(host_id)
             if entry is None:
                 continue
@@ -299,6 +317,7 @@ class AptPlugin(Plugin):
 
     async def teardown(self) -> None:
         self._installer.close()
+        await self._cves.close()
 
     # ------------------------------------------------------------------ hosts
     async def supports(self, host: Host) -> bool:
@@ -307,6 +326,9 @@ class AptPlugin(Plugin):
             return family in {"debian", "ubuntu", "proxmox"}
         # Not known until fact-gathering lands (see roadmap): the user chose this host.
         return host.connection.transport == "ssh"
+
+    def _with_cves(self) -> bool:
+        return self.ctx.settings().get("cves") is not False
 
     async def _hosts(self) -> list[Host]:
         found = [h for h in self.ctx.hosts() if await self.supports(h)]
@@ -339,6 +361,7 @@ class AptPlugin(Plugin):
             await self.ctx.cache.set(host.id, state.model_dump(mode="json"))
         except ValueError as exc:  # too large: it stays in memory
             self.ctx.logger.warning("apt.not_cached", host=host.id, error=str(exc))
+        self._cves.look(host, self._states.values)
         return state
 
     async def _read_after(self, t: Any, host: Host) -> HostState | None:
@@ -531,6 +554,7 @@ class AptPlugin(Plugin):
         if panel_id == "install":
             found = self._installer.get(view.get("id", ""))
             return pages.installation(found) if found else pages.gone()
+        cves = self._cves if self._with_cves() else None
         hosts = await self._hosts()
         names = pages.labels(hosts)
         if panel_id == "host":
@@ -538,7 +562,7 @@ class AptPlugin(Plugin):
             if host is None:
                 return pages.no_hosts()
             kind = view.get("kind", "")
-            return pages.packages(host, self._state(host), kind, self._in_progress([host]))
+            return pages.packages(host, self._state(host), kind, self._in_progress([host]), cves)
         tags = _tags(view.get("tags", ""))
         if tags:
             hosts = [h for h in hosts if tags & _tags(",".join(h.tags))]
@@ -547,10 +571,10 @@ class AptPlugin(Plugin):
         if panel_id == "pending" or panel_id in _RING_OF:
             states = [(h, self._state(h)) for h in hosts]
             if panel_id == "pending":
-                return pages.overview(states, view, self._in_progress(hosts), names)
-            return pages.ring(states, _RING_OF[panel_id])
+                return pages.overview(states, view, self._in_progress(hosts), names, cves)
+            return pages.ring(states, _RING_OF[panel_id], cves)
         known = [(h, self._state(h)) for h in hosts]
-        return pages.updates(known, view, self._in_progress(hosts))
+        return pages.updates(known, view, self._in_progress(hosts), cves)
 
     async def panel_action(
         self, panel_id: str, action: str, params: dict[str, str]

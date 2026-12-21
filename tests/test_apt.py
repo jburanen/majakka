@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
+import shlex
+from datetime import UTC, datetime
 from html import unescape
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 import pytest
 from fastapi.testclient import TestClient
@@ -16,12 +19,14 @@ from conftest import csrf_from
 from majakka.core.access import Known
 from majakka.core.models import Host, PatchOptions, PendingUpdate
 from majakka.core.os_logos import logo_for
-from majakka.core.plugins import Plugin
+from majakka.core.plugins import Link, Links, Plugin, Table
 from majakka.core.transport.base import CommandResult
+from majakka.core.transport.https import ApiResponse
 from majakka.plugins import apt
-from majakka.plugins.apt import AptPlugin
+from majakka.plugins.apt import AptPlugin, cves, pages
 from majakka.plugins.apt.pages import labels
-from majakka.plugins.apt.state import package_names, parse_policy, parse_search, size
+from majakka.plugins.apt.state import package_names, parse, parse_policy, parse_search, size
+from majakka.web.tables import table_page
 
 STATE = """@@arch
 amd64
@@ -159,22 +164,25 @@ def test_overview(client: TestClient, host: FakeHost) -> None:
     )
     _job(client, "pending", "check", host="")
     _is(client, "Ubuntu 24.04")
-    assert _ring(_panel(client, "types")) == {"security": 1, "other": 1}
+    assert _ring(_panel(client, "types")) == {
+        **{"critical": 0, "high": 0, "medium": 0, "low": 0},
+        "unknown": 1,  # openssl, which is labeled. No CVE is known here
+    }
     assert _ring(_panel(client, "sizes")) == {"major": 1, "minor": 0, "patch": 1, "other": 0}
 
     row = '<a href="/plugins/apt/hosts/t1">t1.example.lan</a> (2 to upgrade)</span></span></td>'
     page = _panel(client, "pending")
-    assert 'data-filter="type"' not in page and 'data-column="Installed"' in page
+    assert 'data-filter="severity"' not in page and 'data-column="Installed"' in page
     assert 'title="Check t1.example.lan for updates. Last: 20' in page
     assert f"{logo_for('Ubuntu')}</svg><span>{row}" in page
     assert 'title="Ubuntu Pro is not enabled"' in page
     assert 'class="dot critical" role="img" title="Security updates are pending"' in page
-    assert row in _panel(client, "pending", type="security")
-    assert row in _panel(client, "pending", type="security", size="patch")
+    assert row in _panel(client, "pending", severity="unknown")
+    assert row in _panel(client, "pending", severity="unknown", size="patch")
     # Each filter fits an update, but none fits both.
-    page = _panel(client, "pending", type="security", size="major")
+    page = _panel(client, "pending", severity="unknown", size="major")
     assert row not in page and "No host has such updates." in page
-    assert row in _panel(client, "pending", type="nonsense")
+    assert row in _panel(client, "pending", severity="nonsense")
 
 
 def test_updates_by_host_and_os(
@@ -217,7 +225,7 @@ def test_updates_by_host_and_os(
     ]  # not t10
     assert shown(os="Ubuntu 24.04") == ["t2", "t3"]
     assert shown(os="Ubuntu 26.04", on="t1") == [] and len(shown(on="nonsense")) == 10
-    assert shown(os="Debian 12", type="security") == ["t1"]
+    assert shown(os="Debian 12", severity="unknown") == ["t1"]
 
     # By Package follows the rings too, and shows only the updates that fit.
     def packages(**view: str) -> list[str]:
@@ -226,13 +234,13 @@ def test_updates_by_host_and_os(
     first = state.updates[0].package
     assert len(packages()) == len(packages(on="nonsense")) == 10
     assert packages(on="t1") == ["openssl on t1.example.lan", "curl on t1.example.lan"]
-    assert packages(on="t1", type="security") == ["openssl on t1.example.lan"]
-    assert packages(on="t1", type="other") == ["curl on t1.example.lan"]
+    assert packages(on="t1", severity="unknown") == ["openssl on t1.example.lan"]
+    assert packages(on="t1", severity="low") == []
     assert packages(on=others) == [f"{first} on h0{i}.example.lan" for i in range(6, 10)]
     assert packages(os="Debian 12", size="major") == []
     assert "No such updates." in _panel(client, "updates", os="Debian 12", size="major")
     page = client.get("/plugins/apt").text.split('id="dashboard"')[1]
-    assert page.count('data-shares="type size on os"') == 6  # four rings and two tables
+    assert page.count('data-shares="severity size on os"') == 6  # four rings and two tables
 
 
 def test_overview_of_some_hosts(client: TestClient, host: FakeHost) -> None:
@@ -762,3 +770,174 @@ def test_search_order_and_versions() -> None:
     assert [f.name for f in parse_search(out, ["nginx"])] == ["nginx", "nginx-core", "zz"]
     policy = "a:\n  Installed: 1\n  Candidate: 2\nb:\n  Installed: (none)\n  Candidate: (none)\n"
     assert parse_policy(policy) == {"a": ("1", "2"), "b": ("", "")}
+
+
+# ------------------------------------------------------------------ CVEs
+LOOKED = """@@0
+@@found
+CVE-2026-0001
+CVE-2026-0002
+CVE-2026-0001
+@@1
+@@end
+"""
+
+
+class FakeApi:
+    """cve.org and the NVD."""
+
+    asked: ClassVar[list[str]] = []
+    down = False
+
+    def __init__(self, host: Host, **_: Any) -> None:
+        self.name = host.connection.address
+
+    async def __aenter__(self) -> FakeApi:
+        return self
+
+    async def __aexit__(self, *exc: object) -> None: ...
+
+    async def request(self, method: str, path: str, *, params: Any = None) -> ApiResponse:
+        cve = params["cveId"] if params else path.rpartition("/")[2]
+        self.asked.append(f"{self.name} {cve}")
+        if self.down:
+            raise ConnectionError("no internet")
+        body: Any = {"containers": {"cna": {}}}
+        if self.name == cves.NVD:
+            data = {"version": "3.1", "baseScore": 7.5}
+            metric = {"type": "Primary", "cvssData": data}
+            body = {"vulnerabilities": [{"cve": {"metrics": {"cvssMetricV31": [metric]}}}]}
+        elif cve == "CVE-2026-0002":
+            scores = [{"cvssV4_0": {"baseScore": 9.1}}, {"cvssV3_1": {"baseScore": 9.8}}]
+            body = {"containers": {"cna": {}, "adp": [{"metrics": scores}]}}
+        return ApiResponse(200, "OK", json.dumps(body))
+
+
+@pytest.fixture
+def looked(client: TestClient, host: FakeHost, monkeypatch: pytest.MonkeyPatch) -> FakeHost:
+    FakeApi.asked, FakeApi.down = [], False
+    host.answers["apt-get changelog"] = CommandResult(0, LOOKED, "")
+    monkeypatch.setattr(_plugin(client).ctx.transports, "open_api", FakeApi)
+    monkeypatch.setattr(cves, "NVD_PAUSE", 0)
+    return host
+
+
+def _settle(client: TestClient) -> None:
+    async def wait() -> None:
+        found = _plugin(client)._cves
+        for task in list(found._looking.values()):
+            await task
+        if found._scoring:
+            await found._scoring
+
+    client.portal.call(wait)  # type: ignore[union-attr]
+
+
+def test_cves_of_updates(client: TestClient, looked: FakeHost) -> None:
+    _read(client)
+    _settle(client)
+    page = _panel(client, "updates")
+    rows = {k: r for r in page.split("<tr>") for k in ("openssl", "curl") if f">{k}<" in r}
+    links = re.findall(
+        r'class="pill (\w+)" title="([^"]+)">([^<]+)</span><a href="([^"]+)"[^>]*>([^<]+)<',
+        rows["openssl"],  # security updates are looked up first
+    )
+    site = "https://app.opencve.io/cve/"
+    assert links == [
+        ("critical", "CVSS 3.1: critical", "9.8", f"{site}CVE-2026-0002", "CVE-2026-0002"),
+        ("warning", "CVSS 3.1: high", "7.5", f"{site}CVE-2026-0001", "CVE-2026-0001"),
+    ]
+    assert "not known" in rows["curl"] and "opencve" not in rows["curl"]
+    assert "CVE-2026-0001" in _panel(client, "host", host="t1")
+    assert not looked.changes  # nothing ran as root
+    assert FakeApi.asked.count(f"{cves.NVD} CVE-2026-0001") == 1
+    assert f"{cves.NVD} CVE-2026-0002" not in FakeApi.asked  # it has a score already
+    # All of it is kept, also after a restart, and not asked for again.
+    asked = len(FakeApi.asked)
+
+    async def again() -> tuple[int, int, int]:
+        other = AptPlugin(_plugin(client).ctx)
+        await other.setup()
+        await other.teardown()
+        return len(other._states), len(other._cves._fixes), len(other._cves._scores)
+
+    assert client.portal.call(again) == (1, 2, 2)  # type: ignore[union-attr]
+    _read(client)
+    _settle(client)
+    assert len(FakeApi.asked) == asked
+
+
+def test_how_severe_updates_are(client: TestClient, looked: FakeHost) -> None:
+    """Also one that is not labeled as security, if it resolves a CVE."""
+    # openssl is looked up first: nothing is known about it. curl resolves two.
+    looked.answers["apt-get changelog"] = CommandResult(
+        0, LOOKED.replace("@@0\n@@found", "@@0\n@@1\n@@found").replace("0001\n@@1", "0001"), ""
+    )
+    _read(client)
+    _settle(client)
+    counts = {"critical": 1, "high": 0, "medium": 0, "low": 0, "unknown": 1}
+    assert _ring(_panel(client, "types")) == counts
+    for severity, name in (("critical", "curl"), ("unknown", "openssl")):
+        page = _panel(client, "updates", severity=severity)
+        assert _keys(page) == [f"{name} on t1.example.lan"]
+    words = {9.8: "critical", 9: "critical", 8.9: "high", 7: "high", 6.9: "medium", 3.9: "low"}
+    assert {s: pages._word(s) for s in words} == words
+
+
+def test_cves_can_be_off(client: TestClient, looked: FakeHost) -> None:
+    url = "/api/plugins/apt/settings"
+    assert client.put(url, json={"settings": {"cves": False}}).status_code == 200
+    _read(client)
+    _settle(client)
+    assert FakeApi.asked == [] and "CVEs" not in _panel(client, "updates")
+
+
+def test_scores_without_internet(
+    client: TestClient, looked: FakeHost, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    FakeApi.down = True
+    _read(client)
+
+    async def wait() -> None:
+        async with asyncio.timeout(5):
+            await asyncio.gather(*_plugin(client)._cves._looking.values())
+        await asyncio.sleep(0.1)
+
+    client.portal.call(wait)  # type: ignore[union-attr]
+    assert len(FakeApi.asked) == 2  # and then it waits
+    page = _panel(client, "updates")
+    assert "CVE-2026-0002" in page and "being looked up" in page
+
+
+def test_the_command_for_changelogs() -> None:
+    update = PendingUpdate(
+        package="libssl3",
+        current_version="3.0-1+b1",
+        available_version="3.0-2",
+        metadata={"source": "openssl", "source_version": "3.0-1"},
+    )
+    change = cves.change_of(update)
+    assert change == ("openssl", "3.0-1", "3.0-2", "libssl3")
+    (_, _, script) = shlex.split(cves.look_command([change]))
+    assert "\nlook 0 libssl3 3.0-1 3.0-2\n" in script
+    bad = change._replace(new="1; reboot")
+    assert "'1; reboot'" in shlex.split(cves.look_command([bad]))[2]
+
+
+def test_the_source_of_a_package() -> None:
+    line = "@@sources\ncurl\tamd64\tcurl-src\t8.5.0-1\nbroken\n@@auto"
+    state = parse(STATE.replace("@@auto", line), "x", datetime.now(UTC), None)
+    assert cves.change_of(state.updates[0]).source == "curl-src"
+    assert cves.change_of(state.updates[1]) == ("openssl", "3.0.13-1", "3.0.13-2", "openssl")
+
+
+def test_links_in_a_cell() -> None:
+    many = [Link(text=f"L{n}", href="/x") for n in range(5)]
+    table = Table(columns=["A"], rows=[[Links(links=many, sort=2)], [Links(links=[], sort=None)]])
+    assert [len(r[1][0].links) for r in table_page(table, 0, {"sort.0": "+A"}).rows] == [5, 0]
+    table = table.model_copy(update={"search": True})
+    assert [r[1][0].links for r in table_page(table, 0, {"search.0": "l4"}).rows] == [many]
+    with pytest.raises(ValueError):
+        Link(text="x", href="javascript:alert(1)")
+    with pytest.raises(ValueError):
+        Link(text="x", href="/x", note="no pill")
