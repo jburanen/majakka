@@ -286,11 +286,20 @@ def storage(known: Known) -> PanelContent:
 
 
 def _users(state: NodeState) -> dict[str, list[str]]:
-    """By interface: the guests with a network card on it, such as "web (VLAN 10)"."""
+    """By interface: the guests with a network card on it, such as "web (VLAN 10)". An interface
+    for a VLAN of a bridge, such as vmbr0.10, has the guests in that VLAN."""
     found: dict[str, list[str]] = {}
+    vlans = {i.vlan: i.iface for i in state.interfaces if i.vlan}
     for g in state.guests:
-        for bridge, vlans in _bridges(state, g).items() if not g.template else ():
-            found.setdefault(bridge, []).append(f"{g.name or g.vmid}{vlans}")
+        if g.template:
+            continue
+        name = g.name or str(g.vmid)
+        for bridge, tags in _bridges(state, g).items():
+            found.setdefault(bridge, []).append(f"{name}{tags}")
+        setup = state.setups.get(g.vmid)
+        cards = {(nic.bridge, nic.vlan) for nic in setup.nics} if setup else set()
+        for iface in {vlans[c] for c in cards if c in vlans}:
+            found.setdefault(iface, []).append(name)
     return found
 
 
@@ -301,7 +310,15 @@ def networks(known: Known, view: Mapping[str, str]) -> PanelContent:
         for name, usual in (("active", "true"), ("ip", "false"), ("assigned", "false"))
     )
     rows = []
+    blocks: list[Block] = []
     for name, _, state in _named(known):
+        if state and state.hides_bridges:
+            text = (
+                f"{name}: Proxmox VE leaves out the bridges, because the API token lacks the "
+                "privilege SDN.Audit. To fix it, create a new API token with the key in the panel "
+                "Proxmox hosts."
+            )
+            blocks.append(Text(text=text, status=WARNING))
         users = _users(state) if state else {}
         for i in state.interfaces if state else []:
             addresses = ", ".join(filter(None, (i.cidr or i.address, i.cidr6)))
@@ -343,4 +360,4 @@ def networks(known: Known, view: Mapping[str, str]) -> PanelContent:
             ("assigned", "Assigned to VM", assigned, "Only interfaces that a VM or LXC uses"),
         )
     ]
-    return PanelContent(blocks=[Filters(fields=buttons, buttons=True), table])
+    return PanelContent(blocks=[*blocks, Filters(fields=buttons, buttons=True), table])
