@@ -143,6 +143,8 @@ class PanelSize(BaseModel):
 
     width: float = Field(ge=1, le=GRID_COLUMNS, multiple_of=0.5)
     height: float = Field(ge=1, le=MAX_ROWS, multiple_of=0.5)
+    # A user chose this size, even if it is the usual one: PanelSpec.fit does not apply.
+    chosen: bool = False
 
 
 class Placement(PanelSize):
@@ -457,6 +459,7 @@ class DashboardService:
             if not 0 <= place < len(layout) or layout[place].panel != panel:
                 raise ValueError("The panels were changed meanwhile.")
             layout[place].width, layout[place].height = size.width, size.height
+            layout[place].chosen = size.chosen
             await self._store(principal, layout, page)
 
     async def reorder(

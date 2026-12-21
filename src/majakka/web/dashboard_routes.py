@@ -215,7 +215,8 @@ async def resize(request: Request, principal: Reader) -> Response:
     form = await request.form()
     try:
         place = TypeAdapter(int).validate_python(form.get("place"))
-        size = PanelSize.model_validate({k: form.get(k) for k in ("width", "height")})
+        given = ((k, form.get(k)) for k in ("width", "height", "chosen"))
+        size = PanelSize.model_validate({k: v for k, v in given if v is not None})
     except ValidationError as exc:
         raise HTTPException(400, "the size is not valid") from exc
     page, panel = _page(request, principal, form), str(form.get("panel", ""))

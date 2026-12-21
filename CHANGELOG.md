@@ -10,6 +10,12 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.1.61] - 2026-12-21
+
+### Fixed
+- [core] Panels that fit their content resize like the others: a drag starts from the size they have, without a jump,
+  and every step can be chosen, their usual size too. A double-click on the corner fits them to their content again.
+
 ## [0.1.60] - 2026-12-21
 
 ### Changed
