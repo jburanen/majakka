@@ -17,6 +17,7 @@ from majakka.core.plugins.capabilities import (
     Notifier,
     PatchProvider,
 )
+from majakka.core.plugins.data import DATA_POINTS, DataPoint
 from majakka.core.plugins.fields import FieldType, InputField
 from majakka.core.plugins.os_types import LINUX, OSTypeSpec
 from majakka.core.plugins.panels import (
@@ -48,6 +49,7 @@ from majakka.core.plugins.ping import PingReply
 from majakka.core.transport.https import CertificateError
 
 __all__ = [
+    "DATA_POINTS",
     "LINUX",
     "PLUGIN_API_VERSION",
     "ActionResult",
@@ -60,6 +62,7 @@ __all__ = [
     "Cell",
     "CertificateError",
     "Chart",
+    "DataPoint",
     "Diagram",
     "Edge",
     "FieldType",

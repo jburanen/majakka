@@ -188,6 +188,17 @@ class HostAccessRecord(Base):
     known: Mapped[dict[str, Any]] = mapped_column(JSON)  # see access.Known. Never a secret.
 
 
+class HostDataRecord(Base):
+    """What one plugin last reported about a host, see host_data.py. Numbers only."""
+
+    __tablename__ = "host_data"
+
+    host_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    plugin_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    values: Mapped[dict[str, int]] = mapped_column(JSON)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
 class LayoutRecord(Base):
     """The panels one user has on a page: which ones, in what order and size."""
 

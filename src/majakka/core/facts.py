@@ -9,12 +9,17 @@ from __future__ import annotations
 from typing import Any
 
 from majakka.core.access import AccessMonitor, AccessState
+from majakka.core.host_data import HostData
 from majakka.core.models import Host
 from majakka.core.ping import PingMonitor, PingState
 
 
-def known_facts(host: Host, access: AccessMonitor, pings: PingMonitor) -> dict[str, Any]:
+def known_facts(
+    host: Host, access: AccessMonitor, pings: PingMonitor, data: HostData | None = None
+) -> dict[str, Any]:
     facts: dict[str, Any] = {}
+    if data and (values := data.values(host)):
+        facts["data"] = values
     if os := access.os(host):
         facts["os"] = os
     if uptime := access.uptime(host):

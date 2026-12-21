@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from functools import partial
 from typing import Any
@@ -15,6 +16,7 @@ from majakka.core.db import Database
 from majakka.core.domain_accounts import DomainAccounts
 from majakka.core.events import EventBus, PluginEvents
 from majakka.core.facts import known_facts
+from majakka.core.host_data import HostData
 from majakka.core.host_keys import HostKeyService, endpoint
 from majakka.core.host_use import HostUse
 from majakka.core.inventory import InventoryService
@@ -28,6 +30,7 @@ from majakka.core.plugin_options import PluginOptions
 from majakka.core.plugin_refresh import PluginRefresh
 from majakka.core.plugin_switch import PluginSwitch
 from majakka.core.plugins.base import PluginContext
+from majakka.core.plugins.data import DataPoint
 from majakka.core.plugins.manager import PluginManager
 from majakka.core.proxies import ProxyService
 from majakka.core.schedule import HostRefresh
@@ -75,6 +78,7 @@ class Runtime:
     domains: DomainAccounts
     plugin_options: PluginOptions
     plugin_icons: PluginIcons
+    host_data: HostData
 
     @classmethod
     def build(cls, settings: Settings) -> Runtime:
@@ -116,6 +120,9 @@ class Runtime:
 
         plugin_pings = PluginPings()
 
+        async def _enrich(plugin_id: str, host: Host, values: Mapping[DataPoint, int]) -> None:
+            await host_data.report(plugin_id, host, values)  # made further on
+
         def context_factory(plugin_id: str, config: dict[str, Any]) -> PluginContext:
             return PluginContext(
                 plugin_id=plugin_id,
@@ -134,6 +141,7 @@ class Runtime:
                 store=DatabaseStore(db, plugin_id),
                 settings=lambda: options.values(plugin_id),
                 ping=plugin_pings.ping,
+                enrich=partial(_enrich, plugin_id),
             )
 
         plugins = PluginManager(
@@ -149,7 +157,15 @@ class Runtime:
         host_use = HostUse(db, audit, plugins, inventory)
         inventory.on_change = pings.check_soon
         access = AccessMonitor(db, inventory, transports, activity)
-        inventory.facts = partial(known_facts, access=access, pings=pings)
+        host_data = HostData(
+            db,
+            lambda plugin_id: (
+                list(found.manifest.enriches) if (found := plugins.found.get(plugin_id)) else []
+            ),
+            host_use.plugins_for,
+        )
+        inventory.facts = partial(known_facts, access=access, pings=pings, data=host_data)
+        inventory.on_deleted = host_data.forget
         transports.observe = access.observe
         inventory.on_login_change = access.forget
         inventory.on_password_change = access.password_changed
@@ -211,6 +227,7 @@ class Runtime:
             domains,
             options,
             PluginIcons(db, audit, plugins),
+            host_data,
         )
 
     async def start(self) -> None:
@@ -227,6 +244,7 @@ class Runtime:
         await self.plugin_switch.load()
         await self.plugins.load_all()
         await self.access.load()
+        await self.host_data.load()
         await self.inventory.refresh()
         self.audit.start()
         self.activity.start()
@@ -242,4 +260,5 @@ class Runtime:
         await self.audit.stop()
         await self.plugins.unload_all()
         await self.access.stop()
+        await self.host_data.stop()
         await self.db.close()

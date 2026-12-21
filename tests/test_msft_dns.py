@@ -547,7 +547,8 @@ def test_ping_can_be_off_for_the_plugin(ready: TestClient, reader_client: TestCl
     assert re.findall(r"<hr>|>([^<]+)</a>", menu) == [
         "Summary",
         "Hosts and Refresh",
-        "Actions Provided",
+        "Actions Available",
+        "Data Enrichment",
         "",  # the line
         "Zones and entries",
     ]

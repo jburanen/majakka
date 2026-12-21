@@ -18,7 +18,7 @@ from majakka.core.host_keys import KeySource
 from majakka.core.links import ICON_SOURCES
 from majakka.core.models import Host
 from majakka.core.plugin_size import plugin_sizes
-from majakka.core.plugins import FieldType, InputField, PluginManifest, PluginTier
+from majakka.core.plugins import DATA_POINTS, FieldType, InputField, PluginManifest, PluginTier
 from majakka.core.runtime import Runtime
 from majakka.core.schedule import MIN_MINUTES
 from majakka.web import render
@@ -296,6 +296,8 @@ async def _settings_page(
         time_zone=rt.system.time_zone,
         min_minutes=MIN_MINUTES,
         hosts=sorted(rt.host_use.hosts_for(plugin_id), key=lambda t: t.name.lower()),
+        data=rt.host_data.of_plugin(plugin_id, rt.host_use.hosts_for(plugin_id)),
+        meanings=DATA_POINTS,
         errors=[error] if error else [],
     )
 

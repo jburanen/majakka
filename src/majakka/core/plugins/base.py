@@ -18,6 +18,7 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 from majakka.core.models import Host, ToastLevel
 from majakka.core.plugins.actions import ActionSpec
 from majakka.core.plugins.cache import MemoryCache, PluginCache, PluginStore
+from majakka.core.plugins.data import DataPoint, Enricher, _no_data
 from majakka.core.plugins.fields import InputField, check_fields
 from majakka.core.plugins.icons import Icon
 from majakka.core.plugins.os_types import OSTypeSpec
@@ -35,7 +36,7 @@ if TYPE_CHECKING:
 # Bump the major number on any breaking change to the plugin-facing API
 # (this package except manager.py, core/models.py, and PluginContext),
 # and the minor number when something is added.
-PLUGIN_API_VERSION = "7.3"
+PLUGIN_API_VERSION = "7.4"
 
 
 class PluginTier(StrEnum):
@@ -104,6 +105,8 @@ class PluginManifest(BaseModel):
     uses_hosts: bool = False
     # Set it to read the hosts again regularly. Users can change when, on the settings page.
     refresh: RefreshSpec | None = None
+    # The data points that the plugin reports about hosts with ctx.enrich, see data.py.
+    enriches: list[DataPoint] = Field(default_factory=list)
     # The tag that claims hosts for this plugin, until the user sets another.
     default_tag: str | None = Field(default=None, pattern=r"^[^,\s]{1,64}$")
 
@@ -120,6 +123,8 @@ class PluginManifest(BaseModel):
             raise ValueError("panel ids must be unique within a plugin")
         if len({k.id for k in self.os_types}) != len(self.os_types):
             raise ValueError("OS type ids must be unique within a plugin")
+        if self.enriches and not self.uses_hosts:
+            raise ValueError("enriches needs uses_hosts")
         if self.default_tag and not self.uses_hosts:
             raise ValueError("default_tag needs uses_hosts")
         actions = {a.short_name for a in self.actions}
@@ -253,6 +258,9 @@ class PluginContext:
     # Whether an address or name answers to ping, tried a few times: that takes up to about ten
     # seconds. Many at once are fine, core limits them.
     ping: Pinger = _no_ping
+    # Report the data points in the manifest's enriches for a host: all of them each time, as
+    # those left out are no longer known. Raises ValueError for one that is not there.
+    enrich: Enricher = _no_data
 
 
 class Plugin:

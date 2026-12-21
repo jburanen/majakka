@@ -24,10 +24,11 @@ src/majakka/
 │   ├── runtime.py       Builds and owns the services below
 │   ├── models.py        Shared domain models (part of the plugin API)
 │   ├── plugins/         base.py (Plugin, manifest, context), actions.py, fields.py,
-│   │                    os_types.py, panels.py, capabilities.py, manager.py
+│   │                    os_types.py, panels.py, capabilities.py, data.py, manager.py
 │   ├── inventory.py     Hosts: defined in the web UI or API, plus those from plugins
 │   ├── os_types.py      OS types: Linux, Windows and those from plugins
 │   ├── host_use.py      Which plugins use which hosts: ticked, or claimed by tag or OS type
+│   ├── host_data.py     The data points that plugins report about hosts, and their sums
 │   ├── bootstrap.py     Creates service accounts on hosts
 │   ├── host_keys.py     Trusted SSH host keys: stored, imported, known_hosts file
 │   ├── links.py         The links in the Links panels of the dashboard
@@ -186,7 +187,10 @@ Only core reads the OS, so that it is the same everywhere. What cannot be
 read stays as it was last read. The OS type is shown until the version is known.
 
 Plugins get all of this with each host, in `Host.facts` (`core/facts.py`): the OS, when the host
-started, whether the login and sudo work, and whether it answers to a ping.
+started, whether the login and sudo work, and whether it answers to a ping. And `data`: the sums of the data points
+that plugins report (`core/host_data.py`). Core defines these in `core/plugins/data.py`, the same for every OS, such as
+the updates of a host and its security updates by CVSS severity. Plugins can only report those, and only those they
+name in their manifest. A new one is a core change.
 
 **Refresh** (`core/schedule.py`) does the same for all hosts that have a login on a schedule, daily at 1:00
 by default. **Settings → General** has the schedule, as a crontab expression, and its time zone,

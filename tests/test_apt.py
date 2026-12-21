@@ -941,3 +941,26 @@ def test_links_in_a_cell() -> None:
         Link(text="x", href="javascript:alert(1)")
     with pytest.raises(ValueError):
         Link(text="x", href="/x", note="no pill")
+
+
+def test_data_points(client: TestClient, looked: FakeHost) -> None:
+    """For Host.facts, with those of other plugins."""
+    _read(client)
+
+    def data() -> dict[str, int]:
+        (t1,) = client.app.state.runtime.inventory.all()  # type: ignore[attr-defined]
+        return dict(t1.facts.get("data", {}))
+
+    # openssl is labeled as security. Its CVEs are not known yet, or their scores.
+    first = data()
+    assert first["updates"] == 2 and sum(v for k, v in first.items() if k != "updates") <= 1
+    _settle(client)
+    assert data() == {
+        "updates": 2,
+        **{"security.critical": 1, "security.high": 0, "security.medium": 0},
+        **{"security.low": 0, "security.unknown": 0},
+    }
+    assert (
+        '<td class="fixed">1</td><td class="fixed">2</td>'
+        in client.get("/plugins/apt/settings").text
+    )  # updates: on one host, two in all
