@@ -522,6 +522,7 @@ button.power:disabled, .power.unavailable { opacity: .35; cursor: default; }
 button.link { background: none; color: var(--accent); padding: 0; text-decoration: underline; }
 button.choose { text-align: left; overflow-wrap: anywhere; }
 button.choose[aria-pressed=true] { color: var(--fg); font-weight: 600; text-decoration: none; }
+button.choose.warning, button.choose.critical { color: var(--warn); font-weight: 600; }
 /* On or off, see Pick in core/plugins/panels.py. */
 button.row-pick { --pick: var(--accent); border: 1px solid var(--pick); background: none; color: var(--pick); }
 button.row-pick.ok { --pick: var(--ok); }

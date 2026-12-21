@@ -168,11 +168,43 @@ def ring(known: Known, by: str, cves: Cves | None) -> PanelContent:
     return PanelContent(blocks=[chart])
 
 
+# The CVE columns of the hosts: the least CVSS score, and the severities from there. A click
+# puts "<least> <host id>" in view[CVES], and filters the updates by it.
+CVES = "cves"
+CVE_LEVELS = {"7": ("critical", "high"), "9": ("critical",)}
+NOT_CHOSEN = "none"
+
+
+def _cve_choice(view: dict[str, str]) -> tuple[str, str] | None:
+    """The least score and the host id that a user chose in a CVE column."""
+    least, _, host_id = view.get(CVES, "").partition(" ")
+    return (least, host_id) if least in CVE_LEVELS and host_id else None
+
+
+def _cve_cell(
+    host: Host, s: HostState, least: str, cves: Cves, now: tuple[str, str] | None
+) -> Cell:
+    words = CVE_LEVELS[least]
+    n = sum(_severity(u, cves) in words for u in s.updates)
+    if not n:
+        return Cell(text="0")
+    chosen = now == (least, host.id)
+    return Cell(
+        text=str(n),
+        status=WARNING,
+        filter=CVES,
+        value=NOT_CHOSEN if chosen else f"{least} {host.id}",
+        chosen=chosen,
+    )
+
+
 def _dot(status: HealthStatus, text: str) -> Cell:
     return Cell(text=text, status=status, dot=True)
 
 
-def _host_row(host: Host, s: HostState | None) -> list[Cell | Button | str | int | None]:
+def _host_row(
+    host: Host, s: HostState | None, cves: Cves | None, now: tuple[str, str] | None
+) -> list[Cell | Button | str | int | None]:
     check = Button(
         action="check",
         label=f"Check {host.name} for updates",
@@ -184,7 +216,7 @@ def _host_row(host: Host, s: HostState | None) -> list[Cell | Button | str | int
         return [
             _link(host, logo=True),
             _dot(HealthStatus.UNKNOWN, "Not read yet"),
-            *[None] * 8,
+            *[None] * (10 if cves else 8),
             check,
         ]
     sizes = Counter(size(u) for u in s.updates)
@@ -202,6 +234,7 @@ def _host_row(host: Host, s: HostState | None) -> list[Cell | Button | str | int
         _link(host, f"({len(s.updates)} to upgrade)", logo=True),
         state,
         len(s.security),
+        *([_cve_cell(host, s, least, cves, now) for least in CVE_LEVELS] if cves else []),
         *(sizes[k] for k in SIZES),
         _dot(WARNING, "A restart is needed")
         if s.reboot_required
@@ -213,14 +246,18 @@ def _host_row(host: Host, s: HostState | None) -> list[Cell | Button | str | int
 
 
 def _chosen(
-    known: Known, view: dict[str, str], cves: Cves | None
+    known: Known, view: dict[str, str], cves: Cves | None, columns: bool = True
 ) -> list[tuple[Host, list[PendingUpdate]]] | None:
-    """The updates that fit the parts chosen in all rings, for each host that has some.
-    ``None`` if no part is chosen."""
+    """The updates that fit the parts chosen in all rings, and with ``columns`` in a CVE column
+    of the hosts, for each host that has some. ``None`` if nothing is chosen."""
     parts = {"severity": SEVERITIES, "size": SIZES}
     parts |= {by: _largest(known, by)[0] for by in ("on", "os")}
     found_in = {by: chosen_keys(view.get(by, ""), names) for by, names in parts.items()}
     chosen = {by: keys for by, keys in found_in.items() if keys is not None}
+    if columns and cves and (column := _cve_choice(view)):
+        chosen["on"] = chosen.get("on", {column[1]}) & {column[1]}
+        chosen["severity"] = set(chosen.get("severity", CVE_LEVELS[column[0]]))
+        chosen["severity"] &= set(CVE_LEVELS[column[0]])
     if not chosen:
         return None
 
@@ -250,18 +287,20 @@ def overview(
 ) -> PanelContent:
     """Every host, or those with an update that fits what was chosen in the rings.
     ``names``: the labels() of all hosts of the plugin."""
-    chosen = _chosen(known, view, cves)
+    chosen = _chosen(known, view, cves, columns=False)  # all of them stay, to choose another
     shown = None if chosen is None else {h.id for h, _ in chosen}
     label = {h.id: name for name, h in names.items()}
     rows = [(h, s) for h, s in known if shown is None or h.id in shown]
+    now = _cve_choice(view)
     table = Table(
         columns=[
             *("Host", "Status", "Security"),
+            *(["CVE 7+", "CVE 9+"] if cves else []),
             *SIZES.values(),
             *("Restart", "Ubuntu Pro", "Installed", ""),
         ],
         keys=[label[h.id] for h, _ in rows],
-        rows=[_host_row(h, s) for h, s in rows],
+        rows=[_host_row(h, s, cves, now) for h, s in rows],
         empty="No host has such updates.",
         search=True,
         page_size=PAGE,

@@ -156,8 +156,9 @@ class Cell(_Strict):
     symbol: CellSymbol | None = None
     # A bar that is this full, from 0 to 1, before the text, in the colour of the status.
     meter: float | None = Field(default=None, ge=0, le=1)
-    # A click on the text, or on the rest of its row, sets this name in ``view`` to ``value``, as
-    # with Filters. ``chosen``: that is the value now, so the row stands out.
+    # A click on the text, or on the rest of its row if it has no other filter, sets this name in
+    # ``view`` to ``value``, as with Filters. ``chosen``: that is the value now, so the row stands
+    # out. With a status, the text is in its colour.
     filter: Id | None = None
     value: str = ""
     chosen: bool = False
@@ -177,8 +178,8 @@ class Cell(_Strict):
         if self.dot and self.icon:
             raise ValueError("choose a dot or an icon")
         if self.filter:
-            if not self.value or self.href or self.dot or self.icon or self.status:
-                raise ValueError("a filter needs a value, but no link or status")
+            if not self.value or self.href or self.dot or self.icon:
+                raise ValueError("a filter needs a value, but no link")
         elif self.value or self.chosen:
             raise ValueError("value and chosen are for a cell with a filter")
         return self

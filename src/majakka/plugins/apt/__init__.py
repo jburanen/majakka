@@ -114,6 +114,7 @@ _TABLE_WIDTH = 10.5  # as wide as the four rings above
 # What the rings filter the tables by. Each panel: the id, and the name in its view.
 _RING_OF = {"types": "severity", "sizes": "size", "hosts": "on", "systems": "os"}
 RINGS = list(_RING_OF.values())
+TABLES = [*RINGS, pages.CVES]  # the tables follow the CVE columns of the hosts too
 
 
 def _overview(id: str, title: str, description: str, **more: Any) -> PanelSpec:
@@ -147,12 +148,12 @@ class AptPlugin(Plugin):
         short_name="apt",
         long_name="Apt Packages",
         icon='<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9"/>',
-        version="0.3.15",
+        version="0.3.16",
         author="Majakka contributors",
         source_url="https://github.com/jburanen/majakka/tree/main/src/majakka/plugins/apt",
         description="Find, install, update and remove packages with apt over SSH.",
         tier=PluginTier.CORE,
-        api_version="7.4",
+        api_version="7.6",
         uses_hosts=True,
         default_tag="apt",
         refresh=RefreshSpec(action="list"),  # no apt-get update: that is up to the user
@@ -264,7 +265,7 @@ class AptPlugin(Plugin):
                 min_width=480,
                 width=_TABLE_WIDTH,
                 height=2.5,
-                shares=RINGS,
+                shares=TABLES,
                 actions=["check", "search"],
             ),
             _panel(
@@ -275,7 +276,7 @@ class AptPlugin(Plugin):
                 6.5,
                 *("apply", "autoremove"),
                 width=_TABLE_WIDTH,
-                shares=RINGS,
+                shares=TABLES,
             ),
             _panel(
                 "install",

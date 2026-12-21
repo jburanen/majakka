@@ -10,6 +10,18 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.1.62] - 2026-12-21
+
+### Added
+- [modular:apt] The By Host table has the columns CVE 7+ and CVE 9+, after Security: the updates that fix a CVE with
+  at least that CVSS score. Numbers above 0 are orange, and a click filters the By Package table by them. A second
+  click shows all again.
+- [core] Plugin API 7.6: a `Cell` with a `filter` can have a `status`, which colours its text. A click elsewhere in a
+  row only chooses its filter if the row has no other.
+
+### Changed
+- [core] The Hosts table has CVE 7+ and CVE 9+ in place of CVEs.
+
 ## [0.1.61] - 2026-12-21
 
 ### Fixed

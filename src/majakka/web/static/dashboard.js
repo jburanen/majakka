@@ -760,10 +760,11 @@
     if (editing) return;
     const panel = e.target.closest(".panel");
     let button = e.target.closest("button");
-    // Cell.filter: the whole row chooses it, except for what else is in there. Not while
-    // someone selects text.
+    // Cell.filter: the whole row chooses it, except for what else is in there, if it is the only
+    // one in the row. Not while someone selects text.
     if (!e.target.closest("a, button, input, label") && !String(window.getSelection())) {
-      button = e.target.closest("tbody tr")?.querySelector("[data-choose]");
+      const filters = e.target.closest("tbody tr")?.querySelectorAll("[data-choose]") ?? [];
+      button = filters.length === 1 ? filters[0] : null;
     }
     if (!panel || !button) return;
     if (button.dataset.action && button.type !== "submit") press(button);
