@@ -445,8 +445,9 @@ hidden until a user turns them on. Without `hidden`, all are shown. A column wit
 choices are kept by title, and by the place of the table in the panel. A search also looks in
 hidden columns.
 
-Columns of only numbers or dots are centered by themselves, and so are those with icons. To give columns a fixed
-width, in rem, set `widths={"Status": 5}` by title. What does not fit is cut off, so leave room for the title.
+Columns of only numbers or dots are centered by themselves, and so are those with icons. Put the titles of
+columns with short things, such as a status or a number, in `fixed=["Status"]`: they are only as wide as they need
+to be, and the other columns share the rest.
 
 **Graphs:** a panel with a `Chart` and no `Table` or `Diagram` never gets a scroll bar. Users cannot make it
 smaller than its graphs need, and on a small screen the graphs shrink.

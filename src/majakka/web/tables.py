@@ -65,7 +65,8 @@ def column_looks(table: Table) -> list[str]:
         cells = [c for row in table.rows if not _blank(c := row[place])]
         icons = any(isinstance(c, Cell) and c.icon for c in cells)
         center = cells and (icons or all(map(_centered, cells)))
-        fixed = table.columns[place] in table.widths
+        title = table.columns[place]
+        fixed = not title or title in table.fixed  # those without a title have buttons
         looks.append(" ".join(filter(None, ("center" if center else "", "fixed" if fixed else ""))))
     return looks
 

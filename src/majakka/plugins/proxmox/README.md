@@ -58,7 +58,7 @@ host on the Hosts page.
 |---|---|
 | Virtual machines, Containers | Rings with how many are running and stopped, without templates. Click a part to see only those guests in the table, and again to see all. With a part chosen in both rings, the table shows both |
 | Proxmox hosts | Version (the one on the Hosts page), uptime, and how many virtual machines and containers run on each host, such as 17 (of 27), and why it could not be read if that failed. Buttons refresh it, and create a new API token |
-| Virtual machines and containers | All guests: a green check is running, a red X is stopped. **Network** is what its network cards are on, with their VLAN. **ISO** is a check if an ISO image or a CD is in its drive (point at it for the name), and an X if not. With buttons to start, shut down and restart each one. Or select several. **Force stop** is for guests that do not react |
+| Virtual machines and containers | All guests: a green check is running, a red X is stopped, and a clock means that it is starting or stopping now. **Network** is what its network cards are on, with their VLAN. **ISO** is a check if an ISO image or a CD is in its drive (point at it for the name), and an X if not. With buttons to start, shut down and restart each one. Or select several. **Force stop** is for guests that do not react |
 | Storage | The storage of each host, and how full it is: yellow from 80%, red from 90% |
 | Networking | The bridges, bonds and other interfaces of each host, and the VMs and LXC containers with a network card on them, with their VLAN. The buttons **Active** (on at first), **With IP** and **Assigned to VM** show only the interfaces that fit all of those that are on. Addresses, gateways and ports are hidden columns |
 
