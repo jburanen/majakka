@@ -8,7 +8,7 @@
 {% macro links(all) %}{% for x in all %}<span class="scored">{% if x.pill %}<span class="pill{% if x.status %} {{ x.status.value }}{% endif %}"{% if x.note %} title="{{ x.note }}"{% endif %}>{{ x.pill }}</span>{% endif %}{{ linked(x.href, x.text) }}</span>{% endfor %}{% endmacro %}
 {% macro cell(c) -%}
   {%- if c is none %}-
-  {%- elif c.links is defined %}{% if not c.links %}-{% else %}<div class="links">{{ links(c.links[:3]) }}</div>{% if c.links | length > 3 %}<details class="links-more"><summary>{{ c.links | length - 3 }} more</summary><div class="links">{{ links(c.links[3:]) }}</div></details>{% endif %}{% endif %}
+  {%- elif c.links is defined %}{% if not c.links %}-{% else %}{# Two lines: two links, or one and the others folded. #}{% set shown = 2 if c.links | length <= 2 else 1 %}<div class="links">{{ links(c.links[:shown]) }}</div>{% if c.links | length > shown %}<details class="links-more"><summary>{{ c.links | length - shown }} more</summary><div class="links">{{ links(c.links[shown:]) }}</div></details>{% endif %}{% endif %}
   {%- elif c.action is defined %}{% if can_write %}{{ button(c) }}{% elif c.on is not none %}{{ state(c) }}{% endif %}
   {%- elif c is string or c is number %}{{ c }}
   {%- elif c.strftime is defined %}<span class="nowrap">{{ c | local_time }}</span>

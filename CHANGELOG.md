@@ -10,6 +10,19 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.1.63] - 2026-12-21
+
+### Added
+- [core] Plugin API 7.7: `Chart(colors=[...])` gives the parts of a ring colours of the theme that mean something:
+  red, orange, yellow, green, blue or grey.
+- [modular:apt] The Security ring is coloured by severity: red for Critical, orange for High, yellow for Medium, green
+  for Low and grey for Unknown.
+
+### Changed
+- [core] Columns of numbers and status circles in the tables of panels are as narrow as they can be, so that columns of
+  text get the rest. The sort arrow takes no room of its own, so there is less space between columns.
+- [core] A cell with a list of links shows two lines: both links, or one and the others folded under "more".
+
 ## [0.1.62] - 2026-12-21
 
 ### Added

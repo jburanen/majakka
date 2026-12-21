@@ -540,7 +540,7 @@ button.danger { background: var(--danger); color: var(--on-danger); }
 .choice.disabled { opacity: .55; }
 .presets a { margin-right: .4rem; }
 table { width: 100%; border-collapse: collapse; margin: .5rem 0 1rem; }
-th, td { text-align: left; padding: .4rem .5rem; }
+th, td { text-align: left; padding: .4rem .4rem; }
 tr { border-bottom: 1px solid var(--line); }
 /* Columns that take no more width than their title and text need. */
 .fixed, .mark { width: 1px; white-space: nowrap; }
@@ -549,7 +549,9 @@ tr { border-bottom: 1px solid var(--line); }
 /* Without another column that takes the rest, the table is narrower: they do not get wider.
    majakka.js sets this, since users choose the columns. */
 table.only-fixed { width: auto; }
-.center { text-align: center; } /* columns of numbers or status circles */
+/* Columns of numbers or status circles: as narrow as they can be, so that the columns of text get
+   the rest of the width. */
+.center { width: 1px; text-align: center; white-space: nowrap; }
 /* The button to choose the columns, and what it hides: see _tables.html. */
 th.choose { width: 1px; padding: 0 .25rem; text-align: right; }
 .hide-1 > * > tr > :nth-child(1), .hide-2 > * > tr > :nth-child(2), .hide-3 > * > tr > :nth-child(3),
@@ -578,13 +580,15 @@ th.choose { width: 1px; padding: 0 .25rem; text-align: right; }
 /* Not before its columns and rows are in the order of the user. */
 @media (scripting: enabled) { table:is([data-order], [data-sorted]):not([data-arranged]) { visibility: hidden; } }
 th { color: var(--muted); font-weight: normal; }
-button.sort { display: inline-flex; align-items: center; gap: .25rem; padding: 0; background: none; color: inherit; text-align: inherit; }
+button.sort { position: relative; display: inline-flex; align-items: center; padding: 0; background: none; color: inherit; text-align: inherit; }
 button.sort:hover, [aria-sort] button.sort { color: var(--fg); }
-/* The arrow always has its room, so that sorting does not change the width of a column. In columns
-   that are centered it is on both sides: the title stays above the middle of its cells. */
-button.sort .icon { visibility: hidden; flex: none; width: .9rem; height: .9rem; }
+/* The arrow is just after the title, in the room on the right of the cell, so that sorting does not
+   change the width of a column. Centered columns have that room on both sides: the title stays
+   above the middle of its cells. */
+button.sort .icon { position: absolute; left: calc(100% + .15rem); top: 50%; visibility: hidden; width: .8rem; height: .8rem; translate: 0 -50%; }
 [aria-sort] button.sort .icon { visibility: visible; }
-:is(.center, .mark) button.sort { padding-left: 1.15rem; }
+th:has(> button.sort) { padding-right: 1.2rem; }
+:is(th, td):is(.center, .mark) { padding-inline: 1rem; }
 [aria-sort=descending] button.sort .icon { transform: rotate(180deg); }
 details { margin: 1rem 0; }
 summary { width: fit-content; cursor: pointer; }
