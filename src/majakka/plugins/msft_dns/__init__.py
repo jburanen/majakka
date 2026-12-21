@@ -362,6 +362,7 @@ class MsftDnsPlugin(Plugin):
                 min_width=300,
                 width=12,
                 height=5,
+                fit="height",
                 actions=["edit_entry"],
             ),
         ],

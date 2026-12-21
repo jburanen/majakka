@@ -517,22 +517,34 @@ function Set-Options {
     Set-Search
 }
 
-# Option 119 as RFC 3397 has it: each domain as its labels, each with its length before it.
+# Option 119 as RFC 3397 has it: each domain as its labels, each with its length before it. Where
+# the server has defined it as String, the names as text, in the way that the value has them now.
 function Set-Search {
-    [int[]]$wanted = @(foreach ($d in @($asked.search | Where-Object { $_ })) {
-        foreach ($label in "$d".Split('.')) { $label.Length; [Text.Encoding]::ASCII.GetBytes($label) }
-        0
-    })
-    [int[]]$now = @(foreach ($v in @(Get-Option $scope 119)) { if ($v -match '^(0x[0-9a-f]+|\d+)$') { [int]$v } else { -1 } })
-    if (($now -join ' ') -eq ($wanted -join ' ')) { return }
-    if (-not $wanted.Count) { Remove-DhcpServerv4OptionValue @at -OptionId 119; return }
+    [string[]]$names = @($asked.search | Where-Object { $_ })
+    [string[]]$now = @(Get-Option $scope 119)
     $known = @(Get-DhcpServerv4OptionDefinition -All | Where-Object { $_.OptionId -eq 119 -and -not $_.VendorClass })
+    $type = if ($known) { "$($known[0].Type)" } else { 'Byte' }
+    if ($type -eq 'String') {
+        if ($known[0].MultiValued) { [string[]]$wanted = $names }
+        else {
+            $between = if ("$now" -match '\S([\s,;]+)\S') { $Matches[1] } else { ', ' }
+            [string[]]$wanted = @(if ($names) { $names -join $between })
+        }
+    } elseif ($type -eq 'Byte' -and (-not $known -or $known[0].MultiValued)) {
+        [string[]]$wanted = @(foreach ($d in $names) {
+            foreach ($label in "$d".Split('.')) { $label.Length; [Text.Encoding]::ASCII.GetBytes($label) }
+            0
+        })
+        $now = @(foreach ($v in $now) { if ($v -match '^(0x[0-9a-f]+|\d+)$') { [int]$v } else { -1 } })
+    } else {
+        throw "Option 119 is defined as $type on this server. For a DNS search list it has to be several Byte values, or String."
+    }
+    if (($now -join ' ') -ceq ($wanted -join ' ')) { return }
+    if (-not $wanted.Count) { Remove-DhcpServerv4OptionValue @at -OptionId 119; return }
     if (-not $known) {
         Add-DhcpServerv4OptionDefinition -OptionId 119 -Name 'Domain Search List' -Type Byte -MultiValued -Description 'DNS search list (RFC 3397)'
-    } elseif ("$($known[0].Type)" -ne 'Byte' -or -not $known[0].MultiValued) {
-        throw "Option 119 is defined as $($known[0].Type) on this server. For a DNS search list it has to be several Byte values."
     }
-    Set-DhcpServerv4OptionValue @at -OptionId 119 -Value ([string[]]$wanted)
+    Set-DhcpServerv4OptionValue @at -OptionId 119 -Value $wanted
 }
 
 function Set-ServerOption($id, $to, $value) {

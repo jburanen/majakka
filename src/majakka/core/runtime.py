@@ -159,6 +159,7 @@ class Runtime:
         access = AccessMonitor(db, inventory, transports, activity)
         host_data = HostData(
             db,
+            audit,
             lambda plugin_id: (
                 list(found.manifest.enriches) if (found := plugins.found.get(plugin_id)) else []
             ),

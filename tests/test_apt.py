@@ -964,3 +964,61 @@ def test_data_points(client: TestClient, looked: FakeHost) -> None:
         '<td class="fixed">1</td><td class="fixed">2</td>'
         in client.get("/plugins/apt/settings").text
     )  # updates: on one host, two in all
+
+
+def test_data_points_can_be_off(client: TestClient, host: FakeHost) -> None:
+    _read(client)
+
+    def data() -> dict[str, int]:
+        (t1,) = client.app.state.runtime.inventory.all()  # type: ignore[attr-defined]
+        return dict(t1.facts.get("data", {}))
+
+    assert data()["updates"] == 2
+    page = client.get("/plugins/apt/settings").text
+    assert 'name="data-all" checked' in page and 'name="data-updates"' in page
+    form = {"csrf": csrf_from(client, "/hosts"), "tag": "apt", "refresh": "", "data": "yes"}
+    keep = {"data-all": "on", "data-security.critical": "on"}
+    assert client.post("/plugins/apt/settings", data=form | keep).status_code == 200
+    assert data() == {"security.critical": 0}
+    assert client.post("/plugins/apt/settings", data=form).status_code == 200
+    assert data() == {}
+    page = client.get("/plugins/apt/settings").text
+    assert (
+        'name="data-all" checked' not in page and 'name="data-security.critical" aria-label' in page
+    )
+    assert client.post("/plugins/apt/settings", data=form | {"data-all": "on"}).status_code == 200
+    assert data() == {}  # no data point is chosen
+
+
+def test_data_on_the_page_of_the_host(client: TestClient, host: FakeHost) -> None:
+    web = {"name": "web01.example.lan", "address": "192.0.2.10", "os_type": "linux"}
+    web |= {"ping": False, "tags": ["apt"], "settings": {"username": "m", "auth": "password"}}
+    made = client.post("/api/hosts", json=web | {"settings": web["settings"] | {"password": "x"}})
+    assert made.status_code == 201, made.text
+    path = f"/hosts/{made.json()['id']}/edit"
+    assert "No plugin provided data about this host yet." in client.get(path).text
+    plugin = _plugin(client)
+    new = next(h for h in plugin.ctx.hosts() if h.id == made.json()["id"])
+    assert client.portal.call(plugin.run_action, "list", new, {}).ok  # type: ignore[union-attr]
+    page = client.get(path).text
+    assert '<a href="#data">Data Enrichment</a>' in page
+    row = page.split("<code>updates</code>")[1].split("</tr>")[0]
+    assert 'href="/plugins/apt/settings#data">Apt Packages</a>' in row
+    assert re.findall(r'<td class="fixed">([^<]*)</td>', row) == ["2", "yes", "2"]
+    hosts = client.get("/hosts").text
+    assert "<th" in hosts and ">Patches<" in hosts and ">CVEs<" in hosts
+    line = hosts.split("web01.example.lan</a>")[1].split("</tr>")[0]
+    assert re.findall(r'<td class="mark" data-sort="(-?\d+)">', line) == ["2", "0"]
+
+
+def test_data_columns_only_with_data(client: TestClient) -> None:
+    assert ">Patches<" in client.get("/hosts").text
+    form = {"csrf": csrf_from(client, "/hosts"), "tag": "apt", "refresh": "", "data": "yes"}
+    form |= {"data-all": "on", "data-updates": "on"}
+    assert client.post("/plugins/apt/settings", data=form).status_code == 200
+    hosts = client.get("/hosts").text
+    assert ">Patches<" in hosts and ">CVEs<" not in hosts
+    del form["data-all"]
+    assert client.post("/plugins/apt/settings", data=form).status_code == 200
+    hosts = client.get("/hosts").text
+    assert ">Patches<" not in hosts and ">CVEs<" not in hosts

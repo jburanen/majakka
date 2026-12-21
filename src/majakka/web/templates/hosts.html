@@ -12,7 +12,7 @@
 <span class="{{ look[0] }}" role="img" title="{{ hint }}" aria-label="{{ hint }}" data-local-title>{{ look[1] }}</span>
 {% else %}<span class="muted" title="Ping is off for this host.">off</span>{% endif %}
 {% endmacro %}
-{% set access_looks = {'working': ('dot ok', ''), 'refused': ('dot bad', ''), 'unknown': ('muted', '?'), 'not_applicable': ('muted', 'n/a')} %}
+{% set access_looks = {'working': ('dot ok', ''), 'refused': ('dot bad', ''), 'unknown': ('muted', '?'), 'not_applicable': ('muted', '-')} %}
 {% macro known_hint(s) %}{{ s.message }}{% if s.checked_at %} Tested {{ s.checked_at | utc }}.{% endif %}{% if s.attempt %} Last attempt {{ s.attempted_at | utc }}: {{ s.attempt }}{% endif %}{% endmacro %}
 {# The login, and in yellow if it works but the account is no administrator there. #}
 {% macro login_mark(login, sudo) %}
@@ -32,6 +32,16 @@
 {% else %}<span class="muted" title="Not read yet.">?</span>{% endif %}
 {% endmacro %}
 {% set writer = principal.can_write() %}
+{# Data that plugins provide: only if one of them does. #}
+{% set show_patches = 'updates' in data_points %}
+{% set show_cves = 'security.critical' in data_points or 'security.high' in data_points %}
+{% macro count(values, points, what) %}
+{% set n = namespace(known=false, sum=0) %}
+{% for p in points if p in values %}{% set n.known = true %}{% set n.sum = n.sum + values[p] %}{% endfor %}
+<td class="mark" data-sort="{{ n.sum if n.known else -1 }}">
+{%- if n.known %}<span title="{{ n.sum }} {{ what }}">{{ n.sum }}</span>
+{%- else %}<span class="muted" title="No plugin reported this for the host.">-</span>{% endif %}</td>
+{% endmacro %}
 <div class="page-head">
   <h1>Hosts</h1>
   <div class="actions">
@@ -50,7 +60,10 @@
   {% if hosts %}
   <div class="table-wrap">{{ table_head('hosts', ['Name', ['Ping', 'mark'], ['Login', 'mark', 'Yellow: it works, but without sudo or administrator rights'],
       ['Host key', 'mark'],
-      'Uptime', 'OS', 'Address', 'Tags', 'Plugins', 'Source'] + ([''] if writer else []), sort='+Name') }}
+      'Uptime', 'OS', 'Address', 'Tags', 'Plugins']
+      + ([['Patches', 'mark', 'Updates available to install']] if show_patches else [])
+      + ([['CVEs', 'mark', 'Updates available that fix a Critical or High CVE']] if show_cves else [])
+      + ['Source'] + ([''] if writer else []), sort='+Name') }}
     <tbody>
     {% for t in hosts %}
       <tr>
@@ -70,6 +83,9 @@
           {% if m.sidebar and principal.can_read(m.id) %}<a href="/plugins/{{ m.id }}" title="{{ m.long_name }}">{{ plugin_icon(m, true) }}</a>
           {%- else %}<span title="{{ m.long_name }}">{{ plugin_icon(m, true) }}</span>{% endif %}
           {%- else %}-{% endfor %}</span></td>
+        {% if show_patches or show_cves %}{% set values = data(t) %}{% endif %}
+        {% if show_patches %}{{ count(values, ['updates'], 'updates available') }}{% endif %}
+        {% if show_cves %}{{ count(values, ['security.critical', 'security.high'], 'updates fix a Critical or High CVE') }}{% endif %}
         <td>{{ t.source }}</td>
         {% if writer %}<td>{% if can_test(t) %}<form method="post" action="/hosts/{{ t.id }}/test-access">
           <input type="hidden" name="csrf" value="{{ csrf }}">

@@ -41,8 +41,9 @@ it more than once.
   options apply.
 - The DNS search list is option 119, the domains that a device adds to a short name it looks up. Windows does not use
   it, but many other systems do. Windows DHCP does not define this option, so Majakka defines it on the server the first
-  time a scope gets one: as a list of bytes, as RFC 3397 wants. If someone defined it already in another way, as text,
-  Majakka changes nothing and says so.
+  time a scope gets one: as a list of bytes, as RFC 3397 wants. If someone defined it already as text (String), Majakka
+  keeps that and writes the domains as text, with the separator that the value has now, or one per value if the
+  definition allows several. Devices that expect RFC 3397 may not understand such a value. Other types it does not change.
 - The address of a reservation cannot be changed in Windows. Majakka removes the old one and adds a new one, and puts the
   old one back if that is refused. Options and the like that you gave the reservation itself are lost.
 - A device can go on using an address after its lease is removed, until it renews.

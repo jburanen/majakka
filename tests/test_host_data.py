@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 
 from majakka.core.db import Database
 from majakka.core.host_data import HostData
+from majakka.core.logbook import AuditLog
 from majakka.core.models import Connection, Host
 from majakka.core.plugins import DataPoint, PluginManifest
 
@@ -18,7 +19,7 @@ HOST = Host(id="h1", name="h1.example.lan", connection=Connection(address="192.0
 
 def _service(db: Database, users: list[str]) -> HostData:
     declared = {"apt": [U, CRIT, LOW], "winupdate": [U, CRIT], "other": []}
-    return HostData(db, lambda p: declared.get(p, []), lambda _: users)
+    return HostData(db, AuditLog(db), lambda p: declared.get(p, []), lambda _: users)
 
 
 @pytest.fixture
@@ -52,6 +53,25 @@ async def test_sums_of_the_plugins_that_use_a_host(db: Database) -> None:
     third = _service(db, ["apt", "winupdate"])
     await third.load()
     assert third.values(HOST) == {}
+
+
+async def test_turned_off(db: Database) -> None:
+    data = _service(db, ["apt", "winupdate"])
+    await data.report("apt", HOST, {U: 5, CRIT: 1, LOW: 2})
+    await data.report("winupdate", HOST, {U: 3, CRIT: 2})
+    await data.save_used("apt", True, {U, LOW})
+    assert data.used("apt") == (True, {U, LOW})
+    assert data.values(HOST) == {"updates": 8, "security.critical": 2, "security.low": 2}
+    await data.save_used("winupdate", False, {U, CRIT})
+    assert data.used("winupdate") == (False, {U, CRIT})  # the choice of each stays
+    assert data.values(HOST) == {"updates": 5, "security.low": 2}
+    await data.stop()  # the reports are saved in the background
+    again = _service(db, ["apt", "winupdate"])
+    await again.load()
+    assert again.used("winupdate") == (False, {U, CRIT})
+    assert again.values(HOST) == {"updates": 5, "security.low": 2}
+    await again.save_used("winupdate", True, {U, CRIT})
+    assert again.values(HOST) == {"updates": 8, "security.critical": 2, "security.low": 2}
 
 
 async def test_only_what_the_manifest_says(db: Database) -> None:

@@ -10,6 +10,24 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.1.59] - 2026-12-21
+
+### Added
+- [core] Data enrichment can be turned off for a plugin, or for single data points, in Data Enrichment of its settings.
+- [core] The settings of a host have Data Enrichment: the data points that plugins provided for it, from which plugin,
+  whether each is used, and the totals.
+- [core] The Hosts table has the columns Patches (updates available) and CVEs (updates that fix a Critical or High CVE),
+  each only while a plugin provides that data and it is used.
+
+### Changed
+- [core] The settings of a host are in categories, as those of plugins: General, Login, Plugins, Data Enrichment and SSH
+  host key. Save, Cancel and Delete are at the top.
+- [modular:msft_dhcp] A DNS search list can be changed where the server defines option 119 as String: Majakka writes
+  the domains as text, as the value has them now, and no longer refuses.
+- [core] The button of a form panel is in its bottom-left corner, below the fields. The form panels of msft_dhcp and
+  msft_dns grow to fit their form.
+- [core] The Hosts table shows - instead of n/a where something does not apply, as the host key of Windows hosts.
+
 ## [0.1.58] - 2026-12-21
 
 ### Changed

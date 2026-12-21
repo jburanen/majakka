@@ -135,7 +135,7 @@ class MsftDhcpPlugin(Plugin):
         # A folder with a clock on a network, like that of the DHCP console of Windows.
         icon='<path d="M11 3.5h3.5L16 5h5v10H11zM11 7.5h10M16 15v4.5M3 19.5h18M5 19.5v2.5'
         'M19 19.5v2.5"/><circle cx="6.5" cy="8" r="4.5"/><path d="M6.5 5.5V8l1.7 1.3"/>',
-        version="0.1.2",
+        version="0.1.3",
         author="Majakka contributors",
         source_url="https://github.com/jburanen/majakka/tree/main/src/majakka/plugins/msft_dhcp",
         description="View, add, change and remove the scopes and reservations of Windows DHCP "
@@ -456,6 +456,7 @@ class MsftDhcpPlugin(Plugin):
                 min_width=300,
                 width=12,
                 height=6,
+                fit="height",
                 actions=["edit_scope"],
             ),
             PanelSpec(
@@ -466,6 +467,7 @@ class MsftDhcpPlugin(Plugin):
                 min_width=300,
                 width=12,
                 height=5,
+                fit="height",
                 actions=["add_reservation", "edit_reservation"],
             ),
         ],
