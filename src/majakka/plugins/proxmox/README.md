@@ -60,7 +60,7 @@ host on the Hosts page.
 | Proxmox hosts | Version (the one on the Hosts page), uptime, and how many virtual machines and containers run on each host, such as 17 (of 27), and why it could not be read if that failed. Buttons refresh it, and create a new API token |
 | Virtual machines and containers | All guests: a green check is running, a red X is stopped. With buttons to start, shut down and restart each one. Or select several. **Force stop** is for guests that do not react |
 | Storage | The storage of each host, and how full it is: yellow from 80%, red from 90% |
-| Networking | The bridges, bonds and other interfaces of each host, with addresses and ports |
+| Networking | The active bridges, bonds and other interfaces of each host, with addresses and ports. **Show inactive ones too** adds the rest |
 
 With only one Proxmox host, the column Host is hidden in the tables of guests, storage and networking. The
 button at the end of the column titles turns it on.

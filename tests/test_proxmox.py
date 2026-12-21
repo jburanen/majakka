@@ -444,7 +444,9 @@ def test_the_page(client: TestClient, pve: Pve) -> None:
     assert "nas pve1 nfs not active" in storage and "old pve1 dir disabled" in storage
     networks = _text(_panel(c, "networks"))
     assert "vmbr0 pve1 bridge active 192.0.2.5/24 192.0.2.1 eno1" in networks
-    assert "eno2 pve1 eth not active" in networks
+    assert "eno2" not in networks  # not active
+    networks = _text(_panel(c, "networks", inactive="true"))
+    assert "eno2 pve1 eth not active" in networks and "vmbr0 pve1 bridge active" in networks
 
 
 def test_the_host_column_is_for_several_hosts(client: TestClient, pve: Pve) -> None:

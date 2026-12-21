@@ -10,6 +10,11 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.1.33] - 2026-12-20
+
+### Changed
+- [modular:proxmox] 0.1.4: Networking shows only the interfaces that are active, unless you select "Show inactive ones too".
+
 ## [0.1.32] - 2026-12-20
 
 ### Added

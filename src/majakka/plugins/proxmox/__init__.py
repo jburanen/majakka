@@ -98,7 +98,7 @@ class ProxmoxPlugin(Plugin):
         long_name="Proxmox VE",
         icon='<path d="M4 6l5.5 6L4 18M20 6l-5.5 6L20 18M8.5 5L12 8.8 15.5 5M8.5 19l3.5-3.8 '
         '3.5 3.8"/>',
-        version="0.1.3",
+        version="0.1.4",
         author="Majakka contributors",
         source_url="https://github.com/jburanen/majakka/tree/main/src/majakka/plugins/proxmox",
         description="See the virtual machines, containers, storage and networks of Proxmox VE, "
@@ -462,7 +462,7 @@ class ProxmoxPlugin(Plugin):
             return pages.nodes(known, self._problems, busy or first)
         if panel_id == "guests":
             return pages.guests(known, view, self._doing, busy)
-        return pages.storage(known) if panel_id == "storage" else pages.networks(known)
+        return pages.storage(known) if panel_id == "storage" else pages.networks(known, view)
 
     async def panel_action(
         self, panel_id: str, action: str, params: dict[str, str]
