@@ -580,6 +580,8 @@ def test_plugins_can_have_a_page_in_the_sidebar(client: TestClient, demo: DemoPl
     assert 'data-short="demo">Demo plugin<' in page
     assert "<small>Demo plugin</small>" not in page  # only on the dashboard
     assert "<small>Demo plugin</small>" in client.get("/").text
+    assert "<small>Majakka Core</small>" in client.get("/").text
+    assert "<small>Majakka Core</small>" not in client.get("/hosts").text
     assert "<h1>Demo plugin</h1>" in page and 'data-panel="demo/all"' in page
     assert client.get("/plugins/static_inventory").status_code == 404
     assert client.get("/plugins/nope").status_code == 404

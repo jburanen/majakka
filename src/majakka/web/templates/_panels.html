@@ -3,7 +3,7 @@
 {% from "_icons.html" import icon %}
 {% from "_panel_shell.html" import shell %}
 {% macro draw(p, placed=none) %}
-{%- set by = p.source_name if is_dashboard and p.source != '_core' else '' %}
+{%- set by = p.source_name if is_dashboard else '' %}
 {%- set add = ('added' if p.key in on_dashboard and not p.spec.multiple else 'add') if p.for_dashboard and not is_dashboard else none %}
 {{- shell(p, (placed or p.spec).width, (placed or p.spec).height, placed, by=by, view=panel_view, fixed=not customizable, add=add) }}
 {%- endmacro %}
