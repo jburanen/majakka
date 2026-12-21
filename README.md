@@ -80,7 +80,7 @@ Majakka create its own service account with an administrator's login that it use
 
 Each feature is either **core** or **modular**:
 
-- **Core** ships with Majakka: in `majakka.core`, or as a core plugin such as `apt` or `msft_dns`.
+- **Core** ships with Majakka: in `majakka.core`, or as a core plugin such as `apt`, `msft_dns` or `msft_dhcp`.
   Core plugins can be disabled, but not removed. They use the same
   plugin API as any other plugin.
 - **Modular** ships as an optional plugin. It can be bundled in
@@ -135,7 +135,6 @@ items are complete. Until then, changes are released as 0.1.x.
 | 💡 | modular | Ubuntu |
 | 💡 | modular | Namecheap DNS |
 | 💡 | modular | Authentik |
-| 💡 | modular | Active Directory DHCP |
 | 💡 | modular | Home Assistant |
 | 💡 | modular | GitHub |
 | 💡 | modular | Windows Server |

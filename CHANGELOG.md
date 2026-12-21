@@ -10,6 +10,14 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.1.53] - 2026-12-21
+
+### Added
+- [modular:msft_dhcp] 0.1.0: new core plugin **Windows DHCP**. It shows the scopes of Windows DHCP servers, how full they
+  are, and their leases and reservations. It adds, changes, activates, deactivates and removes scopes, adds, changes and
+  removes reservations, turns leases into reservations, and pings the addresses in use. For scopes in failover, it finds
+  the partner by itself, makes changes on both servers, and shows and fixes differences between them. Only IPv4.
+
 ## [0.1.52] - 2026-12-21
 
 ### Added

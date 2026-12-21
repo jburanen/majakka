@@ -1,0 +1,671 @@
+"""The contents of the plugin's panels, made from what was read before."""
+
+from __future__ import annotations
+
+from collections import Counter
+from collections.abc import Callable, Iterable, Sequence
+from dataclasses import dataclass
+from datetime import datetime
+from urllib.parse import urlencode
+
+from majakka.core.models import HealthStatus, Host
+from majakka.core.plugins import (
+    Block,
+    Button,
+    Buttons,
+    Cell,
+    FieldType,
+    Filters,
+    Form,
+    InputField,
+    PanelContent,
+    Table,
+    Text,
+)
+
+from .checks import Check, short_date
+from .server import (
+    MAX_TEXT,
+    Address,
+    Scope,
+    ServerState,
+    exclusions_text,
+    lease_text,
+    number,
+)
+
+OK, WARNING, CRITICAL = HealthStatus.OK, HealthStatus.WARNING, HealthStatus.CRITICAL
+UNKNOWN = HealthStatus.UNKNOWN
+PAGE = 50  # rows
+ALMOST_FULL = 80  # percent
+KINDS = {"reservations": "Reservations", "leases": "Leases"}
+LEASE_HELP = "Such as 8d, 12h or 1d 12h, or unlimited."
+EXCLUDED_HELP = "Parts of the range that are not given out, with commas in between."
+CLIENT_HELP = "The MAC address, or another ID that the device sends."
+Row = list[Cell | Button | str | int | datetime | None]
+
+
+@dataclass(frozen=True)
+class Server:
+    """A host, and what is known about it."""
+
+    host: Host
+    name: str  # unique
+    state: ServerState | None
+    problem: str  # why it could not be read
+    failed: str  # why the last change did not work
+
+    @property
+    def scopes(self) -> list[Scope]:
+        return self.state.scopes if self.state else []
+
+
+@dataclass(frozen=True)
+class Partner:
+    """The other server of a scope that is in failover."""
+
+    server: Server | None  # None: it is not among the hosts, or was not read yet
+    differs: list[str]  # what is not the same there
+    both: bool  # a setting: changes go to both servers
+
+    @property
+    def follows(self) -> Server | None:
+        """The server that gets the same changes."""
+        return self.server if self.both else None
+
+
+@dataclass(frozen=True)
+class Pings:
+    """What the settings and the last pings say."""
+
+    enabled: bool  # for the whole plugin
+    scope_on: Callable[[Host, Scope], bool]
+    address_on: Callable[[Host, Address], bool]  # its own choice, whatever that of the scope
+    check: Callable[[str], Check]
+
+
+def labels(hosts: Iterable[Host]) -> dict[str, Host]:
+    """The hosts by name, or by id if another one has the same name."""
+    hosts = list(hosts)
+    names = Counter(h.name for h in hosts)
+    return {h.name if names[h.name] == 1 and h.name.isprintable() else h.id: h for h in hosts}
+
+
+def link(page: str, host: Host, scope: str, **more: str) -> str:
+    query = urlencode({"host": host.id, "scope": scope, **more})
+    return f"/plugins/msft_dhcp/pages/{page}?{query}"
+
+
+def _where(s: Server, partner: Partner | None) -> str:
+    """The servers that a change is made on."""
+    other = partner.follows if partner else None
+    return f"{s.name} and {other.name}" if other else s.name
+
+
+def count(number: int, one: str, more: str) -> str:
+    return f"{number} {one if number == 1 else more}"
+
+
+def message(text: str, status: HealthStatus | None = None) -> PanelContent:
+    return PanelContent(blocks=[Text(text=text, status=status)])
+
+
+def no_hosts() -> PanelContent:
+    return message(
+        "No DHCP servers yet. On the Hosts page, add a Windows host that is a DHCP server, and "
+        "choose this plugin on it or give it the plugin's tag."
+    )
+
+
+def _problems(servers: Sequence[Server]) -> list[Block]:
+    blocks: list[Block] = []
+    for s in servers:
+        if s.problem:
+            older = " What is shown here is older." if s.state else ""
+            blocks.append(Text(text=f"{s.name}: {s.problem}{older}", status=CRITICAL))
+        if s.failed:
+            blocks.append(Text(text=f"{s.name}: {s.failed}", status=CRITICAL))
+    return blocks
+
+
+def _usage(scope: Scope) -> Cell:
+    used, size = scope.usage
+    status = OK
+    if used >= size:
+        status = CRITICAL
+    elif used * 100 >= size * ALMOST_FULL:
+        status = WARNING
+    return Cell(text=f"{used} of {size}", status=status)
+
+
+# ------------------------------------------------------------------ the main page
+def _choice(s: Server, chosen: Server | None) -> Cell:
+    """Its name, which makes the other panels of the page about it."""
+    note = "" if s.state else "(not read yet)"
+    here = chosen is not None and s.host.id == chosen.host.id
+    return Cell(text=s.name, note=note, filter="host", value=s.host.id, chosen=here)
+
+
+def _refresh(s: Server) -> Button:
+    return Button(
+        action="list",
+        label="Refresh",
+        icon="refresh",
+        params={"host": s.host.id},
+        last=s.state.read_at if s.state else None,
+    )
+
+
+def servers(found: Sequence[Server], chosen: Server, busy: bool) -> PanelContent:
+    rows: list[Row] = []
+    for s in found:
+        known: Row = [None, None]
+        if s.state:
+            known = [len(s.scopes), sum(scope.usage[0] for scope in s.scopes)]
+        rows.append([_choice(s, chosen), *known, _refresh(s)])
+    table = Table(columns=["Server", "Scopes", "In use", ""], fixed=["Scopes", "In use"], rows=rows)
+    return PanelContent(blocks=[*_problems(found), table], reload_seconds=2 if busy else None)
+
+
+def scope_servers(
+    found: Sequence[tuple[Server, Scope]], chosen: Server | None, busy: bool
+) -> PanelContent:
+    """Those that have the scope of the page."""
+    rows: list[Row] = [
+        [_choice(s, chosen), "yes" if scope.active else "no", _usage(scope), _refresh(s)]
+        for s, scope in found
+    ]
+    table = Table(
+        columns=["Server", "Active", "In use", ""],
+        fixed=["Active", "In use"],
+        rows=rows,
+        empty="No server has this scope.",
+    )
+    blocks = [*_problems([s for s, _ in found]), table]
+    return PanelContent(blocks=blocks, reload_seconds=2 if busy else None)
+
+
+def _power(on: bool, what: str, params: dict[str, str], unavailable: str = "") -> Button:
+    """Turns pings on or off. ``unavailable``: why that is not possible."""
+    if unavailable:
+        return Button(action="ping_on", label=unavailable, icon="power", on=False, disabled=True)
+    return Button(
+        action="ping_off" if on else "ping_on",
+        label=f"Don't ping {what}" if on else f"Ping {what}",
+        icon="power",
+        on=on,
+        params=params,
+    )
+
+
+def _active(s: Server, scope: Scope, params: dict[str, str], partner: Partner | None) -> Button:
+    if not scope.active:
+        text = f"Activate {scope.id}"
+        return Button(action="enable_scope", label=text, icon="power", on=False, params=params)
+    return Button(
+        action="disable_scope",
+        label=f"Deactivate {scope.id}",
+        icon="power",
+        on=True,
+        confirm=f"Deactivate the scope {scope.id} on {_where(s, partner)}? It then gives out no "
+        "addresses, and "
+        "devices cannot renew theirs.",
+        params=params,
+    )
+
+
+def _answers(s: Server, scope: Scope, pings: Pings) -> Cell | str | None:
+    """How many of the addresses that are pinged answer."""
+    if not pings.scope_on(s.host, scope):
+        return "off"
+    replies = [
+        pings.check(a.address).reply
+        for a in scope.addresses
+        if a.active and pings.address_on(s.host, a)
+    ]
+    if not replies:
+        return None
+    states = [r.ok if r else None for r in replies]
+    status = WARNING if False in states else UNKNOWN if None in states else OK
+    return Cell(text=f"{states.count(True)} of {len(states)}", status=status)
+
+
+def _partner_cell(scope: Scope, partner: Partner | None, busy: bool) -> Cell | str | None:
+    if partner is None:
+        return None
+    name = partner.server.name if partner.server else scope.partner
+    if partner.differs and not busy:
+        return Cell(text=name, note="(differs)", status=WARNING)
+    return name
+
+
+def scopes(
+    s: Server, pings: Pings, busy: bool, partners: dict[str, Partner | None]
+) -> PanelContent:
+    """``partners``: by the id of the scope."""
+    rows: list[Row] = []
+    for scope in s.scopes:
+        partner = partners[scope.id]
+        here = {"host": s.host.id, "scope": scope.id}
+        row: Row = [
+            Cell(text=scope.id, href=link("scope", s.host, scope.id)),
+            scope.name,
+            _active(s, scope, here, partner),
+            _usage(scope),
+        ]
+        if pings.enabled:
+            on = pings.scope_on(s.host, scope)
+            row += [_power(on, f"addresses in {scope.id}", here), _answers(s, scope, pings)]
+        edit = Button(action="open", label=f"Edit {scope.id}", icon="pencil", params=here)
+        row += [
+            f"{scope.first} - {scope.last}",
+            lease_text(scope.lease),
+            _partner_cell(scope, partner, busy),
+            scope.description or None,
+            edit,
+        ]
+        rows.append(row)
+    ping = ["Ping", "Status"] if pings.enabled else []
+    fixed = ["Scope", "Active", "In use", *ping, "Range", "Lease time"]
+    table = Table(
+        columns=[
+            *("Scope", "Name", "Active", "In use", *ping, "Range", "Lease time"),
+            *("Failover with", "Description", ""),
+        ],
+        hidden=["Description"],
+        fixed=fixed,
+        rows=rows,
+        search=True,
+        page_size=PAGE,
+        empty="No scopes to show." if s.state else "This server was not read yet.",
+    )
+    return PanelContent(
+        title=f"Scopes on {s.name}",
+        blocks=[*_problems([s]), table],
+        reload_seconds=2 if busy else None,
+    )
+
+
+def _scope_fields(scope: Scope | None) -> list[InputField]:
+    """``scope``: None for a new one."""
+    fields = [
+        InputField(
+            name="name",
+            label="Name",
+            required=True,
+            default=scope.name if scope else None,
+            placeholder="Lab clients",
+            max_length=MAX_TEXT,
+        ),
+        InputField(
+            name="first",
+            label="First address",
+            required=True,
+            default=scope.first if scope else None,
+            placeholder="192.0.2.100",
+            max_length=15,
+        ),
+        InputField(
+            name="last",
+            label="Last address",
+            required=True,
+            default=scope.last if scope else None,
+            placeholder="192.0.2.199",
+            max_length=15,
+        ),
+        InputField(
+            name="excluded",
+            label="Excluded addresses",
+            default=exclusions_text(scope.excluded) if scope else None,
+            placeholder="192.0.2.120 - 192.0.2.129",
+            help=EXCLUDED_HELP,
+            max_length=5000,
+        ),
+        InputField(
+            name="router",
+            label="Router",
+            default=", ".join(scope.router) if scope else None,
+            placeholder="192.0.2.1",
+            max_length=1000,
+        ),
+        InputField(
+            name="dns",
+            label="DNS servers",
+            default=", ".join(scope.dns) if scope else None,
+            placeholder="192.0.2.53, 192.0.2.54",
+            help="Empty: those of the server options.",
+            max_length=1000,
+        ),
+        InputField(
+            name="domain",
+            label="DNS domain",
+            default=scope.domain if scope else None,
+            placeholder="example.lan",
+            max_length=253,
+        ),
+        InputField(
+            name="lease_time",
+            label="Lease time",
+            required=True,
+            default=lease_text(scope.lease) if scope else "8d",
+            help=LEASE_HELP,
+            max_length=40,
+        ),
+        InputField(
+            name="description",
+            label="Description",
+            default=scope.description if scope else None,
+            max_length=MAX_TEXT,
+        ),
+    ]
+    if scope is None:
+        network = InputField(
+            name="network",
+            label="Network",
+            required=True,
+            placeholder="192.0.2.0/24",
+            max_length=18,
+        )
+        active = InputField(name="active", label="Active", type=FieldType.BOOL, default=True)
+        fields = [network, *fields, active]
+    return fields
+
+
+def add_scope(s: Server) -> PanelContent:
+    button = Button(action="add_scope", label="Add scope", params={"host": s.host.id})
+    form = Form(fields=_scope_fields(None), button=button)
+    return PanelContent(title=f"Add a scope on {s.name}", blocks=[form])
+
+
+# ------------------------------------------------------------------ the page of a scope
+def _failover(s: Server, scope: Scope, partner: Partner) -> Text:
+    if partner.server is None:
+        text = (
+            f"This scope is in failover with {scope.partner}, but changes are only made on "
+            f"{s.name}: Majakka does not know that server. Add it as a host with this plugin, or "
+            "replicate the scope in the DHCP console after a change."
+        )
+        return Text(text=text, status=WARNING)
+    name = partner.server.name
+    if partner.both:
+        text = f"This scope is in failover with {name}. Changes are made on both servers."
+    else:
+        text = (
+            f"This scope is in failover with {name}. Changes are only made on {s.name}, as chosen "
+            "in the settings of the plugin."
+        )
+    return Text(text=text, hint=True)
+
+
+def _drift(s: Server, scope: Scope, partner: Partner) -> list[Block]:
+    """If the scope is not the same on both servers."""
+    if partner.server is None or not partner.differs:
+        return []
+    name, what = partner.server.name, ", ".join(partner.differs)
+    button = Button(
+        action="copy_scope",
+        label=f"Copy to {name}",
+        confirm=f"Make the scope {scope.id} on {name} the same as on {s.name}? This changes there: "
+        f"{what}. Reservations that only {name} has are removed.",
+        params={"host": s.host.id, "scope": scope.id},
+    )
+    text = f"This scope is not the same on {name}: {what}."
+    return [Text(text=text, status=WARNING), Buttons(items=[button])]
+
+
+def _heading(s: Server, scope: Scope, partner: Partner | None, busy: bool) -> list[Block]:
+    text = f"{scope.name or scope.id} gives out {scope.first} to {scope.last} on {s.name}"
+    if scope.excluded:
+        text += f", except {exclusions_text(scope.excluded)}"
+    blocks: list[Block] = [Text(text=f"{text}.")]
+    if not scope.active:
+        text = "This scope is not active: it gives out no addresses."
+        blocks.append(Text(text=text, status=WARNING))
+    if partner:
+        blocks.append(_failover(s, scope, partner))
+        if not busy:  # else one of them may be done before the other
+            blocks += _drift(s, scope, partner)
+    if scope.problem:
+        text = f"Its addresses could not be read: {scope.problem}"
+        blocks.append(Text(text=text, status=CRITICAL))
+    return blocks
+
+
+def _address_power(
+    what: str, params: dict[str, str], address: str, check: Check
+) -> tuple[Button, str]:
+    """For one that is pinged: the button in the colour of the last ping, and when it last
+    answered if it does not now."""
+    reply, last = check.reply, ""
+    if reply is None:
+        status, note = UNKNOWN, "waiting for the first ping"
+    elif reply.ok is None:
+        status, note = UNKNOWN, reply.message
+    elif reply.ok:
+        status, note = OK, f"answers in {reply.latency_ms} ms"
+    else:
+        status, note = WARNING, f"does not answer ({reply.message})"
+        last = short_date(check.last.astimezone().date()) if check.last else "never"
+    look = {"status": status, "note": f"{address}: {note}".removesuffix(".")}
+    return _power(True, what, params).model_copy(update=look), last
+
+
+def _state(a: Address) -> Cell | str:
+    if a.state == "Declined":  # a device was offered it, and found that another one has it
+        return Cell(text="Conflict", status=WARNING)
+    if a.active:
+        return "In use"
+    return "Not in use" if a.reserved else a.state
+
+
+def _what(a: Address) -> str:
+    return f"{a.address} ({a.name})" if a.name else a.address
+
+
+def _remove_question(a: Address, scope: Scope, where: str) -> str:
+    if a.reserved:
+        return f"Remove the reservation of {_what(a)} from {scope.id} on {where}?"
+    return (
+        f"Remove the lease of {_what(a)} from {scope.id} on {where}? The device can go on using "
+        "the address until it renews, while the server may give it to another one."
+    )
+
+
+def addresses(
+    s: Server,
+    scope: Scope,
+    pings: Pings,
+    busy: bool,
+    kinds: set[str],
+    partner: Partner | None,
+) -> PanelContent:
+    """``kinds``: the ones of KINDS to show, or none for all."""
+    here = {"host": s.host.id, "scope": scope.id}
+    where = _where(s, partner)
+    scope_on = pings.scope_on(s.host, scope)
+    shown = [
+        a
+        for a in sorted(scope.addresses, key=lambda a: number(a.address))
+        if not kinds or ("reservations" if a.reserved else "leases") in kinds
+    ]
+    rows: list[Row] = []
+    for a in shown:
+        params = {**here, "address": a.address}
+        kind = "Reservation" if a.reserved else "Lease"
+        row: Row = [a.address, a.name or None, a.client or None, kind, _state(a)]
+        if pings.enabled:
+            on, last = scope_on and pings.address_on(s.host, a), ""
+            if not scope_on:
+                power = _power(False, a.address, params, "Pings are off for this scope")
+            elif not a.active:
+                power = _power(False, a.address, params, "Only addresses in use are pinged")
+            elif on:
+                power, last = _address_power(a.address, params, a.address, pings.check(a.address))
+            else:
+                power = _power(False, a.address, params)
+            row += [power, last]
+        label = f"Edit {a.address}" if a.reserved else f"Reserve {a.address}"
+        open_ = Button(
+            action="open",
+            label=label,
+            icon="pencil" if a.reserved else "add",
+            params=params,
+        )
+        remove = Button(
+            action="remove_addresses",
+            label=f"Remove {kind.lower()} {a.address}",
+            icon="delete",
+            danger=True,
+            confirm=_remove_question(a, scope, where),
+            params=params,
+        )
+        rows.append(
+            [
+                *row,
+                a.expires,
+                a.description or None,
+                "" if a.state == "Declined" else open_,
+                remove,
+            ]
+        )
+    ping = ["Ping", "Last reply"] if pings.enabled else []
+    table = Table(
+        columns=[
+            *("Address", "Name", "Client ID", "Type", "Status", *ping, "Expires"),
+            *("Description", "", ""),
+        ],
+        hidden=["Description"],
+        fixed=["Address", "Client ID", "Type", "Status", *ping, "Expires"],
+        rows=rows,
+        keys=[a.address for a in shown],
+        search=True,
+        page_size=PAGE,
+        select=[
+            Button(
+                action="remove_addresses",
+                label="Remove",
+                danger=True,
+                confirm=f"Remove these leases and reservations from {scope.id} on {where}?",
+                params=here,
+            )
+        ],
+        empty="No addresses of this kind."
+        if kinds and scope.addresses
+        else "No addresses are leased or reserved.",
+    )
+    buttons = [
+        InputField(name=k, label=label, type=FieldType.BOOL, default=k in kinds)
+        for k, label in KINDS.items()
+    ]
+    involved = [s, partner.server] if partner and partner.server else [s]
+    blocks: list[Block] = [*_problems(involved), *_heading(s, scope, partner, busy)]
+    return PanelContent(
+        title=f"Addresses on {s.name}",
+        blocks=[*blocks, Filters(fields=buttons, buttons=True), table],
+        reload_seconds=2 if busy else None,
+    )
+
+
+def delete_scope(s: Server, scope: Scope) -> PanelContent:
+    reserved = sum(a.reserved for a in scope.addresses)
+    parts = [
+        count(len(scope.addresses) - reserved, "lease", "leases"),
+        count(reserved, "reservation", "reservations"),
+    ]
+    text = f"This deletes {scope.id} on {s.name}, with {' and '.join(parts)}. It cannot be undone."
+    blocks: list[Block] = [Text(text=text)]
+    if scope.partner:
+        text = (
+            f"The scope is in failover with {scope.partner}. Windows refuses until that is ended."
+        )
+        blocks.append(Text(text=text, hint=True))
+    button = Button(
+        action="remove_scope",
+        label="Delete scope",
+        danger=True,
+        confirm=f"Delete the scope {scope.id} ({scope.name}) from {s.name}, with "
+        f"{' and '.join(parts)}? Majakka cannot undo this.",
+        params={"host": s.host.id, "scope": scope.id},
+    )
+    return PanelContent(blocks=[*blocks, Buttons(items=[button])])
+
+
+def _reservation_fields(scope: Scope, a: Address | None) -> list[InputField]:
+    return [
+        InputField(
+            name="address",
+            label="Address",
+            required=True,
+            default=a.address if a else None,
+            placeholder=str(scope.network.network_address + 1),
+            max_length=15,
+        ),
+        InputField(
+            name="client",
+            label="Client ID",
+            required=True,
+            default=a.client if a else None,
+            placeholder="00-00-5e-00-53-01",
+            help=CLIENT_HELP,
+            max_length=MAX_TEXT,
+        ),
+        InputField(
+            name="hostname",
+            label="Name",
+            required=True,
+            default=a.name if a else None,
+            placeholder="printer",
+            max_length=MAX_TEXT,
+        ),
+        InputField(
+            name="description",
+            label="Description",
+            default=a.description if a else None,
+            max_length=MAX_TEXT,
+        ),
+    ]
+
+
+def add_reservation(s: Server, scope: Scope, partner: Partner | None) -> PanelContent:
+    params = {"host": s.host.id, "scope": scope.id}
+    button = Button(action="add_reservation", label="Add reservation", params=params)
+    form = Form(fields=_reservation_fields(scope, None), button=button)
+    return PanelContent(title=f"Add a reservation on {_where(s, partner)}", blocks=[form])
+
+
+# ------------------------------------------------------------------ the pages with one form
+def _back(s: Server, scope: Scope) -> Cell:
+    return Cell(text=scope.id, href=link("scope", s.host, scope.id))
+
+
+def edit_scope(s: Server, scope: Scope, partner: Partner | None) -> PanelContent:
+    facts = Table(
+        columns=["Scope", "Server", "Network", "Active"],
+        rows=[[_back(s, scope), s.name, str(scope.network), "yes" if scope.active else "no"]],
+    )
+    blocks: list[Block] = [facts]
+    if partner:
+        blocks.append(_failover(s, scope, partner))
+    params = {"host": s.host.id, "scope": scope.id}
+    save = Button(action="edit_scope", label="Save", params=params)
+    return PanelContent(blocks=[*blocks, Form(fields=_scope_fields(scope), button=save)])
+
+
+def address(s: Server, scope: Scope, a: Address, partner: Partner | None) -> PanelContent:
+    """To change a reservation, or make one of a lease."""
+    facts = Table(
+        columns=["Scope", "Server", "Type", "Status"],
+        rows=[[_back(s, scope), s.name, "Reservation" if a.reserved else "Lease", _state(a)]],
+    )
+    params = {"host": s.host.id, "scope": scope.id, "was": a.address}
+    if a.reserved:
+        text = "With another address, this becomes a new reservation, without options of its own."
+        button = Button(action="edit_reservation", label="Save", params=params)
+    else:
+        text = "The device keeps this address once it is reserved."
+        button = Button(action="add_reservation", label="Reserve", params=params)
+    form = Form(fields=_reservation_fields(scope, a), button=button)
+    blocks: list[Block] = [facts, Text(text=text, hint=True)]
+    if partner:
+        blocks.append(_failover(s, scope, partner))
+    return PanelContent(blocks=[*blocks, form])
