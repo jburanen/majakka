@@ -26,7 +26,7 @@ Majakka signs in over SSH and creates with `pveum`:
 
 | What | Name | Why |
 |---|---|---|
-| Role | `Majakka` | `Datastore.Audit`, `Sys.Audit`, `VM.Audit` and `VM.PowerMgmt`: see everything, and start and stop guests |
+| Role | `Majakka` | `Datastore.Audit`, `SDN.Audit`, `Sys.Audit`, `VM.Audit` and `VM.PowerMgmt`: see everything, and start and stop guests |
 | User | `majakka@pve` | Has that role on `/`. It has no password, so nobody can sign in with it |
 | API token | `majakka-<id of the host>` | What Majakka uses. Has the same role, and no more |
 
@@ -70,7 +70,12 @@ All panels can be added to the dashboard. While someone looks at them, they are 
 **Plugins → Settings**.
 
 The networks and ISO images of guests are in the configuration of each one, so those are read at most once a
-minute, or when you refresh the host. An image with settings from cloud-init does not count as an ISO image. A guest is shown on the bridge it is connected to, and not on the ports below that.
+minute, or when you refresh the host. An image with settings from cloud-init does not count as an ISO image. A guest is shown on the bridge it is
+connected to, and also on an interface for its VLAN on that bridge, such as `vmbr0.10`. It is not shown on the ports
+below the bridge.
+
+Proxmox VE leaves out bridges if the token lacks the privilege `SDN.Audit`. Tokens that Majakka created before
+version 0.1.7 of this plugin do, and the panel says so. The key in the row of the host creates a new one.
 
 In a cluster, each host only shows its own node. Add every node as a host to see them all.
 

@@ -10,6 +10,16 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.1.36] - 2026-12-20
+
+### Fixed
+- [modular:proxmox] 0.1.7: Networking did not show bridges, and so no guests on them, because Proxmox VE hides them from
+  a token without the privilege `SDN.Audit`. New tokens have it. For hosts with an older one, the panel asks you to
+  create a new token with the key in the panel Proxmox hosts.
+
+### Changed
+- [modular:proxmox] 0.1.7: Networking also shows guests on the interface for their VLAN, such as vmbr0.10.
+
 ## [0.1.35] - 2026-12-20
 
 ### Changed

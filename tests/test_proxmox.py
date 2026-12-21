@@ -78,6 +78,7 @@ class Pve:
         self.sudo_error = ""
         self.os = CommandResult(0, 'NAME="Proxmox VE"\nVERSION_ID="9.1.2"\n', "")
         self.task_result = "OK"
+        self.privileges = {"Sys.Audit", "SDN.Audit"}
         self.nets: dict[int, dict[str, str]] = {
             101: {
                 "net0": "virtio=02:00:00:00:00:01,bridge=vmbr0,firewall=1,tag=10",
@@ -117,6 +118,9 @@ class Pve:
         if self.sudo_error:
             return CommandResult(1, "", self.sudo_error)
         self.scripts.append(command)
+        role = re.search(r"^privileges='(.+)'$", command, re.MULTILINE)
+        assert role
+        self.privileges = set(role[1].split())
         name = re.search(r"^token=(\S+)$", command, re.MULTILINE)
         assert name
         full = f"majakka@pve!{name[1]}"
@@ -165,8 +169,21 @@ class Pve:
                     "comments": None,
                 },
                 {"iface": "eno2", "type": "eth", "active": None},
+                {"iface": "vmbr0.10", "type": "vlan", "active": 1},
+                {
+                    "iface": "guests",
+                    "type": "vlan",
+                    "active": 1,
+                    "vlan-id": 20,
+                    "vlan-raw-device": "vmbr0",
+                },
+                {"iface": "vmbr0.30", "type": "vlan", "active": 1},
             ],
+            "/api2/json/access/permissions": {"/": dict.fromkeys(self.privileges, 1)},
         }
+        if "SDN.Audit" not in self.privileges:  # Proxmox VE does not say that it does this
+            networks = fixed[f"{node}/network"]
+            fixed[f"{node}/network"] = [i for i in networks if i["type"] != "bridge"]
         if method == "GET" and path in fixed:
             return 200, "OK", fixed[path]
         for kind in ("qemu", "lxc"):
@@ -326,7 +343,7 @@ def test_creates_and_stores_a_token(
     result = _run(c, "list")
     assert (result.ok, result.message) == (True, "4 guest(s), 2 running, 3 storage(s).")
     (script,) = pve.scripts
-    assert "privileges='Datastore.Audit Sys.Audit VM.Audit VM.PowerMgmt'\n" in script
+    assert "privileges='Datastore.Audit SDN.Audit Sys.Audit VM.Audit VM.PowerMgmt'\n" in script
     assert "token=majakka-pve1\n" in script and "--privsep 1" in script
     saved = c.get("/api/hosts/pve1").json()
     assert _rt(c).secrets.get(saved["secret_refs"]["api_token"]).reveal() == pve.token
@@ -491,7 +508,7 @@ def test_networking(client: TestClient, pve: Pve) -> None:
     assert _run(c, "list").ok
 
     def shown(**view: str) -> list[str]:
-        return re.findall(r"<tr><td>(vmbr\d|eno\d)</td>", _panel(c, "networks", **view))
+        return re.findall(r"<tr><td>([\w.]+)</td>", _panel(c, "networks", **view))
 
     page = _panel(c, "networks")
     bridge = "vmbr0 pve1 bridge active web&lt;b&gt; (VLAN 10, 20), dns 192.0.2.5/24 192.0.2.1 eno1"
@@ -504,9 +521,15 @@ def test_networking(client: TestClient, pve: Pve) -> None:
         ("ip", ""),
         ("assigned", ""),
     ]
-    assert shown() == shown(ip="true") == shown(assigned="true") == ["vmbr0"]
-    assert sorted(shown(active="false")) == ["eno2", "vmbr0"]
-    assert shown(active="false", ip="true") == shown(active="false", assigned="true") == ["vmbr0"]
+    assert shown() == ["guests", "vmbr0", "vmbr0.10", "vmbr0.30"]
+    assert shown(active="false") == ["eno2", *shown()]
+    assert shown(ip="true") == shown(active="false", ip="true") == ["vmbr0"]
+    used = ["guests", "vmbr0", "vmbr0.10"]
+    assert shown(assigned="true") == shown(active="false", assigned="true") == used
+    vlans = _text(_panel(c, "networks", assigned="true"))
+    assert "guests pve1 vlan active web&lt;b&gt; no" in vlans
+    assert "vmbr0.10 pve1 vlan active web&lt;b&gt; no" in vlans
+    assert "SDN.Audit" not in page
 
     # The configurations of the guests are not read each time.
     plugin = _plugin(c)
@@ -533,6 +556,19 @@ def test_networking(client: TestClient, pve: Pve) -> None:
     assert configs() == 10
     assert _run(c, "list").ok and configs() == 15  # someone asked for it
     assert "private" not in state.model_dump_json()
+
+
+def test_a_token_that_may_not_see_bridges(client: TestClient, pve: Pve) -> None:
+    """Such as those that Majakka created before."""
+    _add(client, pve)
+    assert _run(client, "list").ok
+    pve.privileges.remove("SDN.Audit")
+    assert _run(client, "list").ok
+    page = _panel(client, "networks")
+    assert "privilege SDN.Audit" in page and "vmbr0.10" in page and "<td>vmbr0</td>" not in page
+    assert _run(client, "connect").ok
+    page = _panel(client, "networks")
+    assert "privilege SDN.Audit" not in page and "<td>vmbr0</td>" in page
 
 
 def test_the_host_column_is_for_several_hosts(client: TestClient, pve: Pve) -> None:

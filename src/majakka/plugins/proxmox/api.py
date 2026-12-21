@@ -11,12 +11,13 @@ from collections.abc import Mapping
 from datetime import datetime, timedelta
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, ValidationError, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 USER = "majakka@pve"  # for the API only: it has no password
 ROLE = "Majakka"
 # See everything, and start and stop guests. Nothing else.
-PRIVILEGES = "Datastore.Audit Sys.Audit VM.Audit VM.PowerMgmt"
+# Without SDN.Audit, the API leaves out bridges, and does not say so.
+PRIVILEGES = "Datastore.Audit SDN.Audit Sys.Audit VM.Audit VM.PowerMgmt"
 READ_AT_ONCE = 8  # configurations of guests
 SETUPS_FRESH = timedelta(minutes=1)  # they take a request for each guest
 POLL = 1.0  # seconds between looks at a task
@@ -35,7 +36,7 @@ class TokenRefusedError(ApiError):
 class _Read(BaseModel):
     """Entries of the API: numbers can be text, and values that are not known can be null."""
 
-    model_config = ConfigDict(extra="ignore", coerce_numbers_to_str=True)
+    model_config = ConfigDict(extra="ignore", coerce_numbers_to_str=True, populate_by_name=True)
 
     @model_validator(mode="before")
     @classmethod
@@ -83,7 +84,17 @@ class Interface(_Read):
     bridge_ports: str = ""
     bridge_vlan_aware: bool = False
     slaves: str = ""  # of a bond
+    vlan_id: str = Field(default="", alias="vlan-id")
+    vlan_raw_device: str = Field(default="", alias="vlan-raw-device")
     comments: str = ""
+
+    @property
+    def vlan(self) -> tuple[str, str] | None:
+        """The interface below it and the VLAN, if it is one, such as vmbr0.10."""
+        if self.type != "vlan":
+            return None
+        below, _, tag = self.iface.rpartition(".")
+        return self.vlan_raw_device or below, self.vlan_id or tag
 
 
 class Nic(BaseModel):
@@ -130,6 +141,7 @@ class NodeState(BaseModel):
     interfaces: list[Interface] = []
     setups: dict[int, Setup | None] = {}  # by the id of the guest; None = could not be read
     setups_at: datetime | None = None  # when all of those were read
+    hides_bridges: bool = False  # the token may not see them
 
 
 class Api:
@@ -176,6 +188,19 @@ class Api:
         found = await asyncio.gather(*map(one, guests))
         return {g.vmid: setup for g, setup in zip(guests, found, strict=True)}
 
+    async def _hides_bridges(self) -> bool:
+        """Whether the token lacks the privilege for them. That can be on / or on a part of /sdn."""
+        try:
+            allowed = await self.get("/access/permissions")
+        except TokenRefusedError:
+            raise
+        except ApiError:
+            return False  # not known
+        if not isinstance(allowed, dict):
+            return False
+        found = {p for path, ps in allowed.items() if path == "/" or path[:4] == "/sdn" for p in ps}
+        return not found & {"SDN.Audit", "SDN.Use"}
+
     async def read(self, address: str, now: datetime, before: NodeState | None = None) -> NodeState:
         """``before``: what was read earlier. The setups in it are used for a while."""
         state = await self._read(address, now)
@@ -183,7 +208,9 @@ class Api:
         state.setups_at = now
         if before and before.setups_at and now - before.setups_at < SETUPS_FRESH:
             known = {i: s for i, s in before.setups.items() if i in {g.vmid for g in state.guests}}
-            state.setups_at = before.setups_at
+            state.setups_at, state.hides_bridges = before.setups_at, before.hides_bridges
+        else:
+            state.hides_bridges = await self._hides_bridges()
         new = [g for g in state.guests if g.vmid not in known]
         state.setups = known | await self._setups(state.node, new)
         return state
