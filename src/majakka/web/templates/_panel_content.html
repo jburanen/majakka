@@ -49,7 +49,7 @@
   </div>
   {% endif %}
   {% if t.rows %}
-  <div class="table-wrap">{{ table_head(panel_key ~ '/' ~ number, b.columns, b.hidden, ticks=select, looks=looks, sort=t.sort) }}
+  <div class="table-wrap">{{ table_head(panel_key ~ '/' ~ number, b.columns, b.hidden, ticks=select, looks=looks, sort=t.sort, widths=b.widths) }}
     <tbody>{% for key, r in t.rows %}<tr>{% if select %}<td class="tick"><input type="checkbox" data-key="{{ key }}" aria-label="Select {{ key }}"></td>{% endif %}{% for c in r %}<td{% if looks[loop.index0] %} class="{{ looks[loop.index0] }}"{% endif %}>{{ cell(c) }}</td>{% endfor %}</tr>{% endfor %}</tbody>
   </table></div>
   {% else %}<p class="muted">Nothing matches.</p>{% endif %}
@@ -85,6 +85,8 @@
 <div class="block panel-buttons">
   {% for x in b.items %}{{ button(x) }}{% endfor %}
 </div>
+{% elif b.type == 'filters' and b.buttons %}
+<div class="block toggles" role="group" aria-label="Show only">{% for f in b.fields %}<label class="toggle"{% if f.help %} title="{{ f.help }}"{% endif %}><input type="checkbox" data-filter="{{ f.name }}"{% if f.default %} checked{% endif %}>{{ f.label }}</label>{% endfor %}</div>
 {% elif b.type == 'filters' %}
 <div class="block panel-fields">{% for f in b.fields %}{{ input(f, 'filter') }}{% endfor %}</div>
 {% elif b.type == 'form' and can_write %}

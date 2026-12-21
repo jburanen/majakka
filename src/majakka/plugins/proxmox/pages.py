@@ -31,6 +31,8 @@ STATES = {"running": "Running", "stopped": "Stopped"}
 ON = " on "  # between the id of a guest and its host, in what a user selects
 PAGE = 50  # rows
 GB = 1024**3
+# Of the columns with guests, in rem. Status has room for "shutting down".
+WIDTHS = {"Type": 4.5, "Status": 8.75, "Uptime": 5.75, "CPUs": 4.75, "RAM (GB)": 7, "ISO": 4.25}
 ALMOST_FULL, FULL = 80, 90  # percent
 Known = Sequence[tuple[Host, NodeState | None]]
 Doing = Mapping[tuple[str, int], str]  # (host id, guest id) -> such as "starting"
@@ -164,6 +166,24 @@ def _status(g: Guest, doing: str | None) -> Cell | str:
     return Cell(text=g.status, status=OK if g.running else CRITICAL, icon=True)
 
 
+def _bridges(state: NodeState, g: Guest) -> dict[str, str]:
+    """What the network cards of a guest are on, with the VLANs, such as {"vmbr0": " (VLAN 10)"}."""
+    setup = state.setups.get(g.vmid)
+    found: dict[str, list[str]] = {}
+    for nic in setup.nics if setup else []:
+        found.setdefault(nic.bridge, []).append(nic.vlan)
+    vlans = {bridge: ", ".join(dict.fromkeys(filter(None, v))) for bridge, v in found.items()}
+    return {bridge: f" (VLAN {v})" if v else "" for bridge, v in vlans.items()}
+
+
+def _iso(state: NodeState, g: Guest) -> Cell | None:
+    """Containers have no CD drive."""
+    setup = state.setups.get(g.vmid)
+    if setup is None or g.kind != "qemu":
+        return None
+    return Cell(text=setup.iso or "no ISO image", status=OK if setup.iso else CRITICAL, icon=True)
+
+
 def guests(known: Known, view: Mapping[str, str], doing: Doing, busy: bool) -> PanelContent:
     """All guests, or those in the parts that were chosen in the rings. Each ring is about
     other guests, so with a part chosen in both, the guests of both are shown."""
@@ -171,7 +191,9 @@ def guests(known: Known, view: Mapping[str, str], doing: Doing, busy: bool) -> P
     rows: list[list[Cell | Button | str | int | float | None]] = []
     keys = []
     for name, host, state in _named(known):
-        for g in state.guests if state else []:
+        if not state:
+            continue
+        for g in state.guests:
             if chosen and (g.template or (g.kind, _state(g)) not in chosen):
                 continue
             now = doing.get((host.id, g.vmid))
@@ -187,6 +209,8 @@ def guests(known: Known, view: Mapping[str, str], doing: Doing, busy: bool) -> P
                     _uptime(g.uptime) if g.running else None,
                     ceil(g.cpus) or None,
                     _gb(g.maxmem),
+                    ", ".join(f"{bridge}{vlans}" for bridge, vlans in _bridges(state, g).items()),
+                    _iso(state, g),
                     g.tags.replace(";", ", "),
                     *buttons,
                 ]
@@ -195,9 +219,10 @@ def guests(known: Known, view: Mapping[str, str], doing: Doing, busy: bool) -> P
     table = Table(
         columns=[
             *("ID", "Name", "Type", "Status", "Host", "Uptime"),
-            *("CPUs", "Memory size (GB)", "Tags", "", ""),
+            *("CPUs", "RAM (GB)", "Network", "ISO", "Tags", "", ""),
         ],
-        hidden=_hidden(known, "CPUs", "Memory size (GB)", "Tags"),
+        hidden=_hidden(known, "CPUs", "RAM (GB)", "Tags"),
+        widths=WIDTHS,
         rows=rows,
         keys=keys,
         search=True,
@@ -261,33 +286,62 @@ def storage(known: Known) -> PanelContent:
     return PanelContent(blocks=[Table(columns=columns, hidden=hidden, rows=rows, empty=empty)])
 
 
+def _users(state: NodeState) -> dict[str, list[str]]:
+    """By interface: the guests with a network card on it, such as "web (VLAN 10)"."""
+    found: dict[str, list[str]] = {}
+    for g in state.guests:
+        for bridge, vlans in _bridges(state, g).items() if not g.template else ():
+            found.setdefault(bridge, []).append(f"{g.name or g.vmid}{vlans}")
+    return found
+
+
 def networks(known: Known, view: Mapping[str, str]) -> PanelContent:
-    """The active interfaces, or all of them if the user wants that."""
-    everything = view.get("inactive") == "true"
-    rows = [
-        [
-            i.iface,
-            name,
-            i.type,
-            # Not every interface is in use, so one that is not active is no problem by itself.
-            Cell(text="active", status=OK) if i.active else "not active",
-            ", ".join(filter(None, (i.cidr or i.address, i.cidr6))),
-            ", ".join(filter(None, (i.gateway, i.gateway6))),
-            i.bridge_ports or i.slaves,
-            "yes" if i.bridge_vlan_aware else "no",
-            "yes" if i.autostart else "no",
-            " ".join(i.comments.split()),
-        ]
-        for name, _, state in _named(known)
-        for i in (state.interfaces if state else [])
-        if i.active or everything
-    ]
-    extra = ["VLAN aware", "Starts at boot", "Comment"]
-    columns = ["Interface", "Host", "Type", "Status", "Address", "Gateway", "Ports", *extra]
-    hidden = _hidden(known, *extra)
-    empty = "No network interfaces to show." if everything else "No active network interfaces."
-    choice = InputField(
-        name="inactive", label="Show inactive ones too", type=FieldType.BOOL, default=everything
+    """The interfaces that fit all buttons that are on. At first, that is only Active."""
+    active, with_ip, assigned = (
+        view.get(name, usual) == "true"
+        for name, usual in (("active", "true"), ("ip", "false"), ("assigned", "false"))
     )
-    table = Table(columns=columns, hidden=hidden, rows=rows, empty=empty)
-    return PanelContent(blocks=[Filters(fields=[choice]), table])
+    rows = []
+    for name, _, state in _named(known):
+        users = _users(state) if state else {}
+        for i in state.interfaces if state else []:
+            addresses = ", ".join(filter(None, (i.cidr or i.address, i.cidr6)))
+            used_by = ", ".join(users.get(i.iface, []))
+            if (
+                (active and not i.active)
+                or (with_ip and not addresses)
+                or (assigned and not used_by)
+            ):
+                continue
+            rows.append(
+                [
+                    i.iface,
+                    name,
+                    i.type,
+                    # Not every interface is in use, so this is no problem by itself.
+                    Cell(text="active", status=OK) if i.active else "not active",
+                    used_by,
+                    addresses,
+                    ", ".join(filter(None, (i.gateway, i.gateway6))),
+                    i.bridge_ports or i.slaves,
+                    "yes" if i.bridge_vlan_aware else "no",
+                    "yes" if i.autostart else "no",
+                    " ".join(i.comments.split()),
+                ]
+            )
+    extra = ["Address", "Gateway", "Ports", "VLAN aware", "Starts at boot", "Comment"]
+    table = Table(
+        columns=["Interface", "Host", "Type", "Status", "VMs/LXCs", *extra],
+        hidden=_hidden(known, *extra),
+        rows=rows,
+        empty="No such network interfaces.",
+    )
+    buttons = [
+        InputField(name=name, label=label, type=FieldType.BOOL, default=on, help=text)
+        for name, label, on, text in (
+            ("active", "Active", active, "Only interfaces that are active"),
+            ("ip", "With IP", with_ip, "Only interfaces with an IP address"),
+            ("assigned", "Assigned to VM", assigned, "Only interfaces that a VM or LXC uses"),
+        )
+    ]
+    return PanelContent(blocks=[Filters(fields=buttons, buttons=True), table])

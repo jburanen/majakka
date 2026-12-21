@@ -78,6 +78,19 @@ class Pve:
         self.sudo_error = ""
         self.os = CommandResult(0, 'NAME="Proxmox VE"\nVERSION_ID="9.1.2"\n', "")
         self.task_result = "OK"
+        self.nets: dict[int, dict[str, str]] = {
+            101: {
+                "net0": "virtio=02:00:00:00:00:01,bridge=vmbr0,firewall=1,tag=10",
+                "net1": "virtio=02:00:00:00:00:02,bridge=vmbr0,tag=20",
+                "ide2": "local:iso/debian-13.iso,media=cdrom,size=700M",
+                "scsi0": "local-lvm:vm-101-disk-0,size=32G",
+            },
+            103: {"net0": "name=eth0,bridge=vmbr0,hwaddr=02:00:00:00:00:03,ip=dhcp,type=veth"},
+            900: {
+                "net0": "virtio=02:00:00:00:00:04,bridge=vmbr0",
+                "ide2": "none,media=cdrom",
+            },  # 102 cannot be read
+        }
         self.guests: dict[int, dict[str, Any]] = {
             101: {"kind": "qemu", "name": "web<b>", "status": "running", "cpu": 0.25, "cpus": 4},
             102: {"kind": "qemu", "name": "db", "status": "stopped", "tags": "prod;sql"},
@@ -160,6 +173,10 @@ class Pve:
             if path == f"{node}/{kind}":
                 found = [{"vmid": i, **g} for i, g in self.guests.items() if g["kind"] == kind]
                 return 200, "OK", found
+        if m := re.fullmatch(f"{node}/(qemu|lxc)/(\\d+)/config", path):
+            if int(m[2]) not in self.nets:
+                return 500, "Configuration file does not exist", None
+            return 200, "OK", {"description": "private", **self.nets[int(m[2])]}
         if method == "POST" and (
             m := re.fullmatch(f"{node}/(qemu|lxc)/(\\d+)/status/(\\w+)", path)
         ):
@@ -434,7 +451,18 @@ def test_the_page(client: TestClient, pve: Pve) -> None:
     assert ">4</td>" in by_id[101] and "4.0" not in by_id[101]  # CPUs
     assert _text(by_id[102]).startswith("102 db VM")
     assert "template" in by_id[900] and "data-action" not in by_id[900]
-    assert "<td>LXC</td>" in by_id[103] and "prod, sql" in by_id[102]
+    assert ">LXC</td>" in by_id[103] and "prod, sql" in by_id[102]
+
+    # From the configurations of the guests.
+    assert "vmbr0 (VLAN 10, 20)" in by_id[101] and "<td>vmbr0</td>" in by_id[103]
+    assert 'class="status ok" role="img" title="debian-13.iso"' in by_id[101]
+    assert 'class="status critical" role="img" title="no ISO image"' in by_id[900]
+    assert "ISO" not in by_id[102] and "ISO" not in by_id[103]  # not known, and a container
+    for column, shown in (("Network", True), ("ISO", True), ("RAM (GB)", False)):
+        th = re.search(rf'<th[^>]*data-column="{re.escape(column)}"[^>]*>', guests)
+        assert th and ("data-usual" in th[0]) is shown
+    fixed = re.findall(r'<th class="[^"]*fixed"[^>]*data-column="([^"]+)"', guests)
+    assert fixed == ["Type", "Status", "Uptime", "CPUs", "RAM (GB)", "ISO"]
 
     # Majakka does not monitor performance.
     assert 'data-column="CPU"' not in guests and 'data-column="Memory"' not in guests
@@ -442,11 +470,69 @@ def test_the_page(client: TestClient, pve: Pve) -> None:
     storage = _text(_panel(c, "storage"))
     assert "95%" in storage and "iso, vztmpl" in storage
     assert "nas pve1 nfs not active" in storage and "old pve1 dir disabled" in storage
-    networks = _text(_panel(c, "networks"))
-    assert "vmbr0 pve1 bridge active 192.0.2.5/24 192.0.2.1 eno1" in networks
-    assert "eno2" not in networks  # not active
-    networks = _text(_panel(c, "networks", inactive="true"))
-    assert "eno2 pve1 eth not active" in networks and "vmbr0 pve1 bridge active" in networks
+
+
+def test_cd_drives() -> None:
+    def iso(**config: str) -> str:
+        return api.setup_of(config).iso
+
+    assert (
+        iso(sata0="nas:iso/a.iso,media=cdrom", ide2="file=b:iso/b.iso,media=cdrom")
+        == "b.iso, a.iso"
+    )
+    assert iso(ide2="cdrom,media=cdrom") == "CD drive of the host"
+    assert iso(ide2="none,media=cdrom") == iso(ide2="lvm:vm-1-cloudinit,media=cdrom") == ""
+    assert iso(scsi0="local:iso/a.iso,size=1G", description="ide2: x.iso,media=cdrom") == ""
+
+
+def test_networking(client: TestClient, pve: Pve) -> None:
+    c = client
+    _add(c, pve)
+    assert _run(c, "list").ok
+
+    def shown(**view: str) -> list[str]:
+        return re.findall(r"<tr><td>(vmbr\d|eno\d)</td>", _panel(c, "networks", **view))
+
+    page = _panel(c, "networks")
+    bridge = "vmbr0 pve1 bridge active web&lt;b&gt; (VLAN 10, 20), dns 192.0.2.5/24 192.0.2.1 eno1"
+    assert bridge in _text(page)  # without the template
+    for column, usual in (("VMs/LXCs", True), ("Address", False), ("Gateway", False)):
+        th = re.search(f'<th[^>]*data-column="{column}"[^>]*>', page)
+        assert th and ("data-usual" in th[0]) is usual
+    assert re.findall(r'data-filter="(\w+)"( checked)?', page) == [
+        ("active", " checked"),
+        ("ip", ""),
+        ("assigned", ""),
+    ]
+    assert shown() == shown(ip="true") == shown(assigned="true") == ["vmbr0"]
+    assert sorted(shown(active="false")) == ["eno2", "vmbr0"]
+    assert shown(active="false", ip="true") == shown(active="false", assigned="true") == ["vmbr0"]
+
+    # The configurations of the guests are not read each time.
+    plugin = _plugin(c)
+
+    def configs() -> int:
+        return sum(r.endswith("/config") for r in pve.requests)
+
+    async def read_again() -> None:
+        plugin._tried.clear()
+        plugin._freshen(plugin._hosts())
+        await asyncio.gather(*plugin._reading.values())
+
+    assert configs() == 4
+    _call(c, read_again)
+    assert configs() == 4
+    pve.guests[104] = {"kind": "lxc", "name": "new", "status": "running"}
+    pve.nets[104] = {"net0": "name=eth0,bridge=vmbr0"}
+    _call(c, read_again)
+    assert configs() == 5 and "dns, new" in _panel(c, "networks")
+    state = plugin._states["pve1"]
+    assert state.setups_at
+    state.setups_at -= api.SETUPS_FRESH
+    _call(c, read_again)
+    assert configs() == 10
+    assert _run(c, "list").ok and configs() == 15  # someone asked for it
+    assert "private" not in state.model_dump_json()
 
 
 def test_the_host_column_is_for_several_hosts(client: TestClient, pve: Pve) -> None:

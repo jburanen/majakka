@@ -251,6 +251,12 @@ tbody tr:hover { background: var(--hover); }
 .stat > span a { color: inherit; }
 .stat strong { font-size: 1.75rem; font-weight: 600; line-height: 1.25; }
 .panel-buttons { display: flex; flex-wrap: wrap; gap: .5rem; }
+.toggles { display: flex; flex-wrap: wrap; gap: .5rem; }
+.toggle { position: relative; margin: 0; padding: .3rem .75rem; border: 1px solid var(--line); border-radius: 6px; color: var(--muted); cursor: pointer; }
+.toggle input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.toggle:hover { background: var(--hover); }
+.toggle:has(:checked) { background: var(--hover); border-color: var(--accent); color: var(--fg); }
+.toggle:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
 .panel-fields { display: flex; flex-wrap: wrap; align-items: flex-start; gap: .5rem 1rem; }
 .panel-fields .field { flex: 1 1 12rem; max-width: 24rem; margin: 0; }
 .panel-fields .field.bool, .panel-fields .field.submit { flex: none; align-self: flex-end; }
@@ -426,6 +432,9 @@ button.danger { background: var(--danger); color: var(--on-danger); }
 table { width: 100%; border-collapse: collapse; margin: .5rem 0 1rem; }
 th, td { text-align: left; padding: .4rem .5rem; }
 tr { border-bottom: 1px solid var(--line); }
+/* Columns of one width: the title has it, and the cells do not ask for more. */
+th.fixed { width: var(--col); min-width: var(--col); max-width: var(--col); white-space: nowrap; }
+td.fixed { max-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .center { text-align: center; } /* columns of numbers or status circles */
 /* The button to choose the columns, and what it hides: see _tables.html. */
 th.choose { width: 1%; padding: 0 .25rem; text-align: right; }

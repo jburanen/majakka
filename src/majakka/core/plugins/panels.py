@@ -15,7 +15,7 @@ from typing import Annotated, Literal
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, FiniteFloat, model_validator
 
 from majakka.core.models import HealthStatus
-from majakka.core.plugins.fields import InputField, check_fields
+from majakka.core.plugins.fields import FieldType, InputField, check_fields
 
 GRID_COLUMNS = 12
 MAX_ROWS = 20
@@ -170,6 +170,9 @@ class Table(_Strict):
     # The columns that are hidden until a user turns them on. Users can choose from all that
     # have a title; their choice is kept by title, and by the place of the table in the panel.
     hidden: list[str] = Field(default_factory=list)
+    # By title: columns that keep this width, in rem, whatever is in them or however wide the panel
+    # is. What does not fit is cut off.
+    widths: dict[str, float] = Field(default_factory=dict)
     # A Button in a row is about that row. Users without read-write access do not see it.
     rows: Sequence[Sequence[Cell | Button | str | int | float | datetime | None]]
     empty: str = "Nothing to show."
@@ -189,6 +192,10 @@ class Table(_Strict):
         titles = {c for c in self.columns if c}
         if unknown := set(self.hidden) - titles:
             raise ValueError(f"hidden has titles that are not in columns: {sorted(unknown)}")
+        if unknown := set(self.widths) - titles:
+            raise ValueError(f"widths has titles that are not in columns: {sorted(unknown)}")
+        if any(not 1 <= w <= 60 for w in self.widths.values()):
+            raise ValueError("widths are from 1 to 60 rem")
         if self.hidden and titles == set(self.hidden):
             raise ValueError("a table needs at least one column that is not hidden")
         if bool(self.select) and self.keys is None:
@@ -324,10 +331,14 @@ class Filters(_Strict):
     type: Literal["filters"] = "filters"
     # ``default`` is what the field shows: the value that panel_view() got.
     fields: list[InputField] = Field(min_length=1)
+    # Draw them as buttons that are on or off. For fields of the type BOOL.
+    buttons: bool = False
 
     @model_validator(mode="after")
     def _consistent(self) -> Filters:
         _check_inputs(self.fields)
+        if self.buttons and any(f.type is not FieldType.BOOL for f in self.fields):
+            raise ValueError("only fields of the type BOOL can be buttons")
         return self
 
 

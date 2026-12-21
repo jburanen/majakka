@@ -10,6 +10,24 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.1.34] - 2026-12-20
+
+### Added
+- [core] Plugin API 6.10 (additive): filters that are on or off can be buttons, with `Filters(buttons=True)`, and
+  columns of tables can have a fixed width, with `Table(widths={...})`.
+- [modular:proxmox] 0.1.5: Networking shows which virtual machines and containers use each interface, with their VLAN.
+- [modular:proxmox] 0.1.5: The table of virtual machines and containers has the columns Network, with the bridges and
+  VLANs of each guest, and ISO, which shows whether an ISO image or CD is in its drive.
+
+### Changed
+- [modular:proxmox] 0.1.5: Networking has the buttons Active (on at first), With IP and Assigned to VM in place of the
+  checkbox. The columns Address, Gateway and Ports are hidden by default.
+- [modular:proxmox] 0.1.5: Type, Status, Uptime, CPUs, RAM and ISO have a fixed width in the table of virtual machines
+  and containers. "Memory size (GB)" is now called "RAM (GB)".
+
+### Fixed
+- [core] The test of service accounts on real machines (`scripts/deploy-dev.sh bootstrap`) could not fetch their host keys.
+
 ## [0.1.33] - 2026-12-20
 
 ### Changed
