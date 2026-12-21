@@ -15,8 +15,9 @@
   {%- elif c.os_logo %}<span class="os">{{ os_logo_svg(os_logo(c.os_logo)) }}<span>{{ words(c) }}</span></span>
   {%- else %}{{ words(c) }}{% endif -%}
 {%- endmacro %}
-{% macro state(x) %}{% set text = x.label if x.disabled else 'On' if x.on else 'Off' %}<span class="power {{ 'on' if x.on else 'off' }}{% if x.disabled %} unavailable{% endif %}" role="img" title="{{ text }}" aria-label="{{ text }}">{{ icon(x.icon or 'power') }}</span>{% endmacro %}
-{% macro button(x, number=None, type='button') %}{% set hint = x.label ~ ('. Last: ' ~ (x.last | utc) if x.last else '') %}<button type="{{ type }}" class="{{ 'danger' if x.danger else ('power ' ~ ('on' if x.on else 'off')) if x.on is not none else 'secondary' }}{% if x.icon %} icon-button{% endif %}"{% if x.icon or x.last %} title="{{ hint }}" data-local-title{% endif %}{% if x.icon %} aria-label="{{ x.label }}"{% endif %} data-action="{{ x.action }}"
+{% macro look(x) %}{{ 'off' if not x.on else 'failing' if x.status and x.status.value in ('warning', 'critical') else 'waiting' if x.status and x.status.value == 'unknown' else 'on' }}{% endmacro %}
+{% macro state(x) %}{% set text = x.label if x.disabled else x.note or ('On' if x.on else 'Off') %}<span class="power {{ look(x) }}{% if x.disabled %} unavailable{% endif %}" role="img" title="{{ text }}" aria-label="{{ text }}">{{ icon(x.icon or 'power') }}</span>{% endmacro %}
+{% macro button(x, number=None, type='button') %}{% set hint = (x.note ~ '. ' if x.note else '') ~ x.label ~ ('. Last: ' ~ (x.last | utc) if x.last else '') %}<button type="{{ type }}" class="{{ 'danger' if x.danger else ('power ' ~ look(x)) if x.on is not none else 'secondary' }}{% if x.icon %} icon-button{% endif %}"{% if x.icon or x.last %} title="{{ hint }}" data-local-title{% endif %}{% if x.icon %} aria-label="{{ (x.note ~ '. ' if x.note else '') ~ x.label }}"{% endif %} data-action="{{ x.action }}"
   data-params="{{ x.params | tojson | forceescape }}"{% if x.confirm %} data-confirm="{{ x.confirm }}"{% endif %}{% if number is not none %} data-selection="{{ number }}" disabled{% elif x.disabled %} disabled{% endif %}>{% if x.icon %}{{ icon(x.icon) }}{% else %}{{ x.label }}{% endif %}</button>{% endmacro %}
 {% if error %}
 <p class="status failed">{{ icon('x') }}This panel could not be loaded.</p>
@@ -94,8 +95,8 @@
 {% elif b.type == 'filters' %}
 <div class="block panel-fields">{% for f in b.fields %}{{ input(f, 'filter') }}{% endfor %}</div>
 {% elif b.type == 'form' and can_write %}
-<form class="block panel-fields">{% for f in b.fields %}{{ input(f, 'field') }}{% endfor %}
-  <div class="field submit">{{ button(b.button, type='submit') }}</div></form>
+<form class="block panel-fields">{# BOOL fields at the end go next to the button. #}{% set ns = namespace(last=b.fields | length) %}{% for f in b.fields | reverse %}{% if f.type.value == 'bool' and ns.last == b.fields | length - loop.index0 %}{% set ns.last = ns.last - 1 %}{% endif %}{% endfor %}{% for f in b.fields[:ns.last] %}{{ input(f, 'field') }}{% endfor %}
+  <div class="field submit">{{ button(b.button, type='submit') }}{% for f in b.fields[ns.last:] %}{{ input(f, 'field') }}{% endfor %}</div></form>
 {% endif %}
 {% endfor %}
 {% endif %}
