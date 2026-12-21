@@ -677,9 +677,52 @@ def server_options(s: Server) -> PanelContent:
     if found is None:
         text = "Read the server again to see its options." if s.state else "Not read yet."
         return PanelContent(title=f"Server options on {s.name}", blocks=[Text(text=text)])
-    rows: list[Row] = [[label, _option_text(getattr(found, key))] for key, label in _OPTIONS]
-    table = Table(columns=["Option", "Value"], fixed=["Option"], rows=rows)
+    rows: list[Row] = [
+        [
+            label,
+            _option_text(getattr(found, key)),
+            Button(
+                action="open",
+                label=f"Change {label} on {s.name}",
+                icon="pencil",
+                params={"host": s.host.id, "option": key},
+            ),
+        ]
+        for key, label in _OPTIONS
+    ]
+    table = Table(columns=["Option", "Value", ""], fixed=["Option"], rows=rows)
     return PanelContent(title=f"Server options on {s.name}", blocks=[table])
+
+
+def option_link(host: Host, option: str) -> str:
+    return (
+        f"/plugins/msft_dhcp/pages/server_option?{urlencode({'host': host.id, 'option': option})}"
+    )
+
+
+def server_option(s: Server, option: str) -> PanelContent:
+    """To change one option of the server."""
+    label = dict(_OPTIONS).get(option)
+    if label is None:
+        raise ValueError("There is no such option.")
+    found = s.state.options if s.state else None
+    now = _option_text(getattr(found, option)) if found else None
+    field = next(f for f in _scope_fields(None) if f.name == option)
+    field = field.model_copy(update={"label": label, "default": now, "required": False})
+    if option == "dns":
+        field = field.model_copy(
+            update={"help": "Empty: none. Scopes with DNS servers of their own keep them."}
+        )
+    params = {"host": s.host.id, "option": option}
+    button = Button(action="server_option", label="Save", params=params)
+    note = Text(
+        text=f"This is the option of {s.name} for its scopes that have none of their own. "
+        "A failover partner keeps its own server options.",
+        hint=True,
+    )
+    return PanelContent(
+        title=f"{label} on {s.name}", blocks=[note, Form(fields=[field], button=button)]
+    )
 
 
 def scope_options(s: Server, scope: Scope) -> PanelContent:

@@ -459,3 +459,21 @@ async def test_search_list_defined_as_text(shell: Shell) -> None:
         "MultiValued = $true; VendorClass = '' }\n" + command
     )
     assert "defined as String" in found.stdout
+
+
+@pytest.mark.parametrize(
+    ("option", "value", "log"),
+    [
+        ("dns", ["192.0.2.55"], ["options DnsServer Force"]),
+        ("dns", [], []),  # a removal is not logged
+        ("domain", "lab.example.lan", ["options DnsDomain Force"]),
+        ("search", ["lab.example.lan"], ["define 119 Byte True", "options OptionId Value"]),
+    ],
+)
+async def test_server_options(shell: Shell, option: str, value: Any, log: list[str]) -> None:
+    await server.change(shell, "server_option", "", option=option, **{option: value})
+    answers = [json.loads(line) for line in shell.after.splitlines()]
+    (found,) = [server.Options.model_validate(a["options"]) for a in answers if "options" in a]
+    assert getattr(found, option) == value
+    assert shell.log == log
+    assert shell.scopes()[LAB].dns == ["192.0.2.53", "192.0.2.54"]  # the scopes keep theirs

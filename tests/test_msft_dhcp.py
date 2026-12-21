@@ -127,7 +127,10 @@ class Dhcp:
         if self.refuses:
             return [{"error": self.refuses}]
         do, id = order.pop("do"), order.pop("scope")
-        if do == "add_scope":
+        if do == "server_option":
+            key = order["option"]
+            self.options[key] = order[key]
+        elif do == "add_scope":
             self.scopes[id] = _scope(id) | order
         elif do == "remove_scope":
             del self.scopes[id]
@@ -781,3 +784,28 @@ def test_search_lists() -> None:
         search_list("not a_domain!")
     with pytest.raises(ValueError):
         search_list(" ".join(f"{'x' * 60}{n}.example.lan" for n in range(4)))
+
+
+def test_change_a_server_option(ready: TestClient, dhcp: Dhcp) -> None:
+    body = _press(ready, "options", "open", host="dhcp1", option="search")
+    assert body["href"] == "/plugins/msft_dhcp/pages/server_option?host=dhcp1&option=search"
+    assert "Change DNS servers (6) on dhcp1" in _panel(ready, "options")
+    form = _panel(ready, "server_option", host="dhcp1", option="dns")
+    assert 'value="192.0.2.53"' in form and "DNS servers (6) on dhcp1" in form
+    body = _press(
+        ready,
+        "server_option",
+        "server_option",
+        host="dhcp1",
+        option="search",
+        search="a.example.lan b.example.lan",
+    )
+    assert body["href"] == "/plugins/msft_dhcp"
+    _job(ready, body)
+    assert dhcp.options["search"] == ["a.example.lan", "b.example.lan"]
+    assert "a.example.lan, b.example.lan" in _panel(ready, "options")
+    # Checked before a job starts.
+    wrong = _press(ready, "server_option", "server_option", host="dhcp1", option="dns", dns="nope")
+    assert not wrong["ok"] and "nope" in json.dumps(wrong)
+    assert not _press(ready, "server_option", "server_option", host="dhcp1", option="router")["ok"]
+    assert "no such option" in _panel(ready, "server_option", host="dhcp1", option="router")

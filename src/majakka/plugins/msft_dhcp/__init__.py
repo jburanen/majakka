@@ -135,7 +135,7 @@ class MsftDhcpPlugin(Plugin):
         # A folder with a clock on a network, like that of the DHCP console of Windows.
         icon='<path d="M11 3.5h3.5L16 5h5v10H11zM11 7.5h10M16 15v4.5M3 19.5h18M5 19.5v2.5'
         'M19 19.5v2.5"/><circle cx="6.5" cy="8" r="4.5"/><path d="M6.5 5.5V8l1.7 1.3"/>',
-        version="0.1.1",
+        version="0.1.2",
         author="Majakka contributors",
         source_url="https://github.com/jburanen/majakka/tree/main/src/majakka/plugins/msft_dhcp",
         description="View, add, change and remove the scopes and reservations of Windows DHCP "
@@ -237,6 +237,26 @@ class MsftDhcpPlugin(Plugin):
                 ],
             ),
             _action(
+                "server_option",
+                "Change a DHCP server option",
+                "Set the DNS servers, DNS domain or DNS search list of the server, for its scopes "
+                "that have none of their own.",
+                inputs=[
+                    InputField(
+                        name="option",
+                        label="Option",
+                        type=FieldType.SELECT,
+                        choices={
+                            "dns": "DNS servers (6)",
+                            "domain": "DNS domain (15)",
+                            "search": "DNS search list (119)",
+                        },
+                        required=True,
+                    ),
+                    InputField(name="value", label="Value", max_length=1000),
+                ],
+            ),
+            _action(
                 "edit_scope",
                 "Change a DHCP scope",
                 "Change the name, range, lease time and options of a scope.",
@@ -288,6 +308,7 @@ class MsftDhcpPlugin(Plugin):
             PageSpec(id="scope", title="Scope", about="scope"),
             PageSpec(id="edit_scope", title="Edit scope", about="scope"),
             PageSpec(id="address", title="Address", about="address"),
+            PageSpec(id="server_option", title="Server option"),
         ],
         panels=[
             PanelSpec(
@@ -325,6 +346,20 @@ class MsftDhcpPlugin(Plugin):
                 fit="height",
                 refresh_seconds=15,
                 shares=["host"],
+                actions=["open"],
+            ),
+            PanelSpec(
+                id="server_option",
+                title="Server option",
+                description="Change an option of the server.",
+                page="server_option",
+                min_width=300,
+                width=6,
+                height=3,
+                fit="height",
+                dashboard=False,
+                shares=["host"],
+                actions=["server_option"],
             ),
             PanelSpec(
                 id="scopes",
@@ -710,6 +745,9 @@ class MsftDhcpPlugin(Plugin):
         if action == "add_scope":
             id, order = _new_scope(inputs)
             return await self._do(host, id, action, order, f"Added the scope {id}.")
+        if action == "server_option":
+            order = _option_order(inputs)
+            return await self._do(host, "", action, order, "Changed the server option.")
         id = ip(str(inputs["scope"]), "The scope")
         state = self._state(host)
         # If it is not known, the server still refuses what does not fit in the scope.
@@ -828,7 +866,7 @@ class MsftDhcpPlugin(Plugin):
             return pages.no_hosts()
         busy = self._running > 0 or time.monotonic() - self._pressed < JUST
         try:
-            if panel_id in ("servers", "add_scope", "scopes", "options"):
+            if panel_id in ("servers", "add_scope", "scopes", "options", "server_option"):
                 chosen = self._shown(view, servers)
                 if panel_id == "servers":
                     return pages.servers(servers, chosen, busy)
@@ -836,6 +874,8 @@ class MsftDhcpPlugin(Plugin):
                     return pages.add_scope(chosen)
                 if panel_id == "options":
                     return pages.server_options(chosen)
+                if panel_id == "server_option":
+                    return pages.server_option(chosen, view.get("option", ""))
                 partners = {c.id: self._partner(chosen, c, servers) for c in chosen.scopes}
                 return pages.scopes(chosen, self._pings(), busy, partners)
             if panel_id == "scope_servers":
@@ -867,6 +907,18 @@ class MsftDhcpPlugin(Plugin):
         try:
             if action == "list":
                 return await self._start(action, self._server(params, servers), {})
+            if action == "server_option":
+                server = self._server(params, servers)
+                option = params.get("option", "")
+                given: dict[str, Any] = {"option": option, "value": params.get(option, "")}
+                _option_order(given)
+                return await self._start(action, server, given, "/plugins/msft_dhcp")
+            if action == "open" and panel_id == "options":
+                server = self._server(params, servers)
+                return ActionResult(
+                    message="Opened the option.",
+                    href=pages.option_link(server.host, params.get("option", "")),
+                )
             if action == "add_scope":
                 server = self._server(params, servers)
                 _new_scope(params)
@@ -1008,6 +1060,18 @@ def _scope_order(given: Mapping[str, Any], network: IPv4Network | None) -> dict[
         "search": search_list(_entered(given, "search")),
         "lease": lease_time(_entered(given, "lease_time")),
     }
+
+
+def _option_order(given: Mapping[str, Any]) -> dict[str, Any]:
+    """What the script server_option needs."""
+    option, value = _entered(given, "option"), _entered(given, "value")
+    if option == "dns":
+        return {"option": option, "dns": ips(value, "The DNS server")}
+    if option == "domain":
+        return {"option": option, "domain": domain_name(value)}
+    if option == "search":
+        return {"option": option, "search": search_list(value)}
+    raise ValueError("Choose the option dns, domain or search.")
 
 
 def _new_scope(given: Mapping[str, Any]) -> tuple[str, dict[str, Any]]:
