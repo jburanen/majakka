@@ -149,7 +149,17 @@ class Cell(_Strict):
 
 
 ButtonIcon = Literal[
-    "add", "delete", "download", "key", "refresh", "restart", "run", "search", "stop", "upgrade"
+    "add",
+    "delete",
+    "download",
+    "key",
+    "pencil",
+    "refresh",
+    "restart",
+    "run",
+    "search",
+    "stop",
+    "upgrade",
 ]
 
 

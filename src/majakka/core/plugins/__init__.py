@@ -9,7 +9,7 @@ from majakka.core.plugins.base import (
     PluginTier,
     RefreshSpec,
 )
-from majakka.core.plugins.cache import CacheEntry, PluginCache
+from majakka.core.plugins.cache import CacheEntry, PluginCache, PluginStore
 from majakka.core.plugins.capabilities import (
     Capability,
     HealthChecker,
@@ -41,6 +41,7 @@ from majakka.core.plugins.panels import (
     Text,
     chosen_keys,
 )
+from majakka.core.plugins.ping import PingReply
 from majakka.core.transport.https import CertificateError
 
 __all__ = [
@@ -71,10 +72,12 @@ __all__ = [
     "PanelContent",
     "PanelSpec",
     "PatchProvider",
+    "PingReply",
     "Plugin",
     "PluginCache",
     "PluginContext",
     "PluginManifest",
+    "PluginStore",
     "PluginTier",
     "RefreshSpec",
     "Series",

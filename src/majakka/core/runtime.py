@@ -21,8 +21,9 @@ from majakka.core.inventory import InventoryService
 from majakka.core.jobs import JobEngine
 from majakka.core.logbook import ActivityLog, AuditLog
 from majakka.core.models import Host
-from majakka.core.ping import PingMonitor
-from majakka.core.plugin_cache import DatabaseCache, purge
+from majakka.core.ping import PingMonitor, PluginPings
+from majakka.core.plugin_cache import DatabaseCache, DatabaseStore, purge
+from majakka.core.plugin_options import PluginOptions
 from majakka.core.plugin_refresh import PluginRefresh
 from majakka.core.plugin_switch import PluginSwitch
 from majakka.core.plugins.base import PluginContext
@@ -71,6 +72,7 @@ class Runtime:
     host_refresh: HostRefresh
     plugin_refresh: PluginRefresh
     domains: DomainAccounts
+    plugin_options: PluginOptions
 
     @classmethod
     def build(cls, settings: Settings) -> Runtime:
@@ -110,6 +112,8 @@ class Runtime:
                 raise ValueError("a plugin can only save secrets on hosts with its own OS types")
             return await inventory.set_secret(host, name, value)
 
+        plugin_pings = PluginPings()
+
         def context_factory(plugin_id: str, config: dict[str, Any]) -> PluginContext:
             return PluginContext(
                 plugin_id=plugin_id,
@@ -125,6 +129,9 @@ class Runtime:
                 # A function: the job engine does not exist yet here.
                 start_job=lambda *args, **kwargs: jobs.start_action(plugin_id, *args, **kwargs),
                 cache=DatabaseCache(db, plugin_id),
+                store=DatabaseStore(db, plugin_id),
+                settings=lambda: options.values(plugin_id),
+                ping=plugin_pings.ping,
             )
 
         plugins = PluginManager(
@@ -134,6 +141,7 @@ class Runtime:
             disabled=settings.plugins.disabled,
             directory=settings.plugins.directory,
         )
+        options = PluginOptions(db, audit, plugins)
         inventory = InventoryService(plugins, db, audit, secrets)
         pings = PingMonitor(inventory)
         host_use = HostUse(db, audit, plugins, inventory)
@@ -199,6 +207,7 @@ class Runtime:
             host_refresh,
             plugin_refresh,
             domains,
+            options,
         )
 
     async def start(self) -> None:
@@ -209,6 +218,7 @@ class Runtime:
         await self.auth.init()
         await self.host_use.load()
         await self.plugin_refresh.load()
+        await self.plugin_options.load()
         await purge(self.db)
         await self.plugin_switch.load()
         await self.plugins.load_all()

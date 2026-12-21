@@ -61,7 +61,7 @@ SYSTEM = ["/plugins", "/activity", "/audit", "/settings"]
 def test_each_user_has_their_own_order_of_the_sidebar(setup_client: TestClient) -> None:
     client = setup_client
     login(client, "reader", READER_PASSWORD)  # read-only is enough
-    own = ["/plugins/apt", "/plugins/proxmox"]
+    own = ["/plugins/apt", "/plugins/proxmox", "/plugins/msft_dns"]
     usual = ["/", "/hosts", "/workflows", "/jobs", *own]
     assert _sidebar(client) == [*usual, "/plugins", "/activity"]
     # Entries stay in their section, and the dashboard and System stay as they are. One

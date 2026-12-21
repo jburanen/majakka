@@ -3,6 +3,16 @@
 {% from "_tables.html" import table_head with context %}
 {% from "_macros.html" import errors as error_list %}
 {% block title %}Plugin: {{ m.long_name }} · Majakka{% endblock %}
+{% macro option(f) %}
+{% set name = 'option-' ~ f.name %}{% set value = options.get(f.name) %}
+<div class="field{% if f.type == 'bool' %} bool{% endif %}">
+  {% if f.type == 'bool' %}<label><input type="checkbox" name="{{ name }}"{% if value %} checked{% endif %}> {{ f.label }}</label>
+  {% else %}<label for="f-{{ name }}">{{ f.label }}{% if f.required %} <span class="req">*</span>{% endif %}</label>
+  {% if f.type == 'select' %}<select id="f-{{ name }}" name="{{ name }}">{% for key, label in f.choices.items() %}<option value="{{ key }}"{% if key == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select>
+  {% else %}<input id="f-{{ name }}" type="{{ 'number' if f.type == 'number' else 'text' }}" name="{{ name }}" value="{{ '' if value is none else value }}" placeholder="{{ f.placeholder }}" autocomplete="off"{% if f.min is not none %} min="{{ f.min }}"{% endif %}{% if f.max is not none %} max="{{ f.max }}"{% endif %}>{% endif %}
+  {% endif %}
+  {% if f.help %}<p class="help">{{ f.help }}</p>{% endif %}</div>
+{% endmacro %}
 {% block content %}
 <div class="page-head">{{ crumbs('Settings' if back and back.href == '/plugins/' ~ m.id else m.long_name, '/plugins', 'Plugins') }}</div>
 {{ error_list(errors) }}
@@ -25,11 +35,14 @@
 <section class="card compact">
   <h2>Settings</h2>
   {% if not loaded %}<p class="muted">This plugin is not in use now. Any settings are here once it is enabled and loaded.</p>
-  {% elif not m.uses_hosts %}<p class="muted">This plugin has no settings.</p>
+  {% elif not m.uses_hosts and not m.settings %}<p class="muted">This plugin has no settings.</p>
   {% else %}
   {% if principal.can_write(m.id) %}
   <form method="post" action="/plugins/{{ m.id }}/settings">
     <input type="hidden" name="csrf" value="{{ csrf }}">
+    {% if m.settings %}<input type="hidden" name="options" value="yes">{% endif %}
+    {% for f in m.settings %}{{ option(f) }}{% endfor %}
+    {% if m.uses_hosts %}
     <div class="field"><label for="f-tag">Tag that claims hosts</label>
       <input id="f-tag" type="text" name="tag" value="{{ tag }}" maxlength="64" placeholder="{{ m.default_tag or '' }}">
       <p class="help">The plugin may use every host with this tag. Leave it empty to only choose hosts one by one, on the host.
@@ -42,13 +55,18 @@
         <code class="nowrap">0 */6 * * *</code> is every 6 hours, in the time zone {{ time_zone }}. At least {{ min_minutes }} minutes apart.
         {% if not errors %}Next: {{ next_refresh | local_time }}.{% endif %}</p></div>
     {% endif %}
+    {% endif %}
     <p class="actions"><button type="submit">Save</button> <a href="/plugins">Cancel</a></p>
   </form>
-  {% else %}<p>Tag that claims hosts: {% if tag %}<span class="tag">{{ tag }}</span>{% else %}<span class="muted">none</span>{% endif %}</p>
-  {% if m.refresh %}<p>Refresh: {% if refresh %}<code>{{ refresh }}</code> ({{ time_zone }}){% else %}with the hosts{% endif %}. Next: {{ next_refresh | local_time }}.</p>{% endif %}{% endif %}
+  {% else %}
+  {% for f in m.settings %}<p>{{ f.label }}: {% set value = options.get(f.name) %}{% if f.type == 'bool' %}{{ 'yes' if value else 'no' }}{% elif value is none or value == '' %}<span class="muted">none</span>{% else %}{{ f.choices.get(value, value) }}{% endif %}</p>{% endfor %}
+  {% if m.uses_hosts %}<p>Tag that claims hosts: {% if tag %}<span class="tag">{{ tag }}</span>{% else %}<span class="muted">none</span>{% endif %}</p>
+  {% if m.refresh %}<p>Refresh: {% if refresh %}<code>{{ refresh }}</code> ({{ time_zone }}){% else %}with the hosts{% endif %}. Next: {{ next_refresh | local_time }}.</p>{% endif %}{% endif %}{% endif %}
+  {% if m.uses_hosts %}
   <h2>Hosts in use ({{ hosts | length }})</h2>
   {% if hosts %}<p>{% for h in hosts %}<span class="tag">{{ h.name }}</span>{% endfor %}</p>
   {% else %}<p class="muted">None yet.</p>{% endif %}
+  {% endif %}
   {% endif %}
 </section>
 {% endblock %}

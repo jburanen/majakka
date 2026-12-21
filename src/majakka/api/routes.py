@@ -77,6 +77,7 @@ async def list_plugins(rt: RuntimeDep) -> dict[str, Any]:
                 "health": await p.instance.health(),
                 "tag": rt.host_use.tag(p.id) or None,
                 "refresh_schedule": rt.plugin_refresh.schedule(p.id) or None,
+                "current_settings": rt.plugin_options.values(p.id),
             }
             for p in rt.plugins.plugins.values()
         ],
@@ -129,6 +130,25 @@ async def set_plugin_refresh(
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
     return {"schedule": rt.plugin_refresh.schedule(plugin_id) or None}
+
+
+class PluginSettingsRequest(BaseModel):
+    settings: dict[str, str | int | bool]  # those that are left out get their default
+
+
+@router.put("/plugins/{plugin_id}/settings")
+async def set_plugin_settings(
+    plugin_id: str, body: PluginSettingsRequest, rt: RuntimeDep
+) -> dict[str, Any]:
+    """The settings that the plugin itself has, see ``settings`` in its manifest."""
+    loaded = rt.plugins.plugins.get(plugin_id)
+    if loaded is None or not loaded.instance.manifest.settings:
+        raise HTTPException(404, "plugin not found, or it has no settings of its own")
+    try:
+        await rt.plugin_options.save(plugin_id, body.settings)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return {"settings": rt.plugin_options.values(plugin_id)}
 
 
 class EnabledRequest(BaseModel):

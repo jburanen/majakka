@@ -1,8 +1,11 @@
-"""A plugin's cache: ``ctx.cache``. Part of the public plugin API.
+"""A plugin's cache and store: ``ctx.cache`` and ``ctx.store``. Part of the public plugin API.
 
-For data that can be read again from where it came from, such as a list of installed
+The cache is for data that can be read again from where it came from, such as a list of installed
 packages. It survives a restart, but Majakka may delete entries: never keep the only
 copy of something here, and never a secret.
+
+The store is for the little that cannot be read again, such as what users chose on the pages of the
+plugin, or when something was last seen. Majakka never deletes it, and it is not for secrets either.
 """
 
 from __future__ import annotations
@@ -29,6 +32,10 @@ class PluginCache(Protocol):
     async def delete(self, key: str) -> None: ...
 
     async def keys(self) -> list[str]: ...
+
+
+class PluginStore(PluginCache, Protocol):
+    """Works the same, but keeps everything until the plugin deletes it."""
 
 
 class MemoryCache:

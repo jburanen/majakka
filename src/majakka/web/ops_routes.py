@@ -15,7 +15,7 @@ from majakka.core.dashboard import ACTIVE, HOSTS
 from majakka.core.db import JobRecord
 from majakka.core.host_keys import KeySource
 from majakka.core.models import Host
-from majakka.core.plugins import PluginManifest, PluginTier
+from majakka.core.plugins import FieldType, PluginManifest, PluginTier
 from majakka.core.runtime import Runtime
 from majakka.core.schedule import MIN_MINUTES
 from majakka.web import render
@@ -240,7 +240,11 @@ async def plugin_extra_page(
 
 
 async def _settings_page(
-    request: Request, plugin_id: str, given: dict[str, str] | None = None, error: str = ""
+    request: Request,
+    plugin_id: str,
+    given: dict[str, str] | None = None,
+    error: str = "",
+    options: dict[str, str | bool] | None = None,
 ) -> Response:
     rt, given = _rt(request), given or {}
     found = rt.plugins.found.get(plugin_id)
@@ -257,6 +261,7 @@ async def _settings_page(
         # What was entered, to correct it, or else what is saved.
         tag=given.get("tag", rt.host_use.tag(plugin_id)),
         refresh=given.get("refresh", rt.plugin_refresh.schedule(plugin_id)),
+        options=rt.plugin_options.values(plugin_id) if options is None else options,
         next_refresh=rt.plugin_refresh.next_run(plugin_id),
         host_refresh=rt.system.host_refresh,
         time_zone=rt.system.time_zone,
@@ -278,18 +283,31 @@ async def plugin_settings(request: Request, plugin_id: str, principal: Reader) -
 async def save_plugin_settings(request: Request, plugin_id: str, _: Writer) -> Response:
     await verify_csrf(request)
     rt = _rt(request)
-    manifest = rt.plugins.host_users().get(plugin_id)
-    if manifest is None:
+    loaded = rt.plugins.plugins.get(plugin_id)
+    manifest = loaded.instance.manifest if loaded else None
+    if manifest is None or not (manifest.uses_hosts or manifest.settings):
         raise HTTPException(404, "plugin not found, or it has no settings")
     form = await request.form()
-    given = {k: str(form[k]) for k in ("tag", "refresh") if k in form}
+    names = ("tag", "refresh") if manifest.uses_hosts else ()
+    given = {k: str(form[k]) for k in names if k in form}
+    options: dict[str, str | bool] | None = None
+    if "options" in form:  # an unchecked box is not in the form, so this says that they are there
+        options = {
+            f.name: name in form if f.type is FieldType.BOOL else str(form.get(name, ""))
+            for f in manifest.settings
+            if (name := f"option-{f.name}")
+        }
     try:
+        if options is not None:
+            rt.plugin_options.check(plugin_id, options)
         rt.plugin_refresh.check(given.get("refresh", ""))  # before anything is saved
         if "tag" in given:
             await rt.host_use.save_tag(plugin_id, given["tag"])
         if "refresh" in given and manifest.refresh:
             await rt.plugin_refresh.save(plugin_id, given["refresh"])
+        if options is not None:
+            await rt.plugin_options.save(plugin_id, options)
     except ValueError as exc:
-        return await _settings_page(request, plugin_id, given, str(exc))
+        return await _settings_page(request, plugin_id, given, str(exc), options)
     flash(request, f"Saved {manifest.long_name}.", "success")
     return RedirectResponse("/plugins", 303)

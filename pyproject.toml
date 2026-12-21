@@ -63,6 +63,7 @@ majakka = "majakka.cli:main"
 static_inventory = "majakka.plugins.static_inventory:StaticInventoryPlugin"
 apt = "majakka.plugins.apt:AptPlugin"
 proxmox = "majakka.plugins.proxmox:ProxmoxPlugin"
+msft_dns = "majakka.plugins.msft_dns:MsftDnsPlugin"
 
 [tool.hatch.version]
 path = "src/majakka/__init__.py"

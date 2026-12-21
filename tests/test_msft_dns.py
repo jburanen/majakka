@@ -1,0 +1,753 @@
+"""The Windows DNS plugin, with a DNS server that answers as the scripts in server.py do.
+See test_msft_dns_scripts.py for the scripts themselves."""
+
+from __future__ import annotations
+
+import base64
+import html
+import json
+import re
+from collections.abc import Iterator
+from datetime import UTC, date, datetime, timedelta
+from typing import Any
+from urllib.parse import quote
+
+import pytest
+from fastapi.testclient import TestClient
+from httpx import Response
+
+from conftest import ADMIN_PASSWORD, csrf_from, login
+from majakka.config import Settings
+from majakka.core.db import PluginCacheRecord, PluginStoreRecord
+from majakka.core.inventory import HostSpec
+from majakka.core.ping import PingUnavailableError
+from majakka.core.plugin_cache import purge
+from majakka.core.plugins import PluginManifest, PluginTier
+from majakka.core.runtime import Runtime
+from majakka.core.transport import CommandResult, LoginRefusedError
+from majakka.main import create_app
+from majakka.plugins.msft_dns import MsftDnsPlugin, checks
+from majakka.plugins.msft_dns.server import (
+    CHANGE,
+    Entry,
+    ServerState,
+    Zone,
+    entry_id,
+    entry_name,
+    entry_value,
+    identity,
+    new_zone,
+)
+
+HOST = {
+    "id": "dns1",
+    "name": "dns1",
+    "address": "192.0.2.53",
+    "os_type": "windows",
+    "ping": False,
+    "tags": ["msft-dns"],
+    "settings": {"username": "EXAMPLE\\majakka", "password": "windows-password"},
+}
+UP, DOWN = "192.0.2.10", "192.0.2.11"  # see no_real_ping in conftest.py
+Row = tuple[str, str, str]
+
+
+class Dns:
+    """The server: zone -> its entries, as name, type, value -> TTL."""
+
+    def __init__(self) -> None:
+        self.zones: dict[str, dict[Row, int]] = {
+            "example.lan": {
+                ("@", "SOA", "dc1.example.lan. admin.example.lan. 7"): 3600,
+                ("web", "A", UP): 3600,
+                ("db", "A", DOWN): 600,
+                ("www", "CNAME", "web.example.lan."): 3600,
+                ("note", "TXT", "<b>hi</b>"): 3600,
+            },
+            "2.0.192.in-addr.arpa": {("10", "PTR", "web.example.lan."): 3600},
+        }
+        self.kinds: dict[str, str] = {}
+        self.orders: list[dict[str, Any]] = []
+        self.error: Exception | None = None  # when it connects
+        self.refuses = ""  # changes, with this text
+        self.unreadable = ""  # a zone
+
+    async def __aenter__(self) -> Dns:
+        return self
+
+    async def __aexit__(self, *exc: object) -> None: ...
+
+    async def run(self, command: str, *, timeout: float = 300, sudo: bool = False) -> CommandResult:
+        found = re.match(r"\$given = '([A-Za-z0-9+/=]*)'\n", command)
+        assert found, command[:200]
+        order = json.loads(base64.b64decode(found[1]))
+        if command.endswith(CHANGE):
+            answers = self.change(order)
+        else:
+            answers = [{"zone": self.zone(z)} for z in self.zones if order["zones"] in ([], [z])]
+        done = answers if answers and "error" in answers[-1] else [*answers, {"done": True}]
+        return CommandResult(0, "\n".join(json.dumps(a) for a in done), "")
+
+    def zone(self, name: str) -> dict[str, Any]:
+        bad = name == self.unreadable
+        return {
+            "name": name,
+            "kind": self.kinds.get(name, "Primary"),
+            "integrated": True,
+            "scope": "Domain",
+            "updates": "Secure",
+            "read_only": False,
+            "problem": "The zone is not loaded." if bad else "",
+            "entries": []
+            if bad
+            else [
+                {"name": n, "type": t, "value": v, "ttl": ttl, "dynamic": n == "db"}
+                for (n, t, v), ttl in self.zones[name].items()
+            ],
+        }
+
+    def change(self, order: dict[str, Any]) -> list[dict[str, Any]]:
+        self.orders.append(order)
+        if self.refuses:
+            return [{"error": self.refuses}]
+        do, name = order["do"], order["zone"]
+        if do == "add_zone":
+            self.zones[name] = {}
+        elif do == "remove_zone":
+            del self.zones[name]
+        elif do == "remove":
+            answers = []
+            for e in order["entries"]:
+                key, what = (e["name"], e["type"], e["value"]), f"{e['name']} {e['type']}"
+                there = self.zones[name].pop(key, None) is not None
+                answers.append({"removed": what} if there else {"kept": what, "reason": "gone."})
+            return answers
+        else:
+            if do == "edit":
+                old = order["old"]
+                del self.zones[name][(old["name"], old["type"], old["value"])]
+            value = " ".join(str(v) for v in order["fields"].values())
+            self.zones[name][(order["name"], order["type"], value)] = order["ttl"] or 3600
+        return []
+
+
+def _rt(client: TestClient) -> Runtime:
+    return client.app.state.runtime  # type: ignore[attr-defined,no-any-return]
+
+
+def _plugin(client: TestClient) -> MsftDnsPlugin:
+    plugin = _rt(client).plugins.get("msft_dns")
+    assert isinstance(plugin, MsftDnsPlugin)
+    return plugin
+
+
+def _call(client: TestClient, function: Any, *args: Any) -> Any:
+    return client.portal.call(function, *args)  # type: ignore[union-attr]
+
+
+@pytest.fixture
+def dns(setup_client: TestClient, monkeypatch: pytest.MonkeyPatch) -> Iterator[Dns]:
+    found = Dns()
+
+    async def open_(_: Any) -> Dns:
+        if found.error:
+            raise found.error
+        return found
+
+    monkeypatch.setattr(_rt(setup_client).transports, "open", open_)
+    yield found
+
+
+@pytest.fixture
+def ready(client: TestClient, dns: Dns) -> TestClient:
+    """With the host, after it was read and pinged once."""
+    r = client.post("/api/hosts", json=HOST)
+    assert r.status_code == 201, r.text
+    _read(client)
+    _ping(client)
+    return client
+
+
+def _run(client: TestClient, action: str, **inputs: Any) -> Any:
+    host = _rt(client).inventory.get("dns1")
+    return _call(client, _plugin(client).run_action, action, host, inputs)
+
+
+def _read(client: TestClient) -> None:
+    result = _run(client, "list")
+    assert result.ok, result
+
+
+def _ping(client: TestClient) -> None:
+    _call(client, _plugin(client)._ping_once)
+
+
+def _panel(client: TestClient, panel: str, **view: str) -> str:
+    r = client.get(f"/dashboard/panels/msft_dns/{panel}", params=view)
+    assert r.status_code == 200 and "could not be loaded" not in r.text, r.text
+    return r.text
+
+
+def _entries(client: TestClient, zone: str = "example.lan") -> str:
+    return _panel(client, "entries", host="dns1", zone=zone)
+
+
+def _text(page: str) -> str:
+    return html.unescape(" ".join(re.sub(r"<[^>]+>", " ", page).split()))
+
+
+def _row(page: str, *words: str) -> str:
+    """The row of a table with all of these words."""
+    rows = [r for r in re.findall(r"<tr>.*?</tr>", page, re.DOTALL) if "<td" in r]
+    found = [r for r in rows if all(f">{w}<" in r for w in words)]
+    assert len(found) == 1, (words, rows)
+    return found[0]
+
+
+def _dot(row: str) -> tuple[str, str] | None:
+    """The bubble in a row: its colour, and what it says."""
+    found = re.search(r'<span class="dot (\w+)" role="img" title="([^"]*)"', row)
+    return (found[1], html.unescape(found[2])) if found else None
+
+
+def _press(client: TestClient, panel: str, action: str, **params: str) -> Any:
+    data = {"csrf": csrf_from(client, "/hosts"), "params": json.dumps(params)}
+    r: Response = client.post(f"/dashboard/panels/msft_dns/{panel}/actions/{action}", data=data)
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def _job(client: TestClient, body: dict[str, Any]) -> dict[str, Any]:
+    assert body["ok"], body
+
+    async def settle() -> None:
+        for task in list(_rt(client).jobs._tasks):
+            await task
+
+    _call(client, settle)
+    (step,) = client.get(f"/api/jobs/{body['toast']['job']}").json()["results"]["steps"]
+    return step["hosts"]["dns1"]  # type: ignore[no-any-return]
+
+
+def _id(name: str, type_: str, value: str, zone: str = "example.lan") -> str:
+    return entry_id(identity(zone, name, type_, value))
+
+
+HERE = {"host": "dns1", "zone": "example.lan"}
+
+
+# ------------------------------------------------------------------ what is shown
+def test_it_is_a_core_plugin(client: TestClient) -> None:
+    loaded = _rt(client).plugins.plugins["msft_dns"]
+    m = loaded.instance.manifest
+    assert loaded.tier is PluginTier.CORE
+    assert (m.short_name, m.long_name) == ("msft-dns", "Windows DNS")
+    assert m.log_name("add_entry") == "msft-dns.add_entry"
+    page = client.get("/plugins/msft_dns")
+    assert page.status_code == 200 and "Windows DNS" in page.text
+    assert "No DNS servers yet" in _panel(client, "zones")
+
+
+def test_zones_and_entries(ready: TestClient) -> None:
+    zones = _panel(ready, "zones")
+    row = _row(zones, "example.lan")
+    assert "/plugins/msft_dns/pages/zone?host=dns1&amp;zone=example.lan" in row
+    assert "Active Directory (domain)" in row and "2 of 3" in row and "warning" in row
+    assert "1 of 1" in _row(zones, "2.0.192.in-addr.arpa", "Primary, reverse")
+    assert _text(_row(_panel(ready, "servers"), "dns1")).startswith("dns1 2 6")
+    page = _entries(ready)
+    assert "Primary zone on dns1, kept in Active Directory (domain)." in _text(page)
+    assert "&lt;b&gt;hi&lt;/b&gt;" in page
+    assert "Edit www CNAME" in page and "Edit @ SOA" not in page and "Remove @ SOA" not in page
+    for address in ("zone?host=dns1&zone=example.lan", f"entry?{_link('db', 'A', DOWN)}"):
+        assert ready.get(f"/plugins/msft_dns/pages/{address}").status_code == 200
+
+
+def _link(name: str, type_: str, value: str) -> str:
+    return f"host=dns1&zone=example.lan&entry={_id(name, type_, value)}"
+
+
+def test_readers_change_nothing(reader_client: TestClient, dns: Dns) -> None:
+    host = _call(reader_client, _add_host, _rt(reader_client))
+    assert host.id == "dns1"
+    _read(reader_client)
+    page = _entries(reader_client)
+    assert "data-action" not in page and "web.example.lan." in page
+    assert "<form" not in _panel(reader_client, "add_entry", **HERE)
+    data = {"csrf": csrf_from(reader_client, "/hosts"), "params": json.dumps(HERE)}
+    url = "/dashboard/panels/msft_dns/entries/actions/ping_off"
+    assert reader_client.post(url, data=data).status_code == 403
+
+
+async def _add_host(rt: Runtime) -> Any:
+    return await rt.inventory.create(HostSpec.model_validate(HOST))
+
+
+def test_what_is_not_there(ready: TestClient) -> None:
+    assert "There is no such DNS server." in _panel(ready, "entries", host="x", zone="example.lan")
+    assert "&lt;b&gt;" in _panel(ready, "entries", host="dns1", zone="<b>")
+    assert "no longer there" in _panel(ready, "entry", **HERE, entry="nope")
+
+
+# ------------------------------------------------------------------ ping
+def test_bubbles(ready: TestClient) -> None:
+    page = _entries(ready)
+    assert _dot(_row(page, "web", "A")) == ("ok", f"{UP} answers in 1.2 ms")
+    assert _dot(_row(page, "www", "CNAME")) == ("ok", f"{UP} answers in 1.2 ms")  # what it is for
+    down = _row(page, "db", "A")
+    assert _dot(down) == ("critical", f"{DOWN}: No reply") and ">never<" in down
+    assert _dot(_row(page, "note", "TXT")) is None
+    page = _entries(ready, "2.0.192.in-addr.arpa")
+    assert _dot(_row(page, "10", "PTR")) == ("ok", f"{UP} answers in 1.2 ms")
+
+
+def test_when_it_last_answered(
+    ready: TestClient, settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert checks.short_date(date(2026, 3, 9)) == "26/3/9"
+    assert checks.short_date(date(2026, 12, 31)) == "26/12/31"
+
+    async def silent(address: str) -> tuple[float | None, str]:
+        return None, "No reply"
+
+    monkeypatch.setattr("majakka.core.ping.ping", silent)
+    then = datetime(2026, 3, 9, 12, tzinfo=UTC)
+    _plugin(ready)._checks._last[UP] = then
+    _ping(ready)
+    row = _row(_entries(ready), "web", "A")
+    assert _dot(row) == ("critical", f"{UP}: No reply") and ">26/3/9<" in row
+
+    # It is kept, also after a restart, and the caches being emptied.
+    async def stored() -> Any:
+        async with _rt(ready).db.session() as s:
+            return await s.get(PluginStoreRecord, ("msft_dns", "replies"))
+
+    assert _call(ready, stored).value == {UP: "2026-03-09T12:00:00+00:00"}
+    fresh = checks.Checks(_plugin(ready).ctx)
+    _call(ready, fresh.load)
+    assert fresh.get(UP).last == then
+
+
+def test_old_replies_are_forgotten_with_the_entry(ready: TestClient, dns: Dns) -> None:
+    assert _plugin(ready)._checks.get(UP).last
+    dns.zones["example.lan"].pop(("web", "A", UP))
+    dns.zones["2.0.192.in-addr.arpa"].clear()
+    _read(ready)
+    _ping(ready)
+    assert not _plugin(ready)._checks.get(UP).last
+
+
+def test_ping_can_be_off_for_an_entry(ready: TestClient, dns: Dns) -> None:
+    chosen = f"db A {DOWN}\nwww CNAME web.example.lan."
+    assert _press(ready, "entries", "ping_off", **HERE, selected=chosen)["ok"]
+    _ping(ready)
+    page = _entries(ready)
+    assert ">off<" in _row(page, "db", "A") and ">off<" in _row(page, "www", "CNAME")
+    assert _dot(_row(page, "web", "A")) and "1 of 1" in _row(_panel(ready, "zones"), "example.lan")
+    assert _plugin(ready)._checks.get(DOWN).reply is None
+
+    # DHCP gives it another address: the choice stays.
+    del dns.zones["example.lan"]["db", "A", DOWN]
+    dns.zones["example.lan"]["db", "A", "192.0.2.77"] = 600
+    _read(ready)
+    assert ">off<" in _row(_entries(ready), "db", "192.0.2.77")
+    # Another entry with that name is not the same one.
+    dns.zones["example.lan"]["www", "A", "192.0.2.78"] = 600
+    _read(ready)
+    assert ">off<" not in _row(_entries(ready), "www", "A")
+
+    assert _press(ready, "entries", "ping_on", **HERE, selected="db A 192.0.2.77")["ok"]
+    assert ">off<" not in _row(_entries(ready), "db", "A")
+
+
+def test_ping_can_be_off_for_a_zone(ready: TestClient) -> None:
+    body = _press(ready, "zones", "ping_off", selected="example.lan on dns1")
+    assert body["toast"]["message"] == "1 zone will not be pinged."
+    _ping(ready)
+    assert ">off<" in _row(_panel(ready, "zones"), "example.lan")
+    page = _entries(ready)
+    assert "Its entries are not pinged." in page and ">off<" in _row(page, "web", "A")
+    assert _dot(_row(_entries(ready, "2.0.192.in-addr.arpa"), "10", "PTR"))
+
+    async def saved() -> Any:  # as after a restart
+        other = MsftDnsPlugin(_plugin(ready).ctx)
+        await other.setup()
+        await other.teardown()
+        return other._off["dns1"].zones
+
+    assert _call(ready, saved) == {"example.lan"}
+    assert _press(ready, "entries", "ping_on", **HERE)["ok"]  # the button on its page
+    assert ">off<" not in _panel(ready, "zones")
+
+
+def test_ping_can_be_off_for_the_plugin(ready: TestClient, reader_client: TestClient) -> None:
+    c = ready
+    _login_admin(c)
+    page = c.get("/plugins/msft_dns/settings").text
+    assert re.search(r'name="option-ping" checked> Ping the entries', page)
+    data = {"csrf": csrf_from(c, "/hosts"), "options": "yes", "tag": "msft-dns", "refresh": ""}
+    assert c.post("/plugins/msft_dns/settings", data=data).status_code == 200
+    assert not re.search(r'name="option-ping" checked', c.get("/plugins/msft_dns/settings").text)
+    _ping(c)
+    assert _plugin(c)._checks.get(UP).reply is None
+    page = _entries(c)
+    assert "Last reply" not in page and 'class="dot' not in page and "ping_off" not in page
+    assert "ping_off" not in _panel(c, "zones")
+    assert "Ping it" not in _panel(c, "add_entry", **HERE)
+    (entry,) = c.get("/api/audit", params={"area": "settings"}).json()["entries"]
+    assert entry["subject"] == "Settings of plugin msft-dns"
+    data["option-ping"] = "on"
+    c.post("/plugins/msft_dns/settings", data=data)
+    _ping(c)
+    assert _dot(_row(_entries(c), "web", "A"))
+
+
+def _login_admin(client: TestClient) -> None:
+    client.cookies.clear()
+    login(client, "admin", ADMIN_PASSWORD)
+
+
+def _state(*zones: Zone) -> ServerState:
+    return ServerState(address="x", read_at=datetime.now(UTC), zones=list(zones))
+
+
+def test_what_an_entry_stands_for() -> None:
+    def e(name: str, type_: str, value: str) -> Entry:
+        return Entry(name=name, type=type_, value=value, ttl=60)
+
+    given = [
+        (e("web", "A", "192.0.2.1"), "192.0.2.1"),
+        (e("six", "AAAA", "2001:db8::1"), "2001:db8::1"),
+        (e("alias", "CNAME", "Web.example.lan."), "192.0.2.1"),
+        (e("again", "CNAME", "alias.example.lan."), "192.0.2.1"),
+        (e("a", "CNAME", "b.example.lan."), "a.example.lan"),  # in a circle
+        (e("b", "CNAME", "a.example.lan."), "b.example.lan"),
+        (e("out", "CNAME", "www.example.com."), "www.example.com"),
+        (e("@", "MX", "10 web.example.lan."), "192.0.2.1"),
+        (e("_ldap._tcp", "SRV", "0 100 389 web.example.lan."), "192.0.2.1"),
+        (e("@", "NS", "web.example.lan."), "192.0.2.1"),
+        (e("local", "A", "127.0.0.1"), None),  # that would be Majakka itself
+        (e("none", "A", "0.0.0.0"), None),
+        (e("@", "TXT", "web.example.lan."), None),
+        (e("@", "SOA", "web.example.lan. admin. 1"), None),
+        (e("none", "MX", "0 ."), None),
+    ]
+    reverse = [
+        ("2.0.192.in-addr.arpa", e("7", "PTR", "x."), "192.0.2.7"),
+        ("192.in-addr.arpa", e("7.2.0", "PTR", "x."), "192.0.2.7"),
+        ("2.0.192.in-addr.arpa", e("@", "PTR", "x."), None),
+        ("8.b.d.0.1.0.0.2.ip6.arpa", e(".".join("1" + "0" * 23), "PTR", "x."), "2001:db8::1"),
+    ]
+    names = dict.fromkeys(z for z, _, _ in reverse)
+    state = _state(
+        Zone(name="example.lan", kind="Primary", entries=[x for x, _ in given]),
+        *(
+            Zone(name=n, kind="Primary", entries=[x for z, x, _ in reverse if z == n])
+            for n in names
+        ),
+    )
+    found = checks.addresses(state)
+    for zone, x, expected in [("example.lan", *g) for g in given] + reverse:
+        address = found.get(_id(x.name, x.type, x.value, zone))
+        if x.name in ("a", "b"):
+            assert address in ("a.example.lan", "b.example.lan")
+        else:
+            assert address == expected, x
+
+
+# ------------------------------------------------------------------ changes
+def test_add_an_entry(ready: TestClient, dns: Dns) -> None:
+    form = _panel(ready, "add_entry", **HERE)
+    assert 'data-field="ping" checked' in form
+    given = {"hostname": "new.example.lan", "type": "A", "value": " 192.0.2.20 ", "ttl": "120"}
+    done = _job(ready, _press(ready, "add_entry", "add_entry", **HERE, **given, ping="true"))
+    assert done["ok"] and done["message"] == "Added new A 192.0.2.20 to example.lan."
+    assert dns.zones["example.lan"]["new", "A", "192.0.2.20"] == 120
+    assert "192.0.2.20" in _entries(ready)  # read again at once
+    given = {"hostname": "", "type": "MX", "value": "10 web", "ttl": ""}
+    done = _job(ready, _press(ready, "add_entry", "add_entry", **HERE, **given, ping="false"))
+    assert dns.orders[-1]["ttl"] is None and dns.orders[-1]["name"] == "@"
+    assert ">off<" in _row(_entries(ready), "@", "MX", "10 web.example.lan.")
+    log = ready.get("/api/activity", params={"area": "msft-dns"}).json()["entries"]
+    added = [x for x in log if x["action"] == "msft-dns.add_entry"]
+    assert len(added) == 2 and "192.0.2.20" in json.dumps(added)
+
+
+def test_edit_an_entry(ready: TestClient, dns: Dns) -> None:
+    old = _id("db", "A", DOWN)
+    body = _press(ready, "entries", "open", **HERE, entry=old)
+    assert body["href"] == f"/plugins/msft_dns/pages/entry?{_link('db', 'A', DOWN)}"
+    form = _panel(ready, "entry", **HERE, entry=old)
+    assert f'value="{DOWN}"' in form and 'value="600"' in form and "registers this entry" in form
+    _press(ready, "entries", "ping_off", **HERE, selected=f"db A {DOWN}")
+    assert 'data-field="ping">' in _panel(ready, "entry", **HERE, entry=old)
+
+    given = {"hostname": "db2", "value": "192.0.2.30", "ttl": "60", "ping": "false"}
+    body = _press(ready, "entry", "edit_entry", **HERE, entry=old, **given)
+    assert body["href"] == "/plugins/msft_dns/pages/zone?host=dns1&zone=example.lan"
+    done = _job(ready, body)
+    assert done["ok"], done
+    assert dns.orders[-1]["old"] == {"name": "db", "type": "A", "value": DOWN}
+    assert ("db", "A", DOWN) not in dns.zones["example.lan"]
+    assert dns.zones["example.lan"]["db2", "A", "192.0.2.30"] == 60
+    assert ">off<" in _row(_entries(ready), "db2", "A")  # still
+
+    # Without a change for the server, only the ping is saved.
+    new, before = _id("db2", "A", "192.0.2.30"), len(dns.orders)
+    given["ping"] = "true"
+    assert _press(ready, "entry", "edit_entry", **HERE, entry=new, **given)["ok"]
+    assert len(dns.orders) == before and ">off<" not in _row(_entries(ready), "db2", "A")
+
+
+def test_remove_entries(ready: TestClient, dns: Dns) -> None:
+    one = _press(ready, "entries", "remove_entries", **HERE, entry=_id("web", "A", UP))
+    assert _job(ready, one)["message"] == "Removed web A."
+    _press(ready, "entries", "ping_off", **HERE, selected=f"db A {DOWN}")
+    chosen = f"db A {DOWN}\nnote TXT <b>hi</b>"
+    del dns.zones["example.lan"]["note", "TXT", "<b>hi</b>"]  # by someone else
+    done = _job(ready, _press(ready, "entries", "remove_entries", **HERE, selected=chosen))
+    assert not done["ok"] and "Removed 1 of 2 entries. note TXT was not removed" in done["message"]
+    assert "note TXT was not removed: gone." in _entries(ready)
+    assert not _plugin(ready)._off["dns1"].entries
+    soa = "@ SOA dc1.example.lan. admin.example.lan. 7"
+    body = _press(ready, "entries", "remove_entries", **HERE, selected=soa)
+    assert not body["ok"] and "cannot be removed" in body["toast"]["message"]
+    left = [e[1] for e in dns.zones["example.lan"]]
+    assert left == ["SOA", "CNAME"]
+
+
+def test_add_and_remove_zones(ready: TestClient, dns: Dns) -> None:
+    given = {"host": "dns1", "domain": "198.51.100.0/24", "storage": "domain", "updates": "secure"}
+    assert _job(ready, _press(ready, "add_zone", "add_zone", **given))["ok"]
+    zone = "100.51.198.in-addr.arpa"
+    assert dns.orders[-1] == {
+        "do": "add_zone",
+        "zone": zone,
+        "scope": "Domain",
+        "updates": "Secure",
+    }
+    page = _panel(ready, "zones")
+    assert f"{zone}<" in page and "all DNS servers that have it" in page
+    body = _press(ready, "add_zone", "add_zone", **{**given, "storage": "file"})
+    assert not body["ok"] and "Active Directory" in body["toast"]["message"]
+
+    _press(ready, "zones", "ping_off", selected=f"{zone} on dns1")
+    assert _job(ready, _press(ready, "zones", "remove_zone", host="dns1", zone=zone))["ok"]
+    assert zone not in dns.zones and zone not in _panel(ready, "zones")
+    assert not _plugin(ready)._off["dns1"].zones
+
+
+def test_only_primary_zones_can_be_changed(ready: TestClient, dns: Dns) -> None:
+    dns.kinds["example.lan"] = "Secondary"
+    _read(ready)
+    page = _entries(ready)
+    assert "read-only here" in page and "remove_entries" not in page and "Edit web" not in page
+    assert "cannot be added" in _panel(ready, "add_entry", **HERE)
+    body = _press(ready, "entries", "remove_entries", **HERE, entry=_id("web", "A", UP))
+    assert not body["ok"] and dns.orders == []
+
+
+def test_workflows(ready: TestClient, dns: Dns) -> None:
+    offered = {
+        a["short_name"] for a in ready.get("/api/actions").json() if a["plugin"] == "msft_dns"
+    }
+    assert offered == {"list", "add_entry", "remove_entry", "add_zone"}
+    given = {"domain": "example.lan", "hostname": "app", "type": "CNAME", "value": "web"}
+    assert _run(ready, "add_entry", **given).ok
+    assert ("app", "CNAME", "web.example.lan.") in dns.zones["example.lan"]
+    assert _run(ready, "remove_entry", **given).ok
+    assert ("app", "CNAME", "web.example.lan.") not in dns.zones["example.lan"]
+
+
+# ------------------------------------------------------------------ what goes wrong
+def test_the_server_refuses(ready: TestClient, dns: Dns) -> None:
+    dns.refuses = "Failed to create resource record <x>."
+    given = {"hostname": "x", "type": "A", "value": "192.0.2.20", "ttl": ""}
+    done = _job(ready, _press(ready, "add_entry", "add_entry", **HERE, **given))
+    assert not done["ok"] and done["message"] == dns.refuses
+    assert "resource record &lt;x&gt;." in _entries(ready)  # until something else is done
+    dns.refuses = ""
+    _read(ready)
+    assert "resource record" not in _entries(ready)
+
+
+def test_no_connection(ready: TestClient, dns: Dns) -> None:
+    dns.error = LoginRefusedError("The machine refused the username or password.")
+    result = _run(ready, "list")
+    assert not result.ok
+    page = _panel(ready, "zones")
+    assert "refused the username" in page and "older" in page and "example.lan" in page
+    dns.error = RuntimeError("password=secret")
+    assert "secret" not in _run(ready, "list").message
+
+
+def test_a_zone_that_cannot_be_read(ready: TestClient, dns: Dns) -> None:
+    dns.unreadable = "example.lan"
+    result = _run(ready, "list")
+    assert not result.ok and "example.lan: The zone is not loaded." in result.output
+    page = _entries(ready)
+    assert "could not be read: The zone is not loaded." in page and UP in page
+
+
+def test_what_was_read_survives_a_restart(ready: TestClient, settings: Settings) -> None:
+    async def again() -> int:
+        other = MsftDnsPlugin(_plugin(ready).ctx)
+        await other.setup()
+        await other.teardown()
+        return len(other._states["dns1"].zones)
+
+    assert _call(ready, again) == 2
+
+
+def test_other_hosts_are_left_alone(ready: TestClient) -> None:
+    ready.put("/api/plugins/msft_dns/tag", json={"tag": "apt"})  # t1 is a Linux host
+    assert "No DNS servers yet" in _panel(ready, "zones")
+
+
+@pytest.mark.parametrize(
+    ("panel", "action", "params"),
+    [
+        ("servers", "list", {"host": "t1"}),
+        ("servers", "list", {}),
+        ("zones", "remove_zone", {"host": "dns1", "zone": "nope.lan"}),
+        ("zones", "ping_off", {"selected": "nope.lan on dns1"}),
+        ("zones", "ping_off", {}),
+        ("entries", "open", {**HERE, "entry": "x"}),
+        ("entries", "remove_entries", {**HERE, "selected": "nope A 1"}),
+        ("entries", "remove_entries", {**HERE, "selected": ""}),
+        ("add_entry", "add_entry", {**HERE, "type": "SOA", "value": "x"}),
+        ("add_entry", "add_entry", {**HERE, "type": "A", "value": "web"}),
+        ("add_entry", "add_entry", {**HERE, "type": "A", "value": UP, "ttl": "-1"}),
+        ("add_entry", "add_entry", {**HERE, "type": "A", "value": UP, "hostname": "a b"}),
+        ("add_zone", "add_zone", {"host": "dns1", "domain": "x y"}),
+        ("add_zone", "add_zone", {"host": "dns1", "domain": "x.lan", "storage": "?"}),
+        ("entry", "edit_entry", {**HERE, "entry": "x", "value": UP, "ttl": "1"}),
+    ],
+)
+def test_what_a_browser_sends_is_checked(
+    ready: TestClient, dns: Dns, panel: str, action: str, params: dict[str, str]
+) -> None:
+    body = _press(ready, panel, action, **params)
+    assert not body["ok"] and body["toast"]["message"], body
+    assert "didn't work" not in body["toast"]["message"]  # not a crash
+    assert dns.orders == []
+
+
+def test_values() -> None:
+    zone = "example.lan"
+    assert entry_value("SRV", "0 100 389 dc1", zone)[1] == {
+        "Priority": 0,
+        "Weight": 100,
+        "Port": 389,
+        "DomainName": "dc1.example.lan.",
+    }
+    assert entry_value("CNAME", "other.example.com", zone)[0] == "other.example.com."
+    for type_, bad in (
+        ("A", "2001:db8::1"),
+        ("AAAA", "192.0.2.1"),
+        ("AAAA", "fe80::1%eth0"),
+        ("MX", "mail"),
+        ("MX", "70000 mail"),
+        ("SRV", "1 2 mail"),
+        ("CNAME", "a..b"),
+        ("CNAME", ""),
+        ("TXT", " "),
+        ("HINFO", "x"),
+    ):
+        with pytest.raises(ValueError):
+            entry_value(type_, bad, zone)
+    with pytest.raises(ValueError, match="full name"):
+        entry_value("PTR", "web", "2.0.192.in-addr.arpa")
+
+
+def test_names() -> None:
+    for given, expected in {
+        "": "@",
+        "Example.lan.": "@",
+        "web.EXAMPLE.lan": "web",
+        "a.b": "a.b",
+        "*": "*",
+        "*.dev": "*.dev",
+        "_ldap._tcp": "_ldap._tcp",
+    }.items():
+        assert entry_name(given, "example.lan") == expected
+    for bad in ("a b", "a..b", "x" * 64, "a.*", "'"):
+        with pytest.raises(ValueError):
+            entry_name(bad, "example.lan")
+
+
+def test_reverse_zones() -> None:
+    assert new_zone("example.lan.") == "example.lan"
+    assert new_zone("10.0.0.0/8") == "10.in-addr.arpa"
+    assert new_zone("192.0.2.0/24") == "2.0.192.in-addr.arpa"
+    assert new_zone("2001:db8::/32") == "8.b.d.0.1.0.0.2.ip6.arpa"
+    for bad in (
+        "192.0.2.0/25",
+        "192.0.2.1/24",
+        "192.0.2.1/32",
+        "0.0.0.0/0",
+        "x/24",
+        "2001:db8::/33",
+    ):
+        with pytest.raises(ValueError):
+            new_zone(bad)
+
+
+# ------------------------------------------------------------------ the new parts of the plugin API
+def test_the_store_is_never_purged(client: TestClient, settings: Settings) -> None:
+    rt, ctx = _rt(client), _plugin(client).ctx
+
+    async def check() -> tuple[Any, Any]:
+        await ctx.store.set("k", {"a": 1})
+        await ctx.cache.set("k", 2)
+        async with rt.db.session() as s:
+            for model in (PluginStoreRecord, PluginCacheRecord):
+                rec = await s.get(model, ("msft_dns", "k"))
+                assert rec
+                rec.updated_at = datetime.now(UTC) - timedelta(days=400)
+            await s.commit()
+        await purge(rt.db)
+        return await ctx.store.get("k"), await ctx.cache.get("k")
+
+    kept, gone = _call(client, check)
+    assert kept.value == {"a": 1} and gone is None
+
+
+def test_settings_of_plugins(client: TestClient) -> None:
+    url = "/api/plugins/msft_dns/settings"
+    assert client.put(url, json={"settings": {"ping": "maybe"}}).status_code == 422
+    assert client.put(url, json={"settings": {"nope": True}}).status_code == 422
+    assert client.put("/api/plugins/apt/settings", json={"settings": {}}).status_code == 404
+    r = client.put(url, json={"settings": {"ping": False}})
+    assert r.json() == {"settings": {"ping": False}}
+    assert _plugin(client).ctx.settings() == {"ping": False}
+    given = MsftDnsPlugin.manifest.model_dump()
+    secret = {"name": "x", "label": "X", "type": "secret"}
+    with pytest.raises(ValueError, match="settings cannot be secrets"):
+        PluginManifest(**{**given, "settings": [secret]})
+
+
+def test_settings_survive_a_restart(client: TestClient, settings: Settings) -> None:
+    client.put("/api/plugins/msft_dns/settings", json={"settings": {"ping": False}})
+    with TestClient(create_app(settings)) as other:
+        assert _plugin(other).ctx.settings() == {"ping": False}
+
+
+def test_ping_for_plugins(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    ctx = _plugin(client).ctx
+    assert _call(client, ctx.ping, UP).latency_ms == 1.2
+    assert _call(client, ctx.ping, DOWN).ok is False
+
+    async def forbidden(address: str) -> tuple[float | None, str]:
+        raise PingUnavailableError("no")
+
+    monkeypatch.setattr("majakka.core.ping.ping", forbidden)
+    reply = _call(client, ctx.ping, UP)
+    assert reply.ok is None and "not allowed" in reply.message
+
+
+def test_links_to_odd_names(ready: TestClient, dns: Dns) -> None:
+    dns.zones["0/25.2.0.192.in-addr.arpa"] = {("a&b", "A", UP): 60}
+    _read(ready)
+    assert quote("0/25.2.0.192.in-addr.arpa", safe="") in _panel(ready, "zones")
+    assert "a&amp;b" in _entries(ready, "0/25.2.0.192.in-addr.arpa")

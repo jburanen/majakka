@@ -17,10 +17,12 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 
 from majakka.core.models import Host, ToastLevel
 from majakka.core.plugins.actions import ActionSpec
-from majakka.core.plugins.cache import MemoryCache, PluginCache
+from majakka.core.plugins.cache import MemoryCache, PluginCache, PluginStore
+from majakka.core.plugins.fields import InputField, check_fields
 from majakka.core.plugins.icons import Icon
 from majakka.core.plugins.os_types import OSTypeSpec
 from majakka.core.plugins.panels import ActionResult, PageSpec, PanelContent, PanelSpec
+from majakka.core.plugins.ping import PingReply
 from majakka.core.schedule import check_cron
 
 if TYPE_CHECKING:
@@ -33,7 +35,7 @@ if TYPE_CHECKING:
 # Bump the major number on any breaking change to the plugin-facing API
 # (this package except manager.py, core/models.py, and PluginContext),
 # and the minor number when something is added.
-PLUGIN_API_VERSION = "6.12"
+PLUGIN_API_VERSION = "6.13"
 
 
 class PluginTier(StrEnum):
@@ -80,6 +82,9 @@ class PluginManifest(BaseModel):
     requires: list[str] = Field(default_factory=list)
     # Pydantic model describing the plugin's config block (optional).
     config_schema: dict[str, Any] | None = None
+    # Settings of the whole plugin, on its settings page. It reads them with ctx.settings(). They
+    # cannot be secrets.
+    settings: list[InputField] = Field(default_factory=list)
     # Dashboard panels this plugin offers; leave empty for none.
     panels: list[PanelSpec] = Field(default_factory=list)
     # More pages of the plugin, next to the one in the sidebar and those of its hosts.
@@ -106,6 +111,11 @@ class PluginManifest(BaseModel):
     def _consistent(self) -> PluginManifest:
         if self.author.strip().casefold() in ("", "core"):
             raise ValueError("author needs a name, and 'core' is for plugins of Majakka itself")
+        check_fields(self.settings)
+        if any(f.is_secret for f in self.settings):
+            raise ValueError("settings cannot be secrets: use the credentials of the host")
+        if any(f.when for f in self.settings):
+            raise ValueError("settings cannot use 'when'")
         if len({p.id for p in self.panels}) != len(self.panels):
             raise ValueError("panel ids must be unique within a plugin")
         if len({k.id for k in self.os_types}) != len(self.os_types):
@@ -192,6 +202,15 @@ async def _no_vault(host: Host, name: str, value: str) -> Host:
     raise RuntimeError("there is no vault here")
 
 
+class Pinger(Protocol):
+    async def __call__(self, address: str) -> PingReply: ...
+
+
+async def _no_ping(address: str) -> PingReply:
+    """Used where there is no network, such as in a plugin's own tests."""
+    return PingReply(ok=None, message="There is no ping here")
+
+
 def _no_toast(
     message: str, *, level: ToastLevel = ToastLevel.INFO, persistent: bool = False
 ) -> None:
@@ -225,6 +244,15 @@ class PluginContext:
     save_secret: SecretSaver = _no_vault
     # Keeps data across restarts that the plugin can read again. See cache.py.
     cache: PluginCache = field(default_factory=MemoryCache)
+    # Keeps the little that cannot be read again, such as what users chose on the pages of the
+    # plugin. See cache.py too.
+    store: PluginStore = field(default_factory=MemoryCache)
+    # The values of PluginManifest.settings now, by name. One without a value or default is
+    # left out. Users can change them at any time: do not keep them.
+    settings: Callable[[], dict[str, Any]] = dict
+    # Whether an address or name answers to ping, tried a few times: that takes up to about ten
+    # seconds. Many at once are fine, core limits them.
+    ping: Pinger = _no_ping
 
 
 class Plugin:
