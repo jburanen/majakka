@@ -55,6 +55,7 @@ from .server import (
     new_range,
     plain,
     read,
+    search_list,
     to_copy,
     usable,
 )
@@ -100,6 +101,7 @@ _SETTINGS = [
     InputField(name="router", label="Router", max_length=1000),
     InputField(name="dns", label="DNS servers", max_length=1000),
     InputField(name="domain", label="DNS domain", max_length=253),
+    InputField(name="search", label="DNS search list", max_length=1000),
     InputField(
         name="lease_time",
         label="Lease time",
@@ -130,16 +132,16 @@ class MsftDhcpPlugin(Plugin):
         id="msft_dhcp",
         short_name="msft-dhcp",
         long_name="Windows DHCP",
-        # A server that hands out addresses to three devices.
-        icon='<path d="M4 2h16v7H4zM4 5.5h16M7 3.8h.01M7 7.3h.01M12 9v8M4.5 17v-4h15v4"/>'
-        '<path d="M2 17h5v5H2zM9.5 17h5v5h-5zM17 17h5v5h-5z"/>',
-        version="0.1.0",
+        # A folder with a clock on a network, like that of the DHCP console of Windows.
+        icon='<path d="M11 3.5h3.5L16 5h5v10H11zM11 7.5h10M16 15v4.5M3 19.5h18M5 19.5v2.5'
+        'M19 19.5v2.5"/><circle cx="6.5" cy="8" r="4.5"/><path d="M6.5 5.5V8l1.7 1.3"/>',
+        version="0.1.1",
         author="Majakka contributors",
         source_url="https://github.com/jburanen/majakka/tree/main/src/majakka/plugins/msft_dhcp",
         description="View, add, change and remove the scopes and reservations of Windows DHCP "
         "servers, see their leases, and which addresses in use answer to ping.",
         tier=PluginTier.CORE,
-        api_version="7.1",
+        api_version="7.3",
         uses_hosts=True,
         default_tag="msft-dhcp",
         refresh=RefreshSpec(action="list"),
@@ -294,7 +296,7 @@ class MsftDhcpPlugin(Plugin):
                 description="Your Windows DHCP servers, to choose one or read it again.",
                 min_width=220,
                 width=4,
-                height=5,
+                height=3,
                 fit="height",
                 refresh_seconds=15,
                 shares=["host"],
@@ -311,6 +313,18 @@ class MsftDhcpPlugin(Plugin):
                 dashboard=False,
                 shares=["host"],
                 actions=["add_scope"],
+            ),
+            PanelSpec(
+                id="options",
+                title="Server options",
+                description="The DNS servers, DNS domain and DNS search list of the chosen server, "
+                "for the scopes that set none of their own.",
+                min_width=220,
+                width=4,
+                height=3,
+                fit="height",
+                refresh_seconds=15,
+                shares=["host"],
             ),
             PanelSpec(
                 id="scopes",
@@ -333,7 +347,7 @@ class MsftDhcpPlugin(Plugin):
                     )
                 ],
                 multiple=True,
-                actions=["open", "enable_scope", "disable_scope", "ping_on", "ping_off"],
+                actions=["enable_scope", "disable_scope", "ping_on", "ping_off"],
             ),
             PanelSpec(
                 id="scope_servers",
@@ -342,12 +356,25 @@ class MsftDhcpPlugin(Plugin):
                 "again.",
                 page="scope",
                 min_width=220,
-                width=3.5,
+                width=5.5,
                 height=4,
                 fit="height",
                 refresh_seconds=15,
                 shares=["host"],
-                actions=["list"],
+                actions=["list", "open"],
+            ),
+            PanelSpec(
+                id="scope_options",
+                title="Options",
+                description="The DNS servers, DNS domain and DNS search list that the scope gives "
+                "out: its own, or else those of the server.",
+                page="scope",
+                min_width=220,
+                width=6.5,
+                height=3,
+                fit="height",
+                refresh_seconds=15,
+                shares=["host"],
             ),
             PanelSpec(
                 id="add_reservation",
@@ -653,7 +680,7 @@ class MsftDhcpPlugin(Plugin):
 
     async def _read(self, shell: Any, host: Host, only: str = "") -> ServerState:
         """All scopes, or ``only`` this one again if the others are known."""
-        names, found = await read(shell, [only] if only and self._state(host) else [])
+        names, found, options = await read(shell, [only] if only and self._state(host) else [])
         # Only now: a job on its partner can read this server too.
         before = self._state(host)
         partly = before if only else None
@@ -667,6 +694,7 @@ class MsftDhcpPlugin(Plugin):
             read_at=partly.read_at if partly else datetime.now(UTC),
             names=names,
             scopes=in_order(found),
+            options=options or (before.options if before else None),
         )
         self._states[host.id] = state
         self._problems.pop(host.id, None)
@@ -800,12 +828,14 @@ class MsftDhcpPlugin(Plugin):
             return pages.no_hosts()
         busy = self._running > 0 or time.monotonic() - self._pressed < JUST
         try:
-            if panel_id in ("servers", "add_scope", "scopes"):
+            if panel_id in ("servers", "add_scope", "scopes", "options"):
                 chosen = self._shown(view, servers)
                 if panel_id == "servers":
                     return pages.servers(servers, chosen, busy)
                 if panel_id == "add_scope":
                     return pages.add_scope(chosen)
+                if panel_id == "options":
+                    return pages.server_options(chosen)
                 partners = {c.id: self._partner(chosen, c, servers) for c in chosen.scopes}
                 return pages.scopes(chosen, self._pings(), busy, partners)
             if panel_id == "scope_servers":
@@ -819,6 +849,8 @@ class MsftDhcpPlugin(Plugin):
                 return pages.addresses(server, scope, self._pings(), busy, kinds, partner)
             if panel_id == "delete_scope":
                 return pages.delete_scope(server, scope)
+            if panel_id == "scope_options":
+                return pages.scope_options(server, scope)
             if panel_id == "add_reservation":
                 return pages.add_reservation(server, scope, partner)
             if panel_id == "edit_scope":
@@ -901,7 +933,7 @@ class MsftDhcpPlugin(Plugin):
     def _open(
         self, panel_id: str, params: Mapping[str, str], server: pages.Server, scope: Scope
     ) -> ActionResult:
-        if panel_id == "scopes":
+        if panel_id == "scope_servers":
             link = pages.link("edit_scope", server.host, scope.id)
             return ActionResult(message="Opened the scope.", href=link)
         a = self._address(params.get("address"), scope)
@@ -973,6 +1005,7 @@ def _scope_order(given: Mapping[str, Any], network: IPv4Network | None) -> dict[
         "router": ips(_entered(given, "router"), "The router"),
         "dns": ips(_entered(given, "dns"), "The DNS server"),
         "domain": domain_name(_entered(given, "domain")),
+        "search": search_list(_entered(given, "search")),
         "lease": lease_time(_entered(given, "lease_time")),
     }
 

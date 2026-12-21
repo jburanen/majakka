@@ -10,6 +10,20 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.1.55] - 2026-12-21
+
+### Changed
+- [modular:msft_dhcp] 0.1.1: scopes are shown as networks, such as 192.0.2.0/24. "In use" is a bar, orange from 80% and
+  red from 90%. The table of scopes has columns for DNS servers and routers, shows the description and hides the failover
+  partner until it is turned on. The pencil to edit a scope is now on the page of the scope, in DHCP servers.
+- [modular:msft_dhcp] The DNS search list (option 119) of a scope: a column, which is hidden until turned on, and a
+  field to add or change it. Majakka defines the option on the server if it is not.
+- [modular:msft_dhcp] The panels Server options, and Options on the page of a scope, with the DNS servers, DNS domain and
+  DNS search list.
+
+### Added
+- [core] Plugin API 7.3: `Cell(meter=...)`, a bar that shows how full something is.
+
 ## [0.1.54] - 2026-12-21
 
 ### Added

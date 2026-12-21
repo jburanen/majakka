@@ -31,6 +31,8 @@ from majakka.plugins.msft_dhcp.server import (
     lease_time,
     new_network,
     new_range,
+    search_list,
+    search_names,
 )
 
 HOST = {
@@ -95,6 +97,7 @@ class Dhcp:
             ),
             "198.51.100.0": _scope("198.51.100.0", name="Guests", active=False, lease=0),
         }
+        self.options: dict[str, Any] = {"dns": ["192.0.2.53"], "domain": "example.lan"}
         self.orders: list[dict[str, Any]] = []
         self.error: Exception | None = None  # when it connects
         self.refuses = ""  # changes, with this text
@@ -114,7 +117,7 @@ class Dhcp:
         else:
             shown = [s for s in self.scopes.values() if order["scopes"] in ([], [s["id"]])]
             bad: dict[str, Any] = {"addresses": [], "problem": "Access is denied."}
-            answers = [{"names": self.names}]
+            answers = [{"names": self.names}, {"options": self.options}]
             answers += [{"scope": s | (bad if s["id"] == self.unreadable else {})} for s in shown]
         done = answers if answers and "error" in answers[-1] else [*answers, {"done": True}]
         return CommandResult(0, "\n".join(json.dumps(a) for a in done), "")
@@ -270,17 +273,25 @@ def test_it_is_a_core_plugin(client: TestClient) -> None:
 
 def test_scopes(ready: TestClient) -> None:
     page = _panel(ready, "scopes")
-    lab, guests = _text(_row(page, LAB)), _text(_row(page, "198.51.100.0"))
+    lab, guests = _text(_row(page, f"{LAB}/24")), _text(_row(page, "198.51.100.0/24"))
     # Three of the addresses are in the range; the printer is not.
     assert "Lab" in lab and "3 of 10" in lab and "192.0.2.10 - 192.0.2.19" in lab and "8d" in lab
     assert "1 of 2" in lab  # those that answer
     assert "0 of 10" in guests and "unlimited" in guests
-    assert _powers(_row(page, LAB)) == [
+    assert _powers(_row(page, f"{LAB}/24")) == [
         ("on", f"Deactivate {LAB}"),
         ("on", f"Don't ping addresses in {LAB}"),
     ]
-    assert _powers(_row(page, "198.51.100.0"))[0] == ("off", "Activate 198.51.100.0")
+    assert _powers(_row(page, "198.51.100.0/24"))[0] == ("off", "Activate 198.51.100.0")
     assert "Scopes on dhcp1" in page
+    assert '<span style="width: 30.0%"></span>' in _row(page, f"{LAB}/24")  # the bar of 3 of 10
+    assert "Edit" not in page and "198.51.100.1" in guests  # the router
+    head = " ".join(re.findall(r"<th[^>]*>(.*?)</th>", page, re.DOTALL))
+    assert "DNS servers" in head and "Lease" in head and "Description" in head
+    places = dict(re.findall(r'data-column="([^"]+)" data-place="(\d+)"', page))
+    hidden = re.search(r'<table [^>]*class="([^"]*)"', page)
+    wanted = f"hide-{places['DNS search list']} hide-{places['Failover with']}"
+    assert hidden and hidden[1] == wanted  # until they are turned on
     assert re.search(r"dhcp1.*2.*3", _text(_panel(ready, "servers")))
 
 
@@ -303,10 +314,10 @@ def test_addresses(ready: TestClient) -> None:
 
 def test_the_panels_of_the_pages(ready: TestClient) -> None:
     for address, wanted in (
-        ("", ["servers", "add_scope", "scopes"]),
+        ("", ["servers", "add_scope", "options", "scopes"]),
         (
             f"/pages/scope?host=dhcp1&scope={LAB}",
-            ["scope_servers", "add_reservation", "delete_scope", "addresses"],
+            ["scope_servers", "scope_options", "add_reservation", "delete_scope", "addresses"],
         ),
         (f"/pages/edit_scope?host=dhcp1&scope={LAB}", ["edit_scope"]),
         (f"/pages/address?host=dhcp1&scope={LAB}&address={UP}", ["address"]),
@@ -348,7 +359,7 @@ def test_ping(ready: TestClient) -> None:
 def test_ping_can_be_off(ready: TestClient, dhcp: Dhcp) -> None:
     assert _press(ready, "addresses", "ping_off", **HERE, address=DOWN)["ok"]
     assert _powers(_row(_addresses(ready), DOWN)) == [("off", f"Ping {DOWN}")]
-    assert "1 of 1" in _text(_row(_panel(ready, "scopes"), LAB))
+    assert "1 of 1" in _text(_row(_panel(ready, "scopes"), f"{LAB}/24"))
     assert _press(ready, "scopes", "ping_off", **HERE)["ok"]
     assert _powers(_row(_addresses(ready), UP)) == [("disabled", "Pings are off for this scope")]
     assert not _press(ready, "addresses", "ping_on", **HERE, address=DOWN)["ok"]
@@ -392,11 +403,11 @@ def test_add_a_scope(ready: TestClient, dhcp: Dhcp) -> None:
         {"first": "203.0.113.80", "last": "203.0.113.80"},
     ]
     assert new["dns"] == ["192.0.2.53", "192.0.2.54"] and new["router"] == ["203.0.113.1"]
-    assert ">203.0.113.0<" in _panel(ready, "scopes")
+    assert ">203.0.113.0/24<" in _panel(ready, "scopes")
 
 
 def test_edit_a_scope(ready: TestClient, dhcp: Dhcp) -> None:
-    body = _press(ready, "scopes", "open", **HERE)
+    body = _press(ready, "scope_servers", "open", **HERE)
     assert body["href"] == f"/plugins/msft_dhcp/pages/edit_scope?host=dhcp1&scope={LAB}"
     form = _panel(ready, "edit_scope", **HERE)
     assert 'value="8d"' in form and 'value="192.0.2.1"' in form
@@ -407,7 +418,7 @@ def test_edit_a_scope(ready: TestClient, dhcp: Dhcp) -> None:
     changed = dhcp.scopes[LAB]
     assert (changed["name"], changed["last"], changed["router"]) == ("New", "192.0.2.50", [])
     assert 'value="192.0.2.41 - 192.0.2.50"' in _panel(ready, "edit_scope", **HERE)
-    assert "of 31" in _text(_row(_panel(ready, "scopes"), LAB))
+    assert "of 31" in _text(_row(_panel(ready, "scopes"), f"{LAB}/24"))
 
 
 def test_activate_and_delete_a_scope(ready: TestClient, dhcp: Dhcp) -> None:
@@ -741,3 +752,32 @@ def test_how_full_a_scope_is() -> None:
     assert scope.usage == (1, 10)
     scope.excluded = [Range(first="192.0.2.1", last="192.0.2.12")]  # partly in the range
     assert scope.usage == (0, 7)
+
+
+def test_options(ready: TestClient, dhcp: Dhcp) -> None:
+    server = _text(_panel(ready, "options"))
+    assert "DNS servers (6) 192.0.2.53" in server and "DNS domain (15) example.lan" in server
+    dhcp.scopes[LAB] |= {"dns": ["192.0.2.54"], "search": ["lab.example.lan", "example.lan"]}
+    assert _run(ready, "list").ok
+    scope = _text(_panel(ready, "scope_options", **HERE))
+    assert "DNS servers (6) 192.0.2.54 scope" in scope
+    assert "DNS domain (15) example.lan server" in scope
+    assert "DNS search list (119) lab.example.lan, example.lan scope" in scope
+    assert "lab.example.lan, example.lan" in _panel(ready, "scopes")
+
+
+def test_search_lists() -> None:
+    # example.lan, then lab. and a pointer to example.lan, as RFC 1035 packs them
+    packed = [7, *b"example", 3, *b"lan", 0, 3, *b"lab", 0xC0, 0]
+    assert search_names([str(b) for b in packed]) == ["example.lan", "lab.example.lan"]
+    assert search_names(["0x3", "0x61", "0x62", "0x63", "0x0"]) == ["abc"]
+    assert search_names(["a.lan b.lan"]) == ["a.lan", "b.lan"]
+    assert search_names(["192", "168"]) == []  # bytes without sense end the list
+    assert search_list("a.example.lan, b.example.lan a.example.lan") == [
+        "a.example.lan",
+        "b.example.lan",
+    ]
+    with pytest.raises(ValueError):
+        search_list("not a_domain!")
+    with pytest.raises(ValueError):
+        search_list(" ".join(f"{'x' * 60}{n}.example.lan" for n in range(4)))

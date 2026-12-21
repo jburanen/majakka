@@ -169,6 +169,12 @@ a.tile:hover { background: var(--hover); }
 .mark a { display: inline-block; padding: 0 .5rem; text-decoration: none; }
 .dot { display: inline-block; width: .75rem; height: .75rem; border-radius: 50%; }
 .dot.ok { background: var(--ok); }
+/* A bar in a table cell that shows how full something is. */
+.meter { display: inline-flex; align-items: center; gap: .5rem; white-space: nowrap; }
+.meter .gauge { width: 4.5rem; height: .5rem; flex: none; overflow: hidden; border-radius: 999px; background: var(--line); }
+.meter .gauge span { display: block; height: 100%; border-radius: inherit; background: var(--ok); }
+.meter.warning .gauge span { background: var(--warn); }
+.meter.critical .gauge span { background: var(--error); }
 /* Links in a table cell, with a pill such as a score before each. */
 .links { display: flex; flex-wrap: wrap; gap: .3rem .8rem; }
 .scored { display: inline-flex; align-items: center; gap: .35rem; white-space: nowrap; }

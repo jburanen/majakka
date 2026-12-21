@@ -37,7 +37,7 @@ from .server import (
 OK, WARNING, CRITICAL = HealthStatus.OK, HealthStatus.WARNING, HealthStatus.CRITICAL
 UNKNOWN = HealthStatus.UNKNOWN
 PAGE = 50  # rows
-ALMOST_FULL = 80  # percent
+ALMOST_FULL, FULL = 80, 90  # percent: orange, and red
 KINDS = {"reservations": "Reservations", "leases": "Leases"}
 LEASE_HELP = "Such as 8d, 12h or 1d 12h, or unlimited."
 EXCLUDED_HELP = "Parts of the range that are not given out, with commas in between."
@@ -131,11 +131,17 @@ def _problems(servers: Sequence[Server]) -> list[Block]:
 def _usage(scope: Scope) -> Cell:
     used, size = scope.usage
     status = OK
-    if used >= size:
+    if used * 100 >= size * FULL:
         status = CRITICAL
     elif used * 100 >= size * ALMOST_FULL:
         status = WARNING
-    return Cell(text=f"{used} of {size}", status=status)
+    full = min(used / size, 1) if size else 1
+    return Cell(text=f"{used} of {size}", status=status, meter=full)
+
+
+def cidr(scope: Scope) -> str:
+    """Such as 192.0.2.0/24."""
+    return str(scope.network)
 
 
 # ------------------------------------------------------------------ the main page
@@ -172,11 +178,22 @@ def scope_servers(
 ) -> PanelContent:
     """Those that have the scope of the page."""
     rows: list[Row] = [
-        [_choice(s, chosen), "yes" if scope.active else "no", _usage(scope), _refresh(s)]
+        [
+            _choice(s, chosen),
+            "yes" if scope.active else "no",
+            _usage(scope),
+            _refresh(s),
+            Button(
+                action="open",
+                label=f"Edit the scope on {s.name}",
+                icon="pencil",
+                params={"host": s.host.id, "scope": scope.id},
+            ),
+        ]
         for s, scope in found
     ]
     table = Table(
-        columns=["Server", "Active", "In use", ""],
+        columns=["Server", "Active", "In use", "", ""],
         fixed=["Active", "In use"],
         rows=rows,
         empty="No server has this scope.",
@@ -248,7 +265,7 @@ def scopes(
         partner = partners[scope.id]
         here = {"host": s.host.id, "scope": scope.id}
         row: Row = [
-            Cell(text=scope.id, href=link("scope", s.host, scope.id)),
+            Cell(text=cidr(scope), href=link("scope", s.host, scope.id)),
             scope.name,
             _active(s, scope, here, partner),
             _usage(scope),
@@ -256,23 +273,24 @@ def scopes(
         if pings.enabled:
             on = pings.scope_on(s.host, scope)
             row += [_power(on, f"addresses in {scope.id}", here), _answers(s, scope, pings)]
-        edit = Button(action="open", label=f"Edit {scope.id}", icon="pencil", params=here)
         row += [
             f"{scope.first} - {scope.last}",
+            ", ".join(scope.dns) or None,
+            ", ".join(scope.router) or None,
+            ", ".join(scope.search) or None,
             lease_text(scope.lease),
             _partner_cell(scope, partner, busy),
             scope.description or None,
-            edit,
         ]
         rows.append(row)
     ping = ["Ping", "Status"] if pings.enabled else []
-    fixed = ["Scope", "Active", "In use", *ping, "Range", "Lease time"]
+    fixed = ["Scope", "Name", "Active", "In use", *ping, "Range", "Lease"]
     table = Table(
         columns=[
-            *("Scope", "Name", "Active", "In use", *ping, "Range", "Lease time"),
-            *("Failover with", "Description", ""),
+            *("Scope", "Name", "Active", "In use", *ping, "Range"),
+            *("DNS servers", "Routers", "DNS search list", "Lease", "Failover with", "Description"),
         ],
-        hidden=["Description"],
+        hidden=["DNS search list", "Failover with"],
         fixed=fixed,
         rows=rows,
         search=True,
@@ -342,6 +360,15 @@ def _scope_fields(scope: Scope | None) -> list[InputField]:
             default=scope.domain if scope else None,
             placeholder="example.lan",
             max_length=253,
+        ),
+        InputField(
+            name="search",
+            label="DNS search list",
+            default=", ".join(scope.search) if scope else None,
+            placeholder="example.lan, lab.example.lan",
+            help="The domains that devices add to a name they look up, as option 119. Windows does "
+            "not use it. Majakka defines the option on the server if it is not.",
+            max_length=1000,
         ),
         InputField(
             name="lease_time",
@@ -633,9 +660,48 @@ def add_reservation(s: Server, scope: Scope, partner: Partner | None) -> PanelCo
     return PanelContent(title=f"Add a reservation on {_where(s, partner)}", blocks=[form])
 
 
+# ------------------------------------------------------------------ options
+_OPTIONS = (
+    ("dns", "DNS servers (6)"),
+    ("domain", "DNS domain (15)"),
+    ("search", "DNS search list (119)"),
+)
+
+
+def _option_text(value: str | list[str]) -> str | None:
+    return (", ".join(value) if isinstance(value, list) else value) or None
+
+
+def server_options(s: Server) -> PanelContent:
+    found = s.state.options if s.state else None
+    if found is None:
+        text = "Read the server again to see its options." if s.state else "Not read yet."
+        return PanelContent(title=f"Server options on {s.name}", blocks=[Text(text=text)])
+    rows: list[Row] = [[label, _option_text(getattr(found, key))] for key, label in _OPTIONS]
+    table = Table(columns=["Option", "Value"], fixed=["Option"], rows=rows)
+    return PanelContent(title=f"Server options on {s.name}", blocks=[table])
+
+
+def scope_options(s: Server, scope: Scope) -> PanelContent:
+    """Its own, or those of the server."""
+    server = s.state.options if s.state else None
+    rows: list[Row] = []
+    for key, label in _OPTIONS:
+        own = _option_text(getattr(scope, key))
+        inherited = _option_text(getattr(server, key)) if server else None
+        if own:
+            rows.append([label, own, "scope"])
+        elif inherited:
+            rows.append([label, inherited, "server"])
+        else:
+            rows.append([label, None, "not known" if server is None else None])
+    table = Table(columns=["Option", "Value", "From"], fixed=["Option", "From"], rows=rows)
+    return PanelContent(title=f"Options on {s.name}", blocks=[table])
+
+
 # ------------------------------------------------------------------ the pages with one form
 def _back(s: Server, scope: Scope) -> Cell:
-    return Cell(text=scope.id, href=link("scope", s.host, scope.id))
+    return Cell(text=cidr(scope), href=link("scope", s.host, scope.id))
 
 
 def edit_scope(s: Server, scope: Scope, partner: Partner | None) -> PanelContent:

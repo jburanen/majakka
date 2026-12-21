@@ -20,7 +20,7 @@ class MyPlugin(Plugin):
         author="Your name",  # required, shown on the Plugins page
         source_url="https://github.com/example/my-plugin",  # optional, see "README and source"
         tier=PluginTier.MODULAR,  # CORE is only for plugins that ship with Majakka
-        api_version="7.2",  # PLUGIN_API_VERSION this was written for
+        api_version="7.3",  # PLUGIN_API_VERSION this was written for
         requires=[],  # other plugin ids that must load first
         uses_hosts=True,  # only if it works with hosts
         default_tag="my-tag",  # optional, see "Using hosts"
@@ -552,6 +552,9 @@ as long as it has the same settings. A shared ring only reacts to clicks if ther
 **Rows as filters:** with `Cell(text=host.name, filter="host", value=host.id, chosen=host.id == now)`, a click on the
 text, or anywhere else in its row except on another button or link, puts the value in `view["host"]`. The row of the chosen one stands out. If the address of the page has that name
 after its `?`, it changes too.
+
+**A meter in a cell:** `Cell(text="45 of 50", meter=0.9, status=HealthStatus.CRITICAL)` shows a bar that is that
+full before the text, in the colour of the status.
 
 **Links in a cell:** `Links(links=[Link(text="CVE-2026-1", href="https://...", pill="9.8", status=...)], sort=9.8)` is a cell
 with any number of links, each with a pill before it if you want. The first three are shown, and the others after a click.

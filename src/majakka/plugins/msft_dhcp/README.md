@@ -17,9 +17,11 @@ reservations, and pings the addresses in use. Only IPv4.
 | Panel | What it does |
 |---|---|
 | DHCP servers | Click the row of a server to see its scopes: the other panels are about that one, and name it in their titles. The arrow reads it again, and shows when that was last done |
-| Add a scope | Creates a scope on the chosen server, with its excluded addresses, router, DNS servers and DNS domain |
-| Scopes | The scopes of the chosen server, how full they are, and how many of the addresses in use answer to ping. The power button under Active activates or deactivates a scope, and the pencil changes it. Click a scope for its addresses |
-| DHCP servers (page of a scope) | Those that have this scope. Click one to see its copy |
+| Add a scope | Creates a scope on the chosen server, with its excluded addresses, router, DNS servers, DNS domain and DNS search list |
+| Server options | The DNS servers, DNS domain and DNS search list of the chosen server, for scopes that have none of their own |
+| Scopes | The scopes of the chosen server, such as 192.0.2.0/24, with a bar of how full they are, how many of the addresses in use answer to ping, their DNS servers, routers, lease time and description. The partner in failover is a column to turn on. The power button under Active activates or deactivates a scope. Click a scope for its addresses, and to change it |
+| Options (page of a scope) | The DNS servers, DNS domain and DNS search list that the scope gives out, and whether they are its own or those of the server |
+| DHCP servers (page of a scope) | Those that have this scope. Click one to see its copy, and its pencil to change the scope there |
 | Add a reservation (page of a scope) | Always gives the same address to a device |
 | Delete scope (page of a scope) | Deletes the scope with its leases and reservations on the chosen server, after a question |
 | Addresses (page of a scope) | The leases and reservations. The + reserves the address of a lease for its device, the pencil changes a reservation, and the bin removes either. Select rows to remove several |
@@ -28,14 +30,19 @@ On the dashboard, Scopes follows DHCP servers too. Or enter a server in its sett
 it more than once.
 
 - **In use** counts the addresses of the range that cannot go to a new device: those that are leased, offered, reserved
-  or in conflict. Excluded addresses are not part of the range. It is orange from 80%, and red when none are left.
+  or in conflict. Excluded addresses are not part of the range. It is orange from 80%, and red from 90%.
 - **Conflict** means that a device was offered the address, and found that another one already has it. Windows calls this
   a declined address (BAD_ADDRESS). Remove it once the other device is gone.
 - **Excluded addresses** are parts of the range that the server does not give out. Change them with the pencil of the
   scope: single addresses or ranges with commas in between, such as `192.0.2.20 - 192.0.2.29, 192.0.2.35`.
 - Expired leases are left out.
 - A new scope is only activated once it has all of its options.
-- The router, DNS servers and DNS domain are those of the scope itself. If they are empty, the server options apply.
+- The router, DNS servers, DNS domain and DNS search list are those of the scope itself. If they are empty, the server
+  options apply.
+- The DNS search list is option 119, the domains that a device adds to a short name it looks up. Windows does not use
+  it, but many other systems do. Windows DHCP does not define this option, so Majakka defines it on the server the first
+  time a scope gets one: as a list of bytes, as RFC 3397 wants. If someone defined it already in another way, as text,
+  Majakka changes nothing and says so.
 - The address of a reservation cannot be changed in Windows. Majakka removes the old one and adds a new one, and puts the
   old one back if that is refused. Options and the like that you gave the reservation itself are lost.
 - A device can go on using an address after its lease is removed, until it renews.
