@@ -114,6 +114,13 @@ class Text(_Strict):
     text: str
     heading: str = ""
     status: HealthStatus | None = None  # adds a matching icon
+    hint: bool = False  # smaller and gray, like the help of a field
+
+    @model_validator(mode="after")
+    def _plain_hint(self) -> Text:
+        if self.hint and self.status:
+            raise ValueError("a hint has no status")
+        return self
 
 
 class Stat(_Strict):

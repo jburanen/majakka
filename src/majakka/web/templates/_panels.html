@@ -1,7 +1,7 @@
 {# The panels of a page: the dashboard, Hosts, or that of a plugin. They work the same on all of them.
    Needs what layout_context() returns. #}
 {% from "_icons.html" import icon %}
-{% from "_panel_shell.html" import shell %}
+{% from "_panel_shell.html" import shell with context %}
 {% macro draw(p, placed=none) %}
 {%- set by = p.source_name if is_dashboard else '' %}
 {%- set add = ('added' if p.key in on_dashboard and not p.multiple else 'add') if p.for_dashboard and not is_dashboard else none %}

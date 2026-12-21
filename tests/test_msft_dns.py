@@ -327,11 +327,15 @@ def test_servers_of_a_zone(ready: TestClient, dns: Dns) -> None:
 def test_the_order_of_the_panels(ready: TestClient) -> None:
     for address, wanted in (
         ("", ["servers", "add_zone", "zones"]),
-        ("/pages/zone?host=dns1&zone=example.lan", ["zone_servers", "add_entry", "entries"]),
+        (
+            "/pages/zone?host=dns1&zone=example.lan",
+            ["zone_servers", "add_entry", "delete_zone", "entries"],
+        ),
     ):
         page = ready.get(f"/plugins/msft_dns{address}").text.split('id="dashboard"')[1]
         assert re.findall(r'data-panel="msft_dns/(\w+)"', page) == wanted
-        assert re.findall(r'data-fit="(\w+)"', page) == ["height", "height", "window"]
+        fits = ["height"] * (len(wanted) - 1) + ["window"]
+        assert re.findall(r'data-fit="(\w+)"', page) == fits
     # On the dashboard they have a size of their own.
     data = {"csrf": csrf_from(ready, "/hosts"), "panel": "msft_dns/zones"}
     assert ready.post("/dashboard/add", data=data).json()["ok"]
@@ -439,6 +443,18 @@ def test_columns_of_the_zones(ready: TestClient) -> None:
     assert head.count("data-usual") == len(wanted)
 
 
+def test_columns_of_the_entries(ready: TestClient, dns: Dns) -> None:
+    def head() -> str:
+        return _entries(ready).split("<thead>")[1].split("</thead>")[0]
+
+    wanted = ["Type", "Name", "Value", "Ping", "Last reply", "TTL", "Dynamic"]
+    assert re.findall(r'data-column="([^"]+)"', head()) == wanted
+    narrow = head().count("fixed")
+    dns.zones["example.lan"][("key", "TXT", "k" * 200)] = 60  # it would push the others out
+    _read(ready)
+    assert head().count("fixed") == narrow - 1
+
+
 def test_kinds_of_zones(ready: TestClient, dns: Dns) -> None:
     dns.zones["partner.lan"] = {}
     dns.kinds["partner.lan"] = "Forwarder"
@@ -524,10 +540,13 @@ def test_ping_can_be_off_for_the_plugin(ready: TestClient, reader_client: TestCl
     c = ready
     _login_admin(c)
     page = c.get("/plugins/msft_dns/settings").text
-    assert re.search(r'name="option-ping" checked> Ping A entries', page)
+    assert re.search(r'name="option-ping"[^>]* checked>', page)
+    assert "<h2>Zones and entries</h2>" in page
     data = {"csrf": csrf_from(c, "/hosts"), "options": "yes", "tag": "msft-dns", "refresh": ""}
     assert c.post("/plugins/msft_dns/settings", data=data).status_code == 200
-    assert not re.search(r'name="option-ping" checked', c.get("/plugins/msft_dns/settings").text)
+    assert not re.search(
+        r'name="option-ping"[^>]* checked', c.get("/plugins/msft_dns/settings").text
+    )
     _ping(c)
     assert _plugin(c)._checks.get(UP).reply is None
     page = _entries(c)
@@ -592,7 +611,8 @@ def test_system_zones_and_entries_are_hidden(ready: TestClient, dns: Dns) -> Non
     zones = _panel(ready, "zones")
     assert "_msdcs" not in zones and "DomainDnsZones" not in zones
     assert "2 system zones are hidden." in zones
-    assert "example.lan from dns1, with 8 entries?" in zones  # what it would really remove
+    delete = _panel(ready, "delete_zone", **HERE)
+    assert "example.lan from dns1, with 8 entries?" in delete  # what it would really remove
     assert _text(_row(_panel(ready, "servers"), "dns1")).startswith("dns1 2 3")
     page = _entries(ready)
     assert "6 system entries are hidden." in page
@@ -680,7 +700,9 @@ def test_add_and_remove_zones(ready: TestClient, dns: Dns) -> None:
         "updates": "Secure",
     }
     page = _panel(ready, "zones")
-    assert f"{zone}<" in page and "all DNS servers that have it" in page
+    assert f"{zone}<" in page and "remove_zone" not in page
+    page = _panel(ready, "delete_zone", host="dns1", zone=zone)
+    assert "all DNS servers that have it" in page and "cannot be undone" in page
     body = _press(ready, "add_zone", "add_zone", **{**given, "storage": "file"})
     assert not body["ok"] and "file" not in _panel(ready, "add_zone").lower()
 
@@ -689,7 +711,8 @@ def test_add_and_remove_zones(ready: TestClient, dns: Dns) -> None:
     zone = "new.lan"
     assert _press(ready, "zones", "ping_off", host="dns1", zone=zone)["ok"]
     assert _plugin(ready)._off["dns1"].zones == {zone}
-    assert _job(ready, _press(ready, "zones", "remove_zone", host="dns1", zone=zone))["ok"]
+    body = _press(ready, "delete_zone", "remove_zone", host="dns1", zone=zone)
+    assert _job(ready, body)["ok"]
     assert zone not in dns.zones and zone not in _panel(ready, "zones")
     assert not _plugin(ready)._off["dns1"].zones
 
@@ -766,7 +789,7 @@ def test_other_hosts_are_left_alone(ready: TestClient) -> None:
     [
         ("servers", "list", {"host": "t1"}),
         ("servers", "list", {}),
-        ("zones", "remove_zone", {"host": "dns1", "zone": "nope.lan"}),
+        ("delete_zone", "remove_zone", {"host": "dns1", "zone": "nope.lan"}),
         ("zones", "ping_off", {"host": "dns1", "zone": "nope.lan"}),
         ("zones", "ping_off", {}),
         ("entries", "open", {**HERE, "entry": "x"}),

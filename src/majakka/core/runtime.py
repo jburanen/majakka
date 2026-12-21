@@ -23,6 +23,7 @@ from majakka.core.logbook import ActivityLog, AuditLog
 from majakka.core.models import Host
 from majakka.core.ping import PingMonitor, PluginPings
 from majakka.core.plugin_cache import DatabaseCache, DatabaseStore, purge
+from majakka.core.plugin_icons import PluginIcons
 from majakka.core.plugin_options import PluginOptions
 from majakka.core.plugin_refresh import PluginRefresh
 from majakka.core.plugin_switch import PluginSwitch
@@ -73,6 +74,7 @@ class Runtime:
     plugin_refresh: PluginRefresh
     domains: DomainAccounts
     plugin_options: PluginOptions
+    plugin_icons: PluginIcons
 
     @classmethod
     def build(cls, settings: Settings) -> Runtime:
@@ -208,6 +210,7 @@ class Runtime:
             plugin_refresh,
             domains,
             options,
+            PluginIcons(db, audit, plugins),
         )
 
     async def start(self) -> None:
@@ -219,6 +222,7 @@ class Runtime:
         await self.host_use.load()
         await self.plugin_refresh.load()
         await self.plugin_options.load()
+        await self.plugin_icons.load()
         await purge(self.db)
         await self.plugin_switch.load()
         await self.plugins.load_all()

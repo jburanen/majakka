@@ -1,28 +1,40 @@
 {% extends "base.html" %}
 {% from "_crumbs.html" import crumbs with context %}
+{% from "_icons.html" import icon_button, icon_link, plugin_icon with context %}
+{% from "_icon_field.html" import icon_input, icon_preview, icon_help, icon_list %}
 {% from "_tables.html" import table_head with context %}
 {% from "_macros.html" import errors as error_list %}
 {% block title %}Plugin: {{ m.long_name }} · Majakka{% endblock %}
+{% block head %}<script src="/static/icons.js?v={{ asset_version }}" defer></script>{% endblock %}
 {% macro option(f) %}
 {% set name = 'option-' ~ f.name %}{% set value = options.get(f.name) %}
-<div class="field{% if f.type == 'bool' %} bool{% endif %}">
-  {% if f.type == 'bool' %}<label><input type="checkbox" name="{{ name }}"{% if value %} checked{% endif %}> {{ f.label }}</label>
-  {% else %}<label for="f-{{ name }}">{{ f.label }}{% if f.required %} <span class="req">*</span>{% endif %}</label>
-  {% if f.type == 'select' %}<select id="f-{{ name }}" name="{{ name }}">{% for key, label in f.choices.items() %}<option value="{{ key }}"{% if key == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select>
-  {% else %}<input id="f-{{ name }}" type="{{ 'number' if f.type == 'number' else 'text' }}" name="{{ name }}" value="{{ '' if value is none else value }}" placeholder="{{ f.placeholder }}" autocomplete="off"{% if f.min is not none %} min="{{ f.min }}"{% endif %}{% if f.max is not none %} max="{{ f.max }}"{% endif %}>{% endif %}
-  {% endif %}
-  {% if f.help %}<p class="help">{{ f.help }}</p>{% endif %}</div>
+<div class="setting">
+  <div><label for="f-{{ name }}">{{ f.label }}{% if f.required %} <span class="req">*</span>{% endif %}</label>
+    {% if f.help %}<p class="help" id="h-{{ name }}">{{ f.help }}</p>{% endif %}</div>
+  {% set attrs %}id="f-{{ name }}" name="{{ name }}"{% if f.help %} aria-describedby="h-{{ name }}"{% endif %}{% endset %}
+  {% if not can_write %}<span>{% if f.type == 'bool' %}{{ 'yes' if value else 'no' }}{% elif value is none or value == '' %}<span class="muted">none</span>{% else %}{{ f.choices.get(value, value) }}{% endif %}</span>
+  {% elif f.type == 'bool' %}<input type="checkbox" {{ attrs }}{% if value %} checked{% endif %}>
+  {% elif f.type == 'select' %}<select {{ attrs }}>{% for key, label in f.choices.items() %}<option value="{{ key }}"{% if key == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select>
+  {% else %}<input type="{{ 'number' if f.type == 'number' else 'text' }}" {{ attrs }} value="{{ '' if value is none else value }}" placeholder="{{ f.placeholder }}" autocomplete="off"{% if f.required %} required{% endif %}{% if f.min is not none %} min="{{ f.min }}"{% endif %}{% if f.max is not none %} max="{{ f.max }}"{% endif %}>{% endif %}
+</div>
 {% endmacro %}
-{% block content %}
-<div class="page-head">{{ crumbs('Settings' if back and back.href == '/plugins/' ~ m.id else m.long_name, '/plugins', 'Plugins') }}</div>
-{{ error_list(errors) }}
-<section class="card compact">
+{% macro summary() %}
+<section id="summary">
   <h2>Summary</h2>
-  {% if m.description %}<p>{{ m.description }}</p>{% endif %}
+  <div class="plugin-about">{{ plugin_icon(m) }}<div><strong>{{ m.long_name }}</strong> <span class="muted">{{ m.version }}</span>
+    {% if m.description %}<p>{{ m.description }}</p>{% endif %}</div></div>
   <dl class="facts">
     <div><dt>Author</dt><dd>{{ m.author }}{% if core %} <span class="tag">core</span>{% endif %}
       {%- if m.source_url %}<br><a href="{{ m.source_url }}" target="_blank" rel="noopener">{{ m.source_url }}</a>{% endif %}</dd></div>
   </dl>
+  {% if can_write %}
+  <div class="setting">
+    <div><label for="f-icon">Icon</label>
+      <p class="help">In place of the plugin's own icon, for all users. Leave it empty for its own. To choose one, {{ icon_help(sources) }}</p></div>
+    <div class="field icon-field">{{ icon_input(icon_name, 'f-icon') }}{{ icon_preview() }}</div>
+  </div>
+  {{ icon_list() }}
+  {% endif %}
   {% if m.actions %}
   <details>
   <summary>Actions ({{ m.actions | length }})</summary>
@@ -32,41 +44,67 @@
   </details>
   {% else %}<p class="muted">This plugin has no actions.</p>{% endif %}
 </section>
-<section class="card compact">
-  <h2>Settings</h2>
-  {% if not loaded %}<p class="muted">This plugin is not in use now. Any settings are here once it is enabled and loaded.</p>
-  {% elif not m.uses_hosts and not m.settings %}<p class="muted">This plugin has no settings.</p>
+{% endmacro %}
+{% macro hosts_and_refresh() %}
+<section id="hosts">
+  <h2>Hosts and Refresh</h2>
+  {% if not loaded %}<p class="muted">This plugin is not in use now. Its settings are here once it is enabled and loaded.</p>
+  {% elif not m.uses_hosts %}<p class="muted">This plugin does not use hosts.</p>
   {% else %}
-  {% if principal.can_write(m.id) %}
-  <form method="post" action="/plugins/{{ m.id }}/settings">
-    <input type="hidden" name="csrf" value="{{ csrf }}">
-    {% if m.settings %}<input type="hidden" name="options" value="yes">{% endif %}
-    {% for f in m.settings %}{{ option(f) }}{% endfor %}
-    {% if m.uses_hosts %}
-    <div class="field"><label for="f-tag">Tag that claims hosts</label>
-      <input id="f-tag" type="text" name="tag" value="{{ tag }}" maxlength="64" placeholder="{{ m.default_tag or '' }}">
-      <p class="help">The plugin may use every host with this tag. Leave it empty to only choose hosts one by one, on the host.
+  <div class="setting">
+    <div><label for="f-tag">Tag that claims hosts</label>
+      <p class="help" id="h-tag">The plugin may use every host with this tag. Leave it empty to only choose hosts one by one, on the host.
         {%- if m.default_tag %} Default: <code>{{ m.default_tag }}</code>.{% endif %}</p></div>
-    {% if m.refresh %}
-    <div class="field"><label for="f-refresh">Refresh</label>
-      <input id="f-refresh" type="text" name="refresh" value="{{ refresh }}" placeholder="With the hosts ({{ host_refresh }})" autocomplete="off" spellcheck="false">
-      <p class="help">When to run <code>{{ m.log_name(m.refresh.action) }}</code> on its hosts. Leave it empty to do so along with the
+    {% if can_write %}<input id="f-tag" type="text" name="tag" value="{{ tag }}" maxlength="64" placeholder="{{ m.default_tag or '' }}" aria-describedby="h-tag">
+    {% elif tag %}<span><span class="tag">{{ tag }}</span></span>{% else %}<span class="muted">none</span>{% endif %}
+  </div>
+  {% if m.refresh %}
+  <div class="setting">
+    <div><label for="f-refresh">Refresh</label>
+      <p class="help" id="h-refresh">When to run <code>{{ m.log_name(m.refresh.action) }}</code> on its hosts. {% if can_write %}Leave it empty to do so along with the
         {% if principal.can_write() %}<a href="/settings/general">host refresh</a>{% else %}host refresh{% endif %}. Or give it its own schedule, as in crontab: <code class="nowrap">minute hour day month weekday</code>.
-        <code class="nowrap">0 */6 * * *</code> is every 6 hours, in the time zone {{ time_zone }}. At least {{ min_minutes }} minutes apart.
+        <code class="nowrap">0 */6 * * *</code> is every 6 hours, in the time zone {{ time_zone }}. At least {{ min_minutes }} minutes apart.{% endif %}
         {% if not errors %}Next: {{ next_refresh | local_time }}.{% endif %}</p></div>
-    {% endif %}
-    {% endif %}
-    <p class="actions"><button type="submit">Save</button> <a href="/plugins">Cancel</a></p>
-  </form>
-  {% else %}
-  {% for f in m.settings %}<p>{{ f.label }}: {% set value = options.get(f.name) %}{% if f.type == 'bool' %}{{ 'yes' if value else 'no' }}{% elif value is none or value == '' %}<span class="muted">none</span>{% else %}{{ f.choices.get(value, value) }}{% endif %}</p>{% endfor %}
-  {% if m.uses_hosts %}<p>Tag that claims hosts: {% if tag %}<span class="tag">{{ tag }}</span>{% else %}<span class="muted">none</span>{% endif %}</p>
-  {% if m.refresh %}<p>Refresh: {% if refresh %}<code>{{ refresh }}</code> ({{ time_zone }}){% else %}with the hosts{% endif %}. Next: {{ next_refresh | local_time }}.</p>{% endif %}{% endif %}{% endif %}
-  {% if m.uses_hosts %}
-  <h2>Hosts in use ({{ hosts | length }})</h2>
+    {% if can_write %}<input id="f-refresh" type="text" name="refresh" value="{{ refresh }}" placeholder="With the hosts ({{ host_refresh }})" autocomplete="off" spellcheck="false" aria-describedby="h-refresh">
+    {% else %}<span>{% if refresh %}<code>{{ refresh }}</code> ({{ time_zone }}){% else %}with the hosts{% endif %}</span>{% endif %}
+  </div>
+  {% endif %}
+  <h3>Hosts in use ({{ hosts | length }})</h3>
   {% if hosts %}<p>{% for h in hosts %}<span class="tag">{{ h.name }}</span>{% endfor %}</p>
   {% else %}<p class="muted">None yet.</p>{% endif %}
   {% endif %}
-  {% endif %}
 </section>
+{% endmacro %}
+{% macro parts() %}
+{{ summary() }}{{ hosts_and_refresh() }}
+{% for title, fields in categories %}
+<section id="own-{{ loop.index }}">
+  <h2>{{ title }}</h2>
+  {% for f in fields %}{{ option(f) }}{% endfor %}
+</section>
+{% endfor %}
+{% endmacro %}
+{% block content %}
+{# One form for all categories, so that Save is about everything. majakka.js shows one category at a time. #}
+<div class="page-head">{{ crumbs('Settings' if back else m.long_name, '/plugins', 'Plugins') }}
+  {% if can_write %}<div class="actions">
+    {{ icon_link('x', 'Cancel', back.href if back else '/plugins') }}
+    {% call icon_button('check', 'Save', look='') %} form="plugin-form"{% endcall %}
+  </div>{% endif %}</div>
+{{ error_list(errors) }}
+<div class="card settings" data-categories>
+  <nav class="settings-nav" aria-label="Categories"><div>
+    <a href="#summary">Summary</a><a href="#hosts">Hosts and Refresh</a>
+    {%- for title, _ in categories %}<a href="#own-{{ loop.index }}">{{ title }}</a>{% endfor %}
+  </div></nav>
+  <div class="settings-body">
+  {% if can_write %}
+  <form method="post" id="plugin-form" action="/plugins/{{ m.id }}/settings{% if back %}?from={{ back.href | urlencode }}{% endif %}" data-icon-sources="{{ sources | tojson | forceescape }}">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    {% if categories %}<input type="hidden" name="options" value="yes">{% endif %}
+    {{ parts() }}
+  </form>
+  {% else %}{{ parts() }}{% endif %}
+  </div>
+</div>
 {% endblock %}

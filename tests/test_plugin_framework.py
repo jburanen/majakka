@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import sys
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
+from html import unescape
 from pathlib import Path
 from typing import Any
 
@@ -422,12 +424,57 @@ def test_every_plugin_has_a_settings_page(client: TestClient) -> None:
     assert "<code>apt.check</code>" in page and "Refresh the package lists" in page
     assert 'name="tag"' in page
     page = client.get("/plugins/static_inventory/settings").text
-    assert "has no settings" in page and "has no actions" in page and 'name="tag"' not in page
+    assert "does not use hosts" in page and "has no actions" in page and 'name="tag"' not in page
     _switch(client, "apt", False)
     page = client.get("/plugins/apt/settings").text
     assert "not in use now" in page and "<code>apt.check</code>" in page
     assert 'href="/plugins/apt/settings"' in client.get("/plugins").text
     assert client.get("/plugins/nope/settings").status_code == 404
+
+
+def test_the_settings_page_goes_back_to_where_the_user_came_from(client: TestClient) -> None:
+    csrf = csrf_from(client, "/hosts")
+    for query, there in (
+        ("?from=/plugins/apt", "/plugins/apt"),
+        ("", "/plugins"),
+        ("?from=/jobs", "/plugins"),
+        ("?from=https://evil.example/", "/plugins"),
+    ):
+        address = f"/plugins/apt/settings{query}"
+        page = client.get(address).text
+        assert re.search(rf'<a [^>]*href="{there}"[^>]*aria-label="Cancel"', page), query
+        action = re.search(r'id="plugin-form" action="([^"]*)"', page)
+        assert action
+        r = client.post(unescape(action[1]), data={"csrf": csrf}, follow_redirects=False)
+        assert (r.status_code, r.headers["location"]) == (303, there)
+    data = {"csrf": csrf, "refresh": "x"}
+    r = client.post("/plugins/apt/settings?from=/plugins/apt", data=data)
+    assert r.status_code == 400 and "</span>Settings</h1>" in r.text
+
+
+def test_the_icon_of_a_plugin(client: TestClient) -> None:
+    def icons(path: str) -> int:
+        return client.get(path).text.count("/svg/router.svg")
+
+    csrf = csrf_from(client, "/hosts")
+    pages = ("/plugins", "/plugins/apt", "/plugins/apt/settings")
+    assert not any(icons(p) for p in pages)
+    r = client.post("/plugins/apt/settings", data={"csrf": csrf, "icon": " MDI-Router "})
+    assert r.status_code == 200 and all(icons(p) for p in pages)
+    assert 'value="mdi-router"' in client.get("/plugins/apt/settings").text
+    entry = client.get("/api/audit", params={"area": "settings"}).json()["entries"][0]
+    assert entry["subject"] == "Icon of plugin APT" and entry["detail"]["new"] == "mdi-router"
+    for wrong in ("nope", "xx-a", 'mdi-a"b', "mdi-" + "x" * 100):
+        r = client.post("/plugins/apt/settings", data={"csrf": csrf, "icon": wrong, "tag": "new"})
+        assert r.status_code == 400, wrong
+        assert client.put("/api/plugins/apt/icon", json={"icon": wrong}).status_code == 422
+    assert 'name="tag" value="new"' not in client.get("/plugins/apt/settings").text
+    assert client.put("/api/plugins/nope/icon", json={"icon": None}).status_code == 404
+    assert client.put("/api/plugins/apt/icon", json={"icon": None}).json() == {"icon": None}
+    assert not any(icons(p) for p in pages)
+    # Also for a plugin without settings.
+    client.post("/plugins/static_inventory/settings", data={"csrf": csrf, "icon": "mdi-router"})
+    assert icons("/plugins") == 1
 
 
 def test_readers_cannot_switch_plugins(reader_client: TestClient) -> None:

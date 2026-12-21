@@ -132,6 +132,22 @@ async def set_plugin_refresh(
     return {"schedule": rt.plugin_refresh.schedule(plugin_id) or None}
 
 
+class IconRequest(BaseModel):
+    icon: str | None  # such as mdi-router; null: the icon of the plugin itself
+
+
+@router.put("/plugins/{plugin_id}/icon")
+async def set_plugin_icon(plugin_id: str, body: IconRequest, rt: RuntimeDep) -> dict[str, Any]:
+    """The icon of a plugin, for all users."""
+    if plugin_id not in rt.plugins.found:
+        raise HTTPException(404, "plugin not found")
+    try:
+        await rt.plugin_icons.save(plugin_id, body.icon or "")
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return {"icon": rt.plugin_icons.name(plugin_id) or None}
+
+
 class PluginSettingsRequest(BaseModel):
     settings: dict[str, str | int | bool]  # those that are left out get their default
 

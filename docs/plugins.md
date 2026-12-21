@@ -20,7 +20,7 @@ class MyPlugin(Plugin):
         author="Your name",  # required, shown on the Plugins page
         source_url="https://github.com/example/my-plugin",  # optional, see "README and source"
         tier=PluginTier.MODULAR,  # CORE is only for plugins that ship with Majakka
-        api_version="6.17",  # PLUGIN_API_VERSION this was written for
+        api_version="6.18",  # PLUGIN_API_VERSION this was written for
         requires=[],  # other plugin ids that must load first
         uses_hosts=True,  # only if it works with hosts
         default_tag="my-tag",  # optional, see "Using hosts"
@@ -68,7 +68,8 @@ the Plugins page.
 
 ## The settings page
 
-Every plugin has a page under **Plugins → Settings**, also without any settings. Its summary
+Every plugin has a page under **Plugins → Settings**, also without any settings. It has the categories **Summary**,
+**Hosts and Refresh**, and those of the settings of the plugin. Users can choose another icon there. The summary
 shows the `description`, the `author`, the full `source_url` and all `actions` with their
 descriptions, so write those for users. The Plugins page shows the author too, or "core" for
 plugins that ship with Majakka as core.
@@ -79,13 +80,17 @@ A plugin can have settings of its own there, for all users:
 # in the manifest:
 settings = [
     InputField(name="ping", label="Ping the entries", type=FieldType.BOOL, default=True),
-    InputField(name="limit", label="Limit", type=FieldType.NUMBER, min=1, max=50),
+    InputField(
+        name="limit", label="Limit", type=FieldType.NUMBER, min=1, max=50, category="Advanced"
+    ),
 ]
 
 # in the plugin:
 if self.ctx.settings().get("ping"):
     ...
 ```
+
+`category` is the title of the category that a setting is in. Without one, it is in "General".
 
 Majakka draws the fields, checks the input, saves it and logs changes in the audit log. The types are those
 under [OS types](#os-types), without the secrets and `when`. A setting without a value or default is left out of
@@ -474,7 +479,7 @@ it then has no such button, and **Customize** does not offer it. That needs `sid
 
 | Block | Shows |
 |---|---|
-| `Text` | A paragraph, with an optional heading and status icon |
+| `Text` | A paragraph, with an optional heading and status icon. With `hint=True` it is smaller and gray |
 | `Stats` | Headline numbers side by side, with optional notes, status and links |
 | `Table` | Rows of text, numbers, dates, or `Cell`s with a status icon or link, and a `note` after it that is not part of the link. With `dot=True` only a coloured dot, and the text as its tooltip, or with `icon=True` only the status icon. With `os_logo=host.id`, the logo of the OS of that host is before the text. With `filter`, the text is a filter, see below. A `Button` in a row is about that row |
 | `Chart` | `line`, `area` or `bar` graph (bars can be stacked), up to 8 series. Or a `ring`: one series, any number of parts |

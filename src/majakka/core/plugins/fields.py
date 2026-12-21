@@ -49,6 +49,9 @@ class InputField(BaseModel):
     # These two are only for the forms in panels. The placeholder for each choice of an earlier
     # SELECT field: {"type": {"A": "192.0.2.10"}}. Other choices have ``placeholder``.
     placeholders: dict[str, dict[str, str]] = Field(default_factory=dict)
+    # Only for PluginManifest.settings: where it is on the settings page of the plugin. Empty: in
+    # "General".
+    category: str = Field(default="", max_length=40)
     narrow: bool = False  # SELECT: only as wide as its choices need
 
     @property

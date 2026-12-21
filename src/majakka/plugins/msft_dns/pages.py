@@ -11,6 +11,7 @@ from majakka.core.models import HealthStatus, Host
 from majakka.core.plugins import (
     Block,
     Button,
+    Buttons,
     Cell,
     FieldType,
     Filters,
@@ -37,6 +38,7 @@ from .server import (
 
 OK, WARNING, CRITICAL = HealthStatus.OK, HealthStatus.WARNING, HealthStatus.CRITICAL
 UNKNOWN = HealthStatus.UNKNOWN
+LONG = 80  # characters: a longer value, such as a key in a TXT entry, takes more than one line
 PAGE = 50  # rows
 REPLICATION = {
     "domain": "All DNS servers of the domain",
@@ -249,13 +251,13 @@ def _answers(s: Server, z: Zone, pings: Pings) -> Cell | str | None:
 
 
 def _zone_warning(z: Zone, server: str) -> str:
-    text = f"Remove the zone {z.name} from {server}"
+    text = f"Delete the zone {z.name} from {server}"
     if z.entries:
         text += f", with {count(len(z.entries), 'entry', 'entries')}"
     text += "?"
     if z.integrated:
         text += (
-            " It is replicated by Active Directory, so it is removed from all DNS servers that "
+            " It is replicated by Active Directory, so it is deleted from all DNS servers that "
             "have it."
         )
     if z.integrated and z.kind == "Primary":
@@ -270,14 +272,6 @@ def zones(s: Server, pings: Pings, busy: bool, kinds: set[str]) -> PanelContent:
         if kinds and _kind(z) not in kinds:
             continue
         here = {"host": s.host.id, "zone": z.name}
-        remove = Button(
-            action="remove_zone",
-            label=f"Remove {z.name}",
-            icon="delete",
-            danger=True,
-            confirm=_zone_warning(z, s.name),
-            params=here,
-        )
         replicated = _replicated(z)
         row: Row = [len(s.entries(z)), Cell(text=z.name, href=zone_link(s.host, z.name))]
         if pings.enabled:
@@ -289,11 +283,11 @@ def zones(s: Server, pings: Pings, busy: bool, kinds: set[str]) -> PanelContent:
             replicated[0] if replicated else None,
             z.updates.replace("And", " and "),  # NonsecureAndSecure
         ]
-        rows.append([*row, remove])
+        rows.append(row)
     ping = ["Ping", "Status"] if pings.enabled else []
     empty = "No zones to show." if s.state else "This server was not read yet."
     table = Table(
-        columns=["Entries", "Zone", *ping, "Type", "Replicated to", "Dynamic updates", ""],
+        columns=["Entries", "Zone", *ping, "Type", "Replicated to", "Dynamic updates"],
         fixed=["Entries", "Zone", *ping, "Type"],
         rows=rows,
         search=True,
@@ -411,7 +405,7 @@ def entries(s: Server, z: Zone, pings: Pings, busy: bool) -> PanelContent:
     shown = s.entries(z)
     rows: list[Row] = []
     for e in shown:
-        row: Row = [e.name, e.type, e.value]
+        row: Row = [e.type, e.name, e.value]
         address = pings.address(s.host, z, e)
         on = zone_on and pings.entry_on(s.host, z, e)
         if pings.enabled:
@@ -442,10 +436,14 @@ def entries(s: Server, z: Zone, pings: Pings, busy: bool) -> PanelContent:
                 params=here,
             )
         )
+    # One column has to take the rest of the panel: Last reply, or TTL without it.
+    fixed = ["Type", "Name", *ping_columns[:1], *(["TTL", "Dynamic"] if can_ping else [])]
+    if all(len(e.value) <= LONG for e in shown):
+        fixed.append("Value")
     table = Table(
-        columns=["Name", "Type", "Value", *ping_columns, "TTL", "Dynamic", "", ""],
+        columns=["Type", "Name", "Value", *ping_columns, "TTL", "Dynamic", "", ""],
         hidden=["Dynamic"],
-        fixed=["Type", *ping_columns, "TTL", "Dynamic"],
+        fixed=fixed,
         rows=rows,
         keys=[entry_key(z, e) for e in shown],
         search=True,
@@ -459,6 +457,20 @@ def entries(s: Server, z: Zone, pings: Pings, busy: bool) -> PanelContent:
         blocks=[*blocks, table],
         reload_seconds=2 if busy else None,
     )
+
+
+def delete_zone(s: Server, z: Zone) -> PanelContent:
+    where = "every DNS server that has it" if z.integrated else s.name
+    what = f" and its {count(len(z.entries), 'entry', 'entries')}" if z.entries else ""
+    text = f"This deletes {z.name}{what} from {where}. It cannot be undone."
+    button = Button(
+        action="remove_zone",
+        label="Delete zone",
+        danger=True,
+        confirm=_zone_warning(z, s.name),
+        params={"host": s.host.id, "zone": z.name},
+    )
+    return PanelContent(blocks=[Text(text=text, status=CRITICAL), Buttons(items=[button])])
 
 
 def _entry_fields(e: Entry | None, ping: bool | None) -> list[InputField]:
@@ -528,7 +540,7 @@ def add_entry(s: Server, z: Zone, pings: Pings) -> PanelContent:
     blocks: list[Block] = [Form(fields=fields, button=button)]
     if s.hide_system:
         text = f"Types other than A and PTR are hidden once they are added. {HIDDEN}"
-        blocks.insert(0, Text(text=text))
+        blocks.insert(0, Text(text=text, hint=True))
     return PanelContent(title=title, blocks=blocks)
 
 

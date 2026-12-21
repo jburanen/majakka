@@ -83,7 +83,8 @@ def link_icon(tag: str) -> LinkIcon | None:
     return LinkIcon(url, mono=source.mono)
 
 
-def _icon_tag(value: str) -> str:
+def icon_tag(value: str) -> str:
+    """The name of an icon as it is kept, or empty. Raises ValueError."""
     value = value.strip().lower()
     if value and not link_icon(value):
         raise ValueError("an icon is a name such as mdi-router, si-github or sh-proxmox.svg")
@@ -94,7 +95,7 @@ class Link(BaseModel):
     url: Annotated[str, Field(max_length=2000), AfterValidator(web_address)]
     text: str = Field(min_length=1, max_length=100)
     note: str = Field(default="", max_length=200)  # a smaller line below the text
-    icon: Annotated[str, Field(max_length=100), AfterValidator(_icon_tag)] = ""
+    icon: Annotated[str, Field(max_length=100), AfterValidator(icon_tag)] = ""
 
     @property
     def image(self) -> LinkIcon | None:
