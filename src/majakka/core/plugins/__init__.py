@@ -39,6 +39,7 @@ from majakka.core.plugins.panels import (
     Stats,
     Table,
     Text,
+    chosen_keys,
 )
 from majakka.core.transport.https import CertificateError
 
@@ -81,4 +82,5 @@ __all__ = [
     "Stats",
     "Table",
     "Text",
+    "chosen_keys",
 ]

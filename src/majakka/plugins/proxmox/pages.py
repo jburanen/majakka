@@ -66,10 +66,6 @@ def _gb(size: int) -> float:
     return round(size / GB, 1)
 
 
-def _memory(used: int, total: int) -> str:
-    return f"{_gb(used)} / {_gb(total)} GB" if total else ""
-
-
 def _percent(part: float) -> str:
     return f"{round(100 * part)}%"
 
@@ -77,6 +73,12 @@ def _percent(part: float) -> str:
 # ------------------------------------------------------------------ at a glance
 def _state(g: Guest) -> str:
     return "running" if g.running else "stopped"
+
+
+def _running(s: NodeState, kind: str) -> str:
+    """Such as "17 (of 27)", without templates."""
+    found = [g.running for g in s.guests if g.kind == kind and not g.template]
+    return f"{sum(found)} (of {len(found)})"
 
 
 def ring(known: Known, panel_id: str) -> PanelContent:
@@ -102,7 +104,7 @@ def ring(known: Known, panel_id: str) -> PanelContent:
 def nodes(known: Known, problems: Mapping[str, str], busy: bool) -> PanelContent:
     """``problems``: by host id, why its last reading failed. ``busy``: it changes soon."""
     blocks: list[Block] = []
-    rows: list[list[Button | str]] = []
+    rows: list[list[Button | str | None]] = []
     for name, host, s in _named(known):
         if problem := problems.get(host.id):
             older = " What is shown here is older." if s else ""
@@ -124,12 +126,12 @@ def nodes(known: Known, problems: Mapping[str, str], busy: bool) -> PanelContent
             params=about,
         )
         if s:
-            memory = _memory(s.mem, s.maxmem)
-            found = [s.version, _uptime(s.uptime), _percent(s.cpu), memory]
+            system = str(host.facts.get("os", "")) or None  # core finds out, see READ_OS
+            found = [system, _uptime(s.uptime), *(_running(s, k) for k in KINDS)]
         else:
             found = ["not read yet", "", "", ""]
         rows.append([name, *found, refresh, connect])
-    columns = ["Host", "Version", "Uptime", "CPU", "Memory", "", ""]
+    columns = ["Host", "Version", "Uptime", "VMs", "LXCs", "", ""]
     blocks.append(Table(columns=columns, rows=rows))
     return PanelContent(blocks=blocks, reload_seconds=2 if busy else None)
 
@@ -178,8 +180,6 @@ def guests(known: Known, view: Mapping[str, str], doing: Doing, busy: bool) -> P
                     KINDS[g.kind],
                     _status(g, now),
                     name,
-                    _percent(g.cpu) if g.running else None,
-                    _memory(g.mem, g.maxmem) if g.running else None,
                     _uptime(g.uptime) if g.running else None,
                     g.cpus or None,
                     _gb(g.maxmem),
@@ -190,7 +190,7 @@ def guests(known: Known, view: Mapping[str, str], doing: Doing, busy: bool) -> P
     pull_the_plug = "Stop the selected ones at once, as if you pull the plug? They can lose data."
     table = Table(
         columns=[
-            *("Name", "ID", "Type", "Status", "Host", "CPU", "Memory", "Uptime"),
+            *("Name", "ID", "Type", "Status", "Host", "Uptime"),
             *("CPUs", "Memory size (GB)", "Tags", "", ""),
         ],
         hidden=_hidden(known, "CPUs", "Memory size (GB)", "Tags"),

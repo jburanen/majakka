@@ -22,6 +22,7 @@ from httpx import Response
 
 from conftest import csrf_from
 from majakka.config import Settings
+from majakka.core.access import READ_FACTS
 from majakka.core.plugins import LINUX, CertificateError, OSTypeSpec
 from majakka.core.runtime import Runtime
 from majakka.core.transport import CommandResult
@@ -75,6 +76,7 @@ class Pve:
         self.commands: list[str] = []
         self.requests: list[str] = []
         self.sudo_error = ""
+        self.os = CommandResult(0, 'NAME="Proxmox VE"\nVERSION_ID="9.1.2"\n', "")
         self.task_result = "OK"
         self.guests: dict[int, dict[str, Any]] = {
             101: {"kind": "qemu", "name": "web<b>", "status": "running", "cpu": 0.25, "cpus": 4},
@@ -92,6 +94,10 @@ class Pve:
 
     async def run(self, command: str, *, timeout: float = 300, sudo: bool = False) -> CommandResult:
         self.commands.append(command)
+        if command == READ_FACTS["ssh"]:
+            return CommandResult(0, '900.1 1.0\nNAME="Debian GNU/Linux"\nVERSION_ID="13"\n', "")
+        if command == proxmox.READ_OS:
+            return self.os
         if "openssl s_client" in command:
             return CommandResult(0, self.pem, "")
         assert sudo and "pveum user token add" in command
@@ -346,7 +352,7 @@ def test_a_token_that_was_refused_is_not_replaced_without_asking(
     assert not result.ok and "refused the API token" in result.message
     assert len(pve.scripts) == 1
     page = _panel(client, "nodes")
-    assert "refused the API token" in page and "9.1.2" in page  # what was read before stays
+    assert "refused the API token" in page and "3d 2h" in page  # what was read before stays
 
     done = _job(client, _press(client, "nodes", "connect", host="pve1").json())
     assert done["ok"] and done["message"].startswith("Created an API token for majakka@pve.")
@@ -411,7 +417,7 @@ def test_the_page(client: TestClient, pve: Pve) -> None:
     assert _ring(c, "vms") == [1, 1]  # without the template
     assert _ring(c, "containers") == [1, 0]
     nodes = _text(_panel(c, "nodes"))
-    assert "pve1 9.1.2 3d 2h 7% 8.0 / 32.0 GB" in nodes
+    assert "pve1 - 3d 2h 1 (of 2) 1 (of 1)" in nodes  # core has not read the OS yet
 
     guests = _panel(c, "guests")
     assert "web&lt;b&gt;" in guests and "web<b>" not in guests
@@ -423,6 +429,9 @@ def test_the_page(client: TestClient, pve: Pve) -> None:
     assert 'aria-label="Start"' in by_id[102] and 'aria-label="Restart"' not in by_id[102]
     assert "template" in by_id[900] and "data-action" not in by_id[900]
     assert "Container" in by_id[103] and "prod, sql" in by_id[102]
+
+    # Majakka does not monitor performance.
+    assert 'data-column="CPU"' not in guests and 'data-column="Memory"' not in guests
 
     storage = _text(_panel(c, "storage"))
     assert "95%" in storage and "iso, vztmpl" in storage
@@ -491,7 +500,7 @@ def test_what_was_read_survives_a_restart(client: TestClient, pve: Pve) -> None:
     assert _run(client, "list").ok
     again = ProxmoxPlugin(_plugin(client).ctx)
     _call(client, again.setup)
-    assert again._states["pve1"].version == "9.1.2"
+    assert again._states["pve1"].node == "pve-a"
 
 
 # ------------------------------------------------------------------ start, stop, restart
@@ -614,6 +623,43 @@ def test_apt_can_use_a_proxmox_host(client: TestClient, pve: Pve) -> None:
     assert "pve1" in client.get("/dashboard/panels/apt/pending").text
 
 
+def test_majakka_reads_the_os_for_everyone(client: TestClient, pve: Pve) -> None:
+    c, rt = client, _rt(client)
+    c.post("/api/hosts", json={**HOST, "os_type": "linux", "plugins": ["apt"]})
+
+    def read() -> str:
+        host = rt.inventory.get("pve1")
+
+        async def sign_in() -> None:
+            rt.access.verified(host, sudo=True)
+            await rt.access.read_facts(host)
+
+        _call(c, sign_in)
+        return rt.access.os(host)
+
+    assert read() == "Debian 13"
+    assert proxmox.READ_OS not in pve.commands
+    # Another OS type: what was read before does not count.
+    settings = {"username": "majakka", "auth": "password", "api_port": pve.port}
+    r = c.put("/api/hosts/pve1", json={**HOST, "settings": settings, "plugins": ["apt"]})
+    assert r.status_code == 200 and r.json()["os"] is None
+    assert read() == "Proxmox VE 9.1.2"
+    assert c.get("/api/hosts/pve1").json()["os"] == "Proxmox VE 9.1.2"
+    assert "Proxmox VE 9.1.2" in c.get("/hosts").text
+    for plugin in ("apt", "proxmox"):
+        (host,) = (h for h in rt.plugins.get(plugin).ctx.hosts() if h.id == "pve1")
+        assert host.facts["os"] == "Proxmox VE 9.1.2"
+    assert _run(c, "list").ok
+    assert "pve1 Proxmox VE 9.1.2 3d 2h" in _text(_panel(c, "nodes"))
+    pve.os = CommandResult(1, "", "no packages found")
+    assert read() == "Debian 13"  # it is not Proxmox VE
+
+    # From before Majakka kept how it was read: not known for this type.
+    known = rt.access._known["pve1"]
+    rt.access._known["pve1"] = known.model_copy(update={"os_type": ""})
+    assert rt.access.os(rt.inventory.get("pve1")) == ""
+
+
 def test_a_linux_host_can_become_a_proxmox_host(client: TestClient, pve: Pve) -> None:
     c, rt = client, _rt(client)
     c.post("/api/hosts", json={**HOST, "os_type": "linux"})
@@ -664,3 +710,5 @@ def test_a_service_account_needs_the_fields_of_a_login() -> None:
         OSTypeSpec(id="x", label="X", transport="ssh", service_account="linux")
     with pytest.raises(ValueError, match="service_account=linux needs"):
         OSTypeSpec(id="x", label="X", service_account="linux", fields=LINUX.fields)
+    with pytest.raises(ValueError, match="read_os needs"):
+        OSTypeSpec(id="x", label="X", read_os="true")

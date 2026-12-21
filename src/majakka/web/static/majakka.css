@@ -290,7 +290,7 @@ button:disabled { opacity: .55; }
 .ring .off { opacity: .25; }
 .ring [data-segment] { cursor: pointer; }
 .ring .total { fill: var(--fg); font-size: 28px; font-weight: 600; }
-.ring .legend { flex-flow: column; align-items: stretch; gap: .1rem; min-width: 0; margin: 0; }
+.ring .legend { display: grid; grid-auto-flow: column; align-items: stretch; gap: .1rem .5rem; min-width: 0; margin: 0; }
 .ring .legend > * { display: flex; align-items: center; gap: .5rem; padding: .2rem .4rem; background: none; border-radius: 6px; color: var(--fg); text-align: left; }
 .ring .legend .count { margin-left: auto; color: var(--muted); font-variant-numeric: tabular-nums; }
 .ring button:hover, .ring button[aria-pressed=true] { background: var(--hover); }

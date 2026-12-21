@@ -46,10 +46,8 @@ class Guest(_Read):
     name: str = ""
     status: str = "unknown"  # running or stopped
     template: bool = False
-    cpu: float = 0  # used, as a part of all its CPUs
     cpus: float = 0
-    mem: int = 0  # bytes
-    maxmem: int = 0
+    maxmem: int = 0  # bytes that it was given
     uptime: int = 0  # seconds
     tags: str = ""  # separated by ;
 
@@ -91,11 +89,7 @@ class NodeState(BaseModel):
     address: str  # where it was read
     read_at: datetime
     node: str
-    version: str = ""
     uptime: int = 0
-    cpu: float = 0
-    mem: int = 0
-    maxmem: int = 0
     guests: list[Guest] = []
     storages: list[Storage] = []
     interfaces: list[Interface] = []
@@ -133,21 +127,16 @@ class Api:
     async def read(self, address: str, now: datetime) -> NodeState:
         node = await self._node()
         paths = ("status", "qemu", "lxc", "storage", "network")
-        version, status, vms, containers, storages, interfaces = await asyncio.gather(
-            self.get("/version"), *(self.get(f"/nodes/{node}/{p}") for p in paths)
+        status, vms, containers, storages, interfaces = await asyncio.gather(
+            *(self.get(f"/nodes/{node}/{p}") for p in paths)
         )
-        memory = status.get("memory") or {}
         guests = [{**g, "kind": "qemu"} for g in vms] + [{**g, "kind": "lxc"} for g in containers]
         try:
             return NodeState(
                 address=address,
                 read_at=now,
                 node=node,
-                version=str(version.get("version") or ""),
                 uptime=status.get("uptime") or 0,
-                cpu=status.get("cpu") or 0,
-                mem=memory.get("used") or 0,
-                maxmem=memory.get("total") or 0,
                 guests=sorted(map(Guest.model_validate, guests), key=lambda g: g.vmid),
                 storages=sorted(map(Storage.model_validate, storages), key=lambda s: s.storage),
                 interfaces=sorted(map(Interface.model_validate, interfaces), key=lambda i: i.iface),

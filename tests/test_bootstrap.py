@@ -310,7 +310,8 @@ def test_windows(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     assert made["settings"] == {"username": "SRV01\\majakka", "protocol": "http"}
     assert sent["Administrator"] is True and sent["TakeOver"] is False
     assert made["sudo_status"]["state"] == "working"  # an administrator
-    assert [x.username for x in logins] == [ADMIN, "SRV01\\majakka"]
+    # To create it, to check it, and to read the uptime and OS.
+    assert [x.username for x in logins] == [ADMIN, "SRV01\\majakka", "SRV01\\majakka"]
     assert rt.secrets.get(made["secret_refs"]["password"]).reveal() == sent["Password"]
 
 

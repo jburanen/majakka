@@ -20,7 +20,7 @@ class MyPlugin(Plugin):
         author="Your name",  # required, shown on the Plugins page
         source_url="https://github.com/example/my-plugin",  # optional, see "README and source"
         tier=PluginTier.MODULAR,  # CORE is only for plugins that ship with Majakka
-        api_version="6.7",  # PLUGIN_API_VERSION this was written for
+        api_version="6.8",  # PLUGIN_API_VERSION this was written for
         requires=[],  # other plugin ids that must load first
         uses_hosts=True,  # only if it works with hosts
         default_tag="my-tag",  # optional, see "Using hosts"
@@ -133,7 +133,8 @@ provider is then asked with `supports()` whether it can.
 
 A `Host` has what the user entered, such as `name`, `os_type`, `tags` and `connection.address`, but
 never the value of a secret. What Majakka itself found out is in `host.facts`, so do not read it
-from the host again:
+from the host again. That is also true for the OS: if Majakka gets it wrong, correct it with
+`read_os` (see [OS types](#os-types)).
 
 | Key | Value |
 |---|---|
@@ -314,6 +315,10 @@ if host.os_type == "nas":
 - Fields named `username`, `port` and `auth`, and the first secret, also fill
   `host.connection`. An OS type with `transport="ssh"` and the same field names as
   Linux (`ssh_key` and `password`) therefore works with `ctx.transports`.
+- **The OS that Majakka shows** comes from `/etc/os-release`, or from Windows. If that is wrong for your OS type, such
+  as for a system based on Debian, set `read_os`: a command for the shell of the host, without sudo, that prints
+  `NAME="My NAS"` and `VERSION_ID="4.2"` on two lines. Majakka runs it along with its own check, and everyone gets
+  the result, also your own plugin: in `host.facts["os"]`. For the transports `ssh` and `winrm`.
 - A plugin does not load if one of its OS types already exists, so use a specific id.
 - A new field type is a core change: see `core/plugins/fields.py`.
 
@@ -427,7 +432,7 @@ it then has no such button, and **Customize** does not offer it. That needs `sid
 | `Text` | A paragraph, with an optional heading and status icon |
 | `Stats` | Headline numbers side by side, with optional notes, status and links |
 | `Table` | Rows of text, numbers, dates, or `Cell`s with a status icon or link, and a `note` after it that is not part of the link. With `dot=True` only a coloured dot, and the text as its tooltip. A `Button` in a row is about that row |
-| `Chart` | `line`, `area` or `bar` graph (bars can be stacked), up to 8 series. Or a `ring`: one series, up to 8 parts |
+| `Chart` | `line`, `area` or `bar` graph (bars can be stacked), up to 8 series. Or a `ring`: one series, any number of parts |
 | `Diagram` | Boxes joined by arrows, laid out left to right |
 | `Buttons` | Buttons that call `panel_action()`, with an optional question first. `icon` shows an icon in place of the label, `last` adds a time to the tooltip |
 | `Filters` | Fields that choose what the panel shows, see below |
@@ -468,11 +473,13 @@ async def panel_view(self, panel_id, view):
     return PanelContent(blocks=[Filters(fields=[field]), self._table(size)])
 ```
 
-**Rings with many parts:** show the five largest, and add the others up in one last part, such as
-"3 others", so that the total stays right. The rings of Majakka itself do so too.
+**Rings with many parts:** give all of them, the largest first. The ring shows as many as fit in the panel, up to
+eight, and adds the rest up in one last part, such as "3 others". Up to four are always shown.
 
 **Rings as filters:** with `filter="kind"` and a key for each part in `keys`, a click on a part
-puts its key in `view["kind"]`, and a second click clears it.
+puts its key in `view["kind"]`, and a second click clears it. If someone clicks the part with the others, the value
+says which ones those are. `chosen_keys(view.get("kind", ""), keys)` understands both: it returns the set of the
+chosen keys, or `None` if nothing is chosen.
 
 **Filters for more than one panel:** list the names in `PanelSpec.shares`. If one changes, in a
 ring or in `Filters`, every panel of the plugin on that page that shares the name gets it too,

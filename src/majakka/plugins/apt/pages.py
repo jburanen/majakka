@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 from collections import Counter
 from collections.abc import Iterable, Sequence
 from urllib.parse import quote
@@ -22,6 +21,7 @@ from majakka.core.plugins import (
     Series,
     Table,
     Text,
+    chosen_keys,
 )
 
 from .install import Group, Installation
@@ -30,7 +30,6 @@ from .state import HostState, size
 ALL = ""  # the choice "All hosts"
 ON = " on "  # between the package and the host, in what a user selects
 PAGE = 50  # rows
-_RELEASE = re.compile(r"\d+(?:\.\d+)?")  # such as 8.2, from 8.2.4
 KINDS = {
     "all": "All packages",
     "updates": "With an update",
@@ -39,8 +38,6 @@ KINDS = {
     "unneeded": "No longer needed",
 }
 TYPES = {"security": "Security", "other": "Not security"}
-TOP = 5  # a ring shows this many, and one part for the rest
-OTHERS = "*"  # the key of the part for the rest
 SIZES = {"major": "Major", "minor": "Minor", "patch": "Patch", "other": "Other"}
 Known = Sequence[tuple[Host, HostState | None]]
 WARNING = HealthStatus.WARNING
@@ -90,36 +87,27 @@ def _security(update: PendingUpdate) -> str:
     return "security" if update.severity is UpdateSeverity.SECURITY else "other"
 
 
-def _system(host: Host, s: HostState) -> str:
+def _system(host: Host) -> str:
     """Such as "Debian 12", with the version. Empty if Majakka has not read it yet."""
-    pve = next((p for p in s.packages if p.name == "pve-manager"), None)
-    if pve:  # it says that it is Debian
-        release = _RELEASE.match(pve.version)
-        return f"Proxmox VE {release[0]}" if release else "Proxmox VE"
     return str(host.facts.get("os", ""))
 
 
-def _group(host: Host, s: HostState, by: str) -> str:
-    return host.id if by == "on" else _system(host, s) or "unknown"
+def _group(host: Host, by: str) -> str:
+    return host.id if by == "on" else _system(host) or "unknown"
 
 
 def _largest(known: Known, by: str) -> tuple[dict[str, str], Counter[str]]:
-    """Names and numbers of updates by host ("on") or by "os", those with the most first:
-    the top five, and the rest as one."""
+    """Names and numbers of updates by host ("on") or by "os", those with the most first."""
     read = [(h, s) for h, s in known if s]
     counts: Counter[str] = Counter()
     for h, s in read:
-        counts[_group(h, s, by)] += len(s.updates)
+        counts[_group(h, by)] += len(s.updates)
     if by == "on":
         names = {h.id: name for name, h in labels(h for h, _ in known).items()}
     else:
         names = {key: key for key in counts} | {"unknown": "Not known"}
     keys = sorted(counts, key=lambda k: (-counts[k], names[k].lower()))
-    shown = {k: names[k] for k in keys[:TOP]}
-    if rest := keys[len(shown) :]:
-        shown[OTHERS] = f"{len(rest)} other{'s' if len(rest) > 1 else ''}"
-        counts[OTHERS] = sum(counts[k] for k in rest)
-    return shown, counts
+    return {k: names[k] for k in keys}, counts
 
 
 def ring(known: Known, by: str) -> PanelContent:
@@ -177,7 +165,7 @@ def _host_row(host: Host, s: HostState | None) -> list[Cell | Button | str | int
         _dot(WARNING, "A restart is needed")
         if s.reboot_required
         else _dot(HealthStatus.OK, "No restart is needed"),
-        pro.get(s.pro, Cell(text="")),
+        pro.get(s.pro if _system(host).startswith("Ubuntu ") else "", Cell(text="")),
         len(s.packages),
         check,
     ]
@@ -187,21 +175,21 @@ def _chosen(known: Known, view: dict[str, str]) -> list[tuple[Host, list[Pending
     """The updates that fit the parts chosen in all rings, for each host that has some.
     ``None`` if no part is chosen."""
     parts = {"type": TYPES, "size": SIZES} | {by: _largest(known, by)[0] for by in ("on", "os")}
-    chosen = {by: view[by] for by, names in parts.items() if view.get(by) in names}
+    found_in = {by: chosen_keys(view.get(by, ""), names) for by, names in parts.items()}
+    chosen = {by: keys for by, keys in found_in.items() if keys is not None}
     if not chosen:
         return None
 
-    def part(host: Host, s: HostState, update: PendingUpdate, by: str) -> str:
+    def part(host: Host, update: PendingUpdate, by: str) -> str:
         if by in ("type", "size"):
             return _security(update) if by == "type" else size(update)
-        group = _group(host, s, by)
-        return group if group in parts[by] else OTHERS
+        return _group(host, by)
 
     found = []
     for h, s in known:
         if s is None:
             continue
-        fits = [u for u in s.updates if all(part(h, s, u, k) == v for k, v in chosen.items())]
+        fits = [u for u in s.updates if all(part(h, u, k) in v for k, v in chosen.items())]
         if fits:
             found.append((h, fits))
     return found

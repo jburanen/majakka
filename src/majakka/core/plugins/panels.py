@@ -8,7 +8,7 @@ here and a branch in ``web/templates/_panel_content.html``.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from datetime import datetime
 from typing import Annotated, Literal
 
@@ -20,6 +20,7 @@ from majakka.core.plugins.fields import InputField, check_fields
 GRID_COLUMNS = 12
 MAX_ROWS = 20
 MAX_SELECTED = 5000  # rows of a table
+MAX_POINTS = 1000  # of a graph
 MAX_SERIES = 8  # the chart palette has eight colours that stay distinguishable
 
 
@@ -213,17 +214,18 @@ class Series(_Strict):
 
 class Chart(_Strict):
     """A graph. All series share the x labels and one y axis. A ring has one series, and
-    shows how a total is divided over the labels."""
+    shows how a total is divided over the labels. Give it all of them, the largest first: it
+    shows as many as fit in the panel, and one part for the others."""
 
     type: Literal["chart"] = "chart"
     kind: Literal["line", "area", "bar", "ring"] = "line"
     title: str  # may be empty if the title of the panel says enough
-    labels: list[str] = Field(min_length=1, max_length=1000)
+    labels: list[str] = Field(min_length=1)
     series: list[Series] = Field(min_length=1, max_length=MAX_SERIES)
     unit: str = ""  # e.g. "%", "GB"
     stacked: bool = False  # bar charts only
     # Rings only: a click on a part sets this name in ``view`` to the key of that part,
-    # and a second click clears it.
+    # and a second click clears it. The part for the others has no key: use chosen_keys().
     filter: Id | None = None
     keys: list[str] = Field(default_factory=list)  # one for each label
 
@@ -237,18 +239,35 @@ class Chart(_Strict):
             if any((v or 0) < 0 for s in self.series for v in s.values):
                 raise ValueError("stacked bars cannot be negative")
         if self.kind == "ring":
-            if len(self.series) != 1 or len(self.labels) > MAX_SERIES:
-                raise ValueError(f"a ring has one series, and up to {MAX_SERIES} parts")
+            if len(self.series) != 1:
+                raise ValueError("a ring has one series")
             if any((v or 0) < 0 for v in self.series[0].values):
                 raise ValueError("the parts of a ring cannot be negative")
         elif self.filter:
             raise ValueError("only a ring can be a filter")
+        elif len(self.labels) > MAX_POINTS:
+            raise ValueError(f"a graph has up to {MAX_POINTS} labels")
         if self.filter or self.keys:
             if not self.filter or len(self.keys) != len(self.labels):
                 raise ValueError("a filter needs one key per label")
             if not all(self.keys) or len(set(self.keys)) != len(self.keys):
                 raise ValueError("every part needs its own key")
+            if not all(k.isprintable() for k in self.keys):
+                raise ValueError("keys are printable text")
         return self
+
+
+OTHERS = "!"  # starts the value for the part with the others, before the keys that are not in it
+
+
+def chosen_keys(value: str, keys: Iterable[str]) -> set[str] | None:
+    """Which ``keys`` of a ring a user chose, from its value in ``view``. That is one of them,
+    or all that did not fit in the panel. ``None`` if nothing is chosen, or something that is
+    not there any more."""
+    first, *shown = value.split("\n")
+    if first == OTHERS and shown:
+        return set(keys) - set(shown)
+    return {value} if value in set(keys) else None
 
 
 class Node(_Strict):

@@ -195,17 +195,11 @@ def _checked(fields: list[InputField], given: dict[str, str]) -> dict[str, str]:
     return found
 
 
-RING_TOP = 5
-
-
 def _ring(counts: Counter[str], unit: str, empty: str) -> PanelContent:
-    """The largest first: the top five, and one part for the rest."""
+    """The largest first. The ring shows as many as fit."""
     if not counts:
         return PanelContent(blocks=[Text(text=empty)])
     found = sorted(counts.items(), key=lambda c: (-c[1], c[0].lower()))
-    if rest := found[RING_TOP:]:
-        name = f"{len(rest)} other{'s' if len(rest) > 1 else ''}"
-        found = [*found[:RING_TOP], (name, sum(n for _, n in rest))]
     chart = Chart(
         kind="ring",
         title="",

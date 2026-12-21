@@ -38,6 +38,7 @@ from majakka.core.plugins import (
     Stats,
     Table,
     Text,
+    chosen_keys,
 )
 from majakka.core.plugins.manager import LoadedPlugin, PluginManager
 from majakka.web.diagram import layout as diagram_layout
@@ -656,6 +657,17 @@ def test_pages_and_fields() -> None:
 def test_rings() -> None:
     assert _ring().keys == ["a", "b"]
     assert _ring(filter=None, keys=[]).filter is None
+    many = [str(i) for i in range(2000)]
+    assert len(_ring(values=[1.0] * 2000, labels=many, keys=many).labels) == 2000
+
+
+def test_chosen_parts_of_a_ring() -> None:
+    keys = ["a", "b", "c"]
+    assert chosen_keys("a", keys) == {"a"}
+    assert chosen_keys("!\na", keys) == {"b", "c"}  # the others, next to a
+    assert chosen_keys("!\na\ngone", keys) == {"b", "c"}
+    for nothing in ("", "!", "gone", "a\nb"):
+        assert chosen_keys(nothing, keys) is None
 
 
 async def test_declared_panels_must_be_implemented() -> None:
@@ -790,6 +802,8 @@ async def test_declared_panels_must_be_implemented() -> None:
         lambda: _ring(keys=["a"]),
         lambda: _ring(keys=["a", "a"]),
         lambda: _ring(filter=None),
+        lambda: _ring(keys=["a", "b\nc"]),
+        lambda: _ring(values=[1.0] * 1001, labels=["x"] * 1001, kind="line", filter=None, keys=[]),
         lambda: Diagram(
             title="d", nodes=[Node(id="a", label="A")], edges=[Edge(source="a", target="b")]
         ),
@@ -888,9 +902,7 @@ def test_what_the_panels_on_the_hosts_page_show(
 
     hosts(*({"os": f"OS {i}"} for i in range(10)), plugins=[])  # more than a ring has parts
     parts = ring("systems")
-    assert len(parts) == 6 and parts["5 others"] == 5
-    hosts(*({"os": f"OS {i}"} for i in range(6)), plugins=[])
-    assert ring("systems")["1 other"] == 1
+    assert len(parts) == 10  # the browser shows what fits, see dashboard.js
     assert "critical" not in panel("reachable")
     hosts(up, up, plugins=[])  # all answer: nothing to mark
     assert "status ok" not in panel("reachable")

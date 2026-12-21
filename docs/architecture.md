@@ -178,7 +178,9 @@ The Hosts page shows both as one circle: green, yellow if only sudo is refused, 
 presents another SSH key than the trusted one, that is kept too, until a key is accepted.
 
 The button and the refresh also read the **uptime** and the **name and version of the OS**, from
-`/proc/uptime` and `/etc/os-release` on Linux, and with PowerShell on Windows. What cannot be
+`/proc/uptime` and `/etc/os-release` on Linux, and with PowerShell on Windows. An OS type
+of a plugin can bring its own command for the OS (`read_os`): Proxmox VE says there that it is Debian.
+Only core reads the OS, so that it is the same everywhere. What cannot be
 read stays as it was last read. The OS type is shown until the version is known.
 
 Plugins get all of this with each host, in `Host.facts` (`core/facts.py`): the OS, when the host
