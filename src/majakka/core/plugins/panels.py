@@ -135,11 +135,14 @@ class Cell(_Strict):
     note: str = ""  # plain text after it, which is not part of the link
     dot: bool = False  # only a dot in the colour of the status; the text is its tooltip
     icon: bool = False  # the same, with only the icon of the status
+    os_logo: str = ""  # the id of a host: show the logo of its OS before the text
 
     @model_validator(mode="after")
     def _consistent(self) -> Cell:
-        if (self.dot or self.icon) and (not self.status or not self.text or self.href or self.note):
-            raise ValueError("a dot or icon needs a status and a text, but no link or note")
+        if (self.dot or self.icon) and (
+            not self.status or not self.text or self.href or self.note or self.os_logo
+        ):
+            raise ValueError("a dot or icon needs a status and a text, but no link, note or logo")
         if self.dot and self.icon:
             raise ValueError("choose a dot or an icon")
         return self

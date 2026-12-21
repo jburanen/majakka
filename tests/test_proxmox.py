@@ -475,6 +475,7 @@ def test_the_page(client: TestClient, pve: Pve) -> None:
     assert 'class="status ok" role="img" title="debian-13.iso"' in by_id[101]
     assert 'class="status critical" role="img" title="no ISO image"' in by_id[900]
     assert "ISO" not in by_id[102] and "ISO" not in by_id[103]  # not known, and a container
+    assert guests.index('data-column="ISO"') < guests.index('data-column="Network"')
     for column, shown in (("Network", True), ("ISO", True), ("RAM (GB)", True), ("CPUs", False)):
         th = re.search(rf'<th[^>]*data-column="{re.escape(column)}"[^>]*>', guests)
         assert th and ("data-usual" in th[0]) is shown

@@ -208,8 +208,8 @@ def guests(known: Known, view: Mapping[str, str], doing: Doing, busy: bool) -> P
                     _uptime(g.uptime) if g.running else None,
                     ceil(g.cpus) or None,
                     _gb(g.maxmem),
-                    ", ".join(f"{bridge}{vlans}" for bridge, vlans in _bridges(state, g).items()),
                     _iso(state, g),
+                    ", ".join(f"{bridge}{vlans}" for bridge, vlans in _bridges(state, g).items()),
                     g.tags.replace(";", ", "),
                     *buttons,
                 ]
@@ -218,7 +218,7 @@ def guests(known: Known, view: Mapping[str, str], doing: Doing, busy: bool) -> P
     table = Table(
         columns=[
             *("ID", "Name", "Type", "Status", "Host", "Uptime"),
-            *("CPUs", "RAM (GB)", "Network", "ISO", "Tags", "", ""),
+            *("CPUs", "RAM (GB)", "ISO", "Network", "Tags", "", ""),
         ],
         hidden=_hidden(known, "CPUs", "Tags"),
         fixed=["ID", "Type", "Status", "Uptime", "CPUs", "RAM (GB)", "ISO"],

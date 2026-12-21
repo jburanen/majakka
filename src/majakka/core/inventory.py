@@ -375,6 +375,11 @@ class InventoryService:
         host = self._own.get(host_id) or self._discovered.get(host_id)
         return self._with_facts(host) if host else None
 
+    def os_logo(self, host_id: str) -> str:
+        """The shapes of the logo of its OS, "" if there is none."""
+        host = self.get(host_id)
+        return self.os_types.logo(host.os_type, str(host.facts.get("os", ""))) if host else ""
+
     def _with_facts(self, host: Host) -> Host:
         # A copy: what is known changes, and must not stay after it is not known any more.
         return host.model_copy(update={"facts": {**host.facts, **self.facts(host)}})

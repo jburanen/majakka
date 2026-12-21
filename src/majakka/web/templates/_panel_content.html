@@ -1,9 +1,10 @@
 {% from "_tables.html" import table_head with context %}
-{% from "_icons.html" import icon %}
+{% from "_icons.html" import icon, os_logo_svg %}
 {% from "_panel_inputs.html" import input %}
 {% set status_icons = {'ok': 'check', 'warning': 'alert', 'critical': 'x', 'unknown': 'clock'} %}
 {% macro mark(status, text) %}<span class="status {{ status.value }}">{{ icon(status_icons[status.value]) }}{{ text }}</span>{% endmacro %}
 {% macro linked(href, text) %}{% if href %}<a href="{{ href }}"{% if not href.startswith('/') %} target="_blank" rel="noopener"{% endif %}>{{ text }}</a>{% else %}{{ text }}{% endif %}{% endmacro %}
+{% macro words(c) %}{% if c.status %}{{ mark(c.status, linked(c.href, c.text)) }}{% else %}{{ linked(c.href, c.text) }}{% endif %}{% if c.note %} {{ c.note }}{% endif %}{% endmacro %}
 {% macro cell(c) -%}
   {%- if c is none %}-
   {%- elif c.action is defined %}{% if can_write %}{{ button(c) }}{% endif %}
@@ -11,7 +12,8 @@
   {%- elif c.strftime is defined %}<span class="nowrap">{{ c | local_time }}</span>
   {%- elif c.dot %}<span class="dot {{ c.status.value }}" role="img" title="{{ c.text }}" aria-label="{{ c.text }}"></span>
   {%- elif c.icon %}<span class="status {{ c.status.value }}" role="img" title="{{ c.text }}" aria-label="{{ c.text }}">{{ icon(status_icons[c.status.value]) }}</span>
-  {%- else %}{% if c.status %}{{ mark(c.status, linked(c.href, c.text)) }}{% else %}{{ linked(c.href, c.text) }}{% endif %}{% if c.note %} {{ c.note }}{% endif %}{% endif -%}
+  {%- elif c.os_logo %}<span class="os">{{ os_logo_svg(os_logo(c.os_logo)) }}<span>{{ words(c) }}</span></span>
+  {%- else %}{{ words(c) }}{% endif -%}
 {%- endmacro %}
 {% macro button(x, number=None, type='button') %}{% set hint = x.label ~ ('. Last: ' ~ (x.last | utc) if x.last else '') %}<button type="{{ type }}" class="{{ 'danger' if x.danger else 'secondary' }}{% if x.icon %} icon-button{% endif %}"{% if x.icon or x.last %} title="{{ hint }}" data-local-title{% endif %}{% if x.icon %} aria-label="{{ x.label }}"{% endif %} data-action="{{ x.action }}"
   data-params="{{ x.params | tojson | forceescape }}"{% if x.confirm %} data-confirm="{{ x.confirm }}"{% endif %}{% if number is not none %} data-selection="{{ number }}" disabled{% endif %}>{% if x.icon %}{{ icon(x.icon) }}{% else %}{{ x.label }}{% endif %}</button>{% endmacro %}

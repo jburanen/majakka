@@ -52,7 +52,9 @@ def _centered(cell: Any) -> bool:
         return (
             cell.dot
             or cell.icon
-            or (cell.status is None and not cell.note and cell.text.isdecimal())
+            or (
+                cell.status is None and not cell.note and not cell.os_logo and cell.text.isdecimal()
+            )
         )
     return isinstance(cell, int | float)
 
