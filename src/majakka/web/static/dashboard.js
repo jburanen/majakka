@@ -580,6 +580,22 @@
       for (const b of table.querySelectorAll("[data-selection]")) b.disabled = !keys.size;
     }
   };
+  // In a form: fields with ``when`` are only there for some choices, and so are placeholders.
+  const showFields = (root) => {
+    for (const form of root.querySelectorAll("form.panel-fields")) {
+      const chosen = (name) => form.querySelector(`[data-field="${CSS.escape(name)}"]`)?.value;
+      for (const field of form.querySelectorAll("[data-when]")) {
+        const when = Object.entries(JSON.parse(field.dataset.when));
+        field.hidden = !when.every(([name, value]) => chosen(name) === value);
+        for (const el of field.querySelectorAll("[data-field]")) el.disabled = field.hidden;
+      }
+      for (const el of form.querySelectorAll("[data-placeholders]")) {
+        el.dataset.usualPlaceholder ??= el.placeholder;
+        const texts = Object.entries(JSON.parse(el.dataset.placeholders)).map(([name, by]) => by[chosen(name)]);
+        el.placeholder = texts.find(Boolean) ?? el.dataset.usualPlaceholder;
+      }
+    }
+  };
   // What someone typed in a form, or is typing in a filter, survives a reload.
   const keepInputs = (panel, body) => {
     const fields = [...body.querySelectorAll("[data-field]")];
@@ -658,6 +674,7 @@
       showTitle(panel);
       window.majakka.arrangeTables(body);
       restore();
+      showFields(body);
       if (choice) body.querySelector(`[data-choose][value="${CSS.escape(choice)}"]`)?.focus({ preventScroll: true });
       if (sorted) {
         const again = `table[data-table-id="${CSS.escape(sortedIn)}"] [data-sort="${CSS.escape(sorted)}"]`;
@@ -740,7 +757,12 @@
   grid.addEventListener("click", (e) => {
     if (editing) return;
     const panel = e.target.closest(".panel");
-    const button = e.target.closest("button");
+    let button = e.target.closest("button");
+    // Cell.filter: the whole row chooses it, except for what else is in there. Not while
+    // someone selects text.
+    if (!e.target.closest("a, button, input, label") && !String(window.getSelection())) {
+      button = e.target.closest("tbody tr")?.querySelector("[data-choose]");
+    }
     if (!panel || !button) return;
     if (button.dataset.action && button.type !== "submit") press(button);
     else if (button.dataset.choose) setView(panel, button.dataset.choose, button.value, 0);
@@ -760,7 +782,7 @@
     e.preventDefault();
     const button = e.target.querySelector("[data-action]");
     if (editing || !button || button.disabled) return;
-    const fields = [...e.target.querySelectorAll("[data-field]")];
+    const fields = [...e.target.querySelectorAll("[data-field]:enabled")];
     press(button, Object.fromEntries(fields.map((f) => [f.dataset.field, valueOf(f)])));
   });
 
@@ -782,6 +804,10 @@
     const el = e.target;
     const table = el.closest("[data-table]");
     if (el.dataset.filter) filter(el, 0);
+    if (el.matches("form.panel-fields select")) {
+      showFields(el.closest(".panel-body"));
+      fit();
+    }
     if (!table || !("key" in el.dataset || "selectAll" in el.dataset)) return;
     const panel = el.closest(".panel");
     const keys = ticksOf(panel, table.dataset.table);

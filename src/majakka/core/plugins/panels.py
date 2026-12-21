@@ -141,8 +141,8 @@ class Cell(_Strict):
     dot: bool = False  # only a dot in the colour of the status; the text is its tooltip
     icon: bool = False  # the same, with only the icon of the status
     os_logo: str = ""  # the id of a host: show the logo of its OS before the text
-    # A click on the text sets this name in ``view`` to ``value``, as with Filters. ``chosen``:
-    # that is the value now, so the row stands out.
+    # A click on the text, or on the rest of its row, sets this name in ``view`` to ``value``, as
+    # with Filters. ``chosen``: that is the value now, so the row stands out.
     filter: Id | None = None
     value: str = ""
     chosen: bool = False
@@ -192,6 +192,18 @@ class Button(_Strict):
     # green, off is gray. Users without read-write access see this too.
     on: bool | None = None
     disabled: bool = False  # it is there, but cannot be pressed: say why in the label
+    # How what is on is doing: green if this is empty or OK, orange with a "!" for WARNING and
+    # CRITICAL, and white for UNKNOWN. ``note`` says more, before the label in the tooltip.
+    status: HealthStatus | None = None
+    note: str = ""
+
+    @model_validator(mode="after")
+    def _status_of_something(self) -> Button:
+        if self.status and not self.on:
+            raise ValueError("the status of a button is for one that is on")
+        if self.note and not self.icon:
+            raise ValueError("the note of a button is for the tooltip of its icon")
+        return self
 
 
 class Table(_Strict):
@@ -347,12 +359,12 @@ class Buttons(_Strict):
     items: list[Button] = Field(min_length=1)
 
 
-def _check_inputs(fields: list[InputField]) -> None:
+def _check_inputs(fields: list[InputField], *, form: bool = False) -> None:
     check_fields(fields)
     if any(f.is_secret for f in fields):
         raise ValueError("a panel cannot ask for secrets")
-    if any(f.when for f in fields):
-        raise ValueError("fields in a panel cannot use 'when'")
+    if not form and any(f.when or f.placeholders for f in fields):
+        raise ValueError("in a panel, only fields in a form can use 'when' and 'placeholders'")
 
 
 class Filters(_Strict):
@@ -375,7 +387,8 @@ class Filters(_Strict):
 
 class Form(_Strict):
     """Fields with a button. panel_action() gets the values as text, with "true" or
-    "false" for BOOL, next to ``params``. Only read-write users see it."""
+    "false" for BOOL, next to ``params``. Those that are hidden by ``when`` are left out. BOOL
+    fields at the end are next to the button. Only read-write users see it."""
 
     type: Literal["form"] = "form"
     fields: list[InputField] = Field(min_length=1)
@@ -383,7 +396,7 @@ class Form(_Strict):
 
     @model_validator(mode="after")
     def _consistent(self) -> Form:
-        _check_inputs(self.fields)
+        _check_inputs(self.fields, form=True)
         if {f.name for f in self.fields} & self.button.params.keys():
             raise ValueError("a field and a parameter have the same name")
         return self

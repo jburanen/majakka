@@ -22,7 +22,7 @@ from majakka.core.db import PluginCacheRecord, PluginStoreRecord
 from majakka.core.inventory import HostSpec
 from majakka.core.ping import PingUnavailableError
 from majakka.core.plugin_cache import purge
-from majakka.core.plugins import Cell, PluginManifest, PluginTier
+from majakka.core.plugins import Button, Cell, Filters, Form, InputField, PluginManifest, PluginTier
 from majakka.core.runtime import Runtime
 from majakka.core.transport import CommandResult, LoginRefusedError
 from majakka.main import create_app
@@ -95,7 +95,7 @@ class Dns:
             "kind": self.kinds.get(name, "Primary"),
             "integrated": True,
             "scope": "Domain",
-            "updates": "Secure",
+            "updates": "NonsecureAndSecure" if name.endswith(".arpa") else "Secure",
             "read_only": False,
             "problem": "The zone is not loaded." if bad else "",
             "entries": []
@@ -210,10 +210,12 @@ def _row(page: str, *words: str) -> str:
     return found[0]
 
 
-def _dot(row: str) -> tuple[str, str] | None:
-    """The bubble in a row: its colour, and what it says."""
-    found = re.search(r'<span class="dot (\w+)" role="img" title="([^"]*)"', row)
-    return (found[1], html.unescape(found[2])) if found else None
+def _power(row: str) -> tuple[str, str]:
+    """The power button in a row: on, off or disabled, and its tooltip."""
+    ((look, hint, rest),) = re.findall(
+        r'class="power (\w+) icon-button" title="([^"]*)"([^>]*)', row
+    )
+    return ("disabled" if rest.endswith(" disabled") else look, html.unescape(hint))
 
 
 def _press(client: TestClient, panel: str, action: str, **params: str) -> Any:
@@ -261,6 +263,7 @@ def test_zones_and_entries(ready: TestClient) -> None:
     assert ">Domain<" in row and "1 of 2" in row and "warning" in row
     assert " of " not in _row(zones, "2.0.192.in-addr.arpa", "Primary, reverse")
     assert _text(_row(_panel(ready, "servers"), "dns1")).startswith("dns1 2 6")
+    assert ">Nonsecure and Secure<" in _row(zones, "2.0.192.in-addr.arpa")
     page = _entries(ready)
     assert "Primary zone on dns1, replicated to the domain." in _text(page)
     assert "&lt;b&gt;hi&lt;/b&gt;" in page
@@ -348,7 +351,7 @@ def test_readers_change_nothing(reader_client: TestClient, dns: Dns) -> None:
     _read(reader_client)
     page = _entries(reader_client)
     assert "data-action" not in page and "web.example.lan." in page
-    assert 'class="power on" role="img" title="On"' in _row(page, "web", "A")
+    assert re.search(r'class="power (on|waiting)" role="img"', _row(page, "web", "A"))
     assert "<form" not in _panel(reader_client, "add_entry", **HERE)
     data = {"csrf": csrf_from(reader_client, "/hosts"), "params": json.dumps(HERE)}
     url = "/dashboard/panels/msft_dns/entries/actions/ping_off"
@@ -368,11 +371,13 @@ def test_what_is_not_there(ready: TestClient) -> None:
 # ------------------------------------------------------------------ ping
 def test_bubbles(ready: TestClient) -> None:
     page = _entries(ready)
-    assert _dot(_row(page, "web", "A")) == ("ok", f"{UP} answers in 1.2 ms")
-    assert _dot(_row(page, "www", "CNAME")) is None
+    assert _power(_row(page, "web", "A")) == (
+        "on",
+        f"{UP}: answers in 1.2 ms. Don't ping web A",
+    )
     down = _row(page, "db", "A")
-    assert _dot(down) == ("critical", f"{DOWN}: No reply") and ">never<" in down
-    assert _dot(_row(page, "note", "TXT")) is None
+    assert _power(down)[0] == "failing" and ">never<" in down
+    assert _power(down)[1] == f"{DOWN}: does not answer (No reply). Don't ping db A"
 
 
 def test_when_it_last_answered(
@@ -389,7 +394,7 @@ def test_when_it_last_answered(
     _plugin(ready)._checks._last[UP] = then
     _ping(ready)
     row = _row(_entries(ready), "web", "A")
-    assert _dot(row) == ("critical", f"{UP}: No reply") and ">26/3/9<" in row
+    assert _power(row)[0] == "failing" and ">26/3/9<" in row
 
     # It is kept, also after a restart, and the caches being emptied.
     async def stored() -> Any:
@@ -410,26 +415,28 @@ def test_old_replies_are_forgotten_with_the_entry(ready: TestClient, dns: Dns) -
     assert not _plugin(ready)._checks.get(UP).last
 
 
-def _power(row: str) -> tuple[str, str]:
-    """The power button in a row: on, off or disabled, and its tooltip."""
-    ((look, hint, rest),) = re.findall(
-        r'class="power (\w+) icon-button" title="([^"]*)"([^>]*)', row
-    )
-    return ("disabled" if rest.endswith(" disabled") else look, html.unescape(hint))
-
-
 def test_power_buttons(ready: TestClient) -> None:
     zones, page = _panel(ready, "zones"), _entries(ready)
     assert _power(_row(zones, "example.lan")) == ("on", "Don't ping example.lan")
     reverse = _row(zones, "2.0.192.in-addr.arpa")
     assert _power(reverse) == ("disabled", "It has no A entries to ping")
-    assert _power(_row(page, "web", "A")) == ("on", "Don't ping web A")
+    assert _power(_row(page, "web", "A")) == (
+        "on",
+        f"{UP}: answers in 1.2 ms. Don't ping web A",
+    )
     assert _power(_row(page, "www", "CNAME")) == ("disabled", "Only A entries can be pinged")
     _press(ready, "entries", "ping_off", **HERE, entry=_id("web", "A", UP))
     assert _power(_row(_entries(ready), "web", "A")) == ("off", "Ping web A")
     _press(ready, "zones", "ping_off", **HERE)
     assert _power(_row(_panel(ready, "zones"), "example.lan")) == ("off", "Ping example.lan")
     assert 'data-key="' not in zones and "Clear selection" not in zones
+
+
+def test_columns_of_the_zones(ready: TestClient) -> None:
+    head = _panel(ready, "zones").split("<thead>")[1].split("</thead>")[0]
+    wanted = ["Entries", "Zone", "Ping", "Status", "Type", "Replicated to", "Dynamic updates"]
+    assert re.findall(r'data-column="([^"]+)"', head) == wanted
+    assert head.count("data-usual") == len(wanted)
 
 
 def test_kinds_of_zones(ready: TestClient, dns: Dns) -> None:
@@ -470,22 +477,24 @@ def test_ping_can_be_off_for_an_entry(ready: TestClient, dns: Dns) -> None:
     assert _press(ready, "entries", "ping_off", **HERE, entry=_id("db", "A", DOWN))["ok"]
     _ping(ready)
     page = _entries(ready)
-    assert ">off<" in _row(page, "db", "A") and ">off<" not in _row(page, "www", "CNAME")
-    assert _dot(_row(page, "web", "A")) and "1 of 1" in _row(_panel(ready, "zones"), "example.lan")
+    assert _power(_row(page, "db", "A")) == ("off", "Ping db A")
+    assert _power(_row(page, "web", "A"))[0] == "on" and "1 of 1" in _row(
+        _panel(ready, "zones"), "example.lan"
+    )
     assert _plugin(ready)._checks.get(DOWN).reply is None
 
     # DHCP gives it another address: the choice stays.
     del dns.zones["example.lan"]["db", "A", DOWN]
     dns.zones["example.lan"]["db", "A", "192.0.2.77"] = 600
     _read(ready)
-    assert ">off<" in _row(_entries(ready), "db", "192.0.2.77")
+    assert _power(_row(_entries(ready), "db", "192.0.2.77"))[0] == "off"
     # Another entry with that name is not the same one.
     dns.zones["example.lan"]["db", "A", "192.0.2.78"] = 600
     _read(ready)
-    assert ">off<" not in _row(_entries(ready), "db", "192.0.2.78")
+    assert _power(_row(_entries(ready), "db", "192.0.2.78"))[0] != "off"
 
     assert _press(ready, "entries", "ping_on", **HERE, entry=_id("db", "A", "192.0.2.77"))["ok"]
-    assert ">off<" not in _row(_entries(ready), "db", "192.0.2.77")
+    assert _power(_row(_entries(ready), "db", "192.0.2.77"))[0] != "off"
 
 
 def test_ping_can_be_off_for_a_zone(ready: TestClient) -> None:
@@ -494,7 +503,8 @@ def test_ping_can_be_off_for_a_zone(ready: TestClient) -> None:
     _ping(ready)
     assert ">off<" in _row(_panel(ready, "zones"), "example.lan")
     page = _entries(ready)
-    assert "Its entries are not pinged." in page and ">off<" in _row(page, "web", "A")
+    assert "Its entries are not pinged." in page
+    assert "Ping it" not in _panel(ready, "add_entry", **HERE)
     assert _power(_row(page, "web", "A")) == ("disabled", "Pings are off for this zone")
     body = _press(ready, "entries", "ping_on", **HERE, entry=_id("web", "A", UP))
     assert not body["ok"] and "off for example.lan" in body["toast"]["message"]
@@ -529,7 +539,8 @@ def test_ping_can_be_off_for_the_plugin(ready: TestClient, reader_client: TestCl
     data["option-ping"] = "on"
     c.post("/plugins/msft_dns/settings", data=data)
     _ping(c)
-    assert _dot(_row(_entries(c), "web", "A"))
+    assert _power(_row(_entries(c), "web", "A"))[0] == "on"
+    assert "Ping it" in _panel(c, "add_entry", **HERE)
 
 
 def _login_admin(client: TestClient) -> None:
@@ -554,7 +565,7 @@ def test_only_a_entries_are_pinged(ready: TestClient) -> None:
 
     reverse = "2.0.192.in-addr.arpa"
     page = _entries(ready, reverse)
-    assert "Last reply" not in page and 'class="dot' not in page
+    assert "Last reply" not in page
     assert _power(_row(page, "PTR")) == ("disabled", "Only A entries can be pinged")
     assert "Ping it" not in _panel(ready, "add_entry", host="dns1", zone=reverse)
     for panel, params in (
@@ -606,10 +617,9 @@ def test_add_an_entry(ready: TestClient, dns: Dns) -> None:
     given = {"hostname": "", "type": "MX", "value": "10 web", "ttl": ""}
     done = _job(ready, _press(ready, "add_entry", "add_entry", **HERE, **given, ping="false"))
     assert dns.orders[-1]["ttl"] is None and dns.orders[-1]["name"] == "@"
-    assert ">off<" not in _row(_entries(ready), "@", "MX", "10 web.example.lan.")
     given = {"hostname": "off", "type": "A", "value": "192.0.2.21", "ttl": ""}
     assert _job(ready, _press(ready, "add_entry", "add_entry", **HERE, **given, ping="false"))["ok"]
-    assert ">off<" in _row(_entries(ready), "off", "A")
+    assert _power(_row(_entries(ready), "off", "A"))[0] == "off"
     log = ready.get("/api/activity", params={"area": "msft-dns"}).json()["entries"]
     added = [x for x in log if x["action"] == "msft-dns.add_entry"]
     assert len(added) == 3 and "192.0.2.20" in json.dumps(added)
@@ -632,13 +642,14 @@ def test_edit_an_entry(ready: TestClient, dns: Dns) -> None:
     assert dns.orders[-1]["old"] == {"name": "db", "type": "A", "value": DOWN}
     assert ("db", "A", DOWN) not in dns.zones["example.lan"]
     assert dns.zones["example.lan"]["db2", "A", "192.0.2.30"] == 60
-    assert ">off<" in _row(_entries(ready), "db2", "A")  # still
+    assert _power(_row(_entries(ready), "db2", "A"))[0] == "off"  # still
 
     # Without a change for the server, only the ping is saved.
     new, before = _id("db2", "A", "192.0.2.30"), len(dns.orders)
     given["ping"] = "true"
     assert _press(ready, "entry", "edit_entry", **HERE, entry=new, **given)["ok"]
-    assert len(dns.orders) == before and ">off<" not in _row(_entries(ready), "db2", "A")
+    assert len(dns.orders) == before
+    assert _power(_row(_entries(ready), "db2", "A"))[0] != "off"
 
 
 def test_remove_entries(ready: TestClient, dns: Dns) -> None:
@@ -909,3 +920,28 @@ def test_cells_that_filter() -> None:
     ):
         with pytest.raises(ValueError):
             Cell(text="a", **wrong)
+
+
+def test_forms_that_follow_a_choice(ready: TestClient) -> None:
+    form = _panel(ready, "add_entry", **HERE)
+    assert "field select narrow" in form and "MX: 10 mail" not in form
+    assert '"SRV": "priority weight port server"' in html.unescape(form)
+    button, _, after = form.partition("Add entry</button>")
+    assert "Ping it" in after and "Ping it" not in button  # next to the button
+    assert 'data-when="{"type": "A"}"' in html.unescape(after)
+
+    kind = InputField(name="type", label="T", type="select", choices={"a": "A", "b": "B"})  # type: ignore[arg-type]
+    text = InputField(name="x", label="X", when={"type": "a"}, placeholders={"type": {"b": "?"}})
+    go = Button(action="go", label="Go")
+    assert Form(fields=[kind, text], button=go).fields == [kind, text]
+    wrong = InputField(name="x", label="X", placeholders={"type": {"c": "?"}})
+    for make in (
+        lambda: Form(fields=[kind, wrong], button=go),
+        lambda: Form(fields=[text, kind], button=go),
+        lambda: Filters(fields=[kind, text]),
+        lambda: InputField(name="x", label="X", narrow=True),
+        lambda: Button(action="go", label="Go", icon="power", on=False, status="warning"),  # type: ignore[arg-type]
+        lambda: Button(action="go", label="Go", note="?"),
+    ):
+        with pytest.raises(ValueError):
+            make()

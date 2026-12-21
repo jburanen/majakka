@@ -53,13 +53,24 @@ KINDS = {"forward": "Forward", "reverse": "Reverse", "forwarder": "Forwarder"}
 UPDATES = {
     "none": "None",
     "secure": "Only secure ones",
-    "any": "Secure and nonsecure ones",
+    "any": "Nonsecure and Secure",
 }
 VALUE_HELP = (
     "A, AAAA: an address. CNAME, NS, PTR: a name. MX: 10 mail.example.lan. "
     "SRV: priority, weight, port and server, such as 0 100 389 dc1.example.lan."
 )
 PING_LABEL = "Ping it (only A)"
+# What a value looks like, for the box where it is entered.
+EXAMPLES = {
+    "A": "192.0.2.10",
+    "AAAA": "2001:db8::10",
+    "CNAME": "web.example.lan.",
+    "MX": "10 mail.example.lan.",
+    "NS": "ns1.example.lan.",
+    "PTR": "web.example.lan.",
+    "SRV": "priority weight port server",
+    "TXT": "Any text",
+}
 NAME_HELP = "Empty or @ is the zone itself."
 HIDDEN = "You can show them in the settings of the plugin."
 Row = list[Cell | Button | str | int | None]
@@ -268,24 +279,22 @@ def zones(s: Server, pings: Pings, busy: bool, kinds: set[str]) -> PanelContent:
             params=here,
         )
         replicated = _replicated(z)
-        row: Row = [
-            Cell(text=z.name, href=zone_link(s.host, z.name)),
-            f"{z.kind}, reverse" if z.reverse else z.kind,
-            replicated[0] if replicated else None,
-            z.updates,
-            len(s.entries(z)),
-        ]
+        row: Row = [len(s.entries(z)), Cell(text=z.name, href=zone_link(s.host, z.name))]
         if pings.enabled:
             reason = "" if z.pingable else "It has no A entries to ping"
             on = pings.zone_on(s.host, z)
-            row += [_answers(s, z, pings), _power(on, z.name, here, reason)]
+            row += [_power(on, z.name, here, reason), _answers(s, z, pings)]
+        row += [
+            f"{z.kind}, reverse" if z.reverse else z.kind,
+            replicated[0] if replicated else None,
+            z.updates.replace("And", " and "),  # NonsecureAndSecure
+        ]
         rows.append([*row, remove])
-    ping = ["Status", "Ping"] if pings.enabled else []
+    ping = ["Ping", "Status"] if pings.enabled else []
     empty = "No zones to show." if s.state else "This server was not read yet."
     table = Table(
-        columns=["Zone", "Type", "Replicated to", "Dynamic updates", "Entries", *ping, ""],
-        hidden=["Dynamic updates"],
-        fixed=["Type", "Entries", *ping],
+        columns=["Entries", "Zone", *ping, "Type", "Replicated to", "Dynamic updates", ""],
+        fixed=["Entries", "Zone", *ping, "Type"],
         rows=rows,
         search=True,
         page_size=PAGE,
@@ -334,23 +343,23 @@ def add_zone(s: Server) -> PanelContent:
 
 
 # ------------------------------------------------------------------ the page of a zone
-def ping_cells(on: bool, address: str | None, check: Check | None) -> Row:
-    """The bubble, and when it last answered if it does not now."""
-    if address is None or check is None:
-        return [None, ""]
-    if not on:
-        return ["off", ""]
-    reply = check.reply
+def _entry_power(
+    what: str, params: dict[str, str], address: str, check: Check
+) -> tuple[Button, str]:
+    """For an entry that is pinged: the button in the colour of the last ping, and when it last
+    answered if it does not now."""
+    reply, last = check.reply, ""
     if reply is None:
-        text = f"{address}: waiting for the first ping"
-        return [Cell(text=text, status=UNKNOWN, dot=True), ""]
-    if reply.ok is None:
-        return [Cell(text=f"{address}: {reply.message}", status=UNKNOWN, dot=True), ""]
-    if reply.ok:
-        text = f"{address} answers in {reply.latency_ms} ms"
-        return [Cell(text=text, status=OK, dot=True), ""]
-    last = short_date(check.last.astimezone().date()) if check.last else "never"
-    return [Cell(text=f"{address}: {reply.message}", status=CRITICAL, dot=True), last]
+        status, note = UNKNOWN, "waiting for the first ping"
+    elif reply.ok is None:
+        status, note = UNKNOWN, reply.message
+    elif reply.ok:
+        status, note = OK, f"answers in {reply.latency_ms} ms"
+    else:
+        status, note = WARNING, f"does not answer ({reply.message})"
+        last = short_date(check.last.astimezone().date()) if check.last else "never"
+    look = {"status": status, "note": f"{address}: {note}".removesuffix(".")}
+    return _power(True, what, params).model_copy(update=look), last
 
 
 def entry_key(zone: Zone, e: Entry) -> str:
@@ -405,8 +414,6 @@ def entries(s: Server, z: Zone, pings: Pings, busy: bool) -> PanelContent:
         row: Row = [e.name, e.type, e.value]
         address = pings.address(s.host, z, e)
         on = zone_on and pings.entry_on(s.host, z, e)
-        if can_ping:
-            row += ping_cells(on, address, pings.check(address) if address else None)
         if pings.enabled:
             reason = "" if zone_on else "Pings are off for this zone"
             if e.type != "A":
@@ -414,11 +421,16 @@ def entries(s: Server, z: Zone, pings: Pings, busy: bool) -> PanelContent:
             elif address is None:
                 reason = "This address cannot be pinged"
             params = {**here, "entry": id_of(z, e)}
-            row.append(_power(on, f"{e.name} {e.type}", params, reason))
+            what, last = f"{e.name} {e.type}", ""
+            if on and address and not reason:
+                power, last = _entry_power(what, params, address, pings.check(address))
+            else:
+                power = _power(on, what, params, reason)
+            row += [power, last] if can_ping else [power]
         rows.append([*row, e.ttl, "yes" if e.dynamic else "no", *_entry_buttons(here, z, e)])
-    ping_columns = ["Status", "Last reply"] if can_ping else []
-    if pings.enabled:
-        ping_columns.append("Ping")
+    ping_columns = ["Ping"] if pings.enabled else []
+    if can_ping:
+        ping_columns.append("Last reply")
     select = []
     if z.editable:
         select.append(
@@ -450,7 +462,7 @@ def entries(s: Server, z: Zone, pings: Pings, busy: bool) -> PanelContent:
 
 
 def _entry_fields(e: Entry | None, ping: bool | None) -> list[InputField]:
-    """``ping``: whether it is pinged, or None to leave that out."""
+    """``e``: None for a new one. ``ping``: whether it is pinged, or None to leave that out."""
     fields = [
         InputField(
             name="hostname",
@@ -466,6 +478,8 @@ def _entry_fields(e: Entry | None, ping: bool | None) -> list[InputField]:
             required=True,
             default=e.value if e else None,
             max_length=MAX_VALUE,
+            placeholder=EXAMPLES.get(e.type, "") if e else "",
+            placeholders={} if e else {"type": EXAMPLES},
         ),
         InputField(
             name="ttl",
@@ -481,13 +495,22 @@ def _entry_fields(e: Entry | None, ping: bool | None) -> list[InputField]:
     if e is None:
         choices = {t: t for t in TYPES}
         kind = InputField(
-            name="type", label="Type", type=FieldType.SELECT, choices=choices, default="A"
+            name="type",
+            label="Type",
+            type=FieldType.SELECT,
+            choices=choices,
+            default="A",
+            narrow=True,
         )
         fields.insert(1, kind)
     if ping is not None:
         fields.append(
             InputField(
-                name="ping", label="Ping it" if e else PING_LABEL, type=FieldType.BOOL, default=ping
+                name="ping",
+                label="Ping it",
+                type=FieldType.BOOL,
+                default=ping,
+                when={} if e else {"type": "A"},
             )
         )
     return fields
@@ -499,12 +522,13 @@ def add_entry(s: Server, z: Zone, pings: Pings) -> PanelContent:
         text = "Entries cannot be added to this zone here."
         return PanelContent(title=title, blocks=[Text(text=text)])
     params = {"host": s.host.id, "zone": z.name}
-    fields = _entry_fields(None, True if pings.enabled and z.pingable else None)
+    can_ping = pings.enabled and z.pingable and pings.zone_on(s.host, z)
+    fields = _entry_fields(None, True if can_ping else None)
     button = Button(action="add_entry", label="Add entry", params=params)
-    text = VALUE_HELP
+    blocks: list[Block] = [Form(fields=fields, button=button)]
     if s.hide_system:
-        text += f" Types other than A and PTR are hidden once they are added. {HIDDEN}"
-    blocks: list[Block] = [Text(text=text), Form(fields=fields, button=button)]
+        text = f"Types other than A and PTR are hidden once they are added. {HIDDEN}"
+        blocks.insert(0, Text(text=text))
     return PanelContent(title=title, blocks=blocks)
 
 

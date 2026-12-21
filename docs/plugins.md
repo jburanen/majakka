@@ -20,7 +20,7 @@ class MyPlugin(Plugin):
         author="Your name",  # required, shown on the Plugins page
         source_url="https://github.com/example/my-plugin",  # optional, see "README and source"
         tier=PluginTier.MODULAR,  # CORE is only for plugins that ship with Majakka
-        api_version="6.16",  # PLUGIN_API_VERSION this was written for
+        api_version="6.17",  # PLUGIN_API_VERSION this was written for
         requires=[],  # other plugin ids that must load first
         uses_hosts=True,  # only if it works with hosts
         default_tag="my-tag",  # optional, see "Using hosts"
@@ -479,9 +479,9 @@ it then has no such button, and **Customize** does not offer it. That needs `sid
 | `Table` | Rows of text, numbers, dates, or `Cell`s with a status icon or link, and a `note` after it that is not part of the link. With `dot=True` only a coloured dot, and the text as its tooltip, or with `icon=True` only the status icon. With `os_logo=host.id`, the logo of the OS of that host is before the text. With `filter`, the text is a filter, see below. A `Button` in a row is about that row |
 | `Chart` | `line`, `area` or `bar` graph (bars can be stacked), up to 8 series. Or a `ring`: one series, any number of parts |
 | `Diagram` | Boxes joined by arrows, laid out left to right |
-| `Buttons` | Buttons that call `panel_action()`, with an optional question first. `icon` shows an icon in place of the label, `last` adds a time to the tooltip. With `icon="power"` and `on=True` or `False` it is a green or gray power button. `disabled=True` shows one that cannot be pressed: say why in its label |
+| `Buttons` | Buttons that call `panel_action()`, with an optional question first. `icon` shows an icon in place of the label, `last` adds a time to the tooltip. With `icon="power"` and `on=True` or `False` it is a green or gray power button. `disabled=True` shows one that cannot be pressed: say why in its label. `status` makes one that is on orange with a "!" if it is a warning, and `note` says more in its tooltip |
 | `Filters` | Fields that choose what the panel shows, see below. With `buttons=True`, `BOOL` fields are buttons that are on or off |
-| `Form` | Fields with a button. `panel_action()` gets the values in `params`, as text (`"true"` or `"false"` for `BOOL`) |
+| `Form` | Fields with a button. `panel_action()` gets the values in `params`, as text (`"true"` or `"false"` for `BOOL`). `BOOL` fields at the end are next to the button |
 
 **Columns:** users can choose the columns of every table, and drag them into another order. You define the defaults: set
 `hidden=["Description"]` to the titles of those that most users don't need, and they stay
@@ -538,8 +538,12 @@ ring or in `Filters`, every panel of the plugin on that page that shares the nam
 as long as it has the same settings. A shared ring only reacts to clicks if there is such a panel.
 
 **Rows as filters:** with `Cell(text=host.name, filter="host", value=host.id, chosen=host.id == now)`, a click on the
-text puts the value in `view["host"]`. The row of the chosen one stands out. If the address of the page has that name
+text, or anywhere else in its row except on another button or link, puts the value in `view["host"]`. The row of the chosen one stands out. If the address of the page has that name
 after its `?`, it changes too.
+
+**Forms that follow a choice:** in a `Form`, fields can use `when` as in an OS type: they are only there, and only sent,
+for that choice of an earlier `SELECT` field. `placeholders={"type": {"A": "192.0.2.10", "TXT": "Any text"}}` changes the
+example in a text field with the choice. `narrow=True` makes a `SELECT` field only as wide as its choices.
 
 **A title that says what is shown:** `PanelContent(title=f"Zones on {host.name}")` replaces `PanelSpec.title`, unless
 the user gave the panel a title of their own.

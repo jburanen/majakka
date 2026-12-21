@@ -46,6 +46,10 @@ class InputField(BaseModel):
     max_length: int = Field(default=1000, ge=1, le=20_000)  # TEXT, in characters
     # Only asked for (and required) when earlier SELECT fields have these values.
     when: dict[str, str] = Field(default_factory=dict)
+    # These two are only for the forms in panels. The placeholder for each choice of an earlier
+    # SELECT field: {"type": {"A": "192.0.2.10"}}. Other choices have ``placeholder``.
+    placeholders: dict[str, dict[str, str]] = Field(default_factory=dict)
+    narrow: bool = False  # SELECT: only as wide as its choices need
 
     @property
     def is_secret(self) -> bool:
@@ -57,6 +61,8 @@ class InputField(BaseModel):
             raise ValueError(f"{self.name}: choices belong to a select field, which needs them")
         if self.type is FieldType.SELECT and self.default not in (None, *self.choices):
             raise ValueError(f"{self.name}: the default is not one of the choices")
+        if self.narrow and self.type is not FieldType.SELECT:
+            raise ValueError(f"{self.name}: narrow is for a select field")
         if self.is_secret and self.default is not None:
             raise ValueError(f"{self.name}: a secret cannot have a default")
         return self
@@ -71,4 +77,7 @@ def check_fields(fields: Iterable[InputField]) -> None:
         for name, value in f.when.items():
             if name not in seen or value not in seen[name].choices:
                 raise ValueError(f"{f.name}: 'when' needs a choice of an earlier select field")
+        for name, texts in f.placeholders.items():
+            if name not in seen or not texts.keys() <= seen[name].choices.keys():
+                raise ValueError(f"{f.name}: 'placeholders' needs an earlier select field")
         seen[f.name] = f

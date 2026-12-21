@@ -10,6 +10,21 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.1.48] - 2026-12-21
+
+### Added
+- [core] Plugin API 6.17 (additive): in forms of panels, fields can depend on a choice with `when`, change their example
+  with `placeholders`, and be `narrow`. Buttons that are on can have a `status` and a `note`.
+
+### Changed
+- [modular:msft_dns] 0.1.5: a click anywhere in the row of a server chooses it. This works for all rows that are a filter.
+- [modular:msft_dns] For entries, the columns Status and Ping are one. The power button is green if the entry answers, and
+  orange with a "!" if not.
+- [modular:msft_dns] In **Add an entry**, the box for the value shows an example for the chosen type, and the choice to ping
+  is next to the button, only for A entries in zones that are pinged.
+- [modular:msft_dns] The zones have their columns in another order, with Dynamic updates shown by default. That one now
+  says "Nonsecure and Secure", with spaces.
+
 ## [0.1.47] - 2026-12-21
 
 ### Added

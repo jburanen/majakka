@@ -109,7 +109,8 @@ def _sort_key(cell: Any) -> _SortKey:
     """Numbers come before text, and those in a text count as numbers: 9 is before 10. Dots and
     icons go from good to bad, and buttons from on to off."""
     if isinstance(cell, Button) and cell.on is not None:
-        return ((0, 2 if cell.disabled else int(not cell.on), ""),)
+        rank = _SEVERITY[cell.status or HealthStatus.OK] if cell.on else len(_SEVERITY)
+        return ((0, rank + 1 if cell.disabled else rank, ""),)
     if isinstance(cell, datetime):
         aware = cell if cell.tzinfo else cell.replace(tzinfo=UTC)  # as it is shown
         return ((0, aware.timestamp(), ""),)
