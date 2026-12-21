@@ -15,6 +15,7 @@
     {{ icon_link('x', 'Cancel', panel_page_url) }}
     <form method="post" action="/dashboard/layout" id="layout-form">{{ about() }}
       <input type="hidden" name="layout" value="[]">
+      <input type="hidden" name="edit" value="">
       {{ icon_button('check', 'Save', look='') }}
     </form>
   </div>

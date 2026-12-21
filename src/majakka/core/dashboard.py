@@ -7,6 +7,7 @@ Panels come from loaded plugins, plus a few built-in ones for core's own data.
 from __future__ import annotations
 
 import asyncio
+import secrets
 from collections import Counter
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -25,6 +26,7 @@ from majakka.core.db import (
 from majakka.core.host_use import HostUse
 from majakka.core.inventory import InventoryService
 from majakka.core.jobs import JobStatus, job_title
+from majakka.core.links import MAX_LINKS, Link
 from majakka.core.logbook import ActivityLog, AuditLog
 from majakka.core.models import HealthStatus
 from majakka.core.os_types import check_value
@@ -93,6 +95,16 @@ CORE_PANELS = (
         actions=["refresh"],
     ),
 )
+# Its contents are in the layout, so it is drawn with the page, see _panel_shell.html.
+LINKS_PANEL = PanelSpec(
+    id="links",
+    title="Links",
+    description="Links to other websites and tools. Add it more than once to have several lists.",
+    min_width=180,
+    width=3,
+    height=3,
+)
+LINKS = f"{CORE}/{LINKS_PANEL.id}"
 # On the Hosts page, above the table. They can be added to the dashboard.
 HOST_PANELS = (
     PanelSpec(
@@ -142,6 +154,9 @@ class Placement(PanelSize):
     new_row: bool = False  # starts a row, also if it would fit on the one before
     # The values of PanelSpec.settings, as text.
     settings: dict[str, Annotated[str, Field(max_length=500)]] = Field(default_factory=dict)
+    # Only of a Links panel. The browser sends the id back, but never the links.
+    id: str = Field(default="", pattern=r"^[0-9a-f]{0,32}$")
+    links: list[Link] = Field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -153,6 +168,10 @@ class AvailablePanel:
     @property
     def key(self) -> str:
         return f"{self.source}/{self.spec.id}"
+
+    @property
+    def multiple(self) -> bool:
+        return self.spec.multiple or self.key == LINKS
 
     @property
     def for_dashboard(self) -> bool:
@@ -245,7 +264,8 @@ class DashboardService:
 
     def panels(self, principal: Principal) -> dict[str, AvailablePanel]:
         """Every panel this user can see, on any page. Plugins that are not loaded have none."""
-        found = [AvailablePanel(CORE, "Majakka Core", s) for s in CORE_PANELS + HOST_PANELS]
+        core = (*CORE_PANELS, LINKS_PANEL, *HOST_PANELS)
+        found = [AvailablePanel(CORE, "Majakka Core", s) for s in core]
         for plugin_id, loaded in self._plugins.plugins.items():
             if principal.can_read(plugin_id):
                 m = loaded.instance.manifest
@@ -314,8 +334,8 @@ class DashboardService:
     # ------------------------------------------------------------------ layouts
     @staticmethod
     def _default(page: str, available: dict[str, AvailablePanel]) -> list[Placement]:
-        """All of the page's own panels: on the dashboard, the built-in ones."""
-        specs = [(k, p.spec) for k, p in available.items() if p.page == page]
+        """All of the page's own panels: on the dashboard, the built-in ones, without links."""
+        specs = [(k, p.spec) for k, p in available.items() if p.page == page and k != LINKS]
         return [Placement(panel=k, width=s.width, height=s.height) for k, s in specs]
 
     async def _saved(self, principal: Principal, page: str) -> LayoutRecord | None:
@@ -367,8 +387,8 @@ class DashboardService:
         counts = Counter(p.panel for p in placements)
         if unknown := [k for k in counts if k not in available]:
             raise ValueError(f"These panels are not available: {', '.join(unknown)}")
-        if twice := [available[k].spec for k, n in counts.items() if n > 1]:
-            if once := [s.title for s in twice if not s.multiple]:
+        if twice := [available[k] for k, n in counts.items() if n > 1]:
+            if once := [p.spec.title for p in twice if not p.multiple]:
                 raise ValueError(f"These panels can only be added once: {', '.join(once)}")
         for p in placements:
             spec = available[p.panel].spec
@@ -378,8 +398,29 @@ class DashboardService:
             except ValueError as exc:
                 raise ValueError(f"{p.title or spec.title}: {exc}") from None
         async with self._changing:
+            known = {p.id: p.links for p in await self.layout(principal, page) if p.id}
+            for p in placements:
+                p.links = known.pop(p.id, [])
             await self._store(principal, placements, page)
         await self._log(page, panels=len(placements))
+
+    async def links_panel(self, principal: Principal, panel_id: str) -> Placement | None:
+        layout = await self.layout(principal)
+        return next((p for p in layout if p.panel == LINKS and p.id == panel_id), None)
+
+    async def save_links(
+        self, principal: Principal, panel_id: str, title: str, links: list[Link]
+    ) -> None:
+        if len(links) > MAX_LINKS:
+            raise ValueError(f"A panel has up to {MAX_LINKS} links.")
+        async with self._changing:
+            layout = await self.layout(principal)
+            panel = next((p for p in layout if p.panel == LINKS and p.id == panel_id), None)
+            if panel is None:
+                raise ValueError("This panel is not on your dashboard any more.")
+            panel.title, panel.links = " ".join(title.split()), links
+            await self._store(principal, layout)
+        await self._log(DASHBOARD, panel=panel.title or LINKS_PANEL.title, links=len(links))
 
     async def add(self, principal: Principal, key: str) -> AvailablePanel:
         """Put a panel at the end of the dashboard, with its usual size and settings."""
@@ -395,7 +436,7 @@ class DashboardService:
             ) from None
         async with self._changing:
             layout = await self.layout(principal)
-            if not spec.multiple and any(p.panel == key for p in layout):
+            if not panel.multiple and any(p.panel == key for p in layout):
                 raise ValueError(f"{spec.title} is already on your dashboard.")
             if len(layout) >= MAX_PANELS:
                 raise ValueError(f"A dashboard has up to {MAX_PANELS} panels.")
@@ -443,6 +484,13 @@ class DashboardService:
     async def _store(
         self, principal: Principal, placements: list[Placement], page: str = DASHBOARD
     ) -> None:
+        ids: set[str] = set()
+        for p in placements:
+            if p.panel != LINKS:
+                p.id, p.links = "", []
+            elif not p.id or p.id in ids:
+                p.id = secrets.token_hex(8)
+            ids.add(p.id)
         available = self.available(principal, page)
         saved = await self._saved(principal, page)
         # Panels of a plugin that is off right now come back with it.
@@ -471,6 +519,8 @@ class DashboardService:
             return await self._overview()
         if panel_id == "jobs":
             return await self._recent_jobs()
+        if panel_id == LINKS_PANEL.id:
+            return PanelContent(blocks=[])  # see LINKS_PANEL
         if panel_id == "reachable":
             return self._reachable()
         if panel_id == "systems":

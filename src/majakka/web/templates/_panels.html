@@ -4,7 +4,7 @@
 {% from "_panel_shell.html" import shell %}
 {% macro draw(p, placed=none) %}
 {%- set by = p.source_name if is_dashboard else '' %}
-{%- set add = ('added' if p.key in on_dashboard and not p.spec.multiple else 'add') if p.for_dashboard and not is_dashboard else none %}
+{%- set add = ('added' if p.key in on_dashboard and not p.multiple else 'add') if p.for_dashboard and not is_dashboard else none %}
 {{- shell(p, (placed or p.spec).width, (placed or p.spec).height, placed, by=by, view=panel_view, fixed=not customizable, add=add) }}
 {%- endmacro %}
 <noscript><p class="flash warn">The panels on this page need JavaScript. The rest of Majakka works without it.</p></noscript>
@@ -12,9 +12,10 @@
 <section class="card" id="picker" hidden>
   <h2>Add a panel</h2>
   <p class="help">Drag a panel by its title to move it, and by its corner to resize it. Some panels have settings, and can be added more than once. Nothing changes until you save.</p>
+  <input type="search" id="panel-search" placeholder="Search panels" aria-label="Search panels" autocomplete="off" spellcheck="false">
   <div class="picker">
     {% for p in available.values() %}
-    <button type="button" class="pick" data-add="{{ p.key }}"{% if p.spec.multiple %} data-multiple{% endif %}>
+    <button type="button" class="pick" data-add="{{ p.key }}"{% if p.multiple %} data-multiple{% endif %}>
       <strong>{{ p.spec.title }}</strong>{% if is_dashboard %} <small class="muted">{{ p.source_name }}</small>{% endif %}
       {% if p.spec.description %}<span class="help">{{ p.spec.description }}</span>{% endif %}
       <span class="added">{{ icon('check') }}{{ 'On your dashboard' if is_dashboard else 'On this page' }}</span>
@@ -22,6 +23,7 @@
     <template data-template="{{ p.key }}">{{ draw(p) }}</template>
     {% endfor %}
   </div>
+  <p class="muted" id="no-picks" hidden>No matching panels.</p>
 </section>
 {% endif %}
 <div class="dashboard" id="dashboard" data-csrf="{{ csrf }}">
