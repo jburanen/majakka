@@ -194,10 +194,16 @@ class Logbook[R: LogRecord]:
     async def _record_setting(self, subject: str, **detail: Any) -> None:
         raise NotImplementedError
 
+    def check_days(self, days: int) -> None:
+        """Raises ValueError with a message for the user."""
+        if not 0 <= days <= MAX_RETENTION_DAYS:
+            raise ValueError(
+                f"{self._title}: enter a number of days from 0 to {MAX_RETENTION_DAYS}."
+            )
+
     async def set_retention_days(self, days: int) -> int:
         """Save the limit and apply it at once. Returns how many entries it deleted."""
-        if not 0 <= days <= MAX_RETENTION_DAYS:
-            raise ValueError(f"Enter a number of days from 0 to {MAX_RETENTION_DAYS}.")
+        self.check_days(days)
         old = await self.retention_days()
         await self._db.set_setting(self._retention_key, days)
         deleted = await self.purge()

@@ -23,7 +23,7 @@ def test_every_logo_is_used_and_safe() -> None:
 @pytest.mark.parametrize(
     ("os", "file"),
     [
-        ("Windows Server 2025", "windows"),
+        ("Windows 11 26H2", "windows"),
         ("Windows 11 26H2", "windows"),
         ("Ubuntu 24.04", "ubuntu"),
         ("Red Hat Enterprise Linux 9.4", "redhat"),

@@ -8,6 +8,7 @@ import re
 import sys
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from html import unescape
 from pathlib import Path
 from typing import Any
@@ -160,7 +161,7 @@ def test_a_plugin_can_run_its_own_actions_as_jobs(client: TestClient, lab: Lab) 
     )
     assert job["results"]["steps"][0]["hosts"]["t1"]["message"] == "t1 at 7"
     page = client.get(f"/jobs/{job['id']}").text
-    assert "</span>Go there</h1>" in page and "t1 at 7" in page
+    assert 'Job <span class="name">Go there</span>' in page and "t1 at 7" in page
     assert "Go there" in client.get("/jobs").text
     entries = client.get("/api/activity").json()["entries"][:2]
     assert [(e["action"], e["subject"], e["actor"]) for e in entries] == [
@@ -452,6 +453,23 @@ def test_the_settings_page_goes_back_to_where_the_user_came_from(client: TestCli
     assert r.status_code == 400 and "</span>Settings</h1>" in r.text
 
 
+def test_the_size_of_plugins(client: TestClient) -> None:
+    def size() -> int:
+        page = client.get("/plugins").text
+        row = next(r for r in page.split("<tr>") if "/plugins/apt/settings" in r)
+        found = re.search(r'data-sort="(\d+)" title="[^"]* of files, [^"]* in the database"', row)
+        assert found
+        return int(found[1])
+
+    before = size()
+    folder = Path(plugin_cache.__file__).parents[1] / "plugins" / "apt"
+    assert before >= sum(f.stat().st_size for f in folder.glob("*.py")) > 10_000
+    ctx = client.app.state.runtime.plugins.get("apt").ctx  # type: ignore[attr-defined]
+    client.portal.call(partial(ctx.cache.set, "size", "x" * 5000))  # type: ignore[union-attr]
+    client.portal.call(partial(ctx.store.set, "size", "x" * 700))  # type: ignore[union-attr]
+    assert size() == before + 5002 + 702
+
+
 def test_the_icon_of_a_plugin(client: TestClient) -> None:
     def icons(path: str) -> int:
         return client.get(path).text.count("/svg/router.svg")
@@ -463,7 +481,7 @@ def test_the_icon_of_a_plugin(client: TestClient) -> None:
     assert r.status_code == 200 and all(icons(p) for p in pages)
     assert 'value="mdi-router"' in client.get("/plugins/apt/settings").text
     entry = client.get("/api/audit", params={"area": "settings"}).json()["entries"][0]
-    assert entry["subject"] == "Icon of plugin APT" and entry["detail"]["new"] == "mdi-router"
+    assert entry["subject"] == "Icon of plugin apt" and entry["detail"]["new"] == "mdi-router"
     for wrong in ("nope", "xx-a", 'mdi-a"b', "mdi-" + "x" * 100):
         r = client.post("/plugins/apt/settings", data={"csrf": csrf, "icon": wrong, "tag": "new"})
         assert r.status_code == 400, wrong

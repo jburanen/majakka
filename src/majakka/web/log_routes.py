@@ -1,36 +1,32 @@
-"""The activity log (what was done to hosts) and the audit log (changes to Majakka).
+"""The page with both logs: the activity log (what was done to hosts) and the audit log (changes to
+Majakka, and sign-ins).
 
-Both pages work the same. The audit log is read-write only: it shows usernames,
+They are stored apart and shown together. The audit log is read-write only: it shows usernames,
 addresses and failed sign-ins.
 """
 
 from __future__ import annotations
 
+import heapq
 from dataclasses import dataclass
 from typing import Annotated, Any
 from urllib.parse import urlencode
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
 from majakka.core.auth.models import Principal, Role
-from majakka.core.db import ActivityRecord
-from majakka.core.logbook import (
-    ACTIVITY_ACTIONS,
-    AUDIT_ACTIONS,
-    MAX_RETENTION_DAYS,
-    ActivityLog,
-    AuditLog,
-)
+from majakka.core.db import ActivityRecord, AuditRecord
+from majakka.core.logbook import ACTIVITY_ACTIONS, AUDIT_ACTIONS, ActivityLog, AuditLog
 from majakka.core.runtime import Runtime
 from majakka.web import render
-from majakka.web.security import flash, require_page, verify_csrf
+from majakka.web.security import require_page
 
 router = APIRouter(include_in_schema=False)
 Reader = Annotated[Principal, Depends(require_page(Role.READ_ONLY))]
-Writer = Annotated[Principal, Depends(require_page(Role.READ_WRITE))]
 
 PAGE_SIZE = 100
+ACTIVITY, AUDIT = "activity", "audit"
 
 
 def _rt(request: Request) -> Runtime:
@@ -48,16 +44,18 @@ SUBJECTS = {"job.start": "action", "workflow.run": "workflow"}
 
 @dataclass(frozen=True)
 class About:
-    """What an entry of the activity log is about: one host, or a number of them."""
+    """What an entry is about: one host, a number of them, or something else by name."""
 
-    host: str | None
+    name: str | None
     host_id: str | None
     count: int | None
     detail: dict[str, Any]  # the rest
 
 
-def _about(entry: ActivityRecord, names: dict[str, str]) -> About:
+def _about(entry: ActivityRecord | AuditRecord, names: dict[str, str]) -> About:
     detail = dict(entry.detail)
+    if isinstance(entry, AuditRecord):
+        return About(entry.subject, None, None, detail)
     if entry.host_id:
         return About(entry.subject or entry.host_id, entry.host_id, None, detail)
     hosts = detail.pop("hosts", None)  # ids, or how many
@@ -73,115 +71,69 @@ def _about(entry: ActivityRecord, names: dict[str, str]) -> About:
     return About(host, None, None, detail)
 
 
-async def _page(
+@router.get("/logs", response_class=HTMLResponse)
+async def logs(
     request: Request,
-    book: AuditLog | ActivityLog,
-    actions: dict[str, str],
-    *,
-    before: int | None,
-    area: str,
-    q: str,
-    host: str = "",
-    **ctx: Any,
-) -> Response:
-    q = q.strip()
-    # One extra entry tells whether there is another page.
-    found = await book.entries(
-        limit=PAGE_SIZE + 1,
-        before=before,
-        area=area,
-        search=q,
-        where=ActivityRecord.host_id == host if host else None,
-    )
-    entries = found[:PAGE_SIZE]
-    path = request.url.path
-    older = ""
-    if len(found) > PAGE_SIZE:
-        params = {"before": entries[-1].id, "area": area, "q": q, "host": host}
-        older = f"{path}?" + urlencode({k: v for k, v in params.items() if v})
-    return await render(
-        request,
-        "log.html",
-        path=path,
-        entries=entries,
-        older=older,
-        filtered=bool(q or area or host or before is not None),
-        area=area,
-        areas=await book.areas(),
-        q=q,
-        host=host,
-        actions=actions,
-        stats=await book.stats(),
-        retention=await book.retention_days(),
-        max_retention=MAX_RETENTION_DAYS,
-        **ctx,
-    )
-
-
-@router.get("/activity", response_class=HTMLResponse)
-async def activity_page(
-    request: Request,
-    _: Reader,
-    before: int | None = None,
+    principal: Reader,
+    log: Annotated[list[str] | None, Query()] = None,
     area: str = "",
     q: str = "",
     host: str = "",
+    activity_before: int | None = None,
+    audit_before: int | None = None,
 ) -> Response:
-    rt = _rt(request)
+    """``log``: which of the two to show, or none for both. ``..._before``: the entry of that log
+    to go on from, as each has its own ids."""
+    rt, q = _rt(request), q.strip()
+    writer = principal.can_write()
+    books: dict[str, ActivityLog | AuditLog] = {ACTIVITY: rt.activity}
+    if writer:
+        books[AUDIT] = rt.audit
+    chosen = [name for name in books if name in (log or [])]
+    # Only the activity log knows about hosts.
+    shown = [ACTIVITY] if host else chosen or list(books)
+    before = {ACTIVITY: activity_before, AUDIT: audit_before}
+    # One extra entry tells whether there is another page.
+    query: dict[str, Any] = {"limit": PAGE_SIZE + 1, "area": area, "search": q}
+    found: list[list[tuple[str, Any]]] = []
+    if ACTIVITY in shown:
+        where = ActivityRecord.host_id == host if host else None
+        entries = await rt.activity.entries(**query, before=activity_before, where=where)
+        found.append([(ACTIVITY, e) for e in entries])
+    if AUDIT in shown:
+        found.append([(AUDIT, e) for e in await rt.audit.entries(**query, before=audit_before)])
+    merged = list(heapq.merge(*found, key=lambda e: e[1].at, reverse=True))
+    rows = merged[:PAGE_SIZE]
+    older = ""
+    if len(merged) > PAGE_SIZE:
+        last = before | {name: e.id for name, e in rows}
+        params: dict[str, Any] = {"log": chosen, "area": area, "q": q, "host": host}
+        params |= {f"{name}_before": last[name] for name in shown}
+        older = "/logs?" + urlencode({k: v for k, v in params.items() if v}, doseq=True)
     names = {h.id: h.name for h in rt.inventory.all()}
-    return await _page(
+    areas = {a for book in books.values() for a in await book.areas()}
+    return await render(
         request,
-        rt.activity,
-        {**ACTIVITY_ACTIONS, **_plugin_actions(rt)},
-        before=before,
+        "logs.html",
+        rows=[(name, e, _about(e, names)) for name, e in rows],
+        older=older,
+        paged=any(before.values()),
+        chosen=chosen,
         area=area,
+        areas=sorted(areas, key=str.lower),
         q=q,
         host=host,
-        title="Activity log",
-        intro="What Majakka and its plugins did to your hosts.",
-        activity=True,
-        about=lambda e: _about(e, names),
         host_name=names.get(host, host),
+        actions={**AUDIT_ACTIONS, **ACTIVITY_ACTIONS, **_plugin_actions(rt)},
+        stats={name: await book.stats() for name, book in books.items()},
+        kept={name: await book.retention_days() for name, book in books.items()},
     )
 
 
-@router.get("/audit", response_class=HTMLResponse)
-async def audit_page(
-    request: Request, _: Writer, before: int | None = None, area: str = "", q: str = ""
-) -> Response:
-    return await _page(
-        request,
-        _rt(request).audit,
-        AUDIT_ACTIONS,
-        before=before,
-        area=area,
-        q=q,
-        title="Audit log",
-        intro="Changes to Majakka's configuration, and sign-ins.",
-        activity=False,
-    )
-
-
-async def _set_retention(request: Request, book: AuditLog | ActivityLog, page: str) -> Response:
-    await verify_csrf(request)
-    form = await request.form()
-    raw = str(form.get("days", "")).strip()
-    try:
-        # isdecimal: int() would also take "1_0" or "+5".
-        deleted = await book.set_retention_days(
-            int(raw) if raw.isascii() and raw.isdecimal() and len(raw) < 6 else -1
-        )
-        flash(request, f"Retention saved. {deleted} old entries deleted.", "success")
-    except ValueError as exc:
-        flash(request, str(exc), "error")
-    return RedirectResponse(page, 303)
-
-
-@router.post("/activity/retention")
-async def set_activity_retention(request: Request, _: Writer) -> Response:
-    return await _set_retention(request, _rt(request).activity, "/activity")
-
-
-@router.post("/audit/retention")
-async def set_audit_retention(request: Request, _: Writer) -> Response:
-    return await _set_retention(request, _rt(request).audit, "/audit")
+@router.get("/activity")
+@router.get("/audit")
+async def old_address(request: Request, principal: Reader) -> Response:
+    """Each log had its own page before 0.1.51. For bookmarks."""
+    given = {k: v for k, v in request.query_params.items() if k in ("area", "q", "host")}
+    query = urlencode({"log": request.url.path.strip("/"), **given})
+    return RedirectResponse(f"/logs?{query}", 303)

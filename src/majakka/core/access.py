@@ -394,13 +394,15 @@ def _pairs(text: str) -> dict[str, str]:
 
 
 def os_name(text: str) -> str:
-    """A short name with the version, such as "Ubuntu 24.04" or "Windows 11 26H2"."""
+    """A short name with the version, such as "Ubuntu 24.04", "Windows 11 26H2" or
+    "Server 2025 24H2"."""
     found = _pairs(text)
     if caption := found.get("CAPTION"):
-        # Without the edition. The name of a server version already says which one it is.
+        # Without the edition.
         windows = re.search(r"Windows (Server )?\d[\d.]*( R2)?", caption)
         name = windows[0] if windows else caption
-        release = "" if windows and windows[1] else found.get("RELEASE", "")
+        name = name.replace("Windows Server", "Server")
+        release = found.get("RELEASE", "")
     else:
         name = found.get("NAME", "").replace(" GNU/Linux", "")
         release = found.get("VERSION_ID", "")

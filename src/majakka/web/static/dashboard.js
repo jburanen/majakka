@@ -549,7 +549,7 @@
   };
   const setView = (from, name, value, wait) => {
     keepInAddress(name, value);
-    const table = name.match(/^(?:search|sort)\.(\d+)$/)?.[1];
+    const table = name.match(/^(?:search|sort|pick)\.(\d+)$/)?.[1];
     for (const panel of table === undefined ? linked(from, name) : [from]) {
       const view = viewOf(panel);
       view[name] = value;
@@ -670,7 +670,9 @@
       const choice = body.contains(document.activeElement) && document.activeElement.matches("[data-choose]") && document.activeElement.value;
       const sorted = body.contains(document.activeElement) && document.activeElement.dataset.sort;
       const sortedIn = sorted && document.activeElement.closest("table").dataset.tableId;
+      const picked = body.contains(document.activeElement) && document.activeElement.dataset.pick;
       body.innerHTML = contents;
+      if (picked) body.querySelector(`[data-pick="${CSS.escape(picked)}"]`)?.focus({ preventScroll: true });
       showTitle(panel);
       window.majakka.arrangeTables(body);
       restore();
@@ -752,6 +754,7 @@
     ticked.delete(panel);
     for (const field of panel.querySelectorAll("[data-field]")) delete field.dataset.touched;
     if (result.view) views.set(panel, { ...result.view });
+    else for (const name of Object.keys(viewOf(panel))) if (name.startsWith("pick.")) delete viewOf(panel)[name];
     load(panel);
   };
   grid.addEventListener("click", (e) => {
@@ -774,8 +777,19 @@
       const down = button.closest("th").getAttribute("aria-sort") === "ascending";
       setView(panel, `sort.${number}`, (down ? "-" : "+") + button.dataset.sort, 0);
     } else if ("clear" in button.dataset) {
-      ticksOf(panel, button.closest("[data-table]").dataset.table).clear();
+      const number = button.closest("[data-table]").dataset.table;
+      ticksOf(panel, number).clear();
       showTicks(panel);
+      if (viewOf(panel)[`pick.${number}`]) setView(panel, `pick.${number}`, "", 0);
+    } else if ("pick" in button.dataset) {
+      // Only its rows, all selected, or back to all rows.
+      const number = button.closest("[data-table]").dataset.table;
+      const on = button.getAttribute("aria-pressed") !== "true";
+      const keys = ticksOf(panel, number);
+      keys.clear();
+      if (on) for (const key of JSON.parse(button.dataset.keys)) keys.add(key);
+      showTicks(panel);
+      setView(panel, `pick.${number}`, on ? button.dataset.pick : "", 0);
     }
   });
   grid.addEventListener("submit", (e) => {

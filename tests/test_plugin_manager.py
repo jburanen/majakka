@@ -4,9 +4,10 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from pydantic import ValidationError
 
 from majakka.core.events import EventBus
-from majakka.core.plugins import Capability, PluginContext
+from majakka.core.plugins import Capability, PluginContext, PluginManifest
 from majakka.core.plugins.manager import PluginManager
 from majakka.core.secrets import SecretStore
 from majakka.core.transport import TransportFactory
@@ -103,8 +104,22 @@ async def test_a_plugin_cannot_replace_a_host_kind(tmp_path: Path) -> None:
     assert "OS types already exist" in pm.errors[0].error
 
 
+@pytest.mark.parametrize("name", ["APT", "a1", "a_b", "-a", "a-", "a--b", "a b", "", "a" * 25])
+def test_short_names_are_letters_and_hyphens(name: str) -> None:
+    given: dict[str, Any] = {
+        "id": "other",
+        "icon": ICON,
+        "long_name": "x",
+        "version": "1",
+        "author": "Someone",
+    }
+    assert PluginManifest(**given, short_name="my-plugin").log_name("go") == ("my-plugin.go")
+    with pytest.raises(ValidationError, match="short_name"):
+        PluginManifest(**given, short_name=name)
+
+
 MISTAKES = {
-    "already in use": 'id="other", short_name="AUTH", long_name="x", version="1"',
+    "already in use": 'id="other", short_name="auth", long_name="x", version="1"',
     "run_action()": (
         'id="other", short_name="other", long_name="x", version="1", '
         'actions=[ActionSpec(short_name="go", name="Go", workflow=True)]'

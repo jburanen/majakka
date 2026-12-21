@@ -39,6 +39,18 @@
       {% for l in levels %}<option value="{{ l }}" {% if l == log_level %}selected{% endif %}>{{ l | capitalize }}</option>{% endfor %}
     </select>
   </div>
+  <div class="setting">
+    <div><label for="f-activity">Keep the activity log for (days)</label>
+      <p class="help" id="h-activity">What Majakka and its plugins did to your hosts. 0 keeps it forever. Older entries are deleted, also at once when you save a shorter time.</p></div>
+    <input id="f-activity" type="number" name="activity_days" min="0" max="{{ max_days }}" value="{{ activity_days }}" required aria-describedby="h-activity"
+      data-confirm-less="Delete the entries of the activity log that are older than the new limit?">
+  </div>
+  <div class="setting">
+    <div><label for="f-audit">Keep the audit log for (days)</label>
+      <p class="help" id="h-audit">Changes to Majakka itself, and sign-ins. 0 keeps it forever. Older entries are deleted, also at once when you save a shorter time.</p></div>
+    <input id="f-audit" type="number" name="audit_days" min="0" max="{{ max_days }}" value="{{ audit_days }}" required aria-describedby="h-audit"
+      data-confirm-less="Delete the entries of the audit log that are older than the new limit?">
+  </div>
   <p class="actions"><button type="submit">Save</button></p>
 </form>
 {% endblock %}

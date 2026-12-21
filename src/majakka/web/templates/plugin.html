@@ -86,7 +86,7 @@
 {% endmacro %}
 {% block content %}
 {# One form for all categories, so that Save is about everything. majakka.js shows one category at a time. #}
-<div class="page-head">{{ crumbs('Settings' if back else m.long_name, '/plugins', 'Plugins') }}
+<div class="page-head">{{ crumbs('Settings' if back else '', '/plugins', 'Plugins', name='' if back else m.long_name) }}
   {% if can_write %}<div class="actions">
     {{ icon_link('x', 'Cancel', back.href if back else '/plugins') }}
     {% call icon_button('check', 'Save', look='') %} form="plugin-form"{% endcall %}

@@ -362,8 +362,8 @@ def test_creates_and_stores_a_token(
     assert secret not in logs
     files = [f for f in settings.data_dir.rglob("*") if f.is_file()]
     assert files and not any(secret.encode() in f.read_bytes() for f in files)
-    entries = c.get("/api/activity", params={"area": "proxmox"}).json()["entries"]
-    assert [(e["action"], e["outcome"]) for e in entries] == [("proxmox.connect", "success")]
+    entries = c.get("/api/activity", params={"area": "pve"}).json()["entries"]
+    assert [(e["action"], e["outcome"]) for e in entries] == [("pve.connect", "success")]
 
 
 def test_no_sudo(client: TestClient, pve: Pve) -> None:
@@ -460,6 +460,8 @@ def test_the_page(client: TestClient, pve: Pve) -> None:
         i: next(r for r in rows if f'data-key="{i} on pve1"' in r) for i in (101, 102, 103, 900)
     }
     assert 'aria-label="Restart"' in by_id[101] and 'aria-label="Shut down"' in by_id[103]
+    assert 'aria-label="Force stop"' in by_id[101] and "Force stop" not in by_id[102]
+    assert guests.index('data-column="State"') < guests.index('data-column="Name"')
     assert 'aria-label="Start"' in by_id[102] and 'aria-label="Restart"' not in by_id[102]
     assert 'class="status ok" role="img" title="running"' in by_id[101]
     assert 'class="status critical" role="img" title="stopped"' in by_id[102]
@@ -480,7 +482,7 @@ def test_the_page(client: TestClient, pve: Pve) -> None:
         th = re.search(rf'<th[^>]*data-column="{re.escape(column)}"[^>]*>', guests)
         assert th and ("data-usual" in th[0]) is shown
     fixed = re.findall(r'<th class="[^"]*fixed"[^>]*data-column="([^"]+)"', guests)
-    assert fixed == ["ID", "Type", "Status", "Uptime", "CPUs", "RAM (GB)", "ISO"]
+    assert fixed == ["ID", "State", "Type", "Uptime", "CPUs", "RAM (GB)", "ISO"]
 
     # Majakka does not monitor performance.
     assert 'data-column="CPU"' not in guests and 'data-column="Memory"' not in guests

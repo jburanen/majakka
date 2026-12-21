@@ -4,7 +4,7 @@
 {% from "_macros.html" import errors as error_list %}
 {% block title %}Service account: {{ host.name }} · Majakka{% endblock %}
 {% block content %}
-<div class="page-head">{{ crumbs(('Create a service account on ' if linux else 'Service account on ') ~ host.name, '/hosts', 'Hosts') }}
+<div class="page-head">{{ crumbs('Create a service account on' if linux else 'Service account on', '/hosts', 'Hosts', name=host.name) }}
   <div class="actions">{{ icon_link('pencil', 'Edit host', '/hosts/' ~ host.id ~ '/edit') }}</div>
 </div>
 {{ error_list(errors) }}

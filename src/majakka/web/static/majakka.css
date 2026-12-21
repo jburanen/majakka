@@ -133,6 +133,8 @@ main { padding: 1.25rem 1.5rem; }
 .crumbs a { color: var(--muted); text-decoration: none; }
 .crumbs a:hover { color: var(--accent); text-decoration: underline; }
 .crumbs span { color: var(--muted); font-weight: 400; }
+.crumbs .crumb-title { color: inherit; font-weight: inherit; overflow-wrap: anywhere; }
+h1 .name, .crumbs .name { color: var(--accent); font-weight: inherit; }
 .card-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .5rem; }
 
 /* ---- sign-in and first-run setup: no sidebar ---- */
@@ -142,6 +144,7 @@ main { padding: 1.25rem 1.5rem; }
 
 /* ---- operations pages ---- */
 .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: 1rem; margin-bottom: 1.25rem; }
+.tiles.with-room { grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr)); }
 .tile { display: flex; flex-direction: column; padding: 1rem 1.25rem; background: var(--panel); color: var(--fg);
   border: 1px solid var(--line); border-radius: 8px; text-decoration: none; }
 a.tile:hover { background: var(--hover); }
@@ -486,6 +489,12 @@ button.power:disabled, .power.unavailable { opacity: .35; cursor: default; }
 button.link { background: none; color: var(--accent); padding: 0; text-decoration: underline; }
 button.choose { text-align: left; overflow-wrap: anywhere; }
 button.choose[aria-pressed=true] { color: var(--fg); font-weight: 600; text-decoration: none; }
+/* On or off, see Pick in core/plugins/panels.py. */
+button.row-pick { --pick: var(--accent); border: 1px solid var(--pick); background: none; color: var(--pick); }
+button.row-pick.ok { --pick: var(--ok); }
+button.row-pick.warning { --pick: var(--warn); }
+button.row-pick.critical { --pick: var(--error); }
+button.row-pick[aria-pressed=true], button.row-pick[aria-pressed=true]:hover:enabled { background: var(--pick); color: var(--on-accent); }
 button.danger { background: var(--danger); color: var(--on-danger); }
 .button.wide { display: block; text-align: center; }
 .actions { display: flex; gap: 1rem; align-items: center; }

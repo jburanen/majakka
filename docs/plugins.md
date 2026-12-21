@@ -20,7 +20,7 @@ class MyPlugin(Plugin):
         author="Your name",  # required, shown on the Plugins page
         source_url="https://github.com/example/my-plugin",  # optional, see "README and source"
         tier=PluginTier.MODULAR,  # CORE is only for plugins that ship with Majakka
-        api_version="6.18",  # PLUGIN_API_VERSION this was written for
+        api_version="7.0",  # PLUGIN_API_VERSION this was written for
         requires=[],  # other plugin ids that must load first
         uses_hosts=True,  # only if it works with hosts
         default_tag="my-tag",  # optional, see "Using hosts"
@@ -50,7 +50,8 @@ class MyPlugin(Plugin):
 PLUGIN = MyPlugin  # needed for drop-in loading
 ```
 
-The short name has up to 24 letters, digits, `-` or `_`. A plugin does not load if
+The short name has up to 24 lower case letters and hyphens, such as `my-plugin`, and starts and ends with a letter.
+With any other character the plugin does not load. Neither does it if
 another one has the same short name, or if it is the first part of one of Majakka's own
 [log names](architecture.md#logs), such as `host` or `auth`.
 
@@ -165,7 +166,7 @@ from the host again. That is also true for the OS: if Majakka gets it wrong, cor
 
 | Key | Value |
 |---|---|
-| `os` | Name and version of the OS, such as `"Ubuntu 24.04"` |
+| `os` | Name and version of the OS, such as `"Ubuntu 24.04"`, `"Windows 11 26H2"` or `"Server 2025 24H2"` |
 | `up_since` | When the host started, as a `datetime` |
 | `login` | Whether Majakka can sign in: `"working"` or `"refused"` |
 | `sudo` | The same for sudo, or on Windows for administrator rights |
@@ -192,7 +193,7 @@ are read.
 ## Actions
 
 List everything the plugin can do in `actions`. The activity log names each action
-`<plugin short name>.<action short name>` in lower case, for example `apt.check`.
+`<plugin short name>.<action short name>` , for example `apt.check`.
 
 ```python
 # in the manifest:
@@ -510,6 +511,10 @@ smaller than its graphs need, and on a small screen the graphs shrink.
 **Long tables:** pass all rows, with `search=True` and `page_size=50`. Core searches and
 pages them, and sends only the visible rows to the browser.
 
+**Selecting certain rows at once:** `picks=[Pick(name="security", label="Select all security updates", keys=[...],
+status=HealthStatus.WARNING)]` adds a button next to those in `select`. It shows and selects only the rows with these
+keys, and a second click undoes that. Leave it out while there are no such rows.
+
 **Sorting:** users can sort every table by clicking the title of a column. Until then, the rows are in
 your order. If they are sorted by a column, its title has the arrow from the start. Use numbers and `datetime`s rather than text for what they are, and dots sort from good to bad.
 
@@ -582,6 +587,8 @@ panels = [..., PanelSpec(id="found", title="Found", page="install")]
 ```
 
 With `PageSpec(id="zone", title="Zone", about="zone")`, the page at `?zone=example.lan` has the title "Zone example.lan".
+All pages about one of many things have such a title: what it is, and then its name in the colour of the theme.
+So let `title` say what the page is about, and `about` which one. Do not put the name in `title` or in a panel.
 
 **While something is going on:** with `PanelContent(reload_seconds=2)` the panel loads again after 2
 seconds, also if someone is using it. Leave it out of the contents once the work is done.

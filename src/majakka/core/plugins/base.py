@@ -35,7 +35,7 @@ if TYPE_CHECKING:
 # Bump the major number on any breaking change to the plugin-facing API
 # (this package except manager.py, core/models.py, and PluginContext),
 # and the minor number when something is added.
-PLUGIN_API_VERSION = "6.18"
+PLUGIN_API_VERSION = "7.0"
 
 
 class PluginTier(StrEnum):
@@ -63,8 +63,8 @@ class RefreshSpec(BaseModel):
 
 class PluginManifest(BaseModel):
     id: str = Field(pattern=r"^[a-z][a-z0-9_]{1,63}$")
-    # For the sidebar if the long name does not fit, and in lower case for the logs.
-    short_name: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,23}$")
+    # For the logs, and the sidebar if the long name does not fit. Lower case letters and hyphens.
+    short_name: str = Field(pattern=r"^[a-z]+(-[a-z]+)*$", max_length=24)
     long_name: str = Field(min_length=1, max_length=80)  # everywhere else; may be the same
     # SVG shapes on a 24x24 grid, see icons.py. Stands for the plugin where space is short.
     icon: Icon
@@ -156,7 +156,7 @@ class PluginManifest(BaseModel):
 
     def log_name(self, action: str) -> str:
         """The name of an action in the logs, such as "apt.check"."""
-        return f"{self.short_name.lower()}.{action}"
+        return f"{self.short_name}.{action}"
 
 
 class ActivityRecorder(Protocol):

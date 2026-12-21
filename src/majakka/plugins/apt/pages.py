@@ -18,6 +18,7 @@ from majakka.core.plugins import (
     Form,
     InputField,
     PanelContent,
+    Pick,
     Series,
     Table,
     Text,
@@ -246,6 +247,9 @@ def updates(known: Known, view: dict[str, str], working: list[Text]) -> PanelCon
     label = {h.id: name for name, h in labels(h for h, _ in known).items()}
     empty = "No pending updates." if chosen is None else "No such updates."
     selected = {"host": ALL, "mode": "upgrade"}  # the keys say which hosts
+    urgent = [
+        f"{u.package}{ON}{label[h.id]}" for u, h in found if u.severity is UpdateSeverity.SECURITY
+    ]
     table = Table(
         columns=["Package", "Installed", "Available", "Type", "Host", ""],
         keys=[f"{u.package}{ON}{label[h.id]}" for u, h in found],
@@ -272,8 +276,13 @@ def updates(known: Known, view: dict[str, str], working: list[Text]) -> PanelCon
             ),
             Button(action="apply", label="Simulate", params={**selected, "dry_run": "true"}),
         ],
+        picks=[
+            Pick(name="security", label="Select all security updates", keys=urgent, status=WARNING)
+        ]
+        if urgent
+        else [],
     )
-    buttons = _all_hosts_buttons(read, bool(security))
+    buttons = _all_hosts_buttons(read)
     return PanelContent(
         blocks=[
             *working,
@@ -283,17 +292,8 @@ def updates(known: Known, view: dict[str, str], working: list[Text]) -> PanelCon
     )
 
 
-def _all_hosts_buttons(read: list[tuple[Host, HostState]], security: bool) -> list[Button]:
+def _all_hosts_buttons(read: list[tuple[Host, HostState]]) -> list[Button]:
     buttons = []
-    if security:
-        buttons.append(
-            Button(
-                action="apply",
-                label="Install security updates",
-                params={"host": ALL, "mode": "security"},
-                confirm="Install all security updates on all hosts?",
-            )
-        )
     if unneeded := sum(len(s.unneeded) for _, s in read):
         buttons.append(
             Button(

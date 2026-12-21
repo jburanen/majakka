@@ -17,6 +17,7 @@ from majakka.core.db import JobRecord
 from majakka.core.host_keys import KeySource
 from majakka.core.links import ICON_SOURCES
 from majakka.core.models import Host
+from majakka.core.plugin_size import plugin_sizes
 from majakka.core.plugins import FieldType, InputField, PluginManifest, PluginTier
 from majakka.core.runtime import Runtime
 from majakka.core.schedule import MIN_MINUTES
@@ -149,6 +150,7 @@ async def plugins(request: Request, _: Reader) -> Response:
             key=lambda row: (row[2] is None, row[1].manifest.long_name.lower()),
         ),
         plugin_errors=manager.errors,
+        sizes=await plugin_sizes(rt.db, manager),
         disabled=manager.unwanted(),
         plugin_tag=rt.host_use.tag,
         in_sidebar=rt.plugin_switch.in_sidebar,
@@ -241,9 +243,8 @@ async def plugin_extra_page(
     key, query = f"{m.id}/pages/{page.id}", dict(request.query_params)
     context = await layout_context(request, principal, key, f"/plugins/{key}", query=query)
     about = query.get(page.about, "")[:MAX_ABOUT] if page.about else ""
-    title = f"{page.title} {about}".strip()
     return await render(
-        request, "plugin_page.html", m=m, host=None, page=page, page_title=title, **context
+        request, "plugin_page.html", m=m, host=None, page=page, about=about, **context
     )
 
 

@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% from "_crumbs.html" import crumbs with context %}
 {% from "_macros.html" import errors as error_list %}
-{% set title = 'Host: ' ~ host.name if host else 'Add a host' %}
+{% set title = 'Host ' ~ host.name if host else 'Add a host' %}
 {% block title %}{{ title }} · Majakka{% endblock %}
 {% block content %}
 {# One setting of an OS type. majakka.js shows the fields of the chosen type, and those with data-when. #}
@@ -33,7 +33,7 @@
   {% if f.help or f.is_secret %}<p class="help">{{ f.help }}{% if f.is_secret %} Stored encrypted. Or <code>secret:&lt;name&gt;</code> for a Docker secret.{% endif %}</p>{% endif %}
 </div>
 {% endmacro %}
-<div class="page-head">{{ crumbs(title, '/hosts', 'Hosts') }}
+<div class="page-head">{{ crumbs('Host' if host else title, '/hosts', 'Hosts', name=host.name if host else '') }}
   {% if host %}<div class="actions">
     {% if can_bootstrap %}<a class="button secondary" href="/hosts/{{ host.id }}/bootstrap">{{ 'Set up' if host.connection.transport == 'winrm' else 'Create' }} service account</a>{% endif %}
   </div>{% endif %}

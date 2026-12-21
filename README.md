@@ -129,7 +129,7 @@ items are complete. Until then, changes are released as 0.1.x.
 ### Later / ideas
 | Status | Tier | Feature |
 |---|---|---|
-| 🚧 | modular | Proxmox: VE API inventory source (nodes, VMs, LXCs), snapshot-before-patch hook (so far: see and start, stop and restart guests, storage, networking) |
+| 🚧 | core | Proxmox: VE API inventory source (nodes, VMs, LXCs), snapshot-before-patch hook (so far: see and start, stop and restart guests, storage, networking) |
 | 💡 | modular | Nginx UI |
 | 💡 | modular | Docker |
 | 💡 | modular | Ubuntu |
