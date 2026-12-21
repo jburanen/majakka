@@ -210,7 +210,9 @@ manifest = PluginManifest(
     enriches=[DataPoint.UPDATES, DataPoint.SECURITY_CRITICAL, DataPoint.SECURITY_UNKNOWN],
 )
 
-await self.ctx.enrich(host, {DataPoint.UPDATES: 12, DataPoint.SECURITY_CRITICAL: 1, DataPoint.SECURITY_UNKNOWN: 0})
+await self.ctx.enrich(
+    host, {DataPoint.UPDATES: 12, DataPoint.SECURITY_CRITICAL: 1, DataPoint.SECURITY_UNKNOWN: 0}
+)
 ```
 
 - Report all of them each time, also those that are 0: one that is left out is no longer known for that host.
