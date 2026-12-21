@@ -224,16 +224,28 @@ class SidebarRecord(Base):
     entries: Mapped[dict[str, list[str]]] = mapped_column(JSON)  # section -> addresses
 
 
-class PluginCacheRecord(Base):
-    """What plugins keep to show it quickly. They can always read it again."""
+class PluginEntry(Base):
+    """One value that a plugin keeps."""
 
-    __tablename__ = "plugin_cache"
+    __abstract__ = True
 
     plugin_id: Mapped[str] = mapped_column(String(64), primary_key=True)
     key: Mapped[str] = mapped_column(String(200), primary_key=True)
     value: Mapped[Any] = mapped_column(JSON)
     size: Mapped[int] = mapped_column(Integer)  # of the value, in bytes as JSON
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class PluginCacheRecord(PluginEntry):
+    """What plugins keep to show it quickly. They can always read it again."""
+
+    __tablename__ = "plugin_cache"
+
+
+class PluginStoreRecord(PluginEntry):
+    """What plugins keep and cannot read again. Never deleted by Majakka itself."""
+
+    __tablename__ = "plugin_store"
 
 
 class SettingRecord(Base):

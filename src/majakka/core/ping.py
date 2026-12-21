@@ -19,6 +19,7 @@ from pydantic import BaseModel
 
 from majakka.core.inventory import InventoryService
 from majakka.core.models import Host
+from majakka.core.plugins.ping import PingReply
 from majakka.log import get_logger
 
 log = get_logger(__name__)
@@ -88,6 +89,23 @@ async def ping(address: str) -> tuple[float | None, str]:
 def _echo_request(type_: int, number: int, payload: bytes) -> bytes:
     # The kernel fills in the identifier, and the checksum.
     return struct.pack("!BBHHH", type_, 0, 0, 0, number) + payload
+
+
+class PluginPings:
+    """``ctx.ping()``. These have their own limit, so that hosts never wait for them."""
+
+    def __init__(self) -> None:
+        self._limit = asyncio.Semaphore(CONCURRENCY)
+
+    async def ping(self, address: str) -> PingReply:
+        async with self._limit:
+            try:
+                latency, message = await ping(address)
+            except PingUnavailableError as exc:
+                return PingReply(ok=None, message=f"Majakka is not allowed to ping: {exc}")
+        if latency is None:
+            return PingReply(ok=False, message=message)
+        return PingReply(ok=True, latency_ms=round(latency, 1))
 
 
 class PingMonitor:

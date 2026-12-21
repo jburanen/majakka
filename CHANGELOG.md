@@ -10,6 +10,19 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.1.43] - 2026-12-21
+
+### Added
+- [modular:msft_dns] 0.1.0: new core plugin Windows DNS. It shows the zones and entries of Windows DNS servers, and adds,
+  changes and removes them. A bubble shows whether each entry answers to ping, and if not, when it last did. Pings can be
+  turned off for the plugin, a zone or an entry.
+- [core] Plugins can have settings of their own on their settings page. Changes are in the audit log.
+- [core] Plugin API 6.13 (additive): `PluginManifest.settings` with `ctx.settings()`, `ctx.ping()`, `ctx.store` for the
+  little that a plugin cannot read again, and the icon `pencil` for buttons.
+
+### Fixed
+- [core] Two writes at the same moment to a new key in the cache of a plugin no longer fail.
+
 ## [0.1.42] - 2026-12-20
 
 ### Changed

@@ -20,7 +20,7 @@ class MyPlugin(Plugin):
         author="Your name",  # required, shown on the Plugins page
         source_url="https://github.com/example/my-plugin",  # optional, see "README and source"
         tier=PluginTier.MODULAR,  # CORE is only for plugins that ship with Majakka
-        api_version="6.12",  # PLUGIN_API_VERSION this was written for
+        api_version="6.13",  # PLUGIN_API_VERSION this was written for
         requires=[],  # other plugin ids that must load first
         uses_hosts=True,  # only if it works with hosts
         default_tag="my-tag",  # optional, see "Using hosts"
@@ -73,6 +73,25 @@ shows the `description`, the `author`, the full `source_url` and all `actions` w
 descriptions, so write those for users. The Plugins page shows the author too, or "core" for
 plugins that ship with Majakka as core.
 
+A plugin can have settings of its own there, for all users:
+
+```python
+# in the manifest:
+settings = [
+    InputField(name="ping", label="Ping the entries", type=FieldType.BOOL, default=True),
+    InputField(name="limit", label="Limit", type=FieldType.NUMBER, min=1, max=50),
+]
+
+# in the plugin:
+if self.ctx.settings().get("ping"):
+    ...
+```
+
+Majakka draws the fields, checks the input, saves it and logs changes in the audit log. The types are those
+under [OS types](#os-types), without the secrets and `when`. A setting without a value or default is left out of
+`ctx.settings()`. Call it each time you need it, since users can change settings at any moment. In the API they are at
+`PUT /api/plugins/<id>/settings`.
+
 ## README and source
 
 Put a `README.md` next to the plugin's `__init__.py`. Every plugin that ships with Majakka has
@@ -107,6 +126,9 @@ in the colour of the text, like its own icons. Allowed are the shapes `path`, `c
 | `ctx.record` | `await record(action, host=None, success=True, **detail)` adds an entry to the activity log, see [Actions](#actions) |
 | `ctx.start_job` | `await start_job(action, hosts, inputs)` runs one of the plugin's actions as a job and returns its id, see [Jobs](#jobs) |
 | `ctx.cache` | `await get(key)`, `set(key, value)`, `delete(key)` and `keys()`, see [Cache](#cache) |
+| `ctx.store` | The same, for the little that the plugin cannot read again, see [Store](#store) |
+| `ctx.settings()` | The settings of the plugin now, by name, see [The settings page](#the-settings-page) |
+| `ctx.ping` | `await ping(address)` returns a `PingReply`, see [Ping](#ping) |
 | `ctx.events` | `subscribe(prefix, handler)`, `await publish(Event(...))` |
 | `ctx.toast` | `toast(message, level=ToastLevel.INFO, persistent=False)` shows a short message in the web UI, see [Toasts](#toasts) |
 | `ctx.logger` | structlog logger bound to the plugin id |
@@ -230,6 +252,25 @@ is there after a restart. `get()` returns `None` or an entry with `value` and `u
   `set()` raises `ValueError`.
 - Entries that were not written for 90 days are deleted. Never keep the only copy of
   something here, and never a secret.
+
+## Store
+
+`ctx.store` works like `ctx.cache`, with the same limits, but Majakka never deletes what is in it. Use it for
+the little that cannot be read again, such as what users chose on the pages of the plugin, or when something was last
+seen. Majakka is not a data store: whatever another system knows belongs in the cache. Never put secrets in it.
+
+## Ping
+
+```python
+reply = await self.ctx.ping("192.0.2.10")  # or a name
+if reply.ok:
+    print(reply.latency_ms)
+```
+
+`ok` is `False` without an answer, with the reason in `message`, and `None` if Majakka is not allowed to ping.
+It tries a few times, which takes up to about ten seconds, so do this in the background and never in `panel()`.
+Start as many as you like at once: core runs up to 50 at a time, for all plugins together. For whether a host in Majakka
+answers, use `host.facts["ping"]`.
 
 ## A page in the sidebar
 
