@@ -10,7 +10,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from majakka.core.models import HealthStatus
-from majakka.core.plugins import Button, Cell, Table
+from majakka.core.plugins import Button, Cell, Links, Table
 
 MAX_PLACE = 40  # as far as the hide-... rules in majakka.css go
 
@@ -76,6 +76,8 @@ def column_looks(table: Table) -> list[str]:
 
 
 def _blank(cell: Any) -> bool:
+    if isinstance(cell, Links):
+        return not cell.links
     return cell is None or cell == "" or (isinstance(cell, Cell) and not cell.text)
 
 
@@ -93,6 +95,8 @@ class TablePage:
 def _text(cell: Any) -> str:
     if cell is None or isinstance(cell, datetime | Button):
         return ""  # times are shown in the browser's time zone, which is not known here
+    if isinstance(cell, Links):
+        return " ".join(f"{link.pill} {link.text}" for link in cell.links)
     return f"{cell.text} {cell.note}" if isinstance(cell, Cell) else str(cell)
 
 
@@ -112,6 +116,8 @@ def _sort_key(cell: Any) -> _SortKey:
     if isinstance(cell, Button) and cell.on is not None:
         rank = _SEVERITY[cell.status or HealthStatus.OK] if cell.on else len(_SEVERITY)
         return ((0, rank + 1 if cell.disabled else rank, ""),)
+    if isinstance(cell, Links) and cell.sort is not None:
+        return ((0, cell.sort, ""),)
     if isinstance(cell, datetime):
         aware = cell if cell.tzinfo else cell.replace(tzinfo=UTC)  # as it is shown
         return ((0, aware.timestamp(), ""),)

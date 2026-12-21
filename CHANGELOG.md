@@ -10,6 +10,16 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.1.54] - 2026-12-21
+
+### Added
+- [modular:apt] 0.3.14: a column with the CVEs that each update resolves, with links to OpenCVE and their CVSS scores. They
+  come from the changelogs of the packages, and the scores from cve.org and the NVD. A setting turns this off.
+- [modular:apt] The ring **Security** shows the updates that are labeled as security or resolve a CVE, by the CVSS score of
+  the worst one: critical, high, medium, low or unknown.
+- [core] Checking the box of a plugin on the page of a host adds its tag, and clearing it removes the tag.
+- [core] Plugin API 7.2: `Links` and `Link` for table cells with several links, each with a pill before it.
+
 ## [0.1.53] - 2026-12-21
 
 ### Added

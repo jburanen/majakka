@@ -169,6 +169,15 @@ a.tile:hover { background: var(--hover); }
 .mark a { display: inline-block; padding: 0 .5rem; text-decoration: none; }
 .dot { display: inline-block; width: .75rem; height: .75rem; border-radius: 50%; }
 .dot.ok { background: var(--ok); }
+/* Links in a table cell, with a pill such as a score before each. */
+.links { display: flex; flex-wrap: wrap; gap: .3rem .8rem; }
+.scored { display: inline-flex; align-items: center; gap: .35rem; white-space: nowrap; }
+.pill { min-width: 2.2rem; padding: 0 .4rem; border: 1px solid var(--muted); border-radius: 999px; color: var(--muted); font-size: .8rem; font-weight: 600; line-height: 1.4; text-align: center; font-variant-numeric: tabular-nums; }
+.pill.ok { border-color: var(--ok); color: var(--ok); }
+.pill.warning { border-color: var(--warn); color: var(--warn); }
+.pill.critical { border-color: var(--error); color: var(--error); }
+.links-more summary { width: max-content; color: var(--muted); cursor: pointer; font-size: .85rem; }
+.links-more .links { padding-top: .2rem; }
 .dot.bad, .dot.critical { background: var(--error); }
 .dot.warning { background: var(--caution); }
 .dot.unknown { border: 2px solid var(--muted); }

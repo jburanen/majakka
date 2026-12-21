@@ -17,6 +17,8 @@ from majakka.core.plugins import (
     Filters,
     Form,
     InputField,
+    Link,
+    Links,
     PanelContent,
     Pick,
     Series,
@@ -25,6 +27,7 @@ from majakka.core.plugins import (
     chosen_keys,
 )
 
+from .cves import Cves
 from .install import Group, Installation
 from .state import HostState, size
 
@@ -38,7 +41,14 @@ KINDS = {
     "auto": "Installed as a dependency",
     "unneeded": "No longer needed",
 }
-TYPES = {"security": "Security", "other": "Not security"}
+# How severe the worst CVE is that an update resolves, by its CVSS score.
+SEVERITIES = {
+    "critical": "Critical",
+    "high": "High",
+    "medium": "Medium",
+    "low": "Low",
+    "unknown": "Unknown",
+}
 SIZES = {"major": "Major", "minor": "Minor", "patch": "Patch", "other": "Other"}
 Known = Sequence[tuple[Host, HostState | None]]
 WARNING = HealthStatus.WARNING
@@ -84,8 +94,21 @@ def _kind(update: PendingUpdate) -> Cell | str:
 
 
 # ------------------------------------------------------------------ overview
-def _security(update: PendingUpdate) -> str:
-    return "security" if update.severity is UpdateSeverity.SECURITY else "other"
+def _word(score: float) -> str:
+    """One of SEVERITIES."""
+    limits = {"critical": 9, "high": 7, "medium": 4}
+    return next((word for word, least in limits.items() if score >= least), "low")
+
+
+def _severity(u: PendingUpdate, cves: Cves | None) -> str:
+    """One of SEVERITIES, or empty for an update that is not about security: it has no such label,
+    and resolves no CVE that is known."""
+    found = (cves.of(u) if cves else None) or []
+    if not found and u.severity is not UpdateSeverity.SECURITY:
+        return ""
+    known = [cves.score(cve) for cve in found] if cves else []
+    scores = [s.score for s in known if s and s.score is not None]
+    return _word(max(scores)) if scores else "unknown"
 
 
 def _system(host: Host) -> str:
@@ -111,16 +134,19 @@ def _largest(known: Known, by: str) -> tuple[dict[str, str], Counter[str]]:
     return {k: names[k] for k in keys}, counts
 
 
-def ring(known: Known, by: str) -> PanelContent:
-    """All pending updates of all hosts, divided by "type", "size", host ("on") or "os"."""
+def ring(known: Known, by: str, cves: Cves | None) -> PanelContent:
+    """All pending updates of all hosts, divided by "size", host ("on") or "os". Or those that are
+    about security, by "severity"."""
     read = [s for _, s in known if s]
     if not read:
         return PanelContent(blocks=[Text(text="Nothing read yet.")])
     if by in ("on", "os"):
         names, counts = _largest(known, by)
     else:
-        names, kind_of = (TYPES, _security) if by == "type" else (SIZES, size)
-        counts = Counter(kind_of(u) for s in read for u in s.updates)
+        names = SEVERITIES if by == "severity" else SIZES
+        counts = Counter(
+            _severity(u, cves) if by == "severity" else size(u) for s in read for u in s.updates
+        )
     chart = Chart(
         kind="ring",
         title="",
@@ -177,18 +203,23 @@ def _host_row(host: Host, s: HostState | None) -> list[Cell | Button | str | int
     ]
 
 
-def _chosen(known: Known, view: dict[str, str]) -> list[tuple[Host, list[PendingUpdate]]] | None:
+def _chosen(
+    known: Known, view: dict[str, str], cves: Cves | None
+) -> list[tuple[Host, list[PendingUpdate]]] | None:
     """The updates that fit the parts chosen in all rings, for each host that has some.
     ``None`` if no part is chosen."""
-    parts = {"type": TYPES, "size": SIZES} | {by: _largest(known, by)[0] for by in ("on", "os")}
+    parts = {"severity": SEVERITIES, "size": SIZES}
+    parts |= {by: _largest(known, by)[0] for by in ("on", "os")}
     found_in = {by: chosen_keys(view.get(by, ""), names) for by, names in parts.items()}
     chosen = {by: keys for by, keys in found_in.items() if keys is not None}
     if not chosen:
         return None
 
     def part(host: Host, update: PendingUpdate, by: str) -> str:
-        if by in ("type", "size"):
-            return _security(update) if by == "type" else size(update)
+        if by == "severity":
+            return _severity(update, cves)
+        if by == "size":
+            return size(update)
         return _group(host, by)
 
     found = []
@@ -202,11 +233,15 @@ def _chosen(known: Known, view: dict[str, str]) -> list[tuple[Host, list[Pending
 
 
 def overview(
-    known: Known, view: dict[str, str], working: list[Text], names: dict[str, Host]
+    known: Known,
+    view: dict[str, str],
+    working: list[Text],
+    names: dict[str, Host],
+    cves: Cves | None,
 ) -> PanelContent:
     """Every host, or those with an update that fits what was chosen in the rings.
     ``names``: the labels() of all hosts of the plugin."""
-    chosen = _chosen(known, view)
+    chosen = _chosen(known, view, cves)
     shown = None if chosen is None else {h.id for h, _ in chosen}
     label = {h.id: name for name, h in names.items()}
     rows = [(h, s) for h, s in known if shown is None or h.id in shown]
@@ -236,11 +271,43 @@ def overview(
 
 
 # ------------------------------------------------------------------ updates
-def updates(known: Known, view: dict[str, str], working: list[Text]) -> PanelContent:
-    """A row for each update of each host, or those that fit what was chosen in the rings."""
+def _cve_link(cve: str, cves: Cves) -> Link:
+    known = cves.score(cve)
+    score = known.score if known else None
+    href = f"https://app.opencve.io/cve/{cve}"
+    if known is None:
+        return Link(text=cve, href=href, pill="...", note="The score is being looked up")
+    if score is None:
+        return Link(text=cve, href=href, pill="?", note="It has no CVSS score yet")
+    word = _word(score)
+    status = {"critical": HealthStatus.CRITICAL, "high": WARNING}.get(word)
+    note = f"CVSS {known.version if known else ''}: {word}"
+    return Link(text=cve, href=href, pill=f"{score:.1f}", status=status, note=note)
+
+
+def _fixes(u: PendingUpdate, cves: Cves) -> Cell | Links:
+    """The CVEs that an update resolves, the most severe first."""
+    found = cves.of(u)
+    if found is None:
+        return Cell(text="", note="not known")
+
+    def score(cve: str) -> float:
+        known = cves.score(cve)
+        return known.score or 0 if known else 0
+
+    found = sorted(sorted(found, reverse=True), key=score, reverse=True)
+    top = score(found[0]) if found else None
+    return Links(links=[_cve_link(cve, cves) for cve in found], sort=top)
+
+
+def updates(
+    known: Known, view: dict[str, str], working: list[Text], cves: Cves | None
+) -> PanelContent:
+    """A row for each update of each host, or those that fit what was chosen in the rings.
+    ``cves``: None if they are not looked up."""
     read = [(h, s) for h, s in known if s]
     security = {u.package for _, s in read for u in s.security}
-    chosen = _chosen(known, view)
+    chosen = _chosen(known, view, cves)
     fits = [(h, s.updates) for h, s in read] if chosen is None else chosen
     found = [(u, h) for h, some in fits for u in some]
     found.sort(key=lambda f: (f[0].package not in security, f[0].package, f[1].name.lower()))
@@ -251,7 +318,12 @@ def updates(known: Known, view: dict[str, str], working: list[Text]) -> PanelCon
         f"{u.package}{ON}{label[h.id]}" for u, h in found if u.severity is UpdateSeverity.SECURITY
     ]
     table = Table(
-        columns=["Package", "Installed", "Available", "Type", "Host", ""],
+        columns=[
+            *("Package", "Installed", "Available", "Type"),
+            *(["CVEs"] if cves else []),
+            *("Host", ""),
+        ],
+        fixed=["Type", "Host"] if cves else [],
         keys=[f"{u.package}{ON}{label[h.id]}" for u, h in found],
         rows=[
             [
@@ -259,6 +331,7 @@ def updates(known: Known, view: dict[str, str], working: list[Text]) -> PanelCon
                 u.current_version,
                 u.available_version,
                 _kind(u),
+                *([_fixes(u, cves)] if cves else []),
                 _link(h),
                 _upgrade(h, u),
             ]
@@ -307,7 +380,9 @@ def _all_hosts_buttons(read: list[tuple[Host, HostState]]) -> list[Button]:
 
 
 # ------------------------------------------------------------------ one host
-def packages(host: Host, state: HostState | None, kind: str, working: list[Text]) -> PanelContent:
+def packages(
+    host: Host, state: HostState | None, kind: str, working: list[Text], cves: Cves | None
+) -> PanelContent:
     """Every package on a host, those with updates first."""
     kind = kind if kind in KINDS else "all"
     check = Button(
@@ -332,7 +407,7 @@ def packages(host: Host, state: HostState | None, kind: str, working: list[Text]
         or (kind == "unneeded" and p.name in unneeded)
     ]
     shown.sort(key=lambda p: (p.name not in security, p.name not in updates, p.name))
-    rows: list[list[Cell | Button | str | float | None]] = []
+    rows: list[list[Cell | Links | Button | str | float | None]] = []
     for p in shown:
         u = updates.get(p.name)
         rows.append(
@@ -341,6 +416,7 @@ def packages(host: Host, state: HostState | None, kind: str, working: list[Text]
                 p.version,
                 u.available_version if u else Cell(text=""),
                 _kind(u) if u else Cell(text=""),
+                *([_fixes(u, cves) if u else Links(links=[])] if cves else []),
                 "as a dependency" if p.auto else "on request",
                 round(p.size / 1024, 1),
                 p.summary,
@@ -350,6 +426,7 @@ def packages(host: Host, state: HostState | None, kind: str, working: list[Text]
     table = Table(
         columns=[
             *("Package", "Installed", "Available", "Type"),
+            *(["CVEs"] if cves else []),
             *("Reason", "Size (MB)", "Description", ""),
         ],
         keys=[p.name for p in shown],

@@ -409,37 +409,49 @@
     sync();
   }
 
-  // The host form: tick the plugins that claim the host by one of its tags, or its OS type. Those
-  // cannot be unticked here. A choice made by hand is kept, for when the tag goes.
+  // The host form: tick the plugins that claim the host by one of its tags, or its OS type. A click
+  // on the box of a plugin with a tag adds that tag, or takes it away. Only the plugins chosen
+  // without their tag are sent, as the tag says enough.
   const tagInput = document.getElementById("f-tags");
   const claims = [...document.querySelectorAll("#plugin-list [data-claims]")].map((row) => {
     const box = row.querySelector("input");
     const note = row.querySelector("small");
-    const chosen = document.createElement("input"); // a disabled checkbox is not sent
+    const chosen = document.createElement("input");
     chosen.type = "hidden";
     chosen.name = box.name;
     chosen.value = box.value;
+    box.removeAttribute("name");
     row.append(chosen);
-    const state = { row, box, note, chosen, text: note?.innerHTML, byHand: box.checked };
-    box.addEventListener("change", () => (state.byHand = box.checked));
-    return state;
+    return { row, box, note, chosen, tag: row.dataset.claims, text: note?.innerHTML, byHand: box.checked };
   });
   if (tagInput && claims.length) {
+    const tags = () => tagInput.value.split(",").map((t) => t.trim()).filter(Boolean);
     const sync = () => {
-      const entered = new Set(tagInput.value.split(",").map((t) => t.trim().toLowerCase()).filter(Boolean));
-      for (const { row, box, note, chosen, text, byHand } of claims) {
+      const entered = new Set(tags().map((t) => t.toLowerCase()));
+      for (const { row, box, note, chosen, tag, text, byHand } of claims) {
         const byType = row.dataset.claimsTypes.split(" ").includes(typeSelect?.value || "-");
-        const claimed = byType || entered.has(row.dataset.claims.toLowerCase());
-        row.classList.toggle("claimed", claimed);
-        box.disabled = claimed;
-        box.checked = claimed || byHand;
-        chosen.disabled = !(claimed && byHand);
+        const byTag = entered.has(tag.toLowerCase());
+        row.classList.toggle("claimed", byType || byTag);
+        box.disabled = byType; // only another OS type changes that
+        box.checked = byType || byTag || byHand;
+        chosen.disabled = !byHand;
         if (!note) continue;
         if (byType) note.textContent = "✓ selected by the OS type";
-        else if (claimed) note.textContent = `✓ selected by the tag ${row.dataset.claims}`;
+        else if (byTag) note.textContent = `✓ selected by the tag ${tag}`;
         else note.innerHTML = text;
       }
     };
+    for (const one of claims) {
+      one.box.addEventListener("change", () => {
+        const { checked } = one.box;
+        one.byHand = checked && !one.tag;
+        if (one.tag) {
+          const others = tags().filter((t) => t.toLowerCase() !== one.tag.toLowerCase());
+          tagInput.value = [...others, ...(checked ? [one.tag] : [])].join(", ");
+        }
+        sync();
+      });
+    }
     tagInput.addEventListener("input", sync);
     typeSelect?.addEventListener("change", sync);
     sync();

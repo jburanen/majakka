@@ -15,12 +15,28 @@ such as Proxmox VE. It is a core plugin: it ships with Majakka, and can be disab
 
 | Panel | What it does |
 |---|---|
-| Security, Update Type, Updates by Host, Updates by OS | Four rings of all pending updates: for security or not; major, minor, patch or other; by host; and by operating system and version, such as Debian 12, Ubuntu 24.04 or Proxmox VE 9.1.2. The rings by host and by operating system show those with the most updates, as many as fit in the panel, and one part for all others. Make the panel larger to see more, up to eight. Point at a part to see its number. Click it to filter By Host and By Package, and again to clear it. The operating system is the one on the Hosts page |
+| Security, Updates by Type, Updates by Host, Updates by OS | Four rings of pending updates. Security has those that are labeled as security or resolve a CVE, by the CVSS score of the worst one: critical from 9, high from 7, medium from 4, low, or unknown if there is no score. The others have all updates: major, minor, patch or other; by host; and by operating system and version, such as Debian 12, Ubuntu 24.04 or Proxmox VE 9.1.2. The rings by host and by operating system show those with the most updates, as many as fit in the panel, and one part for all others. Make the panel larger to see more, up to eight. Point at a part to see its number. Click it to filter By Host and By Package, and again to clear it. The operating system is the one on the Hosts page |
 | By Host | Every host, with the logo of its OS and a link to [its page](#the-page-of-a-host), with the number of its updates, whether it needs a restart, and whether Ubuntu Pro is enabled (blank if it is not Ubuntu), and how many packages are installed. A button checks one host for updates, and its tooltip says when that was last done. Select hosts to [install packages](#installing-packages) on them |
 | By Package | Every update, with a row for each host that needs it. The button in a row upgrades that package on that host. Or select rows to upgrade together, or to simulate that: each package is only upgraded on the hosts you selected it for. **Select all security updates** shows only those and selects them all, and a second click undoes that. Also removes packages that nothing needs any more, on all hosts |
 
 The four rings and By Host can be added to the dashboard, also more than once, each for the hosts
 with other tags.
+
+## CVEs
+
+The column **CVEs** in By Package, and on the page of a host, has the CVEs that an update resolves, the most severe first.
+Each one links to [OpenCVE](https://app.opencve.io/), with its CVSS score before it: red from 9, orange from 7. A "?" means that it
+has no score yet. Point at a score to see the version of CVSS. Sort the column to get the most severe updates on top.
+
+- The CVEs come from the changelog of the new version: those in the entries that are newer than what is installed. The
+  host gets it with `apt-get changelog`, from its distribution. So it needs access to that, but no root.
+- "not known" means that there is no changelog, as with many other repositories, or not yet. Majakka tries again after a
+  day. "-" means that the changelog names no CVE. A CVE that the changelog does not name is not shown.
+- The scores come from cve.org, or from nvd.nist.gov for those without one there. Majakka itself asks for them, and sends
+  only the numbers of the CVEs. The NVD only takes a few requests a minute, so with many CVEs, such as those of a kernel, some
+  scores come later.
+- This happens in the background after a host is read. Turn it off with **Look up the CVEs that updates resolve** in the
+  settings of the plugin.
 
 ## The page of a host
 

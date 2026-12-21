@@ -960,7 +960,7 @@ def test_settings_of_plugins(client: TestClient) -> None:
     url = "/api/plugins/msft_dns/settings"
     assert client.put(url, json={"settings": {"ping": "maybe"}}).status_code == 422
     assert client.put(url, json={"settings": {"nope": True}}).status_code == 422
-    assert client.put("/api/plugins/apt/settings", json={"settings": {}}).status_code == 404
+    assert client.put("/api/plugins/proxmox/settings", json={"settings": {}}).status_code == 404
     r = client.put(url, json={"settings": {"ping": False}})
     assert r.json() == {"settings": {"ping": False, "ping_interval": 60, "hide_system": True}}
     assert _plugin(client).ctx.settings() == {

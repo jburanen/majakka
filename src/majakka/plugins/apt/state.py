@@ -35,12 +35,14 @@ _FIELDS = (
     "${Installed-Size}",
     "${binary:Summary}",
 )
+_SOURCE = ("${Package}", "${Architecture}", "${source:Package}", "${source:Version}")
 _READ = f"""
 export {LOCALE}
 command -v apt-get >/dev/null && command -v dpkg-query >/dev/null ||
   {{ echo "This host does not have apt." >&2; exit 3; }}
 echo @@arch; dpkg --print-architecture || exit 4
 echo @@packages; dpkg-query -W -f='{"\\t".join(_FIELDS)}\\n' || exit 4
+echo @@sources; dpkg-query -W -f='{"\\t".join(_SOURCE)}\\n'
 echo @@auto; apt-mark showauto
 echo @@updates; apt list --upgradable 2>/dev/null
 echo @@unneeded; apt-get -s autoremove 2>/dev/null
@@ -104,6 +106,15 @@ def parse(output: str, address: str, read_at: datetime, checked_at: datetime | N
         name = full(fields[0], fields[1])
         size = int(fields[4]) if fields[4].isdecimal() else 0
         packages.append(Package(name, fields[2], name in auto, size, fields[5].strip()))
+    # Several packages can be made from one source, with a version of its own.
+    sources = {}
+    for line in parts.get("sources", []):
+        fields = line.strip().split("\t")
+        if len(fields) == 4:
+            sources[full(fields[0], fields[1])] = {
+                "source": fields[2],
+                "source_version": fields[3],
+            }
     updates = []
     for line in parts["updates"]:
         if not (m := _UPGRADABLE.match(line)):
@@ -112,11 +123,11 @@ def parse(output: str, address: str, read_at: datetime, checked_at: datetime | N
         security = "security" in m["suite"]
         updates.append(
             PendingUpdate(
-                package=full(m["pkg"], m["arch"]),
+                package=(name := full(m["pkg"], m["arch"])),
                 current_version=m["old"],
                 available_version=m["new"],
                 severity=UpdateSeverity.SECURITY if security else UpdateSeverity.UNKNOWN,
-                metadata={"suite": m["suite"]},
+                metadata={"suite": m["suite"], **sources.get(name, {})},
             )
         )
     pro = [line.strip() for line in parts.get("pro", [])]

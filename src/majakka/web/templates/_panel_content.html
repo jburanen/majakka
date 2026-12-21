@@ -5,8 +5,10 @@
 {% macro mark(status, text) %}<span class="status {{ status.value }}">{{ icon(status_icons[status.value]) }}{{ text }}</span>{% endmacro %}
 {% macro linked(href, text) %}{% if href %}<a href="{{ href }}"{% if not href.startswith('/') %} target="_blank" rel="noopener"{% endif %}>{{ text }}</a>{% else %}{{ text }}{% endif %}{% endmacro %}
 {% macro words(c) %}{% if c.filter %}<button type="button" class="link choose" data-choose="{{ c.filter }}" value="{{ c.value }}" aria-pressed="{{ 'true' if c.chosen else 'false' }}">{{ c.text }}</button>{% elif c.status %}{{ mark(c.status, linked(c.href, c.text)) }}{% else %}{{ linked(c.href, c.text) }}{% endif %}{% if c.note %} {{ c.note }}{% endif %}{% endmacro %}
+{% macro links(all) %}{% for x in all %}<span class="scored">{% if x.pill %}<span class="pill{% if x.status %} {{ x.status.value }}{% endif %}"{% if x.note %} title="{{ x.note }}"{% endif %}>{{ x.pill }}</span>{% endif %}{{ linked(x.href, x.text) }}</span>{% endfor %}{% endmacro %}
 {% macro cell(c) -%}
   {%- if c is none %}-
+  {%- elif c.links is defined %}{% if not c.links %}-{% else %}<div class="links">{{ links(c.links[:3]) }}</div>{% if c.links | length > 3 %}<details class="links-more"><summary>{{ c.links | length - 3 }} more</summary><div class="links">{{ links(c.links[3:]) }}</div></details>{% endif %}{% endif %}
   {%- elif c.action is defined %}{% if can_write %}{{ button(c) }}{% elif c.on is not none %}{{ state(c) }}{% endif %}
   {%- elif c is string or c is number %}{{ c }}
   {%- elif c.strftime is defined %}<span class="nowrap">{{ c | local_time }}</span>
