@@ -58,11 +58,15 @@ def _centered(cell: Any) -> bool:
 
 
 def column_looks(table: Table) -> list[str]:
-    """The CSS class of each column: those of numbers and circles are centered."""
+    """The CSS classes of each column. Those of numbers and circles are centered, and so are those
+    with icons, also while there is text in some rows."""
     looks = []
     for place in range(len(table.columns)):
         cells = [c for row in table.rows if not _blank(c := row[place])]
-        looks.append("center" if cells and all(map(_centered, cells)) else "")
+        icons = any(isinstance(c, Cell) and c.icon for c in cells)
+        center = cells and (icons or all(map(_centered, cells)))
+        fixed = table.columns[place] in table.widths
+        looks.append(" ".join(filter(None, ("center" if center else "", "fixed" if fixed else ""))))
     return looks
 
 

@@ -20,7 +20,7 @@ class MyPlugin(Plugin):
         author="Your name",  # required, shown on the Plugins page
         source_url="https://github.com/example/my-plugin",  # optional, see "README and source"
         tier=PluginTier.MODULAR,  # CORE is only for plugins that ship with Majakka
-        api_version="6.9",  # PLUGIN_API_VERSION this was written for
+        api_version="6.10",  # PLUGIN_API_VERSION this was written for
         requires=[],  # other plugin ids that must load first
         uses_hosts=True,  # only if it works with hosts
         default_tag="my-tag",  # optional, see "Using hosts"
@@ -435,7 +435,7 @@ it then has no such button, and **Customize** does not offer it. That needs `sid
 | `Chart` | `line`, `area` or `bar` graph (bars can be stacked), up to 8 series. Or a `ring`: one series, any number of parts |
 | `Diagram` | Boxes joined by arrows, laid out left to right |
 | `Buttons` | Buttons that call `panel_action()`, with an optional question first. `icon` shows an icon in place of the label, `last` adds a time to the tooltip |
-| `Filters` | Fields that choose what the panel shows, see below |
+| `Filters` | Fields that choose what the panel shows, see below. With `buttons=True`, `BOOL` fields are buttons that are on or off |
 | `Form` | Fields with a button. `panel_action()` gets the values in `params`, as text (`"true"` or `"false"` for `BOOL`) |
 
 **Columns:** users can choose the columns of every table, and drag them into another order. You define the defaults: set
@@ -445,7 +445,8 @@ hidden until a user turns them on. Without `hidden`, all are shown. A column wit
 choices are kept by title, and by the place of the table in the panel. A search also looks in
 hidden columns.
 
-Columns of only numbers or dots are centered by themselves.
+Columns of only numbers or dots are centered by themselves, and so are those with icons. To give columns a fixed
+width, in rem, set `widths={"Status": 5}` by title. What does not fit is cut off, so leave room for the title.
 
 **Graphs:** a panel with a `Chart` and no `Table` or `Diagram` never gets a scroll bar. Users cannot make it
 smaller than its graphs need, and on a small screen the graphs shrink.

@@ -98,13 +98,13 @@ class ProxmoxPlugin(Plugin):
         long_name="Proxmox VE",
         icon='<path d="M4 6l5.5 6L4 18M20 6l-5.5 6L20 18M8.5 5L12 8.8 15.5 5M8.5 19l3.5-3.8 '
         '3.5 3.8"/>',
-        version="0.1.4",
+        version="0.1.5",
         author="Majakka contributors",
         source_url="https://github.com/jburanen/majakka/tree/main/src/majakka/plugins/proxmox",
         description="See the virtual machines, containers, storage and networks of Proxmox VE, "
         "and start, stop and restart guests.",
         tier=PluginTier.MODULAR,
-        api_version="6.9",
+        api_version="6.10",
         uses_hosts=True,
         refresh=RefreshSpec(action="list"),
         sidebar=True,
@@ -225,7 +225,8 @@ class ProxmoxPlugin(Plugin):
             _panel(
                 "networks",
                 "Networking",
-                "The bridges, bonds and other network interfaces of each host.",
+                "The bridges, bonds and other network interfaces of each host, and the "
+                "guests on them.",
                 min_width=400,
                 width=6,
                 height=4,
@@ -334,9 +335,12 @@ class ProxmoxPlugin(Plugin):
             yield Api(http)
 
     # ------------------------------------------------------------------ reading
-    async def _read(self, api: Api, host: Host, *, keep: bool = True) -> NodeState:
+    async def _read(
+        self, api: Api, host: Host, *, keep: bool = True, all_of_it: bool = False
+    ) -> NodeState:
+        before = None if all_of_it else self._state(host)
         async with asyncio.timeout(READ_TIMEOUT):
-            state = await api.read(host.connection.address, datetime.now(UTC))
+            state = await api.read(host.connection.address, datetime.now(UTC), before)
         self._states[host.id] = state
         self._problems.pop(host.id, None)
         self._tried[host.id] = time.monotonic()
@@ -398,7 +402,7 @@ class ProxmoxPlugin(Plugin):
             async with self._connecting.setdefault(host.id, asyncio.Lock()):
                 host = await self._create_token(self._saved(host))
         async with self._api(host) as api:
-            s = await self._read(api, host)
+            s = await self._read(api, host, all_of_it=True)
         running = sum(g.running for g in s.guests)
         found = f"{len(s.guests)} guest(s), {running} running, {len(s.storages)} storage(s)."
         return ActionResult(message=f"Created an API token for {USER}. {found}" if renew else found)

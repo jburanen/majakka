@@ -24,6 +24,11 @@ pytestmark = pytest.mark.skipif(not MACHINES, reason="no machines given")
 
 
 @pytest.fixture(autouse=True)
+def scan_only_this_machine() -> None:
+    """In place of the one in conftest.py: these machines are there to be scanned."""
+
+
+@pytest.fixture(autouse=True)
 def remote_client(monkeypatch: pytest.MonkeyPatch) -> None:
     """Sign in to WinRM with Python's own NTLM, as on Linux, also when this runs on
     Windows. Windows' own NTLM recognizes a connection to the same machine, and

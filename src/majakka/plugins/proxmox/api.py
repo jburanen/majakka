@@ -7,7 +7,8 @@ import asyncio
 import json
 import re
 import shlex
-from datetime import datetime
+from collections.abc import Mapping
+from datetime import datetime, timedelta
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, ValidationError, model_validator
@@ -16,6 +17,8 @@ USER = "majakka@pve"  # for the API only: it has no password
 ROLE = "Majakka"
 # See everything, and start and stop guests. Nothing else.
 PRIVILEGES = "Datastore.Audit Sys.Audit VM.Audit VM.PowerMgmt"
+READ_AT_ONCE = 8  # configurations of guests
+SETUPS_FRESH = timedelta(minutes=1)  # they take a request for each guest
 POLL = 1.0  # seconds between looks at a task
 _TOKEN = re.compile(r"[^\s!=@]+@[^\s!=@]+![^\s!=@]+=[\x21-\x7e]+")
 
@@ -83,6 +86,38 @@ class Interface(_Read):
     comments: str = ""
 
 
+class Nic(BaseModel):
+    """A network card of a guest."""
+
+    bridge: str
+    vlan: str = ""
+
+
+class Setup(BaseModel):
+    """What the page shows from the configuration of a guest."""
+
+    nics: list[Nic] = []
+    iso: str = ""  # the image or drive that is in a CD drive
+
+
+def setup_of(config: Mapping[str, Any]) -> Setup:
+    """From a configuration such as {"net0": "virtio=...,bridge=vmbr0,tag=10",
+    "ide2": "local:iso/debian.iso,media=cdrom"}. Nothing else in it is kept."""
+    found = Setup()
+    for key in sorted(config):
+        first, *_ = values = str(config[key]).split(",")
+        parts = dict(v.partition("=")[::2] for v in values)
+        if re.fullmatch(r"net\d+", key) and parts.get("bridge"):
+            found.nics.append(Nic(bridge=parts["bridge"], vlan=parts.get("tag", "")))
+        elif re.fullmatch(r"(ide|sata|scsi)\d+", key) and parts.get("media") == "cdrom":
+            disc = first.removeprefix("file=")
+            # An empty drive, and the settings that Proxmox VE itself hands to a guest.
+            if disc != "none" and "cloudinit" not in disc:
+                name = "CD drive of the host" if disc == "cdrom" else disc.rpartition("/")[2]
+                found.iso = ", ".join(filter(None, (found.iso, name)))
+    return found
+
+
 class NodeState(BaseModel):
     """One Proxmox VE host. In a cluster, the others are hosts of their own."""
 
@@ -93,6 +128,8 @@ class NodeState(BaseModel):
     guests: list[Guest] = []
     storages: list[Storage] = []
     interfaces: list[Interface] = []
+    setups: dict[int, Setup | None] = {}  # by the id of the guest; None = could not be read
+    setups_at: datetime | None = None  # when all of those were read
 
 
 class Api:
@@ -124,7 +161,34 @@ class Api:
                 return str(entry["name"])
         raise ApiError("Proxmox VE does not say which node this is.")
 
-    async def read(self, address: str, now: datetime) -> NodeState:
+    async def _setups(self, node: str, guests: list[Guest]) -> dict[int, Setup | None]:
+        limit = asyncio.Semaphore(READ_AT_ONCE)
+
+        async def one(g: Guest) -> Setup | None:
+            async with limit:
+                try:
+                    return setup_of(await self.get(f"/nodes/{node}/{g.kind}/{g.vmid}/config"))
+                except TokenRefusedError:
+                    raise
+                except ApiError:  # such as one that was deleted just now
+                    return None
+
+        found = await asyncio.gather(*map(one, guests))
+        return {g.vmid: setup for g, setup in zip(guests, found, strict=True)}
+
+    async def read(self, address: str, now: datetime, before: NodeState | None = None) -> NodeState:
+        """``before``: what was read earlier. The setups in it are used for a while."""
+        state = await self._read(address, now)
+        known: dict[int, Setup | None] = {}
+        state.setups_at = now
+        if before and before.setups_at and now - before.setups_at < SETUPS_FRESH:
+            known = {i: s for i, s in before.setups.items() if i in {g.vmid for g in state.guests}}
+            state.setups_at = before.setups_at
+        new = [g for g in state.guests if g.vmid not in known]
+        state.setups = known | await self._setups(state.node, new)
+        return state
+
+    async def _read(self, address: str, now: datetime) -> NodeState:
         node = await self._node()
         paths = ("status", "qemu", "lxc", "storage", "network")
         status, vms, containers, storages, interfaces = await asyncio.gather(
