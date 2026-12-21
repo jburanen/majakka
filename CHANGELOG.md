@@ -10,6 +10,12 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.1.60] - 2026-12-21
+
+### Changed
+- [core] The Patches and CVEs columns of the Hosts table are right after Name. Each number links to the page of the
+  plugin that reported it (the one with the most, if several did), and CVEs are orange when there are any.
+
 ## [0.1.59] - 2026-12-21
 
 ### Added

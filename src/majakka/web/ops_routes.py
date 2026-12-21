@@ -70,7 +70,8 @@ async def hosts(request: Request, principal: Reader) -> Response:
         can_test=rt.access.can_test,
         used_by=lambda t: [plugins[i] for i in rt.host_use.plugins_for(t)],
         data_points=rt.host_data.in_use(plugins),
-        data=rt.host_data.values,
+        data=rt.host_data.reports,
+        manifests=plugins,
         host_key_status=lambda t: rt.access.host_key_status(
             t, trusted=keys[t.id][1] is not KeySource.NONE
         ),

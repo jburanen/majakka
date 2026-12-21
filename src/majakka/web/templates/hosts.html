@@ -35,11 +35,18 @@
 {# Data that plugins provide: only if one of them does. #}
 {% set show_patches = 'updates' in data_points %}
 {% set show_cves = 'security.critical' in data_points or 'security.high' in data_points %}
-{% macro count(values, points, what) %}
-{% set n = namespace(known=false, sum=0) %}
-{% for p in points if p in values %}{% set n.known = true %}{% set n.sum = n.sum + values[p] %}{% endfor %}
+{# The sum of what the plugins reported, linked to the page of the one that reported the most. #}
+{% macro count(reports, points, what, look='') %}
+{% set n = namespace(known=false, sum=0, top=none, most=-1, names=[]) %}
+{% for point, plugin_id, value, used in reports if used and point in points %}
+{% set n.known = true %}{% set n.sum = n.sum + value %}
+{% if value > n.most %}{% set n.top = plugin_id %}{% set n.most = value %}{% endif %}
+{% if manifests[plugin_id].long_name not in n.names %}{% set n.names = n.names + [manifests[plugin_id].long_name] %}{% endif %}
+{% endfor %}
 <td class="mark" data-sort="{{ n.sum if n.known else -1 }}">
-{%- if n.known %}<span title="{{ n.sum }} {{ what }}">{{ n.sum }}</span>
+{%- if n.known %}{% set m = manifests[n.top] %}{% set hint = n.sum ~ ' ' ~ what ~ ', from ' ~ n.names | join(', ') ~ '.' %}
+{%- if m.sidebar and principal.can_read(m.id) %}<a class="count {{ look if n.sum else '' }}" href="/plugins/{{ m.id }}" title="{{ hint }}">{{ n.sum }}</a>
+{%- else %}<span class="{{ look if n.sum else '' }}" title="{{ hint }}">{{ n.sum }}</span>{% endif %}
 {%- else %}<span class="muted" title="No plugin reported this for the host.">-</span>{% endif %}</td>
 {% endmacro %}
 <div class="page-head">
@@ -58,17 +65,20 @@
 {% if hosts %}{% include "_panels.html" %}{% endif %}
 <section class="card{% if hosts %} fit-screen" data-fit-screen="hosts{% endif %}">
   {% if hosts %}
-  <div class="table-wrap">{{ table_head('hosts', ['Name', ['Ping', 'mark'], ['Login', 'mark', 'Yellow: it works, but without sudo or administrator rights'],
-      ['Host key', 'mark'],
-      'Uptime', 'OS', 'Address', 'Tags', 'Plugins']
+  <div class="table-wrap">{{ table_head('hosts', ['Name']
       + ([['Patches', 'mark', 'Updates available to install']] if show_patches else [])
       + ([['CVEs', 'mark', 'Updates available that fix a Critical or High CVE']] if show_cves else [])
-      + ['Source'] + ([''] if writer else []), sort='+Name') }}
+      + [['Ping', 'mark'], ['Login', 'mark', 'Yellow: it works, but without sudo or administrator rights'],
+      ['Host key', 'mark'],
+      'Uptime', 'OS', 'Address', 'Tags', 'Plugins', 'Source'] + ([''] if writer else []), sort='+Name') }}
     <tbody>
     {% for t in hosts %}
       <tr>
         <td>{% if writer and is_own(t.id) %}<a href="/hosts/{{ t.id }}/edit">{{ t.name }}</a>{% else %}{{ t.name }}{% endif %}
           {%- if needs_credentials(t) %}<br>{% if writer %}<a href="/hosts/{{ t.id }}/bootstrap"><small>create its account</small></a>{% else %}<small class="muted">no account yet</small>{% endif %}{% endif %}</td>
+        {% if show_patches or show_cves %}{% set reports = data(t) %}{% endif %}
+        {% if show_patches %}{{ count(reports, ['updates'], 'updates available') }}{% endif %}
+        {% if show_cves %}{{ count(reports, ['security.critical', 'security.high'], 'updates fix a Critical or High CVE', 'warn') }}{% endif %}
         <td class="mark">{{ ping_mark(ping_status(t)) }}</td>
         <td class="mark">{{ login_mark(access_status(t), sudo_status(t)) }}</td>
         <td class="mark">{% if t.connection.transport == 'ssh' %}<a href="/hosts/{{ t.id }}/host-keys">
@@ -83,9 +93,6 @@
           {% if m.sidebar and principal.can_read(m.id) %}<a href="/plugins/{{ m.id }}" title="{{ m.long_name }}">{{ plugin_icon(m, true) }}</a>
           {%- else %}<span title="{{ m.long_name }}">{{ plugin_icon(m, true) }}</span>{% endif %}
           {%- else %}-{% endfor %}</span></td>
-        {% if show_patches or show_cves %}{% set values = data(t) %}{% endif %}
-        {% if show_patches %}{{ count(values, ['updates'], 'updates available') }}{% endif %}
-        {% if show_cves %}{{ count(values, ['security.critical', 'security.high'], 'updates fix a Critical or High CVE') }}{% endif %}
         <td>{{ t.source }}</td>
         {% if writer %}<td>{% if can_test(t) %}<form method="post" action="/hosts/{{ t.id }}/test-access">
           <input type="hidden" name="csrf" value="{{ csrf }}">

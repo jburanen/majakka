@@ -168,6 +168,9 @@ a.tile:hover { background: var(--hover); }
 /* Status columns, see .fixed too. */
 .mark { text-align: center; }
 .mark a { display: inline-block; padding: 0 .5rem; text-decoration: none; }
+.mark a.count { color: var(--fg); }
+.mark a.count:hover { text-decoration: underline; }
+.mark a.count.warn, .mark .warn { color: var(--warn); font-weight: 600; }
 .dot { display: inline-block; width: .75rem; height: .75rem; border-radius: 50%; }
 .dot.ok { background: var(--ok); }
 /* A bar in a table cell that shows how full something is. */
