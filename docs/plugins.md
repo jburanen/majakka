@@ -589,6 +589,11 @@ async def panel_view(self, panel_id, view):
 **Rings with many parts:** give all of them, the largest first. The ring shows as many as fit in the panel, up to
 eight, and adds the rest up in one last part, such as "3 others". Up to four are always shown.
 
+**Colours that mean something:** a ring can give each part a colour of the theme in `colors`, one per label: `red`,
+`orange`, `yellow`, `green`, `blue` or `grey`. Use them only where the colour says something, such as how severe it
+is: the Security ring of apt has red for Critical, orange for High, yellow for Medium, green for Low and grey for
+Unknown. Without them, the parts have the usual colours.
+
 **Rings as filters:** with `filter="kind"` and a key for each part in `keys`, a click on a part
 puts its key in `view["kind"]`, and a second click clears it. If someone clicks the part with the others, the value
 says which ones those are. `chosen_keys(view.get("kind", ""), keys)` understands both: it returns the set of the

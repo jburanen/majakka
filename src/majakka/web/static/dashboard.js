@@ -161,6 +161,11 @@
   const LEAST = 4; // parts of a ring that are always shown: any others are folded into the last one
   const COLORS = 8;
   const ringColor = (i) => `var(--series-${[2, 1][i] ?? i + 1})`; // orange first, and then blue
+  // Chart.colors: those of the theme, where a colour means something.
+  const MEANING = {
+    red: "var(--error)", orange: "var(--warn)", yellow: "var(--caution)",
+    green: "var(--ok)", blue: "var(--info)", grey: "var(--muted)",
+  };
   const OTHERS = "!"; // see chosen_keys() in core/plugins/panels.py
   // Parts of a total. If the chart is a filter, its parts and the legend are buttons. It shows as
   // many parts as fit in ``room`` pixels of height, and adds up the others in one more.
@@ -186,7 +191,7 @@
     // The first ones, and the others as one, with ``lines`` in all.
     const partsFor = (lines) => {
       const all = chart.labels.map((label, i) => ({
-        label, value: chart.keys[i], key: chart.keys[i], segment: chart.keys[i], n: values[i], color: ringColor(i),
+        label, value: chart.keys[i], key: chart.keys[i], segment: chart.keys[i], n: values[i], color: MEANING[chart.colors?.[i]] ?? ringColor(i),
       }));
       if (all.length <= Math.min(lines, COLORS)) return all;
       const shown = all.slice(0, Math.min(lines - 1, COLORS));

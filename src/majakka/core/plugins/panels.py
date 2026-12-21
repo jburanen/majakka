@@ -323,6 +323,10 @@ class Table(_Strict):
         return self
 
 
+# Colours that say something, in the colours of the theme: see Chart.colors.
+ChartColor = Literal["red", "orange", "yellow", "green", "blue", "grey"]
+
+
 class Series(_Strict):
     name: str
     values: Sequence[FiniteFloat | None]  # None = no data at that point
@@ -344,6 +348,9 @@ class Chart(_Strict):
     # and a second click clears it. The part for the others has no key: use chosen_keys().
     filter: Id | None = None
     keys: list[str] = Field(default_factory=list)  # one for each label
+    # Rings only: the colour of each part, where it means something, such as how severe it is.
+    # One for each label. Without them, the parts have the usual colours of series.
+    colors: list[ChartColor] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def _consistent(self) -> Chart:
@@ -359,8 +366,10 @@ class Chart(_Strict):
                 raise ValueError("a ring has one series")
             if any((v or 0) < 0 for v in self.series[0].values):
                 raise ValueError("the parts of a ring cannot be negative")
-        elif self.filter:
-            raise ValueError("only a ring can be a filter")
+            if self.colors and len(self.colors) != len(self.labels):
+                raise ValueError("a ring needs one colour per label, or none")
+        elif self.filter or self.colors:
+            raise ValueError("only a ring can be a filter or have colours")
         elif len(self.labels) > MAX_POINTS:
             raise ValueError(f"a graph has up to {MAX_POINTS} labels")
         if self.filter or self.keys:

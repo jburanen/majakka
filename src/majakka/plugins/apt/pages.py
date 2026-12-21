@@ -13,6 +13,7 @@ from majakka.core.plugins import (
     Buttons,
     Cell,
     Chart,
+    ChartColor,
     DataPoint,
     FieldType,
     Filters,
@@ -49,6 +50,14 @@ SEVERITIES = {
     "medium": "Medium",
     "low": "Low",
     "unknown": "Unknown",
+}
+# Their colours in the Security ring: the more severe, the warmer.
+SEVERITY_COLORS: dict[str, ChartColor] = {
+    "critical": "red",
+    "high": "orange",
+    "medium": "yellow",
+    "low": "green",
+    "unknown": "grey",
 }
 SIZES = {"major": "Major", "minor": "Minor", "patch": "Patch", "other": "Other"}
 Known = Sequence[tuple[Host, HostState | None]]
@@ -164,6 +173,7 @@ def ring(known: Known, by: str, cves: Cves | None) -> PanelContent:
         keys=list(names),
         filter=by,
         series=[Series(name="Updates", values=[counts[k] for k in names])],
+        colors=list(SEVERITY_COLORS.values()) if by == "severity" else [],
     )
     return PanelContent(blocks=[chart])
 

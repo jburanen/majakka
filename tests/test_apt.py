@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import html
 import json
 import re
 import shlex
@@ -26,6 +27,7 @@ from majakka.plugins import apt
 from majakka.plugins.apt import AptPlugin, cves, pages
 from majakka.plugins.apt.pages import labels
 from majakka.plugins.apt.state import package_names, parse, parse_policy, parse_search, size
+from majakka.web import templates
 from majakka.web.tables import table_page
 
 STATE = """@@arch
@@ -878,6 +880,10 @@ def test_how_severe_updates_are(client: TestClient, looked: FakeHost) -> None:
     _settle(client)
     counts = {"critical": 1, "high": 0, "medium": 0, "low": 0, "unknown": 1}
     assert _ring(_panel(client, "types")) == counts
+    chart = re.search(r'data-chart="([^"]+)"', _panel(client, "types"))
+    assert chart and json.loads(html.unescape(chart[1]))["colors"] == [
+        *("red", "orange", "yellow", "green", "grey")
+    ]
     for severity, name in (("critical", "curl"), ("unknown", "openssl")):
         page = _panel(client, "updates", severity=severity)
         assert _keys(page) == [f"{name} on t1.example.lan"]
@@ -950,6 +956,12 @@ def test_links_in_a_cell() -> None:
     assert [len(r[1][0].links) for r in table_page(table, 0, {"sort.0": "+A"}).rows] == [5, 0]
     table = table.model_copy(update={"search": True})
     assert [r[1][0].links for r in table_page(table, 0, {"search.0": "l4"}).rows] == [many]
+    # Two lines: two links, or one and the others folded.
+    cell = templates.env.get_template("_panel_content.html").make_module({"content": None}).cell
+    for n, folded in ((1, ""), (2, ""), (5, "4 more")):
+        html = str(cell(Links(links=many[:n])))
+        shown = html.split("<details")[0].count("<a ")
+        assert (shown, html.partition("<summary>")[2][:6]) == (min(n, 2) if n <= 2 else 1, folded)
     with pytest.raises(ValueError):
         Link(text="x", href="javascript:alert(1)")
     with pytest.raises(ValueError):

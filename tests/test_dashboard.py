@@ -825,6 +825,9 @@ async def test_declared_panels_must_be_implemented() -> None:
         lambda: _ring(keys=["a", "a"]),
         lambda: _ring(filter=None),
         lambda: _ring(keys=["a", "b\nc"]),
+        lambda: _ring(colors=["red"]),  # one per label
+        lambda: _ring(colors=["red", "pink"]),
+        lambda: _ring(kind="bar", filter=None, keys=[], colors=["red", "grey"]),
         lambda: _ring(values=[1.0] * 1001, labels=["x"] * 1001, kind="line", filter=None, keys=[]),
         lambda: Diagram(
             title="d", nodes=[Node(id="a", label="A")], edges=[Edge(source="a", target="b")]
