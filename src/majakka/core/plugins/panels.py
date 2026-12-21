@@ -127,7 +127,7 @@ class Stats(_Strict):
 
 
 class Cell(_Strict):
-    """A table cell with a status icon or a link."""
+    """A table cell with a status icon or a link, or one that is a filter."""
 
     text: str
     status: HealthStatus | None = None
@@ -136,6 +136,11 @@ class Cell(_Strict):
     dot: bool = False  # only a dot in the colour of the status; the text is its tooltip
     icon: bool = False  # the same, with only the icon of the status
     os_logo: str = ""  # the id of a host: show the logo of its OS before the text
+    # A click on the text sets this name in ``view`` to ``value``, as with Filters. ``chosen``:
+    # that is the value now, so the row stands out.
+    filter: Id | None = None
+    value: str = ""
+    chosen: bool = False
 
     @model_validator(mode="after")
     def _consistent(self) -> Cell:
@@ -145,6 +150,11 @@ class Cell(_Strict):
             raise ValueError("a dot or icon needs a status and a text, but no link, note or logo")
         if self.dot and self.icon:
             raise ValueError("choose a dot or an icon")
+        if self.filter:
+            if not self.value or self.href or self.dot or self.icon or self.status:
+                raise ValueError("a filter needs a value, but no link or status")
+        elif self.value or self.chosen:
+            raise ValueError("value and chosen are for a cell with a filter")
         return self
 
 
@@ -377,6 +387,9 @@ Block = Annotated[
 
 class PanelContent(_Strict):
     blocks: list[Block]
+    # In place of PanelSpec.title, for one that depends on what is shown. If a user gave the
+    # panel a title of their own, that one stays.
+    title: str = Field(default="", max_length=200)
     # Load the panel again after this many seconds, also while someone uses it. For something
     # that is going on now and ends soon: leave it out once that is done.
     reload_seconds: int | None = Field(default=None, ge=1, le=60)

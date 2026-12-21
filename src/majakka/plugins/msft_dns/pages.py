@@ -22,7 +22,18 @@ from majakka.core.plugins import (
 )
 
 from .checks import Check, short_date
-from .server import MAX_TTL, MAX_VALUE, TYPES, Entry, ServerState, Zone, entry_id, identity
+from .server import (
+    MAX_TTL,
+    MAX_VALUE,
+    TYPES,
+    Entry,
+    ServerState,
+    Zone,
+    entry_id,
+    identity,
+    is_system_entry,
+    is_system_zone,
+)
 
 OK, WARNING, CRITICAL = HealthStatus.OK, HealthStatus.WARNING, HealthStatus.CRITICAL
 UNKNOWN = HealthStatus.UNKNOWN
@@ -42,7 +53,9 @@ VALUE_HELP = (
     "A, AAAA: an address. CNAME, NS, PTR: a name. MX: 10 mail.example.lan. "
     "SRV: priority, weight, port and server, such as 0 100 389 dc1.example.lan."
 )
+PING_LABEL = "Ping it (only A)"
 NAME_HELP = "Empty or @ is the zone itself."
+HIDDEN = "You can show them in the settings of the plugin."
 Row = list[Cell | Button | str | int | None]
 
 
@@ -55,6 +68,17 @@ class Server:
     state: ServerState | None
     problem: str  # why it could not be read
     failed: str  # why the last change did not work
+    hide_system: bool  # a setting of the plugin
+
+    @property
+    def zones(self) -> list[Zone]:
+        """Those to show."""
+        found = self.state.zones if self.state else []
+        return [z for z in found if not (self.hide_system and is_system_zone(z))]
+
+    def entries(self, z: Zone) -> list[Entry]:
+        """Those to show."""
+        return [e for e in z.entries if not (self.hide_system and is_system_entry(e))]
 
 
 @dataclass(frozen=True)
@@ -119,23 +143,49 @@ def _problems(servers: Sequence[Server]) -> list[Block]:
 
 
 # ------------------------------------------------------------------ the main page
-def servers(found: Sequence[Server], busy: bool) -> PanelContent:
+def _choice(s: Server, chosen: Server | None) -> Cell:
+    """Its name, which makes the other panels of the page about it."""
+    note = "" if s.state else "(not read yet)"
+    here = chosen is not None and s.host.id == chosen.host.id
+    return Cell(text=s.name, note=note, filter="host", value=s.host.id, chosen=here)
+
+
+def _refresh(s: Server) -> Button:
+    return Button(
+        action="list",
+        label="Refresh",
+        icon="refresh",
+        params={"host": s.host.id},
+        last=s.state.read_at if s.state else None,
+    )
+
+
+def servers(found: Sequence[Server], chosen: Server, busy: bool) -> PanelContent:
     rows: list[Row] = []
     for s in found:
-        refresh = Button(
-            action="list",
-            label="Refresh",
-            icon="refresh",
-            params={"host": s.host.id},
-            last=s.state.read_at if s.state else None,
-        )
+        known: Row = [None, None]
         if s.state:
-            entries = sum(len(z.entries) for z in s.state.zones)
-            rows.append([s.name, len(s.state.zones), entries, refresh])
-        else:
-            rows.append([Cell(text=s.name, note="(not read yet)"), None, None, refresh])
+            known = [len(s.zones), sum(len(s.entries(z)) for z in s.zones)]
+        rows.append([_choice(s, chosen), *known, _refresh(s)])
     table = Table(columns=["Server", "Zones", "Entries", ""], fixed=["Zones", "Entries"], rows=rows)
     return PanelContent(blocks=[*_problems(found), table], reload_seconds=2 if busy else None)
+
+
+def zone_servers(
+    found: Sequence[tuple[Server, Zone]], chosen: Server | None, busy: bool
+) -> PanelContent:
+    """Those that have the zone of the page."""
+    rows: list[Row] = [
+        [_choice(s, chosen), z.kind, len(s.entries(z)), _refresh(s)] for s, z in found
+    ]
+    table = Table(
+        columns=["Server", "Type", "Entries", ""],
+        fixed=["Type", "Entries"],
+        rows=rows,
+        empty="No server has this zone.",
+    )
+    blocks = [*_problems([s for s, _ in found]), table]
+    return PanelContent(blocks=blocks, reload_seconds=2 if busy else None)
 
 
 def _stored(z: Zone) -> str:
@@ -146,11 +196,13 @@ def _stored(z: Zone) -> str:
 
 def _answers(s: Server, z: Zone, pings: Pings) -> Cell | str | None:
     """How many of the entries that are pinged answer."""
+    if not z.pingable:
+        return None
     if not pings.zone_on(s.host, z):
         return "off"
     replies = [
         pings.check(address).reply
-        for e in z.entries
+        for e in s.entries(z)
         if pings.entry_on(s.host, z, e) and (address := pings.address(s.host, z, e))
     ]
     if not replies:
@@ -178,67 +230,54 @@ def _zone_warning(z: Zone, server: str) -> str:
     return f"{text} Majakka cannot undo this."
 
 
-def zones(found: Sequence[Server], pings: Pings, busy: bool) -> PanelContent:
+def zones(s: Server, pings: Pings, busy: bool) -> PanelContent:
     rows: list[Row] = []
-    keys = []
-    for s in found:
-        for z in s.state.zones if s.state else []:
-            remove = Button(
-                action="remove_zone",
-                label=f"Remove {z.name}",
-                icon="delete",
-                danger=True,
-                confirm=_zone_warning(z, s.name),
-                params={"host": s.host.id, "zone": z.name},
-            )
-            row: Row = [
-                Cell(text=z.name, href=zone_link(s.host, z.name)),
-                s.name,
-                f"{z.kind}, reverse" if z.reverse else z.kind,
-                _stored(z),
-                z.updates,
-                len(z.entries),
-            ]
-            if pings.enabled:
-                row.append(_answers(s, z, pings))
-            rows.append([*row, remove])
-            keys.append(zone_key(s, z))
+    for z in s.zones:
+        remove = Button(
+            action="remove_zone",
+            label=f"Remove {z.name}",
+            icon="delete",
+            danger=True,
+            confirm=_zone_warning(z, s.name),
+            params={"host": s.host.id, "zone": z.name},
+        )
+        row: Row = [
+            Cell(text=z.name, href=zone_link(s.host, z.name)),
+            f"{z.kind}, reverse" if z.reverse else z.kind,
+            _stored(z),
+            z.updates,
+            len(s.entries(z)),
+        ]
+        if pings.enabled:
+            row.append(_answers(s, z, pings))
+        rows.append([*row, remove])
     ping = ["Ping"] if pings.enabled else []
     select = [
         Button(action="ping_on", label="Ping"),
         Button(action="ping_off", label="Don't ping"),
     ]
     table = Table(
-        columns=["Zone", "Server", "Type", "Kept in", "Dynamic updates", "Entries", *ping, ""],
-        hidden=["Dynamic updates", *(["Server"] if len(found) == 1 else [])],
+        columns=["Zone", "Type", "Kept in", "Dynamic updates", "Entries", *ping, ""],
+        hidden=["Dynamic updates"],
         fixed=["Type", "Entries", *ping],
         rows=rows,
-        keys=keys,
+        keys=[zone_key(s, z) for z in s.zones],
         search=True,
         page_size=PAGE,
         select=select if pings.enabled else [],
-        empty="No zones to show.",
+        empty="No zones to show." if s.state else "This server was not read yet.",
     )
-    return PanelContent(blocks=[*_problems(found), table], reload_seconds=2 if busy else None)
+    blocks = [*_problems([s]), table]
+    if s.state and (hidden := len(s.state.zones) - len(s.zones)):
+        text = f"{count(hidden, 'system zone is', 'system zones are')} hidden. {HIDDEN}"
+        blocks.append(Text(text=text))
+    title = f"Zones on {s.name}"
+    return PanelContent(title=title, blocks=blocks, reload_seconds=2 if busy else None)
 
 
-def add_zone(found: Sequence[Server]) -> PanelContent:
-    choice: list[InputField] = []
-    params = {}
-    if len(found) == 1:
-        params = {"host": found[0].host.id}
-    else:
-        server = InputField(
-            name="host",
-            label="Server",
-            type=FieldType.SELECT,
-            choices={s.host.id: s.name for s in found},
-            default=found[0].host.id,
-        )
-        choice.append(server)
-    in_directory = any(z.integrated for s in found if s.state for z in s.state.zones)
+def add_zone(s: Server) -> PanelContent:
+    in_directory = any(z.integrated for z in s.state.zones) if s.state else False
     fields = [
-        *choice,
         InputField(
             name="domain",
             label="Zone",
@@ -262,8 +301,9 @@ def add_zone(found: Sequence[Server]) -> PanelContent:
             default="none",
         ),
     ]
-    button = Button(action="add_zone", label="Add zone", params=params)
-    return PanelContent(blocks=[Form(fields=fields, button=button)])
+    button = Button(action="add_zone", label="Add zone", params={"host": s.host.id})
+    title = f"Add a zone on {s.name}"
+    return PanelContent(title=title, blocks=[Form(fields=fields, button=button)])
 
 
 # ------------------------------------------------------------------ the page of a zone
@@ -299,8 +339,10 @@ def _heading(s: Server, z: Zone, pings: Pings) -> list[Block]:
         text += " Its entries are on another server."
     elif not z.editable:
         text += " It is read-only here: change its entries on the primary server."
-    if pings.enabled and not pings.zone_on(s.host, z):
+    if pings.enabled and z.pingable and not pings.zone_on(s.host, z):
         text += " Its entries are not pinged."
+    if hidden := len(z.entries) - len(s.entries(z)):
+        text += f" {count(hidden, 'system entry is', 'system entries are')} hidden. {HIDDEN}"
     blocks: list[Block] = [Text(heading=z.name, text=text)]
     if z.problem:
         blocks.append(Text(text=f"Its entries could not be read: {z.problem}", status=CRITICAL))
@@ -329,17 +371,19 @@ def _entry_buttons(here: dict[str, str], z: Zone, e: Entry) -> Row:
 def entries(s: Server, z: Zone, pings: Pings, busy: bool) -> PanelContent:
     here = {"host": s.host.id, "zone": z.name}
     zone_on = pings.zone_on(s.host, z)
+    can_ping = pings.enabled and z.pingable
+    shown = s.entries(z)
     rows: list[Row] = []
-    for e in z.entries:
+    for e in shown:
         row: Row = [e.name, e.type, e.value]
-        if pings.enabled:
+        if can_ping:
             address = pings.address(s.host, z, e)
             on = zone_on and pings.entry_on(s.host, z, e)
             row += ping_cells(on, address, pings.check(address) if address else None)
         rows.append([*row, e.ttl, "yes" if e.dynamic else "no", *_entry_buttons(here, z, e)])
-    ping_columns = ["Ping", "Last reply"] if pings.enabled else []
+    ping_columns = ["Ping", "Last reply"] if can_ping else []
     select = []
-    if pings.enabled:
+    if can_ping:
         select += [
             Button(action="ping_on", label="Ping", params=here),
             Button(action="ping_off", label="Don't ping", params=here),
@@ -359,21 +403,25 @@ def entries(s: Server, z: Zone, pings: Pings, busy: bool) -> PanelContent:
         hidden=["Dynamic"],
         fixed=["Type", *ping_columns, "TTL", "Dynamic"],
         rows=rows,
-        keys=[entry_key(z, e) for e in z.entries],
+        keys=[entry_key(z, e) for e in shown],
         search=True,
         page_size=PAGE,
         select=select,
         empty="No entries to show.",
     )
     blocks: list[Block] = [*_problems([s]), *_heading(s, z, pings)]
-    if pings.enabled and z.has_entries:
+    if can_ping:
         toggle = Button(
             action="ping_off" if zone_on else "ping_on",
             label="Don't ping this zone" if zone_on else "Ping this zone",
             params=here,
         )
         blocks.append(Buttons(items=[toggle]))
-    return PanelContent(blocks=[*blocks, table], reload_seconds=2 if busy else None)
+    return PanelContent(
+        title=f"Entries on {s.name}",
+        blocks=[*blocks, table],
+        reload_seconds=2 if busy else None,
+    )
 
 
 def _entry_fields(e: Entry | None, ping: bool | None) -> list[InputField]:
@@ -412,17 +460,27 @@ def _entry_fields(e: Entry | None, ping: bool | None) -> list[InputField]:
         )
         fields.insert(1, kind)
     if ping is not None:
-        fields.append(InputField(name="ping", label="Ping it", type=FieldType.BOOL, default=ping))
+        fields.append(
+            InputField(
+                name="ping", label="Ping it" if e else PING_LABEL, type=FieldType.BOOL, default=ping
+            )
+        )
     return fields
 
 
 def add_entry(s: Server, z: Zone, pings: Pings) -> PanelContent:
+    title = f"Add an entry on {s.name}"
     if not z.editable:
-        return message("Entries cannot be added to this zone here.")
+        text = "Entries cannot be added to this zone here."
+        return PanelContent(title=title, blocks=[Text(text=text)])
     params = {"host": s.host.id, "zone": z.name}
-    fields = _entry_fields(None, True if pings.enabled else None)
+    fields = _entry_fields(None, True if pings.enabled and z.pingable else None)
     button = Button(action="add_entry", label="Add entry", params=params)
-    return PanelContent(blocks=[Text(text=VALUE_HELP), Form(fields=fields, button=button)])
+    text = VALUE_HELP
+    if s.hide_system:
+        text += f" Types other than A and PTR are hidden once they are added. {HIDDEN}"
+    blocks: list[Block] = [Text(text=text), Form(fields=fields, button=button)]
+    return PanelContent(title=title, blocks=blocks)
 
 
 # ------------------------------------------------------------------ the page of an entry

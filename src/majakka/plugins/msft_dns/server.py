@@ -21,6 +21,9 @@ from pydantic import BaseModel
 TYPES = ("A", "AAAA", "CNAME", "MX", "NS", "PTR", "SRV", "TXT")
 MAX_TTL = 2**31 - 1  # seconds
 MAX_VALUE = 2000  # characters
+PLAIN_TYPES = ("A", "PTR")  # what is left if those of the system are hidden
+# Of Active Directory, in lower case, next to those that start with "_".
+SYSTEM_NAMES = ("domaindnszones", "forestdnszones")
 Identity = tuple[str, str, str, str]  # zone, name, type and value, see identity()
 
 
@@ -77,8 +80,27 @@ class Zone(BaseModel):
         return self.kind in ("Primary", "Secondary")
 
     @property
+    def pingable(self) -> bool:
+        """It can have A entries."""
+        return self.has_entries and not self.reverse
+
+    @property
     def editable(self) -> bool:
         return self.kind == "Primary" and not self.read_only
+
+
+def _is_system(label: str) -> bool:
+    return label.startswith("_") or label.casefold() in SYSTEM_NAMES
+
+
+def is_system_zone(zone: Zone) -> bool:
+    """Such as _msdcs.example.lan."""
+    return _is_system(zone.name.split(".")[0])
+
+
+def is_system_entry(e: Entry) -> bool:
+    """Of another type than people usually look for, or in a folder such as _tcp of the zone."""
+    return e.type not in PLAIN_TYPES or any(map(_is_system, e.name.split(".")))
 
 
 class ServerState(BaseModel):

@@ -10,38 +10,17 @@ from datetime import UTC, date, datetime
 
 from majakka.core.plugins import PingReply, PluginContext
 
-from .server import Entry, ServerState, entry_id, identity
+from .server import ServerState, entry_id, identity
 
 REPLIES = "replies"  # in the store: address -> when it last answered
-MAX_ALIASES = 8  # in a row
-_TARGETS = {"CNAME", "MX", "NS", "SRV"}  # their value ends with the name of a machine
 
 
-def _full(name: str, zone: str) -> str:
-    return (zone if name == "@" else f"{name}.{zone}").casefold()
-
-
-def _reversed(name: str) -> str | None:
-    """The address that the full name of a PTR entry is about."""
-    if name.endswith(".in-addr.arpa"):
-        parts = name.removesuffix(".in-addr.arpa").split(".")
-        text = ".".join(reversed(parts)) if len(parts) == 4 else ""
-    elif name.endswith(".ip6.arpa"):
-        digits = "".join(reversed(name.removesuffix(".ip6.arpa").split(".")))
-        text = ":".join(digits[i : i + 4] for i in range(0, 32, 4)) if len(digits) == 32 else ""
-    else:
-        text = ""
-    return text or None
-
-
-def _usable(address: str | None) -> str | None:
+def _usable(address: str) -> str | None:
     """Without those that say nothing about a machine, such as 127.0.0.1: that is Majakka."""
-    if not address:
-        return None
     try:
-        ip = ipaddress.ip_address(address)
-    except ValueError:  # a name
-        return address if len(address) < 254 and "*" not in address else None
+        ip = ipaddress.IPv4Address(address)
+    except ValueError:
+        return None
     unusable = (
         ip.is_loopback or ip.is_unspecified or ip.is_multicast or ip.is_link_local or ip.is_reserved
     )
@@ -49,38 +28,12 @@ def _usable(address: str | None) -> str | None:
 
 
 def addresses(state: ServerState) -> dict[str, str]:
-    """What to ping for each entry, by its id. Names are looked up in the zones of the server
-    itself. Entries that are not about a machine, such as TXT, are left out."""
-    known: dict[str, dict[str, str]] = {}  # full name -> type -> value; the first one
-    for z in state.zones:
-        for e in z.entries:
-            if e.type in ("A", "AAAA", "CNAME"):
-                known.setdefault(_full(e.name, z.name), {}).setdefault(e.type, e.value)
-
-    def look_up(name: str) -> str:
-        name = name.casefold().rstrip(".")
-        for _ in range(MAX_ALIASES):
-            found = known.get(name, {})
-            if address := found.get("A") or found.get("AAAA"):
-                return address
-            if "CNAME" not in found:
-                break
-            name = found["CNAME"].casefold().rstrip(".")
-        return name  # of another server: the resolver of Majakka may know it
-
-    def address(e: Entry, zone: str) -> str | None:
-        if e.type in ("A", "AAAA"):
-            return e.value
-        if e.type == "PTR":
-            return _reversed(_full(e.name, zone))
-        words = e.value.split()
-        return look_up(words[-1]) if e.type in _TARGETS and words else None
-
+    """What to ping for each entry, by its id. Only A entries are pinged."""
     return {
         entry_id(identity(z.name, e.name, e.type, e.value)): found
         for z in state.zones
         for e in z.entries
-        if (found := _usable(address(e, z.name)))
+        if e.type == "A" and (found := _usable(e.value))
     }
 
 

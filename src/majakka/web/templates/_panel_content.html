@@ -4,7 +4,7 @@
 {% set status_icons = {'ok': 'check', 'warning': 'alert', 'critical': 'x', 'unknown': 'clock'} %}
 {% macro mark(status, text) %}<span class="status {{ status.value }}">{{ icon(status_icons[status.value]) }}{{ text }}</span>{% endmacro %}
 {% macro linked(href, text) %}{% if href %}<a href="{{ href }}"{% if not href.startswith('/') %} target="_blank" rel="noopener"{% endif %}>{{ text }}</a>{% else %}{{ text }}{% endif %}{% endmacro %}
-{% macro words(c) %}{% if c.status %}{{ mark(c.status, linked(c.href, c.text)) }}{% else %}{{ linked(c.href, c.text) }}{% endif %}{% if c.note %} {{ c.note }}{% endif %}{% endmacro %}
+{% macro words(c) %}{% if c.filter %}<button type="button" class="link choose" data-choose="{{ c.filter }}" value="{{ c.value }}" aria-pressed="{{ 'true' if c.chosen else 'false' }}">{{ c.text }}</button>{% elif c.status %}{{ mark(c.status, linked(c.href, c.text)) }}{% else %}{{ linked(c.href, c.text) }}{% endif %}{% if c.note %} {{ c.note }}{% endif %}{% endmacro %}
 {% macro cell(c) -%}
   {%- if c is none %}-
   {%- elif c.action is defined %}{% if can_write %}{{ button(c) }}{% endif %}
@@ -23,6 +23,7 @@
 {% else %}
 {# Tables are numbered among themselves: other blocks may come and go between reloads. #}
 {% if content.reload_seconds %}<span hidden data-reload="{{ content.reload_seconds }}"></span>{% endif %}
+{% if content.title %}<span hidden data-own-name="{{ content.title }}"></span>{% endif %}
 {% set tables = namespace(seen=0) %}
 {% for b in content.blocks %}
 {% if b.type == 'text' %}

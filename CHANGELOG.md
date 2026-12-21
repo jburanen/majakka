@@ -10,6 +10,27 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.1.45] - 2026-12-21
+
+### Added
+- [modular:msft_dns] 0.1.2: the page of a zone has the DNS servers that have this zone, to switch between them.
+- [modular:msft_dns] On the dashboard, the panel **Zones** can be added more than once, each for a server of its own.
+- [core] Plugin API 6.14 (additive): a panel can change its title with `PanelContent(title=...)`, and a table cell can be
+  a filter with `Cell(filter=..., value=..., chosen=...)`.
+
+### Changed
+- [modular:msft_dns] **Zones** and **Add a zone** are about one server at a time, which is chosen in **DNS servers** and
+  named in their titles. The servers and the forms to add something are now at the top of the pages.
+
+## [0.1.44] - 2026-12-21
+
+### Added
+- [modular:msft_dns] 0.1.1: the setting **Hide system zones and entries**, which is on by default. It shows only A and
+  PTR entries, and hides zones and names that start with `_`, DomainDnsZones and ForestDnsZones.
+
+### Changed
+- [modular:msft_dns] Only A entries are pinged.
+
 ## [0.1.43] - 2026-12-21
 
 ### Added

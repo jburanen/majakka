@@ -494,7 +494,18 @@
   const canFilter = (panel, name) =>
     !panel.dataset.shares.split(" ").includes(name) || linked(panel, name).length > 1;
   const typing = new WeakMap();
+  // What a page is about, such as a host, is in its address: a reload shows the same.
+  const keepInAddress = (name, value) => {
+    const address = new URL(location.href);
+    if (!address.searchParams.has(name)) return;
+    address.searchParams.set(name, value);
+    history.replaceState(history.state, "", address);
+    // Where Save and Cancel go after customizing.
+    for (const field of document.querySelectorAll("#edit-actions [name=query]")) field.value = address.searchParams;
+    for (const link of document.querySelectorAll("#edit-actions a")) link.href = address;
+  };
   const setView = (from, name, value, wait) => {
+    keepInAddress(name, value);
     const table = name.match(/^(?:search|sort)\.(\d+)$/)?.[1];
     for (const panel of table === undefined ? linked(from, name) : [from]) {
       const view = viewOf(panel);
@@ -572,6 +583,13 @@
     if (response.redirected && !editing) location.reload();
     return response.redirected;
   };
+  // PanelContent.title, unless the user chose one.
+  const showTitle = (panel) => {
+    const own = panel.querySelector("[data-own-name]")?.dataset.ownName;
+    const title = panel.dataset.title || own || panel.dataset.usualTitle;
+    panel.querySelector("h2").textContent = title;
+    panel.setAttribute("aria-label", title);
+  };
   const load = async (panel) => {
     const body = panel.querySelector(".panel-body");
     // The previous content stays, dimmed. Not if that would be every few seconds.
@@ -590,11 +608,14 @@
       const scroll = body.scrollTop;
       const restore = keepInputs(panel, body);
       const segment = body.contains(document.activeElement) && document.activeElement.dataset.segment;
+      const choice = body.contains(document.activeElement) && document.activeElement.matches("[data-choose]") && document.activeElement.value;
       const sorted = body.contains(document.activeElement) && document.activeElement.dataset.sort;
       const sortedIn = sorted && document.activeElement.closest("table").dataset.tableId;
       body.innerHTML = contents;
+      showTitle(panel);
       window.majakka.arrangeTables(body);
       restore();
+      if (choice) body.querySelector(`[data-choose][value="${CSS.escape(choice)}"]`)?.focus({ preventScroll: true });
       if (sorted) {
         const again = `table[data-table-id="${CSS.escape(sortedIn)}"] [data-sort="${CSS.escape(sorted)}"]`;
         body.querySelector(again)?.focus({ preventScroll: true });
@@ -679,6 +700,7 @@
     const button = e.target.closest("button");
     if (!panel || !button) return;
     if (button.dataset.action && button.type !== "submit") press(button);
+    else if (button.dataset.choose) setView(panel, button.dataset.choose, button.value, 0);
     else if (button.dataset.page) {
       viewOf(panel)[button.dataset.page] = button.value;
       load(panel);
