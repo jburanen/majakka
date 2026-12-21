@@ -15,6 +15,7 @@ from httpx import Response
 from conftest import csrf_from
 from majakka.core.access import Known
 from majakka.core.models import Host, PatchOptions, PendingUpdate
+from majakka.core.os_logos import logo_for
 from majakka.core.plugins import Plugin
 from majakka.core.transport.base import CommandResult
 from majakka.plugins import apt
@@ -161,11 +162,12 @@ def test_overview(client: TestClient, host: FakeHost) -> None:
     assert _ring(_panel(client, "types")) == {"security": 1, "other": 1}
     assert _ring(_panel(client, "sizes")) == {"major": 1, "minor": 0, "patch": 1, "other": 0}
 
-    row = '<td><a href="/plugins/apt/hosts/t1">t1.example.lan</a> (2 to upgrade)</td>'
+    row = '<a href="/plugins/apt/hosts/t1">t1.example.lan</a> (2 to upgrade)</span></span></td>'
     page = _panel(client, "pending")
     assert 'data-filter="type"' not in page and 'data-column="Installed"' in page
     assert 'title="Check t1.example.lan for updates. Last: 20' in page
-    assert row in page and 'title="Ubuntu Pro is not enabled"' in page
+    assert f"{logo_for('Ubuntu')}</svg><span>{row}" in page
+    assert 'title="Ubuntu Pro is not enabled"' in page
     assert 'class="dot critical" role="img" title="Security updates are pending"' in page
     assert row in _panel(client, "pending", type="security")
     assert row in _panel(client, "pending", type="security", size="patch")

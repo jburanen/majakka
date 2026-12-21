@@ -71,10 +71,10 @@ def labels(hosts: Iterable[Host]) -> dict[str, Host]:
     return {h.name if names[h.name] == 1 and h.name.isprintable() else h.id: h for h in hosts}
 
 
-def _link(host: Host, note: str = "") -> Cell:
+def _link(host: Host, note: str = "", logo: bool = False) -> Cell:
     """To the page about the host."""
     href = f"/plugins/apt/hosts/{quote(host.id, safe='')}"
-    return Cell(text=host.name, note=note, href=href)
+    return Cell(text=host.name, note=note, href=href, os_logo=host.id if logo else "")
 
 
 def _kind(update: PendingUpdate) -> Cell | str:
@@ -145,7 +145,12 @@ def _host_row(host: Host, s: HostState | None) -> list[Cell | Button | str | int
         last=s.checked_at if s else None,
     )
     if s is None:
-        return [_link(host), _dot(HealthStatus.UNKNOWN, "Not read yet"), *[None] * 8, check]
+        return [
+            _link(host, logo=True),
+            _dot(HealthStatus.UNKNOWN, "Not read yet"),
+            *[None] * 8,
+            check,
+        ]
     sizes = Counter(size(u) for u in s.updates)
     if s.security:
         state = _dot(HealthStatus.CRITICAL, "Security updates are pending")
@@ -158,7 +163,7 @@ def _host_row(host: Host, s: HostState | None) -> list[Cell | Button | str | int
         "off": _dot(HealthStatus.CRITICAL, "Ubuntu Pro is not enabled"),
     }
     return [
-        _link(host, f"({len(s.updates)} to upgrade)"),
+        _link(host, f"({len(s.updates)} to upgrade)", logo=True),
         state,
         len(s.security),
         *(sizes[k] for k in SIZES),

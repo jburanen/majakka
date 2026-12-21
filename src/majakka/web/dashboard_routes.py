@@ -131,6 +131,7 @@ async def panel_content(request: Request, source: str, panel: str, principal: Re
             "content": content,
             "error": error,
             "can_write": can_write,
+            "os_logo": _rt(request).inventory.os_logo,
             "view": view,
             "panel_key": found.key,
             "column_choices": await column_choices(_rt(request).db, principal),

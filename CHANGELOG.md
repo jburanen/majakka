@@ -10,6 +10,15 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.1.40] - 2026-12-20
+
+### Added
+- [modular:apt] 0.3.12: By Host shows the logo of the OS before the name of each host.
+- [core] Plugin API 6.12 (additive): a table cell can show the logo of the OS of a host, with `Cell(os_logo=host.id)`.
+
+### Changed
+- [modular:proxmox] 0.1.10: in the table of virtual machines and containers, ISO is to the left of Network.
+
 ## [0.1.39] - 2026-12-20
 
 ### Added
