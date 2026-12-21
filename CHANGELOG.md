@@ -16,6 +16,10 @@ Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 - [core] Panels that fit their content resize like the others: a drag starts from the size they have, without a jump,
   and every step can be chosen, their usual size too. A double-click on the corner fits them to their content again.
 
+### Changed
+- [core] Plugins table: Name and the other short columns are as narrow as their content allows, and Description gives
+  up its width for them.
+
 ## [0.1.60] - 2026-12-21
 
 ### Changed
