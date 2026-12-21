@@ -35,7 +35,7 @@
 {% endmacro %}
 <div class="page-head">{{ crumbs(title, '/hosts', 'Hosts') }}
   {% if host %}<div class="actions">
-    {% if can_bootstrap %}<a class="button secondary" href="/hosts/{{ host.id }}/bootstrap">Create service account</a>{% endif %}
+    {% if can_bootstrap %}<a class="button secondary" href="/hosts/{{ host.id }}/bootstrap">{{ 'Set up' if host.connection.transport == 'winrm' else 'Create' }} service account</a>{% endif %}
   </div>{% endif %}
 </div>
 {{ error_list(errors) }}
@@ -83,7 +83,16 @@
       {% if shared and k.id == host.os_type and shared.hosts | length > 1 %}
       <p class="help">{{ shared.name }} is used on {{ shared.hosts | length }} hosts. <a href="/settings/domain-accounts">Change its password for all of them</a> at once.</p>
       {% endif %}
-      <div class="fields">{% for f in k.fields %}{{ type_field(k, f) }}{% endfor %}</div>
+      <div class="fields">
+        {% if k.service_account == 'windows' and needs_credentials and accounts %}
+        <div class="field" data-account><label for="f-{{ k.id }}.same_as">Account</label>
+          <select id="f-{{ k.id }}.same_as" name="{{ k.id }}.same_as" data-domain-accounts{% if v.same_as is defined %} data-chosen{% endif %}>
+            <option value="">Enter a username and password</option>
+            {% for a in accounts %}<option value="{{ a.hosts[0].id }}" data-domain="{{ a.domain }}" {% if a.hosts[0].id == v.same_as %}selected{% endif %}>{{ a.name }} ({{ a.domain }})</option>{% endfor %}
+          </select>
+          <p class="help">Domain accounts that other hosts use. The password is saved already.</p></div>
+        {% endif %}
+        {% for f in k.fields %}{{ type_field(k, f) }}{% endfor %}</div>
     </fieldset>
     {% endfor %}
     <p class="actions"><button type="submit">Save</button> <a href="/hosts">Cancel</a>

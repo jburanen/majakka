@@ -163,10 +163,8 @@ class Runtime:
         system.on_reschedule = host_refresh.rescheduled
         plugin_refresh = PluginRefresh(db, audit, plugins, host_use, inventory, jobs, system)
         host_refresh.after = plugin_refresh.with_hosts
-        domains = DomainAccounts(inventory, access, transports)
-        bootstrap = BootstrapService(
-            inventory, transports, host_keys, activity, access, secrets, domains
-        )
+        domains = DomainAccounts(inventory, access, transports, secrets)
+        bootstrap = BootstrapService(inventory, transports, host_keys, activity, access, domains)
 
         async def first_read(host: Host) -> None:
             await access.read_facts(host)  # first: plugins get these with the host

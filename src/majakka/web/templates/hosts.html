@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "_tables.html" import table_head with context %}
-{% from "_icons.html" import icon, icon_button, icon_link, plugin_icon %}
+{% from "_icons.html" import icon, icon_button, os_logo_svg, plugin_icon %}
 {% block title %}Hosts · Majakka{% endblock %}
 {% block head %}{% if hosts %}<script src="/static/dashboard.js?v={{ asset_version }}" defer></script>{% endif %}{% endblock %}
 {% block content %}
@@ -37,7 +37,7 @@
   <div class="actions">
     {% if hosts %}{% include "_panel_actions.html" %}{% endif %}
     {% if writer %}
-    {{ icon_link('add', 'Add host', '/hosts/new') }}
+    <a class="button with-icon" href="/hosts/new">{{ icon('add') }} Add Host</a>
     {% if has_sources %}<form method="post" action="/hosts/refresh">
       <input type="hidden" name="csrf" value="{{ csrf }}">
       {{ icon_button('refresh', 'Refresh inventory') }}
@@ -62,7 +62,7 @@
           {%- if t.connection.verify_host_key %}{{ last_known(host_key_status(t)) }}{% else %}<span class="muted" title="Host key checking is off for this host.">off</span>{% endif %}</a>
           {%- else %}{{ last_known(host_key_status(t)) }}{% endif %}</td>
         <td class="nowrap"{% if can_test(t) and uptime(t) %} data-sort="{{ uptime(t).seconds }}"{% endif %}>{% if can_test(t) %}{{ uptime_text(uptime(t)) }}{% else %}<span class="muted">-</span>{% endif %}</td>
-        <td class="nowrap">{% if os_name(t) %}{{ os_name(t) }}{% else %}<span class="muted" title="The version has not been read yet.">{{ os_label(t.os_type) }}</span>{% endif %}</td>
+        <td class="nowrap"><span class="os">{% set logo = os_logo(t.os_type, os_name(t)) %}{% if logo %}{{ os_logo_svg(logo) }}{% else %}<span class="os-logo"></span>{% endif %}{% if os_name(t) %}{{ os_name(t) }}{% else %}<span class="muted" title="The version has not been read yet.">{{ os_label(t.os_type) }}</span>{% endif %}</span></td>
         <td><code>{{ t.connection.address }}{% if t.connection.port %}:{{ t.connection.port }}{% endif %}</code></td>
         <td>{% for g in t.tags + t.groups %}<span class="tag">{{ g }}</span>{% endfor %}</td>
         <td><span class="plugin-icons">

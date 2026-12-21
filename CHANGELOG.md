@@ -10,6 +10,15 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.1.39] - 2026-12-20
+
+### Added
+- [core] The page to add a Windows host offers the domain accounts that other hosts use, and chooses the one that fits
+  the address. Majakka then tries it at once, and says so if it cannot sign in.
+- [core] The list of hosts shows the logo of each OS.
+- [core] Plugin API 6.11 (additive): an OS type can have a logo, with `OSTypeSpec(logo=...)`.
+- [modular:proxmox] Proxmox hosts have the Proxmox logo.
+
 ## [0.1.38] - 2026-12-20
 
 ### Added

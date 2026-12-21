@@ -415,6 +415,9 @@ button, .button { display: inline-block; background: var(--accent); color: var(-
   padding: .5rem 1rem; font: inherit; cursor: pointer; text-decoration: none; }
 button.secondary, .button.secondary { background: transparent; color: var(--fg); border: 1px solid var(--line); }
 .icon-button { display: inline-flex; padding: .45rem; }
+.button.with-icon { display: inline-flex; align-items: center; gap: .4rem; }
+.os { display: inline-flex; align-items: center; gap: .5rem; }
+.os-logo { width: 1.125rem; height: 1.125rem; flex: none; fill: currentColor; }
 .icon-button:hover:enabled, a.icon-button.secondary:hover { filter: brightness(1.15); }
 button.icon-button.secondary:hover:enabled, a.icon-button.secondary:hover { background: var(--hover); }
 td .icon-button { padding: .25rem; }

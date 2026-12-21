@@ -55,6 +55,7 @@ async def hosts(request: Request, principal: Reader) -> Response:
         is_own=inventory.is_own,
         has_sources=inventory.has_sources(),
         os_label=inventory.os_types.label,
+        os_logo=inventory.os_types.logo,
         needs_credentials=inventory.needs_credentials,
         ping_status=rt.pings.status,
         access_status=rt.access.status,

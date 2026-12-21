@@ -136,7 +136,7 @@ async def import_host_keys(request: Request, host_id: str, _: Writer) -> Respons
             request,
             f"Imported {done.added} host key(s). {done.replaced} replaced, "
             f"{done.unchanged} already known.",
-            "success" if done.added or done.unchanged else "warning",
+            "success" if done.added or done.unchanged else "warn",
         )
         if done.skipped:
             # The flash travels in the session cookie, so it must stay short.

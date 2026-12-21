@@ -7,12 +7,12 @@ facts, see access.py. Each host has its own copy of the password in the vault.
 from __future__ import annotations
 
 import asyncio
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from majakka.core.access import AccessMonitor, AccessState
 from majakka.core.inventory import REFERENCE, HostError, InventoryService
 from majakka.core.models import Host
-from majakka.core.secrets import HOST_PREFIX
+from majakka.core.secrets import HOST_PREFIX, SecretNotFoundError, SecretStore
 from majakka.core.transport import Login, LoginRefusedError, TransportFactory
 from majakka.log import get_logger
 
@@ -35,6 +35,14 @@ class DomainAccount:
 
 
 @dataclass(frozen=True, slots=True)
+class SavedLogin:
+    username: str
+    domain: str
+    password: str = field(repr=False)
+    setting: str = field(repr=False)  # for the setting "password" of a host
+
+
+@dataclass(frozen=True, slots=True)
 class Changed:
     account: str
     hosts: list[Host]  # that have the new password now
@@ -44,8 +52,13 @@ class Changed:
 
 class DomainAccounts:
     def __init__(
-        self, inventory: InventoryService, access: AccessMonitor, transports: TransportFactory
+        self,
+        inventory: InventoryService,
+        access: AccessMonitor,
+        transports: TransportFactory,
+        secrets: SecretStore,
     ) -> None:
+        self._secrets = secrets
         self._inventory = inventory
         self._access = access
         self._transports = transports
@@ -71,6 +84,21 @@ class DomainAccounts:
 
     def of(self, host: Host) -> DomainAccount | None:
         return next((a for a in self.all() if host.id in {h.id for h in a.hosts}), None)
+
+    def login_of(self, host_id: str) -> SavedLogin | None:
+        """The domain account of that host, for another host to use too."""
+        host = self._inventory.get(host_id)
+        account = self.of(host) if host else None
+        if host is None or account is None:
+            return None
+        ref = host.secret_refs["password"]
+        try:
+            password = self._secrets.get(ref).reveal()
+        except (SecretNotFoundError, ValueError) as exc:
+            raise HostError(f"The password of {account.name} cannot be read.") from exc
+        # The other host uses the same Docker secret, or gets a copy of its own.
+        setting = password if _in_vault(host) else f"{REFERENCE}{ref}"
+        return SavedLogin(account.name, account.domain, password, setting)
 
     async def change_password(self, name: str, password: str) -> Changed:
         """Save the new password for all hosts with the account, after it worked on one of them.
