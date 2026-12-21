@@ -45,7 +45,8 @@ $global:scopes = [Collections.ArrayList]@(
     (New-FakeScope '192.0.2.0' "It's <b> `"lab`" $(1+1)" '192.0.2.10' '192.0.2.99' ([timespan]'1.12:00:00')),
     (New-FakeScope '203.0.113.0' 'Broken' '203.0.113.10' '203.0.113.20' ([timespan]'8.00:00:00'))
 )
-$global:options = @{ '192.0.2.0' = @{ 3 = @('192.0.2.1'); 6 = @('192.0.2.53', '192.0.2.54'); 15 = @('example.lan'); 51 = @('129600') } }
+$global:definitions = @{}
+$global:options = @{ '' = @{ 6 = @('192.0.2.50'); 15 = @('example.lan') }; '192.0.2.0' = @{ 3 = @('192.0.2.1'); 6 = @('192.0.2.53', '192.0.2.54'); 15 = @('example.lan'); 51 = @('129600') } }
 $when = [datetime]::new(2026, 12, 31, 12, 0, 0, [DateTimeKind]::Utc).ToLocalTime()
 $global:leases = [Collections.ArrayList]@(
     (New-FakeLease '192.0.2.10' '00-00-5e-00-53-01' 'web.example.lan' 'ActiveReservation' $when),
@@ -89,7 +90,9 @@ function Get-DhcpServerv4OptionValue {
     if ($all) { foreach ($k in $all.Keys) { [pscustomobject]@{ OptionId = [uint32]$k; Value = [string[]]$all[$k] } } }
 }
 function Set-DhcpServerv4OptionValue {
-    param([ipaddress]$ScopeId, [string]$DnsDomain, [ipaddress[]]$DnsServer, [ipaddress[]]$Router, [switch]$Force)
+    param([ipaddress]$ScopeId, [string]$DnsDomain, [ipaddress[]]$DnsServer, [ipaddress[]]$Router, [switch]$Force,
+          [uint32]$OptionId, [string[]]$Value)
+    if ($OptionId -and -not $global:definitions[[int]$OptionId]) { throw "Option $OptionId is not defined." }
     if ($DnsServer -and -not $Force) { throw 'The DNS server is not valid.' }
     if ("$Router" -like '*.66') { throw 'The option was refused.' }
     if (-not $global:options["$ScopeId"]) { $global:options["$ScopeId"] = @{} }
@@ -97,7 +100,14 @@ function Set-DhcpServerv4OptionValue {
     if ($Router) { $all[3] = @($Router | ForEach-Object { "$_" }) }
     if ($DnsServer) { $all[6] = @($DnsServer | ForEach-Object { "$_" }) }
     if ($DnsDomain) { $all[15] = @($DnsDomain) }
+    if ($OptionId) { $all[[int]$OptionId] = @($Value) }
     [void]$global:log.Add("options $($PSBoundParameters.Keys | Sort-Object)")
+}
+function Get-DhcpServerv4OptionDefinition([switch]$All) { $global:definitions.Values }
+function Add-DhcpServerv4OptionDefinition {
+    param([uint32]$OptionId, [string]$Name, [string]$Type, [switch]$MultiValued, [string]$Description)
+    $global:definitions[[int]$OptionId] = [pscustomobject]@{ OptionId = $OptionId; Type = $Type; MultiValued = [bool]$MultiValued; VendorClass = '' }
+    [void]$global:log.Add("define $OptionId $Type $MultiValued")
 }
 function Remove-DhcpServerv4OptionValue {
     param([ipaddress]$ScopeId, [uint32[]]$OptionId)
@@ -212,7 +222,8 @@ def shell(tmp_path: Path) -> Shell:
 
 
 async def test_read(shell: Shell) -> None:
-    names, found = await server.read(shell)
+    names, found, options = await server.read(shell)
+    assert options == server.Options(dns=["192.0.2.50"], domain="example.lan")
     assert socket.gethostname().casefold() in [n.casefold() for n in names]
     assert "127.0.0.1" not in names
     assert [s.id for s in found] == [LAB, "198.51.100.0", "203.0.113.0"]
@@ -416,3 +427,35 @@ async def test_remove(shell: Shell) -> None:
         *({"gone": f"192.0.2.{n}"} for n in (100, 99)),  # or it is of another device now
     ]
     assert {k for k, a in shell.addresses().items() if a.reserved} == {"192.0.2.100"}
+
+
+async def test_search_list(shell: Shell) -> None:
+    wanted = ["lab.example.lan", "example.lan"]
+    await server.change(shell, "edit_scope", LAB, **SAME, excluded=_ranges("20-29"), search=wanted)
+    assert shell.scopes()[LAB].search == wanted
+    assert shell.log == ["define 119 Byte True", "options OptionId ScopeId Value"]
+    # Already so: as bytes, as Windows shows them.
+    packed = ", ".join(f"'0x{b:x}'" for b in [7, *b"example", 3, *b"lan", 0])
+    command = server.command(
+        server.CHANGE,
+        do="edit_scope",
+        scope=LAB,
+        **SAME,
+        excluded=_ranges("20-29"),
+        search=wanted[1:],
+    )
+    await shell.run(
+        "$global:definitions[119] = [pscustomobject]@{ OptionId = 119; Type = 'Byte'; "
+        "MultiValued = $true; VendorClass = '' }\n"
+        f"$global:options['192.0.2.0'][119] = @({packed})\n{command}"
+    )
+    assert shell.log == [] and shell.scopes()[LAB].search == wanted[1:]
+
+
+async def test_search_list_defined_as_text(shell: Shell) -> None:
+    command = server.command(server.CHANGE, do="edit_scope", scope=LAB, **SAME, search=["a.lan"])
+    found = await shell.run(
+        "$global:definitions[119] = [pscustomobject]@{ OptionId = 119; Type = 'String'; "
+        "MultiValued = $true; VendorClass = '' }\n" + command
+    )
+    assert "defined as String" in found.stdout

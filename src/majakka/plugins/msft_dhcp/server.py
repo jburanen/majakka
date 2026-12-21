@@ -16,7 +16,7 @@ from ipaddress import IPv4Address, IPv4Network
 from itertools import pairwise
 from typing import Any, NamedTuple, Protocol
 
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
 
 MAX_TEXT = 200  # characters of a name or description
 MAX_LEASE = 1000 * 86400 - 1  # seconds; Windows takes up to 999 days and 23:59:59
@@ -70,11 +70,18 @@ class Scope(BaseModel):
     router: list[str] = []
     dns: list[str] = []
     domain: str = ""
+    search: list[str] = []  # the DNS search list, option 119
     relation: str = ""  # the name of its failover relationship, the same on both servers
     partner: str = ""  # the other server of it, as this one calls it
     excluded: list[Range] = []  # parts of the range that are not given out
     addresses: list[Address] = []
     problem: str = ""  # why its addresses could not be read
+
+    @field_validator("search", mode="before")
+    @classmethod
+    def _search(cls, value: Any) -> Any:
+        """The server gives the bytes of option 119, if it is defined as bytes."""
+        return search_names(value) if isinstance(value, list) else value
 
     @property
     def network(self) -> IPv4Network:
@@ -92,11 +99,25 @@ class Scope(BaseModel):
         return len(used), size
 
 
+class Options(BaseModel):
+    """Those of the server, which scopes have unless they set their own."""
+
+    dns: list[str] = []
+    domain: str = ""
+    search: list[str] = []
+
+    @field_validator("search", mode="before")
+    @classmethod
+    def _search(cls, value: Any) -> Any:
+        return search_names(value) if isinstance(value, list) else value
+
+
 class ServerState(BaseModel):
     address: str  # of the host when it was read
     read_at: datetime
     names: list[str] = []  # what a partner can call it, also its addresses
     scopes: list[Scope]
+    options: Options | None = None  # None: not read yet
 
     def scope(self, id: str) -> Scope | None:
         return next((s for s in self.scopes if s.id == id), None)
@@ -105,6 +126,7 @@ class ServerState(BaseModel):
 class Found(NamedTuple):
     names: list[str]
     scopes: list[Scope]
+    options: Options | None
 
 
 def number(address: str) -> int:
@@ -146,6 +168,40 @@ def domain_name(text: str) -> str:
     if text and (len(text) > 253 or not _DOMAIN.fullmatch(text)):
         raise ValueError(f"{text[:60]} is not a valid DNS domain.")
     return text
+
+
+def search_list(text: str) -> list[str]:
+    """Domains, separated by commas or spaces."""
+    found = list(dict.fromkeys(domain_name(d) for d in re.split(r"[\s,;]+", text) if d.strip()))
+    if sum(len(d) + 2 for d in found) > 255:
+        raise ValueError("The DNS search list is too long: it may have up to 255 bytes.")
+    return found
+
+
+def search_names(values: list[Any]) -> list[str]:
+    """The domains in option 119: bytes as RFC 1035 has them, with pointers, or names as text."""
+    texts = [str(v).strip() for v in values]
+    if not all(re.fullmatch(r"0x[0-9a-fA-F]+|\d+", t) for t in texts):
+        return [d for t in texts for d in re.split(r"[\s,;]+", t) if d]
+    data = bytes(int(t, 0) & 0xFF for t in texts)
+    found: list[str] = []
+    start = 0
+    while start < len(data):
+        labels: list[str] = []
+        at, end, jumps = start, None, 0
+        while at < len(data) and data[at]:
+            if data[at] >= 0xC0:  # the rest is a name earlier on
+                if at + 1 >= len(data) or jumps > 20:
+                    return found
+                end = at + 2 if end is None else end
+                at, jumps = ((data[at] & 0x3F) << 8) | data[at + 1], jumps + 1
+                continue
+            labels.append(data[at + 1 : at + 1 + data[at]].decode("ascii", "replace"))
+            at += data[at] + 1
+        start = at + 1 if end is None else end
+        if labels:
+            found.append(".".join(labels))
+    return found
 
 
 def new_network(text: str) -> IPv4Network:
@@ -234,7 +290,10 @@ def lease_text(seconds: int) -> str:
 # ------------------------------------------------------------------ failover partners
 def _settings(scope: Scope) -> dict[str, Any]:
     """What the script edit_scope sets."""
-    given = {"name", "description", "first", "last", "router", "dns", "domain", "lease", "excluded"}
+    given = {
+        *("name", "description", "first", "last", "router", "dns", "domain", "search"),
+        *("lease", "excluded"),
+    }
     found = scope.model_dump(include=given)
     found["excluded"].sort(key=lambda r: number(r["first"]))
     return found
@@ -258,6 +317,7 @@ _LABELS = {
     "router": "router",
     "dns": "DNS servers",
     "domain": "DNS domain",
+    "search": "DNS search list",
     "lease": "lease time",
 }
 
@@ -354,6 +414,11 @@ try {
         }
     )
     Write-Answer @{ names = $names }
+    try {
+        $server = @{}
+        foreach ($o in @(Get-DhcpServerv4OptionValue)) { if ($o) { $server[[int]$o.OptionId] = @(foreach ($v in $o.Value) { "$v" }) } }
+        Write-Answer @{ options = [ordered]@{ dns = @($server[6] | Where-Object { $_ }); domain = "$($server[15])"; search = @($server[119] | Where-Object { $_ }) } }
+    } catch { }  # it only shows them
     $partners = @{}
     try {
         foreach ($f in @(Get-DhcpServerv4Failover)) {
@@ -365,11 +430,12 @@ try {
         if ($asked.scopes -and $asked.scopes -notcontains $id) { continue }
         $problem = ''
         [object[]]$excluded = @(); [object[]]$addresses = @()
-        [object[]]$router = @(); [object[]]$dns = @(); $domain = ''
+        [object[]]$router = @(); [object[]]$dns = @(); $domain = ''; [object[]]$search = @()
         try {
             [object[]]$router = @(Get-Option $id 3)
             [object[]]$dns = @(Get-Option $id 6)
             $domain = "$(Get-Option $id 15)"
+            [object[]]$search = @(Get-Option $id 119)
             [object[]]$excluded = @(foreach ($r in @(Get-DhcpServerv4ExclusionRange -ScopeId $id)) {
                 if ($r) { [ordered]@{ first = "$($r.StartRange)"; last = "$($r.EndRange)" } }
             })
@@ -398,7 +464,7 @@ try {
         Write-Answer ([ordered]@{ scope = [ordered]@{
             id = $id; mask = "$($s.SubnetMask)"; name = "$($s.Name)"; description = "$($s.Description)"
             first = "$($s.StartRange)"; last = "$($s.EndRange)"; active = "$($s.State)" -eq 'Active'
-            lease = Get-Seconds $s.LeaseDuration; router = $router; dns = $dns; domain = $domain
+            lease = Get-Seconds $s.LeaseDuration; router = $router; dns = $dns; domain = $domain; search = $search
             relation = "$($partners[$id].Name)"; partner = "$($partners[$id].PartnerServer)"; excluded = $excluded; addresses = $addresses; problem = $problem
         } })
     }
@@ -445,6 +511,25 @@ function Set-Options {
     }
     # Force: else it refuses a DNS server that does not answer right now.
     if ($new.Count) { Set-DhcpServerv4OptionValue -ScopeId $scope @new -Force }
+    Set-Search
+}
+
+# Option 119 as RFC 3397 has it: each domain as its labels, each with its length before it.
+function Set-Search {
+    [int[]]$wanted = @(foreach ($d in @($asked.search | Where-Object { $_ })) {
+        foreach ($label in "$d".Split('.')) { $label.Length; [Text.Encoding]::ASCII.GetBytes($label) }
+        0
+    })
+    [int[]]$now = @(foreach ($v in @(Get-Option $scope 119)) { if ($v -match '^(0x[0-9a-f]+|\d+)$') { [int]$v } else { -1 } })
+    if (($now -join ' ') -eq ($wanted -join ' ')) { return }
+    if (-not $wanted.Count) { Remove-DhcpServerv4OptionValue -ScopeId $scope -OptionId 119; return }
+    $known = @(Get-DhcpServerv4OptionDefinition -All | Where-Object { $_.OptionId -eq 119 -and -not $_.VendorClass })
+    if (-not $known) {
+        Add-DhcpServerv4OptionDefinition -OptionId 119 -Name 'Domain Search List' -Type Byte -MultiValued -Description 'DNS search list (RFC 3397)'
+    } elseif ("$($known[0].Type)" -ne 'Byte' -or -not $known[0].MultiValued) {
+        throw "Option 119 is defined as $($known[0].Type) on this server. For a DNS search list it has to be several Byte values."
+    }
+    Set-DhcpServerv4OptionValue -ScopeId $scope -OptionId 119 -Value ([string[]]$wanted)
 }
 
 # All of them as text, such as 192.0.2.20-192.0.2.29.
@@ -585,7 +670,9 @@ async def read(shell: Shell, scopes: Iterable[str] = ()) -> Found:
     """These scopes, or else all, and the names of the server."""
     found = await _run(shell, READ, 240, scopes=list(scopes))
     names = [str(name) for a in found for name in a.get("names", ())]
-    return Found(names, in_order(Scope.model_validate(a["scope"]) for a in found if "scope" in a))
+    options = next((Options.model_validate(a["options"]) for a in found if "options" in a), None)
+    shown = in_order(Scope.model_validate(a["scope"]) for a in found if "scope" in a)
+    return Found(names, shown, options)
 
 
 async def change(shell: Shell, do: str, scope: str, **given: Any) -> list[dict[str, Any]]:

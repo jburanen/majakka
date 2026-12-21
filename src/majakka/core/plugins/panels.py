@@ -148,6 +148,8 @@ class Cell(_Strict):
     dot: bool = False  # only a dot in the colour of the status; the text is its tooltip
     icon: bool = False  # the same, with only the icon of the status
     os_logo: str = ""  # the id of a host: show the logo of its OS before the text
+    # A bar that is this full, from 0 to 1, before the text, in the colour of the status.
+    meter: float | None = Field(default=None, ge=0, le=1)
     # A click on the text, or on the rest of its row, sets this name in ``view`` to ``value``, as
     # with Filters. ``chosen``: that is the value now, so the row stands out.
     filter: Id | None = None
@@ -160,6 +162,8 @@ class Cell(_Strict):
             not self.status or not self.text or self.href or self.note or self.os_logo
         ):
             raise ValueError("a dot or icon needs a status and a text, but no link, note or logo")
+        if self.meter is not None and (self.dot or self.icon or self.os_logo or self.filter):
+            raise ValueError("a meter goes with a text, but no dot, icon, logo or filter")
         if self.dot and self.icon:
             raise ValueError("choose a dot or an icon")
         if self.filter:
