@@ -27,6 +27,7 @@ Reader = Annotated[Principal, Depends(require_page(Role.READ_ONLY))]
 Writer = Annotated[Principal, Depends(require_page(Role.READ_WRITE))]
 
 JOB_LIST_LIMIT = 100
+MAX_ABOUT = 253  # characters in the title of a page, from its address
 NOT_APPLICABLE = AccessState.NOT_APPLICABLE
 
 
@@ -236,7 +237,11 @@ async def plugin_extra_page(
         raise HTTPException(404, "this plugin has no such page")
     key, query = f"{m.id}/pages/{page.id}", dict(request.query_params)
     context = await layout_context(request, principal, key, f"/plugins/{key}", query=query)
-    return await render(request, "plugin_page.html", m=m, host=None, page=page, **context)
+    about = query.get(page.about, "")[:MAX_ABOUT] if page.about else ""
+    title = f"{page.title} {about}".strip()
+    return await render(
+        request, "plugin_page.html", m=m, host=None, page=page, page_title=title, **context
+    )
 
 
 async def _settings_page(

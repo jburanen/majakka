@@ -355,9 +355,7 @@ try {
             }
         }
         'add_zone' {
-            $new = @{ Name = $asked.zone; DynamicUpdate = $asked.updates }
-            if ($asked.scope) { $new.ReplicationScope = $asked.scope } else { $new.ZoneFile = "$($asked.zone.Replace('/', '_')).dns" }
-            Add-DnsServerPrimaryZone @new
+            Add-DnsServerPrimaryZone -Name $asked.zone -ReplicationScope $asked.scope -DynamicUpdate $asked.updates
         }
         'remove_zone' { Remove-DnsServerZone -Name $asked.zone -Force }
         default { throw 'Majakka asked for something unknown.' }

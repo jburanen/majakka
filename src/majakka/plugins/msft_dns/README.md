@@ -1,6 +1,6 @@
 # Windows DNS
 
-Shows the zones and entries of Windows DNS servers, adds, changes and removes them, and pings the
+Shows the zones and entries of Windows DNS servers that use Active Directory, adds, changes and removes them, and pings the
 A entries.
 
 ## What you need
@@ -21,11 +21,11 @@ more, each shows its own copy.
 | Panel | What it does |
 |---|---|
 | DNS servers | Click a server to see its zones: the other panels are about that one, and name it in their titles. The arrow reads it again, and shows when that was last done |
-| Add a zone | Creates a primary zone on the chosen server, in Active Directory or in a file. For a reverse zone, enter the network, such as `192.0.2.0/24` |
-| Zones | The zones of the chosen server, and how many of the entries that are pinged answer. Click a zone for its entries. The bin removes a zone |
+| Add a zone | Creates a primary zone on the chosen server, replicated to all DNS servers of the domain or the forest. For a reverse zone, enter the network, such as `192.0.2.0/24` |
+| Zones | The zones of the chosen server, and how many of the entries that are pinged answer. The buttons above it show only forward or reverse zones, or forwarders. Click a zone for its entries. The bin removes a zone |
 | DNS servers (page of a zone) | Those that have this zone. Click one to see its copy |
 | Add an entry (page of a zone) | Adds an entry on the chosen server |
-| Entries (page of a zone) | The entries, to change with the pencil or remove with the bin. Select rows to remove several, or to turn their pings on or off |
+| Entries (page of a zone) | The entries, to change with the pencil or remove with the bin. Select rows to remove several |
 
 On the dashboard, Zones follows DNS servers too. Or enter a server in its settings, to always show that one. You can add
 it more than once.
@@ -64,8 +64,11 @@ Windows clients, do not answer to ping even though they work.
 Pings are on by default. You can turn them off:
 
 - for everything, with **Ping A entries** in the settings of the plugin
-- for a zone, by selecting it in Zones or with the button on its page
-- for an entry, by selecting it or on its page. If its value changes, for example because of DHCP, the choice stays
+- for a zone, with the power button in its row in Zones
+- for an entry, with the power button in its row, or on its page. If its value changes, for example because of DHCP, the choice stays
+
+The power button is green if pings are on, and gray if they are off. It is disabled for what cannot be pinged, and for
+the entries of a zone whose pings are off.
 
 ## Actions
 

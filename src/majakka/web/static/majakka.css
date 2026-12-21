@@ -290,6 +290,12 @@ tbody tr:has(.choose[aria-pressed=true]) { background: var(--hover); box-shadow:
 .panel-fields { display: flex; flex-wrap: wrap; align-items: flex-start; gap: .5rem 1rem; }
 .panel-fields .field { flex: 1 1 12rem; max-width: 24rem; margin: 0; }
 .panel-fields .field.bool, .panel-fields .field.submit { flex: none; align-self: flex-end; }
+/* From three fields on, the button is below them. */
+form.panel-fields:has(> .field:nth-child(4)) > .submit { flex: 0 0 100%; max-width: none; }
+/* If only the first field has a hint, it may go on below the others. */
+form.panel-fields { container-type: inline-size; }
+form.panel-fields:not(:has(> .field ~ .field .help)) > .field:first-child { min-width: 0; }
+form.panel-fields:not(:has(> .field ~ .field .help)) > .field:first-child .help { width: max-content; max-width: 100cqw; }
 .panel-fields .field span { display: block; margin-bottom: .25rem; color: var(--muted); font-size: .9rem; }
 .table-tools { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .75rem; margin-bottom: .5rem; }
 .table-tools input[type=search] { flex: 0 1 18rem; width: auto; }
@@ -453,9 +459,10 @@ button.icon-button.secondary:hover:enabled, a.icon-button.secondary:hover { back
 td .icon-button { padding: .25rem; }
 .power { display: inline-flex; }
 button.power { background: none; }
-button.power:hover { background: var(--hover); }
+button.power:hover:enabled { background: var(--hover); }
 .power.on { color: var(--ok); }
 .power.off { color: var(--muted); }
+button.power:disabled, .power.unavailable { opacity: .35; cursor: default; }
 .power.failed { color: var(--caution); }
 .mark .source { color: var(--fg); line-height: 0; vertical-align: middle; }
 button.link { background: none; color: var(--accent); padding: 0; text-decoration: underline; }

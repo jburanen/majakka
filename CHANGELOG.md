@@ -10,6 +10,21 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.1.47] - 2026-12-21
+
+### Added
+- [modular:msft_dns] 0.1.4: buttons above the zones to show only Forward, Reverse or Forwarder ones.
+- [core] Plugin API 6.16 (additive): buttons can have the icon `power`, be on or off, and be disabled, and the title of a
+  page can end with a value from its address, with `PageSpec(about=...)`.
+
+### Changed
+- [modular:msft_dns] A power button in the column Ping turns the pings of a zone or an entry on or off, in place of the
+  buttons above the tables. It is disabled for what cannot be pinged, and for the entries of a zone that is not pinged.
+- [modular:msft_dns] The page of a zone has the name of the zone in its title.
+- [modular:msft_dns] "Kept in" is now "Replicated to". New zones are always in Active Directory. A workflow that adds a
+  zone in a file on the server no longer works: choose where to replicate the zone to.
+- [core] In the panels of plugins, the button of a form with three or more fields is below them.
+
 ## [0.1.46] - 2026-12-21
 
 ### Added

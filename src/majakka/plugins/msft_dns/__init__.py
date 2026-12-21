@@ -56,9 +56,8 @@ INTERVAL = 60  # seconds between rounds of pings
 IDLE = 5  # seconds until it looks again whether there is something to ping
 JUST = 5  # seconds in which a job that a button started should have begun
 MAX_REMOVE = 20_000  # characters of input for one job
-SCOPES = {"domain": "Domain", "forest": "Forest", "file": ""}
+SCOPES = {"domain": "Domain", "forest": "Forest"}
 UPDATES = {"none": "None", "secure": "Secure", "any": "NonsecureAndSecure"}
-SECURE_NEEDS_AD = "Only a zone in Active Directory can have secure updates."
 SOA_STAYS = "The SOA entry belongs to the zone, and cannot be removed."
 
 _ZONE = InputField(
@@ -118,13 +117,13 @@ class MsftDnsPlugin(Plugin):
         icon='<circle cx="12" cy="6.5" r="5"/><path d="M7 6.5h10M12 1.5c2.6 2.8 2.6 7.2 0 10'
         'c-2.6-2.8-2.6-7.2 0-10z"/><path d="M6.5 14h11v4h-11zM12 14v4M2 18h20v4.5H2zM8.7 18v4.5'
         'M15.3 18v4.5"/>',
-        version="0.1.3",
+        version="0.1.4",
         author="Majakka contributors",
         source_url="https://github.com/jburanen/majakka/tree/main/src/majakka/plugins/msft_dns",
         description="View, add, change and remove the zones and entries of Windows DNS servers, "
         "and see which A entries answer to ping.",
         tier=PluginTier.CORE,
-        api_version="6.15",
+        api_version="6.16",
         uses_hosts=True,
         default_tag="msft-dns",
         refresh=RefreshSpec(action="list"),
@@ -203,10 +202,10 @@ class MsftDnsPlugin(Plugin):
                     _ZONE.model_copy(update={"help": "Or a network, for its reverse zone."}),
                     InputField(
                         name="storage",
-                        label="Keep it in",
+                        label="Replicated to",
                         type=FieldType.SELECT,
-                        choices=pages.STORAGE,
-                        default="file",
+                        choices=pages.REPLICATION,
+                        default="domain",
                     ),
                     InputField(
                         name="updates",
@@ -240,7 +239,10 @@ class MsftDnsPlugin(Plugin):
                 description="Stop pinging them.",
             ),
         ],
-        pages=[PageSpec(id="zone", title="Zone"), PageSpec(id="entry", title="Edit entry")],
+        pages=[
+            PageSpec(id="zone", title="Zone", about="zone"),
+            PageSpec(id="entry", title="Edit entry"),
+        ],
         panels=[
             PanelSpec(
                 id="servers",
@@ -617,8 +619,6 @@ class MsftDnsPlugin(Plugin):
         if action == "add_zone":
             zone = new_zone(zone)
             order = {"scope": SCOPES[inputs["storage"]], "updates": UPDATES[inputs["updates"]]}
-            if order["updates"] == "Secure" and not order["scope"]:
-                raise ValueError(SECURE_NEEDS_AD)
             return await self._do(host, zone, action, order, f"Added the zone {zone}.")
         if action == "remove_zone":
             result = await self._do(host, zone, action, {}, f"Removed the zone {zone}.")
@@ -732,7 +732,8 @@ class MsftDnsPlugin(Plugin):
                     return pages.servers(servers, chosen, busy)
                 if panel_id == "add_zone":
                     return pages.add_zone(chosen)
-                return pages.zones(chosen, pings, busy)
+                kinds = {k for k in pages.KINDS if view.get(k) == "true"}
+                return pages.zones(chosen, pings, busy, kinds)
             if panel_id == "zone_servers":
                 name = view.get("zone", "").casefold()
                 having = [(s, z) for s in servers for z in s.zones if z.name.casefold() == name]
@@ -760,8 +761,6 @@ class MsftDnsPlugin(Plugin):
             if action == "add_zone":
                 inputs = {k: params.get(k, "") for k in ("domain", "storage", "updates")}
                 inputs["domain"] = new_zone(inputs["domain"])
-                if inputs["updates"] == "secure" and inputs["storage"] == "file":
-                    raise ValueError(SECURE_NEEDS_AD)
                 return await self._start(action, self._server(params, servers), inputs)
             server, zone = self._zone(params, servers)
             if action == "remove_zone":
@@ -832,31 +831,19 @@ class MsftDnsPlugin(Plugin):
         self, panel_id: str, on: bool, params: Mapping[str, str], servers: Sequence[pages.Server]
     ) -> ActionResult:
         state = "will be pinged" if on else "will not be pinged"
-        if panel_id == "zones":
-            by_key = {
-                pages.zone_key(s, z): (s.host.id, z.name, z.reverse)
-                for s in servers
-                for z in s.zones
-            }
-            keys = [k for k in _keys(params, by_key) if not by_key[k][2]]
-            if not keys:
-                raise ValueError("Only A entries are pinged, and reverse zones have none.")
-            for host_id, name, _ in (by_key[k] for k in keys):
-                await self._set_ping(host_id, on, zones=[name])
-            return ActionResult(message=f"{pages.count(len(keys), 'zone', 'zones')} {state}.")
         server, zone = self._zone(params, servers)
-        if "selected" not in params:
+        if panel_id == "zones":
+            if not zone.pingable:
+                raise ValueError(f"{zone.name} has no A entries to ping.")
             await self._set_ping(server.host.id, on, zones=[zone.name])
             return ActionResult(message=f"{zone.name} {state}.")
-        chosen = self._chosen(params, zone)
-        found = [pages.identity_of(zone, e) for e in chosen if e.type == "A"]
-        if not found:
-            raise ValueError("Only A entries are pinged.")
-        await self._set_ping(server.host.id, on, entries=found)
-        message = f"{pages.count(len(found), 'entry', 'entries')} {state}"
-        if on and not self._zone_on(server.host, zone):
-            return ActionResult(message=f"{message} once pings are on for the zone.")
-        return ActionResult(message=f"{message}.")
+        e = self._entry(params, zone)
+        if self._address(server.host, zone, e) is None:
+            raise ValueError("Only A entries are pinged, if their address can be.")
+        if not self._zone_on(server.host, zone):
+            raise ValueError(f"Pings are off for {zone.name}.")
+        await self._set_ping(server.host.id, on, entries=[pages.identity_of(zone, e)])
+        return ActionResult(message=f"{e.name} {e.type} {state}.")
 
 
 def _keys(params: Mapping[str, str], known: Mapping[str, object]) -> list[str]:

@@ -20,7 +20,7 @@ class MyPlugin(Plugin):
         author="Your name",  # required, shown on the Plugins page
         source_url="https://github.com/example/my-plugin",  # optional, see "README and source"
         tier=PluginTier.MODULAR,  # CORE is only for plugins that ship with Majakka
-        api_version="6.15",  # PLUGIN_API_VERSION this was written for
+        api_version="6.16",  # PLUGIN_API_VERSION this was written for
         requires=[],  # other plugin ids that must load first
         uses_hosts=True,  # only if it works with hosts
         default_tag="my-tag",  # optional, see "Using hosts"
@@ -479,7 +479,7 @@ it then has no such button, and **Customize** does not offer it. That needs `sid
 | `Table` | Rows of text, numbers, dates, or `Cell`s with a status icon or link, and a `note` after it that is not part of the link. With `dot=True` only a coloured dot, and the text as its tooltip, or with `icon=True` only the status icon. With `os_logo=host.id`, the logo of the OS of that host is before the text. With `filter`, the text is a filter, see below. A `Button` in a row is about that row |
 | `Chart` | `line`, `area` or `bar` graph (bars can be stacked), up to 8 series. Or a `ring`: one series, any number of parts |
 | `Diagram` | Boxes joined by arrows, laid out left to right |
-| `Buttons` | Buttons that call `panel_action()`, with an optional question first. `icon` shows an icon in place of the label, `last` adds a time to the tooltip |
+| `Buttons` | Buttons that call `panel_action()`, with an optional question first. `icon` shows an icon in place of the label, `last` adds a time to the tooltip. With `icon="power"` and `on=True` or `False` it is a green or gray power button. `disabled=True` shows one that cannot be pressed: say why in its label |
 | `Filters` | Fields that choose what the panel shows, see below. With `buttons=True`, `BOOL` fields are buttons that are on or off |
 | `Form` | Fields with a button. `panel_action()` gets the values in `params`, as text (`"true"` or `"false"` for `BOOL`) |
 
@@ -571,6 +571,8 @@ follows `?` in the address in `view`, so a page can be about something, such as 
 pages = [PageSpec(id="install", title="Install packages")]
 panels = [..., PanelSpec(id="found", title="Found", page="install")]
 ```
+
+With `PageSpec(id="zone", title="Zone", about="zone")`, the page at `?zone=example.lan` has the title "Zone example.lan".
 
 **While something is going on:** with `PanelContent(reload_seconds=2)` the panel loads again after 2
 seconds, also if someone is using it. Leave it out of the contents once the work is done.

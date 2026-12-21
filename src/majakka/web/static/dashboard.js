@@ -708,7 +708,7 @@
     const form = new FormData();
     form.set("csrf", csrf);
     form.set("params", JSON.stringify(params));
-    const buttons = panel.querySelectorAll("[data-action]");
+    const buttons = panel.querySelectorAll("[data-action]:enabled"); // the others stay as they are
     buttons.forEach((b) => (b.disabled = true));
     let result = {
       ok: false,
