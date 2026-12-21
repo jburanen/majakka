@@ -140,6 +140,7 @@ items are complete. Until then, changes are released as 0.1.x.
 | 💡 | modular | Windows Server |
 | 💡 | modular | Windows 11 |
 | 💡 | modular | Raspberry Pi |
+| 💡 | modular | Check Point Gaia DHCP Server |
 | 💡 | modular | TrueNAS, pfSense/OPNsense, UniFi, Synology appliance plugins |
 | 💡 | modular | Secret backends: HashiCorp Vault, 1Password, Bitwarden |
 | 💡 | modular | Inventory sources: NetBox, DHCP leases, Tailscale |
