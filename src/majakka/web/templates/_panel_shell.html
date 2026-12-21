@@ -17,7 +17,7 @@
          data-settings="{{ dict(placed.settings if placed else {}, **view) | tojson | forceescape }}" data-shares="{{ p.spec.shares | join(' ') }}"
          style="--w: {{ (width * 2) | int }}; --h: {{ (height * 2) | int }}" aria-label="{{ title }}">
   <header class="panel-head">
-    {% if not fixed %}<button type="button" class="panel-move" title="Drag to move. Drop it below a row to start a new one" aria-label="Move this panel: drag, or use the arrow keys. Enter: start a new row, or not">{{ icon('grip') }}</button>{% endif %}
+    <span class="panel-source" title="{{ p.source_name }}">{% if p.icon %}<svg class="icon" width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">{{ p.icon | safe }}</svg>{% else %}{{ icon('lighthouse') }}{% endif %}</span>
     <div class="panel-title"><h2>{{ title }}</h2>{% if by %}<small>{{ by }}</small>{% endif %}</div>
     {% if add %}<button type="button" class="panel-add"{% if p.multiple %} data-multiple{% endif %}{% if add == 'added' %} disabled title="On your dashboard" aria-label="On your dashboard"{% else %} title="Add to dashboard" aria-label="Add to dashboard"{% endif %}>{{ icon('to_dashboard') }}{{ icon('check') }}</button>{% endif %}
     {% if links %}<a class="panel-edit" href="/dashboard/links/{{ placed.id if placed else '' }}" title="Edit the title and links" aria-label="Edit the title and links">{{ icon('pencil') }}</a>{% endif %}
@@ -25,7 +25,8 @@
     <button type="button" class="panel-remove" aria-label="Remove this panel" title="Remove">{{ icon('x') }}</button>
   </header>
   <div class="panel-body">{% if links %}{{ links_of(placed) }}{% else %}<p class="muted">Loading...</p>{% endif %}</div>
-  {% if not fixed %}<button type="button" class="panel-resize" title="Drag to resize, double-click for the usual size" aria-label="Resize this panel: drag, or use the arrow keys">{{ icon('resize') }}</button>{% endif %}
+  {% if not fixed %}<button type="button" class="panel-move" title="Drag to move. Drop it below a row to start a new one" aria-label="Move this panel: drag, or use the arrow keys. Enter: start a new row, or not">{{ icon('grip') }}</button>
+  <button type="button" class="panel-resize" title="Drag to resize, double-click for the usual size" aria-label="Resize this panel: drag, or use the arrow keys">{{ icon('resize') }}</button>{% endif %}
   {% if p.spec.settings %}
   <dialog class="card" aria-label="Title and settings"><form>
     <h2>{{ p.spec.title }}</h2>

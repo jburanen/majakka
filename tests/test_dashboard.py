@@ -580,6 +580,10 @@ def test_plugins_can_have_a_page_in_the_sidebar(client: TestClient, demo: DemoPl
     assert 'data-short="demo">Demo plugin<' in page
     assert "<small>Demo plugin</small>" not in page  # only on the dashboard
     assert "<small>Demo plugin</small>" in client.get("/").text
+    # The icon of where a panel is from is on every page.
+    source = page.split('<span class="panel-source" title="Demo plugin">')[1]
+    assert ICON in source.split("</span>")[0]
+    assert '<span class="panel-source" title="Majakka Core"><svg' in client.get("/hosts").text
     assert "<small>Majakka Core</small>" in client.get("/").text
     assert "<small>Majakka Core</small>" not in client.get("/hosts").text
     assert 'id="panel-search"' in page and 'id="panel-search"' in client.get("/").text
