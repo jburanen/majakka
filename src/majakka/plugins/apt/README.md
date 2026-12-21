@@ -38,6 +38,13 @@ has no score yet. Point at a score to see the version of CVSS. Sort the column t
 - This happens in the background after a host is read. Turn it off with **Look up the CVEs that updates resolve** in the
   settings of the plugin.
 
+## Data for Majakka
+
+After each read of a host, the plugin tells Majakka how many updates it has, and how many of those are about security by
+the CVSS score of their worst CVE: critical, high, medium, low, or unknown. These are data points that core defines for
+every OS, so they can be put together with those of other plugins. See **Data Enrichment** in the settings of the plugin.
+Without the CVE lookup, every update that is labeled as security counts as unknown.
+
 ## The page of a host
 
 Click the name of a host to see every package on it, with the available version if there is an

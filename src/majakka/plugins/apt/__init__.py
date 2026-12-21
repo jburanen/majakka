@@ -20,6 +20,7 @@ from majakka.core.models import Host, PatchOptions, PatchResult, PendingUpdate
 from majakka.core.plugins import (
     ActionResult,
     ActionSpec,
+    DataPoint,
     FieldType,
     InputField,
     PageSpec,
@@ -146,16 +147,17 @@ class AptPlugin(Plugin):
         short_name="apt",
         long_name="Apt Packages",
         icon='<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9"/>',
-        version="0.3.14",
+        version="0.3.15",
         author="Majakka contributors",
         source_url="https://github.com/jburanen/majakka/tree/main/src/majakka/plugins/apt",
         description="Find, install, update and remove packages with apt over SSH.",
         tier=PluginTier.CORE,
-        api_version="7.2",
+        api_version="7.4",
         uses_hosts=True,
         default_tag="apt",
         refresh=RefreshSpec(action="list"),  # no apt-get update: that is up to the user
         sidebar=True,
+        enriches=list(DataPoint),
         settings=[
             InputField(
                 name="cves",
@@ -300,7 +302,7 @@ class AptPlugin(Plugin):
         self._locks: dict[str, asyncio.Lock] = {}  # by host id: one at a time
         self._working: dict[str, str] = {}  # host id -> what is going on
         self._installer = Installer(lambda host: self.ctx.transports.open(host), ctx.logger)
-        self._cves = Cves(ctx, self._with_cves)
+        self._cves = Cves(ctx, self._with_cves, self._enrich_all)
 
     async def setup(self) -> None:
         await self._cves.load()
@@ -362,7 +364,18 @@ class AptPlugin(Plugin):
         except ValueError as exc:  # too large: it stays in memory
             self.ctx.logger.warning("apt.not_cached", host=host.id, error=str(exc))
         self._cves.look(host, self._states.values)
+        await self._enrich(host, state)
         return state
+
+    async def _enrich(self, host: Host, state: HostState) -> None:
+        cves = self._cves if self._with_cves() else None
+        await self.ctx.enrich(host, pages.data_points(state, cves))
+
+    async def _enrich_all(self) -> None:
+        """After more is known about CVEs."""
+        for host in await self._hosts():
+            if state := self._state(host):
+                await self._enrich(host, state)
 
     async def _read_after(self, t: Any, host: Host) -> HostState | None:
         """After a change. The result of the change counts, also if this fails."""

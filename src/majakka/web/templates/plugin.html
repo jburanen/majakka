@@ -70,7 +70,7 @@
 {% endmacro %}
 {% macro actions() %}
 <section id="actions">
-  <h2>Actions Provided</h2>
+  <h2>Actions Available</h2>
   {% if m.actions %}
   <div class="table-wrap">{{ table_head('plugin/actions', ['Name', 'Action', 'Description'], sort='+Name') }}
     <tbody>{% for a in m.actions | sort(attribute='short_name') %}<tr><td><code>{{ m.log_name(a.short_name) }}</code></td><td>{{ a.name }}</td><td>{{ a.description }}</td></tr>{% endfor %}</tbody>
@@ -78,8 +78,20 @@
   {% else %}<p class="muted">This plugin has no actions.</p>{% endif %}
 </section>
 {% endmacro %}
+{% macro enrichment() %}
+<section id="data">
+  <h2>Data Enrichment</h2>
+  {% if data %}
+  <p class="help">What this plugin adds to what is known about its hosts. Majakka adds up what all plugins report, so that
+    the same numbers can be put together for every OS.</p>
+  <div class="table-wrap">{{ table_head('plugin/data', ['Data point', 'Meaning', 'Hosts', 'Total'], looks=['', '', 'fixed', 'fixed']) }}
+    <tbody>{% for point, (count, total) in data.items() %}<tr><td><code>{{ point.value }}</code></td><td>{{ meanings[point] }}</td><td class="fixed">{{ count }}</td><td class="fixed">{{ total if count else '-' }}</td></tr>{% endfor %}</tbody>
+  </table></div>
+  {% else %}<p class="muted">This plugin adds no data to hosts.</p>{% endif %}
+</section>
+{% endmacro %}
 {% macro parts() %}
-{{ summary() }}{{ hosts_and_refresh() }}{{ actions() }}
+{{ summary() }}{{ hosts_and_refresh() }}{{ actions() }}{{ enrichment() }}
 {% for title, fields in categories %}
 <section id="own-{{ loop.index }}">
   <h2>{{ title }}</h2>
@@ -97,7 +109,7 @@
 {{ error_list(errors) }}
 <div class="card settings" data-categories>
   <nav class="settings-nav" aria-label="Categories"><div>
-    <a href="#summary">Summary</a><a href="#hosts">Hosts and Refresh</a><a href="#actions">Actions Provided</a>
+    <a href="#summary">Summary</a><a href="#hosts">Hosts and Refresh</a><a href="#actions">Actions Available</a><a href="#data">Data Enrichment</a>
     {%- if categories %}<hr>{% endif %}
     {%- for title, _ in categories %}<a href="#own-{{ loop.index }}">{{ title }}</a>{% endfor %}
   </div></nav>

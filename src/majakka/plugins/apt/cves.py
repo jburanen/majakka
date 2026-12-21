@@ -10,7 +10,7 @@ from __future__ import annotations
 import asyncio
 import re
 import shlex
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any, NamedTuple
 
@@ -149,9 +149,16 @@ def _service(name: str) -> Host:
 class Cves:
     """What is known, and the tasks that find out more in the background."""
 
-    def __init__(self, ctx: PluginContext, enabled: Callable[[], bool]) -> None:
+    def __init__(
+        self,
+        ctx: PluginContext,
+        enabled: Callable[[], bool],
+        changed: Callable[[], Awaitable[None]] | None = None,
+    ) -> None:
+        """``changed``: after more is known."""
         self._ctx = ctx
         self._enabled = enabled
+        self._changed = changed
         self._fixes: dict[str, Fixes] = {}
         self._scores: dict[str, Score] = {}
         self._looking: dict[str, asyncio.Task[None]] = {}  # by host id
@@ -215,6 +222,8 @@ class Cves:
                 current = {change_of(u).key for s in states() for u in s.updates}
                 self._fixes = {k: f for k, f in self._fixes.items() if k in current}
                 await self._save(FIXES, self._fixes)
+                if self._changed:
+                    await self._changed()
         except Exception as exc:  # noqa: BLE001 - tried again after the next refresh
             self._ctx.logger.warning("apt.changelogs_failed", host=host.id, error=repr(exc))
         self.score_all()
@@ -289,6 +298,8 @@ class Cves:
         wanted = self._wanted()
         self._scores = {k: s for k, s in self._scores.items() if k in wanted}
         await self._save(SCORES, self._scores)
+        if self._changed:
+            await self._changed()
 
     async def _save(self, key: str, found: dict[str, Any]) -> None:
         try:

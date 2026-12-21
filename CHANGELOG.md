@@ -10,6 +10,18 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.1.56] - 2026-12-21
+
+### Added
+- [core] Data enrichment, Plugin API 7.4: a few data points that core defines, the same for every OS (updates, and
+  security updates by CVSS severity). Plugins name those they report in `enriches` and report them with `ctx.enrich`.
+  Core keeps them, adds up those of the plugins that use a host, and gives the sums as `host.facts["data"]`. The settings
+  page of each plugin has a category Data Enrichment.
+- [modular:apt] 0.3.15: reports the updates of each host, and the security updates by CVSS severity.
+
+### Changed
+- [core] "Actions Provided" on the settings page of a plugin is now "Actions Available".
+
 ## [0.1.55] - 2026-12-21
 
 ### Changed

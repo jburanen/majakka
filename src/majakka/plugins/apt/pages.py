@@ -13,6 +13,7 @@ from majakka.core.plugins import (
     Buttons,
     Cell,
     Chart,
+    DataPoint,
     FieldType,
     Filters,
     Form,
@@ -109,6 +110,14 @@ def _severity(u: PendingUpdate, cves: Cves | None) -> str:
     known = [cves.score(cve) for cve in found] if cves else []
     scores = [s.score for s in known if s and s.score is not None]
     return _word(max(scores)) if scores else "unknown"
+
+
+def data_points(state: HostState, cves: Cves | None) -> dict[DataPoint, int]:
+    """What the plugin reports about a host, see DataPoint."""
+    found = Counter(_severity(u, cves) for u in state.updates)
+    return {DataPoint.UPDATES: len(state.updates)} | {
+        DataPoint(f"security.{word}"): found[word] for word in SEVERITIES
+    }
 
 
 def _system(host: Host) -> str:

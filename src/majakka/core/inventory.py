@@ -103,6 +103,8 @@ class InventoryService:
         self.on_password_change: Callable[[str], None] = lambda _: None
         # With a host as it was, if its address or port changed, or it was deleted.
         self.on_moved: Callable[[Host], Awaitable[None]] = _nothing
+        # With the id of a host that was deleted.
+        self.on_deleted: Callable[[str], Awaitable[None]] = _nothing_by_id
         # What is known about a host now, for Host.facts.
         self.facts: Callable[[Host], dict[str, Any]] = lambda _: {}
         self._plugins = plugins
@@ -299,6 +301,7 @@ class InventoryService:
             before = self._own[host_id]
             await self._load_own()
             await self.on_moved(before)
+            await self.on_deleted(host_id)
         await self._audit.record("host.delete", host_id)
 
     def _check_own(self, host_id: str) -> None:
@@ -412,6 +415,9 @@ class InventoryService:
 
 
 async def _nothing(_: Host) -> None: ...
+
+
+async def _nothing_by_id(_: str) -> None: ...
 
 
 def _id_from(name: str) -> str:

@@ -70,8 +70,8 @@ the Plugins page.
 ## The settings page
 
 Every plugin has a page under **Plugins → Settings**, also without any settings. It has the categories **Summary**,
-**Hosts and Refresh** and **Actions Provided**, and below a line those of the settings of the plugin. Users can choose
-another icon there. The summary shows the `description`, the `author` and the full `source_url`, and Actions Provided
+**Hosts and Refresh**, **Actions Available** and **Data Enrichment**, and below a line those of the settings of the plugin. Users can choose
+another icon there. The summary shows the `description`, the `author` and the full `source_url`, and Actions Available
 all `actions` with their descriptions, so write those for users. The Plugins page shows the author too, or "core" for
 plugins that ship with Majakka as core.
 
@@ -137,6 +137,7 @@ in the colour of the text, like its own icons. Allowed are the shapes `path`, `c
 | `ctx.store` | The same, for the little that the plugin cannot read again, see [Store](#store) |
 | `ctx.settings()` | The settings of the plugin now, by name, see [The settings page](#the-settings-page) |
 | `ctx.ping` | `await ping(address)` returns a `PingReply`, see [Ping](#ping) |
+| `ctx.enrich` | `await enrich(host, {DataPoint.UPDATES: 12, ...})` reports data points about a host, see [Data enrichment](#data-enrichment) |
 | `ctx.events` | `subscribe(prefix, handler)`, `await publish(Event(...))` |
 | `ctx.toast` | `toast(message, level=ToastLevel.INFO, persistent=False)` shows a short message in the web UI, see [Toasts](#toasts) |
 | `ctx.logger` | structlog logger bound to the plugin id |
@@ -173,10 +174,53 @@ from the host again. That is also true for the OS: if Majakka gets it wrong, cor
 | `login` | Whether Majakka can sign in: `"working"` or `"refused"` |
 | `sudo` | The same for sudo, or on Windows for administrator rights |
 | `ping` | `"up"` or `"down"` |
+| `data` | The sums of the [data points](#data-enrichment) that plugins report, such as `{"updates": 12, "security.critical": 1}` |
 
 This is the same as on the Hosts page. A key is missing while its value is not known, so use
 `host.facts.get("os")`. The facts are those of the moment you call `ctx.hosts()`: do not keep them.
 An inventory source can add other facts to the hosts it supplies.
+
+### Data enrichment
+
+Plugins can add a few numbers to what is known about each host: the same ones for every OS, so that core and other
+plugins can put them together, such as all updates of Debian, Ubuntu and Windows hosts. Core defines these data points.
+A plugin cannot add others, or choose names of its own: one that is needed for more plugins is a change to core.
+
+| Data point | `DataPoint` | What it counts |
+|---|---|---|
+| `updates` | `UPDATES` | Updates that can be installed now |
+| `security.critical` | `SECURITY_CRITICAL` | Security updates whose worst CVE has a CVSS score from 9 |
+| `security.high` | `SECURITY_HIGH` | The same, from 7 to 8.9 |
+| `security.medium` | `SECURITY_MEDIUM` | The same, from 4 to 6.9 |
+| `security.low` | `SECURITY_LOW` | The same, below 4 |
+| `security.unknown` | `SECURITY_UNKNOWN` | Security updates without a score: the update is labeled as security, but no CVE or score is known |
+
+Count an update once: as security if it is labeled so or resolves a CVE, under the score of the worst CVE it resolves.
+So the security points add up to the security updates, and are part of `updates`. `DATA_POINTS` has these meanings as
+text, as the settings page shows them.
+
+Name the data points the plugin reports in its manifest, and report them for a host each time you have read it:
+
+```python
+from majakka.core.plugins import DataPoint
+
+manifest = PluginManifest(
+    ...,
+    uses_hosts=True,
+    enriches=[DataPoint.UPDATES, DataPoint.SECURITY_CRITICAL, DataPoint.SECURITY_UNKNOWN],
+)
+
+await self.ctx.enrich(host, {DataPoint.UPDATES: 12, DataPoint.SECURITY_CRITICAL: 1, DataPoint.SECURITY_UNKNOWN: 0})
+```
+
+- Report all of them each time, also those that are 0: one that is left out is no longer known for that host.
+  `ctx.enrich(host, {})` takes back all of the plugin's values for it.
+- Values are whole numbers from 0. A data point that is not in `enriches`, or any other value, raises `ValueError`.
+- Core keeps the last report of each plugin for each host, also across restarts, and forgets it when the host is deleted.
+  It adds up those of the plugins that use the host now, so a plugin that is disabled or no longer has the host does
+  not count. Read the sums in `host.facts["data"]`: a data point that no plugin reported is not there.
+- The settings page of each plugin has the category **Data Enrichment**, with its data points, on how many hosts it has
+  them and their totals.
 
 ### Keeping data about hosts up to date
 
