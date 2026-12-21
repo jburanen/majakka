@@ -12,6 +12,9 @@ from majakka.core.plugins import (
     Button,
     Cell,
     Chart,
+    FieldType,
+    Filters,
+    InputField,
     PanelContent,
     Series,
     Table,
@@ -258,7 +261,9 @@ def storage(known: Known) -> PanelContent:
     return PanelContent(blocks=[Table(columns=columns, hidden=hidden, rows=rows, empty=empty)])
 
 
-def networks(known: Known) -> PanelContent:
+def networks(known: Known, view: Mapping[str, str]) -> PanelContent:
+    """The active interfaces, or all of them if the user wants that."""
+    everything = view.get("inactive") == "true"
     rows = [
         [
             i.iface,
@@ -275,9 +280,14 @@ def networks(known: Known) -> PanelContent:
         ]
         for name, _, state in _named(known)
         for i in (state.interfaces if state else [])
+        if i.active or everything
     ]
     extra = ["VLAN aware", "Starts at boot", "Comment"]
     columns = ["Interface", "Host", "Type", "Status", "Address", "Gateway", "Ports", *extra]
     hidden = _hidden(known, *extra)
-    empty = "No network interfaces to show."
-    return PanelContent(blocks=[Table(columns=columns, hidden=hidden, rows=rows, empty=empty)])
+    empty = "No network interfaces to show." if everything else "No active network interfaces."
+    choice = InputField(
+        name="inactive", label="Show inactive ones too", type=FieldType.BOOL, default=everything
+    )
+    table = Table(columns=columns, hidden=hidden, rows=rows, empty=empty)
+    return PanelContent(blocks=[Filters(fields=[choice]), table])
