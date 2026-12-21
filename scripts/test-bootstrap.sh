@@ -23,18 +23,21 @@ start() { # name image commands
 BOSS='useradd -m boss && echo "boss:$PASSWORD" | chpasswd && echo "boss ALL=(ALL) ALL" > /etc/sudoers.d/boss'
 start debian debian:stable-slim "apt-get update -qq && apt-get install -qq -y openssh-server sudo >/dev/null && $BOSS" &
 start nosudo ubuntu:24.04 "apt-get update -qq && apt-get install -qq -y openssh-server sudo >/dev/null && useradd -m boss && echo \"boss:\$PASSWORD\" | chpasswd && echo 'boss ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/boss" &
+# As Proxmox VE: only root, and no sudo.
+start bare debian:stable-slim "apt-get update -qq && apt-get install -qq -y openssh-server >/dev/null && $ADMIN" &
 start rocky rockylinux:9 "dnf install -q -y openssh-server sudo >/dev/null 2>&1 && $ADMIN" &
 start suse opensuse/leap:15.6 "zypper -q -n install openssh sudo shadow >/dev/null 2>&1 && $ADMIN" &
 start alpine alpine:3 "apk add -q openssh sudo && $ADMIN" &
 wait
 
 machine() { printf '{"os_type":"linux","address":"%s","username":"%s","password":"%s"}' "$1" "$2" "$PASSWORD"; }
-MACHINES="[$(machine debian boss),$(machine nosudo boss),$(machine rocky root),$(machine suse root),$(machine alpine root)]"
+BARE="$(machine bare root)"
+MACHINES="[${BARE%\}},\"no_sudo\":true},$(machine debian boss),$(machine nosudo boss),$(machine rocky root),$(machine suse root),$(machine alpine root)]"
 
 docker run --rm --network "$RUN" --label "$RUN" -v "$PWD":/src:ro -e MAJAKKA_TEST_MACHINES="$MACHINES" \
   python:3.12-slim sh -c '
     cp -a /src /work && cd /work && pip install -q --root-user-action=ignore -e .[dev] || exit 1
-    for host in debian nosudo rocky suse alpine; do
+    for host in debian nosudo bare rocky suse alpine; do
       python - "$host" <<"E" || exit 1
 import socket, sys, time
 for _ in range(120):
@@ -47,6 +50,6 @@ sys.exit(f"{sys.argv[1]} did not start")
 E
     done
     pytest -q -p no:cacheprovider tests/test_bootstrap_real.py' || {
-  for c in debian nosudo rocky suse alpine; do echo "== $c"; docker logs --tail 8 "$RUN-$c" 2>&1 || true; done
+  for c in debian nosudo bare rocky suse alpine; do echo "== $c"; docker logs --tail 8 "$RUN-$c" 2>&1 || true; done
   exit 1
 }

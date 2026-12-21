@@ -170,6 +170,7 @@ def test_creates_and_saves_an_account(
     assert made["access_status"]["state"] == made["sudo_status"]["state"] == "working"
     assert c.portal.call(as_plugin) == "0"  # type: ignore[union-attr]
     assert "admin=1" in machine.script and "take_over=''" in machine.script
+    assert "install_sudo=''" in machine.script  # only if that was allowed
 
     # Neither secret is on a command line, in a file or in the log.
     everything = (
@@ -221,14 +222,16 @@ def test_web_flow(client: TestClient, machine: Machine) -> None:
     _trust(c, machine)
     page = _post(c, "/hosts/box/edit", form)
     assert str(page.url).endswith("/hosts/box/bootstrap")
+    assert re.search(r'name="administrator"\s+checked', page.text)  # the default for Linux
 
     data = {"account": "majakka", "admin_username": ADMIN, "admin_password": "wrong-password"}
     r = _post(c, "/hosts/box/bootstrap", data)
     assert r.status_code == 400 and "refused the administrator" in r.text
+    assert not re.search(r'name="administrator"\s+checked', r.text)  # as it was sent
     assert f'value="{ADMIN}"' in r.text and "wrong-password" not in r.text
     assert _last_activity(c)["outcome"] == "failure"
     r = _post(c, "/hosts/box/bootstrap", {**data, "admin_password": ADMIN_PASSWORD})
-    assert "created the account majakka on box" in r.text
+    assert "created the account majakka on box without sudo" in r.text
     assert "admin=''" in machine.script  # not ticked
     assert "create its account" not in c.get("/hosts").text
 
@@ -300,6 +303,7 @@ def test_windows(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     form = {"name": "srv01", "address": "192.0.2.20", "os_type": "windows", "ping": "no"}
     page = _post(c, "/hosts/new", {**form, "windows.credentials": "later"})
     assert str(page.url).endswith("/hosts/srv01/bootstrap") and "admin_ssh_key" not in page.text
+    assert not re.search(r'name="administrator"\s+checked', page.text)
     r = c.post("/api/hosts/srv01/bootstrap", json=_request(account="a" * 21))
     assert r.status_code == 422  # Windows allows 20
     made = c.post("/api/hosts/srv01/bootstrap", json=_request()).json()

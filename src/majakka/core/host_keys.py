@@ -43,7 +43,7 @@ _PORT_RE = re.compile(r"\[([^\]]+)\]:(\d{1,5})")
 Endpoint = tuple[str, int]
 
 
-class HostKeyError(Exception):
+class HostKeyError(ConnectionError):
     """A host key cannot be trusted, read or fetched. The message is for the user."""
 
 

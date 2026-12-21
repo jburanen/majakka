@@ -10,6 +10,30 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.1.29] - 2026-12-20
+
+### Added
+- [modular:proxmox] 0.1.0: Proxmox VE. A page with the number of running and stopped virtual machines and containers,
+  the version and uptime of each host, all guests with buttons to start, stop and restart them, storage and networking.
+  It adds the OS type Proxmox, and uses the Proxmox VE API. Majakka creates the API token for that itself, with its
+  service account, and stores it encrypted. The apt plugin works on these hosts too, if you select it there.
+- [core] Plugin API 6.7 (additive): the HTTPS API of a host with `ctx.transports.open_api()`, also with a self-signed
+  certificate that is known; `ctx.save_secret()` for a secret that a plugin made on a host; service accounts for the OS types
+  of plugins (`OSTypeSpec.service_account`, `LINUX`); and the button icons `key`, `restart` and `stop`.
+- [core] Creating a service account can install sudo if it is missing, on systems with apt. Off unless you select it.
+
+### Changed
+- [core] A plugin with `uses_hosts` uses all hosts with an OS type that it adds, without a tag.
+- [core] A host whose OS type changes to one with the same kind of login keeps its credentials.
+- [core] Two numbers in a narrow panel are next to each other.
+- [core] After creating a service account, the plugins of the host read it at once instead of with the next refresh.
+
+## [0.1.28] - 2026-12-20
+
+### Changed
+- [core] Creating a service account on a Linux host: administrator access (sudo) is now selected by default on the page.
+  If it is off, the message afterwards says that the account was created without sudo. The API default is still off.
+
 ## [0.1.27] - 2026-12-20
 
 ### Added

@@ -33,7 +33,7 @@ if TYPE_CHECKING:
 # Bump the major number on any breaking change to the plugin-facing API
 # (this package except manager.py, core/models.py, and PluginContext),
 # and the minor number when something is added.
-PLUGIN_API_VERSION = "6.6"
+PLUGIN_API_VERSION = "6.7"
 
 
 class PluginTier(StrEnum):
@@ -91,7 +91,8 @@ class PluginManifest(BaseModel):
     # Whether users can customize that page, and those of its hosts, as they can always do with
     # their dashboard: move, resize, remove and add panels.
     customizable: bool = True
-    # OS types this plugin adds, next to Linux and Windows.
+    # OS types this plugin adds, next to Linux and Windows. With uses_hosts, the plugin uses
+    # every host that has one of these.
     os_types: list[OSTypeSpec] = Field(default_factory=list)
     # True: the plugin works with hosts, so users can choose it on a host or set the
     # tag that claims hosts for it. Required for patch providers and health checkers.
@@ -182,6 +183,15 @@ async def _no_jobs(
     raise RuntimeError("there is no job engine here")
 
 
+class SecretSaver(Protocol):
+    async def __call__(self, host: Host, name: str, value: str) -> Host: ...
+
+
+async def _no_vault(host: Host, name: str, value: str) -> Host:
+    """Used where there is no vault, such as in a plugin's own tests."""
+    raise RuntimeError("there is no vault here")
+
+
 def _no_toast(
     message: str, *, level: ToastLevel = ToastLevel.INFO, persistent: bool = False
 ) -> None:
@@ -209,6 +219,10 @@ class PluginContext:
     # Run one of the plugin's own actions as a job, and return the id of the job. Core
     # calls run_action() for each host, and keeps the results and output.
     start_job: JobStarter = _no_jobs
+    # Save a secret that the plugin made on a host, such as an API token, encrypted. ``name`` is
+    # that of a secret field that is not required, in one of the plugin's own OS types. Returns
+    # the host with the new entry in secret_refs. Raises ValueError if it cannot be saved.
+    save_secret: SecretSaver = _no_vault
     # Keeps data across restarts that the plugin can read again. See cache.py.
     cache: PluginCache = field(default_factory=MemoryCache)
 

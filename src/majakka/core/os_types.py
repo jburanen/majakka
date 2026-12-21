@@ -13,8 +13,6 @@ from majakka.core.plugins.fields import FieldType, InputField
 from majakka.core.plugins.manager import PluginManager
 from majakka.core.plugins.os_types import CORE_OS_TYPES, OSTypeSpec
 
-# Where Majakka can create its own account (bootstrap.py) -> longest account name.
-ACCOUNT_OS_TYPES = {"linux": 32, "windows": 20}
 MAX_SECRET = 64_000
 
 
@@ -143,13 +141,27 @@ def check_private_key(value: str) -> None:
         raise ValueError("is not a private key that Majakka can read") from None
 
 
+def same_login(a: OSTypeSpec | None, b: OSTypeSpec | None) -> bool:
+    """The login of one works for the other, such as that of Linux for a type based on it."""
+    if a is None or b is None:
+        return False
+    return a.id == b.id or (
+        a.service_account is not None and a.service_account == b.service_account
+    )
+
+
 def connection_for(
     spec: OSTypeSpec | None, address: str, settings: Mapping[str, Any], refs: Mapping[str, str]
 ) -> Connection:
     """How transports reach the host, from the settings with well-known names."""
     if spec is None:
         return Connection(transport="unknown", address=address)
-    in_use = [f.name for f in spec.fields if f.name in refs]
+    # Where there is a service account, other secrets are optional: they are not the login.
+    in_use = [
+        f.name
+        for f in spec.fields
+        if f.name in refs and (f.required or spec.service_account is None)
+    ]
     return Connection(
         transport=spec.transport,
         address=address,

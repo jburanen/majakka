@@ -4,7 +4,7 @@ Both check everything they can before they change anything, and report a problem
 a line that starts with ``majakka:``. Success ends with ``majakka-done``.
 """
 
-# POSIX sh, as root. Set before it: name, admin, take_over, public_key.
+# POSIX sh, as root. Set before it: name, admin, install_sudo, take_over, public_key.
 # stdin: possibly an unused sudo password, then "majakka-password:<password>".
 LINUX_SCRIPT = r"""
 set -eu
@@ -24,8 +24,10 @@ done
 have chpasswd || stop "chpasswd is not installed."
 have useradd || have adduser || stop "Neither useradd nor adduser is installed."
 sudoers=/etc/sudoers.d/majakka-$name
-if [ -n "$admin" ]; then
-  { have sudo && have visudo && [ -d /etc/sudoers.d ]; } || stop "sudo is not installed."
+if [ -n "$admin" ] && ! have sudo; then
+  [ -n "$install_sudo" ] ||
+    stop "sudo is not installed. Allow Majakka to install it, or install it yourself."
+  have apt-get || stop "sudo is not installed, and Majakka can only install it with apt."
 fi
 
 exists=
@@ -35,6 +37,17 @@ if uid=$(id -u "$name" 2>/dev/null); then
   # 65534 and around it: nobody.
   [ "$uid" -ge 1000 ] && [ "$uid" -lt 65000 ] ||
     stop "$name is a system account. Choose another name."
+fi
+
+if [ -n "$admin" ]; then
+  if ! have sudo; then
+    export DEBIAN_FRONTEND=noninteractive
+    # One source that does not answer is no problem if another has sudo.
+    apt-get -qq update </dev/null >&2 || true
+    apt-get -qq -y -o DPkg::Lock::Timeout=20 install --no-install-recommends sudo \
+      </dev/null >&2 || stop "sudo could not be installed."
+  fi
+  { have visudo && [ -d /etc/sudoers.d ]; } || stop "sudo has no visudo or /etc/sudoers.d."
 fi
 
 if [ -z "$exists" ]; then

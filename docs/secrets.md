@@ -58,11 +58,11 @@ vault secrets can't be decrypted and everyone has to sign in again.
 | `majakka_secret_key` | Master key: session signing and vault encryption |
 | `ssh_key_lab`       | Optional: an SSH key for hosts, entered there as `secret:ssh_key_lab` |
 | `postgres_password` | Only needed with the `postgres` compose profile |
-| `proxmox_api_token` | Example API token for a future plugin |
+| `proxmox_api_token` | Optional: an API token for a Proxmox host, entered there as `secret:proxmox_api_token`. Without it, [the plugin](../src/majakka/plugins/proxmox/README.md) creates one |
 
 ### Service accounts
 
-Majakka can create its own account on a Linux or Windows host. You enter an
+Majakka can create its own account on a Linux, Windows or Proxmox host. You enter an
 administrator's login for it. Majakka:
 
 1. connects with that login. For SSH, the host key must be trusted first, also if
@@ -70,9 +70,10 @@ administrator's login for it. Majakka:
 2. creates the account with a generated password of 32 characters, and on Linux an
    Ed25519 key. It only continues with an existing account if you allow that. System
    accounts, built-in accounts and the administrator's own are refused.
-3. gives it administrator access if you chose that: a rule in
+3. gives it administrator access if you chose that (selected by default for Linux): a rule in
    `/etc/sudoers.d/majakka-<name>`, or the local Administrators group. sudo still
-   asks for the password, so the SSH key alone does not give root access.
+   asks for the password, so the SSH key alone does not give root access. If sudo is missing,
+   as on Proxmox VE, Majakka installs it with apt, but only if you allow that.
 4. signs in with the new account to check it, and saves its secrets in the host vault.
 
 The administrator's password and key are only kept in memory until then. They are not

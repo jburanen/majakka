@@ -4,7 +4,6 @@
 {% from "_macros.html" import errors as error_list %}
 {% block title %}Service account: {{ host.name }} · Majakka{% endblock %}
 {% block content %}
-{% set linux = host.os_type == 'linux' %}
 <div class="page-head">{{ crumbs('Create a service account on ' ~ host.name, '/hosts', 'Hosts') }}
   <div class="actions">{{ icon_link('pencil', 'Edit host', '/hosts/' ~ host.id ~ '/edit') }}</div>
 </div>
@@ -27,6 +26,11 @@
         <div class="field bool"><label><input type="checkbox" name="administrator" {% if v.administrator %}checked{% endif %}>
             Administrator access{% if linux %} (sudo){% endif %}</label>
           <p class="help">{% if linux %}Installing updates needs it. sudo asks for the generated password.{% else %}Adds it to the local Administrators group.{% endif %}</p></div>
+        {% if linux %}
+        <div class="field bool"><label><input type="checkbox" name="install_sudo" {% if v.install_sudo %}checked{% endif %}>
+            Install sudo if it is missing</label>
+          <p class="help">With apt. Proxmox VE and a minimal Debian don't have it.</p></div>
+        {% endif %}
         <div class="field bool"><label><input type="checkbox" name="take_over" {% if v.take_over %}checked{% endif %}>
             Take over the account if it exists</label>
           <p class="help">Gives it a new password{% if linux %} and key{% endif %}, and only the access chosen here.</p></div>

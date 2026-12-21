@@ -27,7 +27,7 @@ src/majakka/
 │   │                    os_types.py, panels.py, capabilities.py, manager.py
 │   ├── inventory.py     Hosts: defined in the web UI or API, plus those from plugins
 │   ├── os_types.py      OS types: Linux, Windows and those from plugins
-│   ├── host_use.py      Which plugins use which hosts: ticked, or claimed by tag
+│   ├── host_use.py      Which plugins use which hosts: ticked, or claimed by tag or OS type
 │   ├── bootstrap.py     Creates service accounts on hosts
 │   ├── host_keys.py     Trusted SSH host keys: stored, imported, known_hosts file
 │   ├── workflows.py     Workflows: stored steps, and the actions plugins offer
@@ -43,9 +43,9 @@ src/majakka/
 │   ├── toasts.py        Short messages from plugins, shown in the web UI
 │   ├── logbook.py       Audit log and activity log: entries, retention, size
 │   ├── migrations/      Alembic database migrations
-│   ├── transport/       SSH and WinRM (later HTTPS) transports
+│   ├── transport/       SSH, WinRM and HTTPS transports
 │   └── db.py            Operational state and settings; runs migrations
-├── plugins/             Bundled plugins. Core: static_inventory, apt
+├── plugins/             Bundled plugins. Core: static_inventory, apt. Modular: proxmox
 └── web/                 UI: pages, first-run wizard, sign-in routes, sessions/CSRF, templates
 ```
 
@@ -121,12 +121,12 @@ plugin is enabled, that it may use the host, and that the inputs are valid.
 
 | Capability        | Purpose                                      | Example plugins |
 |-------------------|----------------------------------------------|-----------------|
-| `InventorySource` | Supply extra, read-only hosts                | static_inventory, proxmox, netbox |
+| `InventorySource` | Supply extra, read-only hosts                | static_inventory, netbox |
 | `PatchProvider`   | List and apply updates on a type of host     | apt, dnf, windows_update |
 | `HealthChecker`   | Produce health checks for a host             | basic_checks, docker |
 | `Notifier`        | React to events                              | smtp, ntfy, webhook |
 | Plugin `actions`  | Offer steps for workflows, see [plugins.md](plugins.md#actions) | any |
-| Plugin `os_types` | Add OS types with their own settings         | any |
+| Plugin `os_types` | Add OS types with their own settings         | proxmox |
 | Plugin `panels`   | Offer dashboard panels, see [plugins.md](plugins.md#dashboard-panels) | any |
 | Plugin `router()` | Add API endpoints under `/api/plugins/<id>`  | any |
 
@@ -150,12 +150,13 @@ are in the host vault, see [secrets.md](secrets.md).
 
 **Service accounts** (`core/bootstrap.py`): a host can be saved without credentials
 (`credentials_later`), and `POST /api/hosts/<id>/bootstrap` then creates an account
-on it with an administrator's login. This works for Linux and Windows, see
+on it with an administrator's login. This works for Linux, Windows, and OS types of plugins
+that are based on one of these (`service_account`), see
 [secrets.md](secrets.md#service-accounts).
 
 **Plugins** use a host if they are ticked on it, or if it has the plugin's tag
-(`core/host_use.py`). Only plugins that declare `uses_hosts` can be chosen or have a
-tag. The host form shows which ones are selected by a tag. The API shows the result as
+or an OS type that the plugin adds (`core/host_use.py`). Only plugins that declare `uses_hosts` can be chosen or have a
+tag. The host form shows which ones are selected by a tag or the OS type. The API shows the result as
 `used_by`, and `PUT /api/plugins/<id>/tag` with `{"tag": "web"}` sets the tag (`null`
 for none).
 

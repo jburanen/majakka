@@ -13,6 +13,7 @@ import re
 import secrets
 import shlex
 import string
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 import asyncssh
@@ -24,7 +25,7 @@ from majakka.core.host_keys import HostKeyError, HostKeyService, KeySource
 from majakka.core.inventory import HostError, InventoryService
 from majakka.core.logbook import ActivityLog
 from majakka.core.models import Host
-from majakka.core.os_types import ACCOUNT_OS_TYPES, check_private_key
+from majakka.core.os_types import check_private_key
 from majakka.core.transport import Login, LoginRefusedError, Transport, TransportFactory
 from majakka.core.transport.ssh import SSHTransport
 from majakka.core.transport.winrm import WinRMTransport
@@ -34,6 +35,7 @@ log = get_logger(__name__)
 
 Created = tuple[dict[str, Any], Login]  # what to save on the host, and its login
 DEFAULT_ACCOUNT = "majakka"
+MAX_NAME = {"linux": 32, "windows": 20}  # by OSTypeSpec.service_account
 TIMEOUT = 55  # seconds; reverse proxies often give up after 60
 PASSWORD_LENGTH = 32
 _NAME_RE = re.compile(r"[a-z_][a-z0-9_-]*")
@@ -49,6 +51,8 @@ class BootstrapRequest(BaseModel):
 
     account: str = DEFAULT_ACCOUNT
     administrator: bool = False  # sudo, or the local Administrators group
+    # Linux: install sudo if administrator access needs it and it is missing. Only with apt.
+    install_sudo: bool = False
     # The account may exist already: give it a new password (and key).
     take_over: bool = False
     # Used once, never stored.
@@ -81,9 +85,16 @@ class BootstrapService:
         self._activity = activity
         self._access = access
         self._busy: set[str] = set()
+        # With a host that has just got its account.
+        self.on_created: Callable[[Host], Awaitable[None]] = _nothing
+
+    def kind(self, host: Host) -> str | None:
+        """How to create an account on it: "linux", "windows", or None if that is not possible."""
+        spec = self._inventory.os_types.get(host.os_type)
+        return spec.service_account if spec else None
 
     def supports(self, host: Host) -> bool:
-        return host.os_type in ACCOUNT_OS_TYPES and self._inventory.is_own(host.id)
+        return self.kind(host) is not None and self._inventory.is_own(host.id)
 
     async def needs_host_key(self, host: Host) -> bool:
         """The administrator's password only goes to a machine that is known."""
@@ -117,10 +128,12 @@ class BootstrapService:
         sudo = request.administrator
         self._access.verified(saved, sudo=sudo)
         await self._activity.record("host.create_account", host, detail=detail)
+        await self.on_created(saved)
         return saved
 
     def _check(self, host: Host, r: BootstrapRequest) -> None:
-        longest = ACCOUNT_OS_TYPES[host.os_type]
+        linux = self.kind(host) == "linux"
+        longest = MAX_NAME[self.kind(host) or ""]
         errors = []
         if not _NAME_RE.fullmatch(r.account) or len(r.account) > longest:
             errors.append(
@@ -134,7 +147,7 @@ class BootstrapService:
             errors.append("The service account must be another account than the administrator's.")
         if any(c in r.admin_password for c in "\r\n\0"):
             errors.append("Administrator's password: it cannot have line breaks.")
-        if host.os_type == "linux" and r.admin_ssh_key.strip():
+        if linux and r.admin_ssh_key.strip():
             try:
                 check_private_key(r.admin_ssh_key)
             except ValueError as exc:
@@ -148,7 +161,7 @@ class BootstrapService:
         # Check the host key even if that is off for the host.
         strict = host.connection.model_copy(update={"verify_host_key": True})
         host = host.model_copy(update={"connection": strict})
-        create = _linux if host.os_type == "linux" else _windows
+        create = _linux if self.kind(host) == "linux" else _windows
         started = False
 
         async def connect(login: Login) -> Transport:
@@ -200,6 +213,9 @@ class BootstrapService:
             raise BootstrapError(_unusable(r, str(exc).rstrip("."))) from exc
 
 
+async def _nothing(_: Host) -> None: ...
+
+
 def _maybe(r: BootstrapRequest) -> str:
     return (
         f"The account {r.account} may exist now, but Majakka has not saved its login. "
@@ -231,6 +247,7 @@ async def _linux(admin: Transport, host: Host, r: BootstrapRequest) -> Created:
     values = {
         "name": r.account,
         "admin": "1" if r.administrator else "",
+        "install_sudo": "1" if r.install_sudo else "",
         "take_over": "1" if r.take_over else "",
         "public_key": public,
     }

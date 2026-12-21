@@ -14,10 +14,14 @@ from majakka.core.transport.base import (
     Transport,
     TransportFactory,
 )
+from majakka.core.transport.https import ApiResponse, CertificateError, HttpsApi
 
 __all__ = [
     "SUPPORTED",
+    "ApiResponse",
+    "CertificateError",
     "CommandResult",
+    "HttpsApi",
     "Login",
     "LoginRefusedError",
     "Transport",

@@ -284,7 +284,7 @@
     sync();
   }
 
-  // The host form: tick the plugins that claim the host by one of its tags. Those
+  // The host form: tick the plugins that claim the host by one of its tags, or its OS type. Those
   // cannot be unticked here. A choice made by hand is kept, for when the tag goes.
   const tagInput = document.getElementById("f-tags");
   const claims = [...document.querySelectorAll("#plugin-list [data-claims]")].map((row) => {
@@ -303,17 +303,20 @@
     const sync = () => {
       const entered = new Set(tagInput.value.split(",").map((t) => t.trim().toLowerCase()).filter(Boolean));
       for (const { row, box, note, chosen, text, byHand } of claims) {
-        const claimed = entered.has(row.dataset.claims.toLowerCase());
+        const byType = row.dataset.claimsTypes.split(" ").includes(typeSelect?.value || "-");
+        const claimed = byType || entered.has(row.dataset.claims.toLowerCase());
         row.classList.toggle("claimed", claimed);
         box.disabled = claimed;
         box.checked = claimed || byHand;
         chosen.disabled = !(claimed && byHand);
         if (!note) continue;
-        if (claimed) note.textContent = `✓ selected by the tag ${row.dataset.claims}`;
+        if (byType) note.textContent = "✓ selected by the OS type";
+        else if (claimed) note.textContent = `✓ selected by the tag ${row.dataset.claims}`;
         else note.innerHTML = text;
       }
     };
     tagInput.addEventListener("input", sync);
+    typeSelect?.addEventListener("change", sync);
     sync();
   }
 

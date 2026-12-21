@@ -141,7 +141,9 @@ class Cell(_Strict):
         return self
 
 
-ButtonIcon = Literal["add", "delete", "download", "refresh", "run", "search", "upgrade"]
+ButtonIcon = Literal[
+    "add", "delete", "download", "key", "refresh", "restart", "run", "search", "stop", "upgrade"
+]
 
 
 class Button(_Strict):

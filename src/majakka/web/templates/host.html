@@ -7,10 +7,11 @@
 {# One setting of an OS type. majakka.js shows the fields of the chosen type, and those with data-when. #}
 {% macro type_field(type, f) %}
 {% set name = type.id ~ '.' ~ f.name %}
-{% set chosen = type.id == v.os_type %}
+{# A type with the same login as the saved one takes over what is there. #}
+{% set chosen = same_login(type, os_types.get(v.os_type)) or type.id == v.os_type %}
 {% set value = v.settings.get(f.name) if chosen and not f.is_secret else none %}
 {% set value = f.default if value is none else value %}
-{% set saved = host and host.os_type == type.id and f.name in host.secret_refs %}
+{% set saved = host and f.name in host.secret_refs and (host.os_type == type.id or same_login(type, os_types.get(host.os_type))) %}
 <div class="field{% if f.type == 'bool' %} bool{% elif f.type in ('ssh_key', 'secret_text') %} wide{% endif %}"{% if is_login(f) %} data-login{% endif %}{% if f.when %} data-when="{{ f.when | tojson | forceescape }}"{% endif %}>
   {% if f.type == 'bool' %}
   <label><input type="checkbox" name="{{ name }}" {% if value %}checked{% endif %}> {{ f.label }}</label>
@@ -34,7 +35,7 @@
 {% endmacro %}
 <div class="page-head">{{ crumbs(title, '/hosts', 'Hosts') }}
   {% if host %}<div class="actions">
-    {% if host.os_type in account_os_types %}<a class="button secondary" href="/hosts/{{ host.id }}/bootstrap">Create service account</a>{% endif %}
+    {% if can_bootstrap %}<a class="button secondary" href="/hosts/{{ host.id }}/bootstrap">Create service account</a>{% endif %}
   </div>{% endif %}
 </div>
 {{ error_list(errors) }}
@@ -61,11 +62,11 @@
         </div></div>
       {% if users %}
       <div class="field wide" role="group" aria-labelledby="l-plugins"><span class="label" id="l-plugins">Plugins that may use this host</span>
-        {# majakka.js ticks those that claim the host by its tags, and says so. #}
+        {# majakka.js ticks those that claim the host by its tags or OS type, and says so. #}
         <div class="pick-list" id="plugin-list">
-          {% for id, (name, tag) in users.items() %}
-          <label data-claims="{{ tag }}"><input type="checkbox" name="plugins" value="{{ id }}" {% if id in v.plugins %}checked{% endif %}><span>{{ name }}</span>
-            {% if tag %}<small class="muted">claims hosts with the tag <code>{{ tag }}</code></small>{% endif %}</label>
+          {% for id, (name, tag, types) in users.items() %}
+          <label data-claims="{{ tag }}" data-claims-types="{{ types | join(' ') }}"><input type="checkbox" name="plugins" value="{{ id }}" {% if id in v.plugins %}checked{% endif %}><span>{{ name }}</span>
+            {% if tag or types %}<small class="muted">claims hosts with the {% if types %}OS type {% for t in types %}{{ os_types[t].label if t in os_types else t }}{{ ', ' if not loop.last }}{% endfor %}{% endif %}{% if tag and types %} or the {% endif %}{% if tag %}tag <code>{{ tag }}</code>{% endif %}</small>{% endif %}</label>
           {% endfor %}
         </div></div>
       {% endif %}
@@ -73,7 +74,7 @@
     {% for k in os_types.values() if k.fields %}
     <fieldset data-os-type="{{ k.id }}">
       <legend>{{ k.label }} settings{% if k.description %} <small>{{ k.description }}</small>{% endif %}</legend>
-      {% if k.id in account_os_types and needs_credentials %}
+      {% if k.service_account and needs_credentials %}
       <div class="inline" role="radiogroup" aria-label="Account">
         <label><input type="radio" name="{{ k.id }}.credentials" value="now" {% if not v.later %}checked{% endif %}> Use an existing account</label>
         <label><input type="radio" name="{{ k.id }}.credentials" value="later" {% if v.later %}checked{% endif %}> Create a service account for Majakka <small class="muted">with a temporary administrator login, in the next step</small></label>

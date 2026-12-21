@@ -62,6 +62,7 @@ majakka = "majakka.cli:main"
 [project.entry-points."majakka.plugins"]
 static_inventory = "majakka.plugins.static_inventory:StaticInventoryPlugin"
 apt = "majakka.plugins.apt:AptPlugin"
+proxmox = "majakka.plugins.proxmox:ProxmoxPlugin"
 
 [tool.hatch.version]
 path = "src/majakka/__init__.py"
