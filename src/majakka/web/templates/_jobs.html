@@ -5,7 +5,7 @@
 {% macro status(value) %}<span class="status {{ value }}">{{ icon(icons.get(value, 'clock')) }}{{ value }}</span>{% endmacro %}
 
 {% macro job_table(jobs, names) %}
-<div class="table-wrap">{{ table_head('jobs', ['Job', 'Status', 'Hosts', 'Requested by', 'Created', 'Finished']) }}
+<div class="table-wrap">{{ table_head('jobs', ['Job', 'Status', 'Hosts', 'Requested by', 'Created', 'Finished'], sort='-Created') }}
   <tbody>
   {% for j in jobs %}
     <tr>

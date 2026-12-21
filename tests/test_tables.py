@@ -85,10 +85,29 @@ def test_sorting_comes_before_the_pages(client: TestClient) -> None:
     page = table_page(table, 0, {"sort.0": "-Name", "page.0": "2"})
     assert page.sort == "-Name" and page.rows[0][1][0] == 19
     url = "/dashboard/panels/_core/hosts"
-    assert "aria-sort" not in client.get(url).text
+    assert client.get(url).text.count("aria-sort") == 1  # the only row is in any order
     for sign, name in (("+", "ascending"), ("-", "descending")):
         html = client.get(url, params={"sort.0": f"{sign}Hosts"}).text
         assert re.findall(r'data-column="(\w+)"[^>]* aria-sort="(\w+)"', html) == [("Hosts", name)]
+
+
+def test_the_arrow_shows_the_order_of_the_plugin() -> None:
+    def usual(*columns: list[Any], unseen: tuple[str, ...] = ()) -> tuple[str, str]:
+        titles = [f"C{i}" for i in range(len(columns))]
+        rows = [list(r) for r in zip(*columns, strict=True)]
+        page = table_page(Table(columns=titles, rows=rows), 0, {}, unseen)
+        return page.sort, "".join(str(r[-1]) for _, r in page.rows)
+
+    letters = ["a", "b", "c"]
+    assert usual([3, 1, 2], letters) == ("+C1", "abc")
+    assert usual([1, 2, 3], letters)[0] == "+C1"  # names before numbers
+    assert usual([1, 2, 3], letters, unseen=("C1",))[0] == "+C0"
+    assert usual([9, 5, 1], ["b", "c", "a"])[0] == "-C0"
+    times = [datetime(2026, 5, d, tzinfo=UTC) for d in (3, 2, 1)]
+    assert usual(letters, times)[0] == "-C1"
+    assert usual(["x", "x", "x"], [2, 3, 1], ["b", "c", "a"]) == ("", "bca")  # left alone
+    assert usual(["x"], [1])[0] == "+C0"
+    assert usual(["h1", "h10", "h9"], [1, 2, 3]) == ("+C0", "132")  # as after a click
 
 
 def test_a_plugin_defines_the_defaults() -> None:

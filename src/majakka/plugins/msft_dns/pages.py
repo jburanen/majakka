@@ -265,10 +265,14 @@ def _zone_warning(z: Zone, server: str) -> str:
     return f"{text} Majakka cannot undo this."
 
 
+def _zone_type(z: Zone) -> str:
+    return f"{z.kind}, reverse" if z.reverse else z.kind
+
+
 def zones(s: Server, pings: Pings, busy: bool, kinds: set[str]) -> PanelContent:
     """``kinds``: the ones of KINDS to show, or none for all."""
     rows: list[Row] = []
-    for z in s.zones:
+    for z in sorted(s.zones, key=lambda z: (_zone_type(z), z.name.casefold())):
         if kinds and _kind(z) not in kinds:
             continue
         here = {"host": s.host.id, "zone": z.name}
@@ -279,7 +283,7 @@ def zones(s: Server, pings: Pings, busy: bool, kinds: set[str]) -> PanelContent:
             on = pings.zone_on(s.host, z)
             row += [_power(on, z.name, here, reason), _answers(s, z, pings)]
         row += [
-            f"{z.kind}, reverse" if z.reverse else z.kind,
+            _zone_type(z),
             replicated[0] if replicated else None,
             z.updates.replace("And", " and "),  # NonsecureAndSecure
         ]
@@ -402,7 +406,7 @@ def entries(s: Server, z: Zone, pings: Pings, busy: bool) -> PanelContent:
     here = {"host": s.host.id, "zone": z.name}
     zone_on = pings.zone_on(s.host, z)
     can_ping = pings.enabled and z.pingable
-    shown = s.entries(z)
+    shown = sorted(s.entries(z), key=lambda e: e.name.casefold())
     rows: list[Row] = []
     for e in shown:
         row: Row = [e.type, e.name, e.value]

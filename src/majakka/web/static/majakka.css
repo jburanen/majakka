@@ -532,11 +532,11 @@ th.choose { width: 1%; padding: 0 .25rem; text-align: right; }
 th { color: var(--muted); font-weight: normal; }
 button.sort { display: inline-flex; align-items: center; gap: .25rem; padding: 0; background: none; color: inherit; text-align: inherit; }
 button.sort:hover, [aria-sort] button.sort { color: var(--fg); }
-button.sort .icon { display: none; flex: none; width: .9rem; height: .9rem; }
-[aria-sort] button.sort .icon { display: block; }
-/* The arrow is in the space between the columns, so that sorting does not make these wider. */
-:is(.fixed, .mark) button.sort { position: relative; }
-:is(.fixed, .mark) button.sort .icon { position: absolute; left: 100%; }
+/* The arrow always has its room, so that sorting does not change the width of a column. In columns
+   that are centered it is on both sides: the title stays above the middle of its cells. */
+button.sort .icon { visibility: hidden; flex: none; width: .9rem; height: .9rem; }
+[aria-sort] button.sort .icon { visibility: visible; }
+:is(.center, .mark) button.sort { padding-left: 1.15rem; }
 [aria-sort=descending] button.sort .icon { transform: rotate(180deg); }
 details { margin: 1rem 0; }
 summary { width: fit-content; cursor: pointer; }

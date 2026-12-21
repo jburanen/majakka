@@ -10,7 +10,7 @@
 </div>
 <section class="card">
   {% if workflows %}
-  <div class="table-wrap">{{ table_head('workflows', ['Name', 'Steps', 'Hosts'] + ([''] if writer else [])) }}
+  <div class="table-wrap">{{ table_head('workflows', ['Name', 'Steps', 'Hosts'] + ([''] if writer else []), sort='+Name') }}
     <tbody>
     {% for w in workflows %}
       <tr>

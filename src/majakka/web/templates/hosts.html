@@ -50,7 +50,7 @@
   {% if hosts %}
   <div class="table-wrap">{{ table_head('hosts', ['Name', ['Ping', 'mark'], ['Login', 'mark', 'Yellow: it works, but without sudo or administrator rights'],
       ['Host key', 'mark'],
-      'Uptime', 'OS', 'Address', 'Tags', 'Plugins', 'Source'] + ([''] if writer else [])) }}
+      'Uptime', 'OS', 'Address', 'Tags', 'Plugins', 'Source'] + ([''] if writer else []), sort='+Name') }}
     <tbody>
     {% for t in hosts %}
       <tr>
