@@ -37,7 +37,7 @@
   </form>
   {% if entries %}
   <div class="table-wrap">{{ table_head('activity' if activity else 'audit', ['Time', 'User', 'Action', 'Host' if activity else 'Subject', 'Details']
-      + (['Job'] if activity else []) + (['Address'] if writer else [])) }}
+      + (['Job'] if activity else []) + (['Address'] if writer else []), sort='-Time') }}
     <tbody>
     {% for e in entries %}
       {% set on = about(e) if activity else none %}

@@ -32,7 +32,8 @@
 <section class="card">
   {% if rows %}
   <div class="table-wrap">{{ table_head('plugins', ['Name', ['Enabled', 'mark'], ['Sidebar', 'mark'], 'Description', 'Version', 'Author',
-      'Capabilities', 'Actions', 'Tag', ['Source', 'mark'], ''], hidden=['Description', 'Actions']) }}
+      'Capabilities', 'Actions', 'Tag', ['Source', 'mark'], ''], hidden=['Description', 'Actions'],
+      sort='+Name' if rows | selectattr(2) | list | length in (0, rows | length) else '+Enabled') }}
     <tbody>
     {% for pid, p, loaded in rows %}
       {% set m = p.manifest %}

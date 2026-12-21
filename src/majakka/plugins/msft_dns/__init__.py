@@ -117,7 +117,7 @@ class MsftDnsPlugin(Plugin):
         icon='<circle cx="12" cy="6.5" r="5"/><path d="M7 6.5h10M12 1.5c2.6 2.8 2.6 7.2 0 10'
         'c-2.6-2.8-2.6-7.2 0-10z"/><path d="M6.5 14h11v4h-11zM12 14v4M2 18h20v4.5H2zM8.7 18v4.5'
         'M15.3 18v4.5"/>',
-        version="0.1.6",
+        version="0.1.7",
         author="Majakka contributors",
         source_url="https://github.com/jburanen/majakka/tree/main/src/majakka/plugins/msft_dns",
         description="View, add, change and remove the zones and entries of Windows DNS servers, "

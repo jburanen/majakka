@@ -38,8 +38,8 @@
   {% if m.actions %}
   <details>
   <summary>Actions ({{ m.actions | length }})</summary>
-  <div class="table-wrap">{{ table_head('plugin/actions', ['Name', 'Action', 'Description']) }}
-    <tbody>{% for a in m.actions %}<tr><td><code>{{ m.log_name(a.short_name) }}</code></td><td>{{ a.name }}</td><td>{{ a.description }}</td></tr>{% endfor %}</tbody>
+  <div class="table-wrap">{{ table_head('plugin/actions', ['Name', 'Action', 'Description'], sort='+Name') }}
+    <tbody>{% for a in m.actions | sort(attribute='short_name') %}<tr><td><code>{{ m.log_name(a.short_name) }}</code></td><td>{{ a.name }}</td><td>{{ a.description }}</td></tr>{% endfor %}</tbody>
   </table></div>
   </details>
   {% else %}<p class="muted">This plugin has no actions.</p>{% endif %}

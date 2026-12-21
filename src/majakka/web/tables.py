@@ -4,7 +4,7 @@ columns of all tables."""
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Any
@@ -135,16 +135,57 @@ def _sorted(table: Table, rows: list[Any], sort: str) -> tuple[list[Any], str]:
     return filled + empty, sort
 
 
-def table_page(table: Table, number: int, view: Mapping[str, str]) -> TablePage:
+def _usual_sort(table: Table, rows: list[Any], unseen: Collection[str]) -> str:
+    """The column that explains the order the plugin gave the rows, for the arrow in its title.
+    Empty if none does, such as for the best matches of a search. More than one can fit, above all
+    with few rows: times with the newest first are the best guess, and then names."""
+    fits: list[tuple[int, int, str]] = []
+    varied = False
+    for place, title in enumerate(table.columns):
+        cells = [c for row in rows if not _blank(c := row[1][place])]
+        if not title or title in unseen or not cells:
+            continue
+        times = all(isinstance(c, datetime) for c in cells)
+        text = not times and all((t := _text(c)) and not t.isdecimal() for c in cells)
+        differ = any(_sort_key(c) != _sort_key(cells[0]) for c in cells)
+        varied = varied or differ
+        for sign in "+-":
+            if not (_same_order(rows, _sorted(table, rows, sign + title)[0])):
+                # Plugins sort text letter by letter: host10 before host9.
+                letters = [_text(row[1][place]).casefold() for row in rows]
+                if not text or letters != sorted(letters, reverse=sign == "-"):
+                    continue
+            if times:
+                rank = 0 if sign == "-" else 3
+            else:
+                rank = 4 if sign == "-" else 1 if text else 2
+            fits.append((rank + (0 if differ else 10), place, sign + title))
+    if not fits or (varied and min(fits)[0] >= 10):
+        return ""
+    return min(fits)[2]
+
+
+def _same_order(rows: list[Any], others: list[Any]) -> bool:
+    return all(a is b for a, b in zip(rows, others, strict=True))
+
+
+def table_page(
+    table: Table, number: int, view: Mapping[str, str], unseen: Collection[str] = ()
+) -> TablePage:
     """The rows to show of table ``number`` in a panel, from 0. ``view`` has what the
-    browser sent: names with a dot are core's, and a plugin's filter cannot have one."""
+    browser sent: names with a dot are core's, and a plugin's filter cannot have one. ``unseen``:
+    the titles of the columns that are hidden now."""
     keys = table.keys if table.keys is not None else [None] * len(table.rows)
     rows = list(zip(keys, table.rows, strict=True))
+    # Before the search, so that the arrow stays where it is while someone types.
+    chosen = view.get(f"sort.{number}", "")
+    rows, sort = _sorted(table, rows, chosen)
+    if not sort:
+        rows, sort = _sorted(table, rows, _usual_sort(table, rows, unseen))
     search = view.get(f"search.{number}", "") if table.search else ""
     if words := search.casefold().split():
         texts = [" ".join(map(_text, row)).casefold() for _, row in rows]
         rows = [r for r, text in zip(rows, texts, strict=True) if all(w in text for w in words)]
-    rows, sort = _sorted(table, rows, view.get(f"sort.{number}", ""))
     total = len(rows)
     if table.page_size is None:
         return TablePage(rows, search, 1, 1, total, sort)

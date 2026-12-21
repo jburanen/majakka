@@ -10,6 +10,13 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.1.50] - 2026-12-21
+
+### Changed
+- [core] Tables show the arrow of their order from the start, not only after a click on a title. The arrow always has
+  its room, so columns keep their width.
+- [modular:msft_dns] 0.1.7: zones are sorted by type and then by name, and entries by name.
+
 ## [0.1.49] - 2026-12-21
 
 ### Added

@@ -511,7 +511,7 @@ smaller than its graphs need, and on a small screen the graphs shrink.
 pages them, and sends only the visible rows to the browser.
 
 **Sorting:** users can sort every table by clicking the title of a column. Until then, the rows are in
-your order. Use numbers and `datetime`s rather than text for what they are, and dots sort from good to bad.
+your order. If they are sorted by a column, its title has the arrow from the start. Use numbers and `datetime`s rather than text for what they are, and dots sort from good to bad.
 
 **Selecting rows:** give a `Table` buttons in `select`, and a unique key for each row in
 `keys`. `panel_action()` gets the keys of the ticked rows in `params["selected"]`, one per line.
