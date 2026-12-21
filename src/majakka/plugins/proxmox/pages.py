@@ -189,7 +189,9 @@ def _iso(state: NodeState, g: Guest) -> Cell | None:
     setup = state.setups.get(g.vmid)
     if setup is None or g.kind != "qemu":
         return None
-    return Cell(text=setup.iso or "no ISO image", status=OK if setup.iso else CRITICAL, icon=True)
+    if setup.iso:
+        return Cell(text=setup.iso, symbol="disc", status=OK)
+    return Cell(text="no ISO image", symbol="disc")
 
 
 def guests(known: Known, view: Mapping[str, str], doing: Doing, busy: bool) -> PanelContent:
