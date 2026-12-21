@@ -220,7 +220,10 @@ await self.ctx.enrich(host, {DataPoint.UPDATES: 12, DataPoint.SECURITY_CRITICAL:
   It adds up those of the plugins that use the host now, so a plugin that is disabled or no longer has the host does
   not count. Read the sums in `host.facts["data"]`: a data point that no plugin reported is not there.
 - The settings page of each plugin has the category **Data Enrichment**, with its data points, on how many hosts it has
-  them and their totals.
+  them and their totals. Users can turn off all data of a plugin there, or single data points. Those are then left out of
+  the sums, but still kept, so keep reporting them. The settings of each host have Data Enrichment too: what each plugin
+  reported for it. The Hosts table shows the sums as the columns Patches (`updates`) and CVEs (`security.critical` plus
+  `security.high`), while a plugin provides them.
 
 ### Keeping data about hosts up to date
 

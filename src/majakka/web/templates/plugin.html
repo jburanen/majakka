@@ -82,10 +82,18 @@
 <section id="data">
   <h2>Data Enrichment</h2>
   {% if data %}
+  {% set (any_of_it, points) = data_used %}
   <p class="help">What this plugin adds to what is known about its hosts. Majakka adds up what all plugins report, so that
-    the same numbers can be put together for every OS.</p>
-  <div class="table-wrap">{{ table_head('plugin/data', ['Data point', 'Meaning', 'Hosts', 'Total'], looks=['', '', 'fixed', 'fixed']) }}
-    <tbody>{% for point, (count, total) in data.items() %}<tr><td><code>{{ point.value }}</code></td><td>{{ meanings[point] }}</td><td class="fixed">{{ count }}</td><td class="fixed">{{ total if count else '-' }}</td></tr>{% endfor %}</tbody>
+    the same numbers can be put together for every OS. What is not used is still kept, and counts again once it is used.</p>
+  {% if can_write %}<input type="hidden" name="data" value="yes">{% endif %}
+  <div class="setting">
+    <div><label for="f-data-all">Use the data of this plugin</label></div>
+    {% if can_write %}<input type="checkbox" id="f-data-all" name="data-all"{% if any_of_it %} checked{% endif %}>
+    {% else %}<span>{{ 'yes' if any_of_it else 'no' }}</span>{% endif %}
+  </div>
+  <div class="table-wrap">{{ table_head('plugin/data', ['Data point', 'Meaning', 'Hosts', 'Total', 'Use'], looks=['', '', 'fixed', 'fixed', 'fixed']) }}
+    <tbody>{% for point, (count, total) in data.items() %}<tr><td><code>{{ point.value }}</code></td><td>{{ meanings[point] }}</td><td class="fixed">{{ count }}</td><td class="fixed">{{ total if count else '-' }}</td>
+      <td class="fixed">{% if can_write %}<input type="checkbox" name="data-{{ point.value }}" aria-label="Use {{ point.value }}"{% if point in points %} checked{% endif %}>{% else %}{{ 'yes' if point in points else 'no' }}{% endif %}</td></tr>{% endfor %}</tbody>
   </table></div>
   {% else %}<p class="muted">This plugin adds no data to hosts.</p>{% endif %}
 </section>

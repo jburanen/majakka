@@ -326,8 +326,8 @@ tbody tr:has(.choose[aria-pressed=true]) { background: var(--hover); box-shadow:
 .panel-fields .submit .field.bool { align-self: center; }
 .panel-fields .field.narrow { flex: none; }
 .panel-fields .narrow select { width: auto; }
-/* From three fields on, the button is below them. */
-form.panel-fields:has(> .field:nth-child(4)) > .submit { flex: 0 0 100%; max-width: none; }
+/* Design standard: the button of a form is in its bottom-left corner, below all fields. */
+form.panel-fields > .field.submit { flex: 0 0 100%; max-width: none; margin-top: .25rem; }
 /* If only the first field has a hint, it may go on below the others. */
 form.panel-fields { container-type: inline-size; }
 form.panel-fields:not(:has(> .field ~ .field .help)) > .field:first-child { min-width: 0; }

@@ -452,13 +452,35 @@ async def test_search_list(shell: Shell) -> None:
     assert shell.log == [] and shell.scopes()[LAB].search == wanted[1:]
 
 
-async def test_search_list_defined_as_text(shell: Shell) -> None:
-    command = server.command(server.CHANGE, do="edit_scope", scope=LAB, **SAME, search=["a.lan"])
-    found = await shell.run(
-        "$global:definitions[119] = [pscustomobject]@{ OptionId = 119; Type = 'String'; "
-        "MultiValued = $true; VendorClass = '' }\n" + command
+@pytest.mark.parametrize(
+    ("kind", "now", "written"),
+    [
+        ("String", "'x.lan; y.lan'", ["a.lan; b.lan"]),  # as the value has them now
+        ("String", "", ["a.lan, b.lan"]),
+        ("String -many", "'x.lan'", ["a.lan", "b.lan"]),
+        ("DWord", "", None),
+    ],
+)
+async def test_search_list_defined_otherwise(
+    shell: Shell, kind: str, now: str, written: list[str] | None
+) -> None:
+    """Where someone defined option 119 as text, the domains are written as text."""
+    command = server.command(
+        server.CHANGE, do="edit_scope", scope=LAB, **SAME, search=["a.lan", "b.lan"]
     )
-    assert "defined as String" in found.stdout
+    kind, _, many = kind.partition(" ")
+    found = await shell.run(
+        f"$global:definitions[119] = [pscustomobject]@{{ OptionId = 119; Type = '{kind}'; "
+        f"MultiValued = ${bool(many)}; VendorClass = '' }}\n"
+        + (f"$global:options['192.0.2.0'][119] = @({now})\n" if now else "")
+        + command
+        + "\n$global:options['192.0.2.0'][119] -join '|'"
+    )
+    if written is None:
+        assert "defined as DWord" in found.stdout
+    else:
+        assert found.stdout.rstrip().splitlines()[-1] == "|".join(written)
+        assert shell.scopes()[LAB].search == ["a.lan", "b.lan"]
 
 
 @pytest.mark.parametrize(

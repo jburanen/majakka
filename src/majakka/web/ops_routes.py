@@ -69,6 +69,8 @@ async def hosts(request: Request, principal: Reader) -> Response:
         os_name=rt.access.os,
         can_test=rt.access.can_test,
         used_by=lambda t: [plugins[i] for i in rt.host_use.plugins_for(t)],
+        data_points=rt.host_data.in_use(plugins),
+        data=rt.host_data.values,
         host_key_status=lambda t: rt.access.host_key_status(
             t, trusted=keys[t.id][1] is not KeySource.NONE
         ),
@@ -298,6 +300,7 @@ async def _settings_page(
         hosts=sorted(rt.host_use.hosts_for(plugin_id), key=lambda t: t.name.lower()),
         data=rt.host_data.of_plugin(plugin_id, rt.host_use.hosts_for(plugin_id)),
         meanings=DATA_POINTS,
+        data_used=rt.host_data.used(plugin_id),
         errors=[error] if error else [],
     )
 
@@ -343,6 +346,9 @@ async def save_plugin_settings(request: Request, plugin_id: str, principal: Writ
             await rt.plugin_options.save(plugin_id, options)
         if "icon" in given:
             await rt.plugin_icons.save(plugin_id, given["icon"])
+        if "data" in form and manifest.enriches:  # an unchecked box is not in the form
+            chosen = {p for p in manifest.enriches if f"data-{p.value}" in form}
+            await rt.host_data.save_used(plugin_id, "data-all" in form, chosen)
     except ValueError as exc:
         return await _settings_page(request, principal, plugin_id, given, str(exc), options)
     flash(request, f"Saved {manifest.long_name}.", "success")

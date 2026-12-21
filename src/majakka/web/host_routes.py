@@ -16,6 +16,7 @@ from majakka.core.host_keys import KeySource
 from majakka.core.inventory import HostError, HostSpec
 from majakka.core.models import Host
 from majakka.core.os_types import is_login, same_login
+from majakka.core.plugins import DATA_POINTS
 from majakka.core.plugins.fields import FieldType
 from majakka.core.plugins.os_types import LINUX, OSTypeSpec
 from majakka.core.runtime import Runtime
@@ -92,6 +93,9 @@ async def _form(
         same_login=same_login,
         needs_credentials=host is None or rt.inventory.needs_credentials(host),
         host_keys=(await rt.host_keys.known(host))[0] if host else [],
+        meanings=DATA_POINTS,
+        reports=rt.host_data.reports(host) if host else [],
+        plugin_names={i: f.manifest.long_name for i, f in rt.plugins.found.items()},
         errors=errors or [],
     )
 

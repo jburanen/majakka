@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% from "_crumbs.html" import crumbs with context %}
 {% from "_macros.html" import errors as error_list %}
+{% from "_icons.html" import icon_button, icon_link with context %}
 {% set title = 'Host ' ~ host.name if host else 'Add a host' %}
 {% block title %}{{ title }} · Majakka{% endblock %}
 {% block content %}
@@ -34,15 +35,27 @@
 </div>
 {% endmacro %}
 <div class="page-head">{{ crumbs('Host' if host else title, '/hosts', 'Hosts', name=host.name if host else '') }}
-  {% if host %}<div class="actions">
+  <div class="actions">
     {% if can_bootstrap %}<a class="button secondary" href="/hosts/{{ host.id }}/bootstrap">{{ 'Set up' if host.connection.transport == 'winrm' else 'Create' }} service account</a>{% endif %}
-  </div>{% endif %}
+    {% if host %}{% call icon_button('delete', 'Delete host', look='danger') %} form="delete-form"{% endcall %}{% endif %}
+    {{ icon_link('x', 'Cancel', '/hosts') }}
+    {% call icon_button('check', 'Save', look='') %} form="host-form"{% endcall %}
+  </div>
 </div>
 {{ error_list(errors) }}
-<section class="card compact">
-  <form method="post" action="{{ '/hosts/' ~ host.id ~ '/edit' if host else '/hosts/new' }}">
+{# One form for all categories, so that Save is about everything. majakka.js shows one category at a time. #}
+<div class="card settings" data-categories>
+  <nav class="settings-nav" aria-label="Categories"><div>
+    <a href="#general">General</a><a href="#login">Login</a>{% if users %}<a href="#plugins">Plugins</a>{% endif %}
+    {%- if host %}<a href="#data">Data Enrichment</a>{% endif %}
+    {%- if host and host.connection.transport == 'ssh' %}<a href="#host-key">SSH host key</a>{% endif %}
+  </div></nav>
+  <div class="settings-body">
+  <form method="post" id="host-form" action="{{ '/hosts/' ~ host.id ~ '/edit' if host else '/hosts/new' }}">
     <input type="hidden" name="csrf" value="{{ csrf }}">
-    <div class="fields">
+    <section id="general">
+      <h2>General</h2>
+      <div class="fields">
       <div class="field"><label for="f-name">Name <span class="req">*</span></label>
         <input id="f-name" type="text" name="name" value="{{ v.name }}" placeholder="web01" required>
         {% if host %}<p class="help">The id in the API and job history stays <code>{{ host.id }}</code>.</p>{% endif %}</div>
@@ -60,17 +73,11 @@
           <label><input type="radio" name="ping" value="yes" required {% if v.ping == 'yes' %}checked{% endif %}> Yes</label>
           <label><input type="radio" name="ping" value="no" {% if v.ping == 'no' %}checked{% endif %}> No</label>
         </div></div>
-      {% if users %}
-      <div class="field wide" role="group" aria-labelledby="l-plugins"><span class="label" id="l-plugins">Plugins that may use this host</span>
-        {# majakka.js ticks those that claim the host by its tags or OS type, and says so. #}
-        <div class="pick-list" id="plugin-list">
-          {% for id, (name, tag, types) in users.items() %}
-          <label data-claims="{{ tag }}" data-claims-types="{{ types | join(' ') }}"><input type="checkbox" name="plugins" value="{{ id }}" {% if id in v.plugins %}checked{% endif %}><span>{{ name }}</span>
-            {% if tag or types %}<small class="muted">claims hosts with the {% if types %}OS type {% for t in types %}{{ os_types[t].label if t in os_types else t }}{{ ', ' if not loop.last }}{% endfor %}{% endif %}{% if tag and types %} or the {% endif %}{% if tag %}tag <code>{{ tag }}</code>{% endif %}</small>{% endif %}</label>
-          {% endfor %}
-        </div></div>
-      {% endif %}
-    </div>
+      </div>
+    </section>
+    <section id="login">
+      <h2>Login</h2>
+      <p class="help">How Majakka signs in, with the settings of the OS type under General.</p>
     {% for k in os_types.values() if k.fields %}
     <fieldset data-os-type="{{ k.id }}">
       <legend>{{ k.label }} settings{% if k.description %} <small>{{ k.description }}</small>{% endif %}</legend>
@@ -95,25 +102,52 @@
         {% for f in k.fields %}{{ type_field(k, f) }}{% endfor %}</div>
     </fieldset>
     {% endfor %}
-    <p class="actions"><button type="submit">Save</button> <a href="/hosts">Cancel</a>
-      {% if host %}<button type="submit" form="delete-form" class="danger end">Delete host</button>{% endif %}</p>
+    </section>
+    {% if users %}
+    <section id="plugins">
+      <h2>Plugins</h2>
+      <div class="fields">
+      <div class="field wide" role="group" aria-labelledby="l-plugins"><span class="label" id="l-plugins">Plugins that may use this host</span>
+        {# majakka.js ticks those that claim the host by its tags or OS type, and says so. #}
+        <div class="pick-list" id="plugin-list">
+          {% for id, (name, tag, types) in users.items() %}
+          <label data-claims="{{ tag }}" data-claims-types="{{ types | join(' ') }}"><input type="checkbox" name="plugins" value="{{ id }}" {% if id in v.plugins %}checked{% endif %}><span>{{ name }}</span>
+            {% if tag or types %}<small class="muted">claims hosts with the {% if types %}OS type {% for t in types %}{{ os_types[t].label if t in os_types else t }}{{ ', ' if not loop.last }}{% endfor %}{% endif %}{% if tag and types %} or the {% endif %}{% if tag %}tag <code>{{ tag }}</code>{% endif %}</small>{% endif %}</label>
+          {% endfor %}
+        </div></div>
+      </div>
+    </section>
+    {% endif %}
   </form>
+  {% if host %}
+  <section id="data">
+    <h2>Data Enrichment</h2>
+    {% if reports %}
+    <p class="help">The data points that plugins provided for this host, and from which plugin. Majakka adds up those that
+      are used: the settings of each plugin choose which. The total is what Majakka and other plugins see.</p>
+    {% set totals = host.facts.get('data', {}) %}
+    <div class="table-wrap"><table><thead><tr><th>Data point</th><th>Meaning</th><th>Plugin</th><th class="fixed">Value</th><th class="fixed">Used</th><th class="fixed">Total</th></tr></thead>
+      <tbody>{% for point, plugin_id, value, used in reports %}<tr><td><code>{{ point.value }}</code></td><td>{{ meanings[point] }}</td>
+        <td><a href="/plugins/{{ plugin_id }}/settings#data">{{ plugin_names.get(plugin_id, plugin_id) }}</a></td><td class="fixed">{{ value }}</td>
+        <td class="fixed">{{ 'yes' if used else 'no' }}</td><td class="fixed">{{ totals.get(point.value, '-') }}</td></tr>{% endfor %}</tbody>
+    </table></div>
+    {% else %}<p class="muted">No plugin provided data about this host yet.</p>{% endif %}
+  </section>
+  {% endif %}
+  {% if host and host.connection.transport == 'ssh' %}
+  <section id="host-key">
+    <h2>SSH host key</h2>
+    {% if host_keys %}<ul>{% for k in host_keys %}<li class="detail">{{ k.algorithm }} <code>{{ k.fingerprint }}</code></li>{% endfor %}</ul>
+    {% else %}<p class="muted">No key is trusted for this host yet.</p>{% endif %}
+    <p><a class="button secondary" href="/hosts/{{ host.id }}/host-keys">Manage host key</a></p>
+  </section>
+  {% endif %}
   {% if host %}
   <form id="delete-form" method="post" action="/hosts/{{ host.id }}/delete"
         onsubmit="return confirm('Delete this host, its stored credentials and its host key? Its job history is kept.')">
     <input type="hidden" name="csrf" value="{{ csrf }}">
   </form>
   {% endif %}
-</section>
-{% if host and host.connection.transport == 'ssh' %}
-<section class="card compact">
-  <details>
-    <summary>Advanced</summary>
-    <h2>SSH host key</h2>
-    {% if host_keys %}<ul>{% for k in host_keys %}<li class="detail">{{ k.algorithm }} <code>{{ k.fingerprint }}</code></li>{% endfor %}</ul>
-    {% else %}<p class="muted">No key is trusted for this host yet.</p>{% endif %}
-    <p><a class="button secondary" href="/hosts/{{ host.id }}/host-keys">Manage host key</a></p>
-  </details>
-</section>
-{% endif %}
+  </div>
+</div>
 {% endblock %}
