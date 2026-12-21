@@ -164,6 +164,7 @@ class AvailablePanel:
     source: str  # plugin id, or CORE
     source_name: str
     spec: PanelSpec
+    icon: str = ""  # of the plugin, see plugins/icons.py; core has its own
 
     @property
     def key(self) -> str:
@@ -269,7 +270,7 @@ class DashboardService:
         for plugin_id, loaded in self._plugins.plugins.items():
             if principal.can_read(plugin_id):
                 m = loaded.instance.manifest
-                found += [AvailablePanel(plugin_id, m.long_name, s) for s in m.panels]
+                found += [AvailablePanel(plugin_id, m.long_name, s, m.icon) for s in m.panels]
         return {p.key: p for p in found}
 
     async def content(
