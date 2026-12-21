@@ -27,7 +27,7 @@
           {%- if loop.first %}<span class="nav-tools" id="nav-tools">
             {%- call icon_button('pencil', 'Change the order', look='link', type='button') %} data-nav-do="edit"{% endcall %}
             {%- call icon_button('check', 'Save the order', look='link', type='button') %} data-nav-do="save"{% endcall %}
-            {%- call icon_button('undo', 'Back to the usual order', look='link', type='button') %} data-nav-do="reset"{% endcall %}
+            {%- call icon_button('undo', 'Back to the default order', look='link', type='button') %} data-nav-do="reset"{% endcall %}
             {%- call icon_button('x', 'Cancel', look='link', type='button') %} data-nav-do="cancel"{% endcall %}</span>{% endif %}</h2>
         {% for item in section.entries %}
         <a{% if section.key and item.href != '/' %} data-move{% endif %} class="nav-item" href="{{ item.href }}" title="{{ item.label }}"

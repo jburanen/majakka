@@ -220,17 +220,16 @@ tbody tr:hover { background: var(--hover); }
 .editing .panel-head { cursor: grab; touch-action: none; user-select: none; }
 .panel-source { flex: none; line-height: 0; color: var(--muted); }
 .panel-source .icon { width: 1.4rem; height: 1.4rem; }
-.panel-move { position: absolute; right: 1.55rem; bottom: 0; opacity: 0; border-radius: 6px 0 0; background: var(--panel); cursor: grab; touch-action: none; }
+/* The corner with edit, move and resize. */
+.panel-tools { position: absolute; right: 0; bottom: 0; display: flex; opacity: 0; border-radius: 6px 0 0; background: var(--panel); }
+.panel:hover .panel-tools, .panel-tools:has(:focus-visible), .dragging .panel-tools, .resizing .panel-tools, .editing .panel-tools { opacity: 1; }
+.panel-move { cursor: grab; touch-action: none; }
 .editing .panel-body { pointer-events: none; opacity: .75; }
-.panel-resize { position: absolute; right: 0; bottom: 0; opacity: 0; cursor: nwse-resize; touch-action: none; }
-.panel > .panel-resize { border-radius: 0; background: var(--panel); }
-.panel-body:has(.table-wrap) { padding-bottom: 1.6rem; } /* so that the handles do not cover the last row */
-.table-resize { cursor: ns-resize; }
-.panel-edit { opacity: 0; }
-.panel:hover .panel-edit, .panel-edit:focus-visible, .editing .panel-edit { opacity: 1; }
-.panel:hover .panel-move, .panel-move:focus-visible, .dragging .panel-move, .editing .panel-move,
-.panel:hover .panel-resize, .fit-screen:hover > .panel-resize, .panel-resize:focus-visible, .resizing .panel-resize, .editing .panel-resize { opacity: 1; }
-@media (hover: none) { .panel-move, .panel-resize, .panel-edit { opacity: .6; } }
+.panel-resize { cursor: nwse-resize; touch-action: none; }
+.panel-body:has(.table-wrap) { padding-bottom: 1.6rem; } /* so that the tools do not cover the last row */
+.table-resize { position: absolute; right: 0; bottom: 0; opacity: 0; cursor: ns-resize; }
+.fit-screen:hover > .table-resize, .table-resize:focus-visible, .resizing > .table-resize { opacity: 1; }
+@media (hover: none) { .panel-tools, .table-resize { opacity: .6; } }
 .panel.dragging, .panel.resizing, .fit-screen.resizing { border: 1px solid var(--accent); box-shadow: 0 0 1.5rem var(--shadow); user-select: none; }
 .dragging .panel-head, .dragging .panel-move { cursor: grabbing; }
 .panel dialog { width: min(26rem, 90vw); margin: auto; color: var(--fg); }

@@ -426,7 +426,7 @@ While the plugin is loaded, every user can add its panels with **Customize** (th
 the dashboard, and arrange and resize them. If the plugin is disabled its panels
 disappear. They return to the same users' dashboards when it is enabled again.
 
-On the page of the plugin, each panel has a button to add it to the dashboard, with its usual size and
+On the page of the plugin, each panel has a button to add it to the dashboard, with its default size and
 the defaults of its settings. For a panel that only makes sense on that page, set `dashboard=False`:
 it then has no such button, and **Customize** does not offer it. That needs `sidebar=True`.
 
