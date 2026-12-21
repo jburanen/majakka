@@ -468,6 +468,9 @@ async def panel_view(self, panel_id, view):
     return PanelContent(blocks=[Filters(fields=[field]), self._table(size)])
 ```
 
+**Rings with many parts:** show the five largest, and add the others up in one last part, such as
+"3 others", so that the total stays right. The rings of Majakka itself do so too.
+
 **Rings as filters:** with `filter="kind"` and a key for each part in `keys`, a click on a part
 puts its key in `view["kind"]`, and a second click clears it.
 

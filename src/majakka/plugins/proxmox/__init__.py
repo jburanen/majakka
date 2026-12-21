@@ -95,7 +95,7 @@ class ProxmoxPlugin(Plugin):
         long_name="Proxmox VE",
         icon='<path d="M4 6l5.5 6L4 18M20 6l-5.5 6L20 18M8.5 5L12 8.8 15.5 5M8.5 19l3.5-3.8 '
         '3.5 3.8"/>',
-        version="0.1.0",
+        version="0.1.1",
         author="Majakka contributors",
         source_url="https://github.com/jburanen/majakka/tree/main/src/majakka/plugins/proxmox",
         description="See the virtual machines, containers, storage and networks of Proxmox VE, "
@@ -176,14 +176,18 @@ class ProxmoxPlugin(Plugin):
             _panel(
                 "vms",
                 "Virtual machines",
-                "How many virtual machines are running and stopped.",
+                "How many virtual machines are running and stopped. A click on a part filters the "
+                "guests on the same page.",
+                shares=["vms"],
                 width=3,
                 height=2,
             ),
             _panel(
                 "containers",
                 "Containers",
-                "How many LXC containers are running and stopped.",
+                "How many LXC containers are running and stopped. A click on a part filters the "
+                "guests on the same page.",
+                shares=["containers"],
                 width=3,
                 height=2,
             ),
@@ -199,7 +203,8 @@ class ProxmoxPlugin(Plugin):
             _panel(
                 "guests",
                 "Virtual machines and containers",
-                "All guests, to start, stop and restart.",
+                "All guests, to start, stop and restart. The rings on the same page filter it.",
+                shares=list(pages.RINGS),
                 min_width=480,
                 width=12,
                 height=6,
@@ -440,19 +445,19 @@ class ProxmoxPlugin(Plugin):
         return ActionResult(ok=done == len(lines), message=message, output="\n".join(lines))
 
     # ------------------------------------------------------------------ panels
-    async def panel(self, panel_id: str) -> PanelContent:
+    async def panel_view(self, panel_id: str, view: dict[str, str]) -> PanelContent:
         hosts = self._hosts()
         if not hosts:
             return pages.no_hosts()
         first = self._freshen(hosts)
         known = [(h, self._state(h)) for h in hosts]
         busy = self._running > 0 or time.monotonic() - self._pressed < JUST
-        if panel_id in ("vms", "containers"):
-            return pages.counts(known, "qemu" if panel_id == "vms" else "lxc")
+        if panel_id in pages.RINGS:
+            return pages.ring(known, panel_id)
         if panel_id == "nodes":
             return pages.nodes(known, self._problems, busy or first)
         if panel_id == "guests":
-            return pages.guests(known, self._doing, busy)
+            return pages.guests(known, view, self._doing, busy)
         return pages.storage(known) if panel_id == "storage" else pages.networks(known)
 
     async def panel_action(

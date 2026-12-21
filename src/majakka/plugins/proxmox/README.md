@@ -15,7 +15,7 @@ and restarts guests. It uses the Proxmox VE API.
 
 A host that is in Majakka as Linux can be changed to Proxmox. It keeps its login.
 
-To install updates on the host too, select the plugin [Debian APT](../apt/README.md) on it as well,
+To install updates on the host too, select the plugin [Apt Packages](../apt/README.md) on it as well,
 or give the host the tag of that plugin. Use its choice for all updates (full-upgrade), as Proxmox
 advises against upgrades that hold packages back.
 
@@ -48,11 +48,14 @@ on purpose. Use the key in the row of the host to create a new one.
 
 | Panel | What it does |
 |---|---|
-| Virtual machines, Containers | How many are running and stopped, without templates |
+| Virtual machines, Containers | Rings with how many are running and stopped, without templates. Click a part to see only those guests in the table, and again to see all. With a part chosen in both rings, the table shows both |
 | Proxmox hosts | Version, uptime, CPU and memory of each host, and why it could not be read if that failed. Buttons refresh it, and create a new API token |
 | Virtual machines and containers | All guests, with buttons to start, shut down and restart each one. Or select several. **Force stop** is for guests that do not react |
 | Storage | The storage of each host, and how full it is: yellow from 80%, red from 90% |
 | Networking | The bridges, bonds and other interfaces of each host, with addresses and ports |
+
+With only one Proxmox host, the column Host is hidden in the tables of guests, storage and networking. The
+button at the end of the column titles turns it on.
 
 All panels can be added to the dashboard. While someone looks at them, they are read again about every
 15 seconds. Otherwise this happens along with the regular refresh of the hosts, or on the schedule under

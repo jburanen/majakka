@@ -33,7 +33,6 @@ from majakka.core.plugins.manager import PluginManager
 from majakka.core.plugins.panels import (
     GRID_COLUMNS,
     MAX_ROWS,
-    MAX_SERIES,
     ActionResult,
     Button,
     Buttons,
@@ -196,14 +195,17 @@ def _checked(fields: list[InputField], given: dict[str, str]) -> dict[str, str]:
     return found
 
 
+RING_TOP = 5
+
+
 def _ring(counts: Counter[str], unit: str, empty: str) -> PanelContent:
-    """The largest first. What does not fit in a ring shares the last part."""
+    """The largest first: the top five, and one part for the rest."""
     if not counts:
         return PanelContent(blocks=[Text(text=empty)])
     found = sorted(counts.items(), key=lambda c: (-c[1], c[0].lower()))
-    if len(found) > MAX_SERIES:
-        rest = found[MAX_SERIES - 1 :]
-        found = [*found[: MAX_SERIES - 1], (f"{len(rest)} others", sum(n for _, n in rest))]
+    if rest := found[RING_TOP:]:
+        name = f"{len(rest)} other{'s' if len(rest) > 1 else ''}"
+        found = [*found[:RING_TOP], (name, sum(n for _, n in rest))]
     chart = Chart(
         kind="ring",
         title="",

@@ -293,6 +293,6 @@ def test_plugins_are_shown_by_icon(client: TestClient) -> None:
     page = client.get("/hosts").text
     row = page[page.index('class="plugin-icons"') :]
     row = row[: row.index("</td>")]
-    assert 'href="/plugins/apt" title="Debian APT"' in row
-    assert 'aria-label="Debian APT"' in row and "<path" in row
+    assert 'href="/plugins/apt" title="Apt Packages"' in row
+    assert 'aria-label="Apt Packages"' in row and "<path" in row
     assert ">APT" not in row

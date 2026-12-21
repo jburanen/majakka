@@ -10,6 +10,16 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.1.30] - 2026-12-20
+
+### Changed
+- [modular:proxmox] 0.1.1: the numbers of running and stopped virtual machines and containers are ring graphs. A click on
+  a part shows only those guests in the table, and a second click shows all again.
+- [modular:proxmox] 0.1.1: with only one Proxmox host, the column Host is hidden by default in the tables of guests,
+  storage and networking.
+- [modular:apt] The long name of the plugin is Apt Packages. It was Debian APT.
+- [core] [modular:apt] 0.3.10: ring graphs show the top five, and one part for all others.
+
 ## [0.1.29] - 2026-12-20
 
 ### Added
