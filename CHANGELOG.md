@@ -10,6 +10,15 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.1.58] - 2026-12-21
+
+### Changed
+- [core] The column titles of a table in a panel stay at its top while it scrolls.
+- [modular:proxmox] 0.1.12: the ISO column shows a disc, green if an image is in the drive and grey if not.
+
+### Added
+- [core] Plugin API 7.5: `Cell(symbol=...)`, a symbol in place of the text, such as a disc.
+
 ## [0.1.57] - 2026-12-21
 
 ### Added

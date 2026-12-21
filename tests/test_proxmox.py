@@ -475,7 +475,7 @@ def test_the_page(client: TestClient, pve: Pve) -> None:
     # From the configurations of the guests.
     assert "vmbr0 (VLAN 10, 20)" in by_id[101] and "<td>vmbr0</td>" in by_id[103]
     assert 'class="status ok" role="img" title="debian-13.iso"' in by_id[101]
-    assert 'class="status critical" role="img" title="no ISO image"' in by_id[900]
+    assert 'class="status" role="img" title="no ISO image"' in by_id[900]
     assert "ISO" not in by_id[102] and "ISO" not in by_id[103]  # not known, and a container
     assert guests.index('data-column="ISO"') < guests.index('data-column="Network"')
     for column, shown in (("Network", True), ("ISO", True), ("RAM (GB)", True), ("CPUs", False)):

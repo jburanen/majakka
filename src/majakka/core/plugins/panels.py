@@ -138,6 +138,9 @@ class Stats(_Strict):
     items: list[Stat] = Field(min_length=1)
 
 
+CellSymbol = Literal["disc"]
+
+
 class Cell(_Strict):
     """A table cell with a status icon or a link, or one that is a filter."""
 
@@ -148,6 +151,8 @@ class Cell(_Strict):
     dot: bool = False  # only a dot in the colour of the status; the text is its tooltip
     icon: bool = False  # the same, with only the icon of the status
     os_logo: str = ""  # the id of a host: show the logo of its OS before the text
+    # Only this symbol, in the colour of the status, or grey without one. The text is its tooltip.
+    symbol: CellSymbol | None = None
     # A bar that is this full, from 0 to 1, before the text, in the colour of the status.
     meter: float | None = Field(default=None, ge=0, le=1)
     # A click on the text, or on the rest of its row, sets this name in ``view`` to ``value``, as
@@ -164,6 +169,10 @@ class Cell(_Strict):
             raise ValueError("a dot or icon needs a status and a text, but no link, note or logo")
         if self.meter is not None and (self.dot or self.icon or self.os_logo or self.filter):
             raise ValueError("a meter goes with a text, but no dot, icon, logo or filter")
+        if self.symbol and (
+            not self.text or self.dot or self.icon or self.href or self.note or self.os_logo
+        ):
+            raise ValueError("a symbol needs a text, but no dot, icon, link, note or logo")
         if self.dot and self.icon:
             raise ValueError("choose a dot or an icon")
         if self.filter:

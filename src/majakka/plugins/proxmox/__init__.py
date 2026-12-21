@@ -122,13 +122,13 @@ class ProxmoxPlugin(Plugin):
         long_name="Proxmox VE",
         icon='<path d="M4 6l5.5 6L4 18M20 6l-5.5 6L20 18M8.5 5L12 8.8 15.5 5M8.5 19l3.5-3.8 '
         '3.5 3.8"/>',
-        version="0.1.11",
+        version="0.1.12",
         author="Majakka contributors",
         source_url="https://github.com/jburanen/majakka/tree/main/src/majakka/plugins/proxmox",
         description="See the virtual machines, containers, storage and networks of Proxmox VE, "
         "and start, stop and restart guests.",
         tier=PluginTier.CORE,
-        api_version="7.0",
+        api_version="7.5",
         uses_hosts=True,
         refresh=RefreshSpec(action="list"),
         sidebar=True,
