@@ -1,11 +1,13 @@
-"""The icon of a plugin. Part of the public plugin API.
+"""The icon of a plugin, and the logo of an OS type. Part of the public plugin API.
 
 An icon is the inside of an ``<svg>`` on a 24x24 grid: outlines that Majakka draws in the
-colour of the text around them, so they fit every theme. Only shapes are allowed.
+colour of the text around them, so they fit every theme. A logo is the same, but filled and in its
+own colours. Only shapes are allowed.
 """
 
 from __future__ import annotations
 
+import re
 from typing import Annotated
 from xml.etree import ElementTree
 
@@ -18,9 +20,11 @@ _GEOMETRY = {
     *("points", "transform", "stroke-width", "fill-rule", "opacity"),
 }
 _COLOURS = {"fill", "stroke"}
+_THEME_COLOUR = re.compile(r"none|currentColor")
+_ANY_COLOUR = re.compile(r"none|currentColor|#[0-9a-fA-F]{3}|#[0-9a-fA-F]{6}")
 
 
-def _check(value: str) -> str:
+def _check(value: str, colours: re.Pattern[str] = _THEME_COLOUR) -> str:
     value = value.strip()
     if len(value) > MAX_LENGTH:
         raise ValueError(f"the icon is longer than {MAX_LENGTH} characters")
@@ -41,11 +45,17 @@ def _check(value: str) -> str:
         if e.tag not in _SHAPES:
             raise ValueError(f"the icon cannot have <{e.tag}>, only {sorted(_SHAPES)}")
         for name, given in e.attrib.items():
-            if name in _COLOURS and given not in ("none", "currentColor"):
-                raise ValueError(f"{name} in the icon must be none or currentColor")
+            if name in _COLOURS and not colours.fullmatch(given):
+                or_hex = " or a colour like #1793d1" if colours is _ANY_COLOUR else ""
+                raise ValueError(f"{name} in the icon must be none or currentColor{or_hex}")
             if name not in _COLOURS | _GEOMETRY:
                 raise ValueError(f"the icon cannot have the attribute {name}")
     return value
 
 
+def _check_logo(value: str) -> str:
+    return _check(value, _ANY_COLOUR) if value else ""
+
+
 Icon = Annotated[str, AfterValidator(_check)]
+Logo = Annotated[str, AfterValidator(_check_logo)]

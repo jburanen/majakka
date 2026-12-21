@@ -9,6 +9,7 @@ from typing import Any
 import asyncssh
 
 from majakka.core.models import Connection, Host
+from majakka.core.os_logos import logo_for
 from majakka.core.plugins.fields import FieldType, InputField
 from majakka.core.plugins.manager import PluginManager
 from majakka.core.plugins.os_types import CORE_OS_TYPES, OSTypeSpec
@@ -34,6 +35,13 @@ class OSTypeRegistry:
     def label(self, os_type: str) -> str:
         spec = self.get(os_type)
         return spec.label if spec else f"{os_type} (plugin not loaded)"
+
+    def logo(self, os_type: str, os: str) -> str:
+        """The shapes of the logo for a host with that OS, "" if there is none."""
+        spec = self.get(os_type)
+        if spec and spec.logo:
+            return spec.logo
+        return logo_for(os) or logo_for(spec.label if spec else "")
 
 
 @dataclass

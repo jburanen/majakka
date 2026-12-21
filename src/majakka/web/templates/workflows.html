@@ -1,12 +1,12 @@
 {% extends "base.html" %}
 {% from "_tables.html" import table_head with context %}
-{% from "_icons.html" import icon_button, icon_link %}
+{% from "_icons.html" import icon, icon_button %}
 {% block title %}Workflows · Majakka{% endblock %}
 {% block content %}
 {% set writer = principal.can_write() %}
 <div class="page-head">
   <h1>Workflows</h1>
-  {% if writer %}{{ icon_link('add', 'Add workflow', '/workflows/new') }}{% endif %}
+  {% if writer %}<a class="button with-icon" href="/workflows/new">{{ icon('add') }} Add Workflow</a>{% endif %}
 </div>
 <section class="card">
   {% if workflows %}

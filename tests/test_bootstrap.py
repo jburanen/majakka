@@ -473,6 +473,43 @@ def test_one_new_password_for_all_hosts(client: TestClient, domain: Domain) -> N
     assert all(e["detail"] == {"changed_settings": ["password"]} for e in entries)
 
 
+def test_adding_a_host_with_a_saved_domain_account(client: TestClient, domain: Domain) -> None:
+    c, rt = client, _runtime(client)
+    assert "windows.same_as" not in c.get("/hosts/new").text  # there is none yet
+    _windows(c, "one", "one.example.lan")
+    assert _use(c, "one").status_code == 200
+    page = c.get("/hosts/new").text
+    assert (
+        '<option value="one" data-domain="example.lan" >EXAMPLE\\svc (example.lan)</option>' in page
+    )
+    assert "linux.same_as" not in page and Domain.PASSWORD not in page
+
+    def add(name: str, **more: str) -> Any:
+        form = {"name": name, "address": f"{name}.example.lan", "os_type": "windows", "ping": "no"}
+        form |= {"windows.credentials": "now", "windows.protocol": "http", "windows.same_as": "one"}
+        return _post(c, "/hosts/new", {**form, **more})
+
+    domain.remote.add("two.example.lan")
+    page = add("two")
+    assert str(page.url).endswith("/hosts") and "cannot sign in" not in page.text
+    two = c.get("/api/hosts/two").json()
+    assert two["settings"]["username"] == "EXAMPLE\\svc"
+    assert two["access_status"]["state"] == "working"
+    assert rt.secrets.get(two["secret_refs"]["password"]).reveal() == Domain.PASSWORD
+    assert c.get("/api/domain-accounts").json()[0]["hosts"] == ["one", "two"]
+
+    assert "cannot sign in on three yet" in add("three").text  # it has no access there
+    page = add("four", **{"windows.same_as": "nope"})
+    assert page.status_code == 400 and "choose one from the list" in page.text
+    page = add("", address="x.example.lan")  # the choice stays after another mistake
+    assert (
+        page.status_code == 400
+        and '<option value="one" data-domain="example.lan" selected>' in page.text
+    )
+    assert Domain.PASSWORD not in page.text
+    assert add("five", **{"windows.credentials": "later"}).url.path == "/hosts/five/bootstrap"
+
+
 def test_who_may_change_domain_passwords(reader_client: TestClient) -> None:
     assert reader_client.get("/settings/domain-accounts").status_code == 403
     body = {"account": "EXAMPLE\\svc", "password": "x"}

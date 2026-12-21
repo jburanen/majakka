@@ -106,6 +106,9 @@ other hosts that, by their address, are in the same domain. For an address witho
 offers all of them. If you use a temporary administrator, Majakka checks the domain on the machine before it signs in
 with the account.
 
+If the account has access to a new host already, choose it under **Use an existing account** when you add the host. No
+password is needed.
+
 If you change the password in the domain, enter the new one under **Settings → Domain accounts**. Majakka tries it on
 one host, and if that works, saves it for all hosts with that account. If the host refuses it, nothing changes: a wrong
 password on all hosts could lock the account. Hosts whose password is a Docker secret are left alone. Majakka never

@@ -9,6 +9,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from pydantic import ValidationError
 from starlette.datastructures import FormData
 
+from majakka.core.access import AccessState
 from majakka.core.auth.models import Principal, Role
 from majakka.core.bootstrap import DEFAULT_ACCOUNT, MAX_NAME, BootstrapRequest
 from majakka.core.host_keys import KeySource
@@ -86,6 +87,7 @@ async def _form(
         users=users,
         can_bootstrap=host is not None and rt.bootstrap.supports(host),
         shared=rt.domains.of(host) if host else None,
+        accounts=rt.domains.all(),
         is_login=is_login,
         same_login=same_login,
         needs_credentials=host is None or rt.inventory.needs_credentials(host),
@@ -106,10 +108,21 @@ async def _save(request: Request, host: Host | None) -> Response:
     values["settings"] = _settings(form, os_type) if os_type else {}
     later = os_type is not None and form.get(f"{os_type.id}.credentials") == "later"
     values["later"] = later
+    # A domain account that another host uses, in place of a username and password.
+    same_as = str(form.get(f"{values['os_type']}.same_as", ""))
+    windows = os_type is not None and os_type.service_account == "windows"
+    values["same_as"] = same_as if windows and not later else ""
+    settings = values["settings"]
     try:
+        if values["same_as"]:
+            login = rt.domains.login_of(same_as)
+            if login is None:
+                raise HostError("Account: choose one from the list, or enter another one.")
+            settings = {**settings, "username": login.username, "password": login.setting}
         spec = HostSpec.model_validate(
             {
-                **{k: v for k, v in values.items() if k != "later"},
+                **{k: v for k, v in values.items() if k not in ("later", "same_as")},
+                "settings": settings,
                 "credentials_later": later,
                 "ping": {"yes": True, "no": False}.get(values["ping"]),
                 "tags": _labels(values["tags"]),
@@ -124,6 +137,15 @@ async def _save(request: Request, host: Host | None) -> Response:
     except HostError as exc:
         return await _form(request, values, host, exc.messages)
     flash(request, f"Saved {saved.name}.", "success")
+    if values["same_as"]:
+        found = (await rt.access.test(saved)).login
+        if found.state is not AccessState.WORKING:
+            flash(
+                request,
+                f"Majakka cannot sign in on {saved.name} yet: {found.message} If the account has "
+                "no access there, edit the host and set up its service account.",
+                "warn",
+            )
     if rt.inventory.needs_credentials(saved):
         if await rt.bootstrap.needs_host_key(saved):
             flash(request, "Confirm its host key next, then create the service account.", "info")

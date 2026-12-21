@@ -13,6 +13,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from majakka.core.plugins.fields import FieldType, InputField, check_fields
+from majakka.core.plugins.icons import Logo
 
 # What the settings are called that a service account brings with it.
 _ACCOUNT_FIELDS = {
@@ -45,6 +46,10 @@ class OSTypeSpec(BaseModel):
     # like in os-release: NAME="Proxmox VE" and VERSION_ID="9.1.2". Core runs it along with its
     # own check of the host, and tells everyone the result: host.facts["os"]. It changes nothing.
     read_os: str = ""
+    # Shown with the OS of these hosts: SVG shapes on a 24x24 grid, filled, in colours like #1793d1.
+    # Use currentColor for what is black or white, so that it shows on every theme. Without a logo,
+    # Majakka goes by the name of the OS, for those that it knows.
+    logo: Logo = ""
 
     @model_validator(mode="after")
     def _consistent(self) -> OSTypeSpec:

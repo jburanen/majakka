@@ -273,15 +273,31 @@
         const chosen = (name) => form.elements[`${set.dataset.osType}.${name}`]?.value;
         // Majakka makes the credentials itself: don't ask for them.
         const later = chosen("credentials") === "later";
-        for (const field of set.querySelectorAll("[data-when], [data-login]")) {
+        // An account that is saved already has a username and password.
+        const known = later || Boolean(chosen("same_as"));
+        for (const field of set.querySelectorAll("[data-when], [data-login], [data-account]")) {
           const when = Object.entries(JSON.parse(field.dataset.when ?? "{}"));
-          field.hidden = (later && "login" in field.dataset) || !when.every(([name, value]) => chosen(name) === value);
+          field.hidden = (later && "account" in field.dataset) || (known && "login" in field.dataset) || !when.every(([name, value]) => chosen(name) === value);
           for (const el of field.querySelectorAll("input, select, textarea")) el.disabled = field.hidden;
         }
       }
     };
     form.addEventListener("change", sync);
-    sync();
+    // Offer the domain account that fits the address, until someone chooses.
+    const address = form.elements.address;
+    const offer = () => {
+      const at = address.value.trim().toLowerCase().replace(/\.$/, "");
+      for (const list of form.querySelectorAll("[data-domain-accounts]:not([data-chosen])")) {
+        const fits = [...list.options].find((o) => o.dataset.domain && at.endsWith(`.${o.dataset.domain}`));
+        list.value = fits?.value ?? "";
+      }
+      sync();
+    };
+    form.addEventListener("change", (e) => {
+      if (e.target.matches("[data-domain-accounts]")) e.target.dataset.chosen = "";
+    });
+    address.addEventListener("input", offer);
+    offer();
   }
 
   // Parts of a form that belong to a choice in it: data-show-when has the values by name. A field

@@ -20,7 +20,7 @@ class MyPlugin(Plugin):
         author="Your name",  # required, shown on the Plugins page
         source_url="https://github.com/example/my-plugin",  # optional, see "README and source"
         tier=PluginTier.MODULAR,  # CORE is only for plugins that ship with Majakka
-        api_version="6.10",  # PLUGIN_API_VERSION this was written for
+        api_version="6.11",  # PLUGIN_API_VERSION this was written for
         requires=[],  # other plugin ids that must load first
         uses_hosts=True,  # only if it works with hosts
         default_tag="my-tag",  # optional, see "Using hosts"
@@ -319,6 +319,9 @@ if host.os_type == "nas":
   as for a system based on Debian, set `read_os`: a command for the shell of the host, without sudo, that prints
   `NAME="My NAS"` and `VERSION_ID="4.2"` on two lines. Majakka runs it along with its own check, and everyone gets
   the result, also your own plugin: in `host.facts["os"]`. For the transports `ssh` and `winrm`.
+- **The logo in the list of hosts** is `logo`: SVG shapes on a 24x24 grid like the icon of a plugin, but filled, and
+  with colours such as `#1793d1`. Use `currentColor` for black or white parts, so that they show on every theme. Without
+  one, Majakka goes by the name of the OS: it knows Windows and the common Linux distributions.
 - A plugin does not load if one of its OS types already exists, so use a specific id.
 - A new field type is a core change: see `core/plugins/fields.py`.
 

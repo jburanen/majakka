@@ -29,11 +29,10 @@ from majakka.core.bootstrap_scripts import (
 )
 from majakka.core.domain_accounts import DomainAccounts
 from majakka.core.host_keys import HostKeyError, HostKeyService, KeySource
-from majakka.core.inventory import REFERENCE, HostError, InventoryService
+from majakka.core.inventory import HostError, InventoryService
 from majakka.core.logbook import ActivityLog
 from majakka.core.models import Host
 from majakka.core.os_types import check_private_key
-from majakka.core.secrets import HOST_PREFIX, SecretStore
 from majakka.core.transport import Login, LoginRefusedError, Transport, TransportFactory
 from majakka.core.transport.ssh import SSHTransport
 from majakka.core.transport.winrm import WinRMConnectError, WinRMProblem, WinRMTransport
@@ -107,10 +106,8 @@ class BootstrapService:
         host_keys: HostKeyService,
         activity: ActivityLog,
         access: AccessMonitor,
-        secret_store: SecretStore,
         domains: DomainAccounts,
     ) -> None:
-        self._secrets = secret_store
         self._domains = domains
         self._inventory = inventory
         self._transports = transports
@@ -244,13 +241,11 @@ class BootstrapService:
         username, password, domain = r.domain_username.strip(), r.domain_password, ""
         saved = password
         if r.same_as:
-            source = next(a for a in self.domain_accounts(host) if a.host_id == r.same_as)
-            other = self._inventory.get(r.same_as)
-            assert other is not None
-            username, domain = source.username, source.domain
-            ref = other.secret_refs["password"]
-            password = self._secrets.get(ref).reveal()
-            saved = password if ref.startswith(HOST_PREFIX) else f"{REFERENCE}{ref}"
+            other = self._domains.login_of(r.same_as)
+            if other is None:
+                raise BootstrapError("That domain account is not in use any more.")
+            username, domain = other.username, other.domain
+            password, saved = other.password, other.setting
         if not r.admin_username.strip():
             await _verify(connect, Login(username, password=password), r)
             return {**host.settings, "username": username, "password": saved}
@@ -314,8 +309,8 @@ class BootstrapService:
                     async with admin:
                         settings, login = await create(admin, host, r)
                     await _verify(connect, login, r)
-        except BootstrapError:
-            raise
+        except HostError as exc:
+            raise exc if isinstance(exc, BootstrapError) else BootstrapError(str(exc)) from exc
         except LoginRefusedError as exc:
             raise BootstrapError(
                 _unusable(r, "the machine refused its login")
