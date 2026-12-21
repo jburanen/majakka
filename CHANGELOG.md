@@ -10,6 +10,15 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.1.37] - 2026-12-20
+
+### Changed
+- [core] If Majakka cannot connect to WinRM, it says why in plain words: refused, no answer, unknown name or a
+  certificate that is not trusted. The page to create a service account on Windows has the steps and commands to give
+  Majakka access, for the connection that the host is set to.
+- [modular:proxmox] 0.1.8: Networking shows only the names of the guests on a bridge, without their VLANs, as it does
+  for the interfaces of VLANs.
+
 ## [0.1.36] - 2026-12-20
 
 ### Fixed

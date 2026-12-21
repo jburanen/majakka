@@ -511,7 +511,7 @@ def test_networking(client: TestClient, pve: Pve) -> None:
         return re.findall(r"<tr><td>([\w.]+)</td>", _panel(c, "networks", **view))
 
     page = _panel(c, "networks")
-    bridge = "vmbr0 pve1 bridge active web&lt;b&gt; (VLAN 10, 20), dns 192.0.2.5/24 192.0.2.1 eno1"
+    bridge = "vmbr0 pve1 bridge active web&lt;b&gt;, dns 192.0.2.5/24 192.0.2.1 eno1"
     assert bridge in _text(page)  # without the template
     for column, usual in (("VMs/LXCs", True), ("Address", False), ("Gateway", False)):
         th = re.search(f'<th[^>]*data-column="{column}"[^>]*>', page)

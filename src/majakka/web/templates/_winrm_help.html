@@ -1,0 +1,55 @@
+{# How to let Majakka connect to WinRM on a host. "winrm": https, and problem, which is why
+   it did not work just now (WinRMProblem), if that is so. #}
+{% set edit = '/hosts/' ~ host.id ~ '/edit' %}
+<section class="card compact">
+  <details class="winrm-help"{% if winrm.problem %} open{% endif %}>
+    <summary>How to give Majakka access to WinRM</summary>
+    {% if winrm.problem == 'name' %}
+    <p>Majakka has to find the machine first. Correct the address in the <a href="{{ edit }}">settings of the host</a>, or use
+      its IP address there. If WinRM is not on yet, continue with these steps.</p>
+    {% elif winrm.problem == 'certificate' %}
+    <p>WinRM works, but its certificate is self-signed, is for another name, or has expired. Either give WinRM a certificate
+      that Majakka trusts, or select <strong>HTTPS, any certificate</strong> under Connection in the
+      <a href="{{ edit }}">settings of the host</a>. Majakka then cannot tell if another machine pretends to be this one.</p>
+    {% endif %}
+    {% if winrm.problem != 'certificate' %}
+    {% if winrm.https %}
+    <h3>Easiest: use HTTP</h3>
+    <p>This host is set to HTTPS, which Windows does not have on by default. HTTP takes less work, and Windows encrypts what
+      is sent over it.</p>
+    <ol>
+      <li>On <strong>{{ host.name }}</strong>, open PowerShell with <strong>Run as administrator</strong>, and run:
+        <pre><code>Enable-PSRemoting -SkipNetworkProfileCheck -Force</code></pre></li>
+      <li>In the <a href="{{ edit }}">settings of the host</a>, set Connection to
+        <strong>HTTP, encrypted by Windows (5985)</strong>.</li>
+      <li>Create the account again.</li>
+    </ol>
+    <h3>Or set up HTTPS</h3>
+    <ol>
+      <li>On <strong>{{ host.name }}</strong>, open PowerShell with <strong>Run as administrator</strong>, and run this. It makes a
+        self-signed certificate, and opens port 5986 in the firewall of Windows.
+        <pre><code>Enable-PSRemoting -SkipNetworkProfileCheck -Force
+$cert = New-SelfSignedCertificate -DnsName $env:COMPUTERNAME -CertStoreLocation Cert:\LocalMachine\My
+New-Item -Path WSMan:\localhost\Listener -Transport HTTPS -Address * -CertificateThumbPrint $cert.Thumbprint -Force
+New-NetFirewallRule -DisplayName 'WinRM over HTTPS' -Direction Inbound -Protocol TCP -LocalPort 5986 -Action Allow</code></pre></li>
+      <li>In the <a href="{{ edit }}">settings of the host</a>, set Connection to <strong>HTTPS, any certificate (5986)</strong>,
+        because Majakka cannot check a self-signed one.</li>
+      <li>Create the account again.</li>
+    </ol>
+    {% else %}
+    <ol>
+      <li>On <strong>{{ host.name }}</strong>, open PowerShell with <strong>Run as administrator</strong>, and run this. It turns WinRM on
+        and opens port 5985 in the firewall of Windows. Windows Server has it on by default.
+        <pre><code>Enable-PSRemoting -SkipNetworkProfileCheck -Force</code></pre></li>
+      <li>Create the account again.</li>
+    </ol>
+    {% endif %}
+    <h3>If it still does not connect</h3>
+    <ul>
+      <li>To see what WinRM listens on, run this on {{ host.name }}: <code>winrm enumerate winrm/config/listener</code></li>
+      <li>A firewall between Majakka and {{ host.name }} has to allow the TCP port too. If the network of the machine is
+        <strong>Public</strong>, Windows itself may only accept WinRM over HTTP from its own subnet.</li>
+    </ul>
+    {% endif %}
+  </details>
+</section>

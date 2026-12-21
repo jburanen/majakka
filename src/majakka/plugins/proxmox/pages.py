@@ -286,19 +286,17 @@ def storage(known: Known) -> PanelContent:
 
 
 def _users(state: NodeState) -> dict[str, list[str]]:
-    """By interface: the guests with a network card on it, such as "web (VLAN 10)". An interface
-    for a VLAN of a bridge, such as vmbr0.10, has the guests in that VLAN."""
+    """By interface: the names of the guests with a network card on it. An interface for a VLAN of
+    a bridge, such as vmbr0.10, has the guests in that VLAN."""
     found: dict[str, list[str]] = {}
     vlans = {i.vlan: i.iface for i in state.interfaces if i.vlan}
     for g in state.guests:
         if g.template:
             continue
         name = g.name or str(g.vmid)
-        for bridge, tags in _bridges(state, g).items():
-            found.setdefault(bridge, []).append(f"{name}{tags}")
         setup = state.setups.get(g.vmid)
         cards = {(nic.bridge, nic.vlan) for nic in setup.nics} if setup else set()
-        for iface in {vlans[c] for c in cards if c in vlans}:
+        for iface in {bridge for bridge, _ in cards} | {vlans[c] for c in cards if c in vlans}:
             found.setdefault(iface, []).append(name)
     return found
 

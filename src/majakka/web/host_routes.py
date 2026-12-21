@@ -18,6 +18,7 @@ from majakka.core.os_types import is_login, same_login
 from majakka.core.plugins.fields import FieldType
 from majakka.core.plugins.os_types import LINUX, OSTypeSpec
 from majakka.core.runtime import Runtime
+from majakka.core.transport.winrm import uses_https
 from majakka.web import render
 from majakka.web.host_key_routes import confirm_host_key
 from majakka.web.security import flash, require_page, verify_csrf
@@ -169,7 +170,11 @@ async def update_host(request: Request, host_id: str, _: Writer) -> Response:
 
 # ------------------------------------------------------------------ service account
 async def _bootstrap_page(
-    request: Request, host: Host, values: dict[str, Any], errors: list[str] | None = None
+    request: Request,
+    host: Host,
+    values: dict[str, Any],
+    errors: list[str] | None = None,
+    problem: str | None = None,
 ) -> Response:
     kind = _rt(request).bootstrap.kind(host) or ""
     return await render(
@@ -182,6 +187,9 @@ async def _bootstrap_page(
         longest=MAX_NAME[kind],
         needs_host_key=await _rt(request).bootstrap.needs_host_key(host),
         errors=errors or [],
+        winrm={"https": uses_https(host), "problem": problem}
+        if host.connection.transport == "winrm"
+        else None,
     )
 
 
@@ -220,7 +228,9 @@ async def bootstrap(request: Request, host_id: str, _: Writer) -> Response:
     except ValidationError as exc:
         return await _bootstrap_page(request, host, values, _messages(exc))
     except HostError as exc:
-        return await _bootstrap_page(request, host, values, exc.messages)
+        return await _bootstrap_page(
+            request, host, values, exc.messages, getattr(exc, "winrm", None)
+        )
     linux = _rt(request).bootstrap.kind(host) == "linux"
     without = " without sudo" if linux and not wanted.administrator else ""
     flash(
