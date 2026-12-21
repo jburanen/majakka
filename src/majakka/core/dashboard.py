@@ -245,7 +245,7 @@ class DashboardService:
 
     def panels(self, principal: Principal) -> dict[str, AvailablePanel]:
         """Every panel this user can see, on any page. Plugins that are not loaded have none."""
-        found = [AvailablePanel(CORE, "Majakka", s) for s in CORE_PANELS + HOST_PANELS]
+        found = [AvailablePanel(CORE, "Majakka Core", s) for s in CORE_PANELS + HOST_PANELS]
         for plugin_id, loaded in self._plugins.plugins.items():
             if principal.can_read(plugin_id):
                 m = loaded.instance.manifest
