@@ -234,9 +234,9 @@ tbody tr:hover { background: var(--hover); }
 .links li > div { min-width: 0; }
 .link-icon { display: inline-block; flex: none; width: 1.5rem; height: 1.5rem; object-fit: contain; }
 .link-icon.mono { background: currentColor; mask: var(--icon) center / contain no-repeat; }
-.icon-field { position: relative; }
-.icon-preview { position: absolute; right: 0; top: 0; color: var(--warn); font-size: .85rem; }
-.icon-preview .link-icon { display: block; width: 1.35rem; height: 1.35rem; color: var(--fg); }
+.icon-field { position: relative; padding-left: 2.1rem; } /* room for the icon */
+.icon-preview { position: absolute; left: 0; bottom: .75rem; line-height: 0; }
+.icon-note { position: absolute; right: 0; top: 0; color: var(--warn); font-size: .85rem; }
 .icon-list { position: absolute; z-index: 15; top: calc(100% + .25rem); right: 0; width: max(100%, 19rem); max-width: 90vw; max-height: 18rem; overflow-y: auto; padding: .25rem; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 .25rem 1.25rem var(--shadow); }
 .icon-list [role=option] { display: flex; align-items: center; gap: .7rem; padding: .35rem .5rem; border-radius: 4px; cursor: pointer; overflow-wrap: anywhere; }
 .icon-list [role=option]:hover, .icon-list [aria-selected=true] { background: var(--hover); }
@@ -246,7 +246,10 @@ tbody tr:hover { background: var(--hover); }
 .link-rows { margin: 0; padding: 0; list-style: none; }
 .link-row { display: flex; flex-wrap: wrap; align-items: end; gap: .5rem 1rem; padding: .75rem 0; border-bottom: 1px solid var(--line); }
 .link-row .field { flex: 1 1 12rem; margin: 0; }
-.link-row .actions { gap: .4rem; }
+.link-row > .icon-button { margin-bottom: .35rem; }
+.link-row [data-move-link] { margin: 0 -.35rem .75rem; padding: .15rem; line-height: 0; cursor: grab; touch-action: none; }
+.link-row.dragging { background: var(--hover); outline: 1px solid var(--accent); border-radius: 6px; }
+.link-row.dragging [data-move-link] { cursor: grabbing; }
 #panel-search { width: 18rem; max-width: 100%; margin-top: .75rem; }
 .picker { display: grid; grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr)); gap: .75rem; margin-top: .75rem; }
 .pick { display: flex; flex-direction: column; justify-content: flex-start; padding: .7rem .9rem; background: var(--bg); color: var(--fg); border: 1px solid var(--line); text-align: left; }

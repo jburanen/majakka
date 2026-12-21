@@ -6,16 +6,13 @@
 {% block head %}<script src="/static/links.js?v={{ asset_version }}" defer></script>{% endblock %}
 {% macro row(link) %}
 <li class="link-row">
+  {% call icon_button('grip', 'Drag to move, or use the arrow keys', look='quiet', type='button') %} data-move-link{% endcall %}
   <div class="field"><label><span>Text <span class="req">*</span></span><input type="text" name="text" value="{{ link.text }}" maxlength="100" placeholder="Wiki" autocomplete="off"></label></div>
   <div class="field"><label><span>Link <span class="req">*</span></span><input type="text" inputmode="url" name="url" value="{{ link.url }}" maxlength="2000" placeholder="https://wiki.example.com" autocomplete="off" spellcheck="false"></label></div>
   <div class="field"><label><span>Subtitle</span><input type="text" name="note" value="{{ link.note }}" maxlength="200" autocomplete="off"></label></div>
   <div class="field icon-field"><label><span>Icon</span><input type="text" name="icon" value="{{ link.icon }}" maxlength="100" placeholder="mdi-router" autocomplete="off" autocapitalize="none" spellcheck="false" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="icon-list"></label>
-    <span class="icon-preview" role="status"></span></div>
-  <div class="actions">
-    <button type="button" class="secondary" data-move="up" title="Move up" aria-label="Move up">&uarr;</button>
-    <button type="button" class="secondary" data-move="down" title="Move down" aria-label="Move down">&darr;</button>
-    {% call icon_button('delete', 'Remove this link', type='button') %} data-remove{% endcall %}
-  </div>
+    <span class="icon-preview"></span><span class="icon-note" role="status"></span></div>
+  {% call icon_button('delete', 'Remove this link', type='button') %} data-remove{% endcall %}
 </li>
 {% endmacro %}
 {% block content %}

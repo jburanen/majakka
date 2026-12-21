@@ -10,6 +10,11 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.1.42] - 2026-12-20
+
+### Changed
+- [core] Links are put in order by dragging them, or with the arrow keys, like panels and columns.
+
 ## [0.1.41] - 2026-12-20
 
 ### Added
