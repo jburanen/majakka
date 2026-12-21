@@ -18,7 +18,7 @@ reservations, and pings the addresses in use. Only IPv4.
 |---|---|
 | DHCP servers | Click the row of a server to see its scopes: the other panels are about that one, and name it in their titles. The arrow reads it again, and shows when that was last done |
 | Add a scope | Creates a scope on the chosen server, with its excluded addresses, router, DNS servers, DNS domain and DNS search list |
-| Server options | The DNS servers, DNS domain and DNS search list of the chosen server, for scopes that have none of their own |
+| Server options | The DNS servers, DNS domain and DNS search list of the chosen server, for scopes that have none of their own. The pencil changes one of them, on this server only: a failover partner keeps its own server options |
 | Scopes | The scopes of the chosen server, such as 192.0.2.0/24, with a bar of how full they are, how many of the addresses in use answer to ping, their DNS servers, routers, lease time and description. The partner in failover is a column to turn on. The power button under Active activates or deactivates a scope. Click a scope for its addresses, and to change it |
 | Options (page of a scope) | The DNS servers, DNS domain and DNS search list that the scope gives out, and whether they are its own or those of the server |
 | DHCP servers (page of a scope) | Those that have this scope. Click one to see its copy, and its pencil to change the scope there |
@@ -99,6 +99,7 @@ Pings are on by default. You can turn them off:
 | `msft-dhcp.add_reservation`, `msft-dhcp.remove_reservation` | yes | Adds or removes one reservation |
 | `msft-dhcp.edit_reservation`, `msft-dhcp.remove_addresses` | no | What the page of a scope uses |
 | `msft-dhcp.add_scope` | yes | Creates a scope with its options |
+| `msft-dhcp.server_option` | no | Sets the DNS servers, DNS domain or DNS search list of the server |
 | `msft-dhcp.enable_scope`, `msft-dhcp.disable_scope` | yes | Activates or deactivates a scope |
 | `msft-dhcp.edit_scope` | no | Changes the name, range, excluded addresses, lease time and options of a scope. Only what differs is set |
 | `msft-dhcp.copy_scope` | no | Makes a scope the same as on the failover partner. Runs on the server that is changed |

@@ -389,8 +389,10 @@ function Get-Seconds($time) {
     return [int64]$time.TotalSeconds
 }
 
+# Without a scope, those of the server.
 function Get-Option($scope, $id) {
-    foreach ($o in @(Get-DhcpServerv4OptionValue -ScopeId $scope)) {
+    $at = @{}; if ($scope) { $at.ScopeId = $scope }
+    foreach ($o in @(Get-DhcpServerv4OptionValue @at)) {
         if ($o.OptionId -eq $id) { foreach ($v in $o.Value) { "$v" } }
     }
 }
@@ -476,6 +478,7 @@ try {
 
 CHANGE = r"""
 $scope = $asked.scope
+$at = @{}; if ($scope) { $at.ScopeId = $scope }  # else the server itself
 
 function Get-Time($seconds) {
     if ($seconds) { [timespan]::FromSeconds($seconds) } else { [timespan]::MaxValue }
@@ -522,14 +525,22 @@ function Set-Search {
     })
     [int[]]$now = @(foreach ($v in @(Get-Option $scope 119)) { if ($v -match '^(0x[0-9a-f]+|\d+)$') { [int]$v } else { -1 } })
     if (($now -join ' ') -eq ($wanted -join ' ')) { return }
-    if (-not $wanted.Count) { Remove-DhcpServerv4OptionValue -ScopeId $scope -OptionId 119; return }
+    if (-not $wanted.Count) { Remove-DhcpServerv4OptionValue @at -OptionId 119; return }
     $known = @(Get-DhcpServerv4OptionDefinition -All | Where-Object { $_.OptionId -eq 119 -and -not $_.VendorClass })
     if (-not $known) {
         Add-DhcpServerv4OptionDefinition -OptionId 119 -Name 'Domain Search List' -Type Byte -MultiValued -Description 'DNS search list (RFC 3397)'
     } elseif ("$($known[0].Type)" -ne 'Byte' -or -not $known[0].MultiValued) {
         throw "Option 119 is defined as $($known[0].Type) on this server. For a DNS search list it has to be several Byte values."
     }
-    Set-DhcpServerv4OptionValue -ScopeId $scope -OptionId 119 -Value ([string[]]$wanted)
+    Set-DhcpServerv4OptionValue @at -OptionId 119 -Value ([string[]]$wanted)
+}
+
+function Set-ServerOption($id, $to, $value) {
+    [string[]]$now = @(Get-Option $null $id)
+    [string[]]$wanted = @($value | Where-Object { $_ })
+    if (($now -join ' ') -eq ($wanted -join ' ')) { return }
+    if ($wanted.Count) { $new = @{ $to = $value }; Set-DhcpServerv4OptionValue @new -Force }
+    else { Remove-DhcpServerv4OptionValue -OptionId $id }
 }
 
 # All of them as text, such as 192.0.2.20-192.0.2.29.
@@ -590,6 +601,14 @@ try {
             if ((Get-Seconds $now.LeaseDuration) -ne $asked.lease) { $new.LeaseDuration = Get-Time $asked.lease }
             if ($new.Count) { Set-DhcpServerv4Scope -ScopeId $scope @new }
             Set-Options
+        }
+        'server_option' {
+            switch ($asked.option) {
+                'dns' { Set-ServerOption 6 'DnsServer' $asked.dns }
+                'domain' { Set-ServerOption 15 'DnsDomain' $asked.domain }
+                'search' { Set-Search }
+                default { throw "Majakka does not change the option $($asked.option)." }
+            }
         }
         'enable_scope' { Set-DhcpServerv4Scope -ScopeId $scope -State Active }
         'disable_scope' { Set-DhcpServerv4Scope -ScopeId $scope -State InActive }

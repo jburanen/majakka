@@ -10,6 +10,12 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.1.57] - 2026-12-21
+
+### Added
+- [modular:msft_dhcp] 0.1.2: a pencil for each of the server options (DNS servers, DNS domain, DNS search list) opens a
+  page to change it on that server.
+
 ## [0.1.56] - 2026-12-21
 
 ### Added
