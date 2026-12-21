@@ -85,6 +85,7 @@ async def _form(
         os_types=rt.inventory.os_types.all(),
         users=users,
         can_bootstrap=host is not None and rt.bootstrap.supports(host),
+        shared=rt.domains.of(host) if host else None,
         is_login=is_login,
         same_login=same_login,
         needs_credentials=host is None or rt.inventory.needs_credentials(host),
@@ -185,6 +186,7 @@ async def _bootstrap_page(
         v=values,
         linux=kind == "linux",
         longest=MAX_NAME[kind],
+        accounts=_rt(request).bootstrap.domain_accounts(host),
         needs_host_key=await _rt(request).bootstrap.needs_host_key(host),
         errors=errors or [],
         winrm={"https": uses_https(host), "problem": problem}
@@ -204,7 +206,10 @@ def _bootstrap_host(request: Request, host_id: str) -> Host:
 async def bootstrap_form(request: Request, host_id: str, _: Writer) -> Response:
     host = _bootstrap_host(request, host_id)
     linux = _rt(request).bootstrap.kind(host) == "linux"
-    values = {"account": DEFAULT_ACCOUNT, "administrator": linux}
+    values: dict[str, Any] = {"account": DEFAULT_ACCOUNT, "administrator": linux, "kind": "local"}
+    known = _rt(request).bootstrap.domain_accounts(host)
+    if known and known[0].matches:
+        values |= {"kind": "domain", "same_as": known[0].host_id}
     return await _bootstrap_page(request, host, values)
 
 
@@ -220,11 +225,15 @@ async def bootstrap(request: Request, host_id: str, _: Writer) -> Response:
         "install_sudo": "install_sudo" in form,
         "take_over": "take_over" in form,
         "admin_username": str(form.get("admin_username", "")).strip(),
+        "kind": "domain" if form.get("kind") == "domain" else "local",
+        "domain_username": str(form.get("domain_username", "")).strip(),
+        "same_as": str(form.get("same_as", "")),
     }
-    secrets = {k: str(form.get(k, "")) for k in ("admin_password", "admin_ssh_key")}
+    typed = ("admin_password", "admin_ssh_key", "domain_password")
+    secrets = {k: str(form.get(k, "")) for k in typed}
     try:
         wanted = BootstrapRequest.model_validate({**values, **secrets})
-        await _rt(request).bootstrap.run(host_id, wanted)
+        saved = await _rt(request).bootstrap.run(host_id, wanted)
     except ValidationError as exc:
         return await _bootstrap_page(request, host, values, _messages(exc))
     except HostError as exc:
@@ -235,7 +244,9 @@ async def bootstrap(request: Request, host_id: str, _: Writer) -> Response:
     without = " without sudo" if linux and not wanted.administrator else ""
     flash(
         request,
-        f"Majakka created the account {wanted.account} on {host.name}{without} "
+        f"Majakka signs in on {host.name} with {saved.settings.get('username')} now."
+        if wanted.kind == "domain"
+        else f"Majakka created the account {wanted.account} on {host.name}{without} "
         "and signs in with it now.",
         "success",
     )

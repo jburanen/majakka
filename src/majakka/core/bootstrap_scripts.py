@@ -148,6 +148,49 @@ try {
 }
 """  # noqa: E501
 
+# Let an account of the domain sign in over WinRM ($Step 'remote'), take that back ('undo'), or make
+# it an administrator ('administrator'). Changes nothing in the domain itself.
+WINDOWS_DOMAIN_SCRIPT = r"""
+param([string]$Step, [string]$Account, [string]$Domain)
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+try {
+    $me = [Security.Principal.WindowsIdentity]::GetCurrent()
+    $admins = New-Object Security.Principal.SecurityIdentifier 'S-1-5-32-544'
+    if (-not (New-Object Security.Principal.WindowsPrincipal $me).IsInRole($admins)) {
+        throw 'The temporary login does not have administrator rights over WinRM.'
+    }
+    $machine = Get-CimInstance Win32_ComputerSystem
+    if (-not $machine.PartOfDomain) { throw 'This machine is not in a domain.' }
+    if ($machine.DomainRole -ge 4) {
+        throw 'This is a domain controller, which has no local groups. Give the account its rights in Active Directory, and leave the temporary login empty.'
+    }
+    if ($Domain -and $machine.Domain -ne $Domain) {
+        throw "This machine is in the domain $($machine.Domain), and the account was saved for $Domain."
+    }
+    try {
+        $sid = (New-Object Security.Principal.NTAccount $Account).Translate([Security.Principal.SecurityIdentifier])
+        $name = $sid.Translate([Security.Principal.NTAccount]).Value
+    } catch { throw "Windows cannot find the account $Account. Check its name and domain." }
+    if ($name -notlike '*\*' -or $name.Split('\')[0] -in $env:COMPUTERNAME, 'BUILTIN', 'NT AUTHORITY') {
+        throw "$name is not a domain account."
+    }
+
+    # Groups by SID: their names are translated. Remote Management Users may use WinRM.
+    $changed = 'no'
+    if ($Step -eq 'undo') {
+        Remove-LocalGroupMember -SID 'S-1-5-32-580' -Member $sid.Value
+    } else {
+        $group = if ($Step -eq 'administrator') { 'S-1-5-32-544' } else { 'S-1-5-32-580' }
+        try { Add-LocalGroupMember -SID $group -Member $sid.Value; $changed = 'yes' }
+        catch [Microsoft.PowerShell.Commands.MemberExistsException] { }
+    }
+    "majakka-done:${changed}:$name"
+} catch {
+    "majakka: $($_.Exception.Message)"
+}
+"""  # noqa: E501
+
 WINDOWS_CHECK = r"""
 $me = New-Object Security.Principal.WindowsPrincipal ([Security.Principal.WindowsIdentity]::GetCurrent())
 "$($me.IsInRole((New-Object Security.Principal.SecurityIdentifier 'S-1-5-32-544')))"

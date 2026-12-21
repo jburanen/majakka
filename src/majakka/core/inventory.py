@@ -99,6 +99,8 @@ class InventoryService:
         self.on_change: Callable[[], None] = lambda: None
         # With the id of a host whose login or address changed, or that was deleted.
         self.on_login_change: Callable[[str], None] = lambda _: None
+        # With the id of a host that has another password for the same account.
+        self.on_password_change: Callable[[str], None] = lambda _: None
         # With a host as it was, if its address or port changed, or it was deleted.
         self.on_moved: Callable[[Host], Awaitable[None]] = _nothing
         # What is known about a host now, for Host.facts.
@@ -237,6 +239,25 @@ class InventoryService:
             settings=settings,
         )
         return await self.update(host_id, spec)
+
+    async def set_password(self, hosts: list[Host], value: str) -> list[Host]:
+        """A new password for the account that all of these use. Returns those that have it now:
+        not the ones that got another login meanwhile."""
+        saved = []
+        async with self._changing:
+            for h in hosts:
+                now, ref = self._own.get(h.id), f"{HOST_PREFIX}{h.id}.password"
+                if (
+                    now
+                    and now.connection == h.connection
+                    and now.secret_refs.get("password") == ref
+                ):
+                    self._vault.put(ref, value)
+                    self.on_password_change(h.id)
+                    saved.append(now)
+        for h in saved:
+            await self._audit.record("host.edit", h.id, changed_settings=["password"])
+        return saved
 
     async def set_secret(self, host: Host, name: str, value: str) -> Host:
         """Save a secret that a plugin made on the host, such as an API token. Not for the

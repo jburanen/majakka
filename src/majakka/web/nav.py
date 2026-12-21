@@ -55,7 +55,10 @@ SETTINGS_NAV = (
     SettingsGroup("Basics", (SettingsItem("General", "/settings/general"),)),
     SettingsGroup(
         "Security",
-        (SettingsItem("Authentication", "/settings/auth"),),
+        (
+            SettingsItem("Authentication", "/settings/auth"),
+            SettingsItem("Domain accounts", "/settings/domain-accounts"),
+        ),
     ),
     SettingsGroup("Network", (SettingsItem("Reverse proxy", "/settings/proxy"),)),
 )

@@ -10,6 +10,19 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.1.38] - 2026-12-20
+
+### Added
+- [core] Windows hosts can use a domain account that exists already. With the login of a temporary administrator,
+  Majakka gives it access on the host: remote management, and the local Administrators group if you choose that. Without
+  one, it only checks that the account works. A domain account that Majakka uses on one host is offered for the next ones
+  in the same domain.
+- [core] **Settings → Domain accounts** changes the password of a Windows domain account for all hosts that use it at
+  once, after trying it on one of them.
+
+### Changed
+- [core] Rings are in the middle of their panel, with as much space above as below.
+
 ## [0.1.37] - 2026-12-20
 
 ### Changed

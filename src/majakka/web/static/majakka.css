@@ -287,6 +287,8 @@ button:disabled { opacity: .55; }
 /* Panels with graphs never scroll, see needs in dashboard.js. Their tooltips may stick out. */
 .panel.graphs, .graphs .panel-body { overflow: visible; }
 .graphs .panel-body { min-height: 0; }
+/* As much space above a ring as below it. */
+.graphs .panel-body:has(.ring) { display: flex; flex-direction: column; justify-content: safe center; }
 .panel.graphs:hover { z-index: 1; }
 .ring { display: flex; align-items: center; justify-content: center; gap: 1rem; }
 .ring svg { flex: none; }

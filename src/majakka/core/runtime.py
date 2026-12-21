@@ -12,6 +12,7 @@ from majakka.core.auth.service import AuthService
 from majakka.core.bootstrap import BootstrapService
 from majakka.core.dashboard import DashboardService
 from majakka.core.db import Database
+from majakka.core.domain_accounts import DomainAccounts
 from majakka.core.events import EventBus, PluginEvents
 from majakka.core.facts import known_facts
 from majakka.core.host_keys import HostKeyService, endpoint
@@ -69,6 +70,7 @@ class Runtime:
     plugin_switch: PluginSwitch
     host_refresh: HostRefresh
     plugin_refresh: PluginRefresh
+    domains: DomainAccounts
 
     @classmethod
     def build(cls, settings: Settings) -> Runtime:
@@ -140,6 +142,7 @@ class Runtime:
         inventory.facts = partial(known_facts, access=access, pings=pings)
         transports.observe = access.observe
         inventory.on_login_change = access.forget
+        inventory.on_password_change = access.password_changed
         host_keys.on_change = access.keys_changed
 
         async def forget_keys(old: Host) -> None:
@@ -160,7 +163,10 @@ class Runtime:
         system.on_reschedule = host_refresh.rescheduled
         plugin_refresh = PluginRefresh(db, audit, plugins, host_use, inventory, jobs, system)
         host_refresh.after = plugin_refresh.with_hosts
-        bootstrap = BootstrapService(inventory, transports, host_keys, activity, access)
+        domains = DomainAccounts(inventory, access, transports)
+        bootstrap = BootstrapService(
+            inventory, transports, host_keys, activity, access, secrets, domains
+        )
 
         async def first_read(host: Host) -> None:
             await access.read_facts(host)  # first: plugins get these with the host
@@ -194,6 +200,7 @@ class Runtime:
             PluginSwitch(db, audit, plugins, inventory, jobs, settings.plugins),
             host_refresh,
             plugin_refresh,
+            domains,
         )
 
     async def start(self) -> None:

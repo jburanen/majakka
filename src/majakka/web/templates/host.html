@@ -77,8 +77,11 @@
       {% if k.service_account and needs_credentials %}
       <div class="inline" role="radiogroup" aria-label="Account">
         <label><input type="radio" name="{{ k.id }}.credentials" value="now" {% if not v.later %}checked{% endif %}> Use an existing account</label>
-        <label><input type="radio" name="{{ k.id }}.credentials" value="later" {% if v.later %}checked{% endif %}> Create a service account for Majakka <small class="muted">with a temporary administrator login, in the next step</small></label>
+        <label><input type="radio" name="{{ k.id }}.credentials" value="later" {% if v.later %}checked{% endif %}> {% if k.service_account == 'windows' %}Set up an account for Majakka <small class="muted">a new local one, or a domain account, in the next step</small>{% else %}Create a service account for Majakka <small class="muted">with a temporary administrator login, in the next step</small>{% endif %}</label>
       </div>
+      {% endif %}
+      {% if shared and k.id == host.os_type and shared.hosts | length > 1 %}
+      <p class="help">{{ shared.name }} is used on {{ shared.hosts | length }} hosts. <a href="/settings/domain-accounts">Change its password for all of them</a> at once.</p>
       {% endif %}
       <div class="fields">{% for f in k.fields %}{{ type_field(k, f) }}{% endfor %}</div>
     </fieldset>

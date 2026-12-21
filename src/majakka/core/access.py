@@ -48,6 +48,10 @@ $os = Get-CimInstance Win32_OperatingSystem
 "CAPTION='$($os.Caption)'"
 $v = Get-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion'
 "RELEASE='$(if ($v.DisplayVersion) { $v.DisplayVersion } else { $v.ReleaseId })'"
+$t = Get-ItemProperty 'HKLM:\\SYSTEM\\CurrentControlSet\\Services\\Tcpip\\Parameters'
+"DOMAIN='$($t.Domain)'"
+$me = [Security.Principal.WindowsIdentity]::GetCurrent().Name
+"ACCOUNT='$(if ($me.Split('\\')[0] -ne $env:COMPUTERNAME) { $me })'"
 """,
 }
 MAX_OS = 60  # characters
@@ -96,6 +100,10 @@ class Known(BaseModel):
     uptime: Uptime | None = None
     os: str = ""  # such as "Ubuntu 24.04"
     os_type: str = ""  # that of the host when ``os`` was read, which decides how
+    # Windows, if Majakka's account there is a domain account: its name as DOMAIN\\user, and the
+    # DNS name of the machine's domain.
+    domain_account: str = ""
+    domain: str = ""
 
 
 Check = Literal["login", "sudo"]
@@ -169,6 +177,11 @@ class AccessMonitor:
         # Read as another type of host. From before that was kept, it was read the usual way.
         same = known.os_type == host.os_type or (not known.os_type and not self._read_os(host))
         return known.os if same else ""
+
+    def domain_account(self, host: Host) -> tuple[str, str]:
+        """Its name and the domain of the host, if Majakka signs in with a domain account."""
+        known = self._current(host)
+        return (known.domain_account, known.domain) if known else ("", "")
 
     def _read_os(self, host: Host) -> str:
         """The command of the OS type for this, if it has one."""
@@ -257,6 +270,13 @@ class AccessMonitor:
         self._known.pop(host_id, None)
         self._save(host_id)
 
+    def password_changed(self, host_id: str) -> None:
+        """The same account has another password. What else is known about the host stays."""
+        self._changes[host_id] = self._changes.get(host_id, 0) + 1
+        if known := self._known.get(host_id):
+            self._known[host_id] = known.model_copy(update={"login": None, "sudo": None})
+            self._save(host_id)
+
     def _save(self, host_id: str) -> None:
         # In the background: a sign-in must not wait for this, or fail because of it.
         task = asyncio.create_task(self._write(host_id))
@@ -343,6 +363,10 @@ async def _read_facts(transport: Transport, host: Host, read_os: str) -> dict[st
     if up := re.match(r"\s*(\d{1,10})(?:\.\d+)?\b", done.stdout):
         facts["uptime"] = Uptime(seconds=int(up[1]), checked_at=datetime.now(UTC))
     os = os_name(done.stdout)
+    if host.connection.transport == "winrm" and up:
+        found = _pairs(done.stdout)
+        account = found.get("ACCOUNT", "")
+        facts |= {"domain_account": account, "domain": found.get("DOMAIN", "") if account else ""}
     if read_os:
         try:
             async with asyncio.timeout(TIMEOUT):
@@ -356,8 +380,8 @@ async def _read_facts(transport: Transport, host: Host, read_os: str) -> dict[st
     return facts
 
 
-def os_name(text: str) -> str:
-    """A short name with the version, such as "Ubuntu 24.04" or "Windows 11 26H2"."""
+def _pairs(text: str) -> dict[str, str]:
+    """The lines as in os-release: NAME="value"."""
     found: dict[str, str] = {}
     for line in text.splitlines():
         key, is_pair, value = line.strip().partition("=")
@@ -366,6 +390,12 @@ def os_name(text: str) -> str:
                 found[key] = " ".join(shlex.split(value))
             except ValueError:  # quotes that do not match
                 continue
+    return found
+
+
+def os_name(text: str) -> str:
+    """A short name with the version, such as "Ubuntu 24.04" or "Windows 11 26H2"."""
+    found = _pairs(text)
     if caption := found.get("CAPTION"):
         # Without the edition. The name of a server version already says which one it is.
         windows = re.search(r"Windows (Server )?\d[\d.]*( R2)?", caption)

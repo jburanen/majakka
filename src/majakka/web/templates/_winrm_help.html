@@ -22,7 +22,7 @@
         <pre><code>Enable-PSRemoting -SkipNetworkProfileCheck -Force</code></pre></li>
       <li>In the <a href="{{ edit }}">settings of the host</a>, set Connection to
         <strong>HTTP, encrypted by Windows (5985)</strong>.</li>
-      <li>Create the account again.</li>
+      <li>Set up the account again.</li>
     </ol>
     <h3>Or set up HTTPS</h3>
     <ol>
@@ -34,14 +34,14 @@ New-Item -Path WSMan:\localhost\Listener -Transport HTTPS -Address * -Certificat
 New-NetFirewallRule -DisplayName 'WinRM over HTTPS' -Direction Inbound -Protocol TCP -LocalPort 5986 -Action Allow</code></pre></li>
       <li>In the <a href="{{ edit }}">settings of the host</a>, set Connection to <strong>HTTPS, any certificate (5986)</strong>,
         because Majakka cannot check a self-signed one.</li>
-      <li>Create the account again.</li>
+      <li>Set up the account again.</li>
     </ol>
     {% else %}
     <ol>
       <li>On <strong>{{ host.name }}</strong>, open PowerShell with <strong>Run as administrator</strong>, and run this. It turns WinRM on
         and opens port 5985 in the firewall of Windows. Windows Server has it on by default.
         <pre><code>Enable-PSRemoting -SkipNetworkProfileCheck -Force</code></pre></li>
-      <li>Create the account again.</li>
+      <li>Set up the account again.</li>
     </ol>
     {% endif %}
     <h3>If it still does not connect</h3>
