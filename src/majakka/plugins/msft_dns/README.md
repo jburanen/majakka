@@ -25,7 +25,7 @@ more, each shows its own copy.
 | Zones | The zones of the chosen server, and how many of the entries that are pinged answer. The buttons above it show only forward or reverse zones, or forwarders. Click a zone for its entries |
 | DNS servers (page of a zone) | Those that have this zone. Click one to see its copy |
 | Add an entry (page of a zone) | Adds an entry on the chosen server |
-| Delete zone (page of a zone) | Deletes the zone with all of its entries, after a question |
+| Delete zone (page of a zone) | Deletes the zone with all of its entries on the chosen server, after a question. If the zone is in Active Directory, that syncs the deletion to the other DNS servers that have it |
 | Entries (page of a zone) | The entries, to change with the pencil or remove with the bin. Select rows to remove several |
 
 On the dashboard, Zones follows DNS servers too. Or enter a server in its settings, to always show that one. You can add
@@ -51,7 +51,8 @@ hidden. What is hidden is not pinged. It stays on the server, and is still remov
 
 ## Ping
 
-Majakka itself sends the pings, not the DNS server, about once a minute. The power button of an entry
+Majakka itself sends the pings, not the DNS server: once a minute, unless you set another **Ping interval in seconds** in
+the settings of the plugin. New entries are pinged within seconds, also with a long interval. The power button of an entry
 shows the result, with more in its tooltip:
 
 - green: it answers
@@ -81,7 +82,7 @@ In Zones, the power button only says whether pings are on for the zone. Next to 
 | `msft-dns.add_entry`, `msft-dns.remove_entry` | yes | Adds or removes one entry |
 | `msft-dns.edit_entry`, `msft-dns.remove_entries` | no | What the page of a zone uses |
 | `msft-dns.add_zone` | yes | Creates a primary zone |
-| `msft-dns.remove_zone` | no | Removes a zone with its entries |
+| `msft-dns.remove_zone` | no | Removes a zone with its entries from the server. Active Directory syncs that to the others |
 | `msft-dns.open` | no | The pencil. Changes nothing |
 | `msft-dns.ping_on`, `msft-dns.ping_off` | no | Changes what Majakka pings, and nothing on the server |
 

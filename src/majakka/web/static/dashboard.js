@@ -773,9 +773,11 @@
       viewOf(panel)[button.dataset.page] = button.value;
       load(panel);
     } else if ("sort" in button.dataset) {
-      const number = button.closest("table").dataset.tableId.split("/").at(-1);
+      const id = button.closest("table").dataset.tableId;
       const down = button.closest("th").getAttribute("aria-sort") === "ascending";
-      setView(panel, `sort.${number}`, (down ? "-" : "+") + button.dataset.sort, 0);
+      const sort = (down ? "-" : "+") + button.dataset.sort;
+      window.majakka.saveSort(id, sort);
+      setView(panel, `sort.${id.split("/").at(-1)}`, sort, 0);
     } else if ("clear" in button.dataset) {
       const number = button.closest("[data-table]").dataset.table;
       ticksOf(panel, number).clear();
@@ -790,6 +792,14 @@
       if (on) for (const key of JSON.parse(button.dataset.keys)) keys.add(key);
       showTicks(panel);
       setView(panel, `pick.${number}`, on ? button.dataset.pick : "", 0);
+    }
+  });
+  // "Reset to default" in the menu of the columns.
+  window.addEventListener("majakka:unsorted", ({ detail: id }) => {
+    for (const panel of panels()) {
+      if (!panel.querySelector(`table[data-table-id="${CSS.escape(id)}"]`)) continue;
+      delete viewOf(panel)[`sort.${id.split("/").at(-1)}`];
+      load(panel);
     }
   });
   grid.addEventListener("submit", (e) => {

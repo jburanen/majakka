@@ -20,7 +20,7 @@ class MyPlugin(Plugin):
         author="Your name",  # required, shown on the Plugins page
         source_url="https://github.com/example/my-plugin",  # optional, see "README and source"
         tier=PluginTier.MODULAR,  # CORE is only for plugins that ship with Majakka
-        api_version="7.0",  # PLUGIN_API_VERSION this was written for
+        api_version="7.1",  # PLUGIN_API_VERSION this was written for
         requires=[],  # other plugin ids that must load first
         uses_hosts=True,  # only if it works with hosts
         default_tag="my-tag",  # optional, see "Using hosts"
@@ -70,9 +70,9 @@ the Plugins page.
 ## The settings page
 
 Every plugin has a page under **Plugins → Settings**, also without any settings. It has the categories **Summary**,
-**Hosts and Refresh**, and those of the settings of the plugin. Users can choose another icon there. The summary
-shows the `description`, the `author`, the full `source_url` and all `actions` with their
-descriptions, so write those for users. The Plugins page shows the author too, or "core" for
+**Hosts and Refresh** and **Actions Provided**, and below a line those of the settings of the plugin. Users can choose
+another icon there. The summary shows the `description`, the `author` and the full `source_url`, and Actions Provided
+all `actions` with their descriptions, so write those for users. The Plugins page shows the author too, or "core" for
 plugins that ship with Majakka as core.
 
 A plugin can have settings of its own there, for all users:
@@ -92,6 +92,8 @@ if self.ctx.settings().get("ping"):
 ```
 
 `category` is the title of the category that a setting is in. Without one, it is in "General".
+
+A text or number field can have `presets`, links below it that fill it in: `presets={"1m": 60, "1h": 3600}`.
 
 Majakka draws the fields, checks the input, saves it and logs changes in the audit log. The types are those
 under [OS types](#os-types), without the secrets and `when`. A setting without a value or default is left out of
@@ -280,7 +282,7 @@ answers, use `host.facts["ping"]`.
 
 ## A page in the sidebar
 
-With `sidebar=True` the plugin gets an entry in the sidebar, under its long name, or the short one if that does not fit. It can be hidden there with the eye on the **Plugins** page. Its
+With `sidebar=True` the plugin gets an entry in the sidebar, under its long name, or the short one if that does not fit. It can be hidden there with the eye on the **Plugins** page, or by editing the sidebar, both for all users. Its
 page shows all the plugin's [panels](#dashboard-panels), so it needs at least one. Use
 it if people will open the plugin often. Users can customize that page as they do their dashboard,
 each for themselves: move, resize, remove and add its panels, also more than once with `multiple`, with their
@@ -515,7 +517,7 @@ pages them, and sends only the visible rows to the browser.
 status=HealthStatus.WARNING)]` adds a button next to those in `select`. It shows and selects only the rows with these
 keys, and a second click undoes that. Leave it out while there are no such rows.
 
-**Sorting:** users can sort every table by clicking the title of a column. Until then, the rows are in
+**Sorting:** users can sort every table by clicking the title of a column, and Majakka keeps that for each user. Until then, the rows are in
 your order. If they are sorted by a column, its title has the arrow from the start. Use numbers and `datetime`s rather than text for what they are, and dots sort from good to bad.
 
 **Selecting rows:** give a `Table` buttons in `select`, and a unique key for each row in

@@ -7,7 +7,8 @@
    majakka.js puts the columns in the order of the user ("data-order"): each row needs a cell for
    every column, in the usual order.
    A click on a title sorts the rows: majakka.js does that, by the text of the cells, or data-sort
-   on a <td> if that says it better. The tables of panels are sorted by the server, and have
+   on a <td> if that says it better. How the user sorted a table is kept ("data-sorted"), so it is
+   sorted that way again. The tables of panels are sorted by the server, and have
    "sort": the title of the column, after "+" or "-" for the direction. Other tables give the
    order that their rows are in as "sort". #}
 {% macro table_head(id, columns, hidden=[], ticks=false, looks=[], sort='') %}
@@ -15,7 +16,7 @@
 {% set choice = chosen.shown or {} %}
 {% set cols = table_columns(columns, hidden, choice, 1 if ticks else 0) %}
 {% set choose = cols | selectattr('can_hide') | list | length > 1 %}
-<table data-table-id="{{ id }}" data-choice="{{ choice | tojson | forceescape }}"{% if chosen.order %} data-order="{{ chosen.order | tojson | forceescape }}"{% endif %} class="
+<table data-table-id="{{ id }}" data-choice="{{ choice | tojson | forceescape }}"{% if chosen.order %} data-order="{{ chosen.order | tojson | forceescape }}"{% endif %}{% if chosen.sort %} data-sorted="{{ chosen.sort }}"{% endif %} class="
   {%- for c in cols if not c.shown %}{{ ' ' if not loop.first }}hide-{{ c.place }}{% endfor %}">
   <thead><tr>
     {%- if ticks %}<th class="tick"><input type="checkbox" data-select-all aria-label="Select all on this page"></th>{% endif %}

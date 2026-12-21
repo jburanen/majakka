@@ -250,16 +250,17 @@ def _answers(s: Server, z: Zone, pings: Pings) -> Cell | str | None:
     return Cell(text=f"{states.count(True)} of {len(states)}", status=status)
 
 
+# What deleting a zone in Active Directory leads to.
+SYNCED = "Active Directory will sync the deletion to the other DNS servers that have this zone."
+
+
 def _zone_warning(z: Zone, server: str) -> str:
     text = f"Delete the zone {z.name} from {server}"
     if z.entries:
         text += f", with {count(len(z.entries), 'entry', 'entries')}"
     text += "?"
     if z.integrated:
-        text += (
-            " It is replicated by Active Directory, so it is deleted from all DNS servers that "
-            "have it."
-        )
+        text += f" {SYNCED}"
     if z.integrated and z.kind == "Primary":
         text += " If a domain uses this zone, its computers can no longer find that domain."
     return f"{text} Majakka cannot undo this."
@@ -464,9 +465,12 @@ def entries(s: Server, z: Zone, pings: Pings, busy: bool) -> PanelContent:
 
 
 def delete_zone(s: Server, z: Zone) -> PanelContent:
-    where = "every DNS server that has it" if z.integrated else s.name
     what = f" and its {count(len(z.entries), 'entry', 'entries')}" if z.entries else ""
-    text = f"This deletes {z.name}{what} from {where}. It cannot be undone."
+    blocks: list[Block] = [
+        Text(text=f"This deletes {z.name}{what} on {s.name}. It cannot be undone.")
+    ]
+    if z.integrated:
+        blocks.append(Text(text=SYNCED, hint=True))
     button = Button(
         action="remove_zone",
         label="Delete zone",
@@ -474,7 +478,7 @@ def delete_zone(s: Server, z: Zone) -> PanelContent:
         confirm=_zone_warning(z, s.name),
         params={"host": s.host.id, "zone": z.name},
     )
-    return PanelContent(blocks=[Text(text=text, status=CRITICAL), Buttons(items=[button])])
+    return PanelContent(blocks=[*blocks, Buttons(items=[button])])
 
 
 def _entry_fields(e: Entry | None, ping: bool | None) -> list[InputField]:
