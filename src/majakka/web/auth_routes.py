@@ -124,7 +124,9 @@ async def oidc_login(request: Request, provider_id: int, next: str = "/") -> Res
     request.session["login_next"] = safe_next(next)
     redirect_uri = f"{rt.auth.base_url}/auth/oidc/{rec.id}/callback"
     try:
-        return await client.authorize_redirect(request, redirect_uri)  # type: ignore[no-any-return]
+        # authlib has types for it from 1.10 on, and none before.
+        redirect: Response = await client.authorize_redirect(request, redirect_uri)
+        return redirect
     except Exception as exc:  # noqa: BLE001 - IdP unreachable or misconfigured
         log.warning("auth.oidc_unavailable", provider=rec.id, error=repr(exc))
         flash(request, f"{rec.name} is not reachable right now.", "error")
