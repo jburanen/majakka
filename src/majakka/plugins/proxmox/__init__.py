@@ -54,6 +54,9 @@ FRESH = 10  # seconds that what was read is recent enough for the page
 JUST = 5  # seconds in which a job that a button started should have begun
 READ_TIMEOUT = 60
 AT_ONCE = 4  # guests of a host that start or stop at the same time
+# Its /etc/os-release is that of Debian.
+READ_OS = """v=$(dpkg-query -W -f='${Version}' pve-manager) &&
+printf 'NAME="Proxmox VE"\\nVERSION_ID="%s"\\n' "$v\""""
 MAX_GUESTS = 500  # in one action
 # Action -> what it is in the API, what to say meanwhile, and whether the guest runs afterwards
 # (None: it has to run before).
@@ -95,13 +98,13 @@ class ProxmoxPlugin(Plugin):
         long_name="Proxmox VE",
         icon='<path d="M4 6l5.5 6L4 18M20 6l-5.5 6L20 18M8.5 5L12 8.8 15.5 5M8.5 19l3.5-3.8 '
         '3.5 3.8"/>',
-        version="0.1.1",
+        version="0.1.2",
         author="Majakka contributors",
         source_url="https://github.com/jburanen/majakka/tree/main/src/majakka/plugins/proxmox",
         description="See the virtual machines, containers, storage and networks of Proxmox VE, "
         "and start, stop and restart guests.",
         tier=PluginTier.MODULAR,
-        api_version="6.7",
+        api_version="6.8",
         uses_hosts=True,
         refresh=RefreshSpec(action="list"),
         sidebar=True,
@@ -112,6 +115,7 @@ class ProxmoxPlugin(Plugin):
                 description="Majakka uses the Proxmox VE API. SSH is to set that up, and for apt.",
                 transport="ssh",
                 service_account="linux",
+                read_os=READ_OS,
                 fields=[
                     *LINUX.fields,
                     InputField(
@@ -194,7 +198,7 @@ class ProxmoxPlugin(Plugin):
             _panel(
                 "nodes",
                 "Proxmox hosts",
-                "The version, uptime and load of each Proxmox VE host.",
+                "The version, uptime and number of guests of each Proxmox VE host.",
                 min_width=400,
                 width=6,
                 height=2,

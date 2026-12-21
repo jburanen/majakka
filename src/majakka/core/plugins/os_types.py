@@ -40,10 +40,17 @@ class OSTypeSpec(BaseModel):
     # transport of that type, and its fields for the login: start with ``[*LINUX.fields, ...]``.
     service_account: Literal["linux", "windows"] | None = None
     fields: list[InputField] = Field(default_factory=list)
+    # How Majakka finds out the name and version of the OS, if /etc/os-release or Windows itself
+    # does not say it right. A command for the shell of the host, without sudo, that prints lines
+    # like in os-release: NAME="Proxmox VE" and VERSION_ID="9.1.2". Core runs it along with its
+    # own check of the host, and tells everyone the result: host.facts["os"]. It changes nothing.
+    read_os: str = ""
 
     @model_validator(mode="after")
     def _consistent(self) -> OSTypeSpec:
         check_fields(self.fields)
+        if self.read_os and self.transport not in ("ssh", "winrm"):
+            raise ValueError("read_os needs the transport ssh or winrm")
         if self.service_account:
             transport, names = _ACCOUNT_FIELDS[self.service_account]
             if self.transport != transport or not names <= {f.name for f in self.fields}:

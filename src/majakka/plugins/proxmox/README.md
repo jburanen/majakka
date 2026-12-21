@@ -44,12 +44,20 @@ needed. SSH still is, for the certificate.
 If the API refuses the token, Majakka does not replace it by itself: somebody may have deleted it
 on purpose. Use the key in the row of the host to create a new one.
 
+## The version
+
+Proxmox VE says in `/etc/os-release` that it is Debian. This plugin therefore tells Majakka how to read the
+name and version on hosts with the OS type Proxmox: from the package `pve-manager`. Majakka does that along
+with its own check of the host, so the Hosts page, the dashboard and all plugins show the same, such as
+Proxmox VE 9.1.2. After an upgrade, it changes with the next refresh of the hosts, or when you test the access of the
+host on the Hosts page.
+
 ## The page
 
 | Panel | What it does |
 |---|---|
 | Virtual machines, Containers | Rings with how many are running and stopped, without templates. Click a part to see only those guests in the table, and again to see all. With a part chosen in both rings, the table shows both |
-| Proxmox hosts | Version, uptime, CPU and memory of each host, and why it could not be read if that failed. Buttons refresh it, and create a new API token |
+| Proxmox hosts | Version (the one on the Hosts page), uptime, and how many virtual machines and containers run on each host, such as 17 (of 27), and why it could not be read if that failed. Buttons refresh it, and create a new API token |
 | Virtual machines and containers | All guests, with buttons to start, shut down and restart each one. Or select several. **Force stop** is for guests that do not react |
 | Storage | The storage of each host, and how full it is: yellow from 80%, red from 90% |
 | Networking | The bridges, bonds and other interfaces of each host, with addresses and ports |

@@ -113,11 +113,16 @@
   const nameOf = (figure, chart) => chart.title || figure.closest(".panel").querySelector("h2").textContent;
   const RING = 140; // pixels
   const SMALLEST_RING = 72;
+  const EASY_RING = 100; // it does not get smaller than this only to show more parts
   const AXES = 170; // the height of the other charts
   const LOWEST_AXES = 90;
   const drawn = new WeakMap(); // figure -> {width, minWidth, height, minHeight, now}; now: its height
-  // Parts of a total. If the chart is a filter, its parts and the legend are buttons.
-  const drawRing = (figure, plot, width, chart, cut) => {
+  const LEAST = 4; // parts of a ring that are always shown: any others are folded into the last one
+  const COLORS = 8;
+  const OTHERS = "!"; // see chosen_keys() in core/plugins/panels.py
+  // Parts of a total. If the chart is a filter, its parts and the legend are buttons. It shows as
+  // many parts as fit in ``room`` pixels of height, and adds up the others in one more.
+  const drawRing = (figure, plot, width, chart, cut, room = RING) => {
     const panel = figure.closest(".panel");
     const values = chart.series[0].values.map((v) => v ?? 0);
     const total = values.reduce((a, b) => a + b, 0);
@@ -129,23 +134,79 @@
     const around = 2 * Math.PI * r;
     const ring = html("div", "ring", null, plot);
     const root = svg("svg", { width: SMALLEST_RING, height: SMALLEST_RING, viewBox: `0 0 ${size} ${size}`, role: "img" }, ring);
-    root.setAttribute("aria-label", `${nameOf(figure, chart)}: ${chart.labels.map((l, i) => `${l} ${number.format(values[i])}`).join(", ")}`);
+    const pressed = (part) => Boolean(chosen) && (part.rest
+      ? chosen.startsWith(`${OTHERS}\n`) || part.rest.includes(chosen)
+      : chosen === part.key);
+    // After a resize, some of the chosen others can have a part of their own.
+    const but = chosen?.startsWith(`${OTHERS}\n`) ? chosen.split("\n") : null;
+    const isOff = (part) => Boolean(chosen) && !pressed(part) && !(but && !part.rest && !but.includes(part.key));
+    const choose = (part) => setView(panel, chart.filter, pressed(part) ? "" : part.value, 0);
+    // The first ones, and the others as one, with ``lines`` in all.
+    const partsFor = (lines) => {
+      const all = chart.labels.map((label, i) => ({
+        label, value: chart.keys[i], key: chart.keys[i], segment: chart.keys[i], n: values[i], color: `var(--series-${i + 1})`,
+      }));
+      if (all.length <= Math.min(lines, COLORS)) return all;
+      const shown = all.slice(0, Math.min(lines - 1, COLORS));
+      const rest = all.slice(shown.length);
+      return [...shown, {
+        label: `${rest.length} other${rest.length > 1 ? "s" : ""}`, n: rest.reduce((sum, p) => sum + p.n, 0),
+        value: [OTHERS, ...shown.map((p) => p.key)].join("\n"), segment: OTHERS, rest: rest.map((p) => p.key), color: "var(--muted)",
+      }];
+    };
     const middle = { cx: size / 2, cy: size / 2, r, "stroke-width": thick };
     if (!total) svg("circle", { ...middle, class: "track" }, root);
     const legend = html("div", "legend", null, ring);
     const tip = html("div", "tip", null, plot);
     tip.hidden = true;
-    const parts = values.filter((v) => v > 0).length;
+    const list = (parts, columns) => {
+      legend.replaceChildren();
+      legend.style.gridTemplateRows = `repeat(${Math.ceil(parts.length / columns)}, auto)`;
+      for (const part of parts) {
+        const item = html(clickable ? "button" : "span", isOff(part) ? "off" : "", null, legend);
+        html("i", "swatch", null, item).style.background = part.color;
+        html("span", "", part.label, item);
+        html("span", "count", number.format(part.n), item);
+        if (!clickable) continue;
+        item.type = "button";
+        item.dataset.segment = part.segment;
+        item.setAttribute("aria-pressed", String(pressed(part)));
+        item.addEventListener("click", () => choose(part));
+      }
+      // The legend is on the right, and the ring gets the space that is left.
+      ring.classList.add("measuring");
+      const beside = Math.ceil(legend.getBoundingClientRect().width) + parseFloat(getComputedStyle(ring).columnGap);
+      ring.classList.remove("measuring");
+      const now = clamp(width - beside, SMALLEST_RING, RING);
+      root.setAttribute("width", now);
+      return { parts, columns, beside, high: legend.offsetHeight };
+    };
+    // More than the least only if that needs no more height than there is, and leaves the ring its size.
+    const least = list(partsFor(LEAST), 1);
+    const wide = Math.max(least.beside, width - EASY_RING);
+    let best = least;
+    for (const columns of [1, 2]) {
+      const space = columns === 1 ? wide : width - RING;
+      for (let lines = COLORS + 1; lines > LEAST; lines--) {
+        const parts = partsFor(lines);
+        if (parts.length <= best.parts.length) break;
+        const found = list(parts, columns);
+        if (found.high <= room && found.beside <= space) {
+          best = found;
+          break;
+        }
+      }
+    }
+    const { parts, beside, high } = list(best.parts, best.columns);
+    root.setAttribute("aria-label", `${nameOf(figure, chart)}: ${parts.map((p) => `${p.label} ${number.format(p.n)}`).join(", ")}`);
+    const visible = parts.filter((p) => p.n > 0).length;
     let start = 0;
-    chart.labels.forEach((label, i) => {
-      const key = chart.keys[i];
-      const off = chosen && chosen !== key;
-      const choose = () => setView(panel, chart.filter, chosen === key ? "" : key, 0);
-      if (values[i] > 0) {
-        const length = (values[i] / total) * around;
-        const drawn = parts > 1 ? Math.max(1, length - 2) : length; // 2px between the parts
+    for (const part of parts) {
+      if (part.n > 0) {
+        const length = (part.n / total) * around;
+        const drawn = visible > 1 ? Math.max(1, length - 2) : length; // 2px between the parts
         const arc = svg("circle", {
-          ...middle, stroke: `var(--series-${i + 1})`, class: off ? "off" : "", "pointer-events": "stroke",
+          ...middle, stroke: part.color, class: isOff(part) ? "off" : "", "pointer-events": "stroke",
           "stroke-dasharray": `${drawn} ${around - drawn}`, "stroke-dashoffset": -start,
           transform: `rotate(-90 ${size / 2} ${size / 2})`,
         }, root);
@@ -154,58 +215,46 @@
           const box = plot.getBoundingClientRect();
           tip.replaceChildren();
           const row = html("div", "", null, tip);
-          html("strong", "", `${label}: ${number.format(values[i])}`, row);
-          html("span", "muted", `${Math.round((values[i] / total) * 100)}%`, row);
+          html("strong", "", `${part.label}: ${number.format(part.n)}`, row);
+          html("span", "muted", `${Math.round((part.n / total) * 100)}%`, row);
           tip.hidden = false;
           tip.style.left = `${clamp(e.clientX - box.left + 12, 0, Math.max(0, width - tip.offsetWidth))}px`;
           tip.style.top = `${e.clientY - box.top + 12}px`;
         });
         arc.addEventListener("pointerleave", () => (tip.hidden = true));
         if (clickable) {
-          arc.dataset.segment = key;
-          arc.addEventListener("click", choose);
+          arc.dataset.segment = part.segment;
+          arc.addEventListener("click", () => choose(part));
         }
       }
-      const item = html(clickable ? "button" : "span", off ? "off" : "", null, legend);
-      html("i", "swatch", null, item).style.background = `var(--series-${i + 1})`;
-      html("span", "", label, item);
-      html("span", "count", number.format(values[i]), item);
-      if (clickable) {
-        item.type = "button";
-        item.dataset.segment = key;
-        item.setAttribute("aria-pressed", String(chosen === key));
-        item.addEventListener("click", choose);
-      }
-    });
+    }
     const text = { x: size / 2, "text-anchor": "middle" };
     svg("text", { ...text, y: size / 2 + (chart.unit ? 5 : 10), class: "total" }, root).textContent =
       (total >= 10000 ? compact : number).format(total);
     svg("text", { ...text, y: size / 2 + 23 }, root).textContent = chart.unit;
 
-    // The legend is on the right, and the ring gets the space that is left.
-    ring.classList.add("measuring");
-    const beside = Math.ceil(legend.getBoundingClientRect().width) + parseFloat(getComputedStyle(ring).columnGap);
-    ring.classList.remove("measuring");
-    const high = legend.offsetHeight;
     const free = Math.min(RING, width - beside);
-    const now = clamp(cut ? Math.min(free, Math.max(free, high) - cut) : free, SMALLEST_RING, RING);
+    const now = clamp(cut ? Math.min(free, room) : free, SMALLEST_RING, RING);
     root.setAttribute("width", now);
     root.setAttribute("height", now);
     drawn.set(figure, {
-      width: RING + beside, minWidth: SMALLEST_RING + beside,
-      height: Math.max(RING, high), minHeight: Math.max(SMALLEST_RING, high), now: Math.max(now, high),
+      // What it needs is about the least it can show, so that a panel can always be made smaller again.
+      width: RING + least.beside, minWidth: SMALLEST_RING + least.beside,
+      height: Math.max(RING, least.high), minHeight: Math.max(SMALLEST_RING, least.high), now: Math.max(now, high),
+      folded: parts.length < chart.labels.length,
     });
   };
 
   // ``cut``: how much lower than usual to draw it, in pixels.
-  const drawChart = (figure, cut = 0) => {
+  // ``room``: the height that a ring can use for its legend.
+  const drawChart = (figure, cut = 0, room = undefined) => {
     const plot = figure.querySelector(".plot");
     const width = plot.clientWidth;
     if (!width) return;
     const chart = JSON.parse(figure.dataset.chart);
     if (chart.kind === "ring") {
       plot.replaceChildren();
-      drawRing(figure, plot, width, chart, cut);
+      drawRing(figure, plot, width, chart, cut, room);
       return;
     }
     const { kind, labels, series, stacked, unit } = chart;
@@ -400,8 +449,12 @@
         order.forEach(([f, spare], i) => {
           const cut = Math.min(spare, over / (order.length - i));
           over -= cut;
-          if (cut > 0) drawChart(f, cut);
+          if (cut > 0) drawChart(f, cut, drawn.get(f).now - cut);
         });
+      } else {
+        // Room that is left is for more parts of the rings.
+        const folded = figures.filter((f, i) => found[i].folded);
+        for (const f of folded) drawChart(f, 0, Math.max(RING, drawn.get(f).now + Math.floor(-over / folded.length)));
       }
     }
     if (JSON.stringify(needs.get(panel)) !== before) fit();

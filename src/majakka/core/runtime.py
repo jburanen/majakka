@@ -161,7 +161,12 @@ class Runtime:
         plugin_refresh = PluginRefresh(db, audit, plugins, host_use, inventory, jobs, system)
         host_refresh.after = plugin_refresh.with_hosts
         bootstrap = BootstrapService(inventory, transports, host_keys, activity, access)
-        bootstrap.on_created = plugin_refresh.read_now
+
+        async def first_read(host: Host) -> None:
+            await access.read_facts(host)  # first: plugins get these with the host
+            await plugin_refresh.read_now(host)
+
+        bootstrap.on_created = first_read
         auth = AuthService(db, auth_secrets, audit, settings.base_url, system)
         return cls(
             settings,

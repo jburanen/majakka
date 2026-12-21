@@ -63,7 +63,7 @@ async def test_everything() -> None:
     assert state is not None and state.versions()["dpkg"] and state.checked_at
     assert any(p.auto for p in state.packages) and not all(p.auto for p in state.packages)
 
-    assert state.pro == ("off" if UBUNTU else "")
+    assert state.pro == "off"
 
     async def search(query: str) -> Any:
         new = plugin._installer.start([HOST], query)

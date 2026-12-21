@@ -10,6 +10,29 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.1.31] - 2026-12-20
+
+### Added
+- [core] Plugin API 6.8 (additive): an OS type can say how to read the name and version of the OS, with
+  `OSTypeSpec.read_os`. Majakka reads it along with its own check, and gives all plugins the result in `host.facts["os"]`.
+- [core] Ring graphs show as many items as fit in the panel, up to the eight colors that can be told apart, and one part for
+  all others. A larger panel shows more, and a smaller one less, so that nothing is cut off and no scroll bar is needed.
+
+### Changed
+- [core] Plugin API 6.8: a ring takes any number of parts. If it is a filter, `chosen_keys()` says what was chosen, which can
+  be all that did not fit.
+- [core] After creating a service account, the uptime and OS of the host are read at once.
+- [modular:apt] 0.3.11: the OS of a host, also to know if it can have Ubuntu Pro, is always the one that Majakka found.
+- [modular:proxmox] 0.1.2: the version of a host is the one that Majakka found. Proxmox hosts shows how many virtual machines
+  and containers run on each, such as 17 (of 27).
+
+### Removed
+- [modular:proxmox] 0.1.2: the use of CPU and memory by hosts and guests. Majakka does not monitor performance.
+
+### Fixed
+- [core] [modular:proxmox] Proxmox hosts were shown as Debian on the Hosts page and the dashboard. This is for hosts with the OS type
+  Proxmox: one that was added as Linux is still Debian, until its OS type is changed.
+
 ## [0.1.30] - 2026-12-20
 
 ### Changed

@@ -45,9 +45,7 @@ echo @@auto; apt-mark showauto
 echo @@updates; apt list --upgradable 2>/dev/null
 echo @@unneeded; apt-get -s autoremove 2>/dev/null
 echo @@reboot; [ ! -e /var/run/reboot-required ] || echo yes
-echo @@pro; if grep -Eqs '^ID="?ubuntu"?$' /etc/os-release; then
-  [ -e /var/lib/ubuntu-advantage/machine-token.json ] && echo on || echo off
-fi
+echo @@pro; [ -e /var/lib/ubuntu-advantage/machine-token.json ] && echo on || echo off
 echo @@end
 """
 READ_COMMAND = f"sh -c {shlex.quote(_READ)}"
@@ -71,7 +69,7 @@ class HostState(BaseModel):
     updates: list[PendingUpdate] = Field(default_factory=list)
     unneeded: list[str] = Field(default_factory=list)
     reboot_required: bool = False
-    pro: Literal["", "on", "off"] = ""  # Ubuntu Pro; empty if this is not Ubuntu
+    pro: Literal["", "on", "off"] = ""  # Ubuntu Pro. Says nothing about other systems
 
     def versions(self) -> dict[str, str]:
         return {p.name: p.version for p in self.packages}

@@ -95,6 +95,7 @@ class Known(BaseModel):
     key_problem: AccessStatus | None = None
     uptime: Uptime | None = None
     os: str = ""  # such as "Ubuntu 24.04"
+    os_type: str = ""  # that of the host when ``os`` was read, which decides how
 
 
 Check = Literal["login", "sudo"]
@@ -163,7 +164,16 @@ class AccessMonitor:
     def os(self, host: Host) -> str:
         """The name and version as last read. Empty if that has not worked yet."""
         known = self._current(host)
-        return known.os if known else ""
+        if known is None:
+            return ""
+        # Read as another type of host. From before that was kept, it was read the usual way.
+        same = known.os_type == host.os_type or (not known.os_type and not self._read_os(host))
+        return known.os if same else ""
+
+    def _read_os(self, host: Host) -> str:
+        """The command of the OS type for this, if it has one."""
+        spec = self._inventory.os_types.get(host.os_type)
+        return spec.read_os if spec else ""
 
     def _current(self, host: Host) -> Known | None:
         known = self._known.get(host.id)
@@ -279,6 +289,20 @@ class AccessMonitor:
         known = host.connection.transport in SUPPORTED
         return known and not self._inventory.needs_credentials(host)
 
+    async def read_facts(self, host: Host) -> None:
+        """Read the uptime and OS now. Never raises: it is tried again with the next test."""
+        async with self._limit:
+            before = self._changes.get(host.id, 0)
+            with contextlib.suppress(Exception):
+                async with asyncio.timeout(TIMEOUT):
+                    transport = await self._transports.open(host)
+                try:
+                    facts = await _read_facts(transport, host, self._read_os(host))
+                    self._set_facts(host, before, facts)
+                finally:
+                    async with asyncio.timeout(TIMEOUT):
+                        await transport.close()
+
     async def test(self, host: Host) -> HostAccess:
         """Sign in to one host, read its uptime and OS, and try sudo."""
         sudo = _untested("Majakka could not sign in.")
@@ -294,7 +318,8 @@ class AccessMonitor:
                 login = _result(exc)
             else:
                 login = _result(None)
-                self._set_facts(host, before, await _read_facts(transport, host))
+                facts = await _read_facts(transport, host, self._read_os(host))
+                self._set_facts(host, before, facts)
                 sudo = await _try_sudo(transport, host)
                 self._put(host, before, "sudo", sudo)
                 with contextlib.suppress(Exception):
@@ -306,8 +331,8 @@ class AccessMonitor:
         return HostAccess(login=login, sudo=sudo)
 
 
-async def _read_facts(transport: Transport, host: Host) -> dict[str, Uptime | str]:
-    """Fields of Known: those that could be read."""
+async def _read_facts(transport: Transport, host: Host, read_os: str) -> dict[str, Uptime | str]:
+    """Fields of Known: those that could be read. ``read_os``: see OSTypeSpec."""
     try:
         async with asyncio.timeout(TIMEOUT):
             done = await transport.run(READ_FACTS[host.connection.transport], timeout=TIMEOUT)
@@ -317,8 +342,17 @@ async def _read_facts(transport: Transport, host: Host) -> dict[str, Uptime | st
     facts: dict[str, Uptime | str] = {}
     if up := re.match(r"\s*(\d{1,10})(?:\.\d+)?\b", done.stdout):
         facts["uptime"] = Uptime(seconds=int(up[1]), checked_at=datetime.now(UTC))
-    if os := os_name(done.stdout):
-        facts["os"] = os
+    os = os_name(done.stdout)
+    if read_os:
+        try:
+            async with asyncio.timeout(TIMEOUT):
+                own = await transport.run(read_os, timeout=TIMEOUT)
+        except Exception as exc:  # noqa: BLE001 - what was read before stays
+            log.info("os.not_read", host=host.id, error=type(exc).__name__)
+            return facts
+        os = os_name(own.stdout) or os
+    if os:
+        facts |= {"os": os, "os_type": host.os_type}
     return facts
 
 

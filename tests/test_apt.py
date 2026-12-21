@@ -128,6 +128,13 @@ def _read(client: TestClient) -> Host:
     return t1
 
 
+def _is(client: TestClient, os: str) -> None:
+    """What Majakka itself found out about t1."""
+    (t1,) = _plugin(client).ctx.hosts()
+    access = client.app.state.runtime.access  # type: ignore[attr-defined]
+    access._known["t1"] = Known(connection=t1.connection, os=os)
+
+
 def _keys(html: str) -> list[str]:
     return re.findall(r'data-key="([^"]+)"', html)
 
@@ -150,6 +157,7 @@ def test_overview(client: TestClient, host: FakeHost) -> None:
         "@@end", "@@pro\noff\n@@end"
     )
     _job(client, "pending", "check", host="")
+    _is(client, "Ubuntu 24.04")
     assert _ring(_panel(client, "types")) == {"security": 1, "other": 1}
     assert _ring(_panel(client, "sizes")) == {"major": 1, "minor": 0, "patch": 1, "other": 0}
 
@@ -175,8 +183,7 @@ def test_updates_by_host_and_os(
     assert _ring(_panel(client, "hosts")) == {"t1": 2}
     assert _ring(_panel(client, "systems")) == {"unknown": 2}
     # As soon as Majakka knows the OS, without reading the packages again.
-    access = client.app.state.runtime.access  # type: ignore[attr-defined]
-    access._known["t1"] = Known(connection=t1.connection, os="Debian 12")
+    _is(client, "Debian 12")
     assert _ring(_panel(client, "systems")) == {"Debian 12": 2}
     (t1,) = plugin.ctx.hosts()
 
@@ -190,16 +197,17 @@ def test_updates_by_host_and_os(
         more = {"updates": state.updates[: i < 10]}
         plugin._states[f"t{i}"] = state.model_copy(update=more)
     monkeypatch.setattr(plugin.ctx, "hosts", lambda: hosts)
-    one_each = {f"t{i}": 1 for i in range(2, 6)}
-    assert _ring(_panel(client, "hosts")) == {"t1": 2, **one_each, "*": 4}
+    one_each = {f"t{i}": 1 for i in range(2, 10)}
+    assert _ring(_panel(client, "hosts")) == {"t1": 2, **one_each, "t10": 0}
     systems = {"unknown": 5, "Ubuntu 24.04": 2, "Ubuntu 26.04": 1, "Debian 12": 2}
     assert _ring(_panel(client, "systems")) == systems
-    assert "5 others" in _panel(client, "hosts") and "Not known" in _panel(client, "systems")
+    assert "Not known" in _panel(client, "systems")
 
     def shown(**view: str) -> list[str]:
         return re.findall(r'href="/plugins/apt/hosts/([^"]+)"', _panel(client, "pending", **view))
 
-    assert shown(on="t3") == ["t3"] and shown(on="*") == [
+    others = "!\nt1\nt2\nt3\nt4\nt5"  # those next to these
+    assert shown(on="t3") == ["t3"] and shown(on=others) == [
         "t6",
         "t7",
         "t8",
@@ -218,17 +226,11 @@ def test_updates_by_host_and_os(
     assert packages(on="t1") == ["openssl on t1.example.lan", "curl on t1.example.lan"]
     assert packages(on="t1", type="security") == ["openssl on t1.example.lan"]
     assert packages(on="t1", type="other") == ["curl on t1.example.lan"]
-    assert packages(on="*") == [f"{first} on h0{i}.example.lan" for i in range(6, 10)]
+    assert packages(on=others) == [f"{first} on h0{i}.example.lan" for i in range(6, 10)]
     assert packages(os="Debian 12", size="major") == []
     assert "No such updates." in _panel(client, "updates", os="Debian 12", size="major")
     page = client.get("/plugins/apt").text.split('id="dashboard"')[1]
     assert page.count('data-shares="type size on os"') == 6  # four rings and two tables
-
-
-def test_proxmox_is_not_debian(client: TestClient, host: FakeHost) -> None:
-    host.state = STATE.replace("openssl\tamd64\t3.0.13-1", "pve-manager\tall\t8.2.4")
-    _read(client)
-    assert _ring(_panel(client, "systems")) == {"Proxmox VE 8.2": 2}
 
 
 def test_overview_of_some_hosts(client: TestClient, host: FakeHost) -> None:
@@ -239,9 +241,12 @@ def test_overview_of_some_hosts(client: TestClient, host: FakeHost) -> None:
 
 def test_ubuntu_pro_is_blank_elsewhere(client: TestClient, host: FakeHost) -> None:
     _job(client, "pending", "check", host="")
-    assert "Ubuntu Pro is" not in _panel(client, "pending")
     host.state = STATE.replace("@@end", "@@pro\non\n@@end")
     _job(client, "pending", "check", host="")
+    for other in ("", "Debian 12"):
+        _is(client, other)
+        assert "Ubuntu Pro is" not in _panel(client, "pending")
+    _is(client, "Ubuntu 24.04")
     assert 'class="dot ok" role="img" title="Ubuntu Pro is enabled"' in _panel(client, "pending")
 
 
