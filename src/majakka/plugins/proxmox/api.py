@@ -1,0 +1,241 @@
+"""The Proxmox VE API: what is read from it, how guests are started and stopped, and the two
+things that need SSH: creating the API token, and learning the certificate of the API."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import re
+import shlex
+from datetime import datetime
+from typing import Any
+
+from pydantic import BaseModel, ConfigDict, ValidationError, model_validator
+
+USER = "majakka@pve"  # for the API only: it has no password
+ROLE = "Majakka"
+# See everything, and start and stop guests. Nothing else.
+PRIVILEGES = "Datastore.Audit Sys.Audit VM.Audit VM.PowerMgmt"
+POLL = 1.0  # seconds between looks at a task
+_TOKEN = re.compile(r"[^\s!=@]+@[^\s!=@]+![^\s!=@]+=[\x21-\x7e]+")
+
+
+class ApiError(RuntimeError):
+    """The API said no. The message is for the user."""
+
+
+class TokenRefusedError(ApiError):
+    """The token is wrong, expired or deleted."""
+
+
+# ------------------------------------------------------------------ what is read
+class _Read(BaseModel):
+    """Entries of the API: numbers can be text, and values that are not known can be null."""
+
+    model_config = ConfigDict(extra="ignore", coerce_numbers_to_str=True)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _without_nulls(cls, data: Any) -> Any:
+        return {k: v for k, v in data.items() if v is not None} if isinstance(data, dict) else data
+
+
+class Guest(_Read):
+    vmid: int
+    kind: str  # "qemu" (a virtual machine) or "lxc" (a container), as in the API
+    name: str = ""
+    status: str = "unknown"  # running or stopped
+    template: bool = False
+    cpu: float = 0  # used, as a part of all its CPUs
+    cpus: float = 0
+    mem: int = 0  # bytes
+    maxmem: int = 0
+    uptime: int = 0  # seconds
+    tags: str = ""  # separated by ;
+
+    @property
+    def running(self) -> bool:
+        return self.status == "running"
+
+
+class Storage(_Read):
+    storage: str
+    type: str = ""
+    content: str = ""
+    total: int = 0  # bytes
+    used: int = 0
+    active: bool = False
+    enabled: bool = True
+    shared: bool = False
+
+
+class Interface(_Read):
+    iface: str
+    type: str = ""
+    active: bool = False
+    autostart: bool = False
+    address: str = ""
+    cidr: str = ""
+    cidr6: str = ""
+    gateway: str = ""
+    gateway6: str = ""
+    bridge_ports: str = ""
+    bridge_vlan_aware: bool = False
+    slaves: str = ""  # of a bond
+    comments: str = ""
+
+
+class NodeState(BaseModel):
+    """One Proxmox VE host. In a cluster, the others are hosts of their own."""
+
+    address: str  # where it was read
+    read_at: datetime
+    node: str
+    version: str = ""
+    uptime: int = 0
+    cpu: float = 0
+    mem: int = 0
+    maxmem: int = 0
+    guests: list[Guest] = []
+    storages: list[Storage] = []
+    interfaces: list[Interface] = []
+
+
+class Api:
+    """The API of one host, over ``HttpsApi``."""
+
+    def __init__(self, http: Any) -> None:
+        self._http = http
+
+    async def _call(self, method: str, path: str, **more: Any) -> Any:
+        r = await self._http.request(method, f"/api2/json{path}", **more)
+        if r.status == 401:
+            raise TokenRefusedError("Proxmox VE refused the API token.")
+        if not r.ok:
+            # The reason says what went wrong, such as "CT 101 not running".
+            reason = " ".join(r.reason.split())[:300]
+            raise ApiError(f"Proxmox VE answered: {reason or 'error'} ({r.status}).")
+        try:
+            return r.json()["data"]
+        except (ValueError, KeyError, TypeError) as exc:
+            raise ApiError("The answer is not from the Proxmox VE API.") from exc
+
+    async def get(self, path: str) -> Any:
+        return await self._call("GET", path)
+
+    async def _node(self) -> str:
+        """The name of the host itself, which can be in a cluster with others."""
+        for entry in await self.get("/cluster/status"):
+            if entry.get("type") == "node" and entry.get("local"):
+                return str(entry["name"])
+        raise ApiError("Proxmox VE does not say which node this is.")
+
+    async def read(self, address: str, now: datetime) -> NodeState:
+        node = await self._node()
+        paths = ("status", "qemu", "lxc", "storage", "network")
+        version, status, vms, containers, storages, interfaces = await asyncio.gather(
+            self.get("/version"), *(self.get(f"/nodes/{node}/{p}") for p in paths)
+        )
+        memory = status.get("memory") or {}
+        guests = [{**g, "kind": "qemu"} for g in vms] + [{**g, "kind": "lxc"} for g in containers]
+        try:
+            return NodeState(
+                address=address,
+                read_at=now,
+                node=node,
+                version=str(version.get("version") or ""),
+                uptime=status.get("uptime") or 0,
+                cpu=status.get("cpu") or 0,
+                mem=memory.get("used") or 0,
+                maxmem=memory.get("total") or 0,
+                guests=sorted(map(Guest.model_validate, guests), key=lambda g: g.vmid),
+                storages=sorted(map(Storage.model_validate, storages), key=lambda s: s.storage),
+                interfaces=sorted(map(Interface.model_validate, interfaces), key=lambda i: i.iface),
+            )
+        except ValidationError as exc:
+            problem = exc.errors()[0]
+            where = ".".join(map(str, problem["loc"]))
+            raise ApiError(f"Cannot read the answer of the API: {where}, {problem['msg']}") from exc
+
+    async def power(self, node: str, guest: Guest, verb: str) -> None:
+        """Start, shutdown, stop or reboot a guest, and wait until that is done."""
+        path = f"/nodes/{node}/{guest.kind}/{guest.vmid}/status/{verb}"
+        task = str(await self._call("POST", path, data={}))
+        # It becomes a part of the next path.
+        if not re.fullmatch(r"UPID:[\w:.@!-]+", task, re.ASCII):
+            raise ApiError("Proxmox VE did not say which task it started.")
+        while True:
+            state = await self.get(f"/nodes/{node}/tasks/{task}/status")
+            if state.get("status") != "running":
+                break
+            await asyncio.sleep(POLL)
+        result = str(state.get("exitstatus") or "unknown result")
+        if result != "OK" and not result.startswith("WARNINGS"):
+            raise ApiError(result[:300])
+
+
+# ------------------------------------------------------------------ over SSH
+_CONNECT = """
+set -eu
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+command -v pveum >/dev/null || { echo "This is not Proxmox VE: there is no pveum." >&2; exit 3; }
+pveum role modify "$role" --privs "$privileges" >/dev/null 2>&1 ||
+  pveum role add "$role" --privs "$privileges" >&2
+pveum user modify "$user" --enable 1 >/dev/null 2>&1 ||
+  pveum user add "$user" --comment "Used by Majakka" >&2
+pveum acl modify / --users "$user" --roles "$role" >&2
+pveum user token remove "$user" "$token" >/dev/null 2>&1 || true
+pveum user token add "$user" "$token" --privsep 1 --comment "Used by Majakka" --output-format json
+pveum acl modify / --tokens "$user!$token" --roles "$role" >&2
+"""
+
+
+def token_name(host_id: str) -> str:
+    """Hosts in the same cluster share its users, so each host has a token of its own."""
+    return f"majakka-{host_id}"
+
+
+async def create_token(transport: Any, host_id: str) -> str:
+    """Create the user, role and token as root. Returns the token as the API wants it."""
+    values = {"user": USER, "role": ROLE, "privileges": PRIVILEGES, "token": token_name(host_id)}
+    script = "".join(f"{k}={shlex.quote(v)}\n" for k, v in values.items()) + _CONNECT
+    done = await transport.run(script, sudo=True, timeout=120)
+    if not done.ok:  # never show stdout: the token could be there
+        reason = " ".join(done.stderr.split())[-300:] or "pveum failed"
+        raise ApiError(f"Cannot create an API token: {reason}")
+    for line in done.stdout.splitlines():
+        try:
+            made = json.loads(line)
+            token = f"{made['full-tokenid']}={made['value']}"
+        except (ValueError, KeyError, TypeError):
+            continue
+        if _TOKEN.fullmatch(token):
+            return token
+    raise ApiError("Cannot create an API token: pveum did not return one.")
+
+
+def check_token(token: str) -> str:
+    """Also for one that a user entered. The message does not repeat it."""
+    if not _TOKEN.fullmatch(token):
+        raise ApiError("The API token must look like user@realm!name=secret. Enter it again.")
+    return token
+
+
+async def read_certificate(transport: Any, address: str, port: int) -> str:
+    """The certificate that the API uses, as the host itself sees it. This comes over SSH, so
+    it is as trustworthy as the SSH host key, also if the certificate is self-signed."""
+    places = ["127.0.0.1", f"[{address}]" if ":" in address else address]
+    at = " ".join(shlex.quote(f"{p}:{port}") for p in places)
+    done = await transport.run(
+        f"for at in {at}; do "
+        'cert=$(openssl s_client -connect "$at" </dev/null 2>/dev/null | '
+        "openssl x509 2>/dev/null) || continue; "
+        'if [ -n "$cert" ]; then echo "$cert"; exit 0; fi; done; exit 1',
+        timeout=60,
+    )
+    begin, end = "-----BEGIN CERTIFICATE-----", "-----END CERTIFICATE-----"
+    found = re.search(f"{begin}[A-Za-z0-9+/=\\s]+{end}", done.stdout)
+    if not done.ok or found is None:
+        raise ApiError(f"The Proxmox VE API does not answer on port {port} of the host itself.")
+    return f"{found[0]}\n"

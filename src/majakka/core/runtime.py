@@ -103,6 +103,11 @@ class Runtime:
                 m.log_name(action), host, actor="system", success=success, detail=detail
             )
 
+        async def save_secret(plugin_id: str, host: Host, name: str, value: str) -> Host:
+            if host.os_type not in host_use.own_types(plugin_id):
+                raise ValueError("a plugin can only save secrets on hosts with its own OS types")
+            return await inventory.set_secret(host, name, value)
+
         def context_factory(plugin_id: str, config: dict[str, Any]) -> PluginContext:
             return PluginContext(
                 plugin_id=plugin_id,
@@ -114,6 +119,7 @@ class Runtime:
                 toast=partial(toasts.add, plugin_id),
                 hosts=lambda: host_use.hosts_for(plugin_id),
                 record=partial(record, plugin_id),
+                save_secret=partial(save_secret, plugin_id),
                 # A function: the job engine does not exist yet here.
                 start_job=lambda *args, **kwargs: jobs.start_action(plugin_id, *args, **kwargs),
                 cache=DatabaseCache(db, plugin_id),
@@ -154,6 +160,8 @@ class Runtime:
         system.on_reschedule = host_refresh.rescheduled
         plugin_refresh = PluginRefresh(db, audit, plugins, host_use, inventory, jobs, system)
         host_refresh.after = plugin_refresh.with_hosts
+        bootstrap = BootstrapService(inventory, transports, host_keys, activity, access)
+        bootstrap.on_created = plugin_refresh.read_now
         auth = AuthService(db, auth_secrets, audit, settings.base_url, system)
         return cls(
             settings,
@@ -176,7 +184,7 @@ class Runtime:
             pings,
             access,
             host_use,
-            BootstrapService(inventory, transports, host_keys, activity, access),
+            bootstrap,
             WorkflowService(db, audit, plugins, inventory, host_use),
             PluginSwitch(db, audit, plugins, inventory, jobs, settings.plugins),
             host_refresh,

@@ -1,0 +1,625 @@
+"""The Proxmox plugin, with a host that answers over SSH as pveum does, and a real HTTPS server
+that answers as the API of Proxmox VE does. The shapes of the answers are from its source code."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import re
+import ssl
+from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+import pytest
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+from fastapi.testclient import TestClient
+from httpx import Response
+
+from conftest import csrf_from
+from majakka.config import Settings
+from majakka.core.plugins import LINUX, CertificateError, OSTypeSpec
+from majakka.core.runtime import Runtime
+from majakka.core.transport import CommandResult
+from majakka.core.transport.https import HttpsApi
+from majakka.plugins import proxmox
+from majakka.plugins.proxmox import ProxmoxPlugin, api, guest_ids
+
+SECRET = "11111111-2222-3333-4444-555555555555"
+GB = 1024**3
+
+
+def _certificate(directory: Path, name: str) -> tuple[str, Path]:
+    """Signed by an authority that nobody knows, for another name: as on a new Proxmox VE."""
+    ca_key, key = ec.generate_private_key(ec.SECP256R1()), ec.generate_private_key(ec.SECP256R1())
+    now = datetime.now(UTC)
+
+    def named(text: str) -> x509.Name:
+        return x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, text)])
+
+    cert = (
+        x509.CertificateBuilder()
+        .subject_name(named(name))
+        .issuer_name(named("Proxmox Virtual Environment"))
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - timedelta(days=1))
+        .not_valid_after(now + timedelta(days=1))
+        .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
+        .sign(ca_key, hashes.SHA256())
+    )
+    pem = cert.public_bytes(serialization.Encoding.PEM).decode()
+    path = directory / f"{name}.pem"
+    private = key.private_bytes(
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.PKCS8,
+        serialization.NoEncryption(),
+    ).decode()
+    path.write_text(private + pem, encoding="ascii")
+    return pem, path
+
+
+class Pve:
+    """A Proxmox VE host: its API over HTTPS, and pveum and openssl over SSH."""
+
+    def __init__(self, directory: Path) -> None:
+        self.directory = directory
+        self.port = 0
+        self.pem = ""
+        self.token = ""  # what the API accepts
+        self.scripts: list[str] = []  # ran as root over SSH
+        self.commands: list[str] = []
+        self.requests: list[str] = []
+        self.sudo_error = ""
+        self.task_result = "OK"
+        self.guests: dict[int, dict[str, Any]] = {
+            101: {"kind": "qemu", "name": "web<b>", "status": "running", "cpu": 0.25, "cpus": 4},
+            102: {"kind": "qemu", "name": "db", "status": "stopped", "tags": "prod;sql"},
+            900: {"kind": "qemu", "name": "golden", "status": "stopped", "template": 1},
+            # Containers have some numbers as text.
+            103: {"kind": "lxc", "vmid": "103", "name": "dns", "status": "running", "cpus": "2"},
+        }
+
+    # -------------------------------------------------------------- SSH
+    async def __aenter__(self) -> Pve:
+        return self
+
+    async def __aexit__(self, *exc: object) -> None: ...
+
+    async def run(self, command: str, *, timeout: float = 300, sudo: bool = False) -> CommandResult:
+        self.commands.append(command)
+        if "openssl s_client" in command:
+            return CommandResult(0, self.pem, "")
+        assert sudo and "pveum user token add" in command
+        if self.sudo_error:
+            return CommandResult(1, "", self.sudo_error)
+        self.scripts.append(command)
+        name = re.search(r"^token=(\S+)$", command, re.MULTILINE)
+        assert name
+        full = f"majakka@pve!{name[1]}"
+        self.token = f"{full}={SECRET[:-2]}{len(self.scripts):02}"
+        made = {"full-tokenid": full, "info": {"privsep": "1"}, "value": self.token.split("=")[1]}
+        return CommandResult(0, json.dumps(made) + "\n", "")
+
+    # -------------------------------------------------------------- HTTPS
+    def answer(self, method: str, path: str) -> tuple[int, str, Any]:
+        node = "/api2/json/nodes/pve-a"
+        fixed: dict[str, Any] = {
+            "/api2/json/version": {"version": "9.1.2", "release": "9.1"},
+            "/api2/json/cluster/status": [
+                {"type": "cluster", "name": "lab", "nodes": 2},
+                {"type": "node", "name": "pve-b", "local": 0},
+                {"type": "node", "name": "pve-a", "local": 1},
+            ],
+            f"{node}/status": {
+                "uptime": 3 * 86400 + 7200,
+                "cpu": 0.0712,
+                "memory": {"used": 8 * GB, "total": 32 * GB},
+            },
+            f"{node}/storage": [
+                {
+                    "storage": "local",
+                    "type": "dir",
+                    "content": "vztmpl,iso",
+                    "total": 100 * GB,
+                    "used": 95 * GB,
+                    "active": 1,
+                    "enabled": 1,
+                    "shared": 0,
+                },
+                {"storage": "nas", "type": "nfs", "content": "images", "active": 0, "enabled": 1},
+                {"storage": "old", "type": "dir", "active": 0, "enabled": 0},
+            ],
+            f"{node}/network": [
+                {
+                    "iface": "vmbr0",
+                    "type": "bridge",
+                    "active": 1,
+                    "autostart": 1,
+                    "cidr": "192.0.2.5/24",
+                    "gateway": "192.0.2.1",
+                    "bridge_ports": "eno1",
+                    "comments": None,
+                },
+                {"iface": "eno2", "type": "eth", "active": None},
+            ],
+        }
+        if method == "GET" and path in fixed:
+            return 200, "OK", fixed[path]
+        for kind in ("qemu", "lxc"):
+            if path == f"{node}/{kind}":
+                found = [{"vmid": i, **g} for i, g in self.guests.items() if g["kind"] == kind]
+                return 200, "OK", found
+        if method == "POST" and (
+            m := re.fullmatch(f"{node}/(qemu|lxc)/(\\d+)/status/(\\w+)", path)
+        ):
+            guest = self.guests[int(m[2])]
+            assert guest["kind"] == m[1]
+            if self.task_result == "OK":
+                guest["status"] = "running" if m[3] in ("start", "reboot") else "stopped"
+            return 200, "OK", f"UPID:pve-a:0001:0002:0003:{m[3]}:{m[2]}:majakka@pve!majakka-pve1:"
+        if m := re.fullmatch(f"{node}/tasks/UPID:.+/status", path):
+            return 200, "OK", {"status": "stopped", "exitstatus": self.task_result}
+        return 501, "Method not implemented", None
+
+    async def serve(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        try:
+            while head := (await reader.readuntil(b"\r\n\r\n")).decode():
+                line, *rest = head.split("\r\n")
+                headers = {k.lower(): v for k, _, v in (h.partition(": ") for h in rest)}
+                await reader.readexactly(int(headers.get("content-length", 0)))
+                method, path, _ = line.split(" ")
+                if headers.get("authorization") == f"PVEAPIToken={self.token}":
+                    self.requests.append(f"{method} {path}")
+                    status, reason, data = self.answer(method, path)
+                else:
+                    status, reason, data = 401, "invalid token value!", None
+                body = json.dumps({"data": data})
+                head = f"HTTP/1.1 {status} {reason}\r\nContent-Length: {len(body)}"
+                writer.write(f"{head}\r\n\r\n{body}".encode())
+        except (asyncio.IncompleteReadError, ConnectionError):
+            pass
+        finally:
+            writer.close()
+
+    async def start(self, name: str) -> asyncio.Server:
+        self.pem, path = _certificate(self.directory, name)
+        tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        tls.load_cert_chain(path)
+        server = await asyncio.start_server(self.serve, "127.0.0.1", self.port, ssl=tls)
+        self.port = server.sockets[0].getsockname()[1]
+        return server
+
+
+KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGkYqUeZSDAvTotbm9JsATaoRfrEQLHo8aMbg4VmBMfj"  # nobody's
+HOST = {
+    "name": "pve1",
+    "address": "127.0.0.1",
+    "os_type": "proxmox",
+    "ping": False,
+    "tags": [],
+    "settings": {"username": "majakka", "auth": "password", "password": "pw"},
+}
+
+
+def _rt(client: TestClient) -> Runtime:
+    return client.app.state.runtime  # type: ignore[attr-defined, no-any-return]
+
+
+def _plugin(client: TestClient) -> ProxmoxPlugin:
+    plugin = _rt(client).plugins.get("proxmox")
+    assert isinstance(plugin, ProxmoxPlugin)
+    return plugin
+
+
+def _call(client: TestClient, function: Any, *args: Any) -> Any:
+    return client.portal.call(function, *args)  # type: ignore[union-attr]
+
+
+@pytest.fixture
+def pve(setup_client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Pve]:
+    """A saved host "pve1" with the plugin's OS type. Its API is only set up later."""
+    found = Pve(tmp_path)
+    server = _call(setup_client, found.start, "first")
+
+    async def open_(_: Any) -> Pve:
+        return found
+
+    monkeypatch.setattr(_rt(setup_client).transports, "open", open_)
+    monkeypatch.setattr(api, "POLL", 0.01)
+    found.server = server  # type: ignore[attr-defined]
+    yield found
+    _call(setup_client, _close, found)
+
+
+async def _close(pve: Pve) -> None:
+    pve.server.close()  # type: ignore[attr-defined]
+
+
+def _add(client: TestClient, pve: Pve, **change: Any) -> dict[str, Any]:
+    settings = {**HOST["settings"], "api_port": pve.port}  # type: ignore[dict-item]
+    r = client.post("/api/hosts", json={**HOST, "settings": settings, **change})
+    assert r.status_code == 201, r.text
+    return r.json()  # type: ignore[no-any-return]
+
+
+def _run(client: TestClient, action: str, **inputs: Any) -> Any:
+    host = _rt(client).inventory.get("pve1")
+    return _call(client, _plugin(client).run_action, action, host, inputs)
+
+
+def _panel(client: TestClient, panel: str) -> str:
+    r = client.get(f"/dashboard/panels/proxmox/{panel}")
+    assert r.status_code == 200 and "could not be loaded" not in r.text, r.text
+    return r.text
+
+
+def _press(client: TestClient, panel: str, action: str, **params: str) -> Response:
+    data = {"csrf": csrf_from(client, "/hosts"), "params": json.dumps(params)}
+    return client.post(f"/dashboard/panels/proxmox/{panel}/actions/{action}", data=data)
+
+
+def _job(client: TestClient, body: dict[str, Any]) -> dict[str, Any]:
+    assert body["ok"], body
+
+    async def settle() -> None:
+        for task in list(_rt(client).jobs._tasks):
+            await task
+
+    _call(client, settle)
+    (step,) = client.get(f"/api/jobs/{body['toast']['job']}").json()["results"]["steps"]
+    return step["hosts"]["pve1"]  # type: ignore[no-any-return]
+
+
+def _text(html: str) -> str:
+    return " ".join(re.sub(r"<[^>]+>", " ", html).split())
+
+
+# ------------------------------------------------------------------ setting it up
+def test_creates_and_stores_a_token(
+    client: TestClient, pve: Pve, settings: Settings, capsys: pytest.CaptureFixture[str]
+) -> None:
+    c = client
+    made = _add(c, pve)
+    assert made["used_by"] == ["proxmox"]  # by its OS type
+    assert "api_token" not in made["secret_refs"]
+    assert "not read yet" in _panel(c, "nodes")
+    assert pve.requests == pve.commands == []  # looking at the page sets nothing up
+
+    result = _run(c, "list")
+    assert (result.ok, result.message) == (True, "4 guest(s), 2 running, 3 storage(s).")
+    (script,) = pve.scripts
+    assert "privileges='Datastore.Audit Sys.Audit VM.Audit VM.PowerMgmt'\n" in script
+    assert "token=majakka-pve1\n" in script and "--privsep 1" in script
+    saved = c.get("/api/hosts/pve1").json()
+    assert _rt(c).secrets.get(saved["secret_refs"]["api_token"]).reveal() == pve.token
+    assert saved["secret_refs"].keys() == {"password", "api_token"}
+    # It is not what SSH signs in with.
+    host = _rt(c).inventory.get("pve1")
+    assert host and host.connection.credential_ref == saved["secret_refs"]["password"]
+
+    # Once is enough, and the certificate is known too.
+    before = len(pve.commands)
+    assert _run(c, "list").ok and len(pve.commands) == before
+
+    # The token is only in the vault, encrypted.
+    secret = pve.token.split("=")[1]
+    logs = c.get("/api/audit").text + c.get("/api/activity").text + capsys.readouterr().out
+    assert secret not in logs
+    files = [f for f in settings.data_dir.rglob("*") if f.is_file()]
+    assert files and not any(secret.encode() in f.read_bytes() for f in files)
+    entries = c.get("/api/activity", params={"area": "proxmox"}).json()["entries"]
+    assert [(e["action"], e["outcome"]) for e in entries] == [("proxmox.connect", "success")]
+
+
+def test_no_sudo(client: TestClient, pve: Pve) -> None:
+    _add(client, pve)
+    pve.sudo_error = "sudo: a password is required"
+    result = _run(client, "list")
+    assert not result.ok
+    assert result.message == "Cannot create an API token: sudo: a password is required"
+    assert "sudo: a password is required" in _panel(client, "nodes")
+    assert pve.requests == []
+
+
+def test_a_token_that_was_refused_is_not_replaced_without_asking(
+    client: TestClient, pve: Pve
+) -> None:
+    _add(client, pve)
+    assert _run(client, "list").ok
+    pve.token = "deleted"
+    result = _run(client, "list")
+    assert not result.ok and "refused the API token" in result.message
+    assert len(pve.scripts) == 1
+    page = _panel(client, "nodes")
+    assert "refused the API token" in page and "9.1.2" in page  # what was read before stays
+
+    done = _job(client, _press(client, "nodes", "connect", host="pve1").json())
+    assert done["ok"] and done["message"].startswith("Created an API token for majakka@pve.")
+    assert len(pve.scripts) == 2
+    assert "refused" not in _panel(client, "nodes")
+
+
+def test_an_own_token(client: TestClient, pve: Pve) -> None:
+    own = {**HOST["settings"], "api_port": pve.port, "api_token": "me@pam!lab=abc-123"}  # type: ignore[dict-item]
+    pve.token = "me@pam!lab=abc-123"
+    _add(client, pve, settings=own)
+    assert _run(client, "list").ok and pve.scripts == []
+    client.delete("/api/hosts/pve1")
+    _add(client, pve, settings={**own, "api_token": "just-the-secret"})
+    result = _run(client, "list")
+    assert "must look like" in result.message and "just-the-secret" not in result.message
+
+
+def test_a_renewed_certificate(client: TestClient, pve: Pve) -> None:
+    """The page does not trust another certificate. A job asks the host over SSH which it is."""
+    _add(client, pve)
+    assert _run(client, "list").ok
+
+    async def renew() -> None:
+        await _close(pve)
+        pve.server = await pve.start("second")  # type: ignore[attr-defined]
+
+    _call(client, renew)
+    plugin, host = _plugin(client), _rt(client).inventory.get("pve1")
+    seen = len(pve.requests)
+    _call(client, plugin._read_quietly, host)
+    assert "another certificate" in _panel(client, "nodes") and len(pve.requests) == seen
+    result = _run(client, "start", guests="102")
+    assert (result.ok, result.message) == (True, "db (102): started")
+    assert sum("status/start" in r for r in pve.requests) == 1
+    assert "another certificate" not in _panel(client, "nodes")
+
+
+def test_https_only_trusts_the_given_certificate(client: TestClient, pve: Pve) -> None:
+    other, _ = _certificate(pve.directory, "other")
+
+    async def get(certificate: str | None) -> int:
+        async with HttpsApi("127.0.0.1", pve.port, certificate=certificate) as http:
+            return (await http.request("GET", "/api2/json/version")).status
+
+    assert _call(client, get, pve.pem) == 401  # it got an answer
+    for wrong in (other, None):
+        with pytest.raises(CertificateError):
+            _call(client, get, wrong)
+
+
+# ------------------------------------------------------------------ the page
+def test_the_page(client: TestClient, pve: Pve) -> None:
+    c = client
+    assert "No hosts to show" in _panel(c, "guests")
+    _add(c, pve)
+    assert _run(c, "list").ok
+    page = c.get("/plugins/proxmox").text
+    order = re.findall(r'data-panel="proxmox/(\w+)', page) or re.findall(r"proxmox/(\w+)", page)
+    assert list(dict.fromkeys(order))[:4] == ["vms", "containers", "nodes", "guests"]
+
+    assert "Running 1 of 2 Stopped 1" in _text(_panel(c, "vms"))  # without the template
+    assert "Running 1 of 1 Stopped 0" in _text(_panel(c, "containers"))
+    nodes = _text(_panel(c, "nodes"))
+    assert "pve1 9.1.2 3d 2h 7% 8.0 / 32.0 GB" in nodes
+
+    guests = _panel(c, "guests")
+    assert "web&lt;b&gt;" in guests and "web<b>" not in guests
+    rows = re.findall(r"<tr>.*?</tr>", guests, re.DOTALL)
+    by_id = {
+        i: next(r for r in rows if f'data-key="{i} on pve1"' in r) for i in (101, 102, 103, 900)
+    }
+    assert 'aria-label="Restart"' in by_id[101] and 'aria-label="Shut down"' in by_id[103]
+    assert 'aria-label="Start"' in by_id[102] and 'aria-label="Restart"' not in by_id[102]
+    assert "template" in by_id[900] and "data-action" not in by_id[900]
+    assert "Container" in by_id[103] and "prod, sql" in by_id[102]
+
+    storage = _text(_panel(c, "storage"))
+    assert "95%" in storage and "iso, vztmpl" in storage
+    assert "nas pve1 nfs not active" in storage and "old pve1 dir disabled" in storage
+    networks = _text(_panel(c, "networks"))
+    assert "vmbr0 pve1 bridge active 192.0.2.5/24 192.0.2.1 eno1" in networks
+    assert "eno2 pve1 eth not active" in networks
+
+
+def test_the_page_reads_the_api_again(client: TestClient, pve: Pve) -> None:
+    _add(client, pve)
+    assert _run(client, "list").ok
+    plugin = _plugin(client)
+    seen = len(pve.requests)
+    _panel(client, "guests")
+    assert not plugin._reading and len(pve.requests) == seen  # that was just read
+    pve.guests[102]["status"] = "running"
+    plugin._tried.clear()
+    _panel(client, "guests")
+
+    async def settle() -> None:
+        await asyncio.gather(*plugin._reading.values())
+
+    _call(client, settle)
+    assert "Running 2 of 2" in _text(_panel(client, "vms"))
+    assert len(pve.scripts) == 1
+
+
+def test_read_only_users_have_no_buttons(reader_client: TestClient, pve: Pve) -> None:
+    assert "data-action" not in _panel(reader_client, "guests")
+    assert _press(reader_client, "guests", "stop", host="pve1", guests="101").status_code == 403
+
+
+def test_what_was_read_survives_a_restart(client: TestClient, pve: Pve) -> None:
+    _add(client, pve)
+    assert _run(client, "list").ok
+    again = ProxmoxPlugin(_plugin(client).ctx)
+    _call(client, again.setup)
+    assert again._states["pve1"].version == "9.1.2"
+
+
+# ------------------------------------------------------------------ start, stop, restart
+def test_buttons_change_guests(client: TestClient, pve: Pve) -> None:
+    c = client
+    _add(c, pve)
+    assert _run(c, "list").ok
+
+    def press(action: str, **params: str) -> str:
+        done = _job(c, _press(c, "guests", action, **params).json())
+        assert done["ok"], done
+        return done["message"]  # type: ignore[no-any-return]
+
+    one = {"host": "pve1", "guests": "101"}
+    assert press("stop", **one) == "web<b> (101): stopped"
+    assert press("start", **one) == "web<b> (101): started"
+    assert press("restart", host="pve1", guests="103") == "dns (103): restarted"
+    changes = [r.rpartition("pve-a/")[2] for r in pve.requests if r.startswith("POST")]
+    assert changes == [
+        "qemu/101/status/shutdown",
+        "qemu/101/status/start",
+        "lxc/103/status/reboot",
+    ]
+    # Several rows, some of which are already stopped.
+    selected = "101 on pve1\n102 on pve1\n103 on pve1"
+    assert press("stop", selected=selected, force="true") == "3 of 3 done."
+    changes = sorted(r.rpartition("pve-a/")[2] for r in pve.requests[-20:] if "/status/stop" in r)
+    assert changes == ["lxc/103/status/stop", "qemu/101/status/stop"]
+    assert "Running 0 of 2" in _text(_panel(c, "vms"))
+
+
+def test_the_page_follows_what_is_going_on(client: TestClient, pve: Pve) -> None:
+    _add(client, pve)
+    assert _run(client, "list").ok
+    plugin = _plugin(client)
+    assert "data-reload" not in _panel(client, "guests")
+    _press(client, "guests", "start", host="pve1", guests="102")
+    assert "data-reload" in _panel(client, "guests")  # also before the job has begun
+    plugin._pressed = 0
+    plugin._doing["pve1", 101] = "shutting down"
+    page = _panel(client, "guests")
+    row = next(r for r in page.split("<tr>") if 'data-key="101 on pve1"' in r)
+    assert "shutting down" in row and "data-action" not in row
+    result = _run(client, "stop", guests="101")
+    assert result.message == "web<b> (101): it is shutting down already"
+    assert plugin._doing == {("pve1", 101): "shutting down"}  # that of the other one
+
+
+def test_what_goes_wrong_with_a_guest(client: TestClient, pve: Pve) -> None:
+    _add(client, pve)
+    assert "Nothing was done" in _run(client, "start", guests="102, 555").message
+    assert "555" in _run(client, "start", guests="102, 555").message
+    assert not _run(client, "stop", guests="900").ok  # a template
+    assert not any(r.startswith("POST") for r in pve.requests)
+    result = _run(client, "restart", guests="102")
+    assert (result.ok, result.message) == (False, "db (102): it is not running")
+    pve.task_result = "VM quit/powerdown failed - got timeout"
+    result = _run(client, "stop", guests="101,102")
+    assert (result.ok, result.message) == (False, "1 of 2 done.")
+    assert "web<b> (101): VM quit/powerdown failed - got timeout" in result.output
+    assert _plugin(client)._doing == {}
+
+
+def test_what_a_browser_sends_is_checked(client: TestClient, pve: Pve) -> None:
+    _add(client, pve)
+    for params in (
+        {"host": "nope", "guests": "101"},
+        {"host": "pve1", "guests": "101/../../x"},
+        {"selected": ""},
+        {"selected": "101 on nope"},
+        {"selected": "x on pve1"},
+    ):
+        body = _press(client, "guests", "stop", **params).json()
+        if body["ok"]:  # found out in the job
+            assert not _job(client, body)["ok"]
+    assert pve.requests == [] or not any("status/shutdown" in r for r in pve.requests)
+    assert guest_ids("101, 102 101") == [101, 102]
+    with pytest.raises(ValueError, match="at once"):
+        guest_ids(",".join(map(str, range(100, 700))))
+
+
+def test_other_types_of_hosts_are_left_alone(client: TestClient, pve: Pve) -> None:
+    body = {**HOST, "name": "box", "os_type": "linux", "plugins": ["proxmox"]}
+    assert client.post("/api/hosts", json=body).status_code == 201
+    assert "No hosts to show" in _panel(client, "guests")
+    host = _rt(client).inventory.get("box")
+    result = _call(client, _plugin(client).run_action, "list", host, {})
+    assert not result.ok and pve.commands == []
+
+
+# ------------------------------------------------------------------ the OS type
+def test_a_new_service_account_is_used_at_once(client: TestClient, pve: Pve) -> None:
+    c, rt = client, _rt(client)
+    later = {**HOST, "settings": {"api_port": pve.port}, "credentials_later": True}
+    assert c.post("/api/hosts", json=later).json()["needs_credentials"] is True
+    assert "First" in c.get("/hosts/pve1/bootstrap").text  # the host key
+    c.put("/api/hosts/pve1/host-keys", json={"keys": [KEY]})
+    page = c.get("/hosts/pve1/bootstrap").text
+    assert 'name="install_sudo"' in page and 'name="admin_ssh_key"' in page
+    assert re.search(r'name="administrator"\s+checked', page)
+
+    account = {**HOST["settings"], "api_port": pve.port}  # type: ignore[dict-item]
+    saved = _call(c, rt.inventory.set_account, "pve1", "127.0.0.1", account)
+    _call(c, rt.bootstrap.on_created, saved)
+
+    async def settle() -> None:
+        for task in list(rt.jobs._tasks):
+            await task
+
+    _call(c, settle)
+    assert len(pve.scripts) == 1 and "Running 1 of 2" in _text(_panel(c, "vms"))
+
+
+def test_apt_can_use_a_proxmox_host(client: TestClient, pve: Pve) -> None:
+    made = _add(client, pve, plugins=["apt"])
+    assert set(made["used_by"]) == {"apt", "proxmox"}
+    rt = _rt(client)
+    provider = _call(client, rt.jobs._provider_for, rt.inventory.get("pve1"))
+    assert provider is rt.plugins.get("apt")
+    assert "pve1" in client.get("/dashboard/panels/apt/pending").text
+
+
+def test_a_linux_host_can_become_a_proxmox_host(client: TestClient, pve: Pve) -> None:
+    c, rt = client, _rt(client)
+    c.post("/api/hosts", json={**HOST, "os_type": "linux"})
+    form = c.get("/hosts/pve1/edit").text
+    proxmox_part = form.split('data-os-type="proxmox"')[1]
+    assert 'name="proxmox.username" value="majakka"' in proxmox_part
+    assert "(saved: leave empty to keep)" in proxmox_part
+    assert "proxmox.credentials" not in form and 'data-claims-types="proxmox"' in form
+    # With the login that is there.
+    settings = {"username": "majakka", "auth": "password", "api_port": pve.port}
+    r = c.put("/api/hosts/pve1", json={**HOST, "settings": settings})
+    assert r.status_code == 200, r.text
+    assert rt.secrets.get(r.json()["secret_refs"]["password"]).reveal() == "pw"
+    assert _run(c, "list").ok
+    # And back: the API token is not for Linux.
+    ref = c.get("/api/hosts/pve1").json()["secret_refs"]["api_token"]
+    r = c.put("/api/hosts/pve1", json={**HOST, "os_type": "linux", "settings": {**settings}})
+    assert r.status_code == 422  # api_port is not a setting of Linux
+    del settings["api_port"]
+    r = c.put("/api/hosts/pve1", json={**HOST, "os_type": "linux", "settings": settings})
+    assert r.json()["secret_refs"].keys() == {"password"} and not rt.secrets.exists(ref)
+    # Windows has another kind of login.
+    windows = {"username": "majakka"}
+    r = c.put("/api/hosts/pve1", json={**HOST, "os_type": "windows", "settings": windows})
+    assert r.status_code == 422 and "Password: enter a value" in r.text
+
+
+def test_secrets_are_only_for_optional_fields_of_own_hosts(client: TestClient, pve: Pve) -> None:
+    _add(client, pve)
+    client.post("/api/hosts", json={**HOST, "name": "box", "os_type": "linux"})
+    rt, save = _rt(client), _plugin(client).ctx.save_secret
+    ours, other = rt.inventory.get("pve1"), rt.inventory.get("box")
+    for host, name in ((ours, "password"), (ours, "username"), (ours, "x"), (other, "password")):
+        with pytest.raises(ValueError, match=r"optional secret|own OS types"):
+            _call(client, save, host, name, "value")
+    assert ours
+    moved = ours.model_copy(
+        update={"connection": ours.connection.model_copy(update={"address": "192.0.2.9"})}
+    )
+    with pytest.raises(ValueError, match="changed meanwhile"):
+        _call(client, save, moved, "api_token", "value")
+
+
+def test_a_service_account_needs_the_fields_of_a_login() -> None:
+    kind = proxmox.ProxmoxPlugin.manifest.os_types[0]
+    assert kind.service_account == "linux"
+    with pytest.raises(ValueError, match="service_account=linux needs"):
+        OSTypeSpec(id="x", label="X", transport="ssh", service_account="linux")
+    with pytest.raises(ValueError, match="service_account=linux needs"):
+        OSTypeSpec(id="x", label="X", service_account="linux", fields=LINUX.fields)

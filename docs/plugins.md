@@ -20,7 +20,7 @@ class MyPlugin(Plugin):
         author="Your name",  # required, shown on the Plugins page
         source_url="https://github.com/example/my-plugin",  # optional, see "README and source"
         tier=PluginTier.MODULAR,  # CORE is only for plugins that ship with Majakka
-        api_version="6.6",  # PLUGIN_API_VERSION this was written for
+        api_version="6.7",  # PLUGIN_API_VERSION this was written for
         requires=[],  # other plugin ids that must load first
         uses_hosts=True,  # only if it works with hosts
         default_tag="my-tag",  # optional, see "Using hosts"
@@ -101,6 +101,8 @@ in the colour of the text, like its own icons. Allowed are the shapes `path`, `c
 | `ctx.config` | This plugin's block from `plugins.config.<id>` in `majakka.yaml` |
 | `ctx.secrets` | `get(name)` returns `SecretValue` (call `.reveal()` only at the point of use). For a host's secret: `get(host.secret_refs["password"])` |
 | `ctx.transports` | `await ctx.transports.open(host)` returns a `Transport`. Use it as `async with`, then `await t.run(cmd, sudo=True)`. On Windows hosts, `cmd` is PowerShell and `sudo` has no effect |
+| `ctx.transports.open_api()` | The HTTPS API of a host, see [HTTPS APIs](#https-apis) |
+| `ctx.save_secret` | `await save_secret(host, name, value)` saves a secret that the plugin made on a host, see [HTTPS APIs](#https-apis) |
 | `ctx.hosts()` | The hosts this plugin is to use now, see [Using hosts](#using-hosts) |
 | `ctx.record` | `await record(action, host=None, success=True, **detail)` adds an entry to the activity log, see [Actions](#actions) |
 | `ctx.start_job` | `await start_job(action, hosts, inputs)` runs one of the plugin's actions as a job and returns its id, see [Jobs](#jobs) |
@@ -115,12 +117,13 @@ A plugin that works with hosts sets `uses_hosts=True` in its manifest. Patch
 providers and health checkers must, or they do not load. Other plugins, such as
 notifiers, leave it out. They are then not offered on hosts and have no tag.
 
-The user decides which hosts a plugin gets. Either is enough:
+The user decides which hosts a plugin gets. One of these is enough:
 
 - The plugin is ticked on the host.
 - The host has the plugin's tag, which claims it. There is one tag per plugin, set
   under **Plugins → Settings**. Until the user changes it, it is `default_tag`.
   Leave that out to ship without one.
+- The host has an [OS type](#os-types) that the plugin adds.
 
 Call `self.ctx.hosts()` when you need them, not in `setup()`: the list is still
 empty then, and changes later. Core only passes a plugin hosts it is to use. A patch
@@ -313,6 +316,50 @@ if host.os_type == "nas":
   Linux (`ssh_key` and `password`) therefore works with `ctx.transports`.
 - A plugin does not load if one of its OS types already exists, so use a specific id.
 - A new field type is a core change: see `core/plugins/fields.py`.
+
+### Majakka's own account on your OS type
+
+If your OS type is a kind of Linux, start with the fields of Linux, and set `service_account`.
+Majakka can then create its account there, and plugins that use SSH, such as apt, work on it too:
+
+```python
+from majakka.core.plugins import LINUX
+
+OSTypeSpec(
+    id="nas",
+    label="NAS",
+    transport="ssh",
+    service_account="linux",  # or "windows", with the transport "winrm"
+    fields=[*LINUX.fields, InputField(name="api_token", label="API token", type=FieldType.SECRET)],
+)
+```
+
+Secrets of your own are then never used to sign in, and cannot be required.
+
+## HTTPS APIs
+
+`open_api()` returns a client for the API of a host. It does not follow redirects, and always checks
+the certificate:
+
+```python
+token = self.ctx.secrets.get(host.secret_refs["api_token"]).reveal()
+headers = {"Authorization": f"Bearer {token}"}
+async with self.ctx.transports.open_api(host, port=8443, headers=headers) as api:
+    r = await api.request("GET", "/v1/status")  # params=, data= (a form), timeout=
+    if r.ok:  # also r.status, r.reason and r.text
+        status = r.json()
+```
+
+- Without `certificate`, the host needs one that the system trusts. For a self-signed one, pass
+  that certificate as PEM: only exactly that one is accepted. Get it in a way that can be trusted, such
+  as over SSH, and never from the connection that it is to protect.
+- `request()` raises `CertificateError` before anything is sent, or `ConnectionError` if there is
+  no answer.
+- If the plugin creates its own API token, keep it with `await self.ctx.save_secret(host, "api_token",
+  token)`. It is encrypted in the host vault, and deleted with the host. This only works for optional secret fields of
+  the plugin's own OS types. It returns the host with the new entry in `secret_refs`.
+
+The [Proxmox plugin](../src/majakka/plugins/proxmox/README.md) does all of this.
 
 ## Dashboard panels
 

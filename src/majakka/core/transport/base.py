@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
+
+from majakka.core.transport.https import HttpsApi
 
 if TYPE_CHECKING:
     from majakka.core.host_keys import HostKeyService
@@ -90,6 +92,18 @@ class TransportFactory:
         ref = host.secret_refs.get("account_password")
         sudo = self._secrets.get(ref).reveal() if ref else None
         return Login(c.username, ssh_key=secret, sudo_password=sudo)
+
+    def open_api(
+        self,
+        host: Host,
+        *,
+        port: int = 443,
+        headers: Mapping[str, str] | None = None,
+        certificate: str | None = None,
+    ) -> HttpsApi:
+        """The HTTPS API of a host. Without ``certificate`` (PEM), the host needs one that the
+        system trusts. With it, only that one is accepted, whatever name it has."""
+        return HttpsApi(host.connection.address, port, headers, certificate)
 
     async def open_as(self, host: Host, login: Login) -> Transport:
         """Connect with another login than the host's own."""

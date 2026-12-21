@@ -21,12 +21,12 @@ from majakka.core.db import Database, HostRecord
 from majakka.core.logbook import AuditLog
 from majakka.core.models import Host
 from majakka.core.os_types import (
-    ACCOUNT_OS_TYPES,
     Checked,
     OSTypeRegistry,
     check,
     connection_for,
     needs_credentials,
+    same_login,
 )
 from majakka.core.plugins.capabilities import Capability, InventorySource
 from majakka.core.plugins.manager import PluginManager
@@ -188,7 +188,9 @@ class InventoryService:
                     raise HostNotFoundError(f"There is no host {host_id}.")
                 self._check_plugins(spec, rec.plugins)
                 # Another OS type's password is for something else: ask for a new one.
-                saved = rec.secret_refs if rec.os_type == spec.os_type else {}
+                types = self.os_types
+                same = same_login(types.get(rec.os_type), types.get(spec.os_type))
+                saved = rec.secret_refs if same or rec.os_type == spec.os_type else {}
                 checked = self._check(spec, saved)
                 columns = _columns(spec)
                 changed = [c for c, v in columns.items() if getattr(rec, c) != v]
@@ -236,6 +238,30 @@ class InventoryService:
         )
         return await self.update(host_id, spec)
 
+    async def set_secret(self, host: Host, name: str, value: str) -> Host:
+        """Save a secret that a plugin made on the host, such as an API token. Not for the
+        login itself: that is up to the user, and set_account()."""
+        async with self._changing:
+            self._check_own(host.id)
+            now = self._own[host.id]
+            if (now.os_type, now.connection.address) != (host.os_type, host.connection.address):
+                raise HostConflictError("The host was changed meanwhile.")
+            os_type = self.os_types.get(host.os_type)
+            fields = {f.name: f for f in os_type.fields} if os_type else {}
+            if name not in fields or not fields[name].is_secret or fields[name].required:
+                raise HostError(f"{name} is not an optional secret of this OS type.")
+            ref = f"{HOST_PREFIX}{host.id}.{name}"
+            self._vault.put(ref, value)
+            async with self._db.session() as s:
+                rec = await s.get(HostRecord, host.id)
+                if rec is None:
+                    raise HostNotFoundError(f"There is no host {host.id}.")
+                rec.secret_refs = {**rec.secret_refs, name: ref}
+                await s.commit()
+            await self._load_own()
+        await self._audit.record("host.edit", host.id, changed_settings=[name])
+        return self._own[host.id]
+
     def needs_credentials(self, host: Host) -> bool:
         return self.is_own(host.id) and needs_credentials(self.os_types.get(host.os_type), host)
 
@@ -274,7 +300,7 @@ class InventoryService:
         if os_type is None:
             raise HostError("OS type: choose one from the list.")
         later = spec.credentials_later
-        if later and os_type.id not in ACCOUNT_OS_TYPES:
+        if later and os_type.service_account is None:
             raise HostError(f"Majakka cannot create an account on {os_type.label} hosts.")
         checked = check(
             os_type.fields, os_type.label, spec.settings, saved, credentials_later=later

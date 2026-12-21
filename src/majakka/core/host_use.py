@@ -1,8 +1,9 @@
 """Which plugins use which hosts.
 
 A plugin declares ``uses_hosts`` in its manifest. It then gets the hosts on which
-it is ticked, and those it claims: the ones with its tag. The tag is a setting of
-the plugin; until it is changed, the plugin's ``default_tag`` applies.
+it is ticked, and those it claims: the ones with its tag, and those with an OS type that
+the plugin adds. The tag is a setting of the plugin; until it is changed, the plugin's
+``default_tag`` applies.
 """
 
 from __future__ import annotations
@@ -42,6 +43,11 @@ class HostUse:
             return ""
         return self._saved.get(plugin_id, manifest.default_tag or "")
 
+    def own_types(self, plugin_id: str) -> list[str]:
+        """The OS types that the plugin adds. It uses all hosts with one of these."""
+        manifest = self._plugins.host_users().get(plugin_id)
+        return [k.id for k in manifest.os_types] if manifest else []
+
     @staticmethod
     def check_tag(tag: str) -> str:
         """Raises ValueError with a message for the user."""
@@ -71,7 +77,9 @@ class HostUse:
         return [
             plugin_id
             for plugin_id in self._plugins.host_users()
-            if plugin_id in host.plugins or self.tag(plugin_id).casefold() in has
+            if plugin_id in host.plugins
+            or self.tag(plugin_id).casefold() in has
+            or host.os_type in self.own_types(plugin_id)
         ]
 
     def hosts_for(self, plugin_id: str) -> list[Host]:

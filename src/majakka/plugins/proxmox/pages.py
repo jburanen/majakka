@@ -1,0 +1,254 @@
+"""The contents of the plugin's panels, made from what was read before."""
+
+from __future__ import annotations
+
+from collections import Counter
+from collections.abc import Iterable, Mapping, Sequence
+
+from majakka.core.models import HealthStatus, Host
+from majakka.core.plugins import (
+    Block,
+    Button,
+    Cell,
+    PanelContent,
+    Stat,
+    Stats,
+    Table,
+    Text,
+)
+
+from .api import Guest, NodeState, Storage
+
+OK, WARNING, CRITICAL = HealthStatus.OK, HealthStatus.WARNING, HealthStatus.CRITICAL
+KINDS = {"qemu": "VM", "lxc": "Container"}
+ON = " on "  # between the id of a guest and its host, in what a user selects
+PAGE = 50  # rows
+GB = 1024**3
+ALMOST_FULL, FULL = 80, 90  # percent
+Known = Sequence[tuple[Host, NodeState | None]]
+Doing = Mapping[tuple[str, int], str]  # (host id, guest id) -> such as "starting"
+
+
+def no_hosts() -> PanelContent:
+    text = "No hosts to show. Add one on the Hosts page, with the OS type Proxmox."
+    return PanelContent(blocks=[Text(text=text)])
+
+
+def labels(hosts: Iterable[Host]) -> dict[str, Host]:
+    """The hosts by name, or by id if another one has the same name."""
+    hosts = list(hosts)
+    names = Counter(h.name for h in hosts)
+    return {h.name if names[h.name] == 1 and h.name.isprintable() else h.id: h for h in hosts}
+
+
+def _named(known: Known) -> list[tuple[str, Host, NodeState | None]]:
+    names = {h.id: name for name, h in labels(h for h, _ in known).items()}
+    return [(names[h.id], h, s) for h, s in known]
+
+
+def _uptime(seconds: int) -> str:
+    minutes = seconds // 60
+    days, hours, minutes = minutes // 1440, minutes // 60 % 24, minutes % 60
+    if days:
+        return f"{days}d {hours}h"
+    return f"{hours}h {minutes}m" if hours else f"{minutes}m"
+
+
+def _gb(size: int) -> float:
+    return round(size / GB, 1)
+
+
+def _memory(used: int, total: int) -> str:
+    return f"{_gb(used)} / {_gb(total)} GB" if total else ""
+
+
+def _percent(part: float) -> str:
+    return f"{round(100 * part)}%"
+
+
+# ------------------------------------------------------------------ at a glance
+def counts(known: Known, kind: str) -> PanelContent:
+    states = [s for _, s in known if s]
+    if not states:
+        return PanelContent(blocks=[Text(text="Nothing read yet.")])
+    found = [g for s in states for g in s.guests if g.kind == kind and not g.template]
+    running = sum(g.running for g in found)
+    items = [
+        Stat(label="Running", value=running, note=f"of {len(found)}"),
+        Stat(label="Stopped", value=len(found) - running),
+    ]
+    return PanelContent(blocks=[Stats(items=items)])
+
+
+def nodes(known: Known, problems: Mapping[str, str], busy: bool) -> PanelContent:
+    """``problems``: by host id, why its last reading failed. ``busy``: it changes soon."""
+    blocks: list[Block] = []
+    rows: list[list[Button | str]] = []
+    for name, host, s in _named(known):
+        if problem := problems.get(host.id):
+            older = " What is shown here is older." if s else ""
+            blocks.append(Text(text=f"{name}: {problem}{older}", status=CRITICAL))
+        about = {"host": host.id}
+        refresh = Button(
+            action="list",
+            label="Refresh",
+            icon="refresh",
+            params=about,
+            last=s.read_at if s else None,
+        )
+        connect = Button(
+            action="connect",
+            label="Create a new API token",
+            icon="key",
+            confirm=f"Create a new API token on {name}? Majakka then uses that one. The one it "
+            "created there before stops working.",
+            params=about,
+        )
+        if s:
+            memory = _memory(s.mem, s.maxmem)
+            found = [s.version, _uptime(s.uptime), _percent(s.cpu), memory]
+        else:
+            found = ["not read yet", "", "", ""]
+        rows.append([name, *found, refresh, connect])
+    columns = ["Host", "Version", "Uptime", "CPU", "Memory", "", ""]
+    blocks.append(Table(columns=columns, rows=rows))
+    return PanelContent(blocks=blocks, reload_seconds=2 if busy else None)
+
+
+# ------------------------------------------------------------------ guests
+def _buttons(host: Host, g: Guest) -> list[Button | str]:
+    """Those for its row, in two columns."""
+    if g.template:
+        return ["", ""]
+    about = {"host": host.id, "guests": str(g.vmid)}
+    what = f"{g.name} ({g.vmid})" if g.name else str(g.vmid)
+    if not g.running:
+        return [Button(action="start", label="Start", icon="run", params=about), ""]
+    down, again = f"Shut down {what}?", f"Restart {what}?"
+    return [
+        Button(action="stop", label="Shut down", icon="stop", confirm=down, params=about),
+        Button(action="restart", label="Restart", icon="restart", confirm=again, params=about),
+    ]
+
+
+def _status(g: Guest, doing: str | None) -> Cell | str:
+    if doing:
+        return Cell(text=doing, status=WARNING)
+    if g.template:
+        return "template"
+    return Cell(text=g.status, status=OK) if g.running else g.status
+
+
+def guests(known: Known, doing: Doing, busy: bool) -> PanelContent:
+    rows: list[list[Cell | Button | str | int | float | None]] = []
+    keys = []
+    for name, host, state in _named(known):
+        for g in state.guests if state else []:
+            now = doing.get((host.id, g.vmid))
+            buttons: list[Button | str] = ["", ""] if now else _buttons(host, g)
+            keys.append(f"{g.vmid}{ON}{name}")
+            rows.append(
+                [
+                    g.name or str(g.vmid),
+                    g.vmid,
+                    KINDS[g.kind],
+                    _status(g, now),
+                    name,
+                    _percent(g.cpu) if g.running else None,
+                    _memory(g.mem, g.maxmem) if g.running else None,
+                    _uptime(g.uptime) if g.running else None,
+                    g.cpus or None,
+                    _gb(g.maxmem),
+                    g.tags.replace(";", ", "),
+                    *buttons,
+                ]
+            )
+    pull_the_plug = "Stop the selected ones at once, as if you pull the plug? They can lose data."
+    table = Table(
+        columns=[
+            *("Name", "ID", "Type", "Status", "Host", "CPU", "Memory", "Uptime"),
+            *("CPUs", "Memory size (GB)", "Tags", "", ""),
+        ],
+        hidden=["CPUs", "Memory size (GB)", "Tags"],
+        rows=rows,
+        keys=keys,
+        search=True,
+        page_size=PAGE,
+        empty="No virtual machines or containers to show.",
+        select=[
+            Button(action="start", label="Start"),
+            Button(action="stop", label="Shut down", confirm="Shut down the selected ones?"),
+            Button(action="restart", label="Restart", confirm="Restart the selected ones?"),
+            Button(
+                action="stop",
+                label="Force stop",
+                danger=True,
+                confirm=pull_the_plug,
+                params={"force": "true"},
+            ),
+        ],
+    )
+    return PanelContent(blocks=[table], reload_seconds=2 if busy else None)
+
+
+# ------------------------------------------------------------------ storage and networking
+def _usage(s: Storage) -> Cell | None:
+    if not s.active or not s.total:
+        return None
+    percent = 100 * s.used / s.total
+    status = CRITICAL if percent >= FULL else WARNING if percent >= ALMOST_FULL else OK
+    return Cell(text=_percent(percent / 100), status=status)
+
+
+def _storage_status(s: Storage) -> Cell | str:
+    if not s.enabled:
+        return "disabled"
+    return Cell(text="active", status=OK) if s.active else Cell(text="not active", status=CRITICAL)
+
+
+def storage(known: Known) -> PanelContent:
+    rows = [
+        [
+            s.storage,
+            name,
+            s.type,
+            _storage_status(s),
+            _usage(s),
+            _gb(s.used) if s.active else None,
+            _gb(s.total) if s.active else None,
+            ", ".join(sorted(filter(None, s.content.split(",")))),
+            "yes" if s.shared else "no",
+        ]
+        for name, _, state in _named(known)
+        for s in (state.storages if state else [])
+    ]
+    columns = [
+        *("Storage", "Host", "Type", "Status", "In use", "Used (GB)", "Size (GB)"),
+        *("Content", "Shared"),
+    ]
+    empty = "No storage to show."
+    return PanelContent(blocks=[Table(columns=columns, hidden=["Shared"], rows=rows, empty=empty)])
+
+
+def networks(known: Known) -> PanelContent:
+    rows = [
+        [
+            i.iface,
+            name,
+            i.type,
+            # Not every interface is in use, so one that is not active is no problem by itself.
+            Cell(text="active", status=OK) if i.active else "not active",
+            ", ".join(filter(None, (i.cidr or i.address, i.cidr6))),
+            ", ".join(filter(None, (i.gateway, i.gateway6))),
+            i.bridge_ports or i.slaves,
+            "yes" if i.bridge_vlan_aware else "no",
+            "yes" if i.autostart else "no",
+            " ".join(i.comments.split()),
+        ]
+        for name, _, state in _named(known)
+        for i in (state.interfaces if state else [])
+    ]
+    hidden = ["VLAN aware", "Starts at boot", "Comment"]
+    columns = ["Interface", "Host", "Type", "Status", "Address", "Gateway", "Ports", *hidden]
+    empty = "No network interfaces to show."
+    return PanelContent(blocks=[Table(columns=columns, hidden=hidden, rows=rows, empty=empty)])

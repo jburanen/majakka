@@ -19,7 +19,7 @@ from fastapi.testclient import TestClient
 
 from majakka.core.runtime import Runtime
 
-MACHINES: list[dict[str, str]] = json.loads(os.environ.get("MAJAKKA_TEST_MACHINES", "[]"))
+MACHINES: list[dict[str, Any]] = json.loads(os.environ.get("MAJAKKA_TEST_MACHINES", "[]"))
 pytestmark = pytest.mark.skipif(not MACHINES, reason="no machines given")
 
 
@@ -40,7 +40,7 @@ def remote_client(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.mark.parametrize("m", MACHINES, ids=lambda m: m["address"])
-def test_bootstrap(client: TestClient, m: dict[str, str]) -> None:
+def test_bootstrap(client: TestClient, m: dict[str, Any]) -> None:
     c = client
     rt: Runtime = c.app.state.runtime  # type: ignore[attr-defined]
     host = {"id": "m", "name": "m", "address": m["address"], "os_type": m["os_type"], "ping": False}
@@ -58,6 +58,7 @@ def test_bootstrap(client: TestClient, m: dict[str, str]) -> None:
             "admin_username": m["username"],
             "admin_password": m.get("password", ""),
             "admin_ssh_key": m.get("ssh_key", ""),
+            "install_sudo": True,  # has no effect if it is there
             **change,
         }
         return c.post("/api/hosts/m/bootstrap", json=body)
@@ -71,6 +72,8 @@ def test_bootstrap(client: TestClient, m: dict[str, str]) -> None:
 
     if m.get("password"):
         assert "refused" in bootstrap(admin_password="wrong").text
+    if m.get("no_sudo"):
+        assert "sudo is not installed" in bootstrap(install_sudo=False).text
     # A new account without administrator access, then one that has it.
     r = bootstrap(account="majakka-low", administrator=False)
     assert r.status_code == 200, r.text

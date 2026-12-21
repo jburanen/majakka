@@ -18,7 +18,7 @@ from majakka.core.plugins.capabilities import (
     PatchProvider,
 )
 from majakka.core.plugins.fields import FieldType, InputField
-from majakka.core.plugins.os_types import OSTypeSpec
+from majakka.core.plugins.os_types import LINUX, OSTypeSpec
 from majakka.core.plugins.panels import (
     ActionResult,
     Block,
@@ -40,8 +40,10 @@ from majakka.core.plugins.panels import (
     Table,
     Text,
 )
+from majakka.core.transport.https import CertificateError
 
 __all__ = [
+    "LINUX",
     "PLUGIN_API_VERSION",
     "ActionResult",
     "ActionSpec",
@@ -51,6 +53,7 @@ __all__ = [
     "CacheEntry",
     "Capability",
     "Cell",
+    "CertificateError",
     "Chart",
     "Diagram",
     "Edge",

@@ -107,6 +107,12 @@ class PluginRefresh:
                 hosts = self._host_use.hosts_for(plugin_id)
                 await self._start(plugin_id, [h for h in hosts if h.id in works])
 
+    async def read_now(self, host: Host) -> None:
+        """Majakka can sign in to the host from now on: don't wait for the next refresh."""
+        for plugin_id in self.users():
+            if plugin_id in self._host_use.plugins_for(host):
+                await self._start(plugin_id, [host])
+
     async def due(self, since: datetime, until: datetime) -> None:
         """Start those whose own schedule has a run after ``since``, up to ``until``."""
         for plugin_id in self.users():

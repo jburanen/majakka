@@ -1,0 +1,544 @@
+"""Proxmox VE: virtual machines, containers, storage and networking, over its API.
+
+The API token is created over SSH, with the account that Majakka has on the host, and kept
+in the host vault. From then on SSH is only used to learn the certificate of the API again if
+it was renewed. See api.py for both, and for what is read.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import re
+import time
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from datetime import UTC, datetime
+from functools import partial
+from typing import Any
+
+from majakka.core.models import Host
+from majakka.core.plugins import (
+    LINUX,
+    ActionResult,
+    ActionSpec,
+    CertificateError,
+    FieldType,
+    InputField,
+    OSTypeSpec,
+    PanelContent,
+    PanelSpec,
+    Plugin,
+    PluginContext,
+    PluginManifest,
+    PluginTier,
+    RefreshSpec,
+)
+
+from . import pages
+from .api import (
+    ROLE,
+    USER,
+    Api,
+    ApiError,
+    Guest,
+    NodeState,
+    TokenRefusedError,
+    check_token,
+    create_token,
+    read_certificate,
+)
+
+OS_TYPE = "proxmox"
+PORT = 8006
+FRESH = 10  # seconds that what was read is recent enough for the page
+JUST = 5  # seconds in which a job that a button started should have begun
+READ_TIMEOUT = 60
+AT_ONCE = 4  # guests of a host that start or stop at the same time
+MAX_GUESTS = 500  # in one action
+# Action -> what it is in the API, what to say meanwhile, and whether the guest runs afterwards
+# (None: it has to run before).
+POWER: dict[str, tuple[str, str, bool | None]] = {
+    "start": ("start", "starting", True),
+    "stop": ("shutdown", "shutting down", False),
+    "restart": ("reboot", "restarting", None),
+}
+
+
+def _power(short_name: str, name: str, description: str, *inputs: InputField) -> ActionSpec:
+    which = InputField(
+        name="guests",
+        label="IDs of virtual machines and containers",
+        placeholder="100, 101",
+        required=True,
+        help="Separated by commas.",
+        max_length=8000,
+    )
+    return ActionSpec(
+        short_name=short_name,
+        name=name,
+        description=description,
+        uses_hosts=True,
+        workflow=True,
+        inputs=[which, *inputs],
+        timeout_seconds=1800,
+    )
+
+
+def _panel(id: str, title: str, description: str, **more: Any) -> PanelSpec:
+    return PanelSpec(id=id, title=title, description=description, refresh_seconds=15, **more)
+
+
+class ProxmoxPlugin(Plugin):
+    manifest = PluginManifest(
+        id="proxmox",
+        short_name="Proxmox",
+        long_name="Proxmox VE",
+        icon='<path d="M4 6l5.5 6L4 18M20 6l-5.5 6L20 18M8.5 5L12 8.8 15.5 5M8.5 19l3.5-3.8 '
+        '3.5 3.8"/>',
+        version="0.1.0",
+        author="Majakka contributors",
+        source_url="https://github.com/jburanen/majakka/tree/main/src/majakka/plugins/proxmox",
+        description="See the virtual machines, containers, storage and networks of Proxmox VE, "
+        "and start, stop and restart guests.",
+        tier=PluginTier.MODULAR,
+        api_version="6.7",
+        uses_hosts=True,
+        refresh=RefreshSpec(action="list"),
+        sidebar=True,
+        os_types=[
+            OSTypeSpec(
+                id=OS_TYPE,
+                label="Proxmox",
+                description="Majakka uses the Proxmox VE API. SSH is to set that up, and for apt.",
+                transport="ssh",
+                service_account="linux",
+                fields=[
+                    *LINUX.fields,
+                    InputField(
+                        name="api_port",
+                        label="API port",
+                        type=FieldType.NUMBER,
+                        default=PORT,
+                        min=1,
+                        max=65535,
+                    ),
+                    InputField(
+                        name="api_token",
+                        label="API token",
+                        type=FieldType.SECRET,
+                        placeholder="user@realm!name=secret",
+                        help="Leave empty: Majakka creates one with its account, which needs sudo.",
+                    ),
+                ],
+            )
+        ],
+        actions=[
+            ActionSpec(
+                short_name="list",
+                name="Read the state of Proxmox VE",
+                description="Read the guests, storage and networks. The first time, this also "
+                "creates an API token.",
+                uses_hosts=True,
+                workflow=True,
+                timeout_seconds=300,
+            ),
+            ActionSpec(
+                short_name="connect",
+                name="Create a Proxmox VE API token",
+                description="Create a new API token over SSH, in place of the one that Majakka "
+                "created before.",
+                uses_hosts=True,
+                timeout_seconds=300,
+            ),
+            _power(
+                "start",
+                "Start virtual machines and containers",
+                "Start guests, and wait until that is done.",
+            ),
+            _power(
+                "stop",
+                "Stop virtual machines and containers",
+                "Shut guests down, or stop them at once.",
+                InputField(
+                    name="force",
+                    label="Stop at once, as if you pull the plug",
+                    type=FieldType.BOOL,
+                    default=False,
+                ),
+            ),
+            _power(
+                "restart",
+                "Restart virtual machines and containers",
+                "Shut guests down and start them again.",
+            ),
+        ],
+        panels=[
+            _panel(
+                "vms",
+                "Virtual machines",
+                "How many virtual machines are running and stopped.",
+                width=3,
+                height=2,
+            ),
+            _panel(
+                "containers",
+                "Containers",
+                "How many LXC containers are running and stopped.",
+                width=3,
+                height=2,
+            ),
+            _panel(
+                "nodes",
+                "Proxmox hosts",
+                "The version, uptime and load of each Proxmox VE host.",
+                min_width=400,
+                width=6,
+                height=2,
+                actions=["list", "connect"],
+            ),
+            _panel(
+                "guests",
+                "Virtual machines and containers",
+                "All guests, to start, stop and restart.",
+                min_width=480,
+                width=12,
+                height=6,
+                actions=list(POWER),
+            ),
+            _panel(
+                "storage",
+                "Storage",
+                "The storage of each host, and how full it is.",
+                min_width=400,
+                width=6,
+                height=4,
+            ),
+            _panel(
+                "networks",
+                "Networking",
+                "The bridges, bonds and other network interfaces of each host.",
+                min_width=400,
+                width=6,
+                height=4,
+            ),
+        ],
+    )
+
+    def __init__(self, ctx: PluginContext) -> None:
+        super().__init__(ctx)
+        self._states: dict[str, NodeState] = {}  # by host id; a copy of the cache
+        self._problems: dict[str, str] = {}  # host id -> why the last reading failed
+        self._tried: dict[str, float] = {}  # host id -> when it was last read, or tried
+        self._doing: dict[tuple[str, int], str] = {}  # (host id, guest id) -> what is going on
+        self._running = 0  # actions that run now
+        self._pressed = -float(JUST)  # when a button was last used
+        self._connecting: dict[str, asyncio.Lock] = {}  # by host id
+        self._reading: dict[str, asyncio.Task[None]] = {}  # by host id: for the page
+
+    async def setup(self) -> None:
+        for key in await self.ctx.cache.keys():
+            kind, _, host_id = key.partition(":")
+            entry = await self.ctx.cache.get(key) if kind == "state" else None
+            if entry is None:
+                continue
+            try:
+                self._states[host_id] = NodeState.model_validate(entry.value)
+            except ValueError:  # from another version of this plugin
+                await self.ctx.cache.delete(key)
+
+    async def teardown(self) -> None:
+        tasks = list(self._reading.values())
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+    # ------------------------------------------------------------------ hosts
+    def _hosts(self) -> list[Host]:
+        # Another type of host has no API token, also if the plugin was chosen on it.
+        found = [h for h in self.ctx.hosts() if h.os_type == OS_TYPE]
+        return sorted(found, key=lambda h: h.name.lower())
+
+    def _saved(self, host: Host) -> Host:
+        """The host as it is now: it may have got a token meanwhile."""
+        return next((h for h in self.ctx.hosts() if h.id == host.id), host)
+
+    def _state(self, host: Host) -> NodeState | None:
+        state = self._states.get(host.id)
+        return state if state and state.address == host.connection.address else None
+
+    # ------------------------------------------------------------------ connecting
+    async def _create_token(self, host: Host) -> Host:
+        async with await self.ctx.transports.open(host) as t:
+            token = await create_token(t, host.id)
+        try:
+            return await self.ctx.save_secret(host, "api_token", token)
+        except ValueError as exc:
+            raise ApiError(f"The new API token was not saved: {exc}") from exc
+
+    async def _with_token(self, host: Host) -> Host:
+        """The host, with a new token if it had none yet."""
+        async with self._connecting.setdefault(host.id, asyncio.Lock()):
+            host = self._saved(host)
+            if "api_token" in host.secret_refs:
+                return host
+            try:
+                host = await self._create_token(host)
+            except Exception as exc:
+                await self.ctx.record("connect", host, success=False, reason=_text(exc)[:300])
+                raise
+            await self.ctx.record("connect", host, user=USER, role=ROLE)
+            return host
+
+    def _open(self, host: Host, certificate: str) -> Any:
+        token = check_token(self.ctx.secrets.get(host.secret_refs["api_token"]).reveal())
+        return self.ctx.transports.open_api(
+            host,
+            port=host.settings.get("api_port", PORT),
+            headers={"Authorization": f"PVEAPIToken={token}"},
+            certificate=certificate,
+        )
+
+    async def _known_certificate(self, host: Host) -> str | None:
+        entry = await self.ctx.cache.get(f"certificate:{host.id}")
+        return entry.value["pem"] if entry and entry.value["at"] == _place(host) else None
+
+    async def _read_certificate(self, host: Host) -> str:
+        port = host.settings.get("api_port", PORT)
+        async with await self.ctx.transports.open(host) as t:
+            pem = await read_certificate(t, host.connection.address, port)
+        await self.ctx.cache.set(f"certificate:{host.id}", {"at": _place(host), "pem": pem})
+        return pem
+
+    @asynccontextmanager
+    async def _api(self, host: Host) -> AsyncIterator[Api]:
+        """The API, set up first if needed. Only for jobs: that uses SSH and makes changes."""
+        host = await self._with_token(host)
+        certificate = await self._known_certificate(host)
+        if certificate is not None:
+            try:
+                # Before anything else, so that nothing is ever done twice.
+                async with self._open(host, certificate) as http:
+                    await Api(http).get("/version")
+            except CertificateError:  # Proxmox VE renews its certificate by itself
+                certificate = None
+        async with self._open(host, certificate or await self._read_certificate(host)) as http:
+            yield Api(http)
+
+    # ------------------------------------------------------------------ reading
+    async def _read(self, api: Api, host: Host, *, keep: bool = True) -> NodeState:
+        async with asyncio.timeout(READ_TIMEOUT):
+            state = await api.read(host.connection.address, datetime.now(UTC))
+        self._states[host.id] = state
+        self._problems.pop(host.id, None)
+        self._tried[host.id] = time.monotonic()
+        if keep:
+            try:
+                await self.ctx.cache.set(f"state:{host.id}", state.model_dump(mode="json"))
+            except ValueError as exc:  # too large: it stays in memory
+                self.ctx.logger.warning("proxmox.not_cached", host=host.id, error=str(exc))
+        return state
+
+    def _failed(self, host: Host, exc: Exception) -> str:
+        self._tried[host.id] = time.monotonic()
+        self._problems[host.id] = _text(exc)
+        return self._problems[host.id]
+
+    def _freshen(self, hosts: list[Host]) -> bool:
+        """Someone looks at the page: read the hosts again in the background, over the API only.
+        Returns whether one of them is being read for the first time."""
+        for h in hosts:
+            recent = time.monotonic() - self._tried.get(h.id, -FRESH) < FRESH
+            if not recent and h.id not in self._reading and "api_token" in h.secret_refs:
+                task = asyncio.create_task(self._read_quietly(h))
+                self._reading[h.id] = task
+                task.add_done_callback(partial(self._done_reading, h.id))
+        return any(h.id in self._reading and self._state(h) is None for h in hosts)
+
+    def _done_reading(self, host_id: str, _: asyncio.Task[None]) -> None:
+        self._reading.pop(host_id, None)
+
+    async def _read_quietly(self, host: Host) -> None:
+        try:
+            certificate = await self._known_certificate(host)
+            if certificate is None:
+                return  # the next job finds it out
+            async with self._open(host, certificate) as http:
+                await self._read(Api(http), host, keep=False)
+        except Exception as exc:  # noqa: BLE001 - shown on the page
+            self._failed(host, exc)
+
+    # ------------------------------------------------------------------ actions
+    async def run_action(
+        self, action: str, host: Host | None, inputs: dict[str, Any]
+    ) -> ActionResult:
+        assert host is not None  # all actions use hosts
+        if host.os_type != OS_TYPE:
+            return ActionResult(ok=False, message="This host does not have the OS type Proxmox.")
+        self._running += 1
+        try:
+            if action in POWER:
+                return await self._change(action, host, inputs)
+            return await self._list(host, renew=action == "connect")
+        except Exception as exc:  # noqa: BLE001 - also shown on the page
+            return ActionResult(ok=False, message=self._failed(host, exc))
+        finally:
+            self._running -= 1
+
+    async def _list(self, host: Host, *, renew: bool) -> ActionResult:
+        if renew:
+            async with self._connecting.setdefault(host.id, asyncio.Lock()):
+                host = await self._create_token(self._saved(host))
+        async with self._api(host) as api:
+            s = await self._read(api, host)
+        running = sum(g.running for g in s.guests)
+        found = f"{len(s.guests)} guest(s), {running} running, {len(s.storages)} storage(s)."
+        return ActionResult(message=f"Created an API token for {USER}. {found}" if renew else found)
+
+    async def _change(self, action: str, host: Host, inputs: dict[str, Any]) -> ActionResult:
+        try:
+            wanted = guest_ids(inputs["guests"])
+        except ValueError as exc:
+            return ActionResult(ok=False, message=str(exc))
+        verb, doing, _ = POWER[action]
+        if inputs.get("force"):
+            verb, doing = "stop", "stopping"
+        async with self._api(host) as api:
+            state = await self._read(api, host)
+            guests = {g.vmid: g for g in state.guests if not g.template}
+            if unknown := [str(i) for i in wanted if i not in guests]:
+                return ActionResult(
+                    ok=False,
+                    message=f"No such virtual machine or container on {host.name}: "
+                    f"{', '.join(unknown)}. Nothing was done.",
+                )
+            limit = asyncio.Semaphore(AT_ONCE)
+            other = {i: now for i in wanted if (now := self._doing.get((host.id, i)))}
+            mine = {(host.id, i): doing for i in wanted if i not in other}
+
+            async def change(g: Guest) -> tuple[bool, str]:
+                if g.vmid in other:
+                    return False, f"it is {other[g.vmid]} already"
+                async with limit:
+                    return await _change(api, state.node, g, action, verb)
+
+            self._doing.update(mine)
+            try:
+                results = await asyncio.gather(*(change(guests[i]) for i in wanted))
+                try:
+                    await self._read(api, host)
+                except Exception as exc:  # noqa: BLE001 - what was done still counts
+                    self._failed(host, exc)
+            finally:  # only now: until it was read again, the page has the old state
+                for key in mine:
+                    del self._doing[key]
+        lines = [
+            f"{guests[i].name or 'Guest'} ({i}): {text}"
+            for i, (_, text) in zip(wanted, results, strict=True)
+        ]
+        done = sum(ok for ok, _ in results)
+        message = lines[0] if len(lines) == 1 else f"{done} of {len(lines)} done."
+        return ActionResult(ok=done == len(lines), message=message, output="\n".join(lines))
+
+    # ------------------------------------------------------------------ panels
+    async def panel(self, panel_id: str) -> PanelContent:
+        hosts = self._hosts()
+        if not hosts:
+            return pages.no_hosts()
+        first = self._freshen(hosts)
+        known = [(h, self._state(h)) for h in hosts]
+        busy = self._running > 0 or time.monotonic() - self._pressed < JUST
+        if panel_id in ("vms", "containers"):
+            return pages.counts(known, "qemu" if panel_id == "vms" else "lxc")
+        if panel_id == "nodes":
+            return pages.nodes(known, self._problems, busy or first)
+        if panel_id == "guests":
+            return pages.guests(known, self._doing, busy)
+        return pages.storage(known) if panel_id == "storage" else pages.networks(known)
+
+    async def panel_action(
+        self, panel_id: str, action: str, params: dict[str, str]
+    ) -> ActionResult:
+        spec = self.manifest.action(action)
+        assert spec is not None  # core only passes on what a panel declares
+        inputs = {"force": True} if action == "stop" and params.get("force") == "true" else {}
+        hosts = self._hosts()
+        try:
+            if "selected" in params:
+                chosen = _selected(params["selected"], hosts)
+            else:
+                host = next((h for h in hosts if h.id == params.get("host")), None)
+                if host is None:
+                    raise ValueError("No such host. Reload the page.")
+                chosen = [(host, params.get("guests", ""))]
+            jobs = [
+                await self.ctx.start_job(
+                    action, [h], {**inputs, "guests": ids} if action in POWER else {}
+                )
+                for h, ids in chosen
+            ]
+        except ValueError as exc:
+            return ActionResult(ok=False, message=str(exc))
+        self._pressed = time.monotonic()
+        if len(jobs) == 1:
+            message = f"{spec.name}: started on {chosen[0][0].name}."
+            return ActionResult(message=message, job_id=jobs[0])
+        return ActionResult(message=f"{spec.name}: started on {len(jobs)} hosts.")
+
+
+def _place(host: Host) -> str:
+    """Where the API is. The certificate that is known is only for there."""
+    return f"{host.connection.address}:{host.settings.get('api_port', PORT)}"
+
+
+async def _change(api: Api, node: str, g: Guest, action: str, verb: str) -> tuple[bool, str]:
+    """Whether it worked, and what to say about it."""
+    runs_after = POWER[action][2]
+    if g.running is runs_after:
+        return True, "it was running already" if runs_after else "it was stopped already"
+    if runs_after is None and not g.running:
+        return False, "it is not running"
+    try:
+        await api.power(node, g, verb)
+    except (ApiError, OSError) as exc:
+        return False, str(exc)
+    return True, {"start": "started", "stop": "stopped", "restart": "restarted"}[action]
+
+
+def guest_ids(text: str) -> list[int]:
+    """Raises ValueError with a message for the user."""
+    found = [part for part in re.split(r"[\s,]+", text) if part]
+    if not found:
+        raise ValueError("Choose at least one virtual machine or container.")
+    if bad := [p for p in found if not re.fullmatch(r"[1-9][0-9]{0,8}", p)]:
+        raise ValueError(f"Not the ID of a virtual machine or container: {bad[0][:40]}.")
+    if len(found) > MAX_GUESTS:
+        raise ValueError(f"Choose no more than {MAX_GUESTS} at once.")
+    return list(dict.fromkeys(map(int, found)))
+
+
+def _selected(text: str, hosts: list[Host]) -> list[tuple[Host, str]]:
+    """The hosts of the rows that a user selected, each with the ids of its guests."""
+    names = pages.labels(hosts)
+    chosen: dict[str, list[str]] = {}
+    for key in filter(None, text.splitlines()):
+        guest, _, name = key.partition(pages.ON)
+        if name not in names:
+            raise ValueError(f"No such host: {name[:100]}. Reload the page.")
+        chosen.setdefault(name, []).append(guest)
+    if not chosen:
+        raise ValueError("Choose at least one virtual machine or container.")
+    return [(names[n], ", ".join(map(str, guest_ids(" ".join(ids))))) for n, ids in chosen.items()]
+
+
+def _text(exc: Exception) -> str:
+    """What went wrong, for the user."""
+    if isinstance(exc, TokenRefusedError):
+        return f"{exc} Create a new one with the key in the row of the host."
+    if isinstance(exc, CertificateError):
+        return "The API has another certificate than the one Majakka knows. Refresh to check it."
+    if isinstance(exc, TimeoutError):
+        return "The host did not answer in time."
+    if isinstance(exc, ApiError | OSError | ValueError):
+        return str(exc)
+    # Not the text: a library could put a secret in it.
+    return f"Something went wrong ({type(exc).__name__})."

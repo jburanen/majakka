@@ -71,7 +71,7 @@ directory or identity provider: LDAP / Active Directory, OIDC or SAML. See
 [docs/authentication.md](docs/authentication.md).
 
 Then add your machines on the **Hosts** page, or with `POST /api/hosts`. Each
-one has a name, an address, an OS type (Linux, Windows, or one that a plugin adds) with
+one has a name, an address, an OS type (Linux, Windows, or one that a plugin adds, such as Proxmox) with
 its credentials, and a choice whether to ping it. For Linux, Majakka then fetches the
 machine's SSH host key for you to confirm. Instead of entering credentials, you can let
 Majakka create its own service account with an administrator's login that it uses once. You can also import a `known_hosts` file.
@@ -129,7 +129,7 @@ items are complete. Until then, changes are released as 0.1.x.
 ### Later / ideas
 | Status | Tier | Feature |
 |---|---|---|
-| 💡 | modular | Proxmox: VE API inventory source (nodes, VMs, LXCs), snapshot-before-patch hook |
+| 🚧 | modular | Proxmox: VE API inventory source (nodes, VMs, LXCs), snapshot-before-patch hook (so far: see and start, stop and restart guests, storage, networking) |
 | 💡 | modular | Nginx UI |
 | 💡 | modular | Docker |
 | 💡 | modular | Ubuntu |

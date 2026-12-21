@@ -18,6 +18,8 @@ def configure_logging(json: bool = True) -> None:
     logging.basicConfig(format="%(message)s")
     for name in _NEVER_DEBUG:
         logging.getLogger(name).setLevel(logging.INFO)
+    # A line for every request, and plugins can read an API several times a minute.
+    logging.getLogger("httpx").setLevel(logging.WARNING)
     renderer: structlog.types.Processor = (
         structlog.processors.JSONRenderer() if json else structlog.dev.ConsoleRenderer()
     )

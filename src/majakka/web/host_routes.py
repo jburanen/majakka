@@ -10,11 +10,11 @@ from pydantic import ValidationError
 from starlette.datastructures import FormData
 
 from majakka.core.auth.models import Principal, Role
-from majakka.core.bootstrap import DEFAULT_ACCOUNT, BootstrapRequest
+from majakka.core.bootstrap import DEFAULT_ACCOUNT, MAX_NAME, BootstrapRequest
 from majakka.core.host_keys import KeySource
 from majakka.core.inventory import HostError, HostSpec
 from majakka.core.models import Host
-from majakka.core.os_types import ACCOUNT_OS_TYPES, is_login
+from majakka.core.os_types import is_login, same_login
 from majakka.core.plugins.fields import FieldType
 from majakka.core.plugins.os_types import LINUX, OSTypeSpec
 from majakka.core.runtime import Runtime
@@ -69,9 +69,12 @@ async def _form(
     """``values``: name, address, os_type, ping ("yes", "no" or ""), tags, plugins,
     settings, later (create an account after saving)."""
     rt = _rt(request)
-    users = {i: (m.long_name, rt.host_use.tag(i)) for i, m in rt.plugins.host_users().items()}
+    use = rt.host_use
+    users = {
+        i: (m.long_name, use.tag(i), use.own_types(i)) for i, m in rt.plugins.host_users().items()
+    }
     for gone in host.plugins if host else []:
-        users.setdefault(gone, (f"{gone} (not enabled)", ""))
+        users.setdefault(gone, (f"{gone} (not enabled)", "", []))
     return await render(
         request,
         "host.html",
@@ -80,8 +83,9 @@ async def _form(
         host=host,
         os_types=rt.inventory.os_types.all(),
         users=users,
-        account_os_types=ACCOUNT_OS_TYPES,
+        can_bootstrap=host is not None and rt.bootstrap.supports(host),
         is_login=is_login,
+        same_login=same_login,
         needs_credentials=host is None or rt.inventory.needs_credentials(host),
         host_keys=(await rt.host_keys.known(host))[0] if host else [],
         errors=errors or [],
@@ -167,13 +171,15 @@ async def update_host(request: Request, host_id: str, _: Writer) -> Response:
 async def _bootstrap_page(
     request: Request, host: Host, values: dict[str, Any], errors: list[str] | None = None
 ) -> Response:
+    kind = _rt(request).bootstrap.kind(host) or ""
     return await render(
         request,
         "host_account.html",
         status_code=400 if errors else 200,
         host=host,
         v=values,
-        longest=ACCOUNT_OS_TYPES[host.os_type],
+        linux=kind == "linux",
+        longest=MAX_NAME[kind],
         needs_host_key=await _rt(request).bootstrap.needs_host_key(host),
         errors=errors or [],
     )
@@ -189,7 +195,9 @@ def _bootstrap_host(request: Request, host_id: str) -> Host:
 @router.get("/hosts/{host_id}/bootstrap", response_class=HTMLResponse)
 async def bootstrap_form(request: Request, host_id: str, _: Writer) -> Response:
     host = _bootstrap_host(request, host_id)
-    return await _bootstrap_page(request, host, {"account": DEFAULT_ACCOUNT})
+    linux = _rt(request).bootstrap.kind(host) == "linux"
+    values = {"account": DEFAULT_ACCOUNT, "administrator": linux}
+    return await _bootstrap_page(request, host, values)
 
 
 @router.post("/hosts/{host_id}/bootstrap")
@@ -201,6 +209,7 @@ async def bootstrap(request: Request, host_id: str, _: Writer) -> Response:
     values: dict[str, Any] = {
         "account": str(form.get("account", "")).strip(),
         "administrator": "administrator" in form,
+        "install_sudo": "install_sudo" in form,
         "take_over": "take_over" in form,
         "admin_username": str(form.get("admin_username", "")).strip(),
     }
@@ -212,9 +221,12 @@ async def bootstrap(request: Request, host_id: str, _: Writer) -> Response:
         return await _bootstrap_page(request, host, values, _messages(exc))
     except HostError as exc:
         return await _bootstrap_page(request, host, values, exc.messages)
+    linux = _rt(request).bootstrap.kind(host) == "linux"
+    without = " without sudo" if linux and not wanted.administrator else ""
     flash(
         request,
-        f"Majakka created the account {wanted.account} on {host.name} and signs in with it now.",
+        f"Majakka created the account {wanted.account} on {host.name}{without} "
+        "and signs in with it now.",
         "success",
     )
     return RedirectResponse("/hosts", 303)

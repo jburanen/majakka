@@ -8,12 +8,17 @@ the secrets and hands the result to plugins as ``host.settings`` and
 
 from __future__ import annotations
 
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from majakka.core.plugins.fields import FieldType, InputField, check_fields
 
+# What the settings are called that a service account brings with it.
+_ACCOUNT_FIELDS = {
+    "linux": ("ssh", {"username", "auth", "ssh_key", "password", "account_password"}),
+    "windows": ("winrm", {"username", "password"}),
+}
 OSTypeId = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{0,31}$")]
 
 
@@ -31,11 +36,21 @@ class OSTypeSpec(BaseModel):
     label: str
     description: str = ""
     transport: str = Field(default="api", pattern=r"^[a-z][a-z0-9_-]{0,31}$")
+    # Majakka can create its own account on it, the way it does on Linux or Windows. Needs the
+    # transport of that type, and its fields for the login: start with ``[*LINUX.fields, ...]``.
+    service_account: Literal["linux", "windows"] | None = None
     fields: list[InputField] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def _consistent(self) -> OSTypeSpec:
         check_fields(self.fields)
+        if self.service_account:
+            transport, names = _ACCOUNT_FIELDS[self.service_account]
+            if self.transport != transport or not names <= {f.name for f in self.fields}:
+                raise ValueError(
+                    f"service_account={self.service_account} needs the transport {transport} "
+                    f"and the fields {sorted(names)}"
+                )
         return self
 
 
@@ -44,6 +59,7 @@ LINUX = OSTypeSpec(
     label="Linux",
     description="Majakka signs in over SSH.",
     transport="ssh",
+    service_account="linux",
     fields=[
         InputField(name="username", label="SSH username", required=True),
         InputField(
@@ -97,6 +113,7 @@ WINDOWS = OSTypeSpec(
     label="Windows",
     description="Majakka signs in over WinRM.",
     transport="winrm",
+    service_account="windows",
     fields=[
         InputField(
             name="username",
