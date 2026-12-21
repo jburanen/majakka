@@ -593,6 +593,7 @@
       const sorted = body.contains(document.activeElement) && document.activeElement.dataset.sort;
       const sortedIn = sorted && document.activeElement.closest("table").dataset.tableId;
       body.innerHTML = contents;
+      window.majakka.arrangeTables(body);
       restore();
       if (sorted) {
         const again = `table[data-table-id="${CSS.escape(sortedIn)}"] [data-sort="${CSS.escape(sorted)}"]`;

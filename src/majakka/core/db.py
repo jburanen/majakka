@@ -205,13 +205,14 @@ class LayoutRecord(Base):
 
 
 class TableColumnsRecord(Base):
-    """The columns of a table that one user shows or hides, other than usual."""
+    """What one user changed about the columns of a table."""
 
     __tablename__ = "table_columns"
 
     owner: Mapped[str] = mapped_column(String(320), primary_key=True)  # as in LayoutRecord
     table_id: Mapped[str] = mapped_column(String(200), primary_key=True)  # see _tables.html
     columns: Mapped[dict[str, bool]] = mapped_column(JSON)  # title -> whether it is shown
+    sequence: Mapped[list[str]] = mapped_column(JSON, default=list)  # titles; empty: the usual
 
 
 class SidebarRecord(Base):
