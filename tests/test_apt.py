@@ -240,7 +240,8 @@ def test_updates_by_host_and_os(
     assert packages(os="Debian 12", size="major") == []
     assert "No such updates." in _panel(client, "updates", os="Debian 12", size="major")
     page = client.get("/plugins/apt").text.split('id="dashboard"')[1]
-    assert page.count('data-shares="severity size on os"') == 6  # four rings and two tables
+    assert page.count('data-shares="severity size on os"') == 4  # the rings
+    assert page.count('data-shares="severity size on os cves"') == 2  # and the tables
 
 
 def test_overview_of_some_hosts(client: TestClient, host: FakeHost) -> None:
@@ -880,6 +881,18 @@ def test_how_severe_updates_are(client: TestClient, looked: FakeHost) -> None:
     for severity, name in (("critical", "curl"), ("unknown", "openssl")):
         page = _panel(client, "updates", severity=severity)
         assert _keys(page) == [f"{name} on t1.example.lan"]
+    # The CVE columns of the hosts, in orange, filter the updates.
+    hosts = _panel(client, "pending")
+    assert ">CVE 7+<" in hosts and ">CVE 9+<" in hosts
+    assert hosts.index(">Security<") < hosts.index(">CVE 7+<") < hosts.index(">CVE 9+<")
+    assert hosts.index(">CVE 9+<") < hosts.index(">Major<")
+    chosen = re.findall(r'class="link choose warning" data-choose="cves" value="([^"]+)"', hosts)
+    assert chosen == ["7 t1", "9 t1"]
+    assert _keys(_panel(client, "updates", cves="9 t1")) == ["curl on t1.example.lan"]
+    assert len(_keys(_panel(client, "updates", cves="none"))) == 2  # clicked again: all of them
+    assert _keys(_panel(client, "updates", cves="9 t1", severity="unknown")) == []
+    hosts = _panel(client, "pending", cves="9 t1")
+    assert 'value="none" aria-pressed="true"' in hosts and 'value="7 t1"' in hosts
     words = {9.8: "critical", 9: "critical", 8.9: "high", 7: "high", 6.9: "medium", 3.9: "low"}
     assert {s: pages._word(s) for s in words} == words
 
@@ -1006,14 +1019,16 @@ def test_data_on_the_page_of_the_host(client: TestClient, host: FakeHost) -> Non
     assert 'href="/plugins/apt/settings#data">Apt Packages</a>' in row
     assert re.findall(r'<td class="fixed">([^<]*)</td>', row) == ["2", "yes", "2"]
     hosts = client.get("/hosts").text
-    assert "<th" in hosts and ">Patches<" in hosts and ">CVEs<" in hosts
+    assert "<th" in hosts and ">Patches<" in hosts and ">CVE 7+<" in hosts
     line = hosts.split("web01.example.lan</a>")[1].split("</tr>")[0]
-    assert re.findall(r'<td class="mark" data-sort="(-?\d+)">', line) == ["2", "0"]
+    assert re.findall(r'<td class="mark" data-sort="(-?\d+)">', line) == ["2", "0", "0"]
     assert re.findall(r'<a class="count ?(\w*)" href="/plugins/apt"[^>]*>(\d+)<', line) == [
         ("", "2"),
         ("", "0"),
+        ("", "0"),
     ]
-    assert hosts.index(">Patches<") < hosts.index(">CVEs<") < hosts.index(">Ping<")
+    assert hosts.index(">Patches<") < hosts.index(">CVE 7+<") < hosts.index(">CVE 9+<")
+    assert hosts.index(">CVE 9+<") < hosts.index(">Ping<")
     runtime = client.app.state.runtime  # type: ignore[attr-defined]
     found = {DataPoint.UPDATES: 3, DataPoint.SECURITY_HIGH: 1, DataPoint.SECURITY_CRITICAL: 1}
     client.portal.call(runtime.host_data.report, "apt", new, found)  # type: ignore[union-attr]
@@ -1021,6 +1036,7 @@ def test_data_on_the_page_of_the_host(client: TestClient, host: FakeHost) -> Non
     assert re.findall(r'<a class="count ?(\w*)" href="/plugins/apt"[^>]*>(\d+)<', line) == [
         ("", "3"),
         ("warn", "2"),
+        ("warn", "1"),
     ]
 
 
@@ -1030,8 +1046,8 @@ def test_data_columns_only_with_data(client: TestClient) -> None:
     form |= {"data-all": "on", "data-updates": "on"}
     assert client.post("/plugins/apt/settings", data=form).status_code == 200
     hosts = client.get("/hosts").text
-    assert ">Patches<" in hosts and ">CVEs<" not in hosts
+    assert ">Patches<" in hosts and ">CVE 7+<" not in hosts and ">CVE 9+<" not in hosts
     del form["data-all"]
     assert client.post("/plugins/apt/settings", data=form).status_code == 200
     hosts = client.get("/hosts").text
-    assert ">Patches<" not in hosts and ">CVEs<" not in hosts
+    assert ">Patches<" not in hosts and ">CVE 7+<" not in hosts

@@ -222,8 +222,8 @@ await self.ctx.enrich(host, {DataPoint.UPDATES: 12, DataPoint.SECURITY_CRITICAL:
 - The settings page of each plugin has the category **Data Enrichment**, with its data points, on how many hosts it has
   them and their totals. Users can turn off all data of a plugin there, or single data points. Those are then left out of
   the sums, but still kept, so keep reporting them. The settings of each host have Data Enrichment too: what each plugin
-  reported for it. The Hosts table shows the sums as the columns Patches (`updates`) and CVEs (`security.critical` plus
-  `security.high`), while a plugin provides them.
+  reported for it. The Hosts table shows the sums as the columns Patches (`updates`), CVE 7+ (`security.critical` plus
+  `security.high`) and CVE 9+ (`security.critical`), while a plugin provides them.
 
 ### Keeping data about hosts up to date
 
@@ -597,7 +597,9 @@ ring or in `Filters`, every panel of the plugin on that page that shares the nam
 as long as it has the same settings. A shared ring only reacts to clicks if there is such a panel.
 
 **Rows as filters:** with `Cell(text=host.name, filter="host", value=host.id, chosen=host.id == now)`, a click on the
-text, or anywhere else in its row except on another button or link, puts the value in `view["host"]`. The row of the chosen one stands out. If the address of the page has that name
+text, or anywhere else in its row except on another button or link, puts the value in `view["host"]`. A click elsewhere in
+the row only does that if the row has no other filter. The row of the chosen one stands out. With a `status`, the text
+is in its colour, such as orange for `HealthStatus.WARNING`. If the address of the page has that name
 after its `?`, it changes too.
 
 **A symbol in a cell:** `Cell(text="debian-13.iso", symbol="disc", status=HealthStatus.OK)` shows only that symbol, in

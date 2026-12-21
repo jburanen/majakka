@@ -200,9 +200,8 @@ def test_every_table_has_the_button(client: TestClient) -> None:
 
 def test_readers_choose_too(reader_client: TestClient) -> None:
     assert _save(reader_client, "hosts", {"Tags": False}).status_code == 204
-    assert (
-        _classes(reader_client.get("/hosts").text, "hosts") == "hide-10"
-    )  # after Patches and CVEs of apt
+    # After the columns of the data of apt: Patches, CVE 7+ and CVE 9+.
+    assert _classes(reader_client.get("/hosts").text, "hosts") == "hide-11"
 
 
 def test_columns_are_checked(client: TestClient) -> None:
