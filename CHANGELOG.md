@@ -10,6 +10,16 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.1.46] - 2026-12-21
+
+### Added
+- [core] Plugin API 6.15 (additive): on the pages of a plugin, a panel can be as low as its content allows, or as high as
+  the rest of the window, with `PanelSpec(fit="height")` and `fit="window"`. Users can still give it another size.
+
+### Changed
+- [modular:msft_dns] 0.1.3: by default, the panels at the top are only as high as they need to be, and the table of zones
+  or entries takes the rest of the window.
+
 ## [0.1.45] - 2026-12-21
 
 ### Added
