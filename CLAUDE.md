@@ -28,11 +28,11 @@ Python 3.12, FastAPI, asyncssh and SQLAlchemy, deployed with Docker Compose.
 - **Host**: a system with an OS that Majakka connects to. Never call it a target.
 - **OS type**: decides which settings a host needs. Plugins can add some.
 - **Plugin**: defines actions. Has a short name (logs, and the sidebar if the long one does not
-  fit) and a long name (everywhere else), and at most one tag that claims hosts.
+  fit; only lower case letters and hyphens, as `msft-dns`) and a long name (everywhere else), and at most one tag that claims hosts.
 - **Workflow**: ordered plugin actions on one or more hosts.
 - **Audit log**: changes to Majakka and sign-ins. **Activity log**: actions on hosts.
   Entries are named `<area>.<verb>` (`host.add`), and those of plugins
-  `<plugin short name>.<action short name>` in lower case (`apt.check`). Keep both parts short and
+  `<plugin short name>.<action short name>` (`apt.check`). Keep both parts short and
   readable, and add core ones to `core/logbook.py`.
 
 ## Core vs modular
@@ -48,6 +48,12 @@ Ask if it isn't stated. Rules:
   Implementations of it are modular.
 - A breaking change to the plugin API requires bumping `PLUGIN_API_VERSION`
   and a CHANGELOG note.
+
+## Page titles
+
+A page below another one has a link back and a title: `Hosts › Host web-01`. If it is about one of many things, the
+title is the kind of thing and then its name, in the theme colour. Use `crumbs(title, href, label, name=...)`, and in
+plugins `PageSpec(title=..., about=...)`. Never put the name in the title itself.
 
 ## Docs to keep current
 

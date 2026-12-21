@@ -143,21 +143,30 @@ def nodes(known: Known, problems: Mapping[str, str], busy: bool) -> PanelContent
 
 # ------------------------------------------------------------------ guests
 def _buttons(host: Host, g: Guest) -> list[Button | str]:
-    """Those for its row, in two columns."""
+    """Those for its row, in three columns."""
     if g.template:
-        return ["", ""]
+        return ["", "", ""]
     about = {"host": host.id, "guests": str(g.vmid)}
     what = f"{g.name} ({g.vmid})" if g.name else str(g.vmid)
     if not g.running:
-        return [Button(action="start", label="Start", icon="run", params=about), ""]
+        return [Button(action="start", label="Start", icon="run", params=about), "", ""]
     down, again = f"Shut down {what}?", f"Restart {what}?"
+    now = f"Stop {what} at once, as if you pull the plug? It can lose data."
     return [
-        Button(action="stop", label="Shut down", icon="stop", confirm=down, params=about),
+        Button(action="stop", label="Shut down", icon="power", confirm=down, params=about),
         Button(action="restart", label="Restart", icon="restart", confirm=again, params=about),
+        Button(
+            action="stop",
+            label="Force stop",
+            icon="stop_now",
+            danger=True,
+            confirm=now,
+            params={**about, "force": "true"},
+        ),
     ]
 
 
-def _status(g: Guest, doing: str | None) -> Cell | str:
+def _state_mark(g: Guest, doing: str | None) -> Cell | str:
     if doing:
         return Cell(text=doing, status=UNKNOWN, icon=True)  # a clock, as wide as the others
     if g.template:
@@ -196,14 +205,14 @@ def guests(known: Known, view: Mapping[str, str], doing: Doing, busy: bool) -> P
             if chosen and (g.template or (g.kind, _state(g)) not in chosen):
                 continue
             now = doing.get((host.id, g.vmid))
-            buttons: list[Button | str] = ["", ""] if now else _buttons(host, g)
+            buttons: list[Button | str] = ["", "", ""] if now else _buttons(host, g)
             keys.append(f"{g.vmid}{ON}{name}")
             rows.append(
                 [
                     g.vmid,
+                    _state_mark(g, now),
                     g.name or str(g.vmid),
                     KINDS[g.kind],
-                    _status(g, now),
                     name,
                     _uptime(g.uptime) if g.running else None,
                     ceil(g.cpus) or None,
@@ -217,11 +226,11 @@ def guests(known: Known, view: Mapping[str, str], doing: Doing, busy: bool) -> P
     pull_the_plug = "Stop the selected ones at once, as if you pull the plug? They can lose data."
     table = Table(
         columns=[
-            *("ID", "Name", "Type", "Status", "Host", "Uptime"),
-            *("CPUs", "RAM (GB)", "ISO", "Network", "Tags", "", ""),
+            *("ID", "State", "Name", "Type", "Host", "Uptime"),
+            *("CPUs", "RAM (GB)", "ISO", "Network", "Tags", "", "", ""),
         ],
         hidden=_hidden(known, "CPUs", "Tags"),
-        fixed=["ID", "Type", "Status", "Uptime", "CPUs", "RAM (GB)", "ISO"],
+        fixed=["ID", "State", "Type", "Uptime", "CPUs", "RAM (GB)", "ISO"],
         rows=rows,
         keys=keys,
         search=True,

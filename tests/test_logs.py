@@ -5,11 +5,13 @@ from __future__ import annotations
 import re
 from datetime import UTC, datetime, timedelta
 from functools import partial
+from html import unescape
 from pathlib import Path
 from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from httpx import Response
 
 from conftest import ADMIN_PASSWORD, csrf_from, login
 from majakka import web
@@ -164,27 +166,30 @@ def test_actions_on_hosts_are_in_the_activity_log_only(
     assert len(_entries(c)) == before
 
     assert {e["action"] for e in _activity(c, host="t1")} == {"apt.check", "apt.apply"}
-    page = c.get("/activity?host=t1").text
+    page = c.get("/logs?host=t1").text
     assert "<code>apt.check</code>" in page and "Check for apt updates" in page
-    assert f'href="/jobs/{job}?from=/activity%3Fhost%3Dt1"' in page
+    assert f'href="/jobs/{job}?from=/logs%3Fhost%3Dt1"' in page
     assert "job.start</code>" not in page
-    assert '<a href="/activity">Activity log</a>' in page  # back to all hosts
+    assert (
+        '<a href="/logs">Logs</a>' in page
+        and 'Host <span class="name">t1.example.lan</span>' in page
+    )  # back to all hosts
 
 
 def test_the_host_of_a_job_is_in_the_host_column(client: TestClient) -> None:
     def row(**entry: Any) -> str:
         client.portal.call(partial(_rt(client).activity.record, **entry))  # type: ignore[union-attr]
-        page = client.get("/activity").text
-        cells = page[page.index("<tbody>") :].split("<td")[4:7]  # host, details, job
+        page = client.get("/logs?log=activity").text
+        cells = page[page.index("<tbody>") :].split("<td")[5:8]  # host, details, job
         return " ".join("".join(cells).split())
 
     start: Any = {"action": "job.start", "subject": "apt.check", "job": "j-1"}
     one = row(**start, detail={"hosts": ["t1"], "dry_run": True})
-    assert '<a href="/activity?host=t1">t1.example.lan</a>' in one
+    assert '<a href="/logs?host=t1">t1.example.lan</a>' in one
     assert "action:</span> apt.check" in one and "dry run:</span> yes" in one
     assert "hosts:" not in one
     two = row(**start, detail={"hosts": ["t1", "gone"]})
-    assert 'href="/jobs/j-1?from=/activity" title="Show the hosts">2</a>' in two
+    assert 'href="/jobs/j-1?from=/logs%3Flog%3Dactivity" title="Show the hosts">2</a>' in two
     run = row(action="workflow.run", subject="Nightly", job="j-2", detail={"hosts": ["gone"]})
     assert "workflow:</span> Nightly" in run and ">gone</a>" in run
     assert "> 3</td>" in row(action="inventory.refresh", detail={"hosts": 3}).replace(">3", "> 3")
@@ -199,11 +204,11 @@ def test_links_back(client: TestClient) -> None:
         return page.partition('<h1 class="crumbs">')[2].partition("<span")[0]
 
     assert back("") == '<a href="/jobs">Jobs</a>'
-    assert back("/activity?q=a&area=job") == '<a href="/activity?q=a&amp;area=job">Activity log</a>'
+    assert back("/logs?q=a&area=job") == '<a href="/logs?q=a&amp;area=job">Logs</a>'
     assert back("/") == '<a href="/">Dashboard</a>'
     page = "/plugins/apt/hosts/t1"
     assert back(page) == f'<a href="{page}">Apt Packages</a>'
-    for other in ("https://evil.example/activity", "//evil.example/jobs", "/nope", "javascript:a"):
+    for other in ("https://evil.example/logs", "//evil.example/jobs", "/nope", "javascript:a"):
         assert back(other) == '<a href="/jobs">Jobs</a>'
     page = client.get(f"/jobs/{job}").text
     assert '<span class="tag">t1.example.lan</span>' in page
@@ -253,15 +258,25 @@ def test_readers_see_activity_without_addresses(reader_client: TestClient) -> No
     _rt(c)
     c.portal.call(lambda: _rt(c).activity.record("inventory.refresh"))  # type: ignore[union-attr]
     assert "client" not in _activity(c)[0]
-    page = c.get("/activity").text
-    assert "inventory.refresh" in page
-    assert 'data-column="Address"' not in page and "/activity/retention" not in page
-    assert c.post("/activity/retention").status_code == 403
+    c.portal.call(lambda: _rt(c).audit.record("host.add", "secret-box"))  # type: ignore[union-attr]
+    for query in ("", "?log=audit", "?log=audit&log=activity", "?q=secret-box", "?audit_before=99"):
+        page = c.get(f"/logs{query}").text
+        assert "inventory.refresh" in page or "q=" in query
+        assert "secret-box</td>" not in page and "host.add" not in page, query
+        assert "Audit" not in page and 'data-column="Address"' not in page
+        assert "/settings/general" not in page
+
+
+def _save_days(c: TestClient, **days: str) -> Response:
+    system = _rt(c).system
+    data = {"session_hours": str(system.session_hours), "log_level": system.log_level}
+    data["csrf"] = csrf_from(c, "/settings/general")
+    return c.post("/settings/general", data=data | days)
 
 
 def test_activity_has_its_own_retention(client: TestClient) -> None:
     c = client
-    _post(c, "/activity/retention", "/activity", {"days": "30"})
+    _save_days(c, activity_days="30")
     assert c.get("/api/activity").json()["retention_days"] == 30
     assert c.get("/api/audit").json()["retention_days"] == 90
     entry = _entries(c, area="settings")[0]
@@ -270,22 +285,43 @@ def test_activity_has_its_own_retention(client: TestClient) -> None:
 
 def test_page_needs_read_write(reader_client: TestClient) -> None:
     c = reader_client
-    assert c.get("/audit").status_code == 403
     assert c.get("/api/audit").status_code == 403
-    assert c.post("/audit/retention").status_code == 403
-    assert 'href="/audit"' not in c.get("/").text
+    assert c.post("/settings/general", data={"audit_days": "1"}).status_code == 403
 
 
 def test_search_and_paging(client: TestClient) -> None:
     c = client
     _add_old_entries(c, 120, days=1)
-    first = c.get("/audit?area=user&q=OLD").text
+    first = c.get("/logs?log=audit&area=user&q=OLD").text
     assert first.count("<td>old</td>") == 100 and ">Older entries<" in first
     last_id = _entries(c, area="user", q="old", limit=100)[-1]["id"]
-    second = c.get(f"/audit?area=user&q=old&before={last_id}").text
+    second = c.get(f"/logs?log=audit&area=user&q=old&audit_before={last_id}").text
     assert second.count("<td>old</td>") == 20 and ">Older entries<" not in second
     # Wildcards are searched for literally.
     assert _entries(c, q="%") == []
+
+
+def test_both_logs_on_one_page(client: TestClient) -> None:
+    c, rt = client, _rt(client)
+    call = c.portal.call  # type: ignore[union-attr]
+    for i in range(130):
+        book = rt.activity if i % 3 else rt.audit
+        call(partial(book.record, "inventory.refresh" if i % 3 else "host.add", subject=f"n{i}"))
+
+    def names(page: str) -> list[int]:
+        return [int(n) for n in re.findall(r"<td>n(\d+)</td>", page)]
+
+    page = c.get("/logs").text
+    older = re.search(r'<a href="([^"]+)">Older entries', page)
+    assert older
+    rest = c.get(unescape(older[1])).text
+    assert names(page) + names(rest) == [*range(129, -1, -1)]  # none twice, and none left out
+    assert set(names(c.get("/logs?log=audit").text)) == {i for i in range(130) if i % 3 == 0}
+    assert all(i % 3 for i in names(c.get("/logs?log=activity").text))
+    assert len(names(c.get("/logs?log=activity&log=audit").text)) == 100
+    assert 'value="audit" checked' in c.get("/logs?log=audit").text
+    for old, new in (("/audit?q=x", "/logs?log=audit&q=x"), ("/activity", "/logs?log=activity")):
+        assert c.get(old, follow_redirects=False).headers["location"] == new
 
 
 def test_retention(client: TestClient) -> None:
@@ -293,15 +329,14 @@ def test_retention(client: TestClient) -> None:
     _add_old_entries(c, 3, days=40)
     assert c.portal.call(audit.purge) == 0  # type: ignore[union-attr]  # default: 90 days
     for bad in ("-1", "99999", "soon", ""):
-        _post(c, "/audit/retention", "/audit", {"days": bad})
-        assert "from 0 to 3650" in c.get("/audit").text
-    _post(c, "/audit/retention", "/audit", {"days": "30"})
-    assert "3 old entries deleted" in c.get("/audit").text
+        r = _save_days(c, audit_days=bad)
+        assert r.status_code == 400 and "Audit log: enter a number of days from 0 to 3650" in r.text
+    assert "3 old log entries deleted" in _save_days(c, audit_days="30").text
     assert _entries(c, q="old") == []
     changed = _entries(c, area="settings")[0]
     assert changed["detail"] == {"old": 90, "new": 30, "entries_deleted": 3}
     # 0 keeps everything.
-    _post(c, "/audit/retention", "/audit", {"days": "0"})
+    _save_days(c, audit_days="0")
     _add_old_entries(c, 1, days=3000)
     assert c.portal.call(audit.purge) == 0  # type: ignore[union-attr]
 
@@ -315,8 +350,8 @@ def test_size_grows_with_the_log(client: TestClient) -> None:
     assert after["size_bytes"] > before["size_bytes"] + 2000 * 50
     stats = c.portal.call(_rt(c).audit.stats)  # type: ignore[union-attr]
     assert stats.database_size > stats.size > 0
-    page = c.get("/audit").text
-    assert "Size on disk" in page and "KiB" in page
+    page = c.get("/logs").text
+    assert "Activity log: size on disk" in page and "Audit log: size on disk" in page
     assert ("estimated" in page) is not stats.size_exact
 
 
@@ -337,7 +372,7 @@ def test_failed_write_does_not_break_the_action(
 
 
 def test_times_are_marked_for_the_browsers_time_zone(client: TestClient) -> None:
-    page = client.get("/audit").text
+    page = client.get("/logs").text
     # UTC for the script to convert, and as readable text without it.
     times = re.findall(r'<time datetime="([^"]+)" data-local-time>([^<]+)</time>', page)
     assert len(times) >= 2  # the oldest entry, and each row
@@ -353,7 +388,7 @@ def test_no_page_shows_utc_to_the_browser(client: TestClient) -> None:
     client.portal.call(_rt(client).pings.check_all)  # type: ignore[union-attr]
     time = r"\d{4}-\d\d-\d\d[ T]\d\d:\d\d"
     shown = 0
-    for path in ("/hosts", "/settings/auth", "/audit", "/activity"):
+    for path in ("/hosts", "/settings/auth", "/logs"):
         r = client.get(path)
         assert r.status_code == 200
         marked = r"<time [^>]*data-local-time>[^<]*</time>|<[^>]* data-local-title>"

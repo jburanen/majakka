@@ -222,8 +222,11 @@ client address come from the request context. Any new core action needs a `recor
 call, and a line in `AUDIT_ACTIONS` or `ACTIVITY_ACTIONS`. A test checks this. Never put
 secret values in the details.
 
-Entries older than the retention limit (90 days by default, set on the page of each
-log, 0 = forever) are deleted at startup and every six hours. With SQLite the
+The page **Logs** shows both together, with a button to filter on each. They stay in tables of their
+own, and only read-write users see the audit log.
+
+Entries older than the retention limit (90 days by default, set for each log under **Settings →
+General**, 0 = forever) are deleted at startup and every six hours. With SQLite the
 freed space is reused, but the database file itself does not shrink.
 
 Times are stored in UTC, and the API returns UTC. The web UI shows all times in the

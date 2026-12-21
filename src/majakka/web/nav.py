@@ -79,8 +79,7 @@ NAV = (
         "System",
         (
             NavItem("Plugins", "/plugins", "plugin"),
-            NavItem("Activity log", "/activity", "history"),
-            NavItem("Audit log", "/audit", "log", Role.READ_WRITE),
+            NavItem("Logs", "/logs", "history"),
             NavItem("Settings", "/settings", "settings", Role.READ_WRITE),
         ),
     ),

@@ -1,11 +1,11 @@
 {% extends "base.html" %}
 {% from "_crumbs.html" import crumbs with context %}
 {% from "_macros.html" import errors as error_list %}
-{% set title = 'Workflow: ' ~ workflow.name if workflow else 'Add a workflow' %}
+{% set title = 'Workflow ' ~ workflow.name if workflow else 'Add a workflow' %}
 {% block title %}{{ title }} · Majakka{% endblock %}
 {% block head %}<script src="/static/workflow.js?v={{ asset_version }}" defer></script>{% endblock %}
 {% block content %}
-<div class="page-head">{{ crumbs(title, '/workflows', 'Workflows') }}</div>
+<div class="page-head">{{ crumbs('Workflow' if workflow else title, '/workflows', 'Workflows', name=workflow.name if workflow else '') }}</div>
 {{ error_list(errors) }}
 <noscript><p class="flash warn">This page needs JavaScript. The API can define workflows without it.</p></noscript>
 <form method="post" id="workflow-form" action="{{ '/workflows/' ~ workflow.id ~ '/edit' if workflow else '/workflows/new' }}">

@@ -601,7 +601,10 @@ def test_plugins_can_have_a_page_for_each_host(client: TestClient, demo: DemoPlu
     page = client.get("/plugins/demo/hosts/t1").text
     assert 'data-panel="demo/one"' in page and 'data-panel="demo/all"' not in page
     assert 'data-settings="{&#34;host&#34;: &#34;t1&#34;}"' in page
-    assert '<a href="/plugins/demo">Demo plugin</a>' in page and "t1.example.lan</h1>" in page
+    assert (
+        '<a href="/plugins/demo">Demo plugin</a>' in page
+        and 'Host <span class="name">t1.example.lan</span>' in page
+    )
     assert page.count('aria-current="page"') == 1
     content = client.get("/dashboard/panels/demo/one", params={"host": "t1"}).text
     assert "about t1" in content
@@ -684,7 +687,7 @@ async def test_declared_panels_must_be_implemented() -> None:
             author="Someone",
             icon=ICON,
             id="no_panel",
-            short_name="x1",
+            short_name="xx",
             long_name="x",
             version="1",
             panels=[PanelSpec(id="a", title="A")],
@@ -695,7 +698,7 @@ async def test_declared_panels_must_be_implemented() -> None:
             author="Someone",
             icon=ICON,
             id="no_action",
-            short_name="x1",
+            short_name="xx",
             long_name="x",
             version="1",
             actions=[ActionSpec(short_name="go", name="Go")],
@@ -730,7 +733,7 @@ async def test_declared_panels_must_be_implemented() -> None:
             author="Someone",
             icon=ICON,
             id="xx",
-            short_name="x1",
+            short_name="xx",
             long_name="x",
             version="1",
             panels=[PanelSpec(id="a", title="A")] * 2,

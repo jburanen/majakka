@@ -157,7 +157,7 @@ def test_the_order_of_columns(client: TestClient) -> None:
 
 
 def test_every_table_has_the_button(client: TestClient) -> None:
-    for path in ("/hosts", "/plugins", "/audit", "/settings/auth", "/plugins/apt/settings"):
+    for path in ("/hosts", "/plugins", "/logs", "/settings/auth", "/plugins/apt/settings"):
         page = client.get(path).text
         assert page.count("<table") == page.count(" data-choose-columns") > 0, path
         assert page.count("<table") == page.count("<table data-table-id="), path

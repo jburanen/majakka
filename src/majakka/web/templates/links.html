@@ -17,7 +17,7 @@
 </li>
 {% endmacro %}
 {% block content %}
-<div class="page-head">{{ crumbs('Edit ' ~ (title or usual), '/', 'Dashboard') }}</div>
+<div class="page-head">{{ crumbs('Edit', '/', 'Dashboard', name=title or usual) }}</div>
 {{ error_list(errors) }}
 <section class="card">
   <form method="post" action="/dashboard/links/{{ panel_id }}" id="links-form" data-icon-sources="{{ sources | tojson | forceescape }}">

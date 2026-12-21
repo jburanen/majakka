@@ -287,11 +287,17 @@ def test_check_fills_every_panel(client: TestClient, host: FakeHost) -> None:
     assert 'data-filter="host"' not in page and 'data-action="check"' not in page
     buttons = re.findall(r"<button[^>]*data-action[^>]*>([\w ()]+)</button>", page)
     assert buttons == [
-        "Install security updates",
         "Remove unneeded packages (1)",
         "Upgrade selected",
         "Simulate",
     ]
+    pick = 'class="row-pick warning" data-pick="security"'
+    keys = 'data-keys="[&#34;openssl on t1.example.lan&#34;]"'
+    assert f'{pick} {keys} aria-pressed="false">Select all security updates</button>' in page
+    page_of_pick = _panel(client, "updates", **{"pick.0": "security"})
+    assert _keys(page_of_pick) == ["openssl on t1.example.lan"]
+    assert f'{pick} {keys} aria-pressed="true"' in page_of_pick
+    assert len(_keys(_panel(client, "updates", **{"pick.0": "nope"}))) == 2
     assert re.findall(r'title="(Upgrade [^"]+)"', page) == [
         "Upgrade openssl to 3.0.13-2",
         "Upgrade curl to 8.5.0-2",
@@ -425,7 +431,10 @@ def test_page_of_a_host(client: TestClient, host: FakeHost) -> None:
     page = client.get("/plugins/apt/hosts/t1").text
     shown = page.split('id="dashboard"')[1]
     assert re.findall(r'data-panel="([^"]+)"', shown) == ["apt/host"]
-    assert '<a href="/plugins/apt">Apt Packages</a>' in page and "t1.example.lan</h1>" in page
+    assert (
+        '<a href="/plugins/apt">Apt Packages</a>' in page
+        and 'Host <span class="name">t1.example.lan</span>' in page
+    )
 
 
 def test_security_only_and_what_was_applied(client: TestClient, host: FakeHost) -> None:

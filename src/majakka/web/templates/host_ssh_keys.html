@@ -7,7 +7,7 @@
 {% block content %}
 {% set writer = principal.can_write() %}
 <div class="page-head">
-  {{ crumbs('Host key: ' ~ host.name, '/hosts', 'Hosts') }}
+  {{ crumbs('Host key of', '/hosts', 'Hosts', name=host.name) }}
   <div class="actions">
     {% if writer and own %}{{ icon_link('pencil', 'Edit host', '/hosts/' ~ host.id ~ '/edit') }}{% endif %}
     {% if writer %}

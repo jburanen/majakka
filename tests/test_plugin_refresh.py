@@ -76,7 +76,7 @@ def test_setting(client: TestClient, settings: Settings) -> None:
     _save(client, "0 */6 * * *")
     assert 'name="refresh" value="0 */6 * * *"' in client.get(PAGE).text
     entry = client.get("/api/audit", params={"area": "settings"}).json()["entries"][0]
-    assert entry["subject"] == "Refresh of plugin APT"
+    assert entry["subject"] == "Refresh of plugin apt"
     assert entry["detail"] == {"old": "with the hosts", "new": "0 */6 * * *"}
     r = _save(client, "* * * * *", tag="other")
     assert r.status_code == 400 and "at least 15 minutes" in r.text

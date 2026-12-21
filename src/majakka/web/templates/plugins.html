@@ -29,10 +29,21 @@
   {% for e in plugin_errors %}<h3>{{ e.name }} <small class="muted">{{ e.source }}</small></h3><pre>{{ e.error }}</pre>{% endfor %}
 </section>
 {% endif %}
+{# The free space next to them is for a panel to upload plugins, see "with-room". #}
+<div class="tiles with-room">
+  {% set on = rows | selectattr(2) | list | length %}
+  {% set core = rows | map(attribute=1) | selectattr('tier.value', 'equalto', 'core') | list | length %}
+  <div class="tile"><span>Installed</span><strong>{{ rows | length }}</strong><small>{{ core }} core, {{ rows | length - core }} modular</small></div>
+  <div class="tile"><span>In use</span><strong>{{ on }}</strong>
+    <small>{% if plugin_errors %}<span class="status failed">{{ icon('x') }}{{ plugin_errors | length }} failed to load</span>{% else %}{{ disabled | length }} disabled, none failed to load{% endif %}</small></div>
+  <div class="tile"><span>Size on disk</span><strong>{{ sizes.values() | sum(attribute='total') | filesizeformat(true) }}</strong>
+    <small>{{ sizes.values() | sum(attribute='files') | filesizeformat(true) }} of files, {{ sizes.values() | sum(attribute='data') | filesizeformat(true) }} in the database</small></div>
+</div>
 <section class="card">
   {% if rows %}
+  <div class="table-tools"><input type="search" data-search-rows placeholder="Search" aria-label="Search the plugins" autocomplete="off" spellcheck="false"></div>
   <div class="table-wrap">{{ table_head('plugins', ['Name', ['Enabled', 'mark'], ['Sidebar', 'mark'], 'Description', 'Version', 'Author',
-      'Capabilities', 'Actions', 'Tag', ['Source', 'mark'], ''], hidden=['Description', 'Actions'],
+      'Capabilities', 'Actions', 'Tag', 'Size', ['Source', 'mark'], ''], hidden=['Description', 'Actions'],
       sort='+Name' if rows | selectattr(2) | list | length in (0, rows | length) else '+Enabled') }}
     <tbody>
     {% for pid, p, loaded in rows %}
@@ -48,12 +59,15 @@
           {%- if m.panels %}<span class="tag">dashboard panel</span>{% endif %}</td>
         <td>{% for a in m.actions %}<span class="tag" title="{{ a.name }}">{{ m.log_name(a.short_name) }}</span>{% else %}-{% endfor %}</td>
         <td>{% if m.uses_hosts %}{% if plugin_tag(pid) %}<span class="tag">{{ plugin_tag(pid) }}</span>{% else %}<span class="muted">none</span>{% endif %}{% else %}-{% endif %}</td>
+        {% set size = sizes[pid] %}
+        <td class="nowrap" data-sort="{{ size.total }}" title="{{ size.files | filesizeformat(true) }} of files, {{ size.data | filesizeformat(true) }} in the database">{{ size.total | filesizeformat(true) }}</td>
         <td class="mark">{% if m.source_url %}{% set site = source_site(m.source_url) %}<a class="source" href="{{ m.source_url }}" target="_blank" rel="noopener" title="Source on {{ site[1] }}" aria-label="Source of {{ m.long_name }} on {{ site[1] }}">{{ icon(site[0]) }}</a>{% else %}-{% endif %}</td>
         <td>{{ icon_link('settings', 'Settings of ' ~ m.long_name, '/plugins/' ~ pid ~ '/settings') }}</td>
       </tr>
     {% endfor %}
     </tbody>
   </table></div>
+  <p class="muted" data-no-rows hidden>Nothing matches.</p>
   {% else %}<p class="muted">No plugins installed.</p>{% endif %}
 </section>
 {% endblock %}

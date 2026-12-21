@@ -87,6 +87,7 @@ class TablePage:
     pages: int
     total: int  # rows that match
     sort: str  # the title of a column, after "+" or "-" for the direction; or empty
+    pick: str = ""  # the name of the pick that is on
 
 
 def _text(cell: Any) -> str:
@@ -182,16 +183,22 @@ def table_page(
     rows, sort = _sorted(table, rows, chosen)
     if not sort:
         rows, sort = _sorted(table, rows, _usual_sort(table, rows, unseen))
+    on = next((p for p in table.picks if p.name == view.get(f"pick.{number}")), None)
+    pick = on.name if on else ""
+    if on:
+        picked = set(on.keys)
+        rows = [r for r in rows if r[0] in picked]
     search = view.get(f"search.{number}", "") if table.search else ""
     if words := search.casefold().split():
         texts = [" ".join(map(_text, row)).casefold() for _, row in rows]
         rows = [r for r, text in zip(rows, texts, strict=True) if all(w in text for w in words)]
     total = len(rows)
     if table.page_size is None:
-        return TablePage(rows, search, 1, 1, total, sort)
+        return TablePage(rows, search, 1, 1, total, sort, pick)
     pages = max(1, -(-total // table.page_size))
     asked = view.get(f"page.{number}", "1")
     page = int(asked) if asked.isascii() and asked.isdecimal() and len(asked) < 9 else 1
     page = min(max(page, 1), pages)
     start = (page - 1) * table.page_size
-    return TablePage(rows[start : start + table.page_size], search, page, pages, total, sort)
+    shown = rows[start : start + table.page_size]
+    return TablePage(shown, search, page, pages, total, sort, pick)

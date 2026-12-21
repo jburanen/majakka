@@ -182,6 +182,7 @@ ButtonIcon = Literal[
     "run",
     "search",
     "stop",
+    "stop_now",
     "upgrade",
 ]
 
@@ -213,6 +214,16 @@ class Button(_Strict):
         return self
 
 
+class Pick(_Strict):
+    """A button next to those in ``Table.select`` that is on or off. On: the table only shows the
+    rows with these keys, and they are all selected. Off: all rows again, and none selected."""
+
+    name: Id
+    label: str
+    keys: Sequence[str] = Field(min_length=1)
+    status: HealthStatus | None = None  # its colour
+
+
 class Table(_Strict):
     """Give it every row: core does the searching and paging, so only the rows that
     are shown go to the browser."""
@@ -234,6 +245,7 @@ class Table(_Strict):
     # params["selected"], one per line. Users without read-write access see none of it.
     select: list[Button] = Field(default_factory=list)
     keys: Sequence[str] | None = None  # for select: what each row stands for
+    picks: list[Pick] = Field(default_factory=list)  # to select certain rows at once
     # Asked for next to those buttons. panel_action() gets the values as text, by name.
     fields: list[InputField] = Field(default_factory=list)
 
@@ -255,6 +267,13 @@ class Table(_Strict):
                 raise ValueError("every row needs its own key")
             if not all(k and k.isprintable() for k in self.keys):
                 raise ValueError("keys are printable text")
+        if self.picks:
+            if not self.select or self.keys is None:
+                raise ValueError("picks are for tables with select")
+            if len({p.name for p in self.picks}) != len(self.picks):
+                raise ValueError("every pick needs its own name")
+            if {k for p in self.picks for k in p.keys} - set(self.keys):
+                raise ValueError("a pick has keys that no row has")
         if any("selected" in b.params for b in self.select):
             raise ValueError("the parameter 'selected' is for the rows")
         if self.fields:

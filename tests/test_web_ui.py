@@ -26,7 +26,7 @@ from majakka.web.nav import nav_for, new_order
         ("/hosts", "Hosts"),
         ("/workflows", "Workflows"),
         ("/jobs", "Jobs"),
-        ("/activity", "Activity log"),
+        ("/logs", "Logs"),
         ("/plugins", "Plugins"),
         ("/settings", "Settings"),
     ],
@@ -55,7 +55,7 @@ def _arrange(client: TestClient, order: Any) -> int:
     return client.post("/sidebar", data=data).status_code
 
 
-SYSTEM = ["/plugins", "/activity", "/audit", "/settings"]
+SYSTEM = ["/plugins", "/logs", "/settings"]
 
 
 def test_each_user_has_their_own_order_of_the_sidebar(setup_client: TestClient) -> None:
@@ -63,16 +63,16 @@ def test_each_user_has_their_own_order_of_the_sidebar(setup_client: TestClient) 
     login(client, "reader", READER_PASSWORD)  # read-only is enough
     own = ["/plugins/apt", "/plugins/proxmox", "/plugins/msft_dns"]
     usual = ["/", "/hosts", "/workflows", "/jobs", *own]
-    assert _sidebar(client) == [*usual, "/plugins", "/activity"]
+    assert _sidebar(client) == [*usual, "/plugins", "/logs"]
     # Entries stay in their section, and the dashboard and System stay as they are. One
     # that is not named goes to the end.
     order = {
         "operate": ["/plugins/apt", "/jobs", "/", "/jobs", "/hosts", "/settings", "//evil.example"],
         "plugins": ["/workflows"],
-        "system": ["/activity"],
+        "system": ["/logs"],
     }
     assert _arrange(client, order) == 204
-    mine = ["/", "/jobs", "/hosts", "/workflows", *own, "/plugins", "/activity"]
+    mine = ["/", "/jobs", "/hosts", "/workflows", *own, "/plugins", "/logs"]
     assert _sidebar(client) == mine
     client.cookies.clear()
     login(client, "admin", ADMIN_PASSWORD)

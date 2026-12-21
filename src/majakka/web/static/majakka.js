@@ -669,6 +669,36 @@
     fit();
   }
 
+  // [data-search-rows]: a search box for the table in the same card. A row has to have every word.
+  for (const box of document.querySelectorAll("[data-search-rows]")) {
+    const card = box.closest(".card");
+    const search = () => {
+      const words = box.value.toLowerCase().split(/\s+/).filter(Boolean);
+      const rows = [...card.querySelectorAll("tbody > tr")];
+      for (const row of rows) {
+        const text = row.textContent.toLowerCase();
+        row.hidden = !words.every((w) => text.includes(w));
+      }
+      card.querySelector("[data-no-rows]").hidden = rows.some((r) => !r.hidden);
+    };
+    box.addEventListener("input", search);
+    search(); // the browser may have kept what was there before a reload
+  }
+
+  // <form data-send-toggles>: its toggles work at once, without the button.
+  for (const form of document.querySelectorAll("form[data-send-toggles]")) {
+    form.addEventListener("change", (e) => e.target.matches(".toggle input") && form.requestSubmit());
+  }
+
+  // <input data-confirm-less="question">: asks it if the number is now lower than it was. 0 is no limit.
+  for (const field of document.querySelectorAll("[data-confirm-less]")) {
+    const limit = (value) => Number(value) || Infinity;
+    field.form.addEventListener("submit", (e) => {
+      if (e.defaultPrevented || limit(field.value) >= limit(field.defaultValue)) return;
+      if (!window.confirm(field.dataset.confirmLess)) e.preventDefault();
+    });
+  }
+
   // <form data-confirm="question">
   for (const form of document.querySelectorAll("form[data-confirm]")) {
     form.addEventListener("submit", (e) => {

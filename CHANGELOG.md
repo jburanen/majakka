@@ -10,6 +10,27 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.1.51] - 2026-12-21
+
+### Added
+- [core] The Plugins page has a search box, totals at the top, and a column with the size of each plugin: its files and what
+  it keeps in the database.
+- [core] Plugin API: `Table(picks=[Pick(...)])` for buttons that show and select certain rows, and the icon `stop_now`.
+- [modular:apt] 0.3.13: **Select all security updates** in By Package shows only those and selects them, in place of the
+  button that installed them all at once.
+- [modular:proxmox] 0.1.11: a button in the row of each guest to force it to stop.
+
+### Changed
+- [core] **Breaking:** plugin API 7.0. The short name of a plugin only has lower case letters and hyphens. A plugin with
+  another one does not load, and neither does one for API 6.
+- [core] One page **Logs** in place of Activity log and Audit log, with a button to filter on each. They are still stored
+  apart, and how long to keep them is now under Settings → General.
+- [core] Windows Server versions are shorter and have the release, such as "Server 2025 24H2", once a host is refreshed.
+- [core] The titles of pages about one thing say what it is, with its name in the theme colour: "Host web-01".
+- [modular:proxmox] Proxmox is a core plugin, with the short name `pve`. New log entries start with that. **State** is
+  between the ID and the name of a guest.
+- [modular:apt] The short name is `apt`.
+
 ## [0.1.50] - 2026-12-21
 
 ### Changed
