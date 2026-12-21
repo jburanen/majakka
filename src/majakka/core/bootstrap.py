@@ -14,18 +14,26 @@ import secrets
 import shlex
 import string
 from collections.abc import Awaitable, Callable
-from typing import Any
+from dataclasses import dataclass
+from typing import Any, Literal
 
 import asyncssh
 from pydantic import BaseModel, ConfigDict, Field
 
 from majakka.core.access import AccessMonitor
-from majakka.core.bootstrap_scripts import LINUX_SCRIPT, WINDOWS_CHECK, WINDOWS_SCRIPT
+from majakka.core.bootstrap_scripts import (
+    LINUX_SCRIPT,
+    WINDOWS_CHECK,
+    WINDOWS_DOMAIN_SCRIPT,
+    WINDOWS_SCRIPT,
+)
+from majakka.core.domain_accounts import DomainAccounts
 from majakka.core.host_keys import HostKeyError, HostKeyService, KeySource
-from majakka.core.inventory import HostError, InventoryService
+from majakka.core.inventory import REFERENCE, HostError, InventoryService
 from majakka.core.logbook import ActivityLog
 from majakka.core.models import Host
 from majakka.core.os_types import check_private_key
+from majakka.core.secrets import HOST_PREFIX, SecretStore
 from majakka.core.transport import Login, LoginRefusedError, Transport, TransportFactory
 from majakka.core.transport.ssh import SSHTransport
 from majakka.core.transport.winrm import WinRMConnectError, WinRMProblem, WinRMTransport
@@ -33,6 +41,7 @@ from majakka.log import get_logger
 
 log = get_logger(__name__)
 
+Connect = Callable[[Login], Awaitable[Transport]]
 Created = tuple[dict[str, Any], Login]  # what to save on the host, and its login
 DEFAULT_ACCOUNT = "majakka"
 MAX_NAME = {"linux": 32, "windows": 20}  # by OSTypeSpec.service_account
@@ -40,6 +49,7 @@ TIMEOUT = 55  # seconds; reverse proxies often give up after 60
 PASSWORD_LENGTH = 32
 _NAME_RE = re.compile(r"[a-z_][a-z0-9_-]*")
 _SYMBOLS = "-_.+"
+_DOMAIN_NAME_RE = re.compile(r'[^\s\\/@"]+\\[^\\/@"\[\]:;|=,+*?<>]+|[^\s\\/@"]+@[^\s\\/@"]+')
 
 
 class BootstrapError(HostError):
@@ -51,16 +61,33 @@ class BootstrapError(HostError):
 class BootstrapRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    account: str = DEFAULT_ACCOUNT
+    # Windows: "domain" gives an account that is in the domain already access to this host.
+    kind: Literal["local", "domain"] = "local"
+    account: str = DEFAULT_ACCOUNT  # the name of a new one
+    domain_username: str = Field(default="", max_length=256)  # DOMAIN\\user or user@domain
+    domain_password: str = Field(default="", repr=False, max_length=1000)
+    # In place of those two: the id of a host that has the account, see domain_accounts().
+    same_as: str = Field(default="", max_length=128)
     administrator: bool = False  # sudo, or the local Administrators group
     # Linux: install sudo if administrator access needs it and it is missing. Only with apt.
     install_sudo: bool = False
     # The account may exist already: give it a new password (and key).
     take_over: bool = False
-    # Used once, never stored.
-    admin_username: str = Field(max_length=128)
+    # Used once, never stored. A domain account that has its rights already needs none.
+    admin_username: str = Field(default="", max_length=128)
     admin_password: str = Field(default="", repr=False, max_length=1000)  # also for sudo
     admin_ssh_key: str = Field(default="", repr=False, max_length=64_000)  # Linux
+
+
+@dataclass(frozen=True, slots=True)
+class OfferedAccount:
+    """One that Majakka uses on a host already."""
+
+    host_id: str  # of one of the hosts that have it
+    username: str
+    domain: str  # the DNS name of the domain of those hosts
+    hosts: int
+    matches: bool  # by its address, the new host is in that domain
 
 
 def generate_password() -> str:
@@ -80,7 +107,11 @@ class BootstrapService:
         host_keys: HostKeyService,
         activity: ActivityLog,
         access: AccessMonitor,
+        secret_store: SecretStore,
+        domains: DomainAccounts,
     ) -> None:
+        self._secrets = secret_store
+        self._domains = domains
         self._inventory = inventory
         self._transports = transports
         self._host_keys = host_keys
@@ -97,6 +128,22 @@ class BootstrapService:
 
     def supports(self, host: Host) -> bool:
         return self.kind(host) is not None and self._inventory.is_own(host.id)
+
+    def domain_accounts(self, host: Host) -> list[OfferedAccount]:
+        """The domain accounts of other hosts, that this one could use too. If the address says
+        that it is in another domain, those are left out."""
+        if self.kind(host) != "windows":
+            return []
+        address = host.connection.address.lower().rstrip(".")
+        named = "." in address and not re.fullmatch(r"[\d.]+", address)
+        accounts = []
+        for a in self._domains.all():
+            hosts = [h for h in a.hosts if h.id != host.id]
+            matches = address.endswith(f".{a.domain}")
+            if hosts and (matches or not named):
+                # The first one works, if any does: the password of the others could be outdated.
+                accounts.append(OfferedAccount(hosts[0].id, a.name, a.domain, len(hosts), matches))
+        return sorted(accounts, key=lambda a: (not a.matches, -a.hosts, a.username.lower()))
 
     async def needs_host_key(self, host: Host) -> bool:
         """The administrator's password only goes to a machine that is known."""
@@ -118,6 +165,10 @@ class BootstrapService:
             "account": request.account,
             "administrator": request.administrator,
         }
+        if request.kind == "domain":
+            source = self._inventory.get(request.same_as) if request.same_as else None
+            username = source.settings["username"] if source else request.domain_username.strip()
+            detail |= {"account": username, "domain_account": True}
         try:
             saved = await self._run(host, request)
         except BootstrapError as exc:
@@ -134,6 +185,9 @@ class BootstrapService:
         return saved
 
     def _check(self, host: Host, r: BootstrapRequest) -> None:
+        if r.kind == "domain":
+            self._check_domain(host, r)
+            return
         linux = self.kind(host) == "linux"
         longest = MAX_NAME[self.kind(host) or ""]
         errors = []
@@ -159,6 +213,83 @@ class BootstrapService:
         if errors:
             raise BootstrapError(*errors)
 
+    def _check_domain(self, host: Host, r: BootstrapRequest) -> None:
+        if self.kind(host) != "windows":
+            raise BootstrapError("Domain accounts are for Windows hosts.")
+        errors = []
+        username = r.domain_username.strip()
+        if r.same_as:
+            if r.same_as not in {a.host_id for a in self.domain_accounts(host)}:
+                errors.append("Domain account: choose one from the list, or enter another one.")
+        else:
+            if not _DOMAIN_NAME_RE.fullmatch(username) or not username.isprintable():
+                errors.append("Domain account name: enter it as DOMAIN\\user or user@domain.")
+            if not r.domain_password or any(c in r.domain_password for c in "\r\n\0"):
+                errors.append("Password of the domain account: enter it, without line breaks.")
+        admin = r.admin_username.strip()
+        if bool(admin) != bool(r.admin_password):
+            errors.append(
+                "Temporary administrator: enter the username and password, or leave both empty."
+            )
+        elif not admin.isprintable() or admin.startswith("-"):
+            errors.append("Administrator's username: enter another value.")
+        if errors:
+            raise BootstrapError(*errors)
+
+    async def _use_domain_account(
+        self, connect: Connect, host: Host, r: BootstrapRequest, begun: Callable[[], None]
+    ) -> dict[str, Any]:
+        """Give the account access and check it. Returns the settings to save. It becomes an
+        administrator only after it has signed in: a name can also be that of a group."""
+        username, password, domain = r.domain_username.strip(), r.domain_password, ""
+        saved = password
+        if r.same_as:
+            source = next(a for a in self.domain_accounts(host) if a.host_id == r.same_as)
+            other = self._inventory.get(r.same_as)
+            assert other is not None
+            username, domain = source.username, source.domain
+            ref = other.secret_refs["password"]
+            password = self._secrets.get(ref).reveal()
+            saved = password if ref.startswith(HOST_PREFIX) else f"{REFERENCE}{ref}"
+        if not r.admin_username.strip():
+            await _verify(connect, Login(username, password=password), r)
+            return {**host.settings, "username": username, "password": saved}
+
+        async with await connect(_admin_login(r)) as admin:
+            assert isinstance(admin, WinRMTransport)
+            begun()
+
+            async def step(name: str) -> tuple[bool, str]:
+                values = {"Step": name, "Account": username, "Domain": domain}
+                done = await admin.run_script(WINDOWS_DOMAIN_SCRIPT, values)
+                match = re.search(r"^majakka-done:(yes|no):(.+)$", done.stdout, re.MULTILINE)
+                if match is None:
+                    reason = _reason(done.stdout + "\n" + done.stderr, "the script failed")
+                    raise BootstrapError(f"The account did not get access: {reason}")
+                return match[1] == "yes", match[2].strip()
+
+            added, name = await step("remote")
+            login = Login(name, password=password)  # as Windows writes it: DOMAIN\\user
+            try:
+                await _verify(connect, login, r.model_copy(update={"administrator": False}))
+            except Exception as exc:
+                note = ""
+                if added:
+                    try:
+                        await step("undo")
+                    except Exception:  # noqa: BLE001 - the first problem matters more
+                        note = f" {name} is still in the group Remote Management Users there."
+                if isinstance(exc, LoginRefusedError):
+                    raise BootstrapError(
+                        f"The machine refused the login of {name}. Check its password, and that "
+                        f"the account is not locked or disabled.{note}"
+                    ) from exc
+                raise
+            if r.administrator:
+                await step("administrator")
+                await _verify(connect, login, r)
+        return {**host.settings, "username": name, "password": saved}
+
     async def _run(self, host: Host, r: BootstrapRequest) -> Host:
         # Check the host key even if that is off for the host.
         strict = host.connection.model_copy(update={"verify_host_key": True})
@@ -166,23 +297,23 @@ class BootstrapService:
         create = _linux if self.kind(host) == "linux" else _windows
         started = False
 
+        def begun() -> None:
+            nonlocal started
+            started = True
+
         async def connect(login: Login) -> Transport:
             return await self._transports.open_as(host, login)
 
         try:
             async with asyncio.timeout(TIMEOUT):
-                admin = await connect(
-                    Login(
-                        username=r.admin_username.strip(),
-                        password=r.admin_password or None,
-                        ssh_key=r.admin_ssh_key.strip() or None,
-                        sudo_password=r.admin_password or None,
-                    )
-                )
-                started = True
-                async with admin:
-                    settings, login = await create(admin, host, r)
-                await _verify(connect, login, r)
+                if r.kind == "domain":
+                    settings = await self._use_domain_account(connect, host, r, begun)
+                else:
+                    admin = await connect(_admin_login(r))
+                    begun()
+                    async with admin:
+                        settings, login = await create(admin, host, r)
+                    await _verify(connect, login, r)
         except BootstrapError:
             raise
         except LoginRefusedError as exc:
@@ -190,6 +321,9 @@ class BootstrapService:
                 _unusable(r, "the machine refused its login")
                 if started
                 else "The machine refused the administrator's login."
+                if r.admin_username.strip()
+                else "The machine refused the login of the domain account. Check its password. If "
+                "it has no rights on this machine yet, enter a temporary administrator too."
             ) from exc
         except HostKeyError as exc:
             raise BootstrapError(str(exc)) from exc
@@ -223,7 +357,21 @@ class BootstrapService:
 async def _nothing(_: Host) -> None: ...
 
 
+def _admin_login(r: BootstrapRequest) -> Login:
+    return Login(
+        username=r.admin_username.strip(),
+        password=r.admin_password or None,
+        ssh_key=r.admin_ssh_key.strip() or None,
+        sudo_password=r.admin_password or None,
+    )
+
+
 def _maybe(r: BootstrapRequest) -> str:
+    if r.kind == "domain":
+        return (
+            "The domain account may have access to the machine now, but Majakka has not saved "
+            "its login. You can try again."
+        )
     return (
         f"The account {r.account} may exist now, but Majakka has not saved its login. "
         "To try again, allow taking over an existing account."
@@ -231,6 +379,9 @@ def _maybe(r: BootstrapRequest) -> str:
 
 
 def _unusable(r: BootstrapRequest, reason: str) -> str:
+    if r.kind == "domain":
+        more = "" if r.admin_username.strip() else " A temporary administrator can give it access."
+        return f"The domain account can sign in, but {reason}. Majakka has not saved it.{more}"
     return (
         f"The account {r.account} was set up, but {reason}, so Majakka has not saved it. "
         "Solve this and try again with taking over an existing account allowed."

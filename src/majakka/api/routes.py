@@ -279,6 +279,39 @@ async def delete_host(host_id: str, rt: RuntimeDep) -> None:
         raise _host_failure(exc) from exc
 
 
+# ------------------------------------------------------------------ Windows domain accounts
+class DomainAccountInfo(BaseModel):
+    name: str
+    domain: str
+    hosts: list[str]  # ids
+
+
+class PasswordChange(BaseModel):
+    account: str  # DOMAIN\\user, as in the list
+    password: str = Field(repr=False)
+
+
+@router.get("/domain-accounts")
+async def domain_accounts(rt: RuntimeDep) -> list[DomainAccountInfo]:
+    """The Windows domain accounts that Majakka signs in with."""
+    return [
+        DomainAccountInfo(name=a.name, domain=a.domain, hosts=[h.id for h in a.hosts])
+        for a in rt.domains.all()
+    ]
+
+
+@router.post("/domain-accounts/password")
+async def change_domain_password(body: PasswordChange, rt: RuntimeDep) -> DomainAccountInfo:
+    """Save the new password of an account for all hosts that use it, after trying it on one of
+    them. This does not change it in the domain. Returns the hosts that have it now."""
+    try:
+        done = await rt.domains.change_password(body.account, body.password)
+    except HostError as exc:
+        raise _host_failure(exc) from exc
+    domain = next((a.domain for a in rt.domains.all() if a.name == done.account), "")
+    return DomainAccountInfo(name=done.account, domain=domain, hosts=[h.id for h in done.hosts])
+
+
 # ------------------------------------------------------------------ SSH host keys
 class TrustRequest(BaseModel):
     keys: list[str]  # "<type> <base64>", as returned by the scan

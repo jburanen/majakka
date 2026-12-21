@@ -284,6 +284,20 @@
     sync();
   }
 
+  // Parts of a form that belong to a choice in it: data-show-when has the values by name. A field
+  // that is not there does not count.
+  for (const form of document.querySelectorAll("form[data-choices]")) {
+    const sync = () => {
+      for (const part of form.querySelectorAll("[data-show-when]")) {
+        const when = Object.entries(JSON.parse(part.dataset.showWhen));
+        part.hidden = !when.every(([name, value]) => !form.elements[name] || form.elements[name].value === value);
+        for (const el of part.querySelectorAll("input, select, textarea")) el.disabled = part.hidden;
+      }
+    };
+    form.addEventListener("change", sync);
+    sync();
+  }
+
   // The host form: tick the plugins that claim the host by one of its tags, or its OS type. Those
   // cannot be unticked here. A choice made by hand is kept, for when the tag goes.
   const tagInput = document.getElementById("f-tags");

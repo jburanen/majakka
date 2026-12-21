@@ -1,0 +1,26 @@
+{% extends "settings/_layout.html" %}
+{% block section %}
+<p class="help">The Windows domain accounts that Majakka signs in with. If you changed the password of one in the domain,
+  enter the new one here. Majakka tries it on one of the hosts, and if that works, saves it for all of them.</p>
+{% for a in accounts %}
+<form method="post" action="/settings/domain-accounts" autocomplete="off">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <input type="hidden" name="account" value="{{ a.name }}">
+  <fieldset>
+    <legend>{{ a.name }} <small>{{ a.domain }}</small></legend>
+    <p>Used on {{ a.hosts | length }} host{{ 's' if a.hosts | length != 1 }}: {% for h in a.hosts %}<a href="/hosts/{{ h.id }}/edit">{{ h.name }}</a>{{ ', ' if not loop.last }}{% endfor %}.</p>
+    {% if a.elsewhere %}<p class="help">The password is a Docker secret for {% for h in a.elsewhere %}{{ h.name }}{{ ', ' if not loop.last }}{% endfor %}. Change it there for {{ 'that one' if a.elsewhere | length == 1 else 'those' }}.</p>{% endif %}
+    {% if a.elsewhere | length < a.hosts | length %}
+    <div class="setting">
+      <div><label for="f-password-{{ loop.index }}">New password</label></div>
+      <input id="f-password-{{ loop.index }}" type="password" name="password" autocomplete="new-password" required>
+    </div>
+    <p class="actions"><button type="submit">Change for all hosts</button></p>
+    {% endif %}
+  </fieldset>
+</form>
+{% else %}
+<p class="muted">No host uses a domain account yet. You can choose one when you add a Windows host. Majakka notices those
+  that are in use with the next check of the hosts.</p>
+{% endfor %}
+{% endblock %}

@@ -88,6 +88,31 @@ controllers have no local accounts. For administrator access, remote sign-ins of
 administrators must be allowed (`LocalAccountTokenFilterPolicy`). Majakka does not
 change this setting, but says so if it is in the way.
 
+### Domain accounts on Windows
+
+In place of a new local account, a Windows host can use an account that is in the domain already. Create it in Active
+Directory first. Then choose **Use a domain account** where you set up the account of the host. With the login of a
+temporary administrator of that machine, Majakka:
+
+1. adds the domain account to the local group Remote Management Users
+2. signs in with it. If that fails, it takes it out of the group again.
+3. adds it to the local Administrators group, if you chose that, and checks that it works.
+
+Majakka changes nothing in Active Directory. If the account has its rights already, for example by a Group Policy or on
+a domain controller, leave the temporary administrator empty.
+
+Majakka reads the domain of each Windows host along with its other checks. It offers the domain accounts it uses for
+other hosts that, by their address, are in the same domain. For an address without a domain, such as an IP address, it
+offers all of them. If you use a temporary administrator, Majakka checks the domain on the machine before it signs in
+with the account.
+
+If you change the password in the domain, enter the new one under **Settings → Domain accounts**. Majakka tries it on
+one host, and if that works, saves it for all hosts with that account. If the host refuses it, nothing changes: a wrong
+password on all hosts could lock the account. Hosts whose password is a Docker secret are left alone. Majakka never
+changes the password in the domain itself.
+
+Each host has its own encrypted copy of the password. One account for many hosts also means that its password gives access to all of them, which is not so for local accounts.
+
 ### SSH host keys
 
 Majakka only connects over SSH if the machine presents a host key you trust:

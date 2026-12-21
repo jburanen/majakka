@@ -1,4 +1,4 @@
-"""The general and reverse proxy sections of Settings. Read-write only."""
+"""The general, domain accounts and reverse proxy sections of Settings. Read-write only."""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
 from majakka.core.auth.models import Principal, Role
+from majakka.core.inventory import HostError
 from majakka.core.proxies import ProxyMode
 from majakka.core.runtime import Runtime
 from majakka.core.schedule import DEFAULT_CRON, MIN_MINUTES, time_zones
@@ -98,6 +99,36 @@ async def save_general(request: Request, _: Writer) -> Response:
         return await _general(request, values, str(exc))
     flash(request, "Settings saved.", "success")
     return RedirectResponse("/settings/general", 303)
+
+
+# ------------------------------------------------------------------ domain accounts
+@router.get("/settings/domain-accounts", response_class=HTMLResponse)
+async def domain_accounts(request: Request, _: Writer) -> Response:
+    accounts = _rt(request).domains.all()
+    return await _section(request, "settings/domain_accounts.html", accounts=accounts)
+
+
+@router.post("/settings/domain-accounts")
+async def change_domain_password(request: Request, _: Writer) -> Response:
+    await verify_csrf(request)
+    form = await request.form()
+    domains = _rt(request).domains
+    try:
+        done = await domains.change_password(
+            str(form.get("account", "")), str(form.get("password", ""))
+        )
+    except HostError as exc:
+        return await _section(
+            request, "settings/domain_accounts.html", str(exc), accounts=domains.all()
+        )
+    count = f"{len(done.hosts)} host{'s' if len(done.hosts) != 1 else ''}"
+    flash(
+        request,
+        f"{done.checked_on.name} accepted the new password of {done.account}. "
+        f"Saved it for {count}.",
+        "success",
+    )
+    return RedirectResponse("/settings/domain-accounts", 303)
 
 
 # ------------------------------------------------------------------ reverse proxy

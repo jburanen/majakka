@@ -4,7 +4,7 @@
 {% from "_macros.html" import errors as error_list %}
 {% block title %}Service account: {{ host.name }} · Majakka{% endblock %}
 {% block content %}
-<div class="page-head">{{ crumbs('Create a service account on ' ~ host.name, '/hosts', 'Hosts') }}
+<div class="page-head">{{ crumbs(('Create a service account on ' if linux else 'Service account on ') ~ host.name, '/hosts', 'Hosts') }}
   <div class="actions">{{ icon_link('pencil', 'Edit host', '/hosts/' ~ host.id ~ '/edit') }}</div>
 </div>
 {{ error_list(errors) }}
@@ -14,15 +14,36 @@
   <p>First <a href="/hosts/{{ host.id }}/host-keys">accept the host key of {{ host.name }}</a>. The administrator's
     password is only sent to a machine that Majakka knows.</p>
   {% else %}
-  <p class="help">Majakka signs in once as an administrator and creates its own account with a generated
-    password{% if linux %} and SSH key{% endif %}. After checking that the account works, it saves these encrypted
-    and uses them for this host from then on.</p>
-  <form method="post" action="/hosts/{{ host.id }}/bootstrap" autocomplete="off">
+  <p class="help">{% if linux %}Majakka signs in once as an administrator and creates its own account with a generated
+    password and SSH key.{% else %}Majakka signs in once as an administrator, and creates its own account with a generated
+    password or gives a domain account access.{% endif %} After checking that the account works, it saves the login
+    encrypted and uses it for this host from then on.</p>
+  <form method="post" action="/hosts/{{ host.id }}/bootstrap" autocomplete="off" data-choices>
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <fieldset>
-      <legend>New account</legend>
+      <legend>{{ 'New account' if linux else 'Account for Majakka' }}</legend>
+      {% if not linux %}
+      <div class="inline" role="radiogroup" aria-label="Kind of account">
+        <label><input type="radio" name="kind" value="local" {% if v.kind != 'domain' %}checked{% endif %}> Create a local account <small class="muted">only for this machine</small></label>
+        <label><input type="radio" name="kind" value="domain" {% if v.kind == 'domain' %}checked{% endif %}> Use a domain account <small class="muted">that exists already</small></label>
+      </div>
+      {% endif %}
       <div class="fields">
-        <div class="field"><label for="f-account">Account name <span class="req">*</span></label>
+        {% if not linux %}
+        {% if accounts %}
+        <div class="field" data-show-when='{"kind": "domain"}'><label for="f-same">Domain account</label>
+          <select id="f-same" name="same_as">
+            {% for a in accounts %}<option value="{{ a.host_id }}" {% if a.host_id == v.same_as %}selected{% endif %}>{{ a.username }} ({{ a.domain }}, on {{ a.hosts }} host{{ 's' if a.hosts != 1 }})</option>{% endfor %}
+            <option value="" {% if v.same_as == '' %}selected{% endif %}>Another account</option>
+          </select>
+          <p class="help">Majakka already has the password of those in the list.</p></div>
+        {% endif %}
+        <div class="field" data-show-when='{"kind": "domain", "same_as": ""}'><label for="f-domain-user">Domain account name <span class="req">*</span></label>
+          <input id="f-domain-user" type="text" name="domain_username" value="{{ v.domain_username }}" maxlength="256" placeholder="EXAMPLE\majakka" autocomplete="off" required></div>
+        <div class="field" data-show-when='{"kind": "domain", "same_as": ""}'><label for="f-domain-password">Its password <span class="req">*</span></label>
+          <input id="f-domain-password" type="password" name="domain_password" autocomplete="new-password" required></div>
+        {% endif %}
+        <div class="field" data-show-when='{"kind": "local"}'><label for="f-account">Account name <span class="req">*</span></label>
           <input id="f-account" type="text" name="account" value="{{ v.account }}" maxlength="{{ longest }}" required></div>
         <div class="field bool"><label><input type="checkbox" name="administrator" {% if v.administrator %}checked{% endif %}>
             Administrator access{% if linux %} (sudo){% endif %}</label>
@@ -32,19 +53,21 @@
             Install sudo if it is missing</label>
           <p class="help">With apt. Proxmox VE and a minimal Debian don't have it.</p></div>
         {% endif %}
-        <div class="field bool"><label><input type="checkbox" name="take_over" {% if v.take_over %}checked{% endif %}>
+        <div class="field bool" data-show-when='{"kind": "local"}'><label><input type="checkbox" name="take_over" {% if v.take_over %}checked{% endif %}>
             Take over the account if it exists</label>
           <p class="help">Gives it a new password{% if linux %} and key{% endif %}, and only the access chosen here.</p></div>
       </div>
     </fieldset>
     <fieldset>
       <legend>Temporary administrator login <small>Used once, never stored.</small></legend>
+      {% if not linux %}<p class="help" data-show-when='{"kind": "domain"}'>Gives the domain account access to this machine. Leave it empty if the account has that
+        already, such as by a Group Policy.</p>{% endif %}
       <div class="fields">
-        <div class="field"><label for="f-admin">Username <span class="req">*</span></label>
-          <input id="f-admin" type="text" name="admin_username" value="{{ v.admin_username }}" autocomplete="off" required
+        <div class="field"><label for="f-admin">Username <span class="req" data-show-when='{"kind": "local"}'>*</span></label>
+          <input id="f-admin" type="text" name="admin_username" value="{{ v.admin_username }}" autocomplete="off" {% if linux %}required{% endif %}
                  placeholder="{{ 'root, or a user with sudo' if linux else 'Administrator' }}"></div>
-        <div class="field"><label for="f-password">Password{% if not linux %} <span class="req">*</span>{% endif %}</label>
-          <input id="f-password" type="password" name="admin_password" autocomplete="new-password" {% if not linux %}required{% endif %}>
+        <div class="field"><label for="f-password">Password{% if not linux %} <span class="req" data-show-when='{"kind": "local"}'>*</span>{% endif %}</label>
+          <input id="f-password" type="password" name="admin_password" autocomplete="new-password">
           {% if linux %}<p class="help">Also used for sudo.</p>{% endif %}</div>
         {% if linux %}
         <div class="field wide"><label for="f-key">SSH private key</label>
@@ -52,7 +75,7 @@
         {% endif %}
       </div>
     </fieldset>
-    <p class="actions"><button type="submit">Create account</button> <a href="/hosts">Cancel</a></p>
+    <p class="actions"><button type="submit">{{ 'Create account' if linux else 'Set up account' }}</button> <a href="/hosts">Cancel</a></p>
   </form>
   {% endif %}
 </section>
