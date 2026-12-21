@@ -328,6 +328,12 @@ def test_the_order_of_the_panels(ready: TestClient) -> None:
     ):
         page = ready.get(f"/plugins/msft_dns{address}").text.split('id="dashboard"')[1]
         assert re.findall(r'data-panel="msft_dns/(\w+)"', page) == wanted
+        assert re.findall(r'data-fit="(\w+)"', page) == ["height", "height", "window"]
+    # On the dashboard they have a size of their own.
+    data = {"csrf": csrf_from(ready, "/hosts"), "panel": "msft_dns/zones"}
+    assert ready.post("/dashboard/add", data=data).json()["ok"]
+    page = ready.get("/").text.split('id="dashboard"')[1]
+    assert 'data-panel="msft_dns/zones"' in page and "data-fit" not in page
 
 
 def _link(name: str, type_: str, value: str) -> str:

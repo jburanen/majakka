@@ -54,8 +54,11 @@ class PanelSpec(_Strict):
     width: float = Field(default=4, ge=1, le=GRID_COLUMNS, multiple_of=0.5)
     height: float = Field(default=3, ge=1, le=MAX_ROWS, multiple_of=0.5)
     # At this size, shrink the panel to what its content needs. A user who chooses another
-    # size gets exactly that.
-    fit: bool = False
+    # size gets exactly that. The other two keep the width, and are only for the pages of the
+    # plugin: on the dashboard, the panel has the size above. "height": as low as possible without
+    # a scroll bar, and as high as the others in its row that have this too. "window": what is
+    # left of the window below the panels above it.
+    fit: bool | Literal["height", "window"] = False
     # Reload the content this often while the dashboard is open.
     refresh_seconds: int | None = Field(default=None, ge=5)
     # Every action a button in this panel may trigger, from PluginManifest.actions.

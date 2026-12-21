@@ -37,13 +37,43 @@
     columnsFor(Math.max(Number(panel.dataset.minWidth), needs.get(panel)?.minWidth ?? 0), m);
   const sizeOf = (panel) => `${panel.dataset.width} ${panel.dataset.height}`;
   window.addEventListener("majakka:columns", () => fit()); // a panel may shrink to its content
+  // PanelSpec.fit "height" and "window": these keep their width, until a user chooses a size.
+  const LOWEST = 4; // rows, if there is hardly any room below the other panels
+  const isAuto = (panel, kind) =>
+    panel.dataset.fit === kind && sizeOf(panel) === panel.dataset.usual && !panel.classList.contains("resizing");
+  const fitHeights = (m) => {
+    const top = (p) => p.getBoundingClientRect().top;
+    const low = panels().filter((p) => isAuto(p, "height") && loaded.has(p));
+    const rows = new Map();
+    for (const p of low) {
+      p.classList.add("measuring-height");
+      rows.set(p, Math.min(rowsFor(p.getBoundingClientRect().height, m), MAX_ROWS));
+      p.classList.remove("measuring-height");
+    }
+    for (const [p, height] of rows) p.style.setProperty("--h", height * TRACKS);
+    const tops = new Map(low.map((p) => [p, Math.round(top(p))]));
+    for (const p of low) {
+      const beside = low.filter((other) => tops.get(other) === tops.get(p));
+      p.style.setProperty("--h", Math.max(...beside.map((other) => rows.get(other))) * TRACKS);
+    }
+    for (const p of panels().filter((one) => isAuto(one, "window"))) {
+      const below = parseFloat(getComputedStyle(grid.parentElement).paddingBottom);
+      const room = Math.floor(window.innerHeight - (top(p) + window.scrollY) - below);
+      const tracks = Math.floor((room + m.gap) / (m.row + m.gap));
+      p.style.setProperty("--h", Math.max(tracks, LOWEST * TRACKS));
+      // The rest is less than a step of the grid. Nothing may be below it.
+      const last = panels().every((other) => top(other) <= top(p));
+      if (last && tracks >= LOWEST * TRACKS) p.style.height = `${room}px`;
+    }
+  };
   const fit = () => {
     const m = metrics();
+    for (const p of panels()) p.style.height = "";
     for (const p of panels()) {
       const drawn = p.style.getPropertyValue("--w");
       const width = Math.max(Number(p.dataset.width), minColumns(p, m));
       // PanelSpec.fit: at its usual size, a panel is only as large as its content.
-      const shrink = "fit" in p.dataset && loaded.has(p) && sizeOf(p) === p.dataset.usual
+      const shrink = p.dataset.fit === "content" && loaded.has(p) && sizeOf(p) === p.dataset.usual
         && !p.classList.contains("resizing");
       const again = shrink && p.classList.contains("fitted");
       p.classList.toggle("fitted", shrink);
@@ -60,6 +90,14 @@
       }
       p.style.setProperty("--h", Math.ceil((p.offsetHeight + m.gap) / (m.row + m.gap) - 0.001));
     }
+    fitHeights(m);
+  };
+  // Of the page too: what is above the panels, such as a message, can go away.
+  const watchSizes = () => {
+    const observer = new ResizeObserver(fit);
+    observer.observe(grid);
+    observer.observe(grid.parentElement);
+    window.addEventListener("resize", fit);
   };
   const resize = (panel, width, height) => {
     const m = metrics();
@@ -70,6 +108,11 @@
     const rows = need ? least(rowsFor(need.height, m), panel.dataset.height) : 1;
     panel.dataset.width = clamp(width, Math.max(columns, minColumns(panel, m)), COLUMNS);
     panel.dataset.height = clamp(height, Math.max(rows, 1), MAX_ROWS);
+    // Its usual size would make it fit again, which is not what this user wants.
+    if (["height", "window"].includes(panel.dataset.fit) && sizeOf(panel) === panel.dataset.usual) {
+      const smaller = height < Number(panel.style.getPropertyValue("--h")) / TRACKS;
+      panel.dataset.height = Number(panel.dataset.height) + (smaller ? -1 : 1) / TRACKS;
+    }
     fit();
   };
 
@@ -979,7 +1022,7 @@
   });
 
   if (!layoutForm) {
-    new ResizeObserver(fit).observe(grid);
+    watchSizes();
     fit();
     panels().forEach(start);
     return;
@@ -1088,7 +1131,7 @@
     panel.remove();
     sync();
   });
-  new ResizeObserver(fit).observe(grid);
+  watchSizes();
   fit();
   sync();
   panels().forEach(start);

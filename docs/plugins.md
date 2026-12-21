@@ -20,7 +20,7 @@ class MyPlugin(Plugin):
         author="Your name",  # required, shown on the Plugins page
         source_url="https://github.com/example/my-plugin",  # optional, see "README and source"
         tier=PluginTier.MODULAR,  # CORE is only for plugins that ship with Majakka
-        api_version="6.14",  # PLUGIN_API_VERSION this was written for
+        api_version="6.15",  # PLUGIN_API_VERSION this was written for
         requires=[],  # other plugin ids that must load first
         uses_hosts=True,  # only if it works with hosts
         default_tag="my-tag",  # optional, see "Using hosts"
@@ -436,6 +436,7 @@ panels = [
         width=4,
         height=4,  # size when added: columns out of 12, and rows. Halves such as 2.5 work too
         # fit=True: shrink to the content, until a user chooses another size
+        # fit="height" or "window": see "Heights that adapt"
         refresh_seconds=60,  # optional: reload while the dashboard is open
         actions=["rescan"],  # what its buttons can trigger, from the manifest's actions
     )
@@ -492,6 +493,11 @@ hidden columns.
 Columns of only numbers or dots are centered by themselves, and so are those with icons. Put the titles of
 columns with short things, such as a status or a number, in `fixed=["Status"]`: they are only as wide as they need
 to be, and the other columns share the rest.
+
+**Heights that adapt:** on the pages of your plugin, a panel with `fit="height"` keeps its width, and is as low as it
+can be without a scroll bar. Those next to each other get the same height. One with `fit="window"` takes what is
+left of the window: put it last, for a long table that scrolls by itself. Both only apply until a user chooses another
+size, and on the dashboard the panel has its usual `width` and `height`.
 
 **Graphs:** a panel with a `Chart` and no `Table` or `Diagram` never gets a scroll bar. Users cannot make it
 smaller than its graphs need, and on a small screen the graphs shrink.

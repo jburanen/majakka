@@ -4,15 +4,16 @@
 {# ``placed``: the Placement, if it is on the page. ``by``: the name of the plugin, where panels of several are together.
    ``view``: what the panel gets besides its settings.
    ``fixed``: it cannot be moved or resized.
+   ``dashboard``: it is on the dashboard, see PanelSpec.fit.
    ``add``: "add" for a button that adds it to the dashboard, "added" if it is there already. #}
 {% macro links_of(placed) %}
 {% if placed and placed.links %}{% set icons = placed.links | selectattr("icon") | first is defined %}<ul class="links">{% for l in placed.links %}<li>{% if l.image %}{{ link_icon(l.image) }}{% elif icons %}<span class="link-icon"></span>{% endif %}<div><a href="{{ l.url }}" target="_blank" rel="noopener noreferrer">{{ l.text }}</a>{% if l.note %}<small>{{ l.note }}</small>{% endif %}</div></li>{% endfor %}</ul>
 {% else %}<p class="muted">No links yet. Add some with the pencil.</p>{% endif %}
 {% endmacro %}
-{% macro shell(p, width, height, placed=none, by='', view={}, fixed=false, add=none) %}
+{% macro shell(p, width, height, placed=none, by='', view={}, fixed=false, add=none, dashboard=false) %}
 {% set title = (placed.title if placed) or p.spec.title %}
 {% set links = p.key == '_core/links' %}
-<section class="panel"{% if links %} data-static data-id="{{ placed.id if placed else '' }}"{% endif %}{% if p.spec.fit %} data-fit{% endif %}{% if placed and placed.new_row %} data-new-row{% endif %} data-panel="{{ p.key }}" data-title="{{ placed.title if placed else '' }}" data-min-width="{{ p.spec.min_width }}"
+<section class="panel"{% if links %} data-static data-id="{{ placed.id if placed else '' }}"{% endif %}{% if p.spec.fit is true %} data-fit="content"{% elif p.spec.fit and not dashboard %} data-fit="{{ p.spec.fit }}"{% endif %}{% if placed and placed.new_row %} data-new-row{% endif %} data-panel="{{ p.key }}" data-title="{{ placed.title if placed else '' }}" data-min-width="{{ p.spec.min_width }}"
          data-width="{{ '%g' % width }}" data-height="{{ '%g' % height }}" data-usual="{{ '%g' % p.spec.width }} {{ '%g' % p.spec.height }}" data-refresh="{{ p.spec.refresh_seconds or '' }}"
          data-settings="{{ dict(placed.settings if placed else {}, **view) | tojson | forceescape }}" data-shares="{{ p.spec.shares | join(' ') }}"
          style="--w: {{ (width * 2) | int }}; --h: {{ (height * 2) | int }}" data-usual-title="{{ p.spec.title }}" aria-label="{{ title }}">

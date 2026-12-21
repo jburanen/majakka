@@ -202,6 +202,7 @@ tbody tr:has(.choose[aria-pressed=true]) { background: var(--hover); box-shadow:
 /* PanelSpec.fit: as high as the content. .measuring: as wide as it would like to be. */
 .panel.fitted { align-self: start; max-height: 100%; }
 .panel.measuring { width: max-content; }
+.panel.measuring-height { align-self: start; height: auto !important; }
 .panel-head { display: flex; align-items: center; gap: .5rem; padding: .7rem 1.1rem .1rem; }
 .panel-title { flex: 1; min-width: 0; }
 .panel-title h2, .panel-title small { display: block; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
