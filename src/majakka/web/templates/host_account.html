@@ -8,6 +8,7 @@
   <div class="actions">{{ icon_link('pencil', 'Edit host', '/hosts/' ~ host.id ~ '/edit') }}</div>
 </div>
 {{ error_list(errors) }}
+{% if winrm %}{% include "_winrm_help.html" %}{% endif %}
 <section class="card compact">
   {% if needs_host_key %}
   <p>First <a href="/hosts/{{ host.id }}/host-keys">accept the host key of {{ host.name }}</a>. The administrator's

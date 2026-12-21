@@ -8,6 +8,10 @@ calls run in threads.
 from __future__ import annotations
 
 import asyncio
+import socket
+import ssl
+from collections.abc import Iterator
+from enum import StrEnum
 from typing import TYPE_CHECKING, Any
 
 import requests
@@ -23,6 +27,77 @@ if TYPE_CHECKING:
     from majakka.core.transport.base import Login
 
 CONNECT_TIMEOUT = 15
+HTTP_PORT, HTTPS_PORT = 5985, 5986
+
+
+class WinRMProblem(StrEnum):
+    REFUSED = "refused"  # nothing listens on the port
+    TIMEOUT = "timeout"
+    NAME = "name"  # not in DNS
+    CERTIFICATE = "certificate"
+    OTHER = "other"
+
+
+class WinRMConnectError(ConnectionError):
+    """No connection to WinRM, for another reason than the login."""
+
+    def __init__(self, message: str, problem: WinRMProblem) -> None:
+        super().__init__(message)
+        self.problem = problem
+
+
+def uses_https(host: Host) -> bool:
+    return bool(host.settings.get("protocol", "http") != "http")
+
+
+def port_of(host: Host) -> int:
+    return host.connection.port or (HTTPS_PORT if uses_https(host) else HTTP_PORT)
+
+
+def _causes(exc: BaseException) -> Iterator[BaseException]:
+    """The error and those behind it. requests and urllib3 keep them in several places."""
+    todo, seen = [exc], set()
+    while todo:
+        e = todo.pop()
+        if id(e) in seen:
+            continue
+        seen.add(id(e))
+        yield e
+        more = (e.__cause__, e.__context__, getattr(e, "reason", None), *e.args)
+        todo += [m for m in more if isinstance(m, BaseException)]
+
+
+def _connect_error(host: Host, exc: Exception) -> WinRMConnectError:
+    causes = list(_causes(exc))
+
+    def due_to(*kinds: type[BaseException]) -> bool:
+        return any(isinstance(c, kinds) for c in causes)
+
+    address, port = host.connection.address, port_of(host)
+    kind = "HTTPS" if uses_https(host) else "HTTP"
+    if due_to(ssl.SSLCertVerificationError):
+        return WinRMConnectError(
+            f"Majakka does not trust the certificate of WinRM on {address}.",
+            WinRMProblem.CERTIFICATE,
+        )
+    if due_to(socket.gaierror):
+        return WinRMConnectError(
+            f"Majakka cannot find the address {address}. Check the name, and the DNS server that "
+            "Majakka uses.",
+            WinRMProblem.NAME,
+        )
+    if due_to(ConnectionRefusedError):
+        return WinRMConnectError(
+            f"{address} refused the connection on port {port}. WinRM is probably not set up there "
+            f"for {kind}.",
+            WinRMProblem.REFUSED,
+        )
+    if due_to(TimeoutError, requests.Timeout):
+        return WinRMConnectError(
+            f"{address} did not answer on port {port}. It may be off, or a firewall blocks WinRM.",
+            WinRMProblem.TIMEOUT,
+        )
+    return WinRMConnectError(f"Cannot connect to WinRM: {str(exc)[:300]}", WinRMProblem.OTHER)
 
 
 class WinRMTransport(Transport):
@@ -35,15 +110,14 @@ class WinRMTransport(Transport):
 
     @classmethod
     async def connect(cls, host: Host, login: Login) -> WinRMTransport:
-        protocol = host.settings.get("protocol", "http")
-        https = protocol != "http"
+        https = uses_https(host)
         wsman = WSMan(
             host.connection.address,
-            port=host.connection.port or (5986 if https else 5985),
+            port=port_of(host),
             username=login.username,
             password=login.password,
             ssl=https,
-            cert_validation=protocol != "https_unverified",
+            cert_validation=host.settings.get("protocol") != "https_unverified",
             # Never fall back to sending commands in the clear.
             encryption="auto" if https else "always",
             connection_timeout=CONNECT_TIMEOUT,
@@ -57,7 +131,7 @@ class WinRMTransport(Transport):
             raise LoginRefusedError("The machine refused the username or password.") from exc
         except (requests.RequestException, WinRMError) as exc:
             await asyncio.to_thread(wsman.close)
-            raise ConnectionError(f"Cannot connect to WinRM: {str(exc)[:300]}") from exc
+            raise _connect_error(host, exc) from exc
         return cls(wsman, pool)
 
     async def run(self, command: str, *, timeout: float = 300, sudo: bool = False) -> CommandResult:

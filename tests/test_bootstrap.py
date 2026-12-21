@@ -7,19 +7,24 @@ from __future__ import annotations
 
 import re
 import shlex
+import socket
+import ssl
 import string
 from collections.abc import Iterator
 from typing import Any
 
 import asyncssh
 import pytest
+import requests
 from fastapi.testclient import TestClient
+from urllib3.exceptions import MaxRetryError, NewConnectionError
 
 from conftest import csrf_from
 from majakka.config import Settings
 from majakka.core import bootstrap
+from majakka.core.models import Connection, Host
 from majakka.core.runtime import Runtime
-from majakka.core.transport import CommandResult, Login, LoginRefusedError
+from majakka.core.transport import CommandResult, Login, LoginRefusedError, winrm
 from majakka.core.transport.winrm import WinRMTransport
 
 ADMIN = "boss"
@@ -313,6 +318,56 @@ def test_windows(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     # To create it, to check it, and to read the uptime and OS.
     assert [x.username for x in logins] == [ADMIN, "SRV01\\majakka", "SRV01\\majakka"]
     assert rt.secrets.get(made["secret_refs"]["password"]).reveal() == sent["Password"]
+
+
+@pytest.mark.parametrize(
+    ("protocol", "shown", "not_shown"),
+    [
+        ("http", "opens port 5985", "New-SelfSignedCertificate"),
+        ("https", "New-SelfSignedCertificate", "opens port 5985"),
+    ],
+)
+def test_windows_without_winrm(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, protocol: str, shown: str, not_shown: str
+) -> None:
+    """Nothing listens on that port of this machine."""
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    monkeypatch.setattr(winrm, "HTTP_PORT", port)
+    monkeypatch.setattr(winrm, "HTTPS_PORT", port)
+    form = {"name": "srv02", "address": "127.0.0.1", "os_type": "windows"}
+    form |= {"ping": "no", "windows.credentials": "later", "windows.protocol": protocol}
+    page = _post(client, "/hosts/new", form).text
+    assert "Enable-PSRemoting" in page and '<details class="winrm-help">' in page  # closed
+    secret = "Not-Shown-1"
+    page = _post(
+        client,
+        "/hosts/srv02/bootstrap",
+        {"account": "majakka", "admin_username": "Administrator", "admin_password": secret},
+    ).text
+    assert f"127.0.0.1 refused the connection on port {port}." in page
+    assert f"not set up there for {protocol.upper()}." in page
+    assert '<details class="winrm-help" open>' in page and shown in page and not_shown not in page
+    assert "HTTPSConnectionPool" not in page and "Max retries" not in page and secret not in page
+
+
+def test_why_winrm_does_not_connect() -> None:
+    host = Host(id="w", name="w", connection=Connection(transport="winrm", address="w.example.lan"))
+
+    def problem(cause: Exception) -> str:
+        """As requests and urllib3 wrap it."""
+        new = NewConnectionError(None, "x")  # type: ignore[arg-type]
+        new.__cause__ = cause
+        wrapped = requests.ConnectionError(MaxRetryError(None, "/wsman", new))  # type: ignore[arg-type]
+        return winrm._connect_error(host, wrapped).problem
+
+    assert problem(ConnectionRefusedError(111, "Connection refused")) == "refused"
+    assert problem(socket.gaierror(-2, "Name or service not known")) == "name"
+    assert problem(TimeoutError()) == "timeout"
+    assert problem(ssl.SSLCertVerificationError(1, "self-signed certificate")) == "certificate"
+    assert problem(OSError(113, "No route to host")) == "other"
+    assert winrm._connect_error(host, requests.ConnectTimeout()).problem == "timeout"
 
 
 def test_generated_passwords() -> None:

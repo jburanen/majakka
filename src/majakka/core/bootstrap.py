@@ -28,7 +28,7 @@ from majakka.core.models import Host
 from majakka.core.os_types import check_private_key
 from majakka.core.transport import Login, LoginRefusedError, Transport, TransportFactory
 from majakka.core.transport.ssh import SSHTransport
-from majakka.core.transport.winrm import WinRMTransport
+from majakka.core.transport.winrm import WinRMConnectError, WinRMProblem, WinRMTransport
 from majakka.log import get_logger
 
 log = get_logger(__name__)
@@ -44,6 +44,8 @@ _SYMBOLS = "-_.+"
 
 class BootstrapError(HostError):
     """The account was not set up. The message is for the user."""
+
+    winrm: WinRMProblem | None = None  # why there is no connection to WinRM at all
 
 
 class BootstrapRequest(BaseModel):
@@ -197,6 +199,11 @@ class BootstrapService:
                 if started
                 else "The machine did not answer in time."
             ) from exc
+        except WinRMConnectError as exc:
+            log.warning("bootstrap.failed", host=host.id, error=f"winrm {exc.problem}")
+            error = BootstrapError(f"{exc} {_maybe(r)}" if started else str(exc))
+            error.winrm = exc.problem
+            raise error from exc
         except (OSError, asyncssh.Error) as exc:
             log.warning("bootstrap.failed", host=host.id, error=type(exc).__name__)
             reason = f"The connection failed: {str(exc)[:300]}."

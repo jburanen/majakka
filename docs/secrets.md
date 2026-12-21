@@ -80,7 +80,10 @@ The administrator's password and key are only kept in memory until then. They ar
 stored or logged, and secrets are not put on command lines. The activity log has the name
 of the new account and whether it got administrator access.
 
-Requirements on Windows: WinRM is on, which is the default on Windows Server. Domain
+Requirements on Windows: WinRM is on, which is the default on Windows Server, for HTTP on port 5985. Windows
+encrypts what is sent over it. To turn it on elsewhere, run `Enable-PSRemoting -SkipNetworkProfileCheck -Force` in
+PowerShell as an administrator. HTTPS (port 5986) needs a certificate and a listener too: the page where you create the
+account has the commands, and opens them if Majakka cannot connect. Domain
 controllers have no local accounts. For administrator access, remote sign-ins of local
 administrators must be allowed (`LocalAccountTokenFilterPolicy`). Majakka does not
 change this setting, but says so if it is in the way.
