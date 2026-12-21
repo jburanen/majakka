@@ -4,6 +4,7 @@ that answers as the API of Proxmox VE does. The shapes of the answers are from i
 from __future__ import annotations
 
 import asyncio
+import html
 import json
 import re
 import ssl
@@ -251,10 +252,20 @@ def _run(client: TestClient, action: str, **inputs: Any) -> Any:
     return _call(client, _plugin(client).run_action, action, host, inputs)
 
 
-def _panel(client: TestClient, panel: str) -> str:
-    r = client.get(f"/dashboard/panels/proxmox/{panel}")
+def _panel(client: TestClient, panel: str, **view: str) -> str:
+    r = client.get(f"/dashboard/panels/proxmox/{panel}", params=view)
     assert r.status_code == 200 and "could not be loaded" not in r.text, r.text
     return r.text
+
+
+def _ring(client: TestClient, panel: str) -> list[float]:
+    """How many are running and stopped."""
+    found = re.search(r'data-chart="([^"]*)"', _panel(client, panel))
+    assert found
+    chart = json.loads(html.unescape(found[1]))
+    assert chart["kind"] == "ring" and chart["filter"] == panel
+    assert chart["keys"] == ["running", "stopped"]
+    return chart["series"][0]["values"]  # type: ignore[no-any-return]
 
 
 def _press(client: TestClient, panel: str, action: str, **params: str) -> Response:
@@ -274,8 +285,8 @@ def _job(client: TestClient, body: dict[str, Any]) -> dict[str, Any]:
     return step["hosts"]["pve1"]  # type: ignore[no-any-return]
 
 
-def _text(html: str) -> str:
-    return " ".join(re.sub(r"<[^>]+>", " ", html).split())
+def _text(page: str) -> str:
+    return " ".join(re.sub(r"<[^>]+>", " ", page).split())
 
 
 # ------------------------------------------------------------------ setting it up
@@ -397,8 +408,8 @@ def test_the_page(client: TestClient, pve: Pve) -> None:
     order = re.findall(r'data-panel="proxmox/(\w+)', page) or re.findall(r"proxmox/(\w+)", page)
     assert list(dict.fromkeys(order))[:4] == ["vms", "containers", "nodes", "guests"]
 
-    assert "Running 1 of 2 Stopped 1" in _text(_panel(c, "vms"))  # without the template
-    assert "Running 1 of 1 Stopped 0" in _text(_panel(c, "containers"))
+    assert _ring(c, "vms") == [1, 1]  # without the template
+    assert _ring(c, "containers") == [1, 0]
     nodes = _text(_panel(c, "nodes"))
     assert "pve1 9.1.2 3d 2h 7% 8.0 / 32.0 GB" in nodes
 
@@ -421,6 +432,36 @@ def test_the_page(client: TestClient, pve: Pve) -> None:
     assert "eno2 pve1 eth not active" in networks
 
 
+def test_the_host_column_is_for_several_hosts(client: TestClient, pve: Pve) -> None:
+    def shown(panel: str) -> bool:
+        title = re.search(r'<th[^>]*data-column="Host"[^>]*>', _panel(client, panel))
+        assert title  # users can always turn it on
+        return "data-usual" in title[0]
+
+    _add(client, pve)
+    assert _run(client, "list").ok
+    tables = ("guests", "storage", "networks")
+    assert not any(map(shown, tables)) and shown("nodes")
+    _add(client, pve, id="pve2", name="pve2")
+    assert all(map(shown, tables))
+
+
+def test_the_rings_filter_the_guests(client: TestClient, pve: Pve) -> None:
+    _add(client, pve)
+    assert _run(client, "list").ok
+
+    def shown(**view: str) -> list[int]:
+        return sorted(map(int, re.findall(r'data-key="(\d+) on', _panel(client, "guests", **view))))
+
+    assert shown() == shown(vms="", containers="other") == [101, 102, 103, 900]
+    assert shown(vms="running") == [101]
+    assert shown(vms="stopped") == [102]  # not the template
+    assert shown(containers="running") == [103]
+    assert shown(vms="stopped", containers="running") == [102, 103]
+    assert shown(containers="stopped") == []
+    assert "Click the chosen part" in _panel(client, "guests", containers="stopped")
+
+
 def test_the_page_reads_the_api_again(client: TestClient, pve: Pve) -> None:
     _add(client, pve)
     assert _run(client, "list").ok
@@ -436,7 +477,7 @@ def test_the_page_reads_the_api_again(client: TestClient, pve: Pve) -> None:
         await asyncio.gather(*plugin._reading.values())
 
     _call(client, settle)
-    assert "Running 2 of 2" in _text(_panel(client, "vms"))
+    assert _ring(client, "vms") == [2, 0]
     assert len(pve.scripts) == 1
 
 
@@ -479,7 +520,7 @@ def test_buttons_change_guests(client: TestClient, pve: Pve) -> None:
     assert press("stop", selected=selected, force="true") == "3 of 3 done."
     changes = sorted(r.rpartition("pve-a/")[2] for r in pve.requests[-20:] if "/status/stop" in r)
     assert changes == ["lxc/103/status/stop", "qemu/101/status/stop"]
-    assert "Running 0 of 2" in _text(_panel(c, "vms"))
+    assert _ring(c, "vms") == [0, 2]
 
 
 def test_the_page_follows_what_is_going_on(client: TestClient, pve: Pve) -> None:
@@ -561,7 +602,7 @@ def test_a_new_service_account_is_used_at_once(client: TestClient, pve: Pve) -> 
             await task
 
     _call(c, settle)
-    assert len(pve.scripts) == 1 and "Running 1 of 2" in _text(_panel(c, "vms"))
+    assert len(pve.scripts) == 1 and _ring(c, "vms") == [1, 1]
 
 
 def test_apt_can_use_a_proxmox_host(client: TestClient, pve: Pve) -> None:

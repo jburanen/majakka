@@ -10,9 +10,9 @@ from majakka.core.plugins import (
     Block,
     Button,
     Cell,
+    Chart,
     PanelContent,
-    Stat,
-    Stats,
+    Series,
     Table,
     Text,
 )
@@ -21,6 +21,9 @@ from .api import Guest, NodeState, Storage
 
 OK, WARNING, CRITICAL = HealthStatus.OK, HealthStatus.WARNING, HealthStatus.CRITICAL
 KINDS = {"qemu": "VM", "lxc": "Container"}
+# The panels with a ring, which is also the name in their view -> the kind of guests it is about.
+RINGS = {"vms": "qemu", "containers": "lxc"}
+STATES = {"running": "Running", "stopped": "Stopped"}
 ON = " on "  # between the id of a guest and its host, in what a user selects
 PAGE = 50  # rows
 GB = 1024**3
@@ -46,6 +49,11 @@ def _named(known: Known) -> list[tuple[str, Host, NodeState | None]]:
     return [(names[h.id], h, s) for h, s in known]
 
 
+def _hidden(known: Known, *columns: str) -> list[str]:
+    """The columns that are off by default. With a single host, all rows are about that one."""
+    return [*columns, "Host"] if len(known) == 1 else list(columns)
+
+
 def _uptime(seconds: int) -> str:
     minutes = seconds // 60
     days, hours, minutes = minutes // 1440, minutes // 60 % 24, minutes % 60
@@ -67,17 +75,28 @@ def _percent(part: float) -> str:
 
 
 # ------------------------------------------------------------------ at a glance
-def counts(known: Known, kind: str) -> PanelContent:
+def _state(g: Guest) -> str:
+    return "running" if g.running else "stopped"
+
+
+def ring(known: Known, panel_id: str) -> PanelContent:
+    """How many guests of one kind are running and stopped. A click filters the guests."""
     states = [s for _, s in known if s]
     if not states:
         return PanelContent(blocks=[Text(text="Nothing read yet.")])
-    found = [g for s in states for g in s.guests if g.kind == kind and not g.template]
-    running = sum(g.running for g in found)
-    items = [
-        Stat(label="Running", value=running, note=f"of {len(found)}"),
-        Stat(label="Stopped", value=len(found) - running),
-    ]
-    return PanelContent(blocks=[Stats(items=items)])
+    kind = RINGS[panel_id]
+    found = Counter(
+        _state(g) for s in states for g in s.guests if g.kind == kind and not g.template
+    )
+    chart = Chart(
+        kind="ring",
+        title="",
+        labels=list(STATES.values()),
+        keys=list(STATES),
+        filter=panel_id,
+        series=[Series(name="Guests", values=[found[key] for key in STATES])],
+    )
+    return PanelContent(blocks=[chart])
 
 
 def nodes(known: Known, problems: Mapping[str, str], busy: bool) -> PanelContent:
@@ -139,11 +158,16 @@ def _status(g: Guest, doing: str | None) -> Cell | str:
     return Cell(text=g.status, status=OK) if g.running else g.status
 
 
-def guests(known: Known, doing: Doing, busy: bool) -> PanelContent:
+def guests(known: Known, view: Mapping[str, str], doing: Doing, busy: bool) -> PanelContent:
+    """All guests, or those in the parts that were chosen in the rings. Each ring is about
+    other guests, so with a part chosen in both, the guests of both are shown."""
+    chosen = {(kind, view[by]) for by, kind in RINGS.items() if view.get(by) in STATES}
     rows: list[list[Cell | Button | str | int | float | None]] = []
     keys = []
     for name, host, state in _named(known):
         for g in state.guests if state else []:
+            if chosen and (g.template or (g.kind, _state(g)) not in chosen):
+                continue
             now = doing.get((host.id, g.vmid))
             buttons: list[Button | str] = ["", ""] if now else _buttons(host, g)
             keys.append(f"{g.vmid}{ON}{name}")
@@ -169,12 +193,14 @@ def guests(known: Known, doing: Doing, busy: bool) -> PanelContent:
             *("Name", "ID", "Type", "Status", "Host", "CPU", "Memory", "Uptime"),
             *("CPUs", "Memory size (GB)", "Tags", "", ""),
         ],
-        hidden=["CPUs", "Memory size (GB)", "Tags"],
+        hidden=_hidden(known, "CPUs", "Memory size (GB)", "Tags"),
         rows=rows,
         keys=keys,
         search=True,
         page_size=PAGE,
-        empty="No virtual machines or containers to show.",
+        empty="None of these now. Click the chosen part of the ring again to see all."
+        if chosen
+        else "No virtual machines or containers to show.",
         select=[
             Button(action="start", label="Start"),
             Button(action="stop", label="Shut down", confirm="Shut down the selected ones?"),
@@ -227,7 +253,8 @@ def storage(known: Known) -> PanelContent:
         *("Content", "Shared"),
     ]
     empty = "No storage to show."
-    return PanelContent(blocks=[Table(columns=columns, hidden=["Shared"], rows=rows, empty=empty)])
+    hidden = _hidden(known, "Shared")
+    return PanelContent(blocks=[Table(columns=columns, hidden=hidden, rows=rows, empty=empty)])
 
 
 def networks(known: Known) -> PanelContent:
@@ -248,7 +275,8 @@ def networks(known: Known) -> PanelContent:
         for name, _, state in _named(known)
         for i in (state.interfaces if state else [])
     ]
-    hidden = ["VLAN aware", "Starts at boot", "Comment"]
-    columns = ["Interface", "Host", "Type", "Status", "Address", "Gateway", "Ports", *hidden]
+    extra = ["VLAN aware", "Starts at boot", "Comment"]
+    columns = ["Interface", "Host", "Type", "Status", "Address", "Gateway", "Ports", *extra]
+    hidden = _hidden(known, *extra)
     empty = "No network interfaces to show."
     return PanelContent(blocks=[Table(columns=columns, hidden=hidden, rows=rows, empty=empty)])

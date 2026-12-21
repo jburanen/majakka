@@ -190,16 +190,21 @@ def test_updates_by_host_and_os(
         more = {"updates": state.updates[: i < 10]}
         plugin._states[f"t{i}"] = state.model_copy(update=more)
     monkeypatch.setattr(plugin.ctx, "hosts", lambda: hosts)
-    one_each = {f"t{i}": 1 for i in range(2, 8)}
-    assert _ring(_panel(client, "hosts")) == {"t1": 2, **one_each, "*": 2}
+    one_each = {f"t{i}": 1 for i in range(2, 6)}
+    assert _ring(_panel(client, "hosts")) == {"t1": 2, **one_each, "*": 4}
     systems = {"unknown": 5, "Ubuntu 24.04": 2, "Ubuntu 26.04": 1, "Debian 12": 2}
     assert _ring(_panel(client, "systems")) == systems
-    assert "3 others" in _panel(client, "hosts") and "Not known" in _panel(client, "systems")
+    assert "5 others" in _panel(client, "hosts") and "Not known" in _panel(client, "systems")
 
     def shown(**view: str) -> list[str]:
         return re.findall(r'href="/plugins/apt/hosts/([^"]+)"', _panel(client, "pending", **view))
 
-    assert shown(on="t3") == ["t3"] and shown(on="*") == ["t8", "t9"]  # t10 has no updates
+    assert shown(on="t3") == ["t3"] and shown(on="*") == [
+        "t6",
+        "t7",
+        "t8",
+        "t9",
+    ]  # not t10
     assert shown(os="Ubuntu 24.04") == ["t2", "t3"]
     assert shown(os="Ubuntu 26.04", on="t1") == [] and len(shown(on="nonsense")) == 10
     assert shown(os="Debian 12", type="security") == ["t1"]
@@ -213,7 +218,7 @@ def test_updates_by_host_and_os(
     assert packages(on="t1") == ["openssl on t1.example.lan", "curl on t1.example.lan"]
     assert packages(on="t1", type="security") == ["openssl on t1.example.lan"]
     assert packages(on="t1", type="other") == ["curl on t1.example.lan"]
-    assert packages(on="*") == [f"{first} on h08.example.lan", f"{first} on h09.example.lan"]
+    assert packages(on="*") == [f"{first} on h0{i}.example.lan" for i in range(6, 10)]
     assert packages(os="Debian 12", size="major") == []
     assert "No such updates." in _panel(client, "updates", os="Debian 12", size="major")
     page = client.get("/plugins/apt").text.split('id="dashboard"')[1]
@@ -413,7 +418,7 @@ def test_page_of_a_host(client: TestClient, host: FakeHost) -> None:
     page = client.get("/plugins/apt/hosts/t1").text
     shown = page.split('id="dashboard"')[1]
     assert re.findall(r'data-panel="([^"]+)"', shown) == ["apt/host"]
-    assert '<a href="/plugins/apt">Debian APT</a>' in page and "t1.example.lan</h1>" in page
+    assert '<a href="/plugins/apt">Apt Packages</a>' in page and "t1.example.lan</h1>" in page
 
 
 def test_security_only_and_what_was_applied(client: TestClient, host: FakeHost) -> None:

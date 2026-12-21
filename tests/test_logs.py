@@ -202,7 +202,7 @@ def test_links_back(client: TestClient) -> None:
     assert back("/activity?q=a&area=job") == '<a href="/activity?q=a&amp;area=job">Activity log</a>'
     assert back("/") == '<a href="/">Dashboard</a>'
     page = "/plugins/apt/hosts/t1"
-    assert back(page) == f'<a href="{page}">Debian APT</a>'
+    assert back(page) == f'<a href="{page}">Apt Packages</a>'
     for other in ("https://evil.example/activity", "//evil.example/jobs", "/nope", "javascript:a"):
         assert back(other) == '<a href="/jobs">Jobs</a>'
     page = client.get(f"/jobs/{job}").text
@@ -210,7 +210,7 @@ def test_links_back(client: TestClient) -> None:
     assert '<a href="/hosts">Hosts</a>' in client.get("/hosts/new").text
     assert '<a href="/settings/auth">Authentication</a>' in client.get("/settings/auth/add").text
     page = client.get("/plugins/apt/settings?from=/plugins/apt").text
-    assert '<a href="/plugins/apt">Debian APT</a>' in page and "</span>Settings</h1>" in page
+    assert '<a href="/plugins/apt">Apt Packages</a>' in page and "</span>Settings</h1>" in page
 
 
 def test_a_host_no_plugin_can_patch_is_logged(client: TestClient) -> None:

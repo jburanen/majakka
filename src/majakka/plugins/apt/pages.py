@@ -39,8 +39,8 @@ KINDS = {
     "unneeded": "No longer needed",
 }
 TYPES = {"security": "Security", "other": "Not security"}
-PARTS = 8  # of a ring, at most
-OTHERS = "*"  # the key of the part for all that do not fit
+TOP = 5  # a ring shows this many, and one part for the rest
+OTHERS = "*"  # the key of the part for the rest
 SIZES = {"major": "Major", "minor": "Minor", "patch": "Patch", "other": "Other"}
 Known = Sequence[tuple[Host, HostState | None]]
 WARNING = HealthStatus.WARNING
@@ -104,7 +104,8 @@ def _group(host: Host, s: HostState, by: str) -> str:
 
 
 def _largest(known: Known, by: str) -> tuple[dict[str, str], Counter[str]]:
-    """Names and numbers of updates by host ("on") or by "os", those with the most first."""
+    """Names and numbers of updates by host ("on") or by "os", those with the most first:
+    the top five, and the rest as one."""
     read = [(h, s) for h, s in known if s]
     counts: Counter[str] = Counter()
     for h, s in read:
@@ -114,9 +115,9 @@ def _largest(known: Known, by: str) -> tuple[dict[str, str], Counter[str]]:
     else:
         names = {key: key for key in counts} | {"unknown": "Not known"}
     keys = sorted(counts, key=lambda k: (-counts[k], names[k].lower()))
-    shown = {k: names[k] for k in (keys if len(keys) <= PARTS else keys[: PARTS - 1])}
+    shown = {k: names[k] for k in keys[:TOP]}
     if rest := keys[len(shown) :]:
-        shown[OTHERS] = f"{len(rest)} others"
+        shown[OTHERS] = f"{len(rest)} other{'s' if len(rest) > 1 else ''}"
         counts[OTHERS] = sum(counts[k] for k in rest)
     return shown, counts
 

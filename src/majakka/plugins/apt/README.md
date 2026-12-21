@@ -1,4 +1,4 @@
-# Debian APT
+# Apt Packages
 
 Finds, installs, updates and removes packages with apt on Debian, Ubuntu and derivatives
 such as Proxmox VE. It is a core plugin: it ships with Majakka, and can be disabled.
@@ -15,7 +15,7 @@ such as Proxmox VE. It is a core plugin: it ships with Majakka, and can be disab
 
 | Panel | What it does |
 |---|---|
-| Security, Update Type, Updates by Host, Updates by OS | Four rings of all pending updates: for security or not; major, minor, patch or other; by host; and by operating system and version, such as Debian 12, Ubuntu 24.04 or Proxmox VE 8.2. With more than 8 hosts, the 7 with the most updates have their own part, and the rest share one. Point at a part to see its number. Click it to filter By Host and By Package, and again to clear it. The operating system is the one on the Hosts page |
+| Security, Update Type, Updates by Host, Updates by OS | Four rings of all pending updates: for security or not; major, minor, patch or other; by host; and by operating system and version, such as Debian 12, Ubuntu 24.04 or Proxmox VE 8.2. The rings by host and by operating system show the five with the most updates, and one part for all others. Point at a part to see its number. Click it to filter By Host and By Package, and again to clear it. The operating system is the one on the Hosts page |
 | By Host | Every host, with a link to [its page](#the-page-of-a-host), with the number of its updates, whether it needs a restart, and whether Ubuntu Pro is enabled (blank if it is not Ubuntu), and how many packages are installed. A button checks one host for updates, and its tooltip says when that was last done. Select hosts to [install packages](#installing-packages) on them |
 | By Package | Every update, with a row for each host that needs it. The button in a row upgrades that package on that host. Or select rows to upgrade together, or to simulate that: each package is only upgraded on the hosts you selected it for. Also installs all security updates, and removes packages that nothing needs any more, on all hosts |
 

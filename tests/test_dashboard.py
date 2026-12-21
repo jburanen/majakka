@@ -874,7 +874,7 @@ def test_what_the_panels_on_the_hosts_page_show(
     assert "<strong>4</strong>" in page and "<strong>1</strong>" in page
     assert "no answer to a ping, 1 not checked" in page and "critical" in page
     assert ring("systems") == {"Debian 12": 2, "Not known": 1, "Ubuntu 24.04": 1}
-    assert ring("plugin_use") == {"Debian APT": 4}
+    assert ring("plugin_use") == {"Apt Packages": 4}
 
     # A host counts for each of its plugins.
     use = {"h0": ["One", "Two"], "h1": ["Two"]}
@@ -888,7 +888,9 @@ def test_what_the_panels_on_the_hosts_page_show(
 
     hosts(*({"os": f"OS {i}"} for i in range(10)), plugins=[])  # more than a ring has parts
     parts = ring("systems")
-    assert len(parts) == 8 and parts["3 others"] == 3
+    assert len(parts) == 6 and parts["5 others"] == 5
+    hosts(*({"os": f"OS {i}"} for i in range(6)), plugins=[])
+    assert ring("systems")["1 other"] == 1
     assert "critical" not in panel("reachable")
     hosts(up, up, plugins=[])  # all answer: nothing to mark
     assert "status ok" not in panel("reachable")
