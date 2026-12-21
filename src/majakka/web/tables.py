@@ -47,9 +47,13 @@ def table_columns(
 
 
 def _centered(cell: Any) -> bool:
-    """Only a number, or the circle of a status."""
+    """Only a number, or the circle or icon of a status."""
     if isinstance(cell, Cell):
-        return cell.dot or (cell.status is None and not cell.note and cell.text.isdecimal())
+        return (
+            cell.dot
+            or cell.icon
+            or (cell.status is None and not cell.note and cell.text.isdecimal())
+        )
     return isinstance(cell, int | float)
 
 
@@ -93,8 +97,8 @@ _SortKey = tuple[tuple[int, float, str], ...]
 
 
 def _sort_key(cell: Any) -> _SortKey:
-    """Numbers come before text, and those in a text count as numbers: 9 is before 10. Dots go
-    from good to bad."""
+    """Numbers come before text, and those in a text count as numbers: 9 is before 10. Dots and
+    icons go from good to bad."""
     if isinstance(cell, datetime):
         aware = cell if cell.tzinfo else cell.replace(tzinfo=UTC)  # as it is shown
         return ((0, aware.timestamp(), ""),)
@@ -102,7 +106,7 @@ def _sort_key(cell: Any) -> _SortKey:
         return ((0, cell, ""),)
     parts = _PARTS.findall(_text(cell).casefold())
     key = tuple((0, int(p), "") if p.isdecimal() else (1, 0, p) for p in parts)
-    if isinstance(cell, Cell) and cell.dot and cell.status:
+    if isinstance(cell, Cell) and (cell.dot or cell.icon) and cell.status:
         return ((0, _SEVERITY[cell.status], ""), *key)
     return key
 

@@ -46,7 +46,7 @@ class Guest(_Read):
     name: str = ""
     status: str = "unknown"  # running or stopped
     template: bool = False
-    cpus: float = 0
+    cpus: float = 0  # the limit of a container can be a part of one
     maxmem: int = 0  # bytes that it was given
     uptime: int = 0  # seconds
     tags: str = ""  # separated by ;

@@ -20,7 +20,7 @@ class MyPlugin(Plugin):
         author="Your name",  # required, shown on the Plugins page
         source_url="https://github.com/example/my-plugin",  # optional, see "README and source"
         tier=PluginTier.MODULAR,  # CORE is only for plugins that ship with Majakka
-        api_version="6.8",  # PLUGIN_API_VERSION this was written for
+        api_version="6.9",  # PLUGIN_API_VERSION this was written for
         requires=[],  # other plugin ids that must load first
         uses_hosts=True,  # only if it works with hosts
         default_tag="my-tag",  # optional, see "Using hosts"
@@ -431,17 +431,17 @@ it then has no such button, and **Customize** does not offer it. That needs `sid
 |---|---|
 | `Text` | A paragraph, with an optional heading and status icon |
 | `Stats` | Headline numbers side by side, with optional notes, status and links |
-| `Table` | Rows of text, numbers, dates, or `Cell`s with a status icon or link, and a `note` after it that is not part of the link. With `dot=True` only a coloured dot, and the text as its tooltip. A `Button` in a row is about that row |
+| `Table` | Rows of text, numbers, dates, or `Cell`s with a status icon or link, and a `note` after it that is not part of the link. With `dot=True` only a coloured dot, and the text as its tooltip, or with `icon=True` only the status icon. A `Button` in a row is about that row |
 | `Chart` | `line`, `area` or `bar` graph (bars can be stacked), up to 8 series. Or a `ring`: one series, any number of parts |
 | `Diagram` | Boxes joined by arrows, laid out left to right |
 | `Buttons` | Buttons that call `panel_action()`, with an optional question first. `icon` shows an icon in place of the label, `last` adds a time to the tooltip |
 | `Filters` | Fields that choose what the panel shows, see below |
 | `Form` | Fields with a button. `panel_action()` gets the values in `params`, as text (`"true"` or `"false"` for `BOOL`) |
 
-**Columns:** users can choose the columns of every table. You define the defaults: set
+**Columns:** users can choose the columns of every table, and drag them into another order. You define the defaults: set
 `hidden=["Description"]` to the titles of those that most users don't need, and they stay
 hidden until a user turns them on. Without `hidden`, all are shown. A column without a title
-(for buttons) is always shown. Keep the titles the same from one load to the next, since the
+(for buttons) is always shown, and keeps its place. Keep the titles the same from one load to the next, since the
 choices are kept by title, and by the place of the table in the panel. A search also looks in
 hidden columns.
 

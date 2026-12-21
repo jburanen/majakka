@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 from datetime import UTC, datetime
+from html import unescape
 from typing import Any
 
 import pytest
@@ -19,9 +20,9 @@ from majakka.web import WEB_DIR
 from majakka.web.tables import MAX_PLACE, column_looks, table_columns, table_page
 
 
-def _save(c: TestClient, table: str, columns: object) -> Response:
+def _save(c: TestClient, table: str, columns: object, order: object = ()) -> Response:
     data = {"csrf": csrf_from(c, "/hosts"), "table": table, "columns": json.dumps(columns)}
-    return c.post("/tables/columns", data=data)
+    return c.post("/tables/columns", data=data | {"order": json.dumps(order)})
 
 
 def _classes(page: str, table: str) -> str:
@@ -113,6 +114,27 @@ def test_tables_of_panels(client: TestClient) -> None:
     assert _classes(page, "_core/hosts/0") == "" and "data-choose-columns" in page
     assert _save(client, "_core/hosts/0", {"Hosts": False}).status_code == 204
     assert _classes(client.get(url).text, "_core/hosts/0") == "hide-2"
+
+
+def test_the_order_of_columns(client: TestClient) -> None:
+    """The browser moves the cells: see arrange() in majakka.js."""
+
+    def order(url: str) -> list[str] | None:
+        found = re.search(r'data-order="([^"]*)"', client.get(url).text)
+        return json.loads(unescape(found[1])) if found else None
+
+    panel = "/dashboard/panels/_core/hosts"
+    for table, url in (("plugins", "/plugins"), ("_core/hosts/0", panel)):
+        assert order(url) is None
+        assert _save(client, table, {}, ["Version", 'A "b"']).status_code == 204
+        assert order(url) == ["Version", 'A "b"']
+        assert _save(client, table, {"Name": False}, []).status_code == 204
+        assert order(url) is None
+        assert _save(client, table, {}, ["Version"]).status_code == 204
+        assert _save(client, table, {}).status_code == 204  # all as usual
+        assert order(url) is None
+    for wrong in ({"a": 1}, [""], ["x"] * 101, [1]):
+        assert _save(client, "plugins", {}, wrong).status_code == 400
 
 
 def test_every_table_has_the_button(client: TestClient) -> None:

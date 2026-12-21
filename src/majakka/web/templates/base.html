@@ -90,8 +90,10 @@
   {% if principal %}
   {# The columns of a table, see _tables.html. majakka.js fills it. #}
   <div class="column-menu" id="column-menu" popover role="group" aria-label="Columns">
-    <div class="column-menu-head"><strong>Columns</strong>{% call icon_button('undo', 'Back to the usual columns', look='quiet', type='button') %} data-usual-columns{% endcall %}</div>
+    <div class="column-menu-head"><strong>Columns</strong></div>
     <div data-list></div>
+    <template>{% call icon_button('grip', 'Drag to move, or use the arrow keys', look='quiet', type='button') %} data-move-column{% endcall %}</template>
+    <button type="button" class="secondary" data-usual-columns>Reset to default</button>
   </div>
   {# majakka.js adds the close button, fades the transient ones and fetches new ones. #}
   <div class="toasts" id="toasts" data-csrf="{{ csrf }}" aria-live="polite">

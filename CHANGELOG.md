@@ -10,6 +10,17 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.1.32] - 2026-12-20
+
+### Added
+- [core] Plugin API 6.9 (additive): a table cell can show only the icon of its status, with `Cell(icon=True)`.
+- [core] The columns of every table can be dragged into another order, in the menu that chooses them. The arrow keys work
+  too. It has a button "Reset to default", for the order and for which columns are shown.
+
+### Changed
+- [modular:proxmox] 0.1.3: the status of a guest is a green check or a red X, with the text as its tooltip. The type of a
+  container is LXC, CPUs are whole numbers, and the ID is the first column.
+
 ## [0.1.31] - 2026-12-20
 
 ### Added

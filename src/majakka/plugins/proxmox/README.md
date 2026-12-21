@@ -58,7 +58,7 @@ host on the Hosts page.
 |---|---|
 | Virtual machines, Containers | Rings with how many are running and stopped, without templates. Click a part to see only those guests in the table, and again to see all. With a part chosen in both rings, the table shows both |
 | Proxmox hosts | Version (the one on the Hosts page), uptime, and how many virtual machines and containers run on each host, such as 17 (of 27), and why it could not be read if that failed. Buttons refresh it, and create a new API token |
-| Virtual machines and containers | All guests, with buttons to start, shut down and restart each one. Or select several. **Force stop** is for guests that do not react |
+| Virtual machines and containers | All guests: a green check is running, a red X is stopped. With buttons to start, shut down and restart each one. Or select several. **Force stop** is for guests that do not react |
 | Storage | The storage of each host, and how full it is: yellow from 80%, red from 90% |
 | Networking | The bridges, bonds and other interfaces of each host, with addresses and ports |
 

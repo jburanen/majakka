@@ -77,11 +77,13 @@ templates.env.filters["utc"] = utc_time
 templates.env.filters["local_time"] = local_time
 
 
-async def column_choices(db: Database, principal: Principal) -> dict[str, dict[str, bool]]:
-    """The columns that the user shows or hides, for each table. For _tables.html."""
+async def column_choices(db: Database, principal: Principal) -> dict[str, dict[str, Any]]:
+    """The columns that the user shows or hides, and their order, for each table. For
+    _tables.html."""
     query = select(TableColumnsRecord).where(TableColumnsRecord.owner == principal.key)
     async with db.session() as s:
-        return {r.table_id: r.columns for r in (await s.execute(query)).scalars()}
+        found = (await s.execute(query)).scalars()
+        return {r.table_id: {"shown": r.columns, "order": r.sequence} for r in found}
 
 
 async def render(

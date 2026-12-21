@@ -427,8 +427,14 @@ def test_the_page(client: TestClient, pve: Pve) -> None:
     }
     assert 'aria-label="Restart"' in by_id[101] and 'aria-label="Shut down"' in by_id[103]
     assert 'aria-label="Start"' in by_id[102] and 'aria-label="Restart"' not in by_id[102]
+    assert 'class="status ok" role="img" title="running"' in by_id[101]
+    assert 'class="status critical" role="img" title="stopped"' in by_id[102]
+    assert "running" not in _text(by_id[101]) and "stopped" not in _text(by_id[102])
+    assert "102" in _panel(c, "guests", **{"search.0": "stopped"})  # the text still counts
+    assert ">4</td>" in by_id[101] and "4.0" not in by_id[101]  # CPUs
+    assert _text(by_id[102]).startswith("102 db VM")
     assert "template" in by_id[900] and "data-action" not in by_id[900]
-    assert "Container" in by_id[103] and "prod, sql" in by_id[102]
+    assert "<td>LXC</td>" in by_id[103] and "prod, sql" in by_id[102]
 
     # Majakka does not monitor performance.
     assert 'data-column="CPU"' not in guests and 'data-column="Memory"' not in guests

@@ -68,7 +68,7 @@ Conventions:
 - Columns that show a status circle or a number are centered: `mark` for circles, `center` for
   numbers. In the tables of panels that happens by itself.
 - Start every table with `table_head` from `_tables.html`, imported `with context`. It adds the
-  titles that sort the table when clicked, and the button to choose the columns; `hidden` has those that are off by default.
+  titles that sort the table when clicked, and the button to choose the columns and their order; `hidden` has those that are off by default.
 - A page below another one has `crumbs` from `_crumbs.html` as its title. Add `?from={{ here | urlencode }}` to a
   link to it if it can be opened from several pages.
 - What a button does to one row is in that row, not at the top of the page.

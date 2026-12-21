@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
+from math import ceil
 
 from majakka.core.models import HealthStatus, Host
 from majakka.core.plugins import (
@@ -20,7 +21,7 @@ from majakka.core.plugins import (
 from .api import Guest, NodeState, Storage
 
 OK, WARNING, CRITICAL = HealthStatus.OK, HealthStatus.WARNING, HealthStatus.CRITICAL
-KINDS = {"qemu": "VM", "lxc": "Container"}
+KINDS = {"qemu": "VM", "lxc": "LXC"}
 # The panels with a ring, which is also the name in their view -> the kind of guests it is about.
 RINGS = {"vms": "qemu", "containers": "lxc"}
 STATES = {"running": "Running", "stopped": "Stopped"}
@@ -157,7 +158,7 @@ def _status(g: Guest, doing: str | None) -> Cell | str:
         return Cell(text=doing, status=WARNING)
     if g.template:
         return "template"
-    return Cell(text=g.status, status=OK) if g.running else g.status
+    return Cell(text=g.status, status=OK if g.running else CRITICAL, icon=True)
 
 
 def guests(known: Known, view: Mapping[str, str], doing: Doing, busy: bool) -> PanelContent:
@@ -175,13 +176,13 @@ def guests(known: Known, view: Mapping[str, str], doing: Doing, busy: bool) -> P
             keys.append(f"{g.vmid}{ON}{name}")
             rows.append(
                 [
-                    g.name or str(g.vmid),
                     g.vmid,
+                    g.name or str(g.vmid),
                     KINDS[g.kind],
                     _status(g, now),
                     name,
                     _uptime(g.uptime) if g.running else None,
-                    g.cpus or None,
+                    ceil(g.cpus) or None,
                     _gb(g.maxmem),
                     g.tags.replace(";", ", "),
                     *buttons,
@@ -190,7 +191,7 @@ def guests(known: Known, view: Mapping[str, str], doing: Doing, busy: bool) -> P
     pull_the_plug = "Stop the selected ones at once, as if you pull the plug? They can lose data."
     table = Table(
         columns=[
-            *("Name", "ID", "Type", "Status", "Host", "Uptime"),
+            *("ID", "Name", "Type", "Status", "Host", "Uptime"),
             *("CPUs", "Memory size (GB)", "Tags", "", ""),
         ],
         hidden=_hidden(known, "CPUs", "Memory size (GB)", "Tags"),

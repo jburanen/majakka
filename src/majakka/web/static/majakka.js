@@ -348,23 +348,64 @@
     }
   });
 
-  // The button at the end of the column titles (_tables.html): which columns to show. The menu
-  // changes every table with the same id, and the server keeps what differs from the usual.
+  // The button at the end of the column titles (_tables.html): which columns to show, and their
+  // order. The menu changes every table with the same id, and the server keeps what differs from
+  // the usual.
   const menu = document.getElementById("column-menu");
   if (menu) {
     const list = menu.querySelector("[data-list]");
     let opener = null;
     let table = null; // its id: a panel may load again while the menu is open
     let choice = {};
+    let order = []; // titles, or empty for the usual order
     let sending = Promise.resolve(); // one by one, so that the last choice wins
     const found = () => document.querySelectorAll(`table[data-table-id="${CSS.escape(table)}"]`);
     const isShown = (th) => choice[th.dataset.column] ?? "usual" in th.dataset;
+    // The titles that can move, in the usual order.
+    const usual = (el) => [...el.tHead.querySelectorAll("[data-column]")].sort((a, b) => a.dataset.place - b.dataset.place);
+    // The same in the order of the user. One that is new since then comes after the one before it.
+    const ordered = (titles, wanted) => {
+      const left = [...titles];
+      const out = [];
+      for (const title of wanted) {
+        const i = left.findIndex((th) => th.dataset.column === title);
+        if (i >= 0) out.push(...left.splice(i, 1));
+      }
+      for (const th of left) {
+        const before = titles[titles.indexOf(th) - 1];
+        out.splice(before ? out.indexOf(before) + 1 : 0, 0, th);
+      }
+      return out;
+    };
+    // Puts the cells of a table in its order, and hides what is off. Those without a title, such as
+    // the buttons of a row, stay where they are.
+    const arrange = (el) => {
+      const mine = JSON.parse(el.dataset.choice);
+      const shown = (th) => mine[th.dataset.column] ?? "usual" in th.dataset;
+      const titles = ordered(usual(el), JSON.parse(el.dataset.order ?? "[]"));
+      const from = titles.map((th) => th.cellIndex);
+      const places = [...from].sort((a, b) => a - b);
+      if (from.some((place, i) => place !== places[i])) {
+        for (const row of el.rows) {
+          const cells = [...row.cells];
+          if (cells.length <= places.at(-1) || cells.some((c) => c.colSpan > 1)) continue;
+          const now = [...cells];
+          places.forEach((place, i) => (now[place] = cells[from[i]]));
+          row.append(...now);
+        }
+      }
+      const any = titles.some(shown); // if not, the plugin may have renamed the others
+      titles.forEach((th, i) => el.classList.remove(`hide-${places[i] + 1}`));
+      for (const th of titles) if (!(any ? shown(th) : "usual" in th.dataset)) el.classList.add(`hide-${th.cellIndex + 1}`);
+      el.dataset.arranged = "";
+    };
+    window.majakka.arrangeTables = (within) => within.querySelectorAll("table[data-order]").forEach(arrange);
+    window.majakka.arrangeTables(document);
     const apply = () => {
       for (const el of found()) {
         el.dataset.choice = JSON.stringify(choice);
-        for (const th of el.tHead.querySelectorAll("[data-column]")) {
-          el.classList.toggle(`hide-${th.dataset.place}`, !isShown(th));
-        }
+        el.dataset.order = JSON.stringify(order);
+        arrange(el);
       }
       window.dispatchEvent(new Event("majakka:columns"));
     };
@@ -373,8 +414,9 @@
       for (const box of list.querySelectorAll("input")) box.disabled = on.length === 1 && box.checked;
     };
     const fill = () => {
-      const titles = found()[0]?.tHead.querySelectorAll("[data-column]") ?? [];
-      list.replaceChildren(...[...titles].map((th) => {
+      const el = found()[0];
+      list.replaceChildren(...(el ? ordered(usual(el), order) : []).map((th) => {
+        const item = document.createElement("div");
         const label = document.createElement("label");
         const box = document.createElement("input");
         box.type = "checkbox";
@@ -382,7 +424,8 @@
         box.dataset.title = th.dataset.column;
         box.dataset.usual = String("usual" in th.dataset);
         label.append(box, th.dataset.column);
-        return label;
+        item.append(menu.querySelector("template").content.cloneNode(true), label);
+        return item;
       }));
       oneStays();
     };
@@ -391,6 +434,7 @@
       body.set("csrf", document.getElementById("toasts").dataset.csrf);
       body.set("table", table);
       body.set("columns", JSON.stringify(choice));
+      body.set("order", JSON.stringify(order));
       sending = sending.then(async () => {
         try {
           const response = await fetch("/tables/columns", { method: "POST", body, keepalive: true });
@@ -413,6 +457,7 @@
       const own = button.closest("table");
       table = own.dataset.tableId;
       choice = JSON.parse(own.dataset.choice);
+      order = JSON.parse(own.dataset.order ?? "[]");
       fill();
       const box = button.getBoundingClientRect();
       const { clientWidth, clientHeight } = root;
@@ -424,15 +469,67 @@
       menu.style.maxHeight = `${(above ? box.top : below) - 12}px`;
     });
     list.addEventListener("change", ({ target: box }) => {
-      const usual = box.dataset.usual === "true";
-      if (box.checked === usual) delete choice[box.dataset.title];
+      if (box.checked === (box.dataset.usual === "true")) delete choice[box.dataset.title];
       else choice[box.dataset.title] = box.checked;
       oneStays();
       apply();
       save();
     });
+    // The order: drag a column in the menu, or move it with the arrow keys.
+    const moved = () => {
+      const el = found()[0];
+      if (!el) return;
+      const titles = [...list.querySelectorAll("input")].map((box) => box.dataset.title);
+      const same = usual(el).every((th, i) => th.dataset.column === titles[i]);
+      const now = same ? [] : titles;
+      if (JSON.stringify(now) === JSON.stringify(order)) return;
+      order = now;
+      apply();
+      save();
+    };
+    list.addEventListener("pointerdown", (e) => {
+      const grip = e.target.closest("[data-move-column]");
+      if (!grip || e.button !== 0) return;
+      e.preventDefault();
+      grip.focus();
+      const item = grip.parentElement;
+      item.classList.add("dragging");
+      const move = (m) => {
+        const next = [...list.children].find((other) => {
+          const box = other.getBoundingClientRect();
+          return other !== item && m.clientY < box.top + box.height / 2;
+        });
+        if (next ? next.previousElementSibling === item : list.lastElementChild === item) return;
+        if (next) next.before(item);
+        else list.append(item);
+        item.scrollIntoView({ block: "nearest" });
+      };
+      const end = () => {
+        item.classList.remove("dragging");
+        document.removeEventListener("pointermove", move);
+        document.removeEventListener("pointerup", end);
+        document.removeEventListener("pointercancel", end);
+        moved();
+      };
+      document.addEventListener("pointermove", move);
+      document.addEventListener("pointerup", end);
+      document.addEventListener("pointercancel", end);
+    });
+    list.addEventListener("keydown", (e) => {
+      const grip = e.target.closest("[data-move-column]");
+      const item = grip?.parentElement;
+      const other = { ArrowUp: item?.previousElementSibling, ArrowDown: item?.nextElementSibling }[e.key];
+      if (!grip || !["ArrowUp", "ArrowDown"].includes(e.key)) return;
+      e.preventDefault();
+      if (!other) return;
+      if (e.key === "ArrowUp") other.before(item);
+      else other.after(item);
+      grip.focus();
+      moved();
+    });
     menu.querySelector("[data-usual-columns]").addEventListener("click", () => {
       choice = {};
+      order = [];
       fill();
       apply();
       save();

@@ -796,6 +796,8 @@ async def test_declared_panels_must_be_implemented() -> None:
         ),
         lambda: Cell(text="", status=HealthStatus.OK, dot=True),
         lambda: Cell(text="x", dot=True),
+        lambda: Cell(text="x", icon=True),
+        lambda: Cell(text="x", status=HealthStatus.OK, icon=True, dot=True),
         lambda: Cell(text="x", status=HealthStatus.OK, dot=True, note="y"),
         lambda: _ring(values=[1, -1]),
         lambda: _ring(kind="bar"),
