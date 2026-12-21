@@ -618,6 +618,7 @@
     }
   };
   const start = (panel) => {
+    if ("static" in panel.dataset) return; // drawn with the page
     observer.observe(panel.querySelector(".panel-body"));
     load(panel);
   };
@@ -909,7 +910,7 @@
     const panel = e.target.closest(".panel");
     if (!panel || e.button !== 0) return;
     // While customizing, the whole title moves the panel.
-    if (e.target.closest(editing ? ".panel-head" : ".panel-move") && !e.target.closest(".panel-remove, .panel-settings")) {
+    if (e.target.closest(editing ? ".panel-head" : ".panel-move") && !e.target.closest(".panel-remove, .panel-settings, .panel-edit")) {
       follow(e, panel, "dragging", dragging(panel), () => saveOrder());
     }
   });
@@ -969,6 +970,16 @@
     for (const b of picks) b.disabled = !("multiple" in b.dataset) && Boolean(onGrid(b.dataset.add));
     document.getElementById("no-panels").hidden = panels().length > 0;
   };
+  // Each word must be in the title, the name of the plugin or the description.
+  const search = document.getElementById("panel-search");
+  const words = new Map(
+    picks.map((b) => [b, [...b.querySelectorAll("strong, small, .help")].map((e) => e.textContent).join(" ").toLowerCase()]),
+  );
+  search.addEventListener("input", () => {
+    const wanted = search.value.toLowerCase().split(/\s+/);
+    for (const b of picks) b.hidden = !wanted.every((w) => words.get(b).includes(w));
+    document.getElementById("no-picks").hidden = picks.some((b) => !b.hidden);
+  });
   const startEditing = () => {
     saveNow();
     editing = true;
@@ -1018,7 +1029,7 @@
       sync();
       start(panel);
       panel.scrollIntoView({ block: "nearest" });
-      if ("multiple" in b.dataset) configure(panel);
+      if ("multiple" in b.dataset && panel.querySelector("dialog")) configure(panel);
     });
   }
   layoutForm.addEventListener("submit", () => {
@@ -1029,13 +1040,22 @@
       new_row: startsRow(p),
       title: p.dataset.title,
       settings: settingsOf(p),
+      id: p.dataset.id ?? "",
     })));
   });
   document.getElementById("reset-form").addEventListener("submit", (e) => {
-    if (!window.confirm("Go back to the default panels?")) e.preventDefault();
+    const links = grid.querySelector(".links") ? " This deletes the links in your Links panels." : "";
+    if (!window.confirm(`Go back to the default panels?${links}`)) e.preventDefault();
   });
 
   grid.addEventListener("click", (e) => {
+    const edit = e.target.closest(".panel-edit");
+    if (edit && editing) {
+      // Save first: the panel may be new, and the other changes would be lost.
+      e.preventDefault();
+      layoutForm.elements.edit.value = panels().indexOf(edit.closest(".panel"));
+      layoutForm.requestSubmit();
+    }
     if (e.target.closest(".panel-settings")) configure(e.target.closest(".panel"));
     if (e.target.closest("[data-close]")) e.target.closest("dialog").close();
     const button = e.target.closest(".panel-remove");

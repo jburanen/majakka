@@ -10,6 +10,15 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.1.41] - 2026-12-20
+
+### Added
+- [core] The panels to add to the dashboard or a page can be searched by title, plugin and description.
+- [core] Links panel for the dashboard, for links to other websites and tools. The pencil in the panel opens a page to
+  set its title and its links, each with a text, and optionally a subtitle and an icon from Material Design Icons
+  (`mdi-XX`), Simple Icons (`si-XX`) or selfh.st/icons (`sh-XX`), which are suggested while you type. Links open in a
+  new tab. Everyone has their own.
+
 ## [0.1.40] - 2026-12-20
 
 ### Added

@@ -1,0 +1,2 @@
+{# The icon of a link, see core/links.py. One with a single shape gets the colour of the text. #}
+{% macro link_icon(icon) %}{% if icon.mono %}<span class="link-icon mono" style="--icon: url('{{ icon.url }}')"></span>{% else %}<img class="link-icon" src="{{ icon.url }}" alt="" loading="lazy">{% endif %}{% endmacro %}

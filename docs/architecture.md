@@ -30,6 +30,7 @@ src/majakka/
 │   ├── host_use.py      Which plugins use which hosts: ticked, or claimed by tag or OS type
 │   ├── bootstrap.py     Creates service accounts on hosts
 │   ├── host_keys.py     Trusted SSH host keys: stored, imported, known_hosts file
+│   ├── links.py         The links in the Links panels of the dashboard
 │   ├── workflows.py     Workflows: stored steps, and the actions plugins offer
 │   ├── jobs.py          Job engine: patch jobs, workflow runs, actions plugins start
 │   ├── plugin_switch.py Enabling and disabling plugins

@@ -6,6 +6,7 @@ the form."""
 from __future__ import annotations
 
 import json
+from dataclasses import asdict
 from typing import Annotated, Any
 from urllib.parse import parse_qsl, quote, urlencode
 
@@ -18,11 +19,13 @@ from majakka.core.auth.models import Principal, Role
 from majakka.core.dashboard import (
     DASHBOARD,
     HOSTS,
+    LINKS_PANEL,
     AvailablePanel,
     PanelError,
     PanelSize,
     Placement,
 )
+from majakka.core.links import ICON_SOURCES, MAX_LINKS, Link
 from majakka.core.models import ToastLevel
 from majakka.core.plugins import ActionResult
 from majakka.core.runtime import Runtime
@@ -233,6 +236,10 @@ async def save_layout(request: Request, principal: Reader) -> Response:
         placements = _placements.validate_python(json.loads(str(form.get("layout", ""))))
         await _rt(request).dashboard.save_layout(principal, placements, page)
         flash(request, f"{what.capitalize()} saved.", "success")
+        # The pencil of a Links panel, while customizing: a new panel has to be saved first.
+        edit = str(form.get("edit", ""))
+        if edit.isdecimal() and int(edit) < len(placements) and placements[int(edit)].id:
+            return RedirectResponse(f"/dashboard/links/{placements[int(edit)].id}", 303)
     except (ValidationError, json.JSONDecodeError):
         flash(request, f"The {what} could not be saved: the layout is not valid.", "error")
     except ValueError as exc:
@@ -252,3 +259,59 @@ async def reset_layout(request: Request, principal: Reader) -> Response:
     except ValueError as exc:
         flash(request, str(exc), "error")
     return RedirectResponse(_address(page, form), 303)
+
+
+@router.get("/dashboard/links/{panel_id}", response_class=HTMLResponse)
+async def edit_links(request: Request, panel_id: str, principal: Reader) -> Response:
+    panel = await _rt(request).dashboard.links_panel(principal, panel_id)
+    if panel is None:
+        raise HTTPException(404, "panel not found")
+    rows = [link.model_dump() for link in panel.links]
+    return await _links_form(request, panel_id, panel.title, rows, [])
+
+
+async def _links_form(
+    request: Request, panel_id: str, title: str, rows: list[dict[str, str]], errors: list[str]
+) -> Response:
+    return await render(
+        request,
+        "links.html",
+        status_code=400 if errors else 200,
+        panel_id=panel_id,
+        title=title,
+        usual=LINKS_PANEL.title,
+        rows=rows or [{"url": "", "text": "", "note": "", "icon": ""}],
+        errors=errors,
+        sources={prefix: asdict(source) for prefix, source in ICON_SOURCES.items()},
+    )
+
+
+@router.post("/dashboard/links/{panel_id}")
+async def save_links(request: Request, panel_id: str, principal: Reader) -> Response:
+    await verify_csrf(request)
+    form = await request.form()
+    names = ("text", "url", "note", "icon")
+    columns = [[str(v).strip() for v in form.getlist(name)] for name in names]
+    rows = [dict(zip(names, row, strict=True)) for row in zip(*columns, strict=False) if any(row)]
+    title = str(form.get("title", "")).strip()
+    links, errors = [], []
+    if len(title) > 80:
+        errors.append("Panel title: use up to 80 characters.")
+    for number, row in enumerate(rows[: MAX_LINKS + 1], 1):
+        name = row["text"] or f"Link {number}"
+        if not row["text"] or not row["url"]:
+            errors.append(f"{name}: enter a text and a link.")
+            continue
+        try:
+            links.append(Link.model_validate(row))
+        except ValidationError as exc:
+            errors += [f"{name}: {e['msg'].removeprefix('Value error, ')}." for e in exc.errors()]
+    if not errors:
+        try:
+            await _rt(request).dashboard.save_links(principal, panel_id, title, links)
+        except ValueError as exc:
+            errors.append(str(exc))
+    if errors:
+        return await _links_form(request, panel_id, title, rows, errors)
+    flash(request, f"Saved {title or LINKS_PANEL.title}.", "success")
+    return RedirectResponse("/", 303)
