@@ -543,6 +543,8 @@ th, td { text-align: left; padding: .4rem .5rem; }
 tr { border-bottom: 1px solid var(--line); }
 /* Columns that take no more width than their title and text need. */
 .fixed, .mark { width: 1px; white-space: nowrap; }
+/* The column that gives up width for the others: it wraps, and takes what is left. */
+.fill { min-width: 14rem; }
 /* Without another column that takes the rest, the table is narrower: they do not get wider.
    majakka.js sets this, since users choose the columns. */
 table.only-fixed { width: auto; }

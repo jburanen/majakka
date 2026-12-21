@@ -415,7 +415,7 @@ def test_every_plugin_names_its_author(client: TestClient, lab: Lab) -> None:
     with pytest.raises(ValidationError, match="author"):
         PluginManifest(**given)
     page = client.get("/plugins").text
-    assert "<td>core</td>" in page and "<td>Someone</td>" in page
+    assert '<td class="fixed">core</td>' in page and '<td class="fixed">Someone</td>' in page
 
 
 def test_every_plugin_has_a_settings_page(client: TestClient) -> None:
