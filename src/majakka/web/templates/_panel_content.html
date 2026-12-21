@@ -49,7 +49,7 @@
   </div>
   {% endif %}
   {% if t.rows %}
-  <div class="table-wrap">{{ table_head(panel_key ~ '/' ~ number, b.columns, b.hidden, ticks=select, looks=looks, sort=t.sort, widths=b.widths) }}
+  <div class="table-wrap">{{ table_head(panel_key ~ '/' ~ number, b.columns, b.hidden, ticks=select, looks=looks, sort=t.sort) }}
     <tbody>{% for key, r in t.rows %}<tr>{% if select %}<td class="tick"><input type="checkbox" data-key="{{ key }}" aria-label="Select {{ key }}"></td>{% endif %}{% for c in r %}<td{% if looks[loop.index0] %} class="{{ looks[loop.index0] }}"{% endif %}>{{ cell(c) }}</td>{% endfor %}</tr>{% endfor %}</tbody>
   </table></div>
   {% else %}<p class="muted">Nothing matches.</p>{% endif %}

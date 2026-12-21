@@ -10,6 +10,15 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.1.35] - 2026-12-20
+
+### Changed
+- [modular:proxmox] 0.1.6: The table of virtual machines and containers shows the column RAM (GB) by default.
+  A guest that is starting or stopping has a clock as its status, with the details as its tooltip.
+  ID has a fixed width too.
+- [core] Columns with a fixed width are only as wide as their title and content need, in the tables of panels and on
+  Hosts and Plugins. Plugins list them in `Table(fixed=[...])`, which replaces `Table(widths={...})` of 0.1.34.
+
 ## [0.1.34] - 2026-12-20
 
 ### Added

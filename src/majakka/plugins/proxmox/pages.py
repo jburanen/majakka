@@ -24,6 +24,7 @@ from majakka.core.plugins import (
 from .api import Guest, NodeState, Storage
 
 OK, WARNING, CRITICAL = HealthStatus.OK, HealthStatus.WARNING, HealthStatus.CRITICAL
+UNKNOWN = HealthStatus.UNKNOWN
 KINDS = {"qemu": "VM", "lxc": "LXC"}
 # The panels with a ring, which is also the name in their view -> the kind of guests it is about.
 RINGS = {"vms": "qemu", "containers": "lxc"}
@@ -31,8 +32,6 @@ STATES = {"running": "Running", "stopped": "Stopped"}
 ON = " on "  # between the id of a guest and its host, in what a user selects
 PAGE = 50  # rows
 GB = 1024**3
-# Of the columns with guests, in rem. Status has room for "shutting down".
-WIDTHS = {"Type": 4.5, "Status": 8.75, "Uptime": 5.75, "CPUs": 4.75, "RAM (GB)": 7, "ISO": 4.25}
 ALMOST_FULL, FULL = 80, 90  # percent
 Known = Sequence[tuple[Host, NodeState | None]]
 Doing = Mapping[tuple[str, int], str]  # (host id, guest id) -> such as "starting"
@@ -160,7 +159,7 @@ def _buttons(host: Host, g: Guest) -> list[Button | str]:
 
 def _status(g: Guest, doing: str | None) -> Cell | str:
     if doing:
-        return Cell(text=doing, status=WARNING)
+        return Cell(text=doing, status=UNKNOWN, icon=True)  # a clock, as wide as the others
     if g.template:
         return "template"
     return Cell(text=g.status, status=OK if g.running else CRITICAL, icon=True)
@@ -221,8 +220,8 @@ def guests(known: Known, view: Mapping[str, str], doing: Doing, busy: bool) -> P
             *("ID", "Name", "Type", "Status", "Host", "Uptime"),
             *("CPUs", "RAM (GB)", "Network", "ISO", "Tags", "", ""),
         ],
-        hidden=_hidden(known, "CPUs", "RAM (GB)", "Tags"),
-        widths=WIDTHS,
+        hidden=_hidden(known, "CPUs", "Tags"),
+        fixed=["ID", "Type", "Status", "Uptime", "CPUs", "RAM (GB)", "ISO"],
         rows=rows,
         keys=keys,
         search=True,

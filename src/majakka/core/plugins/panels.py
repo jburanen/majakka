@@ -170,9 +170,9 @@ class Table(_Strict):
     # The columns that are hidden until a user turns them on. Users can choose from all that
     # have a title; their choice is kept by title, and by the place of the table in the panel.
     hidden: list[str] = Field(default_factory=list)
-    # By title: columns that keep this width, in rem, whatever is in them or however wide the panel
-    # is. What does not fit is cut off.
-    widths: dict[str, float] = Field(default_factory=dict)
+    # The columns that are only as wide as their title and text need, on one line. The others share
+    # the rest of the panel. For short things, such as a status or a number.
+    fixed: list[str] = Field(default_factory=list)
     # A Button in a row is about that row. Users without read-write access do not see it.
     rows: Sequence[Sequence[Cell | Button | str | int | float | datetime | None]]
     empty: str = "Nothing to show."
@@ -192,10 +192,8 @@ class Table(_Strict):
         titles = {c for c in self.columns if c}
         if unknown := set(self.hidden) - titles:
             raise ValueError(f"hidden has titles that are not in columns: {sorted(unknown)}")
-        if unknown := set(self.widths) - titles:
-            raise ValueError(f"widths has titles that are not in columns: {sorted(unknown)}")
-        if any(not 1 <= w <= 60 for w in self.widths.values()):
-            raise ValueError("widths are from 1 to 60 rem")
+        if unknown := set(self.fixed) - titles:
+            raise ValueError(f"fixed has titles that are not in columns: {sorted(unknown)}")
         if self.hidden and titles == set(self.hidden):
             raise ValueError("a table needs at least one column that is not hidden")
         if bool(self.select) and self.keys is None:

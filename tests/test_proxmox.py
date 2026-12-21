@@ -458,11 +458,11 @@ def test_the_page(client: TestClient, pve: Pve) -> None:
     assert 'class="status ok" role="img" title="debian-13.iso"' in by_id[101]
     assert 'class="status critical" role="img" title="no ISO image"' in by_id[900]
     assert "ISO" not in by_id[102] and "ISO" not in by_id[103]  # not known, and a container
-    for column, shown in (("Network", True), ("ISO", True), ("RAM (GB)", False)):
+    for column, shown in (("Network", True), ("ISO", True), ("RAM (GB)", True), ("CPUs", False)):
         th = re.search(rf'<th[^>]*data-column="{re.escape(column)}"[^>]*>', guests)
         assert th and ("data-usual" in th[0]) is shown
     fixed = re.findall(r'<th class="[^"]*fixed"[^>]*data-column="([^"]+)"', guests)
-    assert fixed == ["Type", "Status", "Uptime", "CPUs", "RAM (GB)", "ISO"]
+    assert fixed == ["ID", "Type", "Status", "Uptime", "CPUs", "RAM (GB)", "ISO"]
 
     # Majakka does not monitor performance.
     assert 'data-column="CPU"' not in guests and 'data-column="Memory"' not in guests

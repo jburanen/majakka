@@ -154,8 +154,8 @@ a.tile:hover { background: var(--hover); }
 .status.failed .icon, .status.critical .icon { color: var(--error); }
 .plugin-icons, .plugin-name { display: inline-flex; align-items: center; gap: .5rem; }
 .plugin-icons a, .plugin-icons span { display: inline-flex; }
-/* Status columns of one width. */
-.mark { width: 5.5rem; min-width: 5.5rem; max-width: 5.5rem; text-align: center; white-space: nowrap; }
+/* Status columns, see .fixed too. */
+.mark { text-align: center; }
 .mark a { display: inline-block; padding: 0 .5rem; text-decoration: none; }
 .dot { display: inline-block; width: .75rem; height: .75rem; border-radius: 50%; }
 .dot.ok { background: var(--ok); }
@@ -432,9 +432,8 @@ button.danger { background: var(--danger); color: var(--on-danger); }
 table { width: 100%; border-collapse: collapse; margin: .5rem 0 1rem; }
 th, td { text-align: left; padding: .4rem .5rem; }
 tr { border-bottom: 1px solid var(--line); }
-/* Columns of one width: the title has it, and the cells do not ask for more. */
-th.fixed { width: var(--col); min-width: var(--col); max-width: var(--col); white-space: nowrap; }
-td.fixed { max-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Columns that take no more width than their title and text need. */
+.fixed, .mark { width: 1px; white-space: nowrap; }
 .center { text-align: center; } /* columns of numbers or status circles */
 /* The button to choose the columns, and what it hides: see _tables.html. */
 th.choose { width: 1%; padding: 0 .25rem; text-align: right; }
@@ -468,6 +467,9 @@ button.sort { display: inline-flex; align-items: center; gap: .25rem; padding: 0
 button.sort:hover, [aria-sort] button.sort { color: var(--fg); }
 button.sort .icon { display: none; flex: none; width: .9rem; height: .9rem; }
 [aria-sort] button.sort .icon { display: block; }
+/* The arrow is in the space between the columns, so that sorting does not make these wider. */
+:is(.fixed, .mark) button.sort { position: relative; }
+:is(.fixed, .mark) button.sort .icon { position: absolute; left: 100%; }
 [aria-sort=descending] button.sort .icon { transform: rotate(180deg); }
 details { margin: 1rem 0; }
 summary { width: fit-content; cursor: pointer; }
