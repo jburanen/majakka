@@ -444,7 +444,7 @@ def test_the_settings_page_goes_back_to_where_the_user_came_from(client: TestCli
     ):
         address = f"/plugins/apt/settings{query}"
         page = client.get(address).text
-        assert re.search(rf'<a [^>]*href="{there}"[^>]*aria-label="Cancel"', page), query
+        assert re.search(rf'<a [^>]*href="{there}">Cancel</a>', page), query
         action = re.search(r'id="plugin-form" action="([^"]*)"', page)
         assert action
         r = client.post(unescape(action[1]), data={"csrf": csrf}, follow_redirects=False)
