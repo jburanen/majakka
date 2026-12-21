@@ -15,7 +15,7 @@
 <section class="panel"{% if links %} data-static data-id="{{ placed.id if placed else '' }}"{% endif %}{% if p.spec.fit %} data-fit{% endif %}{% if placed and placed.new_row %} data-new-row{% endif %} data-panel="{{ p.key }}" data-title="{{ placed.title if placed else '' }}" data-min-width="{{ p.spec.min_width }}"
          data-width="{{ '%g' % width }}" data-height="{{ '%g' % height }}" data-usual="{{ '%g' % p.spec.width }} {{ '%g' % p.spec.height }}" data-refresh="{{ p.spec.refresh_seconds or '' }}"
          data-settings="{{ dict(placed.settings if placed else {}, **view) | tojson | forceescape }}" data-shares="{{ p.spec.shares | join(' ') }}"
-         style="--w: {{ (width * 2) | int }}; --h: {{ (height * 2) | int }}" aria-label="{{ title }}">
+         style="--w: {{ (width * 2) | int }}; --h: {{ (height * 2) | int }}" data-usual-title="{{ p.spec.title }}" aria-label="{{ title }}">
   <header class="panel-head">
     <span class="panel-source" title="{{ p.source_name }}">{% if p.icon %}<svg class="icon" width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">{{ p.icon | safe }}</svg>{% else %}{{ icon('lighthouse') }}{% endif %}</span>
     <div class="panel-title"><h2>{{ title }}</h2>{% if by %}<small>{{ by }}</small>{% endif %}</div>

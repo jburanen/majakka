@@ -1,7 +1,7 @@
 # Windows DNS
 
-Shows the zones and entries of Windows DNS servers, adds, changes and removes them, and pings what
-the entries point to.
+Shows the zones and entries of Windows DNS servers, adds, changes and removes them, and pings the
+A entries.
 
 ## What you need
 
@@ -20,11 +20,15 @@ more, each shows its own copy.
 
 | Panel | What it does |
 |---|---|
-| Zones | All zones, and how many of the entries that are pinged answer. Click a zone for its entries. The bin removes a zone |
-| DNS servers | Reads a server again, and shows when that was last done |
-| Add a zone | Creates a primary zone, in Active Directory or in a file. For a reverse zone, enter the network, such as `192.0.2.0/24` |
+| DNS servers | Click a server to see its zones: the other panels are about that one, and name it in their titles. The arrow reads it again, and shows when that was last done |
+| Add a zone | Creates a primary zone on the chosen server, in Active Directory or in a file. For a reverse zone, enter the network, such as `192.0.2.0/24` |
+| Zones | The zones of the chosen server, and how many of the entries that are pinged answer. Click a zone for its entries. The bin removes a zone |
+| DNS servers (page of a zone) | Those that have this zone. Click one to see its copy |
+| Add an entry (page of a zone) | Adds an entry on the chosen server |
 | Entries (page of a zone) | The entries, to change with the pencil or remove with the bin. Select rows to remove several, or to turn their pings on or off |
-| Add an entry (page of a zone) | Adds an entry |
+
+On the dashboard, Zones follows DNS servers too. Or enter a server in its settings, to always show that one. You can add
+it more than once.
 
 Majakka adds and changes entries of the types A, AAAA, CNAME, MX, NS, PTR, SRV and TXT. Others are only
 shown, and can be removed, except the SOA entry. The type of an entry cannot be changed. Entries can only be
@@ -37,6 +41,13 @@ changed in primary zones. Of secondary zones they are shown, and of stub zones a
 
 Zones that Windows creates by itself, and trust anchors, are left out.
 
+## System zones and entries
+
+With **Hide system zones and entries** in the settings of the plugin, which is on by default, the pages show only A and
+PTR entries. They also leave out what Active Directory keeps in DNS: zones and names that start with `_`, such as
+`_msdcs.example.lan` or `gc._msdcs`, and those called DomainDnsZones or ForestDnsZones. The pages say how many are
+hidden. What is hidden is not pinged. It stays on the server, and is still removed along with its zone.
+
 ## Ping
 
 Majakka itself sends the pings, not the DNS server, about once a minute. The bubble of an entry is:
@@ -47,18 +58,12 @@ Majakka itself sends the pings, not the DNS server, about once a minute. The bub
   container: UTC, unless you set `TZ`
 - a grey ring until the first ping is done, or if Majakka is not allowed to ping
 
-| Type | What is pinged |
-|---|---|
-| A, AAAA | The address |
-| CNAME, MX, NS, SRV | The machine they name. Majakka looks it up in the zones of the same server, or else asks its own DNS server |
-| PTR | The address that the entry is about |
-
-Other types are not pinged, and neither are addresses such as `127.0.0.1`. Many machines, such as Windows clients,
-do not answer to ping even though they work.
+Only A entries are pinged, at their own address. Addresses such as `127.0.0.1` are left out. Many machines, such as
+Windows clients, do not answer to ping even though they work.
 
 Pings are on by default. You can turn them off:
 
-- for everything, with **Ping the entries** in the settings of the plugin
+- for everything, with **Ping A entries** in the settings of the plugin
 - for a zone, by selecting it in Zones or with the button on its page
 - for an entry, by selecting it or on its page. If its value changes, for example because of DHCP, the choice stays
 
@@ -81,5 +86,4 @@ All changes on a server are jobs. The activity log has their names and values, s
 - In its cache, the zones and entries as they were last read. The DNS server stays the only source.
 - In its store, which zones and entries are not pinged, and when each address last answered.
 
-It contacts the DNS servers over WinRM, and pings the addresses in the zones. Names outside of the zones,
-such as the target of a CNAME on the internet, are looked up and pinged too.
+It contacts the DNS servers over WinRM, and pings the addresses of the A entries.

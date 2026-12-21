@@ -93,7 +93,7 @@ def _ttl(*, required: bool) -> InputField:
 
 
 def _ping(default: bool | None) -> InputField:
-    return InputField(name="ping", label="Ping it", type=FieldType.BOOL, default=default)
+    return InputField(name="ping", label=pages.PING_LABEL, type=FieldType.BOOL, default=default)
 
 
 def _action(short_name: str, name: str, description: str, **more: Any) -> ActionSpec:
@@ -114,15 +114,17 @@ class MsftDnsPlugin(Plugin):
         id="msft_dns",
         short_name="msft-dns",
         long_name="Windows DNS",
-        icon='<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.5 3.5 6 3.5 9s-1 6.5-3.5 '
-        '9c-2.5-2.5-3.5-6-3.5-9s1-6.5 3.5-9z"/>',
-        version="0.1.0",
+        # A globe on a pyramid of servers, like that of the DNS Manager of Windows.
+        icon='<circle cx="12" cy="6.5" r="5"/><path d="M7 6.5h10M12 1.5c2.6 2.8 2.6 7.2 0 10'
+        'c-2.6-2.8-2.6-7.2 0-10z"/><path d="M6.5 14h11v4h-11zM12 14v4M2 18h20v4.5H2zM8.7 18v4.5'
+        'M15.3 18v4.5"/>',
+        version="0.1.2",
         author="Majakka contributors",
         source_url="https://github.com/jburanen/majakka/tree/main/src/majakka/plugins/msft_dns",
         description="View, add, change and remove the zones and entries of Windows DNS servers, "
-        "and see which entries answer to ping.",
+        "and see which A entries answer to ping.",
         tier=PluginTier.CORE,
-        api_version="6.13",
+        api_version="6.14",
         uses_hosts=True,
         default_tag="msft-dns",
         refresh=RefreshSpec(action="list"),
@@ -130,12 +132,21 @@ class MsftDnsPlugin(Plugin):
         settings=[
             InputField(
                 name="ping",
-                label="Ping the entries",
+                label="Ping A entries",
                 type=FieldType.BOOL,
                 default=True,
-                help="Majakka pings what the entries point to, once a minute. While this is on, "
+                help="Majakka pings the address of each A entry, once a minute. While this is on, "
                 "you can turn it off for single zones and entries on the pages of the plugin.",
-            )
+            ),
+            InputField(
+                name="hide_system",
+                label="Hide system zones and entries",
+                type=FieldType.BOOL,
+                default=True,
+                help="Show only A and PTR entries, and hide everything of Active Directory: names "
+                "that start with _, DomainDnsZones and ForestDnsZones. This only changes what "
+                "Majakka shows, and nothing on the server.",
+            ),
         ],
         actions=[
             _action(
@@ -232,35 +243,71 @@ class MsftDnsPlugin(Plugin):
         pages=[PageSpec(id="zone", title="Zone"), PageSpec(id="entry", title="Edit entry")],
         panels=[
             PanelSpec(
-                id="zones",
-                title="Zones",
-                description="The zones of your Windows DNS servers, and how many of their entries "
-                "answer to ping.",
-                min_width=400,
-                width=12,
-                height=5,
-                refresh_seconds=15,
-                actions=["remove_zone", "ping_on", "ping_off"],
-            ),
-            PanelSpec(
                 id="servers",
                 title="DNS servers",
-                description="Your Windows DNS servers, to read them again.",
+                description="Your Windows DNS servers, to choose one or read it again.",
                 min_width=300,
                 width=4,
                 height=4,
                 refresh_seconds=15,
+                shares=["host"],
                 actions=["list"],
             ),
             PanelSpec(
                 id="add_zone",
                 title="Add a zone",
-                description="Create a forward or reverse zone.",
+                description="Create a forward or reverse zone on the chosen server.",
                 min_width=300,
                 width=8,
                 height=4,
                 dashboard=False,
+                shares=["host"],
                 actions=["add_zone"],
+            ),
+            PanelSpec(
+                id="zones",
+                title="Zones",
+                description="The zones of one of your Windows DNS servers, and how many of their "
+                "entries answer to ping.",
+                min_width=400,
+                width=12,
+                height=5,
+                refresh_seconds=15,
+                shares=["host"],
+                settings=[
+                    InputField(
+                        name="server",
+                        label="Server",
+                        help="The name of a host. Empty: the one that is chosen in the panel DNS "
+                        "servers, or the first one without that panel.",
+                        max_length=253,
+                    )
+                ],
+                multiple=True,
+                actions=["remove_zone", "ping_on", "ping_off"],
+            ),
+            PanelSpec(
+                id="zone_servers",
+                title="DNS servers",
+                description="The DNS servers that have this zone, to choose one or read it again.",
+                page="zone",
+                min_width=300,
+                width=4,
+                height=4,
+                refresh_seconds=15,
+                shares=["host"],
+                actions=["list"],
+            ),
+            PanelSpec(
+                id="add_entry",
+                title="Add an entry",
+                description="Add an entry to the zone.",
+                page="zone",
+                min_width=300,
+                width=8,
+                height=4,
+                shares=["host"],
+                actions=["add_entry"],
             ),
             PanelSpec(
                 id="entries",
@@ -271,17 +318,8 @@ class MsftDnsPlugin(Plugin):
                 width=12,
                 height=8,
                 refresh_seconds=15,
+                shares=["host"],
                 actions=["open", "remove_entries", "ping_on", "ping_off"],
-            ),
-            PanelSpec(
-                id="add_entry",
-                title="Add an entry",
-                description="Add an entry to the zone.",
-                page="zone",
-                min_width=300,
-                width=12,
-                height=4,
-                actions=["add_entry"],
             ),
             PanelSpec(
                 id="entry",
@@ -349,6 +387,7 @@ class MsftDnsPlugin(Plugin):
         self._addresses[host_id] = addresses(state)
 
     def _servers(self) -> list[pages.Server]:
+        hide_system = self.ctx.settings().get("hide_system") is not False
         return [
             pages.Server(
                 host=h,
@@ -356,6 +395,7 @@ class MsftDnsPlugin(Plugin):
                 state=self._state(h),
                 problem=self._problems.get(h.id, ""),
                 failed=self._failed.get(h.id, ""),
+                hide_system=hide_system,
             )
             for name, h in pages.labels(self._hosts()).items()
         ]
@@ -368,6 +408,17 @@ class MsftDnsPlugin(Plugin):
             raise ValueError("There is no such DNS server.")
         return server
 
+    @staticmethod
+    def _shown(view: Mapping[str, str], servers: Sequence[pages.Server]) -> pages.Server:
+        """The one that the panels of the main page are about: that of the settings of the panel,
+        or else the one that was clicked, or else the first."""
+        if wanted := view.get("server", "").strip():
+            for s in servers:
+                if wanted.casefold() in (s.name.casefold(), s.host.id.casefold()):
+                    return s
+            raise ValueError(f"There is no DNS server {wanted[:253]}.")
+        return next((s for s in servers if s.host.id == view.get("host")), servers[0])
+
     def _zone(
         self, given: Mapping[str, str], servers: Iterable[pages.Server]
     ) -> tuple[pages.Server, Zone]:
@@ -378,6 +429,8 @@ class MsftDnsPlugin(Plugin):
         zone = server.state.zone(name)
         if zone is None:
             raise ValueError(f"There is no zone {name[:253]} on {server.name}.")
+        if not any(z is zone for z in server.zones):
+            raise ValueError(f"{zone.name} is a system zone, and hidden. {pages.HIDDEN}")
         return server, zone
 
     @staticmethod
@@ -417,19 +470,18 @@ class MsftDnsPlugin(Plugin):
         if not self._enabled():
             self._checks.forget_results()
             return False
-        hosts = self._hosts()
-        states = [(h, s) for h in hosts if (s := self._state(h))]
+        servers = self._servers()
         wanted = {
             address
-            for h, state in states
-            for z in state.zones
-            if self._zone_on(h, z)
-            for e in z.entries
-            if self._entry_on(h, z, e) and (address := self._address(h, z, e))
+            for s in servers
+            for z in s.zones  # what is hidden is not pinged either
+            if self._zone_on(s.host, z)
+            for e in s.entries(z)
+            if self._entry_on(s.host, z, e) and (address := self._address(s.host, z, e))
         }
         # Only if everything is known: right after a start there are no hosts yet.
-        complete = bool(hosts) and len(states) == len(hosts)
-        known = {a for h, _ in states for a in self._addresses.get(h.id, {}).values()}
+        complete = bool(servers) and all(s.state for s in servers)
+        known = {a for s in servers for a in self._addresses.get(s.host.id, {}).values()}
         await self._checks.run(wanted, known if complete else None)
         return bool(wanted)
 
@@ -610,7 +662,7 @@ class MsftDnsPlugin(Plugin):
         order = {"name": name, "type": type_, "fields": fields, "ttl": inputs.get("ttl")}
         message = f"Added {name} {type_} {value} to {zone}."
         new = [identity(zone, name, type_, value)]
-        if inputs.get("ping", True):
+        if type_ != "A" or inputs.get("ping", True):
             return await self._do(host, zone, "add", order, message, on=new)
         return await self._do(host, zone, "add", order, message, off=new)
 
@@ -666,14 +718,20 @@ class MsftDnsPlugin(Plugin):
         if not servers:
             return pages.no_hosts()
         busy = self._running > 0 or time.monotonic() - self._pressed < JUST
-        if panel_id == "servers":
-            return pages.servers(servers, busy)
-        if panel_id == "add_zone":
-            return pages.add_zone(servers)
         pings = self._pings()
-        if panel_id == "zones":
-            return pages.zones(servers, pings, busy)
         try:
+            if panel_id in ("servers", "add_zone", "zones"):
+                chosen = self._shown(view, servers)
+                if panel_id == "servers":
+                    return pages.servers(servers, chosen, busy)
+                if panel_id == "add_zone":
+                    return pages.add_zone(chosen)
+                return pages.zones(chosen, pings, busy)
+            if panel_id == "zone_servers":
+                name = view.get("zone", "").casefold()
+                having = [(s, z) for s in servers for z in s.zones if z.name.casefold() == name]
+                now = next((s for s, _ in having if s.host.id == view.get("host")), None)
+                return pages.zone_servers(having, now, busy)
             server, zone = self._zone(view, servers)
             if panel_id == "entries":
                 return pages.entries(server, zone, pings, busy)
@@ -770,19 +828,24 @@ class MsftDnsPlugin(Plugin):
         state = "will be pinged" if on else "will not be pinged"
         if panel_id == "zones":
             by_key = {
-                pages.zone_key(s, z): (s.host.id, z.name)
+                pages.zone_key(s, z): (s.host.id, z.name, z.reverse)
                 for s in servers
-                for z in (s.state.zones if s.state else [])
+                for z in s.zones
             }
-            keys = _keys(params, by_key)
-            for host_id, name in (by_key[k] for k in keys):
+            keys = [k for k in _keys(params, by_key) if not by_key[k][2]]
+            if not keys:
+                raise ValueError("Only A entries are pinged, and reverse zones have none.")
+            for host_id, name, _ in (by_key[k] for k in keys):
                 await self._set_ping(host_id, on, zones=[name])
             return ActionResult(message=f"{pages.count(len(keys), 'zone', 'zones')} {state}.")
         server, zone = self._zone(params, servers)
         if "selected" not in params:
             await self._set_ping(server.host.id, on, zones=[zone.name])
             return ActionResult(message=f"{zone.name} {state}.")
-        found = [pages.identity_of(zone, e) for e in self._chosen(params, zone)]
+        chosen = self._chosen(params, zone)
+        found = [pages.identity_of(zone, e) for e in chosen if e.type == "A"]
+        if not found:
+            raise ValueError("Only A entries are pinged.")
         await self._set_ping(server.host.id, on, entries=found)
         message = f"{pages.count(len(found), 'entry', 'entries')} {state}"
         if on and not self._zone_on(server.host, zone):
