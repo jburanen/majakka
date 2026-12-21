@@ -222,8 +222,10 @@ tbody tr:hover { background: var(--hover); }
 .editing .panel-body { pointer-events: none; opacity: .75; }
 .panel-resize { position: absolute; right: 0; bottom: 0; opacity: 0; cursor: nwse-resize; touch-action: none; }
 .table-resize { cursor: ns-resize; }
+.panel-edit { opacity: 0; }
+.panel:hover .panel-edit, .panel-edit:focus-visible, .editing .panel-edit { opacity: 1; }
 .panel:hover .panel-resize, .fit-screen:hover > .panel-resize, .panel-resize:focus-visible, .resizing .panel-resize, .editing .panel-resize { opacity: 1; }
-@media (hover: none) { .panel-resize { opacity: .6; } }
+@media (hover: none) { .panel-resize, .panel-edit { opacity: .6; } }
 .panel.dragging, .panel.resizing, .fit-screen.resizing { border: 1px solid var(--accent); box-shadow: 0 0 1.5rem var(--shadow); user-select: none; }
 .dragging .panel-head, .dragging .panel-move { cursor: grabbing; }
 .panel dialog { width: min(26rem, 90vw); margin: auto; color: var(--fg); }

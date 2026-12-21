@@ -7,7 +7,7 @@
    ``add``: "add" for a button that adds it to the dashboard, "added" if it is there already. #}
 {% macro links_of(placed) %}
 {% if placed and placed.links %}{% set icons = placed.links | selectattr("icon") | first is defined %}<ul class="links">{% for l in placed.links %}<li>{% if l.image %}{{ link_icon(l.image) }}{% elif icons %}<span class="link-icon"></span>{% endif %}<div><a href="{{ l.url }}" target="_blank" rel="noopener noreferrer">{{ l.text }}</a>{% if l.note %}<small>{{ l.note }}</small>{% endif %}</div></li>{% endfor %}</ul>
-{% else %}<p class="muted">No links yet. Add some with the pencil.</p>{% endif %}
+{% else %}<p class="muted">No links yet. Add some with the pencil above.</p>{% endif %}
 {% endmacro %}
 {% macro shell(p, width, height, placed=none, by='', view={}, fixed=false, add=none) %}
 {% set title = (placed.title if placed) or p.spec.title %}
