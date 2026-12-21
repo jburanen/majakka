@@ -117,13 +117,13 @@ class MsftDnsPlugin(Plugin):
         icon='<circle cx="12" cy="6.5" r="5"/><path d="M7 6.5h10M12 1.5c2.6 2.8 2.6 7.2 0 10'
         'c-2.6-2.8-2.6-7.2 0-10z"/><path d="M6.5 14h11v4h-11zM12 14v4M2 18h20v4.5H2zM8.7 18v4.5'
         'M15.3 18v4.5"/>',
-        version="0.1.5",
+        version="0.1.6",
         author="Majakka contributors",
         source_url="https://github.com/jburanen/majakka/tree/main/src/majakka/plugins/msft_dns",
         description="View, add, change and remove the zones and entries of Windows DNS servers, "
         "and see which A entries answer to ping.",
         tier=PluginTier.CORE,
-        api_version="6.17",
+        api_version="6.18",
         uses_hosts=True,
         default_tag="msft-dns",
         refresh=RefreshSpec(action="list"),
@@ -131,6 +131,7 @@ class MsftDnsPlugin(Plugin):
         settings=[
             InputField(
                 name="ping",
+                category="Zones and entries",
                 label="Ping A entries",
                 type=FieldType.BOOL,
                 default=True,
@@ -139,6 +140,7 @@ class MsftDnsPlugin(Plugin):
             ),
             InputField(
                 name="hide_system",
+                category="Zones and entries",
                 label="Hide system zones and entries",
                 type=FieldType.BOOL,
                 default=True,
@@ -289,7 +291,7 @@ class MsftDnsPlugin(Plugin):
                     )
                 ],
                 multiple=True,
-                actions=["remove_zone", "ping_on", "ping_off"],
+                actions=["ping_on", "ping_off"],
             ),
             PanelSpec(
                 id="zone_servers",
@@ -310,11 +312,23 @@ class MsftDnsPlugin(Plugin):
                 description="Add an entry to the zone.",
                 page="zone",
                 min_width=300,
-                width=8.5,
+                width=6.5,
                 height=4,
                 fit="height",
                 shares=["host"],
                 actions=["add_entry"],
+            ),
+            PanelSpec(
+                id="delete_zone",
+                title="Delete zone",
+                description="Delete the zone with all of its entries.",
+                page="zone",
+                min_width=150,
+                width=2,
+                height=4,
+                fit="height",
+                shares=["host"],
+                actions=["remove_zone"],
             ),
             PanelSpec(
                 id="entries",
@@ -742,6 +756,8 @@ class MsftDnsPlugin(Plugin):
             server, zone = self._zone(view, servers)
             if panel_id == "entries":
                 return pages.entries(server, zone, pings, busy)
+            if panel_id == "delete_zone":
+                return pages.delete_zone(server, zone)
             if panel_id == "add_entry":
                 return pages.add_entry(server, zone, pings)
             return pages.entry(server, zone, self._entry(view, zone), pings)
@@ -764,7 +780,8 @@ class MsftDnsPlugin(Plugin):
                 return await self._start(action, self._server(params, servers), inputs)
             server, zone = self._zone(params, servers)
             if action == "remove_zone":
-                return await self._start(action, server, {"domain": zone.name})
+                there = "/plugins/msft_dns"  # the page of the zone is about to be empty
+                return await self._start(action, server, {"domain": zone.name}, there)
             if not zone.editable:
                 raise ValueError(f"The entries of {zone.name} cannot be changed here.")
             if action == "open":

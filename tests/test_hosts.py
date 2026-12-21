@@ -296,7 +296,8 @@ def test_plugins_are_chosen_on_the_host_or_claim_it_by_tag(client: TestClient) -
     assert c.put("/api/plugins/apt/tag", json={"tag": "a,b"}).status_code == 422
     assert c.put("/api/plugins/static_inventory/tag", json={"tag": "x"}).status_code == 404
     assert c.get("/plugins/static_inventory/settings").status_code == 200
-    assert _post(c, "/plugins/static_inventory/settings", {"tag": "x"}).status_code == 404
+    _post(c, "/plugins/static_inventory/settings", {"tag": "x"})  # it uses no hosts
+    assert not rt.host_use.tag("static_inventory")
 
 
 def test_the_plugin_tag_survives_a_restart(client: TestClient, settings: Settings) -> None:

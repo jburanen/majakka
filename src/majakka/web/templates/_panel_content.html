@@ -30,7 +30,7 @@
 {% for b in content.blocks %}
 {% if b.type == 'text' %}
 <div class="block">{% if b.heading %}<h3>{{ b.heading }}</h3>{% endif %}
-  <p class="prose">{% if b.status %}{{ mark(b.status, b.text) }}{% else %}{{ b.text }}{% endif %}</p></div>
+  <p class="{{ 'help' if b.hint else 'prose' }}">{% if b.status %}{{ mark(b.status, b.text) }}{% else %}{{ b.text }}{% endif %}</p></div>
 {% elif b.type == 'stats' %}
 <div class="block stats">
   {% for s in b.items %}

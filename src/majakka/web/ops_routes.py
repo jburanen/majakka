@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import asdict
 from typing import Annotated
 from urllib.parse import quote
 
@@ -14,12 +15,14 @@ from majakka.core.auth.models import Principal, Role
 from majakka.core.dashboard import ACTIVE, HOSTS
 from majakka.core.db import JobRecord
 from majakka.core.host_keys import KeySource
+from majakka.core.links import ICON_SOURCES
 from majakka.core.models import Host
-from majakka.core.plugins import FieldType, PluginManifest, PluginTier
+from majakka.core.plugins import FieldType, InputField, PluginManifest, PluginTier
 from majakka.core.runtime import Runtime
 from majakka.core.schedule import MIN_MINUTES
 from majakka.web import render
 from majakka.web.dashboard_routes import layout_context
+from majakka.web.nav import Crumb
 from majakka.web.security import flash, require_page, verify_csrf
 
 router = APIRouter(include_in_schema=False)
@@ -244,8 +247,20 @@ async def plugin_extra_page(
     )
 
 
+def _plugin_page(request: Request, plugin_id: str) -> Crumb | None:
+    """The page of the plugin, if the user came to its settings from there. If not, they came from
+    the list of plugins."""
+    loaded = _rt(request).plugins.plugins.get(plugin_id)
+    address = f"/plugins/{plugin_id}"
+    if not loaded or request.query_params.get("from") != address:
+        return None
+    m = loaded.instance.manifest
+    return Crumb(m.long_name, address) if m.sidebar else None
+
+
 async def _settings_page(
     request: Request,
+    principal: Principal,
     plugin_id: str,
     given: dict[str, str] | None = None,
     error: str = "",
@@ -256,11 +271,19 @@ async def _settings_page(
     if found is None:
         raise HTTPException(404, "plugin not found")
     loaded = rt.plugins.plugins.get(plugin_id)
+    categories: dict[str, list[InputField]] = {}
+    for f in found.manifest.settings if loaded else ():
+        categories.setdefault(f.category or "General", []).append(f)
     return await render(
         request,
         "plugin.html",
         status_code=400 if error else 200,
         m=found.manifest,
+        can_write=principal.can_write(plugin_id),
+        back=_plugin_page(request, plugin_id),
+        categories=list(categories.items()),
+        icon_name=given.get("icon", rt.plugin_icons.name(plugin_id)),
+        sources={prefix: asdict(source) for prefix, source in ICON_SOURCES.items()},
         core=found.tier is PluginTier.CORE,
         loaded=loaded is not None,
         # What was entered, to correct it, or else what is saved.
@@ -281,28 +304,31 @@ async def plugin_settings(request: Request, plugin_id: str, principal: Reader) -
     """What the plugin is and does, and its settings. Every plugin has this page."""
     if not principal.can_read(plugin_id):
         raise HTTPException(404, "plugin not found")
-    return await _settings_page(request, plugin_id)
+    return await _settings_page(request, principal, plugin_id)
 
 
 @router.post("/plugins/{plugin_id}/settings")
-async def save_plugin_settings(request: Request, plugin_id: str, _: Writer) -> Response:
+async def save_plugin_settings(request: Request, plugin_id: str, principal: Writer) -> Response:
     await verify_csrf(request)
     rt = _rt(request)
-    loaded = rt.plugins.plugins.get(plugin_id)
-    manifest = loaded.instance.manifest if loaded else None
-    if manifest is None or not (manifest.uses_hosts or manifest.settings):
-        raise HTTPException(404, "plugin not found, or it has no settings")
+    found = rt.plugins.found.get(plugin_id)
+    if found is None:
+        raise HTTPException(404, "plugin not found")
+    manifest, loaded = found.manifest, plugin_id in rt.plugins.plugins
     form = await request.form()
-    names = ("tag", "refresh") if manifest.uses_hosts else ()
+    names = ("icon", "tag", "refresh") if loaded and manifest.uses_hosts else ("icon",)
     given = {k: str(form[k]) for k in names if k in form}
     options: dict[str, str | bool] | None = None
-    if "options" in form:  # an unchecked box is not in the form, so this says that they are there
+    if (
+        loaded and "options" in form
+    ):  # an unchecked box is not in the form, so this says that they are there
         options = {
             f.name: name in form if f.type is FieldType.BOOL else str(form.get(name, ""))
             for f in manifest.settings
             if (name := f"option-{f.name}")
         }
     try:
+        rt.plugin_icons.check(given.get("icon", ""))
         if options is not None:
             rt.plugin_options.check(plugin_id, options)
         rt.plugin_refresh.check(given.get("refresh", ""))  # before anything is saved
@@ -312,7 +338,10 @@ async def save_plugin_settings(request: Request, plugin_id: str, _: Writer) -> R
             await rt.plugin_refresh.save(plugin_id, given["refresh"])
         if options is not None:
             await rt.plugin_options.save(plugin_id, options)
+        if "icon" in given:
+            await rt.plugin_icons.save(plugin_id, given["icon"])
     except ValueError as exc:
-        return await _settings_page(request, plugin_id, given, str(exc), options)
+        return await _settings_page(request, principal, plugin_id, given, str(exc), options)
     flash(request, f"Saved {manifest.long_name}.", "success")
-    return RedirectResponse("/plugins", 303)
+    back = _plugin_page(request, plugin_id)
+    return RedirectResponse(back.href if back else "/plugins", 303)

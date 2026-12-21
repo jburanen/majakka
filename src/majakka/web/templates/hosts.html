@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "_tables.html" import table_head with context %}
-{% from "_icons.html" import icon, icon_button, os_logo_svg, plugin_icon %}
+{% from "_icons.html" import icon, icon_button, os_logo_svg, plugin_icon with context %}
 {% block title %}Hosts · Majakka{% endblock %}
 {% block head %}{% if hosts %}<script src="/static/dashboard.js?v={{ asset_version }}" defer></script>{% endif %}{% endblock %}
 {% block content %}

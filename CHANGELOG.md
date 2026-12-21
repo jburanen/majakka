@@ -10,6 +10,23 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.1.49] - 2026-12-21
+
+### Added
+- [core] The settings page of a plugin has categories, as the settings of Majakka do: Summary, Hosts and Refresh, and
+  those of the plugin. Save and Cancel are at the top, and go back to where you came from.
+- [core] You can choose another icon for a plugin, for all users, on its settings page or with
+  `PUT /api/plugins/{id}/icon`.
+- [core] Plugin API 6.18 (additive): `InputField(category=...)` for the settings of a plugin, and `Text(hint=True)`.
+
+### Changed
+- [modular:msft_dns] 0.1.6: a zone is deleted on its own page, in the new panel **Delete zone**, and no longer in the table
+  of zones. The table of entries starts with the type, and the name and the value are as wide as they need.
+
+### Fixed
+- [core] The order of columns is kept for those that a table does not have at the moment, such as **Last reply** in a zone
+  that cannot be pinged, when you move others.
+
 ## [0.1.48] - 2026-12-21
 
 ### Added

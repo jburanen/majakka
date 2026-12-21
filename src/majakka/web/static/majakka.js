@@ -345,6 +345,35 @@
     offer();
   }
 
+  // [data-categories]: a menu of links to the parts of a page, such as "#summary". Only one part is
+  // shown at a time. The address keeps which one, also after a form that has to be corrected.
+  for (const page of document.querySelectorAll("[data-categories]")) {
+    const links = [...page.querySelectorAll(".settings-nav a")];
+    const partOf = (link) => document.getElementById(link.hash.slice(1));
+    const show = (chosen) => {
+      for (const link of links) {
+        partOf(link).hidden = link !== chosen;
+        if (link === chosen) link.setAttribute("aria-current", "true");
+        else link.removeAttribute("aria-current");
+      }
+      const form = page.querySelector("form");
+      if (form) form.action = form.action.replace(/#.*$/, "") + chosen.hash;
+    };
+    for (const link of links) {
+      link.addEventListener("click", (e) => {
+        e.preventDefault();
+        history.replaceState(history.state, "", link.hash);
+        show(link);
+      });
+    }
+    // The browser cannot point at a field in a part that is hidden.
+    page.addEventListener("invalid", (e) => {
+      const link = links.find((l) => partOf(l).contains(e.target));
+      if (partOf(link).hidden && !page.querySelector("section:not([hidden]) :invalid")) show(link);
+    }, true);
+    show(links.find((l) => l.hash === location.hash) ?? links[0]);
+  }
+
   // Parts of a form that belong to a choice in it: data-show-when has the values by name. A field
   // that is not there does not count.
   for (const form of document.querySelectorAll("form[data-choices]")) {
@@ -556,7 +585,11 @@
       if (!el) return;
       const titles = [...list.querySelectorAll("input")].map((box) => box.dataset.title);
       const same = usual(el).every((th, i) => th.dataset.column === titles[i]);
-      const now = same ? [] : titles;
+      // The same table can have fewer columns at times, such as for another zone. Those that are not
+      // here now keep their place: after the one before them.
+      const absent = order.filter((title) => !titles.includes(title));
+      const now = same && !absent.length ? [] : titles;
+      for (const title of absent) now.splice(now.indexOf(order[order.indexOf(title) - 1]) + 1, 0, title);
       if (JSON.stringify(now) === JSON.stringify(order)) return;
       order = now;
       apply();

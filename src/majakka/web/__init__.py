@@ -105,6 +105,7 @@ async def render(
         template,
         {
             "version": __version__,
+            "plugin_icons": rt.plugin_icons.all(),
             "brand": rt.system,  # its title and subtitle
             "principal": principal,
             "nav": nav,

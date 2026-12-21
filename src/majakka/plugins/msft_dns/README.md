@@ -22,9 +22,10 @@ more, each shows its own copy.
 |---|---|
 | DNS servers | Click the row of a server to see its zones: the other panels are about that one, and name it in their titles. The arrow reads it again, and shows when that was last done |
 | Add a zone | Creates a primary zone on the chosen server, replicated to all DNS servers of the domain or the forest. For a reverse zone, enter the network, such as `192.0.2.0/24` |
-| Zones | The zones of the chosen server, and how many of the entries that are pinged answer. The buttons above it show only forward or reverse zones, or forwarders. Click a zone for its entries. The bin removes a zone |
+| Zones | The zones of the chosen server, and how many of the entries that are pinged answer. The buttons above it show only forward or reverse zones, or forwarders. Click a zone for its entries |
 | DNS servers (page of a zone) | Those that have this zone. Click one to see its copy |
 | Add an entry (page of a zone) | Adds an entry on the chosen server |
+| Delete zone (page of a zone) | Deletes the zone with all of its entries, after a question |
 | Entries (page of a zone) | The entries, to change with the pencil or remove with the bin. Select rows to remove several |
 
 On the dashboard, Zones follows DNS servers too. Or enter a server in its settings, to always show that one. You can add
