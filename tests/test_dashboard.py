@@ -259,6 +259,13 @@ def test_resize_one_panel_of_the_dashboard(client: TestClient, demo: DemoPlugin)
     assert resize(place=1, **(jobs | {"width": 5.5, "height": 7.5})) == 204  # halves
     assert 'data-width="5.5" data-height="7.5"' in client.get("/").text
     assert "--w: 11; --h: 15" in client.get("/").text
+    # Chosen by the user, even if it is the usual size: PanelSpec.fit does not apply then.
+    assert 'data-chosen data-panel="_core/jobs"' not in client.get("/").text
+    assert resize(place=1, **jobs, chosen="true") == 204
+    assert 'data-chosen data-panel="_core/jobs"' in client.get("/").text
+    assert resize(place=1, **jobs, chosen="false") == 204
+    assert 'data-chosen data-panel="_core/jobs"' not in client.get("/").text
+    assert resize(place=1, **jobs, chosen="maybe") == 400
     for bad in ({"width": 13}, {"height": 0}, {"height": ""}, {"width": 5.25}, {"width": "nan"}):
         assert resize(place=1, **(jobs | bad)) == 400
     assert resize(**jobs) == 400

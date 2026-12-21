@@ -36,11 +36,13 @@
   const minColumns = (panel, m) =>
     columnsFor(Math.max(Number(panel.dataset.minWidth), needs.get(panel)?.minWidth ?? 0), m);
   const sizeOf = (panel) => `${panel.dataset.width} ${panel.dataset.height}`;
+  // PanelSpec.fit applies at the usual size, unless a user chose that size.
+  const usual = (panel) => sizeOf(panel) === panel.dataset.usual && !("chosen" in panel.dataset);
   window.addEventListener("majakka:columns", () => fit()); // a panel may shrink to its content
   // PanelSpec.fit "height" and "window": these keep their width, until a user chooses a size.
   const LOWEST = 4; // rows, if there is hardly any room below the other panels
   const isAuto = (panel, kind) =>
-    panel.dataset.fit === kind && sizeOf(panel) === panel.dataset.usual && !panel.classList.contains("resizing");
+    panel.dataset.fit === kind && usual(panel) && !panel.classList.contains("resizing");
   const fitHeights = (m) => {
     const top = (p) => p.getBoundingClientRect().top;
     const low = panels().filter((p) => isAuto(p, "height") && loaded.has(p));
@@ -73,7 +75,7 @@
       const drawn = p.style.getPropertyValue("--w");
       const width = Math.max(Number(p.dataset.width), minColumns(p, m));
       // PanelSpec.fit: at its usual size, a panel is only as large as its content.
-      const shrink = p.dataset.fit === "content" && loaded.has(p) && sizeOf(p) === p.dataset.usual
+      const shrink = p.dataset.fit === "content" && loaded.has(p) && usual(p)
         && !p.classList.contains("resizing");
       const again = shrink && p.classList.contains("fitted");
       p.classList.toggle("fitted", shrink);
@@ -108,11 +110,7 @@
     const rows = need ? least(rowsFor(need.height, m), panel.dataset.height) : 1;
     panel.dataset.width = clamp(width, Math.max(columns, minColumns(panel, m)), COLUMNS);
     panel.dataset.height = clamp(height, Math.max(rows, 1), MAX_ROWS);
-    // Its usual size would make it fit again, which is not what this user wants.
-    if (["height", "window"].includes(panel.dataset.fit) && sizeOf(panel) === panel.dataset.usual) {
-      const smaller = height < Number(panel.style.getPropertyValue("--h")) / TRACKS;
-      panel.dataset.height = Number(panel.dataset.height) + (smaller ? -1 : 1) / TRACKS;
-    }
+    if ("fit" in panel.dataset) panel.dataset.chosen = ""; // the usual size too, without fitting
     fit();
   };
 
@@ -904,7 +902,7 @@
   const saveSize = (panel, wait = 0) => {
     if (editing) return;
     later(panel, () => {
-      const size = { width: panel.dataset.width, height: panel.dataset.height };
+      const size = { width: panel.dataset.width, height: panel.dataset.height, chosen: "chosen" in panel.dataset };
       // The same panel can be there twice.
       send("/dashboard/size", { place: placed.indexOf(panel), panel: panel.dataset.panel, ...size }, "size of the panel");
     }, wait);
@@ -925,6 +923,14 @@
       send("/dashboard/order", order, "order of the panels");
     }, wait);
   };
+  // A panel that fits its content becomes one with the size that the user chose, from the size it
+  // has now. Its usual size can be chosen too.
+  const startAtDrawn = (panel) => {
+    if (!("fit" in panel.dataset) || "chosen" in panel.dataset) return;
+    panel.dataset.width = Number(panel.style.getPropertyValue("--w")) / TRACKS;
+    panel.dataset.height = Number(panel.style.getPropertyValue("--h")) / TRACKS;
+    panel.dataset.chosen = "";
+  };
   grid.addEventListener("pointerdown", (e) => {
     const panel = e.target.closest(".panel-resize")?.closest(".panel");
     if (!panel || e.button !== 0) return;
@@ -932,14 +938,22 @@
     const [x, y] = [e.clientX + window.scrollX, e.clientY + window.scrollY];
     const box = panel.getBoundingClientRect();
     const before = sizeOf(panel);
+    const chosen = "chosen" in panel.dataset;
+    startAtDrawn(panel); // so that it does not jump
+    let moved = false;
     follow(e, panel, "resizing", (m) => {
+      moved = true;
       scrollAtEdge(m);
       const w = box.width + m.clientX + window.scrollX - x;
       const h = box.height + m.clientY + window.scrollY - y;
       resize(panel, Math.round((w + gap) / (column + gap)) / TRACKS, Math.round((h + gap) / (row + gap)) / TRACKS);
     }, () => {
+      if (!moved && !chosen) { // a click: it stays as it was
+        [panel.dataset.width, panel.dataset.height] = before.split(" ");
+        delete panel.dataset.chosen;
+      }
       fit();
-      if (sizeOf(panel) !== before) saveSize(panel);
+      if (sizeOf(panel) !== before || chosen !== ("chosen" in panel.dataset)) saveSize(panel);
     });
   });
   const arrow = (e) => ({
@@ -949,6 +963,7 @@
     const step = arrow(e);
     if (!step || !e.target.matches(".panel-resize")) return;
     const panel = e.target.closest(".panel");
+    startAtDrawn(panel);
     resize(panel, (Number(panel.style.getPropertyValue("--w")) + step[0]) / TRACKS,
       (Number(panel.style.getPropertyValue("--h")) + step[1]) / TRACKS);
     saveSize(panel, 400);
@@ -959,6 +974,7 @@
     const panel = e.target.closest(".panel-resize")?.closest(".panel");
     if (!panel) return;
     [panel.dataset.width, panel.dataset.height] = panel.dataset.usual.split(" ");
+    delete panel.dataset.chosen;
     fit();
     saveSize(panel);
   });
@@ -1153,6 +1169,7 @@
       panel: p.dataset.panel,
       width: Number(p.dataset.width),
       height: Number(p.dataset.height),
+      chosen: "chosen" in p.dataset,
       new_row: startsRow(p),
       title: p.dataset.title,
       settings: settingsOf(p),
