@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 from httpx import Response
 from pydantic import ValidationError
 
-from conftest import csrf_from
+from conftest import ADMIN_PASSWORD, READER_PASSWORD, csrf_from, login
 from majakka.core.models import HealthStatus
 from majakka.core.plugins import Cell, Table
 from majakka.web import WEB_DIR
@@ -154,6 +154,39 @@ def test_the_order_of_columns(client: TestClient) -> None:
         assert order(url) is None
     for wrong in ({"a": 1}, [""], ["x"] * 101, [1]):
         assert _save(client, "plugins", {}, wrong).status_code == 400
+
+
+def _sort(c: TestClient, table: str, sort: str) -> int:
+    data = {"csrf": csrf_from(c, "/hosts"), "table": table, "sort": sort}
+    return c.post("/tables/sort", data=data).status_code
+
+
+def test_the_sort_is_kept(client: TestClient, reader_client: TestClient) -> None:
+    client.cookies.clear()
+    login(client, "admin", ADMIN_PASSWORD)
+    panel, table = "/dashboard/panels/_core/hosts", "_core/hosts/0"
+
+    def arrows(**view: str) -> list[tuple[str, str]]:
+        page = client.get(panel, params={k.replace("__", "."): v for k, v in view.items()}).text
+        return re.findall(r'data-column="([^"]+)"[^>]* aria-sort="(\w+)"', page)
+
+    assert _sort(client, table, "-Hosts") == 204 and _sort(client, "hosts", '-A "b"') == 204
+    assert _save(client, table, {"OS type": True}, ["Hosts"]).status_code == 204  # not undone
+    client.cookies.clear()
+    login(client, "admin", ADMIN_PASSWORD)
+    assert arrows() == [("Hosts", "descending")]
+    assert arrows(sort__0="+Hosts") == [("Hosts", "ascending")]  # what was clicked just now
+    assert 'data-sorted="-A &#34;b&#34;"' in client.get("/hosts").text  # for majakka.js
+    data = {"csrf": csrf_from(client, "/hosts"), "table": table, "columns": "{}", "reset": "yes"}
+    assert client.post("/tables/columns", data=data).status_code == 204
+    assert arrows() != [("Hosts", "descending")]
+    for wrong in ("", "Hosts", "+", "+" + "x" * 201):
+        assert _sort(client, table, wrong) == 400
+    assert _sort(client, "A b", "+x") == 400
+    client.cookies.clear()
+    login(client, "reader", READER_PASSWORD)
+    assert "data-sorted" not in client.get("/hosts").text  # each for themselves
+    assert _sort(client, "hosts", "+OS") == 204
 
 
 def test_every_table_has_the_button(client: TestClient) -> None:

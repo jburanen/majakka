@@ -10,6 +10,23 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.1.52] - 2026-12-21
+
+### Added
+- [core] Plugin API 7.1: `InputField(presets={"1m": 60})` for links that fill in a setting of a plugin.
+- [modular:msft_dns] 0.1.9: the time between pings is a setting, in seconds, with links for 1m, 1h, 6h and 24h. New entries
+  and changed settings no longer wait for the next round.
+- [core] While you edit the sidebar, each entry that can move has an eye to hide it or show it again, and hidden ones are
+  there too. For a plugin this is the same as the eye on the Plugins page, so for all users. The others are only for you.
+- [core] How you sort a table is kept, also after you sign out. **Reset to default** in the menu of its columns undoes it.
+
+### Changed
+- [core] In the settings of every plugin, its actions have a category of their own, **Actions Provided**. A line separates
+  the categories that all plugins have from those of the plugin.
+- [core] Columns with a fixed width are never wider than their title and content, also if all others are hidden.
+- [modular:msft_dns] Delete zone says that it deletes the zone on the chosen server, and that Active Directory syncs this
+  to the others.
+
 ## [0.1.51] - 2026-12-21
 
 ### Added

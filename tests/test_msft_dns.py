@@ -3,6 +3,7 @@ See test_msft_dns_scripts.py for the scripts themselves."""
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import html
 import json
@@ -542,6 +543,14 @@ def test_ping_can_be_off_for_the_plugin(ready: TestClient, reader_client: TestCl
     page = c.get("/plugins/msft_dns/settings").text
     assert re.search(r'name="option-ping"[^>]* checked>', page)
     assert "<h2>Zones and entries</h2>" in page
+    menu = re.sub(r"\s+", " ", page.split('aria-label="Categories">')[1].split("</nav>")[0])
+    assert re.findall(r"<hr>|>([^<]+)</a>", menu) == [
+        "Summary",
+        "Hosts and Refresh",
+        "Actions Provided",
+        "",  # the line
+        "Zones and entries",
+    ]
     data = {"csrf": csrf_from(c, "/hosts"), "options": "yes", "tag": "msft-dns", "refresh": ""}
     assert c.post("/plugins/msft_dns/settings", data=data).status_code == 200
     assert not re.search(
@@ -560,6 +569,58 @@ def test_ping_can_be_off_for_the_plugin(ready: TestClient, reader_client: TestCl
     _ping(c)
     assert _power(_row(_entries(c), "web", "A"))[0] == "on"
     assert "Ping it" in _panel(c, "add_entry", **HERE)
+
+
+def test_the_ping_interval_is_a_setting(client: TestClient) -> None:
+    url = "/plugins/msft_dns/settings"
+    page = client.get(url).text
+    assert re.search(r'type="number" id="f-option-ping_interval"[^>]* value="60"', page)
+    links = re.findall(r'data-fill="f-option-ping_interval" value="(\d+)">(\w+)<', page)
+    assert links == [("60", "1m"), ("3600", "1h"), ("21600", "6h"), ("86400", "24h")]
+    data = {"csrf": csrf_from(client, "/hosts"), "options": "yes", "option-ping": "on"}
+    client.post(url, data={**data, "option-ping_interval": "3600"})
+    assert _plugin(client)._interval() == 3600
+    for wrong in ("5", "x", "9999999"):
+        r = client.post(url, data={**data, "option-ping_interval": wrong})
+        assert r.status_code == 400 and f'value="{wrong}"' in r.text
+    assert _plugin(client)._interval() == 3600
+
+
+def test_rounds_of_pings(ready: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Between rounds only new addresses are pinged, and a changed interval counts at once."""
+    plugin, pinged = _plugin(ready), []
+    url = "/api/plugins/msft_dns/settings"
+    monkeypatch.setattr("majakka.plugins.msft_dns.TICK", 0.01)
+
+    async def ping(address: str) -> tuple[float | None, str]:
+        pinged.append(address)
+        return 1.0, ""
+
+    async def ticks() -> list[str]:
+        plugin._wake.set()  # it may still be in a wait from before
+        await asyncio.sleep(0.3)
+        found = sorted(pinged)
+        pinged.clear()
+        return found
+
+    monkeypatch.setattr("majakka.core.ping.ping", ping)
+    ready.put(url, json={"settings": {"ping_interval": 86400}})
+    _call(ready, ticks)
+    assert _call(ready, ticks) == []
+    del plugin._checks._results[UP]  # as for a new entry
+    assert _call(ready, ticks) == [UP]
+    ready.put(url, json={"settings": {"ping": False, "ping_interval": 86400}})
+    assert _call(ready, ticks) == []
+    ready.put(url, json={"settings": {"ping_interval": 86400}})
+    assert _call(ready, ticks) == [UP, DOWN]
+    monkeypatch.setattr(plugin, "_interval", lambda: 0)
+    assert len(_call(ready, ticks)) > 2
+
+
+def test_presets_need_a_field_that_allows_them() -> None:
+    for given in ({"type": "bool"}, {"type": "number", "max": 5}, {"type": "number", "min": 90}):
+        with pytest.raises(ValueError, match="preset"):
+            InputField(name="x", label="X", presets={"1m": 60}, **given)
 
 
 def _login_admin(client: TestClient) -> None:
@@ -607,7 +668,7 @@ def test_system_zones_and_entries_are_hidden(ready: TestClient, dns: Dns) -> Non
     assert "_msdcs.example.lan" in _panel(ready, "zones") and "are hidden" not in _entries(ready)
 
     ready.put("/api/plugins/msft_dns/settings", json={"settings": {}})  # the defaults
-    assert _plugin(ready).ctx.settings() == {"ping": True, "hide_system": True}
+    assert _plugin(ready).ctx.settings() == {"ping": True, "ping_interval": 60, "hide_system": True}
     zones = _panel(ready, "zones")
     assert "_msdcs" not in zones and "DomainDnsZones" not in zones
     assert "2 system zones are hidden." in zones
@@ -702,7 +763,9 @@ def test_add_and_remove_zones(ready: TestClient, dns: Dns) -> None:
     page = _panel(ready, "zones")
     assert f"{zone}<" in page and "remove_zone" not in page
     page = _panel(ready, "delete_zone", host="dns1", zone=zone)
-    assert "all DNS servers that have it" in page and "cannot be undone" in page
+    assert f"This deletes {zone} on dns1" in page and "cannot be undone" in page
+    assert "will sync the deletion to the other DNS servers" in page.split("data-confirm")[0]
+    assert "critical" not in page
     body = _press(ready, "add_zone", "add_zone", **{**given, "storage": "file"})
     assert not body["ok"] and "file" not in _panel(ready, "add_zone").lower()
 
@@ -899,8 +962,12 @@ def test_settings_of_plugins(client: TestClient) -> None:
     assert client.put(url, json={"settings": {"nope": True}}).status_code == 422
     assert client.put("/api/plugins/apt/settings", json={"settings": {}}).status_code == 404
     r = client.put(url, json={"settings": {"ping": False}})
-    assert r.json() == {"settings": {"ping": False, "hide_system": True}}
-    assert _plugin(client).ctx.settings() == {"ping": False, "hide_system": True}
+    assert r.json() == {"settings": {"ping": False, "ping_interval": 60, "hide_system": True}}
+    assert _plugin(client).ctx.settings() == {
+        "ping": False,
+        "ping_interval": 60,
+        "hide_system": True,
+    }
     given = MsftDnsPlugin.manifest.model_dump()
     secret = {"name": "x", "label": "X", "type": "secret"}
     with pytest.raises(ValueError, match="settings cannot be secrets"):
@@ -910,7 +977,11 @@ def test_settings_of_plugins(client: TestClient) -> None:
 def test_settings_survive_a_restart(client: TestClient, settings: Settings) -> None:
     client.put("/api/plugins/msft_dns/settings", json={"settings": {"ping": False}})
     with TestClient(create_app(settings)) as other:
-        assert _plugin(other).ctx.settings() == {"ping": False, "hide_system": True}
+        assert _plugin(other).ctx.settings() == {
+            "ping": False,
+            "ping_interval": 60,
+            "hide_system": True,
+        }
 
 
 def test_ping_for_plugins(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:

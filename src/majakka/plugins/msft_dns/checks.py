@@ -73,11 +73,16 @@ class Checks:
         """Pings are off: what was found gets old."""
         self._results.clear()
 
-    async def run(self, wanted: Collection[str], known: Collection[str] | None) -> None:
-        """Ping the ``wanted`` ones. ``known``: all addresses that there are, to forget others."""
+    async def run(
+        self, wanted: Collection[str], known: Collection[str] | None, *, only_new: bool = False
+    ) -> None:
+        """Ping the ``wanted`` ones, or only those without a result. ``known``: all addresses that
+        there are, to forget others."""
         for gone in self._results.keys() - set(wanted):
             del self._results[gone]
-        await asyncio.gather(*map(self._check, wanted))
+        await asyncio.gather(
+            *map(self._check, (a for a in wanted if not (only_new and a in self._results)))
+        )
         if known is not None:
             for gone in self._last.keys() - set(known):
                 del self._last[gone]

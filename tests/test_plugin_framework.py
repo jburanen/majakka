@@ -426,6 +426,7 @@ def test_every_plugin_has_a_settings_page(client: TestClient) -> None:
     assert 'name="tag"' in page
     page = client.get("/plugins/static_inventory/settings").text
     assert "does not use hosts" in page and "has no actions" in page and 'name="tag"' not in page
+    assert "<hr>" not in page  # no categories of its own
     _switch(client, "apt", False)
     page = client.get("/plugins/apt/settings").text
     assert "not in use now" in page and "<code>apt.check</code>" in page

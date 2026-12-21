@@ -205,7 +205,7 @@ class LayoutRecord(Base):
 
 
 class TableColumnsRecord(Base):
-    """What one user changed about the columns of a table."""
+    """What one user changed about the columns of a table, and how they sorted it."""
 
     __tablename__ = "table_columns"
 
@@ -213,15 +213,17 @@ class TableColumnsRecord(Base):
     table_id: Mapped[str] = mapped_column(String(200), primary_key=True)  # see _tables.html
     columns: Mapped[dict[str, bool]] = mapped_column(JSON)  # title -> whether it is shown
     sequence: Mapped[list[str]] = mapped_column(JSON, default=list)  # titles; empty: the usual
+    # The title of a column after "+" or "-", as in web/tables.py. Empty: the usual.
+    sort: Mapped[str] = mapped_column(String(201), default="")
 
 
 class SidebarRecord(Base):
-    """The order one user chose for the sidebar."""
+    """The order one user chose for the sidebar, and what they hid. See web/nav.py."""
 
     __tablename__ = "sidebars"
 
     owner: Mapped[str] = mapped_column(String(320), primary_key=True)  # as in LayoutRecord
-    entries: Mapped[dict[str, list[str]]] = mapped_column(JSON)  # section -> addresses
+    entries: Mapped[dict[str, list[str]]] = mapped_column(JSON)  # section or "hidden" -> addresses
 
 
 class PluginEntry(Base):

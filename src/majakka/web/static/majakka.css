@@ -109,7 +109,14 @@ h3 { font-size: 1rem; }
 .nav-tools .icon { width: 1rem; height: 1rem; }
 .nav-tools [data-nav-do]:not([data-nav-do=edit]), .arranging .nav-tools [data-nav-do=edit] { display: none; }
 .arranging .nav-tools [data-nav-do]:not([data-nav-do=edit]) { display: inline-flex; }
-.arranging .nav-item:not([data-move]) { opacity: .45; pointer-events: none; }
+.arranging .nav-section > .nav-item { opacity: .45; pointer-events: none; }
+.nav-row { display: flex; align-items: center; margin: .125rem 0; border-radius: 6px; }
+.sidebar .nav-row .nav-item { flex: 1; min-width: 0; margin: 0; }
+/* What is hidden is only there while the user edits the sidebar. */
+.sidebar:not(.arranging) :is(.nav-row.off, .nav-eye, .nav-section[data-nav=plugins]:not(:has(.nav-row:not(.off)))) { display: none; }
+.nav-row.off .nav-item { opacity: .45; }
+.nav-eye { margin-right: .25rem; }
+.nav-row:not(.off) .nav-eye .icon:last-child, .nav-row.off .nav-eye .icon:first-child { display: none; }
 .arranging [data-move] { cursor: grab; touch-action: none; user-select: none; outline: 1px dashed var(--line); outline-offset: -1px; }
 .arranging [data-move].dragging { cursor: grabbing; background: var(--hover); outline: 1px solid var(--accent); }
 .about { display: flex; align-items: center; gap: .75rem; width: fit-content; margin: .5rem 0 .25rem; padding: 0 .6rem;
@@ -362,6 +369,7 @@ button:disabled { opacity: .55; }
 .settings-nav h2 { margin: .75rem 0 .25rem; padding: 0 .6rem; color: var(--muted); font-size: .75rem; font-weight: 600; }
 .settings-nav div:first-child h2 { margin-top: .25rem; }
 .settings-nav a { display: block; padding: .35rem .6rem; margin: .125rem 0; border-radius: 6px; color: var(--fg); text-decoration: none; }
+.settings-nav hr { margin: .5rem .6rem; border: 0; border-top: 1px solid var(--line); }
 .settings-nav a:hover { background: var(--hover); }
 .settings-nav a[aria-current] { background: var(--hover); color: var(--accent); font-weight: 600; }
 .settings-body { min-width: 0; padding: 1rem 1.25rem; }
@@ -381,6 +389,7 @@ button:disabled { opacity: .55; }
   padding: .65rem 0; border-top: 1px solid var(--line); }
 .setting label { margin: 0; font-weight: 600; }
 .setting .help { margin: 0; font-size: .85rem; }
+.setting .presets { display: flex; flex-wrap: wrap; gap: .25rem 1rem; margin: .35rem 0 0; font-size: .85rem; }
 .setting .icon-field { margin: 0; }
 .setting .icon-field .icon-note { top: 100%; }
 .setting input[type=checkbox] { justify-self: start; }
@@ -510,9 +519,12 @@ th, td { text-align: left; padding: .4rem .5rem; }
 tr { border-bottom: 1px solid var(--line); }
 /* Columns that take no more width than their title and text need. */
 .fixed, .mark { width: 1px; white-space: nowrap; }
+/* Without another column that takes the rest, the table is narrower: they do not get wider.
+   majakka.js sets this, since users choose the columns. */
+table.only-fixed { width: auto; }
 .center { text-align: center; } /* columns of numbers or status circles */
 /* The button to choose the columns, and what it hides: see _tables.html. */
-th.choose { width: 1%; padding: 0 .25rem; text-align: right; }
+th.choose { width: 1px; padding: 0 .25rem; text-align: right; }
 .hide-1 > * > tr > :nth-child(1), .hide-2 > * > tr > :nth-child(2), .hide-3 > * > tr > :nth-child(3),
 .hide-4 > * > tr > :nth-child(4), .hide-5 > * > tr > :nth-child(5), .hide-6 > * > tr > :nth-child(6),
 .hide-7 > * > tr > :nth-child(7), .hide-8 > * > tr > :nth-child(8), .hide-9 > * > tr > :nth-child(9),
@@ -536,8 +548,8 @@ th.choose { width: 1%; padding: 0 .25rem; text-align: right; }
 .column-menu [data-move-column] { margin-left: -.35rem; padding: .15rem; color: var(--muted); line-height: 0; cursor: grab; touch-action: none; }
 .column-menu .dragging [data-move-column] { cursor: grabbing; }
 .column-menu [data-usual-columns] { width: 100%; margin-top: .5rem; }
-/* Not before its columns are in the order of the user. */
-@media (scripting: enabled) { table[data-order]:not([data-arranged]) { visibility: hidden; } }
+/* Not before its columns and rows are in the order of the user. */
+@media (scripting: enabled) { table:is([data-order], [data-sorted]):not([data-arranged]) { visibility: hidden; } }
 th { color: var(--muted); font-weight: normal; }
 button.sort { display: inline-flex; align-items: center; gap: .25rem; padding: 0; background: none; color: inherit; text-align: inherit; }
 button.sort:hover, [aria-sort] button.sort { color: var(--fg); }

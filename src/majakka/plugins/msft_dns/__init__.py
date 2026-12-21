@@ -52,8 +52,8 @@ from .server import (
     read,
 )
 
-INTERVAL = 60  # seconds between rounds of pings
-IDLE = 5  # seconds until it looks again whether there is something to ping
+INTERVAL = 60  # seconds between rounds of pings, unless the settings say otherwise
+TICK = 5  # seconds until it looks again whether there is something to ping
 JUST = 5  # seconds in which a job that a button started should have begun
 MAX_REMOVE = 20_000  # characters of input for one job
 SCOPES = {"domain": "Domain", "forest": "Forest"}
@@ -117,13 +117,13 @@ class MsftDnsPlugin(Plugin):
         icon='<circle cx="12" cy="6.5" r="5"/><path d="M7 6.5h10M12 1.5c2.6 2.8 2.6 7.2 0 10'
         'c-2.6-2.8-2.6-7.2 0-10z"/><path d="M6.5 14h11v4h-11zM12 14v4M2 18h20v4.5H2zM8.7 18v4.5'
         'M15.3 18v4.5"/>',
-        version="0.1.8",
+        version="0.1.9",
         author="Majakka contributors",
         source_url="https://github.com/jburanen/majakka/tree/main/src/majakka/plugins/msft_dns",
         description="View, add, change and remove the zones and entries of Windows DNS servers, "
         "and see which A entries answer to ping.",
         tier=PluginTier.CORE,
-        api_version="7.0",
+        api_version="7.1",
         uses_hosts=True,
         default_tag="msft-dns",
         refresh=RefreshSpec(action="list"),
@@ -135,8 +135,19 @@ class MsftDnsPlugin(Plugin):
                 label="Ping A entries",
                 type=FieldType.BOOL,
                 default=True,
-                help="Majakka pings the address of each A entry, once a minute. While this is on, "
-                "you can turn it off for single zones and entries on the pages of the plugin.",
+                help="Majakka pings the address of each A entry. While this is on, you can turn "
+                "it off for single zones and entries on the pages of the plugin.",
+            ),
+            InputField(
+                name="ping_interval",
+                category="Zones and entries",
+                label="Ping interval in seconds",
+                type=FieldType.NUMBER,
+                default=INTERVAL,
+                min=10,
+                max=7 * 24 * 3600,
+                presets={"1m": 60, "1h": 3600, "6h": 6 * 3600, "24h": 24 * 3600},
+                help="How often each address is pinged. New entries are pinged right away.",
             ),
             InputField(
                 name="hide_system",
@@ -221,8 +232,8 @@ class MsftDnsPlugin(Plugin):
             _action(
                 "remove_zone",
                 "Remove a DNS zone",
-                "Remove a zone with all of its entries. One in Active Directory is removed from "
-                "all DNS servers that have it.",
+                "Remove a zone with all of its entries from the DNS server. Active Directory syncs "
+                "that to the other servers that have the zone.",
                 inputs=[_ZONE],
             ),
             ActionSpec(
@@ -467,6 +478,9 @@ class MsftDnsPlugin(Plugin):
     def _enabled(self) -> bool:
         return self.ctx.settings().get("ping") is not False
 
+    def _interval(self) -> int:
+        return int(self.ctx.settings().get("ping_interval", INTERVAL))
+
     def _zone_on(self, host: Host, zone: Zone) -> bool:
         off = self._off.get(host.id)
         return off is None or zone.name.casefold() not in off.zones
@@ -487,8 +501,8 @@ class MsftDnsPlugin(Plugin):
             check=self._checks.get,
         )
 
-    async def _ping_once(self) -> bool:
-        """Whether there was anything to ping."""
+    async def _ping_once(self, *, only_new: bool = False) -> bool:
+        """Whether there is anything to ping. ``only_new``: leave out what has a result."""
         if not self._enabled():
             self._checks.forget_results()
             return False
@@ -504,19 +518,27 @@ class MsftDnsPlugin(Plugin):
         # Only if everything is known: right after a start there are no hosts yet.
         complete = bool(servers) and all(s.state for s in servers)
         known = {a for s in servers for a in self._addresses.get(s.host.id, {}).values()}
-        await self._checks.run(wanted, known if complete else None)
+        await self._checks.run(wanted, known if complete else None, only_new=only_new)
         return bool(wanted)
 
     async def _ping_regularly(self) -> None:
+        """A round per interval. In between, it looks often for new entries and changed settings,
+        which would otherwise wait for up to days."""
+        last: float | None = None  # when the last round began
         while True:
             self._wake.clear()
-            found = False
+            now = time.monotonic()
+            due = last is None or now - last >= self._interval()
             try:
-                found = await self._ping_once()
+                found = await self._ping_once(only_new=not due)
+                if not found:
+                    last = None
+                elif due:
+                    last = now
             except Exception as exc:  # noqa: BLE001 - try again next round
                 self.ctx.logger.error("msft_dns.ping_failed", error=repr(exc))
             with contextlib.suppress(TimeoutError):
-                async with asyncio.timeout(INTERVAL if found else IDLE):
+                async with asyncio.timeout(TICK):
                     await self._wake.wait()
 
     async def _save_off(self, host_id: str, off: Off) -> None:

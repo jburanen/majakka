@@ -58,7 +58,7 @@ Signed-in users get the sidebar; sign-in and setup pages do not. To add a page
 to the sidebar, add a `NavItem` in `web/nav.py` with the role it needs, and an
 icon in `templates/_icons.html`. Plugins with `sidebar=True` get an entry by
 themselves, for a page with their panels, and can have a page for each host below it. Users can change the order
-within a section, stored in the `sidebars` table, except of the dashboard and of System. Use the color variables at the top of
+within a section and hide entries, stored in the `sidebars` table, except of the dashboard and of System. Use the color variables at the top of
 `static/majakka.css` in styles, never literal colors, so that themes can replace
 them.
 
@@ -80,7 +80,7 @@ separately (`/dashboard/panels/<plugin>/<panel>`), so a slow or broken plugin on
 affects its own panels. The pages of plugins are made of the same panels, and users customize them in the
 same way: what works on one works on the other, through the same code (`_panels.html`, `dashboard.js` and
 `DashboardService`). The Hosts page has panels of core itself, which work the same. Layouts are stored per page, user and login method, in the `layouts` table, and the columns
-that users chose for tables in `table_columns`.
+that users chose for tables, and how they sorted them, in `table_columns`.
 
 ## Access control
 

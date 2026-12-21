@@ -25,14 +25,20 @@
       <div class="nav-section"{% if section.key %} data-nav="{{ section.key }}"{% endif %}>
         <h2><span class="label">{{ section.label }}</span>
           {%- if loop.first %}<span class="nav-tools" id="nav-tools">
-            {%- call icon_button('pencil', 'Change the order', look='link', type='button') %} data-nav-do="edit"{% endcall %}
-            {%- call icon_button('check', 'Save the order', look='link', type='button') %} data-nav-do="save"{% endcall %}
-            {%- call icon_button('undo', 'Back to the default order', look='link', type='button') %} data-nav-do="reset"{% endcall %}
+            {%- call icon_button('pencil', 'Change the sidebar', look='link', type='button') %} data-nav-do="edit"{% endcall %}
+            {%- call icon_button('check', 'Save the sidebar', look='link', type='button') %} data-nav-do="save"{% endcall %}
+            {%- call icon_button('undo', 'Back to the defaults', look='link', type='button') %} data-nav-do="reset"{% endcall %}
             {%- call icon_button('x', 'Cancel', look='link', type='button') %} data-nav-do="cancel"{% endcall %}</span>{% endif %}</h2>
         {% for item in section.entries %}
-        <a{% if section.key and item.href != '/' %} data-move{% endif %} class="nav-item" href="{{ item.href }}" title="{{ item.label }}"
+        {% set movable = section.key and item.href != '/' %}
+        {% if movable %}<div class="nav-row{% if item.hidden %} off{% endif %}" data-move>{% endif %}
+        <a class="nav-item" href="{{ item.href }}" title="{{ item.label }}"
            {%- if item == nav_active %} aria-current="page"{% endif %}>
           {{ plugin_icon(item.plugin) if item.plugin else icon(item.icon) }}<span class="label"{% if item.short %} data-short="{{ item.short }}"{% endif %}>{{ item.label }}</span></a>
+        {% if movable %}
+        {%- if not item.plugin or principal.can_write() %}{% set whom = ' for all users' if item.plugin else '' %}
+        {%- set hide, show = 'Hide ' ~ item.label ~ whom, 'Show ' ~ item.label ~ whom %}{% set now = show if item.hidden else hide %}
+        <button type="button" class="icon-button quiet nav-eye" data-hide="{{ hide }}" data-show="{{ show }}" title="{{ now }}" aria-label="{{ now }}">{{ icon('shown') }}{{ icon('hidden') }}</button>{% endif %}</div>{% endif %}
         {% endfor %}
       </div>
       {% endfor %}

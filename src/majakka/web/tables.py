@@ -171,15 +171,19 @@ def _same_order(rows: list[Any], others: list[Any]) -> bool:
 
 
 def table_page(
-    table: Table, number: int, view: Mapping[str, str], unseen: Collection[str] = ()
+    table: Table,
+    number: int,
+    view: Mapping[str, str],
+    unseen: Collection[str] = (),
+    saved_sort: str = "",
 ) -> TablePage:
     """The rows to show of table ``number`` in a panel, from 0. ``view`` has what the
     browser sent: names with a dot are core's, and a plugin's filter cannot have one. ``unseen``:
-    the titles of the columns that are hidden now."""
+    the titles of the columns that are hidden now. ``saved_sort``: how the user sorted it before."""
     keys = table.keys if table.keys is not None else [None] * len(table.rows)
     rows = list(zip(keys, table.rows, strict=True))
     # Before the search, so that the arrow stays where it is while someone types.
-    chosen = view.get(f"sort.{number}", "")
+    chosen = view.get(f"sort.{number}") or saved_sort
     rows, sort = _sorted(table, rows, chosen)
     if not sort:
         rows, sort = _sorted(table, rows, _usual_sort(table, rows, unseen))

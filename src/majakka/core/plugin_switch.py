@@ -57,10 +57,13 @@ class PluginSwitch:
         """Whether users want it there. It also needs a page, see PluginManifest.sidebar."""
         return plugin_id not in self._hidden
 
-    def sidebar(self) -> list[PluginManifest]:
-        """The loaded plugins that may be in the sidebar."""
-        loaded = self._plugins.plugins.items()
-        return [p.instance.manifest for i, p in loaded if self.in_sidebar(i)]
+    @property
+    def hidden(self) -> frozenset[str]:
+        """The ids of the plugins that users do not want in the sidebar."""
+        return frozenset(self._hidden)
+
+    def loaded(self) -> list[PluginManifest]:
+        return [p.instance.manifest for p in self._plugins.plugins.values()]
 
     async def show(self, plugin_id: str, shown: bool) -> None:
         """In the sidebar of every user, or not. Its page stays available."""

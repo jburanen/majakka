@@ -57,42 +57,60 @@
   }
 
   // The order of the sidebar, within each section: drag the entries, or move them with the arrow keys.
+  // The eye of an entry hides it or shows it again.
   const tools = document.getElementById("nav-tools");
   if (tools) {
     const sections = [...sidebar.querySelectorAll("[data-nav]")];
     const entries = (section) => [...section.querySelectorAll("[data-move]")];
     const all = () => sections.flatMap(entries);
     const arranging = () => sidebar.classList.contains("arranging");
+    const link = (item) => item.querySelector("a");
+    const isShown = (item) => !item.classList.contains("off");
+    const show = (item, on) => {
+      item.classList.toggle("off", !on);
+      const eye = item.querySelector(".nav-eye");
+      if (!eye) return;
+      eye.title = on ? eye.dataset.hide : eye.dataset.show;
+      eye.setAttribute("aria-label", eye.title);
+    };
     let before = [];
+    let shownBefore = new Map();
     const edit = (on) => {
       sidebar.classList.toggle("arranging", on);
-      for (const el of all()) el.draggable = !on; // no browser drag of the link itself
+      for (const el of all()) link(el).draggable = !on; // no browser drag of the link itself
     };
-    const save = async (order) => {
+    const save = async (order, shown = {}) => {
       const body = new FormData();
       body.set("csrf", document.getElementById("toasts").dataset.csrf);
       body.set("order", JSON.stringify(order));
+      body.set("shown", JSON.stringify(shown));
       try {
         const response = await fetch("/sidebar", { method: "POST", body });
         if (response.ok && !response.redirected) return true;
       } catch {
         // said below
       }
-      window.majakka.toast({ message: "The order could not be saved. Reload the page and try again.", level: "error", persistent: true });
+      window.majakka.toast({ message: "The sidebar could not be saved. Reload the page and try again.", level: "error", persistent: true });
       return false;
     };
     const actions = {
       edit: () => {
         before = sections.map((s) => [s, entries(s)]);
+        shownBefore = new Map(all().map((item) => [item, isShown(item)]));
         edit(true);
       },
       cancel: () => {
         for (const [section, items] of before) section.append(...items);
+        for (const [item, on] of shownBefore) show(item, on);
         edit(false);
       },
       save: async () => {
-        const order = sections.map((s) => [s.dataset.nav, entries(s).map((a) => a.getAttribute("href"))]);
-        if (await save(Object.fromEntries(order))) edit(false);
+        const order = sections.map((s) => [s.dataset.nav, entries(s).map((item) => link(item).getAttribute("href"))]);
+        const changed = all().filter((item) => isShown(item) !== shownBefore.get(item));
+        const shown = changed.map((item) => [link(item).getAttribute("href"), isShown(item)]);
+        if (!(await save(Object.fromEntries(order), Object.fromEntries(shown)))) return;
+        edit(false);
+        if (changed.length && location.pathname === "/plugins") location.reload(); // it has the same eyes
       },
       reset: async () => {
         if (await save({})) location.reload();
@@ -100,13 +118,16 @@
     };
     tools.addEventListener("click", (e) => actions[e.target.closest("[data-nav-do]")?.dataset.navDo]?.());
     sidebar.addEventListener("click", (e) => {
-      if (arranging() && e.target.closest("[data-move]")) e.preventDefault();
+      const item = e.target.closest("[data-move]");
+      if (!arranging() || !item) return;
+      e.preventDefault();
+      if (e.target.closest(".nav-eye")) show(item, !isShown(item));
     });
     sidebar.addEventListener("pointerdown", (e) => {
       const item = e.target.closest("[data-move]");
-      if (!arranging() || !item || e.button !== 0) return;
+      if (!arranging() || !item || e.button !== 0 || e.target.closest(".nav-eye")) return;
       e.preventDefault();
-      item.focus();
+      link(item).focus();
       item.classList.add("dragging");
       const section = item.closest("[data-nav]"); // it stays in there
       const move = (m) => {
@@ -136,7 +157,7 @@
       const items = entries(item.closest("[data-nav]"));
       const other = items[items.indexOf(item) + step];
       if (other) step < 0 ? other.before(item) : other.after(item);
-      item.focus();
+      e.target.focus();
     });
   }
 
@@ -425,7 +446,8 @@
   }
 
   // A click on the title of a column sorts the table, and a second one turns that around. Not for
-  // the tables of panels: they can have more pages, so the server sorts them (dashboard.js).
+  // the tables of panels: they can have more pages, so the server sorts them (dashboard.js). The
+  // server keeps the last choice for each table.
   const collator = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
   const sortValue = (cell) => {
     if (!cell) return "";
@@ -438,8 +460,12 @@
     const button = e.target.closest("button.sort");
     if (!button || button.closest(".panel")) return;
     const th = button.closest("th");
-    const table = th.closest("table");
     const down = th.getAttribute("aria-sort") === "ascending";
+    sortRows(th, down);
+    window.majakka.saveSort(th.closest("table").dataset.tableId, (down ? "-" : "+") + button.dataset.sort);
+  });
+  const sortRows = (th, down) => {
+    const table = th.closest("table");
     for (const other of table.tHead.querySelectorAll("[aria-sort]")) other.removeAttribute("aria-sort");
     th.setAttribute("aria-sort", down ? "descending" : "ascending");
     for (const body of table.tBodies) {
@@ -450,7 +476,25 @@
       });
       body.append(...rows.map(([, row]) => row));
     }
-  });
+  };
+  const sortedHere = new Set(); // ids of tables, since the page was opened
+  let sendingSort = Promise.resolve(); // one by one, so that the last choice wins
+  window.majakka.saveSort = (table, sort) => {
+    sortedHere.add(table);
+    const body = new FormData();
+    body.set("csrf", document.getElementById("toasts").dataset.csrf);
+    body.set("table", table);
+    body.set("sort", sort);
+    sendingSort = sendingSort.then(async () => {
+      try {
+        const response = await fetch("/tables/sort", { method: "POST", body, keepalive: true });
+        if (response.ok && !response.redirected) return;
+      } catch {
+        // said below
+      }
+      window.majakka.toast({ message: "The sort order could not be saved. Reload the page and try again.", level: "error", persistent: true });
+    });
+  };
 
   // The button at the end of the column titles (_tables.html): which columns to show, and their
   // order. The menu changes every table with the same id, and the server keeps what differs from
@@ -501,9 +545,18 @@
       const any = titles.some(shown); // if not, the plugin may have renamed the others
       titles.forEach((th, i) => el.classList.remove(`hide-${places[i] + 1}`));
       for (const th of titles) if (!(any ? shown(th) : "usual" in th.dataset)) el.classList.add(`hide-${th.cellIndex + 1}`);
+      const heads = [...el.tHead.querySelectorAll("th[data-column]")].filter((th) => !el.classList.contains(`hide-${th.cellIndex + 1}`));
+      el.classList.toggle("only-fixed", heads.length > 0 && heads.every((th) => th.matches(".fixed, .mark")));
       el.dataset.arranged = "";
     };
-    window.majakka.arrangeTables = (within) => within.querySelectorAll("table[data-order]").forEach(arrange);
+    window.majakka.arrangeTables = (within) => {
+      for (const el of within.querySelectorAll("table[data-table-id]")) {
+        const sort = !el.closest(".panel") && el.dataset.sorted;
+        const button = sort && el.tHead.querySelector(`[data-sort="${CSS.escape(sort.slice(1))}"]`);
+        if (button) sortRows(button.closest("th"), sort[0] === "-");
+        arrange(el);
+      }
+    };
     window.majakka.arrangeTables(document);
     const apply = () => {
       for (const el of found()) {
@@ -533,21 +586,23 @@
       }));
       oneStays();
     };
-    const save = () => {
+    const save = (reset = false) => {
       const body = new FormData();
       body.set("csrf", document.getElementById("toasts").dataset.csrf);
       body.set("table", table);
+      if (reset) body.set("reset", "yes");
       body.set("columns", JSON.stringify(choice));
       body.set("order", JSON.stringify(order));
-      sending = sending.then(async () => {
+      return (sending = sending.then(async () => {
         try {
           const response = await fetch("/tables/columns", { method: "POST", body, keepalive: true });
-          if (response.ok && !response.redirected) return;
+          if (response.ok && !response.redirected) return true;
         } catch {
           // said below
         }
         window.majakka.toast({ message: "The columns could not be saved. Reload the page and try again.", level: "error", persistent: true });
-      });
+        return false;
+      }));
     };
     document.addEventListener("click", (e) => {
       const button = e.target.closest("[data-choose-columns]");
@@ -596,12 +651,17 @@
       save();
     };
     window.majakka.sortable(list, "[data-move-column]", moved);
-    menu.querySelector("[data-usual-columns]").addEventListener("click", () => {
+    menu.querySelector("[data-usual-columns]").addEventListener("click", async () => {
       choice = {};
       order = [];
       fill();
       apply();
-      save();
+      const id = table;
+      await sendingSort;
+      if (!(await save(true))) return;
+      // The usual order of the rows comes from the server.
+      if (opener.closest(".panel") || !opener.isConnected) window.dispatchEvent(new CustomEvent("majakka:unsorted", { detail: id }));
+      else if (opener.closest("table").dataset.sorted !== undefined || sortedHere.has(id)) location.reload();
     });
     window.addEventListener("scroll", () => {
       if (menu.matches(":popover-open")) menu.hidePopover();
@@ -689,6 +749,15 @@
   for (const form of document.querySelectorAll("form[data-send-toggles]")) {
     form.addEventListener("change", (e) => e.target.matches(".toggle input") && form.requestSubmit());
   }
+
+  // <button data-fill="id" value="...">: puts its value in the field with that id.
+  document.addEventListener("click", (e) => {
+    const button = e.target.closest("[data-fill]");
+    if (!button) return;
+    const field = document.getElementById(button.dataset.fill);
+    field.value = button.value;
+    for (const type of ["input", "change"]) field.dispatchEvent(new Event(type, { bubbles: true }));
+  });
 
   // <input data-confirm-less="question">: asks it if the number is now lower than it was. 0 is no limit.
   for (const field of document.querySelectorAll("[data-confirm-less]")) {

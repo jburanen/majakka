@@ -78,12 +78,14 @@ templates.env.filters["local_time"] = local_time
 
 
 async def column_choices(db: Database, principal: Principal) -> dict[str, dict[str, Any]]:
-    """The columns that the user shows or hides, and their order, for each table. For
+    """The columns that the user shows or hides, their order, and the sort, for each table. For
     _tables.html."""
     query = select(TableColumnsRecord).where(TableColumnsRecord.owner == principal.key)
     async with db.session() as s:
         found = (await s.execute(query)).scalars()
-        return {r.table_id: {"shown": r.columns, "order": r.sequence} for r in found}
+        return {
+            r.table_id: {"shown": r.columns, "order": r.sequence, "sort": r.sort} for r in found
+        }
 
 
 async def render(
@@ -98,7 +100,8 @@ async def render(
     if principal:
         async with rt.db.session() as s:
             order = await s.get(SidebarRecord, principal.key)
-        nav = nav_for(principal, rt.plugin_switch.sidebar(), order.entries if order else None)
+        switch = rt.plugin_switch
+        nav = nav_for(principal, switch.loaded(), order.entries if order else None, switch.hidden)
     settings_nav = settings_for(principal) if principal else []
     return templates.TemplateResponse(
         request,

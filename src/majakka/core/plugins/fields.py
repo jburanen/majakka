@@ -52,6 +52,9 @@ class InputField(BaseModel):
     # Only for PluginManifest.settings: where it is on the settings page of the plugin. Empty: in
     # "General".
     category: str = Field(default="", max_length=40)
+    # Only for PluginManifest.settings, TEXT and NUMBER: links next to the field that fill it in,
+    # as label -> value: {"1m": 60, "1h": 3600}.
+    presets: dict[str, str | int] = Field(default_factory=dict)
     narrow: bool = False  # SELECT: only as wide as its choices need
 
     @property
@@ -66,6 +69,16 @@ class InputField(BaseModel):
             raise ValueError(f"{self.name}: the default is not one of the choices")
         if self.narrow and self.type is not FieldType.SELECT:
             raise ValueError(f"{self.name}: narrow is for a select field")
+        if self.presets and self.type not in (FieldType.TEXT, FieldType.NUMBER):
+            raise ValueError(f"{self.name}: presets are for a text or number field")
+        if self.type is FieldType.NUMBER:
+            for value in self.presets.values():
+                if (
+                    not isinstance(value, int)
+                    or (self.min is not None and value < self.min)
+                    or (self.max is not None and value > self.max)
+                ):
+                    raise ValueError(f"{self.name}: {value!r} is a preset that is not allowed")
         if self.is_secret and self.default is not None:
             raise ValueError(f"{self.name}: a secret cannot have a default")
         return self

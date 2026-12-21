@@ -47,11 +47,20 @@ def test_sidebar_follows_role(reader_client: TestClient) -> None:
 
 def _sidebar(client: TestClient) -> list[str]:
     nav = client.get("/hosts").text.split('<nav aria-label="Main">')[1].split("</nav>")[0]
-    return re.findall(r'class="nav-item" href="([^"]+)"', nav)
+    hidden = set(_hidden(client))
+    return [h for h in re.findall(r'class="nav-item" href="([^"]+)"', nav) if h not in hidden]
 
 
-def _arrange(client: TestClient, order: Any) -> int:
+def _hidden(client: TestClient) -> list[str]:
+    """Those that are only there to show them again."""
+    page = client.get("/hosts").text
+    return re.findall(r'class="nav-row off" data-move>\s*<a class="nav-item" href="([^"]+)"', page)
+
+
+def _arrange(client: TestClient, order: Any, **shown: Any) -> int:
     data = {"csrf": csrf_from(client, "/hosts"), "order": json.dumps(order)}
+    if shown:
+        data["shown"] = json.dumps({"/" + k.replace("__", "/"): on for k, on in shown.items()})
     return client.post("/sidebar", data=data).status_code
 
 
@@ -145,6 +154,45 @@ def test_hide_a_plugin_from_the_sidebar(client: TestClient, settings: Settings) 
     assert [e["detail"]["new"] for e in entries] == ["shown", "hidden"]
     assert "has no page" in press("static_inventory", "no")
     assert client.put("/api/plugins/nope/sidebar", json={"shown": True}).status_code == 404
+
+
+def test_hide_entries_while_editing_the_sidebar(setup_client: TestClient) -> None:
+    client = setup_client
+    login(client, "reader", READER_PASSWORD)
+    usual = _sidebar(client)
+    order = {"operate": ["/jobs"]}
+    # The dashboard and System cannot be hidden, and what does not exist is left out.
+    given = {"jobs": False, "": False, "logs": False, "nope": False}
+    assert _arrange(client, order, **given) == 204
+    assert _hidden(client) == ["/jobs"] and set(usual) - set(_sidebar(client)) == {"/jobs"}
+    assert client.get("/jobs").status_code == 200
+    assert _arrange(client, order, hosts=False) == 204  # the rest stays as it was
+    assert _hidden(client) == ["/jobs", "/hosts"]
+    assert _arrange(client, order, plugins__apt=False) == 403  # that is for everyone
+    page = client.get("/hosts").text
+    assert 'title="Show Jobs"' in page and "Apt Packages for all users" not in page
+
+    client.cookies.clear()
+    login(client, "admin", ADMIN_PASSWORD)
+    assert _hidden(client) == []  # each for themselves
+    assert _arrange(client, order, plugins__apt=False) == 204
+    assert _hidden(client) == ["/plugins/apt"]
+    page = client.get("/plugins").text
+    assert 'title="Show Apt Packages for all users"' in page  # in the sidebar
+    assert 'title="Not in the sidebar. Show Apt Packages"' in page  # the same, in the table
+    client.cookies.clear()
+    login(client, "reader", READER_PASSWORD)
+    assert "/plugins/apt" not in _sidebar(client) + _hidden(client)  # they cannot show it
+    assert _arrange(client, order, jobs=True) == 204
+    assert _hidden(client) == ["/hosts"]
+    assert _arrange(client, {}) == 204  # the defaults
+    assert _hidden(client) == [] and "/plugins/apt" not in _sidebar(client)
+
+    client.cookies.clear()
+    login(client, "admin", ADMIN_PASSWORD)
+    assert _arrange(client, order, plugins__apt=True) == 204
+    assert "/plugins/apt" in _sidebar(client)
+    assert _arrange(client, order, jobs="maybe") == 400
 
 
 def test_readers_cannot_change_the_sidebar_of_others(reader_client: TestClient) -> None:

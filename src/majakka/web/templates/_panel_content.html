@@ -42,8 +42,8 @@
 {% set number = tables.seen %}
 {% set tables.seen = number + 1 %}
 {% if b.rows %}
-{% set shown = ((column_choices or {}).get(panel_key ~ '/' ~ number) or {}).shown or {} %}
-{% set t = table_page(b, number, view, table_columns(b.columns, b.hidden, shown) | rejectattr('shown') | map(attribute='title') | list) %}
+{% set saved = (column_choices or {}).get(panel_key ~ '/' ~ number) or {} %}
+{% set t = table_page(b, number, view, table_columns(b.columns, b.hidden, saved.shown or {}) | rejectattr('shown') | map(attribute='title') | list, saved.sort or '') %}
 {% set looks = column_looks(b) %}
 {% set select = can_write and b.select %}
 <div class="block"{% if select %} data-table="{{ number }}"{% endif %}>

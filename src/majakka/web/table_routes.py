@@ -1,8 +1,8 @@
-"""Saving which columns of a table a user sees, and in which order."""
+"""Saving which columns of a table a user sees, in which order, and how they sorted it."""
 
 from __future__ import annotations
 
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import Response
@@ -21,6 +21,7 @@ MAX_TABLES = 500  # for each user
 Title = Annotated[str, Field(min_length=1, max_length=200)]
 _table = TypeAdapter(Annotated[str, Field(pattern=r"^[a-z0-9_/-]{1,200}$")])
 _columns = TypeAdapter(Annotated[dict[Title, bool], Field(max_length=100)])
+_sort = TypeAdapter(Annotated[str, Field(pattern=r"^[+-].{1,200}$")])
 _order = TypeAdapter(Annotated[list[Title], Field(max_length=100)])
 
 
@@ -37,19 +38,43 @@ async def save_columns(request: Request, principal: Reader) -> Response:
         order = _order.validate_json(str(form.get("order", "[]")))
     except ValidationError as exc:
         raise HTTPException(400, "the columns are not valid") from exc
+    # "Reset to default" is about the sort too.
+    values: dict[str, Any] = {"columns": columns, "sequence": order}
+    if form.get("reset"):
+        values["sort"] = ""
+    await _save(request, principal, table, values)
+    return Response(status_code=204)
+
+
+@router.post("/tables/sort")
+async def save_sort(request: Request, principal: Reader) -> Response:
+    """``sort``: the title of a column, after "+" or "-" for the direction."""
+    await verify_csrf(request)
+    form = await request.form()
+    try:
+        table = _table.validate_python(form.get("table"))
+        sort = _sort.validate_python(form.get("sort"))
+    except ValidationError as exc:
+        raise HTTPException(400, "the sort is not valid") from exc
+    await _save(request, principal, table, {"sort": sort})
+    return Response(status_code=204)
+
+
+async def _save(request: Request, principal: Principal, table: str, values: dict[str, Any]) -> None:
+    """Change these values, and forget a table for which everything is as usual."""
     rt: Runtime = request.app.state.runtime
     rec = TableColumnsRecord
     async with rt.db.session() as s:
         saved = await s.get(rec, (principal.key, table))
-        if not columns and not order:
-            if saved:
+        if saved:
+            for name, value in values.items():
+                setattr(saved, name, value)
+            if not (saved.columns or saved.sequence or saved.sort):
                 await s.delete(saved)
-        elif saved:
-            saved.columns, saved.sequence = columns, order
-        else:
+        elif any(values.values()):
             count = select(func.count()).select_from(rec).where(rec.owner == principal.key)
             if (await s.execute(count)).scalar_one() >= MAX_TABLES:
                 raise HTTPException(400, "too many tables")
-            s.add(rec(owner=principal.key, table_id=table, columns=columns, sequence=order))
+            usual: dict[str, Any] = {"columns": {}, "sequence": [], "sort": ""}
+            s.add(rec(owner=principal.key, table_id=table, **(usual | values)))
         await s.commit()
-    return Response(status_code=204)

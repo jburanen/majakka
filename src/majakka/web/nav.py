@@ -1,13 +1,14 @@
 """Sidebar navigation: which entries a user sees, in what order, and which one is active.
 
-Each user can change the order, except of the dashboard (first) and the System section
-(last). Entries stay in their section.
+Each user can change the order and hide entries, except the dashboard (first) and the System
+section (last). Entries stay in their section. The page of a plugin is hidden for all users, see
+PluginSwitch.show(), so only those who may change that see the hidden ones when they edit.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from collections.abc import Collection, Iterable, Mapping
+from dataclasses import dataclass, replace
 from urllib.parse import urlsplit
 
 from majakka.core.auth.models import Principal, Role
@@ -22,6 +23,7 @@ class NavItem:
     role: Role = Role.READ_ONLY
     plugin: PluginManifest | None = None  # draw this plugin's icon instead
     short: str = ""  # majakka.js shows this if the label does not fit
+    hidden: bool = False  # only there while the user edits the sidebar
 
 
 @dataclass(frozen=True)
@@ -33,6 +35,7 @@ class NavSection:
 
 HOME = "/"
 OPERATE, PLUGINS = "operate", "plugins"
+HIDDEN = "hidden"  # in an Order, next to the sections: what the user hid, except plugins
 Order = Mapping[str, list[str]]  # the key of a section -> the addresses in it
 
 
@@ -87,21 +90,35 @@ NAV = (
 
 
 def nav_for(
-    principal: Principal, manifests: list[PluginManifest], order: Order | None = None
+    principal: Principal,
+    manifests: list[PluginManifest],
+    order: Order | None = None,
+    hidden: Collection[str] = (),
 ) -> list[NavSection]:
     """The sections and entries this user's role can open, with those of plugins, in the
-    order they chose. What is not in ``order`` yet comes after what is."""
+    order they chose. What is not in ``order`` yet comes after what is. ``hidden``: the ids of
+    plugins."""
+    own_hidden = (order or {}).get(HIDDEN, [])
     role = principal.role_for()
     first, *rest = (
         NavSection(s.label, tuple(i for i in s.entries if role >= i.role), s.key) for s in NAV
     )
     added = tuple(
-        NavItem(m.long_name, f"/plugins/{m.id}", "plugin", plugin=m, short=m.short_name)
+        NavItem(
+            m.long_name,
+            f"/plugins/{m.id}",
+            "plugin",
+            plugin=m,
+            short=m.short_name,
+            hidden=m.id in hidden,
+        )
         for m in sorted(manifests, key=lambda m: m.long_name.lower())
-        if m.sidebar and principal.can_read(m.id)
+        if m.sidebar and principal.can_read(m.id) and (m.id not in hidden or principal.can_write())
     )
     home = tuple(i for i in first.entries if i.href == HOME)
-    rest_of_first = [i for i in first.entries if i.href != HOME]
+    rest_of_first = [
+        replace(i, hidden=i.href in own_hidden) for i in first.entries if i.href != HOME
+    ]
     sections = [
         NavSection(first.label, (*home, *_sorted(rest_of_first, order, OPERATE)), OPERATE),
         NavSection("Plugin pages", _sorted(added, order, PLUGINS), PLUGINS),
@@ -134,6 +151,16 @@ def new_order(nav: list[NavSection], wanted: Order, saved: Order) -> dict[str, l
             hidden = [h for h in found[section.key] if h not in mine]
             found[section.key] = named + hidden
     return found
+
+
+def new_hidden(nav: list[NavSection], shown: Mapping[str, bool], saved: Order) -> list[str]:
+    """What to store under HIDDEN, after the user showed or hid some entries."""
+    can_hide = {
+        i.href for s in nav if s.key for i in s.entries if i.href != HOME and i.plugin is None
+    }
+    changed = {href: on for href, on in shown.items() if href in can_hide}
+    kept = {href for href in saved.get(HIDDEN, []) if href not in changed}
+    return sorted(kept | {href for href, on in changed.items() if not on})
 
 
 def source_site(url: str) -> tuple[str, str]:
