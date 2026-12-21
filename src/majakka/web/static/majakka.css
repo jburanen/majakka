@@ -392,6 +392,8 @@ button:disabled { opacity: .55; }
 .settings-nav a:hover { background: var(--hover); }
 .settings-nav a[aria-current] { background: var(--hover); color: var(--accent); font-weight: 600; }
 .settings-body { min-width: 0; padding: 1rem 1.25rem; }
+/* Design standard: Save in the bottom-left corner, below all categories. */
+.card.settings > .settings-foot { grid-column: 1 / -1; max-width: none; margin: 0; padding: .75rem 1.25rem; border-top: 1px solid var(--line); }
 .settings-body form, .settings-body p { max-width: 54rem; }
 /* One of several accounts: its name stands out. */
 .account { margin: 1.25rem 0; padding: 0 1rem 1rem; border: 1px solid var(--line); border-radius: 8px; }

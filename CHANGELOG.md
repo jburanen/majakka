@@ -21,7 +21,9 @@ Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
 ### Changed
 - [core] The settings of a host are in categories, as those of plugins: General, Login, Plugins, Data Enrichment and SSH
-  host key. Save, Cancel and Delete are at the top.
+  host key.
+- [core] Settings pages of hosts and plugins have Save and Cancel in the bottom-left corner, below all categories,
+  and Delete at the right.
 - [modular:msft_dhcp] A DNS search list can be changed where the server defines option 119 as String: Majakka writes
   the domains as text, as the value has them now, and no longer refuses.
 - [core] The button of a form panel is in its bottom-left corner, below the fields. The form panels of msft_dhcp and

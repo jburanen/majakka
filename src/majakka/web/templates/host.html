@@ -1,7 +1,6 @@
 {% extends "base.html" %}
 {% from "_crumbs.html" import crumbs with context %}
 {% from "_macros.html" import errors as error_list %}
-{% from "_icons.html" import icon_button, icon_link with context %}
 {% set title = 'Host ' ~ host.name if host else 'Add a host' %}
 {% block title %}{{ title }} · Majakka{% endblock %}
 {% block content %}
@@ -37,9 +36,6 @@
 <div class="page-head">{{ crumbs('Host' if host else title, '/hosts', 'Hosts', name=host.name if host else '') }}
   <div class="actions">
     {% if can_bootstrap %}<a class="button secondary" href="/hosts/{{ host.id }}/bootstrap">{{ 'Set up' if host.connection.transport == 'winrm' else 'Create' }} service account</a>{% endif %}
-    {% if host %}{% call icon_button('delete', 'Delete host', look='danger') %} form="delete-form"{% endcall %}{% endif %}
-    {{ icon_link('x', 'Cancel', '/hosts') }}
-    {% call icon_button('check', 'Save', look='') %} form="host-form"{% endcall %}
   </div>
 </div>
 {{ error_list(errors) }}
@@ -149,5 +145,7 @@
   </form>
   {% endif %}
   </div>
+  <p class="actions settings-foot"><button type="submit" form="host-form">Save</button> <a href="/hosts">Cancel</a>
+    {%- if host %}<button type="submit" form="delete-form" class="danger end">Delete host</button>{% endif %}</p>
 </div>
 {% endblock %}

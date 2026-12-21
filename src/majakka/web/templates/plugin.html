@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "_crumbs.html" import crumbs with context %}
-{% from "_icons.html" import icon_button, icon_link, plugin_icon with context %}
+{% from "_icons.html" import plugin_icon with context %}
 {% from "_icon_field.html" import icon_input, icon_preview, icon_help, icon_list %}
 {% from "_tables.html" import table_head with context %}
 {% from "_macros.html" import errors as error_list %}
@@ -110,10 +110,7 @@
 {% block content %}
 {# One form for all categories, so that Save is about everything. majakka.js shows one category at a time. #}
 <div class="page-head">{{ crumbs('Settings' if back else '', '/plugins', 'Plugins', name='' if back else m.long_name) }}
-  {% if can_write %}<div class="actions">
-    {{ icon_link('x', 'Cancel', back.href if back else '/plugins') }}
-    {% call icon_button('check', 'Save', look='') %} form="plugin-form"{% endcall %}
-  </div>{% endif %}</div>
+</div>
 {{ error_list(errors) }}
 <div class="card settings" data-categories>
   <nav class="settings-nav" aria-label="Categories"><div>
@@ -130,5 +127,7 @@
   </form>
   {% else %}{{ parts() }}{% endif %}
   </div>
+  {% if can_write %}<p class="actions settings-foot"><button type="submit" form="plugin-form">Save</button>
+    <a href="{{ back.href if back else '/plugins' }}">Cancel</a></p>{% endif %}
 </div>
 {% endblock %}
