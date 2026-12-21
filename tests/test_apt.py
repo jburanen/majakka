@@ -19,7 +19,7 @@ from conftest import csrf_from
 from majakka.core.access import Known
 from majakka.core.models import Host, PatchOptions, PendingUpdate
 from majakka.core.os_logos import logo_for
-from majakka.core.plugins import Link, Links, Plugin, Table
+from majakka.core.plugins import DataPoint, Link, Links, Plugin, Table
 from majakka.core.transport.base import CommandResult
 from majakka.core.transport.https import ApiResponse
 from majakka.plugins import apt
@@ -1009,6 +1009,19 @@ def test_data_on_the_page_of_the_host(client: TestClient, host: FakeHost) -> Non
     assert "<th" in hosts and ">Patches<" in hosts and ">CVEs<" in hosts
     line = hosts.split("web01.example.lan</a>")[1].split("</tr>")[0]
     assert re.findall(r'<td class="mark" data-sort="(-?\d+)">', line) == ["2", "0"]
+    assert re.findall(r'<a class="count ?(\w*)" href="/plugins/apt"[^>]*>(\d+)<', line) == [
+        ("", "2"),
+        ("", "0"),
+    ]
+    assert hosts.index(">Patches<") < hosts.index(">CVEs<") < hosts.index(">Ping<")
+    runtime = client.app.state.runtime  # type: ignore[attr-defined]
+    found = {DataPoint.UPDATES: 3, DataPoint.SECURITY_HIGH: 1, DataPoint.SECURITY_CRITICAL: 1}
+    client.portal.call(runtime.host_data.report, "apt", new, found)  # type: ignore[union-attr]
+    line = client.get("/hosts").text.split("web01.example.lan</a>")[1].split("</tr>")[0]
+    assert re.findall(r'<a class="count ?(\w*)" href="/plugins/apt"[^>]*>(\d+)<', line) == [
+        ("", "3"),
+        ("warn", "2"),
+    ]
 
 
 def test_data_columns_only_with_data(client: TestClient) -> None:
