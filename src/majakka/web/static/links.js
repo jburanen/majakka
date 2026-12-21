@@ -32,10 +32,16 @@
   const clean = (input) => input.value.trim().toLowerCase();
   // Show the icon next to its name, or say that there is none, but not while someone is typing.
   const preview = (input) => {
-    const place = input.closest(".field").querySelector(".icon-preview");
+    const field = input.closest(".field");
+    const place = field.querySelector(".icon-preview");
+    const note = field.querySelector(".icon-note");
     const tag = clean(input);
-    const complain = (text) => (place.textContent = document.activeElement === input ? "" : text);
-    if (!tag) place.textContent = "";
+    const complain = (text) => {
+      place.replaceChildren();
+      note.textContent = document.activeElement === input ? "" : text;
+    };
+    note.textContent = "";
+    if (!tag) place.replaceChildren();
     else if (!parse(tag)) complain("Not an icon name");
     else place.replaceChildren(draw(tag, () => clean(input) === tag && complain("Not found")));
   };
@@ -203,13 +209,11 @@
   });
   rows.querySelectorAll("[name=icon]").forEach((input) => input.value && preview(input));
 
+  // majakka.js runs after this file.
+  document.addEventListener("DOMContentLoaded", () => window.majakka.sortable(rows, "[data-move-link]"));
   document.getElementById("add-link").addEventListener("click", add);
   rows.addEventListener("click", (e) => {
     const row = e.target.closest(".link-row");
-    const move = e.target.closest("[data-move]");
-    if (move?.dataset.move === "up") row.previousElementSibling?.before(row);
-    if (move?.dataset.move === "down") row.nextElementSibling?.after(row);
-    move?.focus();
     if (!e.target.closest("[data-remove]")) return;
     const next = row.nextElementSibling ?? row.previousElementSibling;
     if (row.contains(list)) rows.after(list);

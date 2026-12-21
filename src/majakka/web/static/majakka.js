@@ -262,6 +262,51 @@
   localTimes(document);
   window.majakka = { ...window.majakka, localTimes }; // for contents that are loaded later
 
+  // Put the children of `list` in another order: drag one by its grip, or move it with the arrow keys.
+  window.majakka.sortable = (list, grips, moved = () => {}) => {
+    const itemOf = (grip) => [...list.children].find((item) => item.contains(grip));
+    list.addEventListener("pointerdown", (e) => {
+      const grip = e.target.closest(grips);
+      if (!grip || e.button !== 0) return;
+      e.preventDefault();
+      grip.focus();
+      const item = itemOf(grip);
+      item.classList.add("dragging");
+      const move = (m) => {
+        const next = [...list.children].find((other) => {
+          const box = other.getBoundingClientRect();
+          return other !== item && m.clientY < box.top + box.height / 2;
+        });
+        if (next ? next.previousElementSibling === item : list.lastElementChild === item) return;
+        if (next) next.before(item);
+        else list.append(item);
+        item.scrollIntoView({ block: "nearest" });
+      };
+      const end = () => {
+        item.classList.remove("dragging");
+        document.removeEventListener("pointermove", move);
+        document.removeEventListener("pointerup", end);
+        document.removeEventListener("pointercancel", end);
+        moved();
+      };
+      document.addEventListener("pointermove", move);
+      document.addEventListener("pointerup", end);
+      document.addEventListener("pointercancel", end);
+    });
+    list.addEventListener("keydown", (e) => {
+      const grip = e.target.closest(grips);
+      if (!grip || !["ArrowUp", "ArrowDown"].includes(e.key)) return;
+      e.preventDefault();
+      const item = itemOf(grip);
+      const other = e.key === "ArrowUp" ? item.previousElementSibling : item.nextElementSibling;
+      if (!other) return;
+      if (e.key === "ArrowUp") other.before(item);
+      else other.after(item);
+      grip.focus();
+      moved();
+    });
+  };
+
   // The host form has the settings of every OS type: show those of the chosen one,
   // and fields with data-when only for the choices they belong to.
   const typeSelect = document.querySelector("[data-os-type-select]");
@@ -517,46 +562,7 @@
       apply();
       save();
     };
-    list.addEventListener("pointerdown", (e) => {
-      const grip = e.target.closest("[data-move-column]");
-      if (!grip || e.button !== 0) return;
-      e.preventDefault();
-      grip.focus();
-      const item = grip.parentElement;
-      item.classList.add("dragging");
-      const move = (m) => {
-        const next = [...list.children].find((other) => {
-          const box = other.getBoundingClientRect();
-          return other !== item && m.clientY < box.top + box.height / 2;
-        });
-        if (next ? next.previousElementSibling === item : list.lastElementChild === item) return;
-        if (next) next.before(item);
-        else list.append(item);
-        item.scrollIntoView({ block: "nearest" });
-      };
-      const end = () => {
-        item.classList.remove("dragging");
-        document.removeEventListener("pointermove", move);
-        document.removeEventListener("pointerup", end);
-        document.removeEventListener("pointercancel", end);
-        moved();
-      };
-      document.addEventListener("pointermove", move);
-      document.addEventListener("pointerup", end);
-      document.addEventListener("pointercancel", end);
-    });
-    list.addEventListener("keydown", (e) => {
-      const grip = e.target.closest("[data-move-column]");
-      const item = grip?.parentElement;
-      const other = { ArrowUp: item?.previousElementSibling, ArrowDown: item?.nextElementSibling }[e.key];
-      if (!grip || !["ArrowUp", "ArrowDown"].includes(e.key)) return;
-      e.preventDefault();
-      if (!other) return;
-      if (e.key === "ArrowUp") other.before(item);
-      else other.after(item);
-      grip.focus();
-      moved();
-    });
+    window.majakka.sortable(list, "[data-move-column]", moved);
     menu.querySelector("[data-usual-columns]").addEventListener("click", () => {
       choice = {};
       order = [];
