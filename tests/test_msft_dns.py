@@ -258,11 +258,11 @@ def test_zones_and_entries(ready: TestClient) -> None:
     zones = _panel(ready, "zones")
     row = _row(zones, "example.lan")
     assert "/plugins/msft_dns/pages/zone?host=dns1&amp;zone=example.lan" in row
-    assert "Active Directory (domain)" in row and "1 of 2" in row and "warning" in row
+    assert ">Domain<" in row and "1 of 2" in row and "warning" in row
     assert " of " not in _row(zones, "2.0.192.in-addr.arpa", "Primary, reverse")
     assert _text(_row(_panel(ready, "servers"), "dns1")).startswith("dns1 2 6")
     page = _entries(ready)
-    assert "Primary zone on dns1, kept in Active Directory (domain)." in _text(page)
+    assert "Primary zone on dns1, replicated to the domain." in _text(page)
     assert "&lt;b&gt;hi&lt;/b&gt;" in page
     assert "Edit www CNAME" in page and "Edit @ SOA" not in page and "Remove @ SOA" not in page
     for address in ("zone?host=dns1&zone=example.lan", f"entry?{_link('db', 'A', DOWN)}"):
@@ -348,6 +348,7 @@ def test_readers_change_nothing(reader_client: TestClient, dns: Dns) -> None:
     _read(reader_client)
     page = _entries(reader_client)
     assert "data-action" not in page and "web.example.lan." in page
+    assert 'class="power on" role="img" title="On"' in _row(page, "web", "A")
     assert "<form" not in _panel(reader_client, "add_entry", **HERE)
     data = {"csrf": csrf_from(reader_client, "/hosts"), "params": json.dumps(HERE)}
     url = "/dashboard/panels/msft_dns/entries/actions/ping_off"
@@ -409,9 +410,64 @@ def test_old_replies_are_forgotten_with_the_entry(ready: TestClient, dns: Dns) -
     assert not _plugin(ready)._checks.get(UP).last
 
 
+def _power(row: str) -> tuple[str, str]:
+    """The power button in a row: on, off or disabled, and its tooltip."""
+    ((look, hint, rest),) = re.findall(
+        r'class="power (\w+) icon-button" title="([^"]*)"([^>]*)', row
+    )
+    return ("disabled" if rest.endswith(" disabled") else look, html.unescape(hint))
+
+
+def test_power_buttons(ready: TestClient) -> None:
+    zones, page = _panel(ready, "zones"), _entries(ready)
+    assert _power(_row(zones, "example.lan")) == ("on", "Don't ping example.lan")
+    reverse = _row(zones, "2.0.192.in-addr.arpa")
+    assert _power(reverse) == ("disabled", "It has no A entries to ping")
+    assert _power(_row(page, "web", "A")) == ("on", "Don't ping web A")
+    assert _power(_row(page, "www", "CNAME")) == ("disabled", "Only A entries can be pinged")
+    _press(ready, "entries", "ping_off", **HERE, entry=_id("web", "A", UP))
+    assert _power(_row(_entries(ready), "web", "A")) == ("off", "Ping web A")
+    _press(ready, "zones", "ping_off", **HERE)
+    assert _power(_row(_panel(ready, "zones"), "example.lan")) == ("off", "Ping example.lan")
+    assert 'data-key="' not in zones and "Clear selection" not in zones
+
+
+def test_kinds_of_zones(ready: TestClient, dns: Dns) -> None:
+    dns.zones["partner.lan"] = {}
+    dns.kinds["partner.lan"] = "Forwarder"
+    _read(ready)
+    names = {
+        "forward": "example.lan",
+        "reverse": "2.0.192.in-addr.arpa",
+        "forwarder": "partner.lan",
+    }
+
+    def shown(**view: str) -> set[str]:
+        page = _panel(ready, "zones", **view)
+        return {kind for kind, name in names.items() if f">{name}<" in page}
+
+    assert shown() == set(names) == shown(forward="false")
+    for kind in names:
+        assert shown(**{kind: "true"}) == {kind}
+    assert shown(forward="true", forwarder="true") == {"forward", "forwarder"}
+    dns.zones.pop("partner.lan")
+    _read(ready)
+    assert "No zones of this kind." in _panel(ready, "zones", forwarder="true")
+
+
+def test_the_name_of_the_zone_is_in_the_title(ready: TestClient) -> None:
+    def title(zone: str) -> str:
+        page = ready.get("/plugins/msft_dns/pages/zone", params={"host": "dns1", "zone": zone}).text
+        assert f"<title>Zone {html.escape(zone)} · " in page
+        return _text(page.split('<h1 class="crumbs">')[1].split("</h1>")[0])
+
+    assert title("example.lan") == "Windows DNS \u203a Zone example.lan"
+    assert title("<b>x</b>") == "Windows DNS \u203a Zone <b>x</b>"
+    assert "<h3>" not in _entries(ready)
+
+
 def test_ping_can_be_off_for_an_entry(ready: TestClient, dns: Dns) -> None:
-    chosen = f"db A {DOWN}\nwww CNAME web.example.lan."  # the second is left alone
-    assert _press(ready, "entries", "ping_off", **HERE, selected=chosen)["ok"]
+    assert _press(ready, "entries", "ping_off", **HERE, entry=_id("db", "A", DOWN))["ok"]
     _ping(ready)
     page = _entries(ready)
     assert ">off<" in _row(page, "db", "A") and ">off<" not in _row(page, "www", "CNAME")
@@ -428,17 +484,20 @@ def test_ping_can_be_off_for_an_entry(ready: TestClient, dns: Dns) -> None:
     _read(ready)
     assert ">off<" not in _row(_entries(ready), "db", "192.0.2.78")
 
-    assert _press(ready, "entries", "ping_on", **HERE, selected="db A 192.0.2.77")["ok"]
+    assert _press(ready, "entries", "ping_on", **HERE, entry=_id("db", "A", "192.0.2.77"))["ok"]
     assert ">off<" not in _row(_entries(ready), "db", "192.0.2.77")
 
 
 def test_ping_can_be_off_for_a_zone(ready: TestClient) -> None:
-    body = _press(ready, "zones", "ping_off", selected="example.lan on dns1")
-    assert body["toast"]["message"] == "1 zone will not be pinged."
+    body = _press(ready, "zones", "ping_off", **HERE)
+    assert body["toast"]["message"] == "example.lan will not be pinged."
     _ping(ready)
     assert ">off<" in _row(_panel(ready, "zones"), "example.lan")
     page = _entries(ready)
     assert "Its entries are not pinged." in page and ">off<" in _row(page, "web", "A")
+    assert _power(_row(page, "web", "A")) == ("disabled", "Pings are off for this zone")
+    body = _press(ready, "entries", "ping_on", **HERE, entry=_id("web", "A", UP))
+    assert not body["ok"] and "off for example.lan" in body["toast"]["message"]
 
     async def saved() -> Any:  # as after a restart
         other = MsftDnsPlugin(_plugin(ready).ctx)
@@ -447,7 +506,7 @@ def test_ping_can_be_off_for_a_zone(ready: TestClient) -> None:
         return other._off["dns1"].zones
 
     assert _call(ready, saved) == {"example.lan"}
-    assert _press(ready, "entries", "ping_on", **HERE)["ok"]  # the button on its page
+    assert _press(ready, "zones", "ping_on", **HERE)["ok"]
     assert ">off<" not in _panel(ready, "zones")
 
 
@@ -494,14 +553,16 @@ def test_only_a_entries_are_pinged(ready: TestClient) -> None:
     assert [found.get(_id(n, t, v)) for n, t, v, _ in given] == [x for *_, x in given]
 
     reverse = "2.0.192.in-addr.arpa"
-    assert "ping" not in _entries(ready, reverse).lower()
+    page = _entries(ready, reverse)
+    assert "Last reply" not in page and 'class="dot' not in page
+    assert _power(_row(page, "PTR")) == ("disabled", "Only A entries can be pinged")
     assert "Ping it" not in _panel(ready, "add_entry", host="dns1", zone=reverse)
     for panel, params in (
-        ("zones", {"selected": f"{reverse} on dns1"}),
-        ("entries", {**HERE, "selected": "www CNAME web.example.lan."}),
+        ("zones", {"host": "dns1", "zone": reverse}),
+        ("entries", {**HERE, "entry": _id("www", "CNAME", "web.example.lan.")}),
     ):
         body = _press(ready, panel, "ping_off", **params)
-        assert not body["ok"] and "Only A entries" in body["toast"]["message"]
+        assert not body["ok"] and "A entries" in body["toast"]["message"]
 
 
 def test_system_zones_and_entries_are_hidden(ready: TestClient, dns: Dns) -> None:
@@ -560,7 +621,7 @@ def test_edit_an_entry(ready: TestClient, dns: Dns) -> None:
     assert body["href"] == f"/plugins/msft_dns/pages/entry?{_link('db', 'A', DOWN)}"
     form = _panel(ready, "entry", **HERE, entry=old)
     assert f'value="{DOWN}"' in form and 'value="600"' in form and "registers this entry" in form
-    _press(ready, "entries", "ping_off", **HERE, selected=f"db A {DOWN}")
+    _press(ready, "entries", "ping_off", **HERE, entry=_id("db", "A", DOWN))
     assert 'data-field="ping">' in _panel(ready, "entry", **HERE, entry=old)
 
     given = {"hostname": "db2", "value": "192.0.2.30", "ttl": "60", "ping": "false"}
@@ -583,7 +644,7 @@ def test_edit_an_entry(ready: TestClient, dns: Dns) -> None:
 def test_remove_entries(ready: TestClient, dns: Dns) -> None:
     one = _press(ready, "entries", "remove_entries", **HERE, entry=_id("web", "A", UP))
     assert _job(ready, one)["message"] == "Removed web A."
-    _press(ready, "entries", "ping_off", **HERE, selected=f"db A {DOWN}")
+    _press(ready, "entries", "ping_off", **HERE, entry=_id("db", "A", DOWN))
     chosen = f"db A {DOWN}\nnote TXT <b>hi</b>"
     del dns.zones["example.lan"]["note", "TXT", "<b>hi</b>"]  # by someone else
     done = _job(ready, _press(ready, "entries", "remove_entries", **HERE, selected=chosen))
@@ -610,12 +671,12 @@ def test_add_and_remove_zones(ready: TestClient, dns: Dns) -> None:
     page = _panel(ready, "zones")
     assert f"{zone}<" in page and "all DNS servers that have it" in page
     body = _press(ready, "add_zone", "add_zone", **{**given, "storage": "file"})
-    assert not body["ok"] and "Active Directory" in body["toast"]["message"]
+    assert not body["ok"] and "file" not in _panel(ready, "add_zone").lower()
 
     given |= {"domain": "new.lan", "updates": "none"}
     assert _job(ready, _press(ready, "add_zone", "add_zone", **given))["ok"]
     zone = "new.lan"
-    assert _press(ready, "zones", "ping_off", selected=f"{zone} on dns1")["ok"]
+    assert _press(ready, "zones", "ping_off", host="dns1", zone=zone)["ok"]
     assert _plugin(ready)._off["dns1"].zones == {zone}
     assert _job(ready, _press(ready, "zones", "remove_zone", host="dns1", zone=zone))["ok"]
     assert zone not in dns.zones and zone not in _panel(ready, "zones")
@@ -695,7 +756,7 @@ def test_other_hosts_are_left_alone(ready: TestClient) -> None:
         ("servers", "list", {"host": "t1"}),
         ("servers", "list", {}),
         ("zones", "remove_zone", {"host": "dns1", "zone": "nope.lan"}),
-        ("zones", "ping_off", {"selected": "nope.lan on dns1"}),
+        ("zones", "ping_off", {"host": "dns1", "zone": "nope.lan"}),
         ("zones", "ping_off", {}),
         ("entries", "open", {**HERE, "entry": "x"}),
         ("entries", "remove_entries", {**HERE, "selected": "nope A 1"}),

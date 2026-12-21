@@ -7,7 +7,7 @@
 {% macro words(c) %}{% if c.filter %}<button type="button" class="link choose" data-choose="{{ c.filter }}" value="{{ c.value }}" aria-pressed="{{ 'true' if c.chosen else 'false' }}">{{ c.text }}</button>{% elif c.status %}{{ mark(c.status, linked(c.href, c.text)) }}{% else %}{{ linked(c.href, c.text) }}{% endif %}{% if c.note %} {{ c.note }}{% endif %}{% endmacro %}
 {% macro cell(c) -%}
   {%- if c is none %}-
-  {%- elif c.action is defined %}{% if can_write %}{{ button(c) }}{% endif %}
+  {%- elif c.action is defined %}{% if can_write %}{{ button(c) }}{% elif c.on is not none %}{{ state(c) }}{% endif %}
   {%- elif c is string or c is number %}{{ c }}
   {%- elif c.strftime is defined %}<span class="nowrap">{{ c | local_time }}</span>
   {%- elif c.dot %}<span class="dot {{ c.status.value }}" role="img" title="{{ c.text }}" aria-label="{{ c.text }}"></span>
@@ -15,8 +15,9 @@
   {%- elif c.os_logo %}<span class="os">{{ os_logo_svg(os_logo(c.os_logo)) }}<span>{{ words(c) }}</span></span>
   {%- else %}{{ words(c) }}{% endif -%}
 {%- endmacro %}
-{% macro button(x, number=None, type='button') %}{% set hint = x.label ~ ('. Last: ' ~ (x.last | utc) if x.last else '') %}<button type="{{ type }}" class="{{ 'danger' if x.danger else 'secondary' }}{% if x.icon %} icon-button{% endif %}"{% if x.icon or x.last %} title="{{ hint }}" data-local-title{% endif %}{% if x.icon %} aria-label="{{ x.label }}"{% endif %} data-action="{{ x.action }}"
-  data-params="{{ x.params | tojson | forceescape }}"{% if x.confirm %} data-confirm="{{ x.confirm }}"{% endif %}{% if number is not none %} data-selection="{{ number }}" disabled{% endif %}>{% if x.icon %}{{ icon(x.icon) }}{% else %}{{ x.label }}{% endif %}</button>{% endmacro %}
+{% macro state(x) %}{% set text = x.label if x.disabled else 'On' if x.on else 'Off' %}<span class="power {{ 'on' if x.on else 'off' }}{% if x.disabled %} unavailable{% endif %}" role="img" title="{{ text }}" aria-label="{{ text }}">{{ icon(x.icon or 'power') }}</span>{% endmacro %}
+{% macro button(x, number=None, type='button') %}{% set hint = x.label ~ ('. Last: ' ~ (x.last | utc) if x.last else '') %}<button type="{{ type }}" class="{{ 'danger' if x.danger else ('power ' ~ ('on' if x.on else 'off')) if x.on is not none else 'secondary' }}{% if x.icon %} icon-button{% endif %}"{% if x.icon or x.last %} title="{{ hint }}" data-local-title{% endif %}{% if x.icon %} aria-label="{{ x.label }}"{% endif %} data-action="{{ x.action }}"
+  data-params="{{ x.params | tojson | forceescape }}"{% if x.confirm %} data-confirm="{{ x.confirm }}"{% endif %}{% if number is not none %} data-selection="{{ number }}" disabled{% elif x.disabled %} disabled{% endif %}>{% if x.icon %}{{ icon(x.icon) }}{% else %}{{ x.label }}{% endif %}</button>{% endmacro %}
 {% if error %}
 <p class="status failed">{{ icon('x') }}This panel could not be loaded.</p>
 {% if can_write %}<p class="help detail">{{ error }}</p>{% endif %}

@@ -47,7 +47,9 @@ def table_columns(
 
 
 def _centered(cell: Any) -> bool:
-    """Only a number, or the circle or icon of a status."""
+    """Only a number, the circle or icon of a status, or a button that is on or off."""
+    if isinstance(cell, Button):
+        return cell.on is not None
     if isinstance(cell, Cell):
         return (
             cell.dot
@@ -105,7 +107,9 @@ _SortKey = tuple[tuple[int, float, str], ...]
 
 def _sort_key(cell: Any) -> _SortKey:
     """Numbers come before text, and those in a text count as numbers: 9 is before 10. Dots and
-    icons go from good to bad."""
+    icons go from good to bad, and buttons from on to off."""
+    if isinstance(cell, Button) and cell.on is not None:
+        return ((0, 2 if cell.disabled else int(not cell.on), ""),)
     if isinstance(cell, datetime):
         aware = cell if cell.tzinfo else cell.replace(tzinfo=UTC)  # as it is shown
         return ((0, aware.timestamp(), ""),)

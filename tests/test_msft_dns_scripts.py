@@ -288,10 +288,10 @@ async def test_remove(shell: Shell) -> None:
     assert len(after) == 7 and ("web", "A", "192.0.2.11", 600) in after
 
 
-@pytest.mark.parametrize("scope", ["", "Domain", "Forest"])
+@pytest.mark.parametrize("scope", ["Domain", "Forest"])
 async def test_add_and_remove_a_zone(shell: Shell, scope: str) -> None:
     await server.change(shell, "add_zone", "new.lan", scope=scope, updates="None")
-    assert shell.zones()["new.lan"].integrated is bool(scope)
+    assert shell.zones()["new.lan"].integrated
     await server.change(shell, "remove_zone", "one.lan")
     assert "one.lan" not in shell.zones()
     with pytest.raises(DnsError, match=r"nope\.lan was not found"):

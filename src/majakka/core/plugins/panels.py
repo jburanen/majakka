@@ -104,6 +104,8 @@ class PageSpec(_Strict):
 
     id: Id
     title: str = Field(min_length=1, max_length=80)
+    # A name after the "?": its value follows the title, as in "Zone example.lan".
+    about: Id | None = None
 
 
 # ------------------------------------------------------------------ content blocks
@@ -167,6 +169,7 @@ ButtonIcon = Literal[
     "download",
     "key",
     "pencil",
+    "power",
     "refresh",
     "restart",
     "run",
@@ -185,6 +188,10 @@ class Button(_Strict):
     last: datetime | None = None  # when this was last done, for the tooltip
     # Sent back to panel_action(). The browser can change it: check it there.
     params: dict[str, str] = Field(default_factory=dict)
+    # For one that turns something on or off, such as with the icon "power": how it is now. On is
+    # green, off is gray. Users without read-write access see this too.
+    on: bool | None = None
+    disabled: bool = False  # it is there, but cannot be pressed: say why in the label
 
 
 class Table(_Strict):
