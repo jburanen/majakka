@@ -36,6 +36,8 @@ from majakka.core.proxies import ProxyService
 from majakka.core.schedule import HostRefresh
 from majakka.core.secrets import (
     HOST_VAULT,
+    PLUGIN_VAULT,
+    PluginSecrets,
     SecretStore,
     SecretVault,
     load_master_key,
@@ -96,6 +98,14 @@ class Runtime:
         auth_secrets = SecretStore(settings.secrets_dir, vault)
         host_keys = HostKeyService(db, audit, activity, settings.ssh_known_hosts)
         transports = TransportFactory(secrets, host_keys)
+        plugin_vaults: dict[str, PluginSecrets] = {}
+
+        def plugin_vault(plugin_id: str) -> PluginSecrets:
+            """Each plugin's own secret settings. Nothing else reads that directory."""
+            if plugin_id not in plugin_vaults:
+                directory = settings.data_dir / PLUGIN_VAULT
+                plugin_vaults[plugin_id] = PluginSecrets(directory, master_key, plugin_id)
+            return plugin_vaults[plugin_id]
 
         async def record(
             plugin_id: str,
@@ -140,6 +150,10 @@ class Runtime:
                 cache=DatabaseCache(db, plugin_id),
                 store=DatabaseStore(db, plugin_id),
                 settings=lambda: options.values(plugin_id),
+                # Bound to this plugin id: a plugin cannot name another one.
+                save_settings=lambda values: options.update(plugin_id, values),
+                secret=lambda name: options.secret(plugin_id, name),
+                save_setting_secret=lambda name, value: options.save_secret(plugin_id, name, value),
                 ping=plugin_pings.ping,
                 enrich=partial(_enrich, plugin_id),
             )
@@ -151,7 +165,7 @@ class Runtime:
             disabled=settings.plugins.disabled,
             directory=settings.plugins.directory,
         )
-        options = PluginOptions(db, audit, plugins)
+        options = PluginOptions(db, audit, plugins, plugin_vault)
         inventory = InventoryService(plugins, db, audit, secrets)
         pings = PingMonitor(inventory)
         host_use = HostUse(db, audit, plugins, inventory)

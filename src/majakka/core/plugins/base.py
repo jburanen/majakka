@@ -19,7 +19,7 @@ from majakka.core.models import Host, ToastLevel
 from majakka.core.plugins.actions import ActionSpec
 from majakka.core.plugins.cache import MemoryCache, PluginCache, PluginStore
 from majakka.core.plugins.data import DataPoint, Enricher, _no_data
-from majakka.core.plugins.fields import InputField, check_fields
+from majakka.core.plugins.fields import FieldType, InputField, check_fields
 from majakka.core.plugins.icons import Icon
 from majakka.core.plugins.os_types import OSTypeSpec
 from majakka.core.plugins.panels import ActionResult, PageSpec, PanelContent, PanelSpec
@@ -30,13 +30,13 @@ if TYPE_CHECKING:
     from fastapi import APIRouter
 
     from majakka.core.events import EventBus
-    from majakka.core.secrets import SecretStore
+    from majakka.core.secrets import SecretStore, SecretValue
     from majakka.core.transport import TransportFactory
 
 # Bump the major number on any breaking change to the plugin-facing API
 # (this package except manager.py, core/models.py, and PluginContext),
 # and the minor number when something is added.
-PLUGIN_API_VERSION = "7.11"
+PLUGIN_API_VERSION = "7.12"
 
 
 class PluginTier(StrEnum):
@@ -83,8 +83,9 @@ class PluginManifest(BaseModel):
     requires: list[str] = Field(default_factory=list)
     # Pydantic model describing the plugin's config block (optional).
     config_schema: dict[str, Any] | None = None
-    # Settings of the whole plugin, on its settings page. It reads them with ctx.settings(). They
-    # cannot be secrets.
+    # Settings of the whole plugin, on its settings page. It reads them with ctx.settings(), and
+    # the secrets among them, such as an API key, with ctx.secret(). Those are kept encrypted, and
+    # only this plugin can read them. They cannot be SSH keys.
     settings: list[InputField] = Field(default_factory=list)
     # Dashboard panels this plugin offers; leave empty for none.
     panels: list[PanelSpec] = Field(default_factory=list)
@@ -115,8 +116,8 @@ class PluginManifest(BaseModel):
         if self.author.strip().casefold() in ("", "core"):
             raise ValueError("author needs a name, and 'core' is for plugins of Majakka itself")
         check_fields(self.settings)
-        if any(f.is_secret for f in self.settings):
-            raise ValueError("settings cannot be secrets: use the credentials of the host")
+        if any(f.type is FieldType.SSH_KEY for f in self.settings):
+            raise ValueError("settings cannot be SSH keys: use the credentials of the host")
         if any(f.when for f in self.settings):
             raise ValueError("settings cannot use 'when'")
         if len({p.id for p in self.panels}) != len(self.panels):
@@ -216,6 +217,29 @@ async def _no_ping(address: str) -> PingReply:
     return PingReply(ok=None, message="There is no ping here")
 
 
+def _no_secret(name: str) -> SecretValue | None:
+    """Used where there is no vault, such as in a plugin's own tests."""
+    return None
+
+
+class SettingSecretSaver(Protocol):
+    async def __call__(self, name: str, value: str) -> None: ...
+
+
+async def _no_setting_vault(name: str, value: str) -> None:
+    """Used where there is no vault, such as in a plugin's own tests."""
+    raise RuntimeError("there is no vault here")
+
+
+class SettingsSaver(Protocol):
+    async def __call__(self, values: dict[str, Any]) -> None: ...
+
+
+async def _no_settings(values: dict[str, Any]) -> None:
+    """Used where there are no settings, such as in a plugin's own tests."""
+    raise RuntimeError("there are no settings here")
+
+
 def _no_toast(
     message: str, *, level: ToastLevel = ToastLevel.INFO, persistent: bool = False
 ) -> None:
@@ -255,6 +279,15 @@ class PluginContext:
     # The values of PluginManifest.settings now, by name. One without a value or default is
     # left out. Users can change them at any time: do not keep them.
     settings: Callable[[], dict[str, Any]] = dict
+    # Change some of those settings, such as from a form on a page of the plugin, and leave the
+    # others. Not the secrets. Raises ValueError with a message for the user.
+    save_settings: SettingsSaver = _no_settings
+    # A secret setting of this plugin, or None if it has none. Raises ValueError for a name that
+    # is not one of its secret settings. Only this plugin can read them.
+    secret: Callable[[str], SecretValue | None] = _no_secret
+    # Save a secret setting of this plugin, such as from a Form with a SECRET field. Raises
+    # ValueError with a message for the user, which never repeats the value.
+    save_setting_secret: SettingSecretSaver = _no_setting_vault
     # Whether an address or name answers to ping, tried a few times: that takes up to about ten
     # seconds. Many at once are fine, core limits them.
     ping: Pinger = _no_ping

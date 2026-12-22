@@ -9,7 +9,11 @@ Config, inventory and database records only ever contain secret *references*
   3. An environment variable ``MAJAKKA_SECRET_<NAME>`` (upper-cased)
 
 Vault entries are encrypted with a key derived from the master key
-(see :func:`load_master_key`). Secret values are never logged, never returned
+(see :func:`load_master_key`).
+
+The secret settings of plugins are elsewhere: in ``plugin-vault/<plugin id>/``, each plugin with a
+key of its own, see :class:`PluginSecrets`. Nothing above reaches them, and a plugin only gets its
+own. Secret values are never logged, never returned
 by the API, and never stored in the database.
 """
 
@@ -33,6 +37,10 @@ MASTER_KEY_SECRET = "majakka_secret_key"  # noqa: S105 - a secret name
 OLD_VAULT = "target-vault"  # before 0.1.11, with entries named target.<id>.<field>
 HOST_VAULT = "host-vault"
 HOST_PREFIX = "host."  # vault entries of hosts: host.<id>.<field>
+PLUGIN_VAULT = "plugin-vault"
+# A secret name that starts with one of these is never looked up: it would pass for a plugin secret.
+PLUGIN_PREFIXES = ("plugin.", "plugin-vault")
+_PLUGIN_ID_RE = re.compile(r"^[a-z][a-z0-9_]{1,63}$")  # as PluginManifest.id
 log = get_logger(__name__)
 
 
@@ -70,6 +78,8 @@ def check_reference(name: str) -> None:
         raise ValueError("the master key cannot be used as a credential")
     if name.lower().startswith(HOST_PREFIX):
         raise ValueError("the credentials of another host cannot be used")
+    if name.lower().startswith(PLUGIN_PREFIXES):
+        raise ValueError("the settings of plugins cannot be used as credentials")
 
 
 def load_master_key(secrets_dir: Path, data_dir: Path) -> bytes:
@@ -115,9 +125,9 @@ def derive_key(master: bytes, purpose: str) -> bytes:
 class SecretVault:
     """Encrypted, writable secret storage for values entered through the web UI."""
 
-    def __init__(self, directory: Path, master_key: bytes) -> None:
+    def __init__(self, directory: Path, master_key: bytes, purpose: str = "vault") -> None:
         self._dir = directory
-        self._fernet = Fernet(base64.urlsafe_b64encode(derive_key(master_key, "vault")))
+        self._fernet = Fernet(base64.urlsafe_b64encode(derive_key(master_key, purpose)))
 
     def _path(self, name: str) -> Path:
         _check_name(name)
@@ -146,6 +156,33 @@ class SecretVault:
     def delete(self, name: str) -> None:
         self._path(name).unlink(missing_ok=True)
 
+    def has(self, name: str) -> bool:
+        return self._path(name).is_file()
+
+
+class PluginSecrets:
+    """The secret settings of one plugin, such as an API key. Each plugin has a directory and a
+    key of its own, so an entry copied to another plugin cannot be read there. Core gives each
+    plugin only the one with its own id, and checks the names against its manifest."""
+
+    def __init__(self, directory: Path, master_key: bytes, plugin_id: str) -> None:
+        if not _PLUGIN_ID_RE.match(plugin_id):
+            raise ValueError("invalid plugin id")
+        self.plugin_id = plugin_id
+        self._vault = SecretVault(directory / plugin_id, master_key, f"plugin-vault:{plugin_id}")
+
+    def get(self, name: str) -> SecretValue | None:
+        return self._vault.get(name)
+
+    def put(self, name: str, value: str) -> None:
+        self._vault.put(name, value)
+
+    def delete(self, name: str) -> None:
+        self._vault.delete(name)
+
+    def has(self, name: str) -> bool:
+        return self._vault.has(name)
+
 
 def move_old_vault(data_dir: Path) -> None:
     """Hosts were called targets before 0.1.11. Migration 0008 renames the references
@@ -169,6 +206,9 @@ class SecretStore:
 
     def get(self, name: str) -> SecretValue:
         _check_name(name)
+        if name.lower().startswith(PLUGIN_PREFIXES):
+            # By no route: a Docker secret or a variable with such a name would pass for one.
+            raise SecretNotFoundError(name)
         path = self._dir / name
         if path.is_file():
             return SecretValue(path.read_text(encoding="utf-8").rstrip("\n"))

@@ -12,7 +12,12 @@
   <div><label for="f-{{ name }}">{{ f.label }}{% if f.required %} <span class="req">*</span>{% endif %}</label>
     {% if f.help %}<p class="help" id="h-{{ name }}">{{ f.help }}</p>{% endif %}</div>
   {% set attrs %}id="f-{{ name }}" name="{{ name }}"{% if f.help %} aria-describedby="h-{{ name }}"{% endif %}{% endset %}
-  {% if not can_write %}<span>{% if f.type == 'bool' %}{{ 'yes' if value else 'no' }}{% elif value is none or value == '' %}<span class="muted">none</span>{% else %}{{ f.choices.get(value, value) }}{% endif %}</span>
+  {% if f.is_secret %}{% set is_set = f.name in secrets_set %}
+    {% if not can_write %}<span>{% if is_set %}set{% else %}<span class="muted">not set</span>{% endif %}</span>
+    {% else %}<div><input type="password" {{ attrs }} value="" autocomplete="new-password" maxlength="{{ f.max_length }}" placeholder="{{ 'Set. Leave empty to keep it' if is_set else f.placeholder }}">
+      {%- if is_set %}<label class="inline"><input type="checkbox" name="clear-{{ f.name }}"> Clear</label>{% endif %}
+      <p class="help">Stored encrypted, and only this plugin can read it. It is never shown again.</p></div>{% endif %}
+  {% elif not can_write %}<span>{% if f.type == 'bool' %}{{ 'yes' if value else 'no' }}{% elif value is none or value == '' %}<span class="muted">none</span>{% else %}{{ f.choices.get(value, value) }}{% endif %}</span>
   {% elif f.type == 'bool' %}<input type="checkbox" {{ attrs }}{% if value %} checked{% endif %}>
   {% elif f.type == 'select' %}<select {{ attrs }}>{% for key, label in f.choices.items() %}<option value="{{ key }}"{% if key == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select>
   {% else %}{% if f.presets %}<div>{% endif %}<input type="{{ 'number' if f.type == 'number' else 'text' }}" {{ attrs }} value="{{ '' if value is none else value }}" placeholder="{{ f.placeholder }}" autocomplete="off"{% if f.required %} required{% endif %}{% if f.min is not none %} min="{{ f.min }}"{% endif %}{% if f.max is not none %} max="{{ f.max }}"{% endif %}>

@@ -358,7 +358,12 @@ class NasPlugin(Plugin):
 
 def test_os_type_from_a_plugin(client: TestClient) -> None:
     c, rt = client, _runtime(client)
-    assert {k["id"] for k in c.get("/api/os-types").json()} == {"linux", "windows", "proxmox"}
+    assert {k["id"] for k in c.get("/api/os-types").json()} == {
+        "linux",
+        "windows",
+        "proxmox",
+        "nginx_proxy_manager",
+    }
     rt.plugins.plugins["nas"] = LoadedPlugin(NasPlugin(None), "test", set())  # type: ignore[arg-type]
     form = c.get("/hosts/new").text
     assert "Storage box settings" in form and 'name="nas.token"' in form
