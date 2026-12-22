@@ -30,8 +30,9 @@ from majakka.core.plugins import (
 )
 
 from .cves import Cves
-from .install import Group, Installation
+from .install import Change, Group, Installation
 from .state import HostState, size
+from .upgrade import MODES, Preview
 
 ALL = ""  # the choice "All hosts"
 ON = " on "  # between the package and the host, in what a user selects
@@ -96,6 +97,19 @@ def _link(host: Host, note: str = "", logo: bool = False) -> Cell:
     """To the page about the host."""
     href = f"/plugins/apt/hosts/{quote(host.id, safe='')}"
     return Cell(text=host.name, note=note, href=href, os_logo=host.id if logo else "")
+
+
+def is_proxmox(host: Host) -> bool:
+    """Proxmox VE must always be upgraded with full-upgrade."""
+    family = str(host.facts.get("os_family", "")).lower()
+    return family == "proxmox" or _system(host).startswith("Proxmox")
+
+
+def _available(update: PendingUpdate) -> Cell | str:
+    """The new version, linked to its changelog if apt knows where that is."""
+    version = update.available_version or ""
+    href = str(update.metadata.get("changelog", ""))
+    return Cell(text=version, href=href, note="") if version and href else version
 
 
 def _kind(update: PendingUpdate) -> Cell | str:
@@ -240,7 +254,7 @@ def _host_row(
         return [
             _link(host, logo=True),
             _dot(HealthStatus.UNKNOWN, "Not read yet"),
-            *[None] * (10 if cves else 8),
+            *[None] * (12 if cves else 10),
             check,
         ]
     sizes = Counter(size(u) for u in s.updates)
@@ -260,8 +274,32 @@ def _host_row(
         else _dot(HealthStatus.OK, "No restart is needed"),
         pro.get(s.pro if _system(host).startswith("Ubuntu ") else "", Cell(text="")),
         len(s.packages),
+        *_upgrade_buttons(host, s),
         check,
     ]
+
+
+def _upgrade_buttons(host: Host, s: HostState) -> list[Button]:
+    """To see what apt upgrade or full-upgrade would do, and then to do it."""
+    found = []
+    for mode, name in MODES.items():
+        label = f"{name} on {host.name}: see what it would do first"
+        note = ""
+        if not s.updates:
+            note = "There are no updates"
+        elif mode == "upgrade" and is_proxmox(host):
+            note = "Proxmox VE hosts always use full-upgrade"
+        found.append(
+            Button(
+                action="preview",
+                label=label,
+                icon="upgrade" if mode == "upgrade" else "upgrade_full",
+                params={"host": host.id, "mode": mode},
+                disabled=bool(note),
+                note=note,
+            )
+        )
+    return found
 
 
 def _chosen(
@@ -315,7 +353,7 @@ def overview(
             *("Host", "Status", "Security"),
             *(CVE_LEVELS.values() if cves else []),
             *SIZES.values(),
-            *("Restart", "Ubuntu Pro", "Installed", ""),
+            *("Restart", "Ubuntu Pro", "Installed", "", "", ""),
         ],
         keys=[label[h.id] for h, _ in rows],
         rows=[_host_row(h, s, cves, now) for h, s in rows],
@@ -389,13 +427,13 @@ def updates(
             *(["CVEs"] if cves else []),
             *("Host", ""),
         ],
-        fixed=["Type", "Host"] if cves else [],
+        fixed=["Package", "Installed", "Available", "Type", "Host"] if cves else [],
         keys=[f"{u.package}{ON}{label[h.id]}" for u, h in found],
         rows=[
             [
                 u.package,
                 u.current_version,
-                u.available_version,
+                _available(u),
                 _kind(u),
                 *([_fixes(u, cves)] if cves else []),
                 _link(h),
@@ -480,7 +518,7 @@ def packages(
             [
                 p.name,
                 p.version,
-                u.available_version if u else Cell(text=""),
+                _available(u) if u else Cell(text=""),
                 _kind(u) if u else Cell(text=""),
                 *([_fixes(u, cves) if u else Links(links=[])] if cves else []),
                 "as a dependency" if p.auto else "on request",
@@ -695,3 +733,84 @@ def _outcome(g: Group, heading: str, names: dict[str, str]) -> list[Block]:
         columns = ["Package", "Installed now", "Will be installed", "Reason"]
         blocks.append(Table(columns=columns, rows=rows))
     return blocks
+
+
+# ------------------------------------------------------------------ upgrade with a preview
+def upgrade_gone() -> PanelContent:
+    text = "There is no such preview: Majakka may have restarted. Start again in By Host."
+    return PanelContent(blocks=[Text(text=text)])
+
+
+def _changes(found: list[Change], *, new: bool = False) -> Table:
+    columns = ["Package", "Version"] if new else ["Package", "Installed now", "Will be installed"]
+    rows = [[c.name, c.new] if new else [c.name, c.old, c.new] for c in found]
+    return Table(columns=columns, rows=rows, search=len(rows) > 20, page_size=PAGE)
+
+
+def upgrade_preview(preview: Preview, working: list[Text]) -> PanelContent:
+    """What apt upgrade or full-upgrade would do on a host, to confirm or cancel."""
+    host, name = preview.host, MODES[preview.mode]
+    here = {"host": host.id, "mode": preview.mode}
+    cancel = Button(action="cancel", label="Cancel", params=here)
+    again = Button(action="preview", label="Simulate again", params=here)
+    if preview.step == "simulating":
+        text = f"Finding out what {name} would do on {host.name}..."
+        return PanelContent(blocks=[Text(text=text), Buttons(items=[cancel])], reload_seconds=2)
+    if preview.step == "failed":
+        problem = Text(
+            heading=f"{name} on {host.name}", text=preview.problem, status=HealthStatus.CRITICAL
+        )
+        return PanelContent(blocks=[problem, Buttons(items=[again, cancel])])
+    if preview.step == "started":
+        job = Cell(text="Show the job", href=f"/jobs/{preview.job}")
+        started = Text(heading=f"{name} on {host.name}", text="It has started.")
+        return PanelContent(blocks=[started, Table(columns=["Job"], rows=[[job]])])
+    blocks: list[Block] = [*working]
+    upgraded, new = preview.upgraded, preview.new
+    if preview.nothing:
+        blocks.append(
+            Text(
+                heading=f"{name} on {host.name}",
+                text="There is nothing to do.",
+                status=HealthStatus.OK,
+            )
+        )
+    else:
+        parts = [_count(len(upgraded), "package") + " upgraded"]
+        if new:
+            parts.append(_count(len(new), "new package") + " installed")
+        if preview.removed:
+            parts.append(_count(len(preview.removed), "package") + " removed")
+        text = f"This is a simulation: nothing has changed yet. It would have {', '.join(parts)}."
+        blocks.append(Text(heading=f"{name} on {host.name}", text=text))
+    if preview.removed:
+        text = f"These packages would be removed: {', '.join(preview.removed)}."
+        blocks.append(Text(text=text, status=WARNING))
+    if preview.kept:
+        text = f"Kept back, as they need more than an upgrade: {', '.join(preview.kept)}."
+        if not is_proxmox(host):
+            text += " apt full-upgrade would install them."
+        blocks.append(Text(text=text, status=HealthStatus.UNKNOWN))
+    if upgraded:
+        blocks += [Text(heading="Upgraded", text=""), _changes(upgraded)]
+    if new:
+        blocks += [Text(heading="Newly installed", text=""), _changes(new, new=True)]
+    if preview.removed:
+        blocks += [
+            Text(heading="Removed", text=""),
+            Table(columns=["Package"], rows=[[n] for n in preview.removed]),
+        ]
+    buttons = [again, cancel]
+    if not preview.nothing:
+        confirm = Button(
+            action="apply",
+            label=f"Run {name} on {host.name}",
+            params=here,
+            confirm=f"Run {name} on {host.name} now?"
+            + (f" It removes {len(preview.removed)} package(s)." if preview.removed else ""),
+            danger=bool(preview.removed),
+        )
+        buttons.insert(0, confirm)
+    taken = preview.at.strftime("%H:%M:%S UTC")
+    blocks += [Buttons(items=buttons), Text(text=f"Simulated at {taken}.", hint=True)]
+    return PanelContent(blocks=blocks)

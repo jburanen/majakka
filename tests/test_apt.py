@@ -958,12 +958,11 @@ def test_links_in_a_cell() -> None:
     assert [len(r[1][0].links) for r in table_page(table, 0, {"sort.0": "+A"}).rows] == [5, 0]
     table = table.model_copy(update={"search": True})
     assert [r[1][0].links for r in table_page(table, 0, {"search.0": "l4"}).rows] == [many]
-    # Two lines: two links, or one and the others folded.
+    # All of them, side by side: the browser folds what does not fit on two lines.
     cell = templates.env.get_template("_panel_content.html").make_module({"content": None}).cell
-    for n, folded in ((1, ""), (2, ""), (5, "4 more")):
-        html = str(cell(Links(links=many[:n])))
-        shown = html.split("<details")[0].count("<a ")
-        assert (shown, html.partition("<summary>")[2][:6]) == (min(n, 2) if n <= 2 else 1, folded)
+    html = str(cell(Links(links=many)))
+    assert html.count("<a ") == 5 and "data-clamp" in html
+    assert '<button type="button" class="link links-toggle" aria-expanded="false" hidden>' in html
     with pytest.raises(ValueError):
         Link(text="x", href="javascript:alert(1)")
     with pytest.raises(ValueError):
@@ -1068,3 +1067,85 @@ def test_data_columns_only_with_data(client: TestClient) -> None:
     assert client.post("/plugins/apt/settings", data=form).status_code == 200
     hosts = client.get("/hosts").text
     assert ">Patches<" not in hosts and ">Crit<" not in hosts
+
+
+# ------------------------------------------------------------------ upgrades with a preview
+SIMULATED = """Reading package lists...
+The following packages will be REMOVED:
+  old-tool
+The following NEW packages will be installed:
+  libnew1
+The following packages will be upgraded:
+  curl
+Inst curl [8.5.0-1] (8.5.0-2 Debian:13/stable [amd64])
+Inst libnew1 (1.0-1 Debian:13/stable [amd64])
+Remv old-tool [2.0]
+Conf curl (8.5.0-2 Debian:13/stable [amd64])
+"""
+
+
+def _previewed(client: TestClient) -> None:
+    tasks = _plugin(client)._previews._tasks
+
+    async def wait() -> None:
+        for task in list(tasks):
+            await task
+
+    client.portal.call(wait)  # type: ignore[union-attr]
+
+
+def test_upgrade_with_a_preview(client: TestClient, host: FakeHost) -> None:
+    _read(client)
+    hosts = _panel(client, "pending")
+    assert 'data-action="preview"' in hosts and "apt full-upgrade on t1.example.lan" in hosts
+    host.answers["--simulate dist-upgrade"] = CommandResult(0, SIMULATED, "")
+    body = _press(client, "pending", "preview", host="t1", mode="full").json()
+    assert body["ok"] and body["href"] == "/plugins/apt/pages/upgrade?host=t1&mode=full"
+    assert host.changes == ["--simulate dist-upgrade"]  # nothing has changed
+    _previewed(client)
+    assert client.get(body["href"]).status_code == 200
+    page = html.unescape(re.sub(r"<[^>]+>", " ", _panel(client, "upgrade", host="t1", mode="full")))
+    page = " ".join(page.split())
+    assert "It would have 1 package upgraded, 1 new package installed, 1 package removed." in page
+    assert "These packages would be removed: old-tool." in page
+    assert "curl 8.5.0-1 8.5.0-2" in page and "libnew1 1.0-1" in page
+    done = _job(client, "upgrade", "apply", host="t1", mode="full")
+    assert done["ok"] and host.changes[-1] == "dist-upgrade"
+    again = _press(client, "upgrade", "apply", host="t1", mode="full").json()
+    assert not again["ok"] and "Simulate it again" in again["toast"]["message"]
+    assert "It has started." in _panel(client, "upgrade", host="t1", mode="full")
+    gone = _panel(client, "upgrade", host="t1", mode="upgrade")
+    assert "There is no such preview" in gone
+    cancel = _press(client, "upgrade", "cancel", host="t1", mode="full").json()
+    assert cancel["ok"] and cancel["href"] == "/plugins/apt"
+
+
+def test_proxmox_always_uses_full_upgrade(client: TestClient, host: FakeHost) -> None:
+    _is(client, "Proxmox VE 9.1.2")
+    t1 = _read(client)
+    assert "Proxmox VE hosts always use full-upgrade" in _panel(client, "pending")
+    body = _press(client, "pending", "preview", host="t1", mode="upgrade").json()
+    assert not body["ok"] and host.changes == []
+    plugin = _plugin(client)
+    result = client.portal.call(plugin.run_action, "apply", t1, {"mode": "upgrade"})  # type: ignore[union-attr]
+    assert result.ok and host.changes == ["dist-upgrade"]
+    # Single packages are still only those.
+    client.portal.call(plugin.run_action, "apply", t1, {"mode": "upgrade", "packages": "curl"})  # type: ignore[union-attr]
+    assert host.changes[-1] == "install --only-upgrade --no-remove -- curl"
+
+
+def test_versions_link_to_their_changelogs(client: TestClient, host: FakeHost) -> None:
+    address = (
+        "https://metadata.ftp-master.debian.org/changelogs//main/c/curl/curl_8.5.0-2_changelog"
+    )
+    host.answers["--print-uris"] = CommandResult(0, f"curl '{address}'\nopenssl 'file:///x'\n", "")
+    _read(client)
+    updates = _panel(client, "updates")
+    assert f'<a href="{address}" target="_blank" rel="noopener">8.5.0-2</a>' in updates
+    assert ">3.0.13-2<" in updates  # not on the web: no link
+    head = re.findall(r'<th class="fixed"[^>]*data-column="([^"]+)"', updates)
+    assert {"Package", "Installed", "Available"} <= set(head) and "CVEs" not in head
+    # Kept for the same update, without asking again.
+    del host.answers["--print-uris"]
+    _read(client)
+    assert address in _panel(client, "updates")

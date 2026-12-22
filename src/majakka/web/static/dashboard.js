@@ -6,7 +6,13 @@
   const grid = document.getElementById("dashboard");
   const COLUMNS = 12;
   const MAX_ROWS = 20;
-  const TRACKS = 2; // of the grid, for each column and row: sizes go in steps of a half
+  const TRACKS = 6; // of the grid, for each column and row: sizes go in sixths
+  const STEP = 2; // tracks: users resize in thirds
+  const tracks = (size) => Math.round(size * TRACKS); // sizes are floats
+  // The next size in thirds from this many tracks, in a direction.
+  const nextStep = (now, direction) =>
+    direction > 0 ? Math.floor(now / STEP) * STEP + STEP * direction
+      : direction < 0 ? Math.ceil(now / STEP) * STEP + STEP * direction : now;
   const layoutForm = document.getElementById("layout-form");
   const csrf = grid.dataset.csrf;
   const panels = () => [...grid.querySelectorAll(":scope > .panel")];
@@ -19,11 +25,12 @@
   // ---------------------------------------------------------------- sizes
   // A panel keeps the width its user chose, but is drawn wider when that many
   // columns would be narrower than the plugin's minimum on this screen.
+  // gap: the space between two panels, which is their margins. row and column: one track.
   const metrics = () => {
     const style = getComputedStyle(grid);
-    const gap = parseFloat(style.columnGap);
+    const gap = -2 * parseFloat(style.marginLeft);
     const row = parseFloat(style.gridAutoRows);
-    return { gap, row, column: Math.max(1, (grid.clientWidth - gap * (COLUMNS * TRACKS - 1)) / (COLUMNS * TRACKS)) };
+    return { gap, row, column: Math.max(1, grid.clientWidth / (COLUMNS * TRACKS)) };
   };
   // A panel with graphs and no table never scrolls: the graphs shrink, and if that is not enough
   // the panel is drawn larger. Here is what it needs in pixels, with graphs of the usual and of
@@ -31,8 +38,8 @@
   // the usual graphs need. See drawCharts.
   const needs = new WeakMap();
   const columnsFor = (pixels, { gap, column }) =>
-    clamp(Math.ceil((pixels + gap) / (column + gap) - 0.001) / TRACKS, 1, COLUMNS);
-  const rowsFor = (pixels, { gap, row }) => Math.ceil((pixels + gap) / (row + gap) - 0.01) / TRACKS;
+    clamp(Math.ceil((pixels + gap) / column - 0.001) / TRACKS, 1, COLUMNS);
+  const rowsFor = (pixels, { gap, row }) => Math.ceil((pixels + gap) / row - 0.01) / TRACKS;
   const minColumns = (panel, m) =>
     columnsFor(Math.max(Number(panel.dataset.minWidth), needs.get(panel)?.minWidth ?? 0), m);
   const sizeOf = (panel) => `${panel.dataset.width} ${panel.dataset.height}`;
@@ -52,20 +59,20 @@
       rows.set(p, Math.min(rowsFor(p.getBoundingClientRect().height, m), MAX_ROWS));
       p.classList.remove("measuring-height");
     }
-    for (const [p, height] of rows) p.style.setProperty("--h", height * TRACKS);
+    for (const [p, height] of rows) p.style.setProperty("--h", tracks(height));
     const tops = new Map(low.map((p) => [p, Math.round(top(p))]));
     for (const p of low) {
       const beside = low.filter((other) => tops.get(other) === tops.get(p));
-      p.style.setProperty("--h", Math.max(...beside.map((other) => rows.get(other))) * TRACKS);
+      p.style.setProperty("--h", tracks(Math.max(...beside.map((other) => rows.get(other)))));
     }
     for (const p of panels().filter((one) => isAuto(one, "window"))) {
       const below = parseFloat(getComputedStyle(grid.parentElement).paddingBottom);
       const room = Math.floor(window.innerHeight - (top(p) + window.scrollY) - below);
-      const tracks = Math.floor((room + m.gap) / (m.row + m.gap));
-      p.style.setProperty("--h", Math.max(tracks, LOWEST * TRACKS));
+      const high = Math.floor((room + m.gap) / m.row);
+      p.style.setProperty("--h", Math.max(high, LOWEST * TRACKS));
       // The rest is less than a step of the grid. Nothing may be below it.
       const last = panels().every((other) => top(other) <= top(p));
-      if (last && tracks >= LOWEST * TRACKS) p.style.height = `${room}px`;
+      if (last && high >= LOWEST * TRACKS) p.style.height = `${room}px`;
     }
   };
   const fit = () => {
@@ -79,20 +86,21 @@
         && !p.classList.contains("resizing");
       const again = shrink && p.classList.contains("fitted");
       p.classList.toggle("fitted", shrink);
-      p.style.setProperty("--w", width * TRACKS);
-      p.style.setProperty("--h", Math.max(Number(p.dataset.height), rowsFor(needs.get(p)?.minHeight ?? 0, m)) * TRACKS);
+      p.style.setProperty("--w", tracks(width));
+      p.style.setProperty("--h", tracks(Math.max(Number(p.dataset.height), rowsFor(needs.get(p)?.minHeight ?? 0, m))));
       if (!shrink) continue;
       if (again && searching(p)) {
         p.style.setProperty("--w", drawn); // not narrower with every letter
       } else {
         p.classList.add("measuring");
-        const columns = Math.ceil((p.offsetWidth + m.gap) / (m.column + m.gap) - 0.001) / TRACKS;
+        const columns = Math.ceil((p.offsetWidth + m.gap) / m.column - 0.001) / TRACKS;
         p.classList.remove("measuring");
-        p.style.setProperty("--w", clamp(columns, minColumns(p, m), width) * TRACKS);
+        p.style.setProperty("--w", tracks(clamp(columns, minColumns(p, m), width)));
       }
-      p.style.setProperty("--h", Math.ceil((p.offsetHeight + m.gap) / (m.row + m.gap) - 0.001));
+      p.style.setProperty("--h", Math.ceil((p.offsetHeight + m.gap) / m.row - 0.001));
     }
     fitHeights(m);
+    for (const p of panels()) foldLinks(p); // the width of their column may have changed
   };
   // Of the page too: what is above the panels, such as a message, can go away.
   const watchSizes = () => {
@@ -113,6 +121,36 @@
     if ("fit" in panel.dataset) panel.dataset.chosen = ""; // the usual size too, without fitting
     fit();
   };
+
+  // ---------------------------------------------------------------- links with scores
+  // Up to two lines of them. With more, only the first line, and a toggle on the second.
+  const foldLinks = (within) => {
+    for (const box of within.querySelectorAll("[data-clamp]")) {
+      const items = [...box.querySelectorAll(":scope > .scored")];
+      const toggle = box.querySelector(":scope > .links-toggle");
+      for (const item of items) item.hidden = false;
+      toggle.hidden = true;
+      if (box.dataset.open === "true") {
+        [toggle.hidden, toggle.textContent] = [false, "Show less"];
+        toggle.setAttribute("aria-expanded", "true");
+        continue;
+      }
+      const tops = [...new Set(items.map((item) => item.offsetTop))];
+      if (tops.length <= 2 || !box.offsetParent) continue; // fits, or not shown now
+      const first = items.filter((item) => item.offsetTop === tops[0]).length;
+      for (const item of items.slice(first)) item.hidden = true;
+      [toggle.hidden, toggle.textContent] = [false, `${items.length - first} more`];
+      toggle.setAttribute("aria-expanded", "false");
+    }
+  };
+  grid.addEventListener("click", (e) => {
+    const toggle = e.target.closest(".links-toggle");
+    if (!toggle) return;
+    const box = toggle.parentElement;
+    box.dataset.open = box.dataset.open === "true" ? "false" : "true";
+    foldLinks(box.parentElement);
+  });
+  window.addEventListener("majakka:columns", () => panels().forEach(foldLinks));
 
   // ---------------------------------------------------------------- charts
   const SVG = "http://www.w3.org/2000/svg";
@@ -668,6 +706,7 @@
       const contents = await response.text(); // rendered and escaped by the server
       if (outdated()) return;
       const open = [...body.querySelectorAll("details")].map((d) => d.open);
+      const unfolded = [...body.querySelectorAll("[data-clamp]")].map((b) => b.dataset.open);
       const scroll = body.scrollTop;
       const restore = keepInputs(panel, body);
       const segment = body.contains(document.activeElement) && document.activeElement.dataset.segment;
@@ -691,6 +730,8 @@
       loaded.add(panel);
       if ("fit" in panel.dataset) fit();
       body.querySelectorAll("details").forEach((d, i) => (d.open = open[i] ?? false));
+      body.querySelectorAll("[data-clamp]").forEach((b, i) => { if (unfolded[i]) b.dataset.open = unfolded[i]; });
+      foldLinks(body);
       drawCharts(panel);
       if (segment) body.querySelector(`button[data-segment="${CSS.escape(segment)}"]`)?.focus({ preventScroll: true });
       body.scrollTop = scroll;
@@ -952,7 +993,8 @@
       scrollAtEdge(m);
       const w = box.width + m.clientX + window.scrollX - x;
       const h = box.height + m.clientY + window.scrollY - y;
-      resize(panel, Math.round((w + gap) / (column + gap)) / TRACKS, Math.round((h + gap) / (row + gap)) / TRACKS);
+      const snap = (pixels, track) => Math.round((pixels + gap) / (track * STEP)) * STEP / TRACKS;
+      resize(panel, snap(w, column), snap(h, row));
     }, () => {
       if (!moved && !chosen) { // a click: it stays as it was
         [panel.dataset.width, panel.dataset.height] = before.split(" ");
@@ -970,8 +1012,8 @@
     if (!step || !e.target.matches(".panel-resize")) return;
     const panel = e.target.closest(".panel");
     startAtDrawn(panel);
-    resize(panel, (Number(panel.style.getPropertyValue("--w")) + step[0]) / TRACKS,
-      (Number(panel.style.getPropertyValue("--h")) + step[1]) / TRACKS);
+    const now = (name) => Number(panel.style.getPropertyValue(name));
+    resize(panel, nextStep(now("--w"), step[0]) / TRACKS, nextStep(now("--h"), step[1]) / TRACKS);
     saveSize(panel, 400);
     e.preventDefault();
   });

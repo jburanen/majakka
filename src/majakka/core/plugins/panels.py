@@ -19,6 +19,19 @@ from majakka.core.plugins.fields import FieldType, InputField, check_fields
 
 GRID_COLUMNS = 12
 MAX_ROWS = 20
+# Sizes are in sixths of a column or row, so halves and thirds both fit. Users resize in thirds.
+GRID_STEPS = 6
+
+
+def on_grid(size: float) -> float:
+    """A size in sixths. Raises ValueError for one between them."""
+    steps = round(size * GRID_STEPS)
+    if abs(size * GRID_STEPS - steps) > 1e-3:  # also "2.33333", as pages write it
+        raise ValueError("a size goes in steps of a sixth, such as 2, 2.5 or 2.3333")
+    return steps / GRID_STEPS
+
+
+GridSize = Annotated[float, AfterValidator(on_grid)]
 MAX_SELECTED = 5000  # rows of a table
 MAX_POINTS = 1000  # of a graph
 MAX_SERIES = 8  # the chart palette has eight colours that stay distinguishable
@@ -50,9 +63,9 @@ class PanelSpec(_Strict):
     # The panel is never drawn narrower than this many pixels (or the whole
     # dashboard, when the window itself is narrower).
     min_width: int = Field(default=240, ge=120, le=1200)
-    # Size when first added: columns out of 12, and rows of about 5 rem. Halves work too.
-    width: float = Field(default=4, ge=1, le=GRID_COLUMNS, multiple_of=0.5)
-    height: float = Field(default=3, ge=1, le=MAX_ROWS, multiple_of=0.5)
+    # Size when first added: columns out of 12, and rows of about 5 rem. Halves and thirds work too.
+    width: GridSize = Field(default=4, ge=1, le=GRID_COLUMNS)
+    height: GridSize = Field(default=3, ge=1, le=MAX_ROWS)
     # At this size, shrink the panel to what its content needs. A user who resizes it gets
     # exactly the size they choose, the usual one too, until they double-click to fit again.
     # The other two keep the width, and are only for the pages of the plugin: on the dashboard,
@@ -234,6 +247,7 @@ ButtonIcon = Literal[
     "stop",
     "stop_now",
     "upgrade",
+    "upgrade_full",
 ]
 
 

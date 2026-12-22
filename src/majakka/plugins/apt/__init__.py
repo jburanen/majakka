@@ -15,6 +15,7 @@ from collections.abc import AsyncIterator, Iterable
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from typing import Any
+from urllib.parse import urlencode
 
 from majakka.core.models import Host, PatchOptions, PatchResult, PendingUpdate
 from majakka.core.plugins import (
@@ -39,14 +40,19 @@ from .cves import PREFIX, Cves
 from .install import Installation, Installer
 from .state import (
     LOCALE,
+    MAX_CHANGELOGS,
     READ_COMMAND,
     HostState,
+    changelog_command,
     package_names,
     parse,
+    parse_changelogs,
     quoted,
     removals,
     summary,
 )
+from .upgrade import MODES as UPGRADES
+from .upgrade import Previews
 
 # Waits for another apt that is busy. Keeps configuration files that were changed, as
 # nobody is there to answer dpkg's question.
@@ -148,12 +154,12 @@ class AptPlugin(Plugin):
         short_name="apt",
         long_name="Apt Packages",
         icon='<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9"/>',
-        version="0.3.19",
+        version="0.3.20",
         author="Majakka contributors",
         source_url="https://github.com/jburanen/majakka/tree/main/src/majakka/plugins/apt",
         description="Find, install, update and remove packages with apt over SSH.",
         tier=PluginTier.CORE,
-        api_version="7.8",
+        api_version="7.10",
         uses_hosts=True,
         default_tag="apt",
         refresh=RefreshSpec(action="list"),  # no apt-get update: that is up to the user
@@ -228,8 +234,14 @@ class AptPlugin(Plugin):
             ActionSpec(short_name="search", name="Search for apt packages", uses_hosts=True),
             ActionSpec(short_name="plan", name="See what apt would install", uses_hosts=True),
             ActionSpec(short_name="cancel", name="Cancel before anything is installed"),
+            ActionSpec(
+                short_name="preview", name="See what an apt upgrade would do", uses_hosts=True
+            ),
         ],
-        pages=[PageSpec(id="install", title="Install packages")],
+        pages=[
+            PageSpec(id="install", title="Install packages"),
+            PageSpec(id="upgrade", title="Upgrade", about="host"),
+        ],
         panels=[
             _overview(
                 "types",
@@ -266,7 +278,7 @@ class AptPlugin(Plugin):
                 width=_TABLE_WIDTH,
                 height=2.5,
                 shares=TABLES,
-                actions=["check", "search"],
+                actions=["check", "search", "preview"],
             ),
             _panel(
                 "updates",
@@ -287,6 +299,14 @@ class AptPlugin(Plugin):
                 page="install",
             ),
             _panel(
+                "upgrade",
+                "What would change",
+                "What apt upgrade or full-upgrade would do on one host, to confirm or cancel.",
+                10,
+                *("preview", "apply", "cancel"),
+                page="upgrade",
+            ),
+            _panel(
                 "host",
                 "Packages",
                 "The packages on one host, and their updates.",
@@ -303,6 +323,7 @@ class AptPlugin(Plugin):
         self._locks: dict[str, asyncio.Lock] = {}  # by host id: one at a time
         self._working: dict[str, str] = {}  # host id -> what is going on
         self._installer = Installer(lambda host: self.ctx.transports.open(host), ctx.logger)
+        self._previews = Previews(self._simulate, ctx.logger)
         self._cves = Cves(ctx, self._with_cves, self._enrich_all)
 
     async def setup(self) -> None:
@@ -320,6 +341,7 @@ class AptPlugin(Plugin):
 
     async def teardown(self) -> None:
         self._installer.close()
+        self._previews.close()
         await self._cves.close()
 
     # ------------------------------------------------------------------ hosts
@@ -359,6 +381,7 @@ class AptPlugin(Plugin):
         old, now = self._state(host), datetime.now(UTC)
         checked_at = now if checked else old.checked_at if old else None
         state = parse(result.stdout, host.connection.address, now, checked_at)
+        await self._changelogs(t, state, old)
         self._states[host.id] = state
         try:
             await self.ctx.cache.set(host.id, state.model_dump(mode="json"))
@@ -367,6 +390,39 @@ class AptPlugin(Plugin):
         self._cves.look(host, self._states.values)
         await self._enrich(host, state)
         return state
+
+    async def _changelogs(self, t: Any, state: HostState, old: HostState | None) -> None:
+        """Where the changelog of each update is: from before if it is the same update, or else
+        from apt. Without them, the versions are not links."""
+        known = {
+            (u.package, u.available_version): u.metadata["changelog"]
+            for u in (old.updates if old else [])
+            if u.metadata.get("changelog")
+        }
+        missing = []
+        for u in state.updates:
+            if found := known.get((u.package, u.available_version)):
+                u.metadata["changelog"] = found
+            else:
+                missing.append(u)
+        if not missing:
+            return
+        try:
+            names = [u.package for u in missing[:MAX_CHANGELOGS]]
+            result = await t.run(changelog_command(names), timeout=120)
+            found = parse_changelogs(result.stdout)
+        except Exception as exc:  # noqa: BLE001 - only links are missing
+            self.ctx.logger.info("apt.changelogs_unknown", error=repr(exc))
+            return
+        for u in missing:
+            if address := found.get(u.package):
+                u.metadata["changelog"] = address
+
+    async def _simulate(self, host: Host, command: str) -> tuple[bool, str, str]:
+        """For a preview of an upgrade."""
+        async with self._connect(host, "simulating an upgrade") as t:
+            res = await self._apt(t, command, dry_run=True)
+        return res.ok, res.stdout, res.stderr
 
     async def _enrich(self, host: Host, state: HostState) -> None:
         cves = self._cves if self._with_cves() else None
@@ -410,6 +466,8 @@ class AptPlugin(Plugin):
                 raise ValueError("No packages given.")
         except ValueError as exc:
             return PatchResult(host_id=host.id, success=False, error=str(exc))
+        if mode == "upgrade" and not wanted and pages.is_proxmox(host):
+            mode = "full"  # never "apt upgrade" on Proxmox VE
         async with self._connect(host, "installing updates") as t:
             before = await self._read(t, host)
             if wanted or mode == "security":
@@ -568,6 +626,11 @@ class AptPlugin(Plugin):
         if panel_id == "install":
             found = self._installer.get(view.get("id", ""))
             return pages.installation(found) if found else pages.gone()
+        if panel_id == "upgrade":
+            preview = self._previews.get(view.get("host", ""), view.get("mode", ""))
+            if preview is None:
+                return pages.upgrade_gone()
+            return pages.upgrade_preview(preview, self._in_progress([preview.host]))
         cves = self._cves if self._with_cves() else None
         hosts = await self._hosts()
         names = pages.labels(hosts)
@@ -596,6 +659,8 @@ class AptPlugin(Plugin):
         if panel_id == "install":
             return await self._continue(action, params)
         hosts = await self._hosts()
+        if action == "preview" or panel_id == "upgrade":
+            return await self._upgrade_step(hosts, action, params)
         if action == "search":
             return self._find(hosts, params)
         at = params.get("host", pages.ALL)
@@ -656,6 +721,36 @@ class AptPlugin(Plugin):
         if len(jobs) == 1:
             return ActionResult(message=f"{spec.name}: started on {where}.", job_id=jobs[0])
         return ActionResult(message=f"{spec.name}: started {len(jobs)} jobs on {where}.")
+
+    # ------------------------------------------------------------------ upgrades, see upgrade.py
+    async def _upgrade_step(
+        self, hosts: list[Host], action: str, params: dict[str, str]
+    ) -> ActionResult:
+        """A preview in By Host, and the buttons on its page."""
+        host = next((h for h in hosts if h.id == params.get("host")), None)
+        mode = params.get("mode", "")
+        if host is None or mode not in UPGRADES:
+            return ActionResult(ok=False, message="No such host or upgrade. Reload the page.")
+        page = f"/plugins/apt/pages/upgrade?{urlencode({'host': host.id, 'mode': mode})}"
+        if mode == "upgrade" and pages.is_proxmox(host):
+            return ActionResult(ok=False, message="Proxmox VE hosts always use full-upgrade.")
+        if action == "preview":
+            self._previews.start(host, mode)
+            return ActionResult(message="Simulating.", href=page)
+        if action == "cancel":
+            return ActionResult(message="Cancelled. Nothing has changed.", href="/plugins/apt")
+        preview = self._previews.get(host.id, mode)
+        if preview is None or preview.step != "ready" or preview.nothing:
+            return ActionResult(ok=False, message="Simulate it again first.")
+        preview.step = "started"  # at once: a second press must not start it again
+        try:
+            job = await self.ctx.start_job("apply", [host], {"mode": mode})
+        except BaseException:
+            preview.step = "ready"
+            raise
+        preview.job = job
+        name = f"{UPGRADES[mode]} on {host.name}"
+        return ActionResult(message=f"{name}: started.", job_id=job, href=f"/jobs/{job}")
 
     # ------------------------------------------------------------------ installing, see install.py
     def _find(self, hosts: list[Host], params: dict[str, str]) -> ActionResult:

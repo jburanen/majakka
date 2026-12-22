@@ -143,6 +143,32 @@ def parse(output: str, address: str, read_at: datetime, checked_at: datetime | N
     )
 
 
+# Where the changelog of the new version of each package is, as apt knows it from the Release
+# file of its repository. It only prints the address: nothing is downloaded.
+_CHANGELOGS = r"""
+for p in "$@"; do
+  u=$(timeout 10 apt-get changelog --print-uris "$p" 2>/dev/null </dev/null | head -n 1)
+  [ -z "$u" ] || printf '%s %s\n' "$p" "$u"
+done
+"""
+MAX_CHANGELOGS = 300  # packages at once
+
+
+def changelog_command(names: Iterable[str]) -> str:
+    return f"{LOCALE} sh -c {shlex.quote(_CHANGELOGS)} sh {quoted(names)}"
+
+
+def parse_changelogs(output: str) -> dict[str, str]:
+    """Package -> the address of its changelog. Only those on the web."""
+    found = {}
+    for line in output.splitlines():
+        name, _, address = line.strip().partition(" ")
+        address = address.strip().strip("'\"")
+        if SAFE_PACKAGE.match(name) and re.match(r"^https?://[^\s'\"<>]+$", address):
+            found[name] = address
+    return found
+
+
 def size(update: PendingUpdate) -> str:
     """How far an update goes: major, minor, patch, or other if the versions don't say.
 

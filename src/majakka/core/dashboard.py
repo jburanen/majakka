@@ -40,6 +40,7 @@ from majakka.core.plugins.panels import (
     Buttons,
     Cell,
     Chart,
+    GridSize,
     PanelContent,
     PanelSpec,
     Series,
@@ -153,8 +154,8 @@ DASHBOARD_TOO = (f"{CORE}/important_cves",)
 class PanelSize(BaseModel):
     """In the units of PanelSpec."""
 
-    width: float = Field(ge=1, le=GRID_COLUMNS, multiple_of=0.5)
-    height: float = Field(ge=1, le=MAX_ROWS, multiple_of=0.5)
+    width: GridSize = Field(ge=1, le=GRID_COLUMNS)
+    height: GridSize = Field(ge=1, le=MAX_ROWS)
     # A user chose this size, even if it is the usual one: PanelSpec.fit does not apply.
     chosen: bool = False
 
