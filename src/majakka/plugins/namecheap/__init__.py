@@ -162,7 +162,7 @@ class NamecheapPlugin(Plugin):
         short_name="namecheap",
         long_name="Namecheap DNS",
         icon=_ICON,
-        version="0.1.2",
+        version="0.1.3",
         author="Majakka contributors",
         source_url="https://github.com/jburanen/majakka/tree/main/src/majakka/plugins/namecheap",
         description="View, add, change and remove the public DNS records of the domains in a "
@@ -308,23 +308,27 @@ class NamecheapPlugin(Plugin):
                 "domains",
                 "Domains",
                 "The domains in the Namecheap account, whether they use Namecheap's DNS, and when "
-                "they expire. Click one for its records.",
+                "they expire. Click one for its records. A click on a part of Domain expiration "
+                "shows only those domains.",
                 min_width=420,
                 width=8,
                 height=6,
                 fit="window",
                 refresh_seconds=30,
                 actions=["read"],
+                shares=[pages.DUE],
             ),
             _panel(
                 "expiring",
                 "Domain expiration",
                 f"All domains. Without auto-renew: red if they expire within {pages.SOON} days, "
-                f"orange within {pages.LATER} days, yellow later. Green: with auto-renew.",
+                f"orange within {pages.LATER} days, yellow later. Green: with auto-renew. "
+                "A click on a part filters Domains.",
                 min_width=260,
                 width=4,
                 height=2,
                 refresh_seconds=60,
+                shares=[pages.DUE],
             ),
             _panel(
                 "account",
@@ -623,7 +627,10 @@ class NamecheapPlugin(Plugin):
         if panel_id == "domains":
             counts = {d: pages.count_types(h.hosts) for d, (h, _) in self._records.items()}
             problem = self._problems.get("", "") or self._paused()
-            return pages.domains(self._domains, counts, self._domains_read, problem, busy)
+            today, due = datetime.now(UTC).date(), view.get(pages.DUE, "")
+            return pages.domains(
+                self._domains, counts, self._domains_read, problem, busy, today, due
+            )
         if panel_id == "expiring":
             return pages.expiring(self._domains, datetime.now(UTC).date(), busy)
         try:

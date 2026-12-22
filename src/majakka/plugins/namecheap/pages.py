@@ -24,6 +24,7 @@ from majakka.core.plugins import (
     Series,
     Table,
     Text,
+    chosen_keys,
 )
 
 from .api import API_ACCESS, ENVIRONMENTS, MAX_KEY, MAX_USER, SITES, Domain, Host
@@ -142,6 +143,8 @@ def domains(
     read_at: datetime | None,
     problem: str,
     busy: bool,
+    today: date,
+    due: str = "",  # the key of the part chosen in the ring of Domain expiration, if any
 ) -> PanelContent:
     blocks: list[Block] = []
     if problem:
@@ -151,8 +154,10 @@ def domains(
         blocks.append(Buttons(items=[_refresh(read_at)]))
         blocks.append(Text(text="Reading the domains." if busy else "Not read yet."))
         return PanelContent(blocks=blocks, reload_seconds=2 if busy else None)
+    chosen = chosen_keys(due, KEYS)
+    shown = [d for d in found if chosen is None or KEYS[_part(d, today)] in chosen]
     rows: list[Row] = []
-    for d in found:
+    for d in shown:
         dns = (
             Cell(text="Namecheap", dot=True, status=OK)
             if d.our_dns
@@ -181,12 +186,14 @@ def domains(
         groups={"Records": types},
         hidden=["Locked"],
         rows=rows,
-        keys=[d.name for d in found],
+        keys=[d.name for d in shown],
         favorites=True,
         search=len(rows) > 10,
         tools=[_refresh(read_at)],
         page_size=PAGE,
-        empty="There are no domains in this account.",
+        empty="No domains in this part of Domain expiration."
+        if chosen is not None
+        else "There are no domains in this account.",
     )
     return PanelContent(blocks=[*blocks, table], reload_seconds=2 if busy else None)
 
@@ -195,12 +202,14 @@ SOON, LATER = 30, 90  # days: the two numbers of the expiring panel
 
 
 # The parts of the expiring ring, in order: label and colour.
-PARTS: list[tuple[str, ChartColor]] = [
-    (f"Within {SOON} days", "red"),
-    (f"{SOON + 1}-{LATER} days", "orange"),
-    (f"{LATER + 1}+ days", "yellow"),
-    ("Auto-renew", "green"),
+PARTS: list[tuple[str, str, ChartColor]] = [  # key, label, colour
+    ("soon", f"Within {SOON} days", "red"),
+    ("later", f"{SOON + 1}-{LATER} days", "orange"),
+    ("far", f"{LATER + 1}+ days", "yellow"),
+    ("renews", "Auto-renew", "green"),
 ]
+KEYS = [key for key, _, _ in PARTS]
+DUE = "due"  # the name in ``view`` of the part chosen in the ring, which filters the domains
 
 
 def _part(d: Domain, today: date) -> int:
@@ -227,9 +236,11 @@ def expiring(found: Sequence[Domain] | None, today: date, busy: bool) -> PanelCo
     chart = Chart(
         kind="ring",
         title="",
-        labels=[label for label, _ in PARTS],
+        labels=[label for _, label, _ in PARTS],
         series=[Series(name="Domains", values=[parts[n] for n in range(len(PARTS))])],
-        colors=[color for _, color in PARTS],
+        colors=[color for _, _, color in PARTS],
+        keys=KEYS,
+        filter=DUE,
     )
     return PanelContent(blocks=[chart])
 

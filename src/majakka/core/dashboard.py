@@ -25,7 +25,8 @@ from majakka.core.db import (
 )
 from majakka.core.host_use import HostUse
 from majakka.core.inventory import InventoryService
-from majakka.core.jobs import JobStatus, job_title
+from majakka.core.job_retention import JobRetention
+from majakka.core.jobs import JobStatus, job_plugin, job_title
 from majakka.core.links import MAX_LINKS, Link
 from majakka.core.logbook import ActivityLog, AuditLog
 from majakka.core.models import HealthStatus
@@ -40,6 +41,7 @@ from majakka.core.plugins.panels import (
     Buttons,
     Cell,
     Chart,
+    ChartColor,
     GridSize,
     PanelContent,
     PanelSpec,
@@ -48,6 +50,7 @@ from majakka.core.plugins.panels import (
     Stats,
     Table,
     Text,
+    chosen_keys,
 )
 from majakka.log import get_logger
 
@@ -56,6 +59,8 @@ log = get_logger(__name__)
 CORE = "_core"  # not a valid plugin id, so it can never clash with one
 DASHBOARD = "_dashboard"  # the page; others are in AvailablePanel.page
 HOSTS = "_hosts"  # the Hosts page
+JOBS = "_jobs"  # the Jobs page
+JOB_LIMIT = 1000  # the newest jobs that the Jobs page shows and counts
 PANEL_TIMEOUT = 10.0
 ACTION_TIMEOUT = 30.0
 MAX_PANELS = 100
@@ -157,6 +162,54 @@ HOST_PANELS = (
         refresh_seconds=60,
     ),
 )
+# On the Jobs page. A click on a part of a ring filters the table and the other rings.
+JOB_FILTERS = ("plugin", "host", "outcome", "by")
+JOB_RINGS = {
+    "plugin": (
+        "job_plugins",
+        "Jobs by plugin",
+        "The plugin that started each job, or Majakka Core.",
+    ),
+    "host": ("job_hosts", "Jobs by host", "The hosts of the jobs. A job counts for each of them."),
+    "outcome": ("job_outcomes", "Outcome", "Whether the jobs succeeded."),
+    "by": ("job_requesters", "Requested by", "Who or what started the jobs."),
+}
+JOB_PANELS = (
+    *(
+        PanelSpec(
+            id=panel_id,
+            title=title,
+            description=f"{text} A click on a part filters the jobs.",
+            min_width=240,
+            width=3,
+            height=2.5,
+            refresh_seconds=30,
+            shares=list(JOB_FILTERS),
+            dashboard=False,
+        )
+        for panel_id, title, text in JOB_RINGS.values()
+    ),
+    PanelSpec(
+        id="job_list",
+        title="Jobs",
+        description="The newest jobs, with search.",
+        min_width=480,
+        width=12,
+        height=6,
+        fit="window",
+        refresh_seconds=10,
+        shares=list(JOB_FILTERS),
+        dashboard=False,
+    ),
+)
+OUTCOME_COLORS: dict[str, ChartColor] = {
+    JobStatus.SUCCEEDED: "green",
+    JobStatus.PARTIAL: "orange",
+    JobStatus.FAILED: "red",
+    JobStatus.RUNNING: "blue",
+}
+NO_HOST, NOT_RECORDED, MAJAKKA = "No host", "Not recorded", "Majakka Core"
+
 # Panels of the Hosts page that are on the dashboard too until a user changes it.
 DASHBOARD_TOO = (f"{CORE}/important_cves",)
 
@@ -207,7 +260,13 @@ class AvailablePanel:
     def page(self) -> str:
         """The page that it is on. Those that a plugin has for each host count as one."""
         if self.source == CORE:
-            return HOSTS if self.spec in HOST_PANELS else DASHBOARD
+            return (
+                HOSTS
+                if self.spec in HOST_PANELS
+                else JOBS
+                if self.spec in JOB_PANELS
+                else DASHBOARD
+            )
         if self.spec.page:
             return f"{self.source}/pages/{self.spec.page}"
         return f"{self.source}/hosts" if self.spec.per_host else self.source
@@ -264,8 +323,10 @@ class DashboardService:
         audit: AuditLog,
         activity: ActivityLog,
         host_use: HostUse,
+        jobs_kept: JobRetention,
     ) -> None:
         self._db = db
+        self._jobs_kept = jobs_kept
         self._plugins = plugins
         self._inventory = inventory
         self._audit = audit
@@ -283,14 +344,14 @@ class DashboardService:
 
     def can_change(self, page: str) -> bool:
         """Always on pages of Majakka itself. The author decides about a plugin's pages."""
-        if page in (DASHBOARD, HOSTS):
+        if page in (DASHBOARD, HOSTS, JOBS):
             return True
         plugin = self._plugins.get(page.split("/")[0])
         return plugin is not None and plugin.manifest.customizable
 
     def panels(self, principal: Principal) -> dict[str, AvailablePanel]:
         """Every panel this user can see, on any page. Plugins that are not loaded have none."""
-        core = (*CORE_PANELS, LINKS_PANEL, *HOST_PANELS)
+        core = (*CORE_PANELS, LINKS_PANEL, *HOST_PANELS, *JOB_PANELS)
         found = [AvailablePanel(CORE, "Majakka Core", s) for s in core]
         for plugin_id, loaded in self._plugins.plugins.items():
             if principal.can_read(plugin_id):
@@ -305,7 +366,7 @@ class DashboardService:
 
         async def load() -> Any:
             if panel.source == CORE:
-                return await self._core_panel(panel.spec.id)
+                return await self._core_panel(panel.spec.id, view or {})
             plugin = self._plugins.plugins[panel.source].instance
             return await plugin.panel_view(panel.spec.id, defaults | (view or {}))
 
@@ -548,7 +609,9 @@ class DashboardService:
         await self._log(page, reset=True)
 
     # ------------------------------------------------------------------ built-in panels
-    async def _core_panel(self, panel_id: str) -> PanelContent:
+    async def _core_panel(self, panel_id: str, view: dict[str, str]) -> PanelContent:
+        if panel_id.startswith("job_"):
+            return await self._job_panel(panel_id, view)
         if panel_id == "overview":
             return await self._overview()
         if panel_id == "jobs":
@@ -618,6 +681,112 @@ class DashboardService:
             return PanelContent(blocks=[Text(text="No plugin reports updates yet.")])
         found = Counter({name: n for name, data in sums if (n := data.get("updates", 0))})
         return _ring(found, "updates", "No host has updates available.")
+
+    # ------------------------------------------------------------------ the Jobs page
+    async def _job_panel(self, panel_id: str, view: dict[str, str]) -> PanelContent:
+        async with self._db.session() as s:
+            query = select(JobRecord).order_by(JobRecord.created_at.desc()).limit(JOB_LIMIT)
+            jobs = [(j, self._job_parts(j)) for j in (await s.execute(query)).scalars()]
+        everything = {name: {v for _, parts in jobs for v in parts[name]} for name in JOB_FILTERS}
+        chosen = {
+            name: keys
+            for name in JOB_FILTERS
+            if (keys := chosen_keys(view.get(name, ""), everything[name])) is not None
+        }
+
+        def shown(skip: str = "") -> list[tuple[JobRecord, dict[str, list[str]]]]:
+            return [
+                (j, parts)
+                for j, parts in jobs
+                if all(set(parts[n]) & keys for n, keys in chosen.items() if n != skip)
+            ]
+
+        if panel_id == "job_list":
+            return await self._job_list([j for j, _ in shown()], len(jobs))
+        name = next(n for n, (i, _, _) in JOB_RINGS.items() if i == panel_id)
+        counts = Counter(v for _, parts in shown(skip=name) for v in parts[name])
+        if not counts:
+            return PanelContent(blocks=[Text(text="No jobs.")])
+        found = sorted(counts.items(), key=lambda c: (-c[1], c[0].lower()))
+        labels = [label for label, _ in found]
+        colors: list[ChartColor] = (
+            [OUTCOME_COLORS.get(label, "grey") for label in labels] if name == "outcome" else []
+        )
+        chart = Chart(
+            kind="ring",
+            title="",
+            unit="jobs",
+            labels=labels,
+            series=[Series(name="jobs", values=[n for _, n in found])],
+            keys=labels,
+            filter=name,
+            colors=colors,
+        )
+        return PanelContent(blocks=[chart])
+
+    def _job_parts(self, job: JobRecord) -> dict[str, list[str]]:
+        """What a job counts as in each ring."""
+        hosts = [
+            host.name if (host := self._inventory.get(h)) else str(h)
+            for h in job.params.get("hosts", [])
+        ]
+        return {
+            "plugin": [self._plugin_name(job)],
+            "host": hosts or [NO_HOST],
+            "outcome": [job.status],
+            "by": [job.requested_by or NOT_RECORDED],
+        }
+
+    def _plugin_name(self, job: JobRecord) -> str:
+        plugin_id = job_plugin(job)
+        if plugin_id is None:
+            return MAJAKKA
+        loaded = self._plugins.plugins.get(plugin_id)
+        return loaded.instance.manifest.long_name if loaded else plugin_id
+
+    async def _job_list(self, jobs: list[JobRecord], total: int) -> PanelContent:
+        days = await self._jobs_kept.retention_days()
+        note = f"Jobs are kept for {days} days." if days else "Jobs are kept forever."
+        if total == JOB_LIMIT:
+            note += f" The newest {JOB_LIMIT} are here."
+        rows = [
+            [
+                Cell(text=job_title(j), href=f"/jobs/{j.id}", note=j.id[:8]),
+                self._plugin_name(j),
+                Cell(
+                    text=j.status, status=JOB_STATUS.get(JobStatus(j.status), HealthStatus.UNKNOWN)
+                ),
+                self._hosts_of(j),
+                j.requested_by or NOT_RECORDED,
+                j.created_at,
+                j.finished_at,
+            ]
+            for j in jobs
+        ]
+        return PanelContent(
+            blocks=[
+                Table(
+                    columns=[
+                        "Job",
+                        "Plugin",
+                        "Status",
+                        "Hosts",
+                        "Requested by",
+                        "Created",
+                        "Finished",
+                    ],
+                    fixed=["Status", "Hosts", "Created", "Finished"],
+                    rows=rows,
+                    keys=[j.id for j in jobs],
+                    search=True,
+                    note=note,
+                    page_size=50,
+                    empty="No jobs match."
+                    if total
+                    else "No jobs yet. Run a workflow to start one.",
+                )
+            ]
+        )
 
     def _plugin_use(self) -> PanelContent:
         loaded = self._plugins.host_users()

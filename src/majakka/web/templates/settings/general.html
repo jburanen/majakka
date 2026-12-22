@@ -13,12 +13,6 @@
     <input id="f-subtitle" type="text" name="subtitle" maxlength="{{ max_title }}" value="{{ subtitle }}" placeholder="{{ default_subtitle }}" autocomplete="off" aria-describedby="h-subtitle">
   </div>
   <div class="setting">
-    <div><label for="f-hours">Session length</label>
-      <p class="help" id="h-hours">Hours until people sign in again. Directory group changes apply then. A shorter time
-        also ends sessions that are already older.</p></div>
-    <input id="f-hours" type="number" name="session_hours" min="1" max="{{ max_hours }}" value="{{ session_hours }}" required aria-describedby="h-hours">
-  </div>
-  <div class="setting">
     <div><label for="f-refresh">Host refresh</label>
       <p class="help" id="h-refresh">When to update the access, uptime and OS version of all hosts, as in crontab: <code>minute hour day month weekday</code>.
         <code>0 1 * * *</code> is daily at 1:00, <code>0 */6 * * *</code> every 6 hours. At least {{ min_minutes }} minutes apart.
@@ -31,25 +25,6 @@
     <select id="f-zone" name="time_zone" aria-describedby="h-zone">
       {% for z in time_zones %}<option value="{{ z }}" {% if z == time_zone %}selected{% endif %}>{{ z }}</option>{% endfor %}
     </select>
-  </div>
-  <div class="setting">
-    <div><label for="f-level">Log level</label>
-      <p class="help" id="h-level">What goes to the container log. Debug writes a lot. The audit log is not affected.</p></div>
-    <select id="f-level" name="log_level" aria-describedby="h-level">
-      {% for l in levels %}<option value="{{ l }}" {% if l == log_level %}selected{% endif %}>{{ l | capitalize }}</option>{% endfor %}
-    </select>
-  </div>
-  <div class="setting">
-    <div><label for="f-activity">Keep the activity log for (days)</label>
-      <p class="help" id="h-activity">What Majakka and its plugins did to your hosts. 0 keeps it forever. Older entries are deleted, also at once when you save a shorter time.</p></div>
-    <input id="f-activity" type="number" name="activity_days" min="0" max="{{ max_days }}" value="{{ activity_days }}" required aria-describedby="h-activity"
-      data-confirm-less="Delete the entries of the activity log that are older than the new limit?">
-  </div>
-  <div class="setting">
-    <div><label for="f-audit">Keep the audit log for (days)</label>
-      <p class="help" id="h-audit">Changes to Majakka itself, and sign-ins. 0 keeps it forever. Older entries are deleted, also at once when you save a shorter time.</p></div>
-    <input id="f-audit" type="number" name="audit_days" min="0" max="{{ max_days }}" value="{{ audit_days }}" required aria-describedby="h-audit"
-      data-confirm-less="Delete the entries of the audit log that are older than the new limit?">
   </div>
   <p class="actions"><button type="submit">Save</button></p>
 </form>

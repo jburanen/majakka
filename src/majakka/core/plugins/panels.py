@@ -321,6 +321,8 @@ class Table(_Strict):
     # One with ``last`` says when that was, in the browser's time zone, next to it. Users
     # without read-write access see that time, but not the button.
     tools: list[Button] = Field(default_factory=list)
+    # A short hint after the search box and the tools, such as how long the rows are kept.
+    note: str = Field(default="", max_length=200)
     # A star at the start of each row, which users click to mark it as a favorite. Each user's
     # favorites stay at the top, in the order of the sort, wherever they are in ``rows``. Needs
     # ``keys``: they are what is kept. Read-only users can have favorites too.

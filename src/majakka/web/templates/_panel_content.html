@@ -56,10 +56,11 @@
 {% set looks = column_looks(b) %}{% set groups = column_groups(b) %}
 {% set select = can_write and b.select %}
 <div class="block"{% if select %} data-table="{{ number }}"{% endif %}>
-  {% if b.search or select or b.tools %}
+  {% if b.search or select or b.tools or b.note %}
   <div class="table-tools">
     {% if b.search %}<input type="search" data-filter="search.{{ number }}" value="{{ t.search }}" placeholder="Search" aria-label="Search this table" autocomplete="off" spellcheck="false">{% endif %}
     {{ table_tools(b) }}
+    {% if b.note %}<small class="muted">{{ b.note }}</small>{% endif %}
     {% if select %}{% for f in b.fields %}{{ input(f, 'field') }}{% endfor %}{% for x in b.select %}{{ button(x, number) }}{% endfor %}
     {% for p in b.picks %}<button type="button" class="row-pick{% if p.status %} {{ p.status.value }}{% endif %}" data-pick="{{ p.name }}" data-keys="{{ p.keys | list | tojson | forceescape }}" aria-pressed="{{ 'true' if t.pick == p.name else 'false' }}">{{ p.label }}</button>{% endfor %}
     <span class="muted" data-count></span><button type="button" class="link" data-clear hidden>Clear selection</button>{% endif %}

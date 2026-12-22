@@ -10,6 +10,23 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.1.73] - 2026-12-22
+
+### Added
+- [core] The Jobs page has a Plugin column: the plugin that started each job, or Majakka Core. Above the table, four
+  rings count the jobs by plugin, host, outcome and who requested them. A click on a part of one shows only those jobs
+  in the table and the other rings. The table has a search box, and a hint says how long jobs are kept.
+- [core] Jobs can be deleted after a number of days, as the logs can: Settings › Logging, "Keep jobs for". 0, the
+  default, keeps them forever, as before. Jobs that are queued or running are never deleted.
+- [core] Settings › Logging: the log level and how long the activity log, the audit log and jobs are kept, with the
+  size of each on disk, how many entries it has and the oldest, and the size of the whole database.
+- [core] Plugin API 7.15: `Table(note=...)`, a short hint after the search box and the tools of a table.
+- [modular:namecheap] 0.1.3: a click on a part of Domain expiration shows only those domains in Domains.
+
+### Changed
+- [core] Session length moved from Settings › General to Settings › Authentication. The log level and the retention of
+  the logs moved to Settings › Logging.
+
 ## [0.1.72] - 2026-12-22
 
 ### Added

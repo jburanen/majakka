@@ -19,6 +19,7 @@ from majakka.core.auth.models import Principal, Role
 from majakka.core.dashboard import (
     DASHBOARD,
     HOSTS,
+    JOBS,
     LINKS_PANEL,
     AvailablePanel,
     PanelError,
@@ -99,6 +100,8 @@ def _address(page: str, form: FormData) -> str:
         return "/"
     if page == HOSTS:
         return "/hosts"
+    if page == JOBS:
+        return "/jobs"
     plugin, _, rest = page.partition("/")
     if rest.startswith("pages/"):
         query = urlencode(parse_qsl(str(form.get("query", ""))))

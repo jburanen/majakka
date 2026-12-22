@@ -14,7 +14,7 @@
   {% for log, s in stats.items() %}
   <div class="tile" title="{{ hints[log] }}"><span>{{ titles[log] }} log: size on disk</span><strong>{{ s.size | filesizeformat(true) }}</strong>
     <small>{% if not s.size_exact %}estimated; {% endif %}{{ '{:,}'.format(s.entries) }} entries{% if s.oldest %}, oldest: {{ s.oldest | local_time }}{% endif %}</small>
-    <small>{% if kept[log] %}kept for {{ kept[log] }} days{% else %}kept forever{% endif %}{% if writer %} (<a href="/settings/general">change</a>){% endif %}</small></div>
+    <small>{% if kept[log] %}kept for {{ kept[log] }} days{% else %}kept forever{% endif %}{% if writer %} (<a href="/settings/logging">change</a>){% endif %}</small></div>
   {% endfor %}
   <div class="tile"><span>Whole database</span><strong>{{ (stats.values() | first).database_size | filesizeformat(true) }}</strong></div>
 </div>

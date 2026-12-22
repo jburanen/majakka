@@ -8,11 +8,10 @@ from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
-from sqlalchemy import select
 
 from majakka.core.access import AccessState
 from majakka.core.auth.models import Principal, Role
-from majakka.core.dashboard import ACTIVE, HOSTS
+from majakka.core.dashboard import ACTIVE, HOSTS, JOBS
 from majakka.core.db import JobRecord, TableColumnsRecord
 from majakka.core.host_keys import KeySource
 from majakka.core.links import ICON_SOURCES
@@ -30,19 +29,12 @@ router = APIRouter(include_in_schema=False)
 Reader = Annotated[Principal, Depends(require_page(Role.READ_ONLY))]
 Writer = Annotated[Principal, Depends(require_page(Role.READ_WRITE))]
 
-JOB_LIST_LIMIT = 100
 MAX_ABOUT = 253  # characters in the title of a page, from its address
 NOT_APPLICABLE = AccessState.NOT_APPLICABLE
 
 
 def _rt(request: Request) -> Runtime:
     return request.app.state.runtime  # type: ignore[no-any-return]
-
-
-async def _recent_jobs(rt: Runtime, limit: int) -> list[JobRecord]:
-    async with rt.db.session() as s:
-        query = select(JobRecord).order_by(JobRecord.created_at.desc()).limit(limit)
-        return list((await s.execute(query)).scalars())
 
 
 # ------------------------------------------------------------------ hosts
@@ -117,14 +109,9 @@ async def test_access(request: Request, host_id: str, _: Writer) -> Response:
 
 # ------------------------------------------------------------------ jobs
 @router.get("/jobs", response_class=HTMLResponse)
-async def jobs(request: Request, _: Reader) -> Response:
-    rt = _rt(request)
+async def jobs(request: Request, principal: Reader) -> Response:
     return await render(
-        request,
-        "jobs.html",
-        jobs=await _recent_jobs(rt, JOB_LIST_LIMIT),
-        names={h.id: h.name for h in rt.inventory.all()},
-        limit=JOB_LIST_LIMIT,
+        request, "jobs.html", **await layout_context(request, principal, JOBS, "/jobs")
     )
 
 

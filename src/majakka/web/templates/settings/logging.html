@@ -1,0 +1,40 @@
+{% extends "settings/_layout.html" %}
+{% set titles = {'activity_days': 'Activity log', 'audit_days': 'Audit log', 'job_days': 'Jobs'} %}
+{% block section %}
+<div class="tiles">
+  {% for name, s in stats.items() %}
+  <div class="tile"><span>{{ titles[name] }}: size on disk</span><strong>{{ s.size | filesizeformat(true) }}</strong>
+    <small>{% if not s.size_exact %}estimated; {% endif %}{{ '{:,}'.format(s.entries) }} {{ 'jobs' if name == 'job_days' else 'entries' }}{% if s.oldest %}, oldest: {{ s.oldest | local_time }}{% endif %}</small></div>
+  {% endfor %}
+  <div class="tile"><span>Whole database</span><strong>{{ (stats.values() | first).database_size | filesizeformat(true) }}</strong></div>
+</div>
+<form method="post" action="/settings/logging">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <div class="setting">
+    <div><label for="f-level">Log level</label>
+      <p class="help" id="h-level">What goes to the container log. Debug writes a lot. The audit log is not affected.</p></div>
+    <select id="f-level" name="log_level" aria-describedby="h-level">
+      {% for l in levels %}<option value="{{ l }}" {% if l == log_level %}selected{% endif %}>{{ l | capitalize }}</option>{% endfor %}
+    </select>
+  </div>
+  <div class="setting">
+    <div><label for="f-activity">Keep the activity log for (days)</label>
+      <p class="help" id="h-activity">What Majakka and its plugins did to your hosts. 0 keeps it forever. Older entries are deleted, also at once when you save a shorter time.</p></div>
+    <input id="f-activity" type="number" name="activity_days" min="0" max="{{ max_days }}" value="{{ activity_days }}" required aria-describedby="h-activity"
+      data-confirm-less="Delete the entries of the activity log that are older than the new limit?">
+  </div>
+  <div class="setting">
+    <div><label for="f-audit">Keep the audit log for (days)</label>
+      <p class="help" id="h-audit">Changes to Majakka itself, and sign-ins. 0 keeps it forever. Older entries are deleted, also at once when you save a shorter time.</p></div>
+    <input id="f-audit" type="number" name="audit_days" min="0" max="{{ max_days }}" value="{{ audit_days }}" required aria-describedby="h-audit"
+      data-confirm-less="Delete the entries of the audit log that are older than the new limit?">
+  </div>
+  <div class="setting">
+    <div><label for="f-jobs">Keep jobs for (days)</label>
+      <p class="help" id="h-jobs">The jobs on the Jobs page, with their output. 0 keeps them forever. Older jobs are deleted, also at once when you save a shorter time. Jobs that are queued or running stay.</p></div>
+    <input id="f-jobs" type="number" name="job_days" min="0" max="{{ max_days }}" value="{{ job_days }}" required aria-describedby="h-jobs"
+      data-confirm-less="Delete the jobs that are older than the new limit?">
+  </div>
+  <p class="actions"><button type="submit">Save</button></p>
+</form>
+{% endblock %}
