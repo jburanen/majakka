@@ -1041,3 +1041,15 @@ def test_forms_that_follow_a_choice(ready: TestClient) -> None:
     ):
         with pytest.raises(ValueError):
             make()
+
+
+def test_a_zone_can_be_a_favorite(ready: TestClient) -> None:
+    def stars(page: str) -> list[str]:
+        return re.findall(r'class="star" data-favorite="([^"]+)" aria-pressed="(\w+)"', page)
+
+    zones = _panel(ready, "zones")
+    table = re.findall(r'data-table-id="([^"]+)"', zones)[0]
+    last = stars(zones)[-1][0]
+    data = {"csrf": csrf_from(ready, "/hosts"), "table": table, "key": last, "on": "1"}
+    assert ready.post("/tables/favorite", data=data).status_code == 204
+    assert stars(_panel(ready, "zones"))[0] == (last, "true")  # at the top

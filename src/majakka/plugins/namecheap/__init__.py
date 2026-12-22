@@ -140,22 +140,36 @@ def _panel(id: str, title: str, description: str, **more: Any) -> PanelSpec:
     return PanelSpec(id=id, title=title, description=description, **more)
 
 
+# The Namecheap logo of Simple Icons (si-namecheap, CC0), filled in the colour of the text.
+_ICON = (
+    '<path fill="currentColor" stroke="none" d="'
+    "M17.295 17.484c.227.403.57.728.985.931-.309.15-.647.229-.99.232h-3.068"
+    "a2.26 2.26 0 0 1-1.957-1.143L6.705 6.511a2.27 2.27 0 0 0-.974-.922"
+    "c.309-.153.652-.233.997-.232h3.05c.81.003 1.558.438 1.959 1.143l5.558 10.984z"
+    "m-9.329-7.392L6.269 6.755"
+    "c-.209-.392-.582-.657-.984-.829-.204.165-.391.35-.522.581-.184.349-4.391 8.648-4.569 8.987"
+    "a2.245 2.245 0 0 0 4.016 1.999l3.756-7.401zm15.846-1.593"
+    "a2.245 2.245 0 0 0-1.162-2.955v-.001a2.243 2.243 0 0 0-.892-.187l-.003-.011"
+    "c-.816 0-1.569.443-1.965 1.157l-3.749 7.414 1.689 3.323"
+    "c.213.399.59.664.998.839.252-.2.473-.444.605-.742l4.479-8.837z"
+    '"/>'
+)
+
+
 class NamecheapPlugin(Plugin):
     manifest = PluginManifest(
         id="namecheap",
         short_name="namecheap",
         long_name="Namecheap DNS",
-        # A globe with a pin: public names.
-        icon='<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.6 2.6 2.6 15.4 0 18M12 3'
-        'c-2.6 2.6-2.6 15.4 0 18"/>',
-        version="0.1.0",
+        icon=_ICON,
+        version="0.1.2",
         author="Majakka contributors",
         source_url="https://github.com/jburanen/majakka/tree/main/src/majakka/plugins/namecheap",
         description="View, add, change and remove the public DNS records of the domains in a "
         "Namecheap account, over the Namecheap API, with a setup that walks you through the "
         "credentials.",
         tier=PluginTier.CORE,
-        api_version="7.12",
+        api_version="7.14",
         sidebar=True,
         settings=[
             InputField(
@@ -253,6 +267,11 @@ class NamecheapPlugin(Plugin):
                 ],
             ),
             ActionSpec(
+                short_name="setup",
+                name="Open the setup",
+                description="Go to the setup of the Namecheap API. Changes nothing by itself.",
+            ),
+            ActionSpec(
                 short_name="open",
                 name="Open a record",
                 description="Go to the page to change a record. Changes nothing by itself.",
@@ -298,6 +317,16 @@ class NamecheapPlugin(Plugin):
                 actions=["read"],
             ),
             _panel(
+                "expiring",
+                "Domain expiration",
+                f"All domains. Without auto-renew: red if they expire within {pages.SOON} days, "
+                f"orange within {pages.LATER} days, yellow later. Green: with auto-renew.",
+                min_width=260,
+                width=4,
+                height=2,
+                refresh_seconds=60,
+            ),
+            _panel(
                 "account",
                 "Namecheap account",
                 "Which account and environment Majakka uses, and whether the last test worked.",
@@ -306,6 +335,7 @@ class NamecheapPlugin(Plugin):
                 height=4,
                 fit="height",
                 dashboard=False,
+                actions=["setup"],
             ),
             _panel(
                 "steps",
@@ -591,9 +621,11 @@ class NamecheapPlugin(Plugin):
         self._in_background("", wait=DOMAINS_FRESH)
         busy = self._busy() or "" in self._reading
         if panel_id == "domains":
-            counts = {d: len(h.hosts) for d, (h, _) in self._records.items()}
+            counts = {d: pages.count_types(h.hosts) for d, (h, _) in self._records.items()}
             problem = self._problems.get("", "") or self._paused()
             return pages.domains(self._domains, counts, self._domains_read, problem, busy)
+        if panel_id == "expiring":
+            return pages.expiring(self._domains, datetime.now(UTC).date(), busy)
         try:
             if self._domains is None:
                 return pages.message("Reading the domains." if busy else "Not read yet.")
@@ -628,6 +660,8 @@ class NamecheapPlugin(Plugin):
                 return await self._setup_step(action, params)
             if action == "read":
                 return self._read_now(params.get("domain", ""))
+            if action == "setup":
+                return ActionResult(message="Opened the setup.", href=pages.SETUP)
             r = await self._state(params.get("domain", ""))
             if action == "mail":
                 choice = params.get("email_type", "")

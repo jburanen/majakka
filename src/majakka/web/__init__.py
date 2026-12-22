@@ -54,12 +54,17 @@ def utc_time(value: datetime | None) -> str:
     return aware.astimezone(UTC).strftime("%Y-%m-%d %H:%M:%S UTC")
 
 
-def local_time(value: datetime | None) -> str:
-    """A time that majakka.js shows in the browser's time zone. Without it, it stays in UTC."""
+def local_time(value: datetime | None, ago: bool = False) -> str:
+    """A time that majakka.js shows in the browser's time zone. Without it, it stays in UTC.
+    ``ago``: as how long ago it was, in one unit, and then the time: "90 minutes ago, at ..."."""
     text = utc_time(value)
     if value is None:
         return text
     machine = text.removesuffix(" UTC").replace(" ", "T") + "Z"
+    if ago:
+        return Markup('<time datetime="{}" data-local-time data-ago>at {}</time>').format(
+            machine, text
+        )
     return Markup('<time datetime="{}" data-local-time>{}</time>').format(machine, text)
 
 
@@ -84,7 +89,13 @@ async def column_choices(db: Database, principal: Principal) -> dict[str, dict[s
     async with db.session() as s:
         found = (await s.execute(query)).scalars()
         return {
-            r.table_id: {"shown": r.columns, "order": r.sequence, "sort": r.sort} for r in found
+            r.table_id: {
+                "shown": r.columns,
+                "order": r.sequence,
+                "sort": r.sort,
+                "favorites": r.favorites,
+            }
+            for r in found
         }
 
 

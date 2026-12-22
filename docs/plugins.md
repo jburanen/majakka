@@ -608,6 +608,15 @@ smaller than its graphs need, and on a small screen the graphs shrink.
 **Long tables:** pass all rows, with `search=True` and `page_size=50`. Core searches and
 pages them, and sends only the visible rows to the browser.
 
+**Favorites:** `favorites=True`, with `keys`, puts a star at the start of each row. Users click it to keep that row
+at the top, in the order of the sort, whatever the order of `rows`. Core keeps each user's favorites by key, and
+sorts them: the plugin does nothing else.
+
+**Tools of a table:** `tools=[Button(action="read", label="Read again", icon="refresh", last=read_at)]` puts buttons
+about the whole table next to its search box. One with `last` says when, in the browser's time zone, next to it:
+"Refreshed 90 minutes ago, at" and the time, for a button with the icon `refresh`. Users without read-write access see the time, but not
+the button.
+
 **Sizes:** a column of sizes has no unit in its title: "Size", not "Size (MB)". Each cell is a whole number with its
 unit, such as `"22 MB"` or `"732 GB"`, and something that has a size is never 0: show at least 1. Keep one unit in a
 column, as the table sorts by the number in the text.

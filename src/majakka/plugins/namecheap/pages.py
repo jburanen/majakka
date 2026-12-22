@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 from urllib.parse import urlencode
 
 from majakka.core.models import HealthStatus
@@ -13,11 +14,14 @@ from majakka.core.plugins import (
     Button,
     Buttons,
     Cell,
+    Chart,
+    ChartColor,
     FieldType,
     Filters,
     Form,
     InputField,
     PanelContent,
+    Series,
     Table,
     Text,
 )
@@ -119,9 +123,22 @@ def _refresh(last: datetime | None, domain: str = "") -> Button:
     return Button(action="read", label=what, icon="refresh", params=params, last=last)
 
 
+# The columns of the group Records in the domains table: a type each, and the others together.
+COUNTED = ("A", "CNAME", "TXT", "MX", "CAA")
+OTHERS = "Other"
+
+
+def count_types(hosts: Sequence[Host]) -> dict[str, int]:
+    """How many records of each type of COUNTED a domain has, and how many of the others."""
+    counts = dict.fromkeys((*COUNTED, OTHERS), 0)
+    for h in hosts:
+        counts[h.type if h.type in COUNTED else OTHERS] += 1
+    return counts
+
+
 def domains(
     found: Sequence[Domain] | None,
-    counts: dict[str, int],
+    counts: dict[str, dict[str, int]],  # by domain, as count_types() gives them
     read_at: datetime | None,
     problem: str,
     busy: bool,
@@ -130,8 +147,8 @@ def domains(
     if problem:
         older = " What is shown is older." if found else ""
         blocks.append(Text(text=f"{problem}{older}", status=CRITICAL))
-    blocks.append(Buttons(items=[_refresh(read_at)]))
     if found is None:
+        blocks.append(Buttons(items=[_refresh(read_at)]))
         blocks.append(Text(text="Reading the domains." if busy else "Not read yet."))
         return PanelContent(blocks=blocks, reload_seconds=2 if busy else None)
     rows: list[Row] = []
@@ -141,28 +158,80 @@ def domains(
             if d.our_dns
             else Cell(text="Elsewhere: its records are not at Namecheap", dot=True, status=UNKNOWN)
         )
-        expires = d.expires.isoformat() if d.expires else None
-        state = Cell(text="Expired", status=CRITICAL) if d.expired else expires
+        state = "Expired" if d.expired else d.expires.isoformat() if d.expires else None
+        known = counts.get(d.name)  # None until its records were read
         rows.append(
             [
                 Cell(text=d.name, href=domain_link(d.name)),
                 dns,
-                counts.get(d.name),
+                *(known[c] if known else None for c in (*COUNTED, OTHERS)),
                 state,
-                "yes" if d.auto_renew else "no",
+                Cell(
+                    text="Renews by itself" if d.auto_renew else "Does not renew by itself",
+                    icon=True,
+                    status=OK if d.auto_renew else CRITICAL,
+                ),
                 "yes" if d.locked else "no",
             ]
         )
+    types = [*COUNTED, OTHERS]
     table = Table(
-        columns=["Domain", "DNS", "Records", "Expires", "Auto-renew", "Locked"],
-        fixed=["DNS", "Records", "Expires", "Auto-renew", "Locked"],
+        columns=["Domain", "DNS", *types, "Expires", "Auto-renew", "Locked"],
+        fixed=["DNS", *types, "Expires", "Auto-renew", "Locked"],
+        groups={"Records": types},
         hidden=["Locked"],
         rows=rows,
+        keys=[d.name for d in found],
+        favorites=True,
         search=len(rows) > 10,
+        tools=[_refresh(read_at)],
         page_size=PAGE,
         empty="There are no domains in this account.",
     )
     return PanelContent(blocks=[*blocks, table], reload_seconds=2 if busy else None)
+
+
+SOON, LATER = 30, 90  # days: the two numbers of the expiring panel
+
+
+# The parts of the expiring ring, in order: label and colour.
+PARTS: list[tuple[str, ChartColor]] = [
+    (f"Within {SOON} days", "red"),
+    (f"{SOON + 1}-{LATER} days", "orange"),
+    (f"{LATER + 1}+ days", "yellow"),
+    ("Auto-renew", "green"),
+]
+
+
+def _part(d: Domain, today: date) -> int:
+    """Which part of the expiring ring a domain is in. Without auto-renew: one that has expired is
+    in the first, and one without a date in the third."""
+    if d.auto_renew:
+        return 3
+    if d.expired or (d.expires is not None and (d.expires - today).days <= SOON):
+        return 0
+    if d.expires is not None and (d.expires - today).days <= LATER:
+        return 1
+    return 2
+
+
+def expiring(found: Sequence[Domain] | None, today: date, busy: bool) -> PanelContent:
+    """A ring of all domains. Those without auto-renew: red if they expire within SOON days,
+    orange within LATER days, and yellow later. Green: those with auto-renew."""
+    if found is None:
+        text = "Reading the domains." if busy else "Not read yet."
+        return PanelContent(blocks=[Text(text=text)], reload_seconds=2 if busy else None)
+    if not found:
+        return PanelContent(blocks=[Text(text="There are no domains in this account.")])
+    parts = Counter(_part(d, today) for d in found)
+    chart = Chart(
+        kind="ring",
+        title="",
+        labels=[label for label, _ in PARTS],
+        series=[Series(name="Domains", values=[parts[n] for n in range(len(PARTS))])],
+        colors=[color for _, color in PARTS],
+    )
+    return PanelContent(blocks=[chart])
 
 
 @dataclass(frozen=True, slots=True)
@@ -179,8 +248,14 @@ def account(a: Account) -> PanelContent:
     rows: list[Row] = [
         ["Environment", ENVIRONMENTS.get(a.environment, a.environment)],
         ["Username", a.username or Cell(text="not set", muted=True)],
-        ["API key", "set" if a.key_set else Cell(text="not set", muted=True)],
-        ["Majakka's address", a.client_ip or Cell(text="not set", muted=True)],
+        [
+            "API key",
+            Cell(
+                text="Set" if a.key_set else "Not set",
+                icon=True,
+                status=OK if a.key_set else CRITICAL,
+            ),
+        ],
     ]
     if a.tested:
         ok, text, at = a.tested
@@ -191,7 +266,7 @@ def account(a: Account) -> PanelContent:
     blocks: list[Block] = [Table(columns=["Setting", "Value"], fixed=["Setting"], rows=rows)]
     if a.paused:
         blocks.insert(0, Text(text=a.paused, status=WARNING))
-    blocks.append(_link_to_setup("Open the setup"))
+    blocks.append(Buttons(items=[Button(action="setup", label="Setup", primary=True)]))
     return PanelContent(blocks=blocks)
 
 
@@ -426,6 +501,7 @@ def records(r: Records, view: dict[str, str], busy: bool) -> PanelContent:
         keys=keys if can_change else None,
         select=select,
         search=True,
+        tools=[_refresh(r.read_at, r.domain)],
         page_size=PAGE,
         empty="No records to show.",
     )
@@ -435,9 +511,8 @@ def records(r: Records, view: dict[str, str], busy: bool) -> PanelContent:
     elif not printable:
         text = "A record has characters that Majakka cannot show, so it changes nothing here."
         blocks.append(Text(text=text, status=WARNING))
-    head = Buttons(items=[_refresh(r.read_at, r.domain)])
     title = f"Records of {r.domain} ({len(r.hosts)})"
-    blocks += [head, filters, table]
+    blocks += [filters, table]
     return PanelContent(title=title, blocks=blocks, reload_seconds=2 if busy else None)
 
 

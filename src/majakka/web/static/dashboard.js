@@ -822,7 +822,12 @@
       button = filters.length === 1 ? filters[0] : null;
     }
     if (!panel || !button) return;
-    if (button.dataset.action && button.type !== "submit") press(button);
+    if (button.matches("button.star[data-favorite]")) {
+      const on = button.getAttribute("aria-pressed") !== "true";
+      window.majakka.showFavorite(button, on);
+      const table = button.closest("table").dataset.tableId;
+      window.majakka.saveFavorite(table, button.dataset.favorite, on).then((saved) => saved && load(panel));
+    } else if (button.dataset.action && button.type !== "submit") press(button);
     else if (button.dataset.choose) setView(panel, button.dataset.choose, button.value, 0);
     else if (button.dataset.page) {
       viewOf(panel)[button.dataset.page] = button.value;

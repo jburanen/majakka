@@ -10,6 +10,42 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.1.71] - 2026-12-22
+
+### Added
+- [core] Favorites: a star at the start of each row of the Hosts table marks the host as a favorite of the user.
+  Favorites stay at the top of the table, in the order of the sort, and the star is filled in the theme colour.
+- [core] Plugin API 7.14: `Table(favorites=True)` gives the rows of a table those stars. It needs `keys`, which are
+  kept for each user. Read-only users can have favorites too.
+- [modular:namecheap] 0.1.2: the domains of the Domains table can be favorites.
+- [modular:msft_dns] 0.1.10: the zones of the Zones table can be favorites.
+
+### Changed
+- [core] The time next to a button in the tools of a table says how long ago it was, in one unit, and then when:
+  "Refreshed 90 minutes ago, at 2026-12-22 14:36:19 CST".
+- [modular:namecheap] Expiring domains is now **Domain expiration**, a ring of all domains. Those not set to auto-renew are red if they expire
+  within 30 days (or have expired), orange in 31 to 90 days, and yellow later. Those set to auto-renew are green.
+
+## [0.1.70] - 2026-12-22
+
+### Added
+- [modular:namecheap] 0.1.1: the panel **Expiring domains** shows at a glance how many domains that are not set to
+  auto-renew expire within 30 days (red) and within 90 days (orange), with the first few names. It can also go on the
+  dashboard.
+- [core] Plugin API 7.13: `Table.tools` puts buttons about the whole table, such as one that reads it again, next to
+  its search box, with the time it was last done in the browser's time zone. `Button(primary=True)` is in the theme
+  colour, for the one thing to do next.
+
+### Changed
+- [modular:namecheap] The refresh buttons of Domains and Records are next to the search box, and say when the
+  domains or records were last read, in the browser's time zone.
+- [modular:namecheap] The column Auto-renew of the Domains table is a green check or a red cross.
+- [modular:namecheap] The Domains table counts the records of each domain by type, in the group of columns Records:
+  A, CNAME, TXT, MX, CAA and Other.
+- [modular:namecheap] The panel Namecheap account has a Setup button in place of the link, shows whether the API key
+  is set with a green check or a red cross, and no longer shows Majakka's address (the setup does).
+- [modular:namecheap] The icon of the plugin is the Namecheap logo of Simple Icons (`si-namecheap`).
+
 ## [0.1.69] - 2026-12-22
 
 ### Added

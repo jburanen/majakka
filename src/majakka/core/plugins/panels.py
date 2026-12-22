@@ -270,6 +270,9 @@ class Button(_Strict):
     # green, off is gray. Users without read-write access see this too.
     on: bool | None = None
     disabled: bool = False  # it is there, but cannot be pressed: say why in the label
+    # In the theme colour, for the one thing to do next, such as going to a setup. Not with danger
+    # or on: they have colours of their own.
+    primary: bool = False
     # How what is on is doing: green if this is empty or OK, orange with a "!" for WARNING and
     # CRITICAL, and white for UNKNOWN. ``note`` says more, before the label in the tooltip.
     status: HealthStatus | None = None
@@ -314,6 +317,14 @@ class Table(_Strict):
     rows: Sequence[Sequence[Cell | Links | Button | str | int | float | datetime | None]]
     empty: str = "Nothing to show."
     search: bool = False  # a search box, for the text in all columns
+    # Buttons about the whole table, such as one that reads it again, next to the search box.
+    # One with ``last`` says when that was, in the browser's time zone, next to it. Users
+    # without read-write access see that time, but not the button.
+    tools: list[Button] = Field(default_factory=list)
+    # A star at the start of each row, which users click to mark it as a favorite. Each user's
+    # favorites stay at the top, in the order of the sort, wherever they are in ``rows``. Needs
+    # ``keys``: they are what is kept. Read-only users can have favorites too.
+    favorites: bool = False
     page_size: int | None = Field(default=None, ge=1, le=500)  # None = all on one page
     # Buttons for the rows a user ticked. panel_action() gets the keys of those rows as
     # params["selected"], one per line. Users without read-write access see none of it.
@@ -344,6 +355,8 @@ class Table(_Strict):
                 raise ValueError("a group needs a short title, and columns")
         if bool(self.select) and self.keys is None:
             raise ValueError("rows can only be selected if they have keys")
+        if self.favorites and self.keys is None:
+            raise ValueError("rows can only be favorites if they have keys")
         if self.keys is not None:
             if len(self.keys) != len(self.rows) or len(set(self.keys)) != len(self.keys):
                 raise ValueError("every row needs its own key")

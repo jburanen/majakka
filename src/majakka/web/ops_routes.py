@@ -13,7 +13,7 @@ from sqlalchemy import select
 from majakka.core.access import AccessState
 from majakka.core.auth.models import Principal, Role
 from majakka.core.dashboard import ACTIVE, HOSTS
-from majakka.core.db import JobRecord
+from majakka.core.db import JobRecord, TableColumnsRecord
 from majakka.core.host_keys import KeySource
 from majakka.core.links import ICON_SOURCES
 from majakka.core.models import Host
@@ -51,12 +51,17 @@ async def hosts(request: Request, principal: Reader) -> Response:
     rt = _rt(request)
     inventory = rt.inventory
     plugins = rt.plugins.host_users()
-    found = sorted(inventory.all(), key=lambda t: t.name.lower())
+    async with rt.db.session() as s:
+        saved = await s.get(TableColumnsRecord, (principal.key, "hosts"))
+    favorites = frozenset(saved.favorites if saved else [])
+    # The user's favorites first, by name too. majakka.js keeps them first in any sort.
+    found = sorted(inventory.all(), key=lambda t: (t.id not in favorites, t.name.lower()))
     keys = await rt.host_keys.known_for(found)
     return await render(
         request,
         "hosts.html",
         hosts=found,
+        favorites=favorites,
         is_own=inventory.is_own,
         has_sources=inventory.has_sources(),
         os_label=inventory.os_types.label,

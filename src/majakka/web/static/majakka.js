@@ -266,10 +266,21 @@
     const zone = zoneName.formatToParts(at).find((p) => p.type === "timeZoneName");
     return `${date} ${time} ${zone?.value ?? ""}`.trim();
   };
+  // How long ago, in one unit, rounded: minutes up to 2 hours, hours up to 2 days, then days.
+  const ago = (at) => {
+    const seconds = (Date.now() - at.getTime()) / 1000;
+    if (seconds < 30) return "just now";
+    const [count, unit] =
+      seconds < 7200 ? [Math.round(seconds / 60), "minute"]
+      : seconds < 172800 ? [Math.round(seconds / 3600), "hour"]
+      : [Math.round(seconds / 86400), "day"];
+    return `${count} ${unit}${count === 1 ? "" : "s"} ago`;
+  };
   const localTimes = (root) => {
     for (const el of root.querySelectorAll("time[data-local-time]")) {
       const at = new Date(el.dateTime);
-      if (!Number.isNaN(at.getTime())) el.textContent = localTime(at);
+      if (Number.isNaN(at.getTime())) continue;
+      el.textContent = "ago" in el.dataset ? `${ago(at)}, at ${localTime(at)}` : localTime(at);
     }
     for (const el of root.querySelectorAll("[data-local-title]")) {
       for (const name of ["title", "aria-label"]) {
@@ -481,14 +492,53 @@
     for (const other of table.tHead.querySelectorAll("[aria-sort]")) other.removeAttribute("aria-sort");
     th.setAttribute("aria-sort", down ? "descending" : "ascending");
     for (const body of table.tBodies) {
-      const rows = [...body.rows].map((row) => [sortValue(row.cells[th.cellIndex]), row]);
-      rows.sort(([a], [b]) => {
+      const rows = [...body.rows].map((row) => [sortValue(row.cells[th.cellIndex]), row, "favorite" in row.dataset]);
+      rows.sort(([a, , starA], [b, , starB]) => {
+        if (starA !== starB) return starA ? -1 : 1; // favorites stay at the top
         if (!a || !b) return Number(!a) - Number(!b); // empty ones are always last
         return down ? collator.compare(b, a) : collator.compare(a, b);
       });
       body.append(...rows.map(([, row]) => row));
     }
   };
+  // A click on the star of a row (_tables.html) marks it as a favorite, or no longer. The server
+  // keeps the favorites of each user. Here the row moves at once; the tables of panels load again,
+  // as the server sorts them.
+  let sendingFavorite = Promise.resolve();
+  window.majakka.saveFavorite = (table, key, on) => {
+    const body = new FormData();
+    body.set("csrf", document.getElementById("toasts").dataset.csrf);
+    body.set("table", table);
+    body.set("key", key);
+    body.set("on", on ? "1" : "0");
+    sendingFavorite = sendingFavorite.then(async () => {
+      try {
+        const response = await fetch("/tables/favorite", { method: "POST", body });
+        if (response.ok && !response.redirected) return true;
+      } catch {
+        // said below
+      }
+      window.majakka.toast({ message: "The favorite could not be saved. Reload the page and try again.", level: "error", persistent: true });
+      return false;
+    });
+    return sendingFavorite;
+  };
+  window.majakka.showFavorite = (button, on) => {
+    button.setAttribute("aria-pressed", on ? "true" : "false");
+    button.title = on ? "A favorite: click to remove it" : "Mark as a favorite";
+    button.closest("tr")?.toggleAttribute("data-favorite", on);
+  };
+  document.addEventListener("click", (e) => {
+    const button = e.target.closest("button.star[data-favorite]");
+    if (!button || button.closest(".panel")) return;
+    const table = button.closest("table");
+    const on = button.getAttribute("aria-pressed") !== "true";
+    window.majakka.showFavorite(button, on);
+    window.majakka.saveFavorite(table.dataset.tableId, button.dataset.favorite, on);
+    const th = table.tHead.querySelector("th[aria-sort]");
+    if (th) sortRows(th, th.getAttribute("aria-sort") === "descending");
+    else for (const body of table.tBodies) body.prepend(...[...body.rows].filter((row) => "favorite" in row.dataset));
+  });
   const sortedHere = new Set(); // ids of tables, since the page was opened
   let sendingSort = Promise.resolve(); // one by one, so that the last choice wins
   window.majakka.saveSort = (table, sort) => {
