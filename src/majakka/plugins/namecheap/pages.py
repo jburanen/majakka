@@ -15,6 +15,7 @@ from majakka.core.plugins import (
     Buttons,
     Cell,
     Chart,
+    ChartColor,
     FieldType,
     Filters,
     Form,
@@ -221,28 +222,42 @@ def renewal_due(d: Domain, today: date) -> HealthStatus | None:
     return WARNING if _expires_within(d, today, LATER) else None
 
 
-DUE = {  # the parts of the expiring ring, in order: status -> label
-    CRITICAL: f"Within {SOON} days",
-    WARNING: f"Within {LATER} days",
-    OK: "Not due",
-}
+# The parts of the expiring ring, in order: label and colour.
+PARTS: list[tuple[str, ChartColor]] = [
+    (f"Within {SOON} days", "red"),
+    (f"{SOON + 1}-{LATER} days", "orange"),
+    (f"{LATER + 1}+ days", "yellow"),
+    ("Auto-renew", "green"),
+]
+
+
+def _part(d: Domain, today: date) -> int:
+    """Which part of the expiring ring a domain is in. Without auto-renew: one that has expired is
+    in the first, and one without a date in the third."""
+    if d.auto_renew:
+        return 3
+    if d.expired or (d.expires is not None and (d.expires - today).days <= SOON):
+        return 0
+    if d.expires is not None and (d.expires - today).days <= LATER:
+        return 1
+    return 2
 
 
 def expiring(found: Sequence[Domain] | None, today: date, busy: bool) -> PanelContent:
-    """A ring of all domains: red for those that expire within SOON days and do not renew by
-    themselves, orange for those within LATER days, and green for the others."""
+    """A ring of all domains. Those without auto-renew: red if they expire within SOON days,
+    orange within LATER days, and yellow later. Green: those with auto-renew."""
     if found is None:
         text = "Reading the domains." if busy else "Not read yet."
         return PanelContent(blocks=[Text(text=text)], reload_seconds=2 if busy else None)
     if not found:
         return PanelContent(blocks=[Text(text="There are no domains in this account.")])
-    parts = Counter(renewal_due(d, today) or OK for d in found)
+    parts = Counter(_part(d, today) for d in found)
     chart = Chart(
         kind="ring",
         title="",
-        labels=list(DUE.values()),
-        series=[Series(name="Domains", values=[parts[status] for status in DUE])],
-        colors=["red", "orange", "green"],
+        labels=[label for label, _ in PARTS],
+        series=[Series(name="Domains", values=[parts[n] for n in range(len(PARTS))])],
+        colors=[color for _, color in PARTS],
     )
     return PanelContent(blocks=[chart])
 

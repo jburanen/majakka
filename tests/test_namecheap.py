@@ -655,9 +655,10 @@ def test_expiring_is_a_ring_of_all_domains() -> None:
     ]
     ring = pages.expiring(found, today, busy=False).blocks[0]
     assert isinstance(ring, Chart) and ring.kind == "ring"
-    assert ring.labels == ["Within 30 days", "Within 90 days", "Not due"]
-    assert ring.colors == ["red", "orange", "green"]
-    assert list(ring.series[0].values) == [2, 1, 3]  # every domain, in one part each
+    assert ring.labels == ["Within 30 days", "31-90 days", "91+ days", "Auto-renew"]
+    assert ring.colors == ["red", "orange", "yellow", "green"]
+    # soon, today and gone; later; far; renews: every domain, in one part each
+    assert list(ring.series[0].values) == [3, 1, 1, 1]
     empty = pages.expiring([], today, busy=False).blocks[0]
     assert isinstance(empty, Text)
 
@@ -666,7 +667,7 @@ def test_expiring_panel_on_the_page(client: TestClient, namecheap: Namecheap) ->
     _connect(client)
     assert _press(client, "connect", "test")["ok"]
     page = _panel(client, "expiring")
-    assert "Within 30 days" in page and "Within 90 days" in page
+    assert "Within 30 days" in page and "31-90 days" in page
 
 
 def test_refresh_is_next_to_the_search_with_its_time(

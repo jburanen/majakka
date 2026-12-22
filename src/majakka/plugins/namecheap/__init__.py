@@ -318,9 +318,9 @@ class NamecheapPlugin(Plugin):
             ),
             _panel(
                 "expiring",
-                "Expiring domains",
-                f"All domains: red for those that expire within {pages.SOON} days and are not set "
-                f"to auto-renew, orange within {pages.LATER} days, and green for the others.",
+                "Domain expiration",
+                f"All domains. Without auto-renew: red if they expire within {pages.SOON} days, "
+                f"orange within {pages.LATER} days, yellow later. Green: with auto-renew.",
                 min_width=260,
                 width=4,
                 height=2,
