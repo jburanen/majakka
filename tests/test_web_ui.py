@@ -240,6 +240,9 @@ def test_no_sidebar_before_sign_in(setup_client: TestClient) -> None:
 def test_hosts_page_has_no_plugin_actions(client: TestClient) -> None:
     page = client.get("/hosts").text
     assert "t1.example.lan" in page
+    assert (
+        '<button type="button" class="tag" data-tag="apt" aria-pressed="false"' in page
+    )  # filters
     assert "for updates" not in page and 'type="checkbox"' not in page
     assert client.post("/hosts/check").status_code in (404, 405)
 
@@ -373,6 +376,11 @@ def test_the_jobs_page_has_rings_that_filter(client: TestClient) -> None:
     table = client.get("/dashboard/panels/_core/job_list", params={"plugin": "Apt Packages"}).text
     assert "/jobs/a" in table and "/jobs/b" not in table and "/jobs/c" not in table
     assert "<td>Apt Packages</td>" in table
+    # The status first, as only its icon, and the id of the job small and grey.
+    assert re.search(
+        r'<tr><td class="[^"]*"><span class="status \w+" role="img" title="\w+"', table
+    )
+    assert '<small class="cell-hint">a</small>' in table
 
 
 def test_the_job_list_says_how_long_jobs_are_kept(client: TestClient) -> None:

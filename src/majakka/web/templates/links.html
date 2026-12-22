@@ -24,9 +24,13 @@
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <div class="field"><label for="f-title">Panel title</label>
       <input id="f-title" type="text" name="title" value="{{ title }}" maxlength="80" placeholder="{{ usual }}" autocomplete="off"></div>
+    <div class="field"><label for="f-subtitle">Subtitle</label>
+      <input id="f-subtitle" type="text" name="subtitle" value="{{ subtitle }}" maxlength="80" placeholder="{{ usual_subtitle }}" autocomplete="off"></div>
+    <div class="field icon-field"><label for="f-panel-icon">Panel icon</label>{{ icon_input(panel_icon, 'f-panel-icon', 'panel_icon') }}
+      {{ icon_preview() }}</div>
+    <p class="help">For an icon, {{ icon_help(sources) }}</p>
     <h2>Links</h2>
     <p class="help">They open in a new tab. Only you see them: everyone has their own dashboard.</p>
-    <p class="help">For an icon, {{ icon_help(sources) }}</p>
     <ol class="link-rows" id="link-rows">{% for r in rows %}{{ row(r) }}{% endfor %}</ol>
     <template id="link-row">{{ row({'text': '', 'url': '', 'note': '', 'icon': ''}) }}</template>
     {{ icon_list() }}

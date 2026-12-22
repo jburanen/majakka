@@ -822,6 +822,22 @@
     fit();
   }
 
+  // button.tag[data-tag] in a table: a click shows only the rows with that tag, and highlights it.
+  // A click on a highlighted tag shows all rows again.
+  for (const table of document.querySelectorAll("table:has(button.tag[data-tag])")) {
+    let chosen = null;
+    table.addEventListener("click", (e) => {
+      const tag = e.target.closest("button.tag[data-tag]");
+      if (!tag) return;
+      chosen = chosen === tag.dataset.tag ? null : tag.dataset.tag;
+      for (const row of table.querySelectorAll("tbody > tr")) {
+        const tags = [...row.querySelectorAll("button.tag[data-tag]")];
+        row.hidden = chosen !== null && !tags.some((t) => t.dataset.tag === chosen);
+        for (const t of tags) t.setAttribute("aria-pressed", String(t.dataset.tag === chosen));
+      }
+    });
+  }
+
   // [data-search-rows]: a search box for the table in the same card. A row has to have every word.
   for (const box of document.querySelectorAll("[data-search-rows]")) {
     const card = box.closest(".card");

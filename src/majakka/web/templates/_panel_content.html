@@ -5,7 +5,9 @@
 {% macro mark(status, text) %}<span class="status {{ status.value }}">{{ icon(status_icons[status.value]) }}{{ text }}</span>{% endmacro %}
 {% macro target(href, window=False) %}{% if not href.startswith('/') %} target="_blank" rel="noopener"{% if window %} data-window{% endif %}{% endif %}{% endmacro %}
 {% macro linked(href, text, window=False) %}{% if href %}<a href="{{ href }}"{{ target(href, window) }}>{{ text }}</a>{% else %}{{ text }}{% endif %}{% endmacro %}
-{% macro words(c) %}{% if c.filter %}<button type="button" class="link choose{% if c.status %} {{ c.status.value }}{% endif %}" data-choose="{{ c.filter }}" value="{{ c.value }}" aria-pressed="{{ 'true' if c.chosen else 'false' }}">{{ c.text }}</button>{% elif c.status %}{{ mark(c.status, linked(c.href, c.text, c.window)) }}{% else %}{{ linked(c.href, c.text, c.window) }}{% endif %}{% if c.note %} {{ c.note }}{% endif %}{% endmacro %}
+{# Cell.hint, small and grey after the rest, and Cell.to, on a line of its own after an arrow. #}
+{% macro more(c) %}{% if c.hint %} <small class="cell-hint">{{ c.hint }}</small>{% endif %}{% if c.to %}<span class="cell-to">{{ icon('turn') }}{{ linked(c.to_href, c.to) }}</span>{% endif %}{% endmacro %}
+{% macro words(c) %}{% if c.filter %}<button type="button" class="link choose{% if c.status %} {{ c.status.value }}{% endif %}" data-choose="{{ c.filter }}" value="{{ c.value }}" aria-pressed="{{ 'true' if c.chosen else 'false' }}">{{ c.text }}</button>{% elif c.status %}{{ mark(c.status, linked(c.href, c.text, c.window)) }}{% else %}{{ linked(c.href, c.text, c.window) }}{% endif %}{% if c.note %} {{ c.note }}{% endif %}{{ more(c) }}{% endmacro %}
 {% macro links(all) %}{% for x in all %}<span class="scored">{% if x.pill %}<span class="pill{% if x.status %} {{ x.status.value }}{% endif %}"{% if x.note %} title="{{ x.note }}"{% endif %}>{{ x.pill }}</span>{% endif %}{{ linked(x.href, x.text) }}</span>{% endfor %}{% endmacro %}
 {% macro cell(c) -%}
   {%- if c is none %}-
@@ -67,7 +69,7 @@
   </div>
   {% endif %}
   {% if t.rows %}
-  <div class="table-wrap">{{ table_head(panel_key ~ '/' ~ number, b.columns, b.hidden, ticks=select, looks=looks, sort=t.sort, groups=groups, star=b.favorites) }}
+  <div class="table-wrap{% if b.lines == 2 %} lines-2{% endif %}">{{ table_head(panel_key ~ '/' ~ number, b.columns, b.hidden, ticks=select, looks=looks, sort=t.sort, groups=groups, star=b.favorites) }}
     <tbody>{% for key, r in t.rows %}<tr{% if key in t.favorites %} data-favorite{% endif %}>{% if b.favorites %}<td class="star">{{ star(key, key in t.favorites) }}</td>{% endif %}{% if select %}<td class="tick"><input type="checkbox" data-key="{{ key }}" aria-label="Select {{ key }}"></td>{% endif %}{% for c in r %}<td{% if looks[loop.index0] %} class="{{ looks[loop.index0] }}"{% endif %}>{{ cell(c) }}</td>{% endfor %}</tr>{% endfor %}</tbody>
   </table></div>
   {% else %}<p class="muted">Nothing matches.</p>{% endif %}

@@ -118,6 +118,24 @@ def test_icons(client: TestClient) -> None:
     assert "&#34;mdi&#34;: {" in page and "/@mdi/svg@latest/meta.json" in page
 
 
+def test_the_panel_has_its_own_subtitle_and_icon(client: TestClient) -> None:
+    _layout(client, {})
+    panel = _ids(client)[0]
+    data = {"csrf": csrf_from(client, "/"), "title": "Lab", "subtitle": " Our  tools ",
+            "panel_icon": "MDI-Router"}  # fmt: skip
+    page = client.post(f"/dashboard/links/{panel}", data=data).text
+    assert "<h2>Lab</h2><small>Our tools</small>" in page
+    mdi = "url('https://cdn.jsdelivr.net/npm/@mdi/svg@latest/svg/router.svg')"
+    assert f'<span class="link-icon mono" style="--icon: {mdi}">' in page
+    form = client.get(f"/dashboard/links/{panel}").text
+    assert 'value="Our tools"' in form and 'name="panel_icon" data-icon value="mdi-router"' in form
+    _layout(client, {"id": panel, "title": "Lab"})  # saving the dashboard keeps them
+    assert "<small>Our tools</small>" in client.get("/").text
+    bad = client.post(f"/dashboard/links/{panel}", data=data | {"panel_icon": "router"})
+    assert bad.status_code == 400 and "Panel icon: an icon is a name such as" in bad.text
+    assert 'value="router"' in bad.text  # nothing typed is lost
+
+
 def test_icon_names() -> None:
     png = link_icon("sh-home-assistant")
     assert png and png.url.endswith("/png/home-assistant.png") and not png.mono

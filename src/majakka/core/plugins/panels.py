@@ -189,9 +189,22 @@ class Cell(_Strict):
     filter: Id | None = None
     value: str = ""
     chosen: bool = False
+    # Small grey text after the rest, such as an id, or when it was last read: "Refreshed 5m ago".
+    hint: str = Field(default="", max_length=80)
+    # What replaces the text, on a second line after an arrow, such as the version that an update
+    # installs. ``to_href``: a link for it, such as to its changelog. Searched with the text; the
+    # column sorts by the text first.
+    to: str = Field(default="", max_length=200)
+    to_href: Href | None = None
 
     @model_validator(mode="after")
     def _consistent(self) -> Cell:
+        if (self.hint or self.to) and (
+            self.dot or self.icon or self.symbol or self.meter is not None
+        ):
+            raise ValueError("a hint or a to is for a cell with a text")
+        if self.to_href and not self.to:
+            raise ValueError("to_href is the link of to")
         if (self.dot or self.icon) and (
             not self.status or not self.text or self.href or self.note or self.os_logo
         ):
@@ -335,6 +348,9 @@ class Table(_Strict):
     picks: list[Pick] = Field(default_factory=list)  # to select certain rows at once
     # Asked for next to those buttons. panel_action() gets the values as text, by name.
     fields: list[InputField] = Field(default_factory=list)
+    # Every row this many lines of text tall, also those with less in them, so that rows with
+    # two lines, such as cells with ``to``, do not make the table uneven.
+    lines: Literal[1, 2] = 1
 
     @model_validator(mode="after")
     def _rows_match(self) -> Table:

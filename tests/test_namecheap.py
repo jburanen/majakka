@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Iterator
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from xml.sax.saxutils import quoteattr
@@ -21,7 +21,7 @@ from httpx import Response
 from conftest import csrf_from
 from majakka.config import Settings
 from majakka.core.models import HealthStatus
-from majakka.core.plugins import Chart, Table, Text
+from majakka.core.plugins import Button, Chart, Table, Text
 from majakka.core.runtime import Runtime
 from majakka.core.secrets import (
     PLUGIN_VAULT,
@@ -729,6 +729,27 @@ def test_auto_renew_is_a_check_or_a_cross() -> None:
     assert [(c.icon, c.status) for c in cells] == [  # type: ignore[union-attr]
         (True, HealthStatus.OK),
         (True, HealthStatus.CRITICAL),
+    ]
+
+
+def test_each_domain_can_be_read_again() -> None:
+    now = datetime(2026, 12, 22, 12, 0, tzinfo=UTC)
+    found = [Domain(name="a.example"), Domain(name="b.example")]
+    read = {"a.example": now - timedelta(hours=3)}
+    table = pages.domains(
+        found, {}, None, "", busy=False, today=now.date(), records_read=read, now=now
+    ).blocks[-1]
+    assert isinstance(table, Table) and table.columns[-1] == ""
+    (a, *_, button_a), (b, *_, button_b) = table.rows
+    assert (a.hint, b.hint) == ("Refreshed 3h ago", "")  # type: ignore[union-attr]
+    assert isinstance(button_a, Button) and isinstance(button_b, Button)
+    assert (button_a.action, button_a.params) == ("read", {"domain": "a.example"})
+    assert button_a.last == read["a.example"] and button_b.last is None
+    assert [pages.ago(now - timedelta(minutes=m), now) for m in (0, 5, 90, 3000)] == [
+        "just now",
+        "5m ago",
+        "1h ago",
+        "2d ago",
     ]
 
 

@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from urllib.parse import urlencode
 
 from majakka.core.models import HealthStatus
@@ -137,6 +137,16 @@ def count_types(hosts: Sequence[Host]) -> dict[str, int]:
     return counts
 
 
+def ago(when: datetime, now: datetime) -> str:
+    """Such as "5m ago", "3h ago" or "2d ago": in one unit."""
+    minutes = max(0, int((now - when).total_seconds() // 60))
+    if minutes < 1:
+        return "just now"
+    if minutes < 60:
+        return f"{minutes}m ago"
+    return f"{minutes // 60}h ago" if minutes < 1440 else f"{minutes // 1440}d ago"
+
+
 def domains(
     found: Sequence[Domain] | None,
     counts: dict[str, dict[str, int]],  # by domain, as count_types() gives them
@@ -145,6 +155,8 @@ def domains(
     busy: bool,
     today: date,
     due: str = "",  # the key of the part chosen in the ring of Domain expiration, if any
+    records_read: dict[str, datetime] | None = None,  # when the records of each were read
+    now: datetime | None = None,
 ) -> PanelContent:
     blocks: list[Block] = []
     if problem:
@@ -156,8 +168,11 @@ def domains(
         return PanelContent(blocks=blocks, reload_seconds=2 if busy else None)
     chosen = chosen_keys(due, KEYS)
     shown = [d for d in found if chosen is None or KEYS[_part(d, today)] in chosen]
+    records_read = records_read or {}
+    now = now or datetime.now(UTC)
     rows: list[Row] = []
     for d in shown:
+        last = records_read.get(d.name)
         dns = (
             Cell(text="Namecheap", dot=True, status=OK)
             if d.our_dns
@@ -167,7 +182,11 @@ def domains(
         known = counts.get(d.name)  # None until its records were read
         rows.append(
             [
-                Cell(text=d.name, href=domain_link(d.name)),
+                Cell(
+                    text=d.name,
+                    href=domain_link(d.name),
+                    hint=f"Refreshed {ago(last, now)}" if last else "",
+                ),
                 dns,
                 *(known[c] if known else None for c in (*COUNTED, OTHERS)),
                 state,
@@ -177,11 +196,12 @@ def domains(
                     status=OK if d.auto_renew else CRITICAL,
                 ),
                 "yes" if d.locked else "no",
+                _refresh(last, d.name),
             ]
         )
     types = [*COUNTED, OTHERS]
     table = Table(
-        columns=["Domain", "DNS", *types, "Expires", "Auto-renew", "Locked"],
+        columns=["Domain", "DNS", *types, "Expires", "Auto-renew", "Locked", ""],
         fixed=["DNS", *types, "Expires", "Auto-renew", "Locked"],
         groups={"Records": types},
         hidden=["Locked"],

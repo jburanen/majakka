@@ -21,12 +21,13 @@ from majakka.core.dashboard import (
     HOSTS,
     JOBS,
     LINKS_PANEL,
+    MAJAKKA,
     AvailablePanel,
     PanelError,
     PanelSize,
     Placement,
 )
-from majakka.core.links import ICON_SOURCES, MAX_LINKS, Link
+from majakka.core.links import ICON_SOURCES, MAX_LINKS, Link, icon_tag
 from majakka.core.models import ToastLevel
 from majakka.core.plugins import ActionResult
 from majakka.core.runtime import Runtime
@@ -272,19 +273,27 @@ async def edit_links(request: Request, panel_id: str, principal: Reader) -> Resp
     if panel is None:
         raise HTTPException(404, "panel not found")
     rows = [link.model_dump() for link in panel.links]
-    return await _links_form(request, panel_id, panel.title, rows, [])
+    head = {"title": panel.title, "subtitle": panel.subtitle, "icon": panel.icon}
+    return await _links_form(request, panel_id, head, rows, [])
 
 
 async def _links_form(
-    request: Request, panel_id: str, title: str, rows: list[dict[str, str]], errors: list[str]
+    request: Request,
+    panel_id: str,
+    head: dict[str, str],  # the title, subtitle and icon of the panel
+    rows: list[dict[str, str]],
+    errors: list[str],
 ) -> Response:
     return await render(
         request,
         "links.html",
         status_code=400 if errors else 200,
         panel_id=panel_id,
-        title=title,
+        title=head["title"],
+        subtitle=head["subtitle"],
+        panel_icon=head["icon"],
         usual=LINKS_PANEL.title,
+        usual_subtitle=MAJAKKA,
         rows=rows or [{"url": "", "text": "", "note": "", "icon": ""}],
         errors=errors,
         sources={prefix: asdict(source) for prefix, source in ICON_SOURCES.items()},
@@ -299,9 +308,18 @@ async def save_links(request: Request, panel_id: str, principal: Reader) -> Resp
     columns = [[str(v).strip() for v in form.getlist(name)] for name in names]
     rows = [dict(zip(names, row, strict=True)) for row in zip(*columns, strict=False) if any(row)]
     title = str(form.get("title", "")).strip()
+    subtitle = str(form.get("subtitle", "")).strip()
+    icon = str(form.get("panel_icon", "")).strip()
+    head = {"title": title, "subtitle": subtitle, "icon": icon}
     links, errors = [], []
     if len(title) > 80:
         errors.append("Panel title: use up to 80 characters.")
+    if len(subtitle) > 80:
+        errors.append("Subtitle: use up to 80 characters.")
+    try:
+        icon = icon_tag(icon)
+    except ValueError as exc:
+        errors.append(f"Panel icon: {exc}.")
     for number, row in enumerate(rows[: MAX_LINKS + 1], 1):
         name = row["text"] or f"Link {number}"
         if not row["text"] or not row["url"]:
@@ -313,10 +331,12 @@ async def save_links(request: Request, panel_id: str, principal: Reader) -> Resp
             errors += [f"{name}: {e['msg'].removeprefix('Value error, ')}." for e in exc.errors()]
     if not errors:
         try:
-            await _rt(request).dashboard.save_links(principal, panel_id, title, links)
+            await _rt(request).dashboard.save_links(
+                principal, panel_id, title, links, subtitle, icon
+            )
         except ValueError as exc:
             errors.append(str(exc))
     if errors:
-        return await _links_form(request, panel_id, title, rows, errors)
+        return await _links_form(request, panel_id, head, rows, errors)
     flash(request, f"Saved {title or LINKS_PANEL.title}.", "success")
     return RedirectResponse("/", 303)

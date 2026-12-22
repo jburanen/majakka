@@ -620,6 +620,11 @@ the button.
 **Note of a table:** `note="Kept for 30 days."` shows a short hint after the search box and the tools, up to 200
 characters. Since plugin API 7.15.
 
+**Hints and changes in a cell:** `Cell(text="example.com", hint="Refreshed 5m ago")` adds small grey text after
+the text. `Cell(text="1.2.0", to="1.3.0", to_href=changelog)` shows what replaces
+the text on a second line, after an arrow, such as the version an update installs. Give such a table `lines=2`, so
+that every row is two lines tall, also those without a second line. Since plugin API 7.16.
+
 **Sizes:** a column of sizes has no unit in its title: "Size", not "Size (MB)". Each cell is a whole number with its
 unit, such as `"22 MB"` or `"732 GB"`, and something that has a size is never 0: show at least 1. Keep one unit in a
 column, as the table sorts by the number in the text.

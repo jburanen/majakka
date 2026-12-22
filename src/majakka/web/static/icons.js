@@ -168,7 +168,7 @@
     else suggest(input); // it was only a prefix
   };
 
-  const isIcon = (el) => el.name === "icon";
+  const isIcon = (el) => el.name === "icon" || "icon" in el.dataset;
   let typing;
   root.addEventListener("input", (e) => {
     if (!isIcon(e.target)) return;
@@ -204,5 +204,5 @@
     const chosen = e.target.closest("[role=option]");
     if (chosen) pick(chosen.dataset.value);
   });
-  root.querySelectorAll("[name=icon]").forEach((input) => input.value && preview(input));
+  root.querySelectorAll("[name=icon], [data-icon]").forEach((input) => input.value && preview(input));
 })();

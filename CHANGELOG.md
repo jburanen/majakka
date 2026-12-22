@@ -10,6 +10,30 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.1.74] - 2026-12-22
+
+### Added
+- [core] Hosts: a click on a tag shows only the hosts with that tag, and highlights it. A click on a highlighted tag
+  shows all hosts again.
+- [core] A Links panel can have its own subtitle, in place of Majakka Core, and its own icon, from the same sources as
+  the icons of its links.
+- [core] Roadmap items completed: plugin management in the web UI (enable, disable, the tag that claims hosts, the
+  refresh schedule and the settings of each plugin); the system settings page for administrators; and fact gathering
+  (OS and version, uptime, and whether login, sudo and ping work, given to plugins in `Host.facts`).
+- [core] Plugin API 7.16: `Cell(hint=...)`, small grey text after the text; `Cell(to=..., to_href=...)`, what
+  replaces the text, on a second line after an arrow; and `Table(lines=2)`, every row two lines tall.
+- [modular:namecheap] 0.1.4: each row of Domains says when its records were last read ("Refreshed 5m ago"), and has
+  a button at the end that reads them again.
+
+### Changed
+- [core] A ring and its legend stay at the left of a wider panel, so that rings in panels above each other line up.
+- [core] Jobs: the Status column comes first and shows only its icon; the id of a job is small and grey after its
+  name.
+- [modular:apt] 0.3.22: Updates and the packages of a host have one Version column, with the installed version and
+  below it, after an arrow, the one available. Every row is two lines tall. By Host no longer says after the name of
+  a host how many updates it has: its columns say that. In By Package, Remove unneeded packages is next to the search
+  box, and asks first with the packages it removes from each host.
+
 ## [0.1.73] - 2026-12-22
 
 ### Added
