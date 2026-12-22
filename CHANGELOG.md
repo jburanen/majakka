@@ -17,6 +17,9 @@ Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
   shows all hosts again.
 - [core] A Links panel can have its own subtitle, in place of Majakka Core, and its own icon, from the same sources as
   the icons of its links.
+- [core] Roadmap items completed: plugin management in the web UI (enable, disable, the tag that claims hosts, the
+  refresh schedule and the settings of each plugin); the system settings page for administrators; and fact gathering
+  (OS and version, uptime, and whether login, sudo and ping work, given to plugins in `Host.facts`).
 - [core] Plugin API 7.16: `Cell(hint=...)`, small grey text after the text; `Cell(to=..., to_href=...)`, what
   replaces the text, on a second line after an arrow; and `Table(lines=2)`, every row two lines tall.
 - [modular:namecheap] 0.1.4: each row of Domains says when its records were last read ("Refreshed 5m ago"), and has
