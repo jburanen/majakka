@@ -256,6 +256,16 @@ def _partner_cell(scope: Scope, partner: Partner | None, busy: bool) -> Cell | s
     return name
 
 
+def _inherits(s: Server, scope: Scope, key: str) -> Cell | str | None:
+    """The option of the scope, or else that of the server, in grey."""
+    if own := getattr(scope, key):
+        return ", ".join(own)
+    server = getattr(s.state.options, key) if s.state and s.state.options else []
+    if not server:
+        return None
+    return Cell(text=", ".join(server), muted=True, tooltip=f"Inherited from {s.name}")
+
+
 def scopes(
     s: Server, pings: Pings, busy: bool, partners: dict[str, Partner | None]
 ) -> PanelContent:
@@ -275,8 +285,8 @@ def scopes(
             row += [_power(on, f"addresses in {scope.id}", here), _answers(s, scope, pings)]
         row += [
             f"{scope.first} - {scope.last}",
-            ", ".join(scope.dns) or None,
-            ", ".join(scope.router) or None,
+            _inherits(s, scope, "dns"),
+            _inherits(s, scope, "router"),
             ", ".join(scope.search) or None,
             lease_text(scope.lease),
             _partner_cell(scope, partner, busy),

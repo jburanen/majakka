@@ -135,7 +135,19 @@ HOST_PANELS = (
         height=2.5,
         refresh_seconds=60,
     ),
+    PanelSpec(
+        id="important_cves",
+        title="Important CVEs",
+        description="A ring of the hosts with Critical or High security updates, by how many "
+        "they have of both, as the plugins report them.",
+        min_width=260,
+        width=2.5,
+        height=2.5,
+        refresh_seconds=60,
+    ),
 )
+# Panels of the Hosts page that are on the dashboard too until a user changes it.
+DASHBOARD_TOO = (f"{CORE}/important_cves",)
 
 
 class PanelSize(BaseModel):
@@ -339,6 +351,8 @@ class DashboardService:
     def _default(page: str, available: dict[str, AvailablePanel]) -> list[Placement]:
         """All of the page's own panels: on the dashboard, the built-in ones, without links."""
         specs = [(k, p.spec) for k, p in available.items() if p.page == page and k != LINKS]
+        if page == DASHBOARD:
+            specs += [(k, available[k].spec) for k in DASHBOARD_TOO if k in available]
         return [Placement(panel=k, width=s.width, height=s.height) for k, s in specs]
 
     async def _saved(self, principal: Principal, page: str) -> LayoutRecord | None:
@@ -532,6 +546,8 @@ class DashboardService:
             return _ring(found, "hosts", "No hosts yet.")
         if panel_id == "plugin_use":
             return self._plugin_use()
+        if panel_id == "important_cves":
+            return self._important_cves()
         types = Counter(self._inventory.os_types.label(t.os_type) for t in self._inventory.all())
         refresh = Button(action="refresh", label="Refresh inventory", icon="refresh")
         return PanelContent(
@@ -563,6 +579,18 @@ class DashboardService:
                 )
             ]
         )
+
+    def _important_cves(self) -> PanelContent:
+        """From the data points that plugins report, see host_data.py."""
+        hosts = self._inventory.all()
+        sums = [(h.name, h.facts.get("data") or {}) for h in hosts]
+        if not any(k.startswith("security.") for _, data in sums for k in data):
+            return PanelContent(blocks=[Text(text="No plugin reports security updates yet.")])
+        found: Counter[str] = Counter()
+        for name, data in sums:
+            if n := data.get("security.critical", 0) + data.get("security.high", 0):
+                found[name] += n
+        return _ring(found, "updates", "No host has Critical or High security updates.")
 
     def _plugin_use(self) -> PanelContent:
         loaded = self._plugins.host_users()

@@ -34,8 +34,8 @@
 {% set writer = principal.can_write() %}
 {# Data that plugins provide: only if one of them does. #}
 {% set show_patches = 'updates' in data_points %}
-{% set show_cve7 = 'security.critical' in data_points or 'security.high' in data_points %}
-{% set show_cve9 = 'security.critical' in data_points %}
+{% set show_crit = 'security.critical' in data_points %}
+{% set show_high = 'security.high' in data_points %}
 {# The sum of what the plugins reported, linked to the page of the one that reported the most. #}
 {% macro count(reports, points, what, look='') %}
 {% set n = namespace(known=false, sum=0, top=none, most=-1, names=[]) %}
@@ -68,8 +68,8 @@
   {% if hosts %}
   <div class="table-wrap">{{ table_head('hosts', ['Name']
       + ([['Patches', 'mark', 'Updates available to install']] if show_patches else [])
-      + ([['CVE 7+', 'mark', 'Updates available that fix a CVE with a CVSS score of 7 or more: High or Critical']] if show_cve7 else [])
-      + ([['CVE 9+', 'mark', 'Updates available that fix a CVE with a CVSS score of 9 or more: Critical']] if show_cve9 else [])
+      + ([['Crit', 'mark', 'Security updates available that are Critical: CVSS 9 or more']] if show_crit else [])
+      + ([['High', 'mark', 'Security updates available that are High: CVSS 7 to 8.9']] if show_high else [])
       + [['Ping', 'mark'], ['Login', 'mark', 'Yellow: it works, but without sudo or administrator rights'],
       ['Host key', 'mark'],
       'Uptime', 'OS', 'Address', 'Tags', 'Plugins', 'Source'] + ([''] if writer else []), sort='+Name') }}
@@ -78,10 +78,10 @@
       <tr>
         <td>{% if writer and is_own(t.id) %}<a href="/hosts/{{ t.id }}/edit">{{ t.name }}</a>{% else %}{{ t.name }}{% endif %}
           {%- if needs_credentials(t) %}<br>{% if writer %}<a href="/hosts/{{ t.id }}/bootstrap"><small>create its account</small></a>{% else %}<small class="muted">no account yet</small>{% endif %}{% endif %}</td>
-        {% if show_patches or show_cve7 %}{% set reports = data(t) %}{% endif %}
+        {% if show_patches or show_crit or show_high %}{% set reports = data(t) %}{% endif %}
         {% if show_patches %}{{ count(reports, ['updates'], 'updates available') }}{% endif %}
-        {% if show_cve7 %}{{ count(reports, ['security.critical', 'security.high'], 'updates fix a CVE of 7 or more', 'warn') }}{% endif %}
-        {% if show_cve9 %}{{ count(reports, ['security.critical'], 'updates fix a CVE of 9 or more', 'warn') }}{% endif %}
+        {% if show_crit %}{{ count(reports, ['security.critical'], 'security updates are Critical', 'warn') }}{% endif %}
+        {% if show_high %}{{ count(reports, ['security.high'], 'security updates are High', 'warn') }}{% endif %}
         <td class="mark">{{ ping_mark(ping_status(t)) }}</td>
         <td class="mark">{{ login_mark(access_status(t), sudo_status(t)) }}</td>
         <td class="mark">{% if t.connection.transport == 'ssh' %}<a href="/hosts/{{ t.id }}/host-keys">

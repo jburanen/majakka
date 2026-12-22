@@ -152,6 +152,10 @@ class Cell(_Strict):
     href: Href | None = None
     note: str = ""  # plain text after it, which is not part of the link
     dot: bool = False  # only a dot in the colour of the status; the text is its tooltip
+    # Grey, for a value that is not its own, such as one that is inherited. ``tooltip``: shown on
+    # hover, such as where it comes from.
+    muted: bool = False
+    tooltip: str = ""
     # Dots only: this colour in place of that of the status, where it says more, such as how
     # severe something is. The status still decides how the column sorts.
     color: ChartColor | None = None
@@ -180,6 +184,8 @@ class Cell(_Strict):
             not self.text or self.dot or self.icon or self.href or self.note or self.os_logo
         ):
             raise ValueError("a symbol needs a text, but no dot, icon, link, note or logo")
+        if (self.muted or self.tooltip) and (self.dot or self.icon or self.symbol):
+            raise ValueError("a dot, icon or symbol has its text as its tooltip already")
         if self.color and not self.dot:
             raise ValueError("only a dot can have a colour")
         if self.dot and self.icon:

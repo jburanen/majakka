@@ -102,6 +102,7 @@ class Scope(BaseModel):
 class Options(BaseModel):
     """Those of the server, which scopes have unless they set their own."""
 
+    router: list[str] = []
     dns: list[str] = []
     domain: str = ""
     search: list[str] = []
@@ -419,7 +420,7 @@ try {
     try {
         $server = @{}
         foreach ($o in @(Get-DhcpServerv4OptionValue)) { if ($o) { $server[[int]$o.OptionId] = @(foreach ($v in $o.Value) { "$v" }) } }
-        Write-Answer @{ options = [ordered]@{ dns = @($server[6] | Where-Object { $_ }); domain = "$($server[15])"; search = @($server[119] | Where-Object { $_ }) } }
+        Write-Answer @{ options = [ordered]@{ router = @($server[3] | Where-Object { $_ }); dns = @($server[6] | Where-Object { $_ }); domain = "$($server[15])"; search = @($server[119] | Where-Object { $_ }) } }
     } catch { }  # it only shows them
     $partners = @{}
     try {

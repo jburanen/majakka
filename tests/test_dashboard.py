@@ -47,6 +47,9 @@ from majakka.web.tables import table_page
 
 EVIL = "<script>alert(1)</script>"
 
+# The dashboard of a user who never changed it.
+DEFAULT = ["_core/overview", "_core/jobs", "_core/hosts", "_core/important_cves"]
+
 
 ICON = "<path d='M4 4h16'/>"
 
@@ -165,7 +168,7 @@ def _shown(client: TestClient) -> list[str]:
 
 # ------------------------------------------------------------------ layouts
 def test_new_users_get_the_built_in_panels(client: TestClient) -> None:
-    assert _shown(client) == ["_core/overview", "_core/jobs", "_core/hosts"]
+    assert _shown(client) == DEFAULT
     assert 'data-add="apt/pending"' in client.get("/").text  # offered by a bundled plugin
 
 
@@ -185,14 +188,14 @@ def test_each_user_has_their_own_dashboard(setup_client: TestClient, demo: DemoP
     assert 'data-width="7" data-height="4"' in setup_client.get("/").text
     setup_client.cookies.clear()
     login(setup_client, "admin", ADMIN_PASSWORD)
-    assert _shown(setup_client) == ["_core/overview", "_core/jobs", "_core/hosts"]
+    assert _shown(setup_client) == DEFAULT
 
 
 def test_empty_dashboard_stays_empty_until_reset(client: TestClient) -> None:
     _save(client)
     assert _shown(client) == []
     client.post("/dashboard/reset", data={"csrf": csrf_from(client, "/")})
-    assert len(_shown(client)) == 3
+    assert len(_shown(client)) == len(DEFAULT)
 
 
 def test_panels_return_when_their_plugin_does(client: TestClient, demo: DemoPlugin) -> None:
@@ -220,7 +223,7 @@ def test_panels_return_when_their_plugin_does(client: TestClient, demo: DemoPlug
 def test_bad_layouts_are_refused(client: TestClient, layout: str) -> None:
     r = client.post("/dashboard/layout", data={"csrf": csrf_from(client, "/"), "layout": layout})
     assert "could not be saved" in r.text
-    assert len(_shown(client)) == 3
+    assert len(_shown(client)) == len(DEFAULT)
 
 
 def test_a_panel_more_than_once_with_its_own_settings(client: TestClient, demo: DemoPlugin) -> None:
@@ -253,7 +256,7 @@ def test_resize_one_panel_of_the_dashboard(client: TestClient, demo: DemoPlugin)
     jobs = {"panel": "_core/jobs", "width": 5, "height": 7}
     assert resize(place=1, **jobs) == 204  # also if it was still the default layout
     assert 'data-width="5" data-height="7"' in client.get("/").text
-    assert _shown(client) == ["_core/overview", "_core/jobs", "_core/hosts"]
+    assert _shown(client) == DEFAULT
     # Another tab has moved it, or it is gone.
     assert resize(place=0, **jobs) == resize(place=9, **jobs) == resize(place=-1, **jobs) == 409
     assert resize(place=1, **(jobs | {"width": 5.5, "height": 7.5})) == 204  # halves
@@ -284,18 +287,18 @@ def test_move_the_panels_of_the_dashboard(client: TestClient, demo: DemoPlugin) 
         data["csrf"] = csrf_from(client, "/")
         return client.post("/dashboard/order", data=data).status_code
 
-    overview, jobs, hosts = "_core/overview", "_core/jobs", "_core/hosts"
-    assert move([2, 0, 1], [hosts, overview, jobs]) == 204  # also the default layout
-    assert _shown(client) == [hosts, overview, jobs]
+    overview, jobs, hosts, cves = DEFAULT
+    assert move([2, 0, 1, 3], [hosts, overview, jobs, cves]) == 204  # also the default layout
+    assert _shown(client) == [hosts, overview, jobs, cves]
     # Another tab has moved them, or the request is wrong.
-    assert move([2, 0, 1], [hosts, overview, jobs]) == 409
+    assert move([2, 0, 1, 3], [hosts, overview, jobs, cves]) == 409
     assert move([0, 1], [hosts, overview]) == move([0, 0, 1], [hosts, hosts, overview]) == 409
-    assert move([0, 1, -1], [hosts, overview, jobs]) == 409
+    assert move([0, 1, -1, 3], [hosts, overview, jobs, cves]) == 409
     assert move(["x"], [hosts]) == move([0], "x") == 400
     assert client.post("/dashboard/order", data={"places": "[]", "panels": "[]"}).status_code == 400
-    assert _shown(client) == [hosts, overview, jobs]
-    data = {"csrf": csrf_from(client, "/"), "places": "[0, 1, 2]", "new_rows": "[2]"}
-    data["panels"] = json.dumps([hosts, overview, jobs])
+    assert _shown(client) == [hosts, overview, jobs, cves]
+    data = {"csrf": csrf_from(client, "/"), "places": "[0, 1, 2, 3]", "new_rows": "[2]"}
+    data["panels"] = json.dumps([hosts, overview, jobs, cves])
     assert client.post("/dashboard/order", data=data).status_code == 204
     grid = client.get("/").text.split('id="dashboard"')[1]
     assert re.findall(r'data-new-row data-panel="([^"]+)"', grid) == [jobs]
@@ -467,7 +470,7 @@ def test_customize_the_page_of_a_plugin(
     assert r.url.path == "/plugins/demo" and "Page saved." in r.text
     assert "<h2>Lab</h2>" in r.text and "data-new-row" in r.text
     assert _on_page(client) == ["demo/page", "demo/group", "demo/group"]
-    assert _shown(client) == ["_core/overview", "_core/jobs", "_core/hosts"]
+    assert _shown(client) == DEFAULT
     for bad in ("_core/jobs", "apt/pending", "demo/one"):
         assert "These panels are not available" in save({"panel": bad}).text
     assert "can only be added once" in save(*[{"panel": "demo/all"}] * 2).text
@@ -857,22 +860,22 @@ def test_diagram_columns_follow_the_arrows_even_in_a_loop() -> None:
 
 # ------------------------------------------------------------------ Hosts page
 def test_panels_on_the_hosts_page(client: TestClient) -> None:
-    usual = ["_core/reachable", "_core/systems", "_core/plugin_use"]
+    usual = ["_core/reachable", "_core/systems", "_core/plugin_use", "_core/important_cves"]
     html = client.get("/hosts").text
     assert _on_page(client, "/hosts") == usual and 'id="customize"' in html
     grid = html.split('id="dashboard"')[1]
     sizes = re.findall(r'data-width="(\S+)" data-height="(\S+)" data-usual="([^"]+)"', grid)
-    assert sizes == [("3", "2", "3 2")] + [("2.5", "2.5", "2.5 2.5")] * 2
+    assert sizes == [("3", "2", "3 2")] + [("2.5", "2.5", "2.5 2.5")] * 3
     assert 'data-fit-screen="hosts"' in html and "table-resize" in html
     assert 'data-add="_core/jobs"' not in html and 'class="panel-add"' in html
-    assert _shown(client) == ["_core/overview", "_core/jobs", "_core/hosts"]
+    assert _shown(client) == DEFAULT
 
     def post(what: str, **form: Any) -> Response:
         data = {"csrf": csrf_from(client, "/hosts"), "page": "_hosts", **form}
         return client.post(f"/dashboard/{what}", data=data)
 
-    moved = [usual[2], usual[0], usual[1]]
-    order = {"places": "[2, 0, 1]", "panels": json.dumps(moved), "new_rows": "[1]"}
+    moved = [usual[2], usual[0], usual[1], usual[3]]
+    order = {"places": "[2, 0, 1, 3]", "panels": json.dumps(moved), "new_rows": "[1]"}
     assert post("order", **order).status_code == 204
     assert post("size", place=0, panel=usual[2], width=6.5, height=4).status_code == 204
     assert _on_page(client, "/hosts") == moved
@@ -924,6 +927,22 @@ def test_what_the_panels_on_the_hosts_page_show(
     assert ring("plugin_use") == {"Two": 2, "One": 1}
     monkeypatch.setattr(rt.host_use, "plugins_for", lambda h: [])
     assert "No host is used by a plugin yet." in panel("plugin_use")
+
+    # Critical and High security updates together, by host, as the plugins reported them.
+    assert "No plugin reports security updates yet." in panel("important_cves")
+    reported = [
+        {"data": {"updates": 9, "security.critical": 2, "security.high": 1}},
+        {"data": {"updates": 3, "security.high": 1}},
+        {"data": {"updates": 1, "security.critical": 0, "security.low": 4}},
+    ]
+    found = [
+        t1.model_copy(update={"id": f"d{i}", "name": f"d{i}", "facts": f})
+        for i, f in enumerate(reported)
+    ]
+    monkeypatch.setattr(rt.inventory, "all", lambda: found)
+    assert ring("important_cves") == {"d0": 3, "d1": 1}
+    monkeypatch.setattr(rt.inventory, "all", lambda: found[2:])
+    assert "No host has Critical or High security updates." in panel("important_cves")
 
     hosts(*({"os": f"OS {i}"} for i in range(10)), plugins=[])  # more than a ring has parts
     parts = ring("systems")

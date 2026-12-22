@@ -890,16 +890,17 @@ def test_how_severe_updates_are(client: TestClient, looked: FakeHost) -> None:
         assert _keys(page) == [f"{name} on t1.example.lan"]
     # The CVE columns of the hosts, in orange, filter the updates.
     hosts = _panel(client, "pending")
-    assert ">CVE 7+<" in hosts and ">CVE 9+<" in hosts
-    assert hosts.index(">Security<") < hosts.index(">CVE 7+<") < hosts.index(">CVE 9+<")
-    assert hosts.index(">CVE 9+<") < hosts.index(">Major<")
+    assert ">Crit<" in hosts and ">High<" in hosts
+    assert hosts.index(">Security<") < hosts.index(">Crit<") < hosts.index(">High<")
+    assert hosts.index(">High<") < hosts.index(">Major<")
+    # High does not count those that are Critical.
     chosen = re.findall(r'class="link choose warning" data-choose="cves" value="([^"]+)"', hosts)
-    assert chosen == ["7 t1", "9 t1"]
-    assert _keys(_panel(client, "updates", cves="9 t1")) == ["curl on t1.example.lan"]
+    assert chosen == ["critical t1"] and ">0</td>" in hosts
+    assert _keys(_panel(client, "updates", cves="critical t1")) == ["curl on t1.example.lan"]
     assert len(_keys(_panel(client, "updates", cves="none"))) == 2  # clicked again: all of them
-    assert _keys(_panel(client, "updates", cves="9 t1", severity="unknown")) == []
-    hosts = _panel(client, "pending", cves="9 t1")
-    assert 'value="none" aria-pressed="true"' in hosts and 'value="7 t1"' in hosts
+    assert _keys(_panel(client, "updates", cves="critical t1", severity="unknown")) == []
+    hosts = _panel(client, "pending", cves="critical t1")
+    assert 'value="none" aria-pressed="true"' in hosts
     words = {9.8: "critical", 9: "critical", 8.9: "high", 7: "high", 6.9: "medium", 3.9: "low"}
     assert {s: pages._word(s) for s in words} == words
 
@@ -1032,7 +1033,7 @@ def test_data_on_the_page_of_the_host(client: TestClient, host: FakeHost) -> Non
     assert 'href="/plugins/apt/settings#data">Apt Packages</a>' in row
     assert re.findall(r'<td class="fixed">([^<]*)</td>', row) == ["2", "yes", "2"]
     hosts = client.get("/hosts").text
-    assert "<th" in hosts and ">Patches<" in hosts and ">CVE 7+<" in hosts
+    assert "<th" in hosts and ">Patches<" in hosts and ">Crit<" in hosts
     line = hosts.split("web01.example.lan</a>")[1].split("</tr>")[0]
     assert re.findall(r'<td class="mark" data-sort="(-?\d+)">', line) == ["2", "0", "0"]
     assert re.findall(r'<a class="count ?(\w*)" href="/plugins/apt"[^>]*>(\d+)<', line) == [
@@ -1040,27 +1041,30 @@ def test_data_on_the_page_of_the_host(client: TestClient, host: FakeHost) -> Non
         ("", "0"),
         ("", "0"),
     ]
-    assert hosts.index(">Patches<") < hosts.index(">CVE 7+<") < hosts.index(">CVE 9+<")
-    assert hosts.index(">CVE 9+<") < hosts.index(">Ping<")
+    assert hosts.index(">Patches<") < hosts.index(">Crit<") < hosts.index(">High<")
+    assert hosts.index(">High<") < hosts.index(">Ping<")
     runtime = client.app.state.runtime  # type: ignore[attr-defined]
     found = {DataPoint.UPDATES: 3, DataPoint.SECURITY_HIGH: 1, DataPoint.SECURITY_CRITICAL: 1}
     client.portal.call(runtime.host_data.report, "apt", new, found)  # type: ignore[union-attr]
     line = client.get("/hosts").text.split("web01.example.lan</a>")[1].split("</tr>")[0]
     assert re.findall(r'<a class="count ?(\w*)" href="/plugins/apt"[^>]*>(\d+)<', line) == [
         ("", "3"),
-        ("warn", "2"),
+        ("warn", "1"),
         ("warn", "1"),
     ]
 
 
 def test_data_columns_only_with_data(client: TestClient) -> None:
     assert ">Patches<" in client.get("/hosts").text
+    # Windows Update gives the same data: only apt's is left.
+    windows = {"csrf": csrf_from(client, "/hosts"), "tag": "msft-wu", "refresh": "", "data": "yes"}
+    assert client.post("/plugins/msft_wu/settings", data=windows).status_code == 200
     form = {"csrf": csrf_from(client, "/hosts"), "tag": "apt", "refresh": "", "data": "yes"}
     form |= {"data-all": "on", "data-updates": "on"}
     assert client.post("/plugins/apt/settings", data=form).status_code == 200
     hosts = client.get("/hosts").text
-    assert ">Patches<" in hosts and ">CVE 7+<" not in hosts and ">CVE 9+<" not in hosts
+    assert ">Patches<" in hosts and ">Crit<" not in hosts and ">High<" not in hosts
     del form["data-all"]
     assert client.post("/plugins/apt/settings", data=form).status_code == 200
     hosts = client.get("/hosts").text
-    assert ">Patches<" not in hosts and ">CVE 7+<" not in hosts
+    assert ">Patches<" not in hosts and ">Crit<" not in hosts

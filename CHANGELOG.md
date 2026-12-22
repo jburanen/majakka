@@ -10,6 +10,31 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.1.65] - 2026-12-21
+
+### Added
+- [modular:msft_wu] 0.1.0: new core plugin **Windows Update**, the Windows counterpart of apt. It reads the pending and
+  installed updates of Windows hosts over WinRM, with their MSRC severity, classification, CVEs and links to Microsoft,
+  and installs all, only security, or chosen updates, with a restart if allowed. Windows does not let a remote session
+  install, so a one-off scheduled task of SYSTEM does that, and reports its steps in HKLM. It reads the schedule of
+  automatic installs from Group Policy or the host, and shows when the next one is. Rings by severity, type, host and
+  OS, By Host, By Update, a page for each host, and the data points of core. The CVEs that Windows lists for an update
+  get their CVSS scores from cve.org and the NVD, as in apt, with a copy of apt's lookup: plugins share no code.
+
+- [core] The panel **Important CVEs** on the Hosts page: a ring of the hosts with Critical or High security updates, by
+  how many they have of both, from the data that plugins report. It is on the dashboard too, until a user changes that.
+
+- [core] Plugin API 7.9: `Cell(muted=True)` is grey, for a value that is not its own, and `Cell(tooltip=...)` has text on
+  hover.
+- [modular:msft_dhcp] 0.1.4: in Scopes, DNS servers and routers that a scope inherits from the server are grey, with
+  "Inherited from <server>" on hover. The server's router option is read too.
+
+### Changed
+- [core] The columns CVE 7+ and CVE 9+ of the Hosts table are now Crit and High. High no longer counts the Critical
+  ones: each column has one severity.
+- [modular:apt] 0.3.19: the same in By Host: Crit and High, each with one severity, and clicking one filters By Package
+  by that severity only.
+
 ## [0.1.64] - 2026-12-21
 
 ### Added
