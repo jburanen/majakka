@@ -41,6 +41,8 @@ dependencies = [
 postgres = ["asyncpg>=0.30"]
 # SAML needs the native xmlsec1 library; the Docker image installs it.
 saml = ["python3-saml>=1.16"]
+# For scripts/readme_screenshots.py, which uses Microsoft Edge.
+screenshots = ["playwright>=1.49"]
 dev = [
     "pytest>=8.3",
     "pytest-asyncio>=0.24",

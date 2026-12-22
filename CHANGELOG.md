@@ -26,6 +26,9 @@ Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
   a button at the end that reads them again.
 
 ### Changed
+- [core] The Overview panel is tall enough for the line below each number. By Host of apt is as tall as its rows on
+  the page of the plugin.
+- [core] Screenshots in the README, made by `scripts/readme_screenshots.py` from a made-up lab.
 - [core] A ring and its legend stay at the left of a wider panel, so that rings in panels above each other line up.
 - [core] Jobs: the Status column comes first and shows only its icon; the id of a job is small and grey after its
   name.

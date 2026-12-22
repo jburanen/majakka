@@ -79,7 +79,7 @@ CORE_PANELS = (
         description="Hosts, jobs and plugins at a glance.",
         min_width=320,
         width=12,
-        height=2,
+        height=2.5,  # the number and the line below it
         refresh_seconds=30,
     ),
     PanelSpec(
