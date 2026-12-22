@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterator
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 from xml.sax.saxutils import quoteattr
@@ -18,6 +19,8 @@ from httpx import Response
 
 from conftest import csrf_from
 from majakka.config import Settings
+from majakka.core.models import HealthStatus
+from majakka.core.plugins import Stats, Table
 from majakka.core.runtime import Runtime
 from majakka.core.secrets import (
     PLUGIN_VAULT,
@@ -28,8 +31,15 @@ from majakka.core.secrets import (
 )
 from majakka.core.transport import TransportFactory
 from majakka.core.transport.https import ApiResponse
-from majakka.plugins.namecheap import NamecheapPlugin, api, records
-from majakka.plugins.namecheap.api import ApiError, Client, Credentials, Host, Limiter
+from majakka.plugins.namecheap import NamecheapPlugin, api, pages, records
+from majakka.plugins.namecheap.api import (
+    ApiError,
+    Client,
+    Credentials,
+    Domain,
+    Host,
+    Limiter,
+)
 from majakka.plugins.namecheap.records import Edit, Unsafe, change, fingerprint, key, new_record
 
 KEY = "CHANGEME-namecheap-test-key"
@@ -623,3 +633,103 @@ def test_the_settings_api_never_takes_a_secret(client: TestClient, namecheap: Na
     r = client.put("/api/plugins/namecheap/settings", json={"settings": {"api_key": KEY}})
     assert r.status_code >= 400
     assert _rt(client).plugin_options.secret("namecheap", "api_key") is None
+
+
+# ------------------------------------------------------------------ expiring domains
+def test_expiring_counts_domains_without_auto_renew() -> None:
+    today = date(2026, 12, 22)
+
+    def domain(name: str, days: int, renew: bool = False, expired: bool = False) -> Domain:
+        return Domain(
+            name=name, expires=today + timedelta(days=days), auto_renew=renew, expired=expired
+        )
+
+    found = [
+        domain("soon.example", 30),
+        domain("today.example", 0),
+        domain("later.example", 90),
+        domain("renews.example", 5, renew=True),
+        domain("far.example", 91),
+        domain("gone.example", -1, expired=True),
+    ]
+    assert [d.name for d in pages.without_renewal(found, today, 30)] == [
+        "today.example",
+        "soon.example",
+    ]
+    stats = pages.expiring(found, today, busy=False).blocks[0]
+    assert isinstance(stats, Stats)
+    soon, later = stats.items
+    assert (soon.value, soon.status) == (2, HealthStatus.CRITICAL)
+    assert (later.value, later.status) == (3, HealthStatus.WARNING)
+    assert later.note == "today.example, soon.example, later.example"
+
+    calm = pages.expiring([domain("renews.example", 5, renew=True)], today, busy=False).blocks[0]
+    assert isinstance(calm, Stats)
+    assert [(s.value, s.status) for s in calm.items] == [(0, HealthStatus.OK)] * 2
+
+
+def test_expiring_panel_on_the_page(client: TestClient, namecheap: Namecheap) -> None:
+    _connect(client)
+    assert _press(client, "connect", "test")["ok"]
+    page = _panel(client, "expiring")
+    assert "Within 30 days" in page and "Within 90 days" in page
+
+
+def test_refresh_is_next_to_the_search_with_its_time(
+    client: TestClient, namecheap: Namecheap
+) -> None:
+    _connect(client)
+    assert _press(client, "connect", "test")["ok"]
+    _settle(client)
+    page = _panel(client, "domains")
+    tools = page.split('<div class="table-tools">', 1)[1].split("</div>", 1)[0]
+    assert 'data-action="read"' in tools
+    assert "Refreshed <time" in tools and "data-local-time" in tools
+
+
+def test_account_panel_has_a_setup_button(client: TestClient, namecheap: Namecheap) -> None:
+    _connect(client)
+    page = _panel(client, "account")
+    assert "Majakka's address" not in page and IP not in page
+    assert 'class="status ok" role="img" title="Set"' in page
+    setup = page.split('data-action="setup"', 1)[0].rsplit("<button", 1)[1]
+    assert "secondary" not in setup
+    assert _press(client, "account", "setup")["href"] == "/plugins/namecheap/pages/setup"
+
+
+def test_domains_count_records_by_type(client: TestClient, namecheap: Namecheap) -> None:
+    hosts = [
+        Host(name="@", type="A", address="192.0.2.1"),
+        Host(name="www", type="CNAME", address="example.com."),
+        Host(name="@", type="AAAA", address="2001:db8::1"),
+        Host(name="old", type="URL301", address="https://example.com/"),
+    ]
+    assert pages.count_types(hosts) == {
+        "A": 1,
+        "CNAME": 1,
+        "TXT": 0,
+        "MX": 0,
+        "CAA": 0,
+        "Other": 2,
+    }
+    _connect(client)
+    assert _press(client, "connect", "test")["ok"]
+    _panel(client, "records", domain="example.com")
+    _settle(client)
+    page = _panel(client, "domains")
+    assert page.count('data-group="Records"') == 6
+
+
+def test_expiry_dates_have_the_colours_of_the_expiring_panel() -> None:
+    today = date(2026, 12, 22)
+    found = [
+        Domain(name="soon.example", expires=today + timedelta(days=10)),
+        Domain(name="later.example", expires=today + timedelta(days=60)),
+        Domain(name="renews.example", expires=today + timedelta(days=10), auto_renew=True),
+        Domain(name="far.example", expires=today + timedelta(days=200)),
+    ]
+    table = pages.domains(found, {}, None, "", busy=False, today=today).blocks[-1]
+    assert isinstance(table, Table)
+    expires = table.columns.index("Expires")
+    marks = [getattr(row[expires], "status", None) for row in table.rows]
+    assert marks == [HealthStatus.CRITICAL, HealthStatus.WARNING, None, None]

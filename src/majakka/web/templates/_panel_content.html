@@ -24,8 +24,10 @@
 {%- endmacro %}
 {% macro look(x) %}{{ 'off' if not x.on else 'failing' if x.status and x.status.value in ('warning', 'critical') else 'waiting' if x.status and x.status.value == 'unknown' else 'on' }}{% endmacro %}
 {% macro state(x) %}{% set text = x.label if x.disabled else x.note or ('On' if x.on else 'Off') %}<span class="power {{ look(x) }}{% if x.disabled %} unavailable{% endif %}" role="img" title="{{ text }}" aria-label="{{ text }}">{{ icon(x.icon or 'power') }}</span>{% endmacro %}
-{% macro button(x, number=None, type='button') %}{% set hint = (x.note ~ '. ' if x.note else '') ~ x.label ~ ('. Last: ' ~ (x.last | utc) if x.last else '') %}<button type="{{ type }}" class="{{ 'danger' if x.danger else ('power ' ~ look(x)) if x.on is not none else 'secondary' }}{% if x.icon %} icon-button{% endif %}"{% if x.icon or x.last %} title="{{ hint }}" data-local-title{% endif %}{% if x.icon %} aria-label="{{ (x.note ~ '. ' if x.note else '') ~ x.label }}"{% endif %} data-action="{{ x.action }}"
+{% macro button(x, number=None, type='button') %}{% set hint = (x.note ~ '. ' if x.note else '') ~ x.label ~ ('. Last: ' ~ (x.last | utc) if x.last else '') %}<button type="{{ type }}" class="{{ 'danger' if x.danger else ('power ' ~ look(x)) if x.on is not none else '' if x.primary else 'secondary' }}{% if x.icon %} icon-button{% endif %}"{% if x.icon or x.last %} title="{{ hint }}" data-local-title{% endif %}{% if x.icon %} aria-label="{{ (x.note ~ '. ' if x.note else '') ~ x.label }}"{% endif %} data-action="{{ x.action }}"
   data-params="{{ x.params | tojson | forceescape }}"{% if x.confirm %} data-confirm="{{ x.confirm }}"{% endif %}{% if number is not none %} data-selection="{{ number }}" disabled{% elif x.disabled %} disabled{% endif %}>{% if x.icon %}{{ icon(x.icon) }}{% else %}{{ x.label }}{% endif %}</button>{% endmacro %}
+{# Buttons about a whole table (Table.tools), next to its search box, each with when it was last used. #}
+{% macro table_tools(b) %}{% for x in b.tools %}{% if can_write %}{{ button(x) }}{% endif %}{% if x.last %}<small class="muted nowrap">{{ 'Refreshed' if x.icon == 'refresh' else 'Last' }} {{ x.last | local_time }}</small>{% endif %}{% endfor %}{% endmacro %}
 {% if error %}
 <p class="status failed">{{ icon('x') }}This panel could not be loaded.</p>
 {% if can_write %}<p class="help detail">{{ error }}</p>{% endif %}
@@ -54,9 +56,10 @@
 {% set looks = column_looks(b) %}{% set groups = column_groups(b) %}
 {% set select = can_write and b.select %}
 <div class="block"{% if select %} data-table="{{ number }}"{% endif %}>
-  {% if b.search or select %}
+  {% if b.search or select or b.tools %}
   <div class="table-tools">
     {% if b.search %}<input type="search" data-filter="search.{{ number }}" value="{{ t.search }}" placeholder="Search" aria-label="Search this table" autocomplete="off" spellcheck="false">{% endif %}
+    {{ table_tools(b) }}
     {% if select %}{% for f in b.fields %}{{ input(f, 'field') }}{% endfor %}{% for x in b.select %}{{ button(x, number) }}{% endfor %}
     {% for p in b.picks %}<button type="button" class="row-pick{% if p.status %} {{ p.status.value }}{% endif %}" data-pick="{{ p.name }}" data-keys="{{ p.keys | list | tojson | forceescape }}" aria-pressed="{{ 'true' if t.pick == p.name else 'false' }}">{{ p.label }}</button>{% endfor %}
     <span class="muted" data-count></span><button type="button" class="link" data-clear hidden>Clear selection</button>{% endif %}
@@ -73,7 +76,7 @@
     <button type="button" class="icon-button secondary" title="Next" aria-label="Next page" data-page="page.{{ number }}" value="{{ t.page + 1 }}"{% if t.page == t.pages %} disabled{% endif %}>{{ icon('next') }}</button></div>
   {% endif %}
 </div>
-{% else %}<p class="block muted">{{ b.empty }}</p>{% endif %}
+{% else %}{% if b.tools %}<div class="block table-tools">{{ table_tools(b) }}</div>{% endif %}<p class="block muted">{{ b.empty }}</p>{% endif %}
 {% elif b.type == 'chart' %}
 <figure class="block chart" data-chart="{{ b.model_dump_json() }}">
   {% if b.title %}<figcaption>{{ b.title }}{% if b.unit and b.kind != 'ring' %} <small class="muted">({{ b.unit }})</small>{% endif %}</figcaption>{% endif %}

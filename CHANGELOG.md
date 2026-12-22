@@ -10,6 +10,27 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.1.70] - 2026-12-22
+
+### Added
+- [modular:namecheap] 0.1.1: the panel **Expiring domains** shows at a glance how many domains that are not set to
+  auto-renew expire within 30 days (red) and within 90 days (orange), with the first few names. It can also go on the
+  dashboard.
+- [core] Plugin API 7.13: `Table.tools` puts buttons about the whole table, such as one that reads it again, next to
+  its search box, with the time it was last done in the browser's time zone. `Button(primary=True)` is in the theme
+  colour, for the one thing to do next.
+
+### Changed
+- [modular:namecheap] The refresh buttons of Domains and Records are next to the search box, and say when the
+  domains or records were last read, in the browser's time zone.
+- [modular:namecheap] In the Domains table, the expiry date of a domain that is not set to auto-renew is red
+  within 30 days and orange within 90 days, as in Expiring domains.
+- [modular:namecheap] The Domains table counts the records of each domain by type, in the group of columns Records:
+  A, CNAME, TXT, MX, CAA and Other.
+- [modular:namecheap] The panel Namecheap account has a Setup button in place of the link, shows whether the API key
+  is set with a green check or a red cross, and no longer shows Majakka's address (the setup does).
+- [modular:namecheap] The icon of the plugin is the Namecheap logo of Simple Icons (`si-namecheap`).
+
 ## [0.1.69] - 2026-12-22
 
 ### Added

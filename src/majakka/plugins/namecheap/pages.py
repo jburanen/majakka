@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 from urllib.parse import urlencode
 
 from majakka.core.models import HealthStatus
@@ -18,6 +18,8 @@ from majakka.core.plugins import (
     Form,
     InputField,
     PanelContent,
+    Stat,
+    Stats,
     Table,
     Text,
 )
@@ -119,19 +121,33 @@ def _refresh(last: datetime | None, domain: str = "") -> Button:
     return Button(action="read", label=what, icon="refresh", params=params, last=last)
 
 
+# The columns of the group Records in the domains table: a type each, and the others together.
+COUNTED = ("A", "CNAME", "TXT", "MX", "CAA")
+OTHERS = "Other"
+
+
+def count_types(hosts: Sequence[Host]) -> dict[str, int]:
+    """How many records of each type of COUNTED a domain has, and how many of the others."""
+    counts = dict.fromkeys((*COUNTED, OTHERS), 0)
+    for h in hosts:
+        counts[h.type if h.type in COUNTED else OTHERS] += 1
+    return counts
+
+
 def domains(
     found: Sequence[Domain] | None,
-    counts: dict[str, int],
+    counts: dict[str, dict[str, int]],  # by domain, as count_types() gives them
     read_at: datetime | None,
     problem: str,
     busy: bool,
+    today: date,
 ) -> PanelContent:
     blocks: list[Block] = []
     if problem:
         older = " What is shown is older." if found else ""
         blocks.append(Text(text=f"{problem}{older}", status=CRITICAL))
-    blocks.append(Buttons(items=[_refresh(read_at)]))
     if found is None:
+        blocks.append(Buttons(items=[_refresh(read_at)]))
         blocks.append(Text(text="Reading the domains." if busy else "Not read yet."))
         return PanelContent(blocks=blocks, reload_seconds=2 if busy else None)
     rows: list[Row] = []
@@ -142,27 +158,97 @@ def domains(
             else Cell(text="Elsewhere: its records are not at Namecheap", dot=True, status=UNKNOWN)
         )
         expires = d.expires.isoformat() if d.expires else None
-        state = Cell(text="Expired", status=CRITICAL) if d.expired else expires
+        due = renewal_due(d, today)
+        state: Cell | str | None = expires
+        if d.expired:
+            state = Cell(text="Expired", status=CRITICAL)
+        elif due and expires:
+            state = Cell(
+                text=expires, status=due, tooltip="Expires soon and is not set to auto-renew"
+            )
+        known = counts.get(d.name)  # None until its records were read
         rows.append(
             [
                 Cell(text=d.name, href=domain_link(d.name)),
                 dns,
-                counts.get(d.name),
+                *(known[c] if known else None for c in (*COUNTED, OTHERS)),
                 state,
                 "yes" if d.auto_renew else "no",
                 "yes" if d.locked else "no",
             ]
         )
+    types = [*COUNTED, OTHERS]
     table = Table(
-        columns=["Domain", "DNS", "Records", "Expires", "Auto-renew", "Locked"],
-        fixed=["DNS", "Records", "Expires", "Auto-renew", "Locked"],
+        columns=["Domain", "DNS", *types, "Expires", "Auto-renew", "Locked"],
+        fixed=["DNS", *types, "Expires", "Auto-renew", "Locked"],
+        groups={"Records": types},
         hidden=["Locked"],
         rows=rows,
         search=len(rows) > 10,
+        tools=[_refresh(read_at)],
         page_size=PAGE,
         empty="There are no domains in this account.",
     )
     return PanelContent(blocks=[*blocks, table], reload_seconds=2 if busy else None)
+
+
+SOON, LATER = 30, 90  # days: the two numbers of the expiring panel
+
+
+def _expires_within(d: Domain, today: date, days: int) -> bool:
+    """Whether it expires within ``days`` and will not be renewed by itself. One that has expired
+    already is not: the domains table says so."""
+    return (
+        d.expires is not None
+        and not d.auto_renew
+        and not d.expired
+        and 0 <= (d.expires - today).days <= days
+    )
+
+
+def renewal_due(d: Domain, today: date) -> HealthStatus | None:
+    """The colour of its expiry date, by the rules of the expiring panel: red within SOON days,
+    orange within LATER days, and none otherwise."""
+    if _expires_within(d, today, SOON):
+        return CRITICAL
+    return WARNING if _expires_within(d, today, LATER) else None
+
+
+def without_renewal(found: Sequence[Domain], today: date, days: int) -> list[Domain]:
+    """The domains that expire within ``days`` and will not renew by themselves, soonest first."""
+    due = [d for d in found if _expires_within(d, today, days)]
+    return sorted(due, key=lambda d: (d.expires or today, d.name))
+
+
+def _names(due: Sequence[Domain]) -> str:
+    if not due:
+        return "none"
+    shown = ", ".join(d.name for d in due[:3])
+    return f"{shown} and {len(due) - 3} more" if len(due) > 3 else shown
+
+
+def expiring(found: Sequence[Domain] | None, today: date, busy: bool) -> PanelContent:
+    """At a glance: how many domains without auto-renew expire within 30 and 90 days."""
+    if found is None:
+        text = "Reading the domains." if busy else "Not read yet."
+        return PanelContent(blocks=[Text(text=text)], reload_seconds=2 if busy else None)
+    soon, later = without_renewal(found, today, SOON), without_renewal(found, today, LATER)
+    items = [
+        Stat(
+            label=f"Within {SOON} days",
+            value=len(soon),
+            note=_names(soon),
+            status=CRITICAL if soon else OK,
+        ),
+        Stat(
+            label=f"Within {LATER} days",
+            value=len(later),
+            note=_names(later),
+            status=WARNING if later else OK,
+        ),
+    ]
+    text = "Domains that expire and are not set to renew by themselves."
+    return PanelContent(blocks=[Stats(items=items), Text(text=text)])
 
 
 @dataclass(frozen=True, slots=True)
@@ -179,8 +265,14 @@ def account(a: Account) -> PanelContent:
     rows: list[Row] = [
         ["Environment", ENVIRONMENTS.get(a.environment, a.environment)],
         ["Username", a.username or Cell(text="not set", muted=True)],
-        ["API key", "set" if a.key_set else Cell(text="not set", muted=True)],
-        ["Majakka's address", a.client_ip or Cell(text="not set", muted=True)],
+        [
+            "API key",
+            Cell(
+                text="Set" if a.key_set else "Not set",
+                icon=True,
+                status=OK if a.key_set else CRITICAL,
+            ),
+        ],
     ]
     if a.tested:
         ok, text, at = a.tested
@@ -191,7 +283,7 @@ def account(a: Account) -> PanelContent:
     blocks: list[Block] = [Table(columns=["Setting", "Value"], fixed=["Setting"], rows=rows)]
     if a.paused:
         blocks.insert(0, Text(text=a.paused, status=WARNING))
-    blocks.append(_link_to_setup("Open the setup"))
+    blocks.append(Buttons(items=[Button(action="setup", label="Setup", primary=True)]))
     return PanelContent(blocks=blocks)
 
 
@@ -426,6 +518,7 @@ def records(r: Records, view: dict[str, str], busy: bool) -> PanelContent:
         keys=keys if can_change else None,
         select=select,
         search=True,
+        tools=[_refresh(r.read_at, r.domain)],
         page_size=PAGE,
         empty="No records to show.",
     )
@@ -435,9 +528,8 @@ def records(r: Records, view: dict[str, str], busy: bool) -> PanelContent:
     elif not printable:
         text = "A record has characters that Majakka cannot show, so it changes nothing here."
         blocks.append(Text(text=text, status=WARNING))
-    head = Buttons(items=[_refresh(r.read_at, r.domain)])
     title = f"Records of {r.domain} ({len(r.hosts)})"
-    blocks += [head, filters, table]
+    blocks += [filters, table]
     return PanelContent(title=title, blocks=blocks, reload_seconds=2 if busy else None)
 
 
