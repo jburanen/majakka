@@ -9,6 +9,8 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from pydantic import BaseModel
+
 from majakka.core.models import HealthStatus, Host
 from majakka.core.plugins import (
     ActionResult,
@@ -348,10 +350,7 @@ class NpmPlugin(Plugin):
         if not hosts:
             return PanelContent(
                 blocks=[
-                    Text(
-                        text="No hosts to show. Add a host with the OS type "
-                        "Nginx Proxy Manager."
-                    )
+                    Text(text="No hosts to show. Add a host with the OS type Nginx Proxy Manager.")
                 ]
             )
         if panel_id == "overview":
@@ -372,13 +371,9 @@ class NpmPlugin(Plugin):
         with_ssl = sum(1 for p in all_proxies if p.has_ssl)
 
         now = datetime.now(UTC)
-        expired = sum(
-            1 for c in all_certs if c.expires_on and _utc(c.expires_on) < now
-        )
+        expired = sum(1 for c in all_certs if c.expires_on and _utc(c.expires_on) < now)
         expiring_soon = sum(
-            1
-            for c in all_certs
-            if c.expires_on and now <= _utc(c.expires_on) < now + EXPIRY_SOON
+            1 for c in all_certs if c.expires_on and now <= _utc(c.expires_on) < now + EXPIRY_SOON
         )
 
         stats: list[Stat] = [
@@ -393,9 +388,7 @@ class NpmPlugin(Plugin):
             stats.append(Stat(label="Disabled", value=disabled))
         stats.append(Stat(label="With SSL", value=with_ssl))
         if expired:
-            stats.append(
-                Stat(label="Expired", value=expired, status=HealthStatus.CRITICAL)
-            )
+            stats.append(Stat(label="Expired", value=expired, status=HealthStatus.CRITICAL))
         elif expiring_soon:
             stats.append(
                 Stat(label="Expiring soon", value=expiring_soon, status=HealthStatus.WARNING)
@@ -403,9 +396,7 @@ class NpmPlugin(Plugin):
 
         blocks: list[Any] = []
         if not all_proxies:
-            blocks.append(
-                Text(text="No data yet. Use Check to read the proxy hosts.")
-            )
+            blocks.append(Text(text="No data yet. Use Check to read the proxy hosts."))
         else:
             blocks.append(Stats(items=stats))
 
@@ -523,9 +514,7 @@ class NpmPlugin(Plugin):
                     message=f"{verb} {total} proxy host(s) on {chosen[0][0].name}…",
                     job_id=jobs[0],
                 )
-            return ActionResult(
-                message=f"{verb} {total} proxy host(s) across {len(jobs)} hosts…"
-            )
+            return ActionResult(message=f"{verb} {total} proxy host(s) across {len(jobs)} hosts…")
 
         raise NotImplementedError
 
@@ -542,8 +531,8 @@ def _utc(dt: datetime) -> datetime:
     return dt if dt.tzinfo is not None else dt.replace(tzinfo=UTC)
 
 
-def _parse_list(raw: list[dict[str, Any]], model: type) -> list[Any]:
-    result = []
+def _parse_list[M: BaseModel](raw: list[dict[str, Any]], model: type[M]) -> list[M]:
+    result: list[M] = []
     for item in raw:
         try:
             result.append(model.model_validate(item))
@@ -576,7 +565,7 @@ def _parse_selected(text: str, hosts: list[Host]) -> list[tuple[Host, list[int]]
         try:
             proxy_id = int(id_str)
         except ValueError:
-            raise ValueError(f"Not a proxy host ID: {id_str[:40]}. Reload the page.")
+            raise ValueError(f"Not a proxy host ID: {id_str[:40]}. Reload the page.") from None
         if name not in names:
             raise ValueError(f"No such host: {name[:100]}. Reload the page.")
         chosen.setdefault(name, []).append(proxy_id)
