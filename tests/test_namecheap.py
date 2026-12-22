@@ -733,3 +733,18 @@ def test_expiry_dates_have_the_colours_of_the_expiring_panel() -> None:
     expires = table.columns.index("Expires")
     marks = [getattr(row[expires], "status", None) for row in table.rows]
     assert marks == [HealthStatus.CRITICAL, HealthStatus.WARNING, None, None]
+
+
+def test_auto_renew_is_a_check_or_a_cross() -> None:
+    found = [
+        Domain(name="renews.example", auto_renew=True),
+        Domain(name="lapses.example", auto_renew=False),
+    ]
+    table = pages.domains(found, {}, None, "", busy=False, today=date(2026, 12, 22)).blocks[-1]
+    assert isinstance(table, Table)
+    column = table.columns.index("Auto-renew")
+    cells = [row[column] for row in table.rows]
+    assert [(c.icon, c.status) for c in cells] == [  # type: ignore[union-attr]
+        (True, HealthStatus.OK),
+        (True, HealthStatus.CRITICAL),
+    ]

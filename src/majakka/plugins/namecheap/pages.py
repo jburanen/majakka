@@ -173,7 +173,11 @@ def domains(
                 dns,
                 *(known[c] if known else None for c in (*COUNTED, OTHERS)),
                 state,
-                "yes" if d.auto_renew else "no",
+                Cell(
+                    text="Renews by itself" if d.auto_renew else "Does not renew by itself",
+                    icon=True,
+                    status=OK if d.auto_renew else CRITICAL,
+                ),
                 "yes" if d.locked else "no",
             ]
         )

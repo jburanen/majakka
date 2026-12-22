@@ -25,6 +25,7 @@ Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
   domains or records were last read, in the browser's time zone.
 - [modular:namecheap] In the Domains table, the expiry date of a domain that is not set to auto-renew is red
   within 30 days and orange within 90 days, as in Expiring domains.
+- [modular:namecheap] The column Auto-renew of the Domains table is a green check or a red cross.
 - [modular:namecheap] The Domains table counts the records of each domain by type, in the group of columns Records:
   A, CNAME, TXT, MX, CAA and Other.
 - [modular:namecheap] The panel Namecheap account has a Setup button in place of the link, shows whether the API key
