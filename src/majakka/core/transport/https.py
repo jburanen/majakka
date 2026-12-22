@@ -83,14 +83,18 @@ class HttpsApi:
         *,
         params: Mapping[str, str | int] | None = None,
         data: Mapping[str, str | int] | None = None,
+        json: Any | None = None,
         timeout: float = TIMEOUT,
     ) -> ApiResponse:
-        """``data`` is sent as a form. Raises CertificateError, or ConnectionError if there is
-        no answer. An answer with an error status is returned like any other."""
+        """``data`` is sent as a form; ``json`` is sent as JSON. Raises CertificateError, or
+        ConnectionError if there is no answer. An answer with an error status is returned like
+        any other."""
         if not path.startswith("/"):
             raise ValueError("the path must start with /")
         try:
-            r = await self._client.request(method, path, params=params, data=data, timeout=timeout)
+            r = await self._client.request(
+                method, path, params=params, data=data, json=json, timeout=timeout
+            )
         except httpx.TimeoutException as exc:
             raise ConnectionError(f"{self._where} did not answer in time.") from exc
         except httpx.HTTPError as exc:

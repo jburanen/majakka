@@ -66,6 +66,7 @@ proxmox = "majakka.plugins.proxmox:ProxmoxPlugin"
 msft_dns = "majakka.plugins.msft_dns:MsftDnsPlugin"
 msft_dhcp = "majakka.plugins.msft_dhcp:MsftDhcpPlugin"
 msft_wu = "majakka.plugins.msft_wu:MsftWuPlugin"
+npm = "majakka.plugins.npm:NpmPlugin"
 
 [tool.hatch.version]
 path = "src/majakka/__init__.py"

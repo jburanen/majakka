@@ -1,0 +1,47 @@
+# Nginx Proxy Manager
+
+Shows the proxy hosts and SSL certificates of [Nginx Proxy Manager](https://nginxproxymanager.com/),
+and enables or disables proxy hosts. It uses the NPM REST API.
+
+## What you need
+
+- Nginx Proxy Manager 2.x.
+- The admin interface must be reachable from Majakka **over HTTPS** on the configured port
+  (default 81). Set up a reverse proxy or a valid TLS certificate for the admin interface if
+  it is not already HTTPS.
+- A host in Majakka with the OS type **Nginx Proxy Manager**, which this plugin adds.
+- The admin email address and password.
+
+## How it connects
+
+Majakka signs in with the email and password every time the token expires (usually once a day).
+The token is cached. The password is stored encrypted in the host vault.
+
+The admin interface of Nginx Proxy Manager is typically on port 81. Because Majakka
+communicates with it over HTTPS, the certificate must be trusted by the system. If NPM uses a
+self-signed certificate, add its CA to the system trust store of the Majakka host, or put NPM
+itself behind a Let's Encrypt proxy.
+
+## The page
+
+| Panel | What it does |
+|---|---|
+| Nginx Proxy Manager | Total proxy hosts, how many are enabled, SSL certificate status (expired or expiring within 30 days), and a button to refresh. One status line per host that could not be read |
+| Proxy hosts | All proxy hosts across the chosen NPM instances: status dot (green = enabled, grey = disabled), domain name(s), forward target, SSL certificate, and which Majakka host it belongs to. Select rows to enable or disable them. The pick **All disabled** selects all disabled proxy hosts at once |
+
+Both panels are refreshed every 30 seconds while the dashboard is open.
+
+## Actions
+
+They run as jobs. All can be used as steps in workflows.
+
+| Action | What it does |
+|---|---|
+| `npm.check` | Read all proxy hosts and SSL certificates and update the cache |
+| `npm.enable` | Enable the proxy hosts with the given IDs (comma-separated) |
+| `npm.disable` | Disable the proxy hosts with the given IDs (comma-separated) |
+
+## What it keeps
+
+The last read state (proxy hosts and certificates) and the bearer token are in the plugin's
+cache. The admin password is in the host vault, and is deleted with the host.
