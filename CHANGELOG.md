@@ -21,6 +21,8 @@ Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 - [modular:msft_dns] 0.1.10: the zones of the Zones table can be favorites.
 
 ### Changed
+- [core] The time next to a button in the tools of a table says how long ago it was, in one unit, and then when:
+  "Refreshed 90 minutes ago, at 2026-12-22 14:36:19 CST".
 - [modular:namecheap] Expiring domains is a ring of all domains: red for those that are not set to auto-renew and
   expire within 30 days, orange within 90 days, and green for the others.
 

@@ -266,10 +266,21 @@
     const zone = zoneName.formatToParts(at).find((p) => p.type === "timeZoneName");
     return `${date} ${time} ${zone?.value ?? ""}`.trim();
   };
+  // How long ago, in one unit, rounded: minutes up to 2 hours, hours up to 2 days, then days.
+  const ago = (at) => {
+    const seconds = (Date.now() - at.getTime()) / 1000;
+    if (seconds < 30) return "just now";
+    const [count, unit] =
+      seconds < 7200 ? [Math.round(seconds / 60), "minute"]
+      : seconds < 172800 ? [Math.round(seconds / 3600), "hour"]
+      : [Math.round(seconds / 86400), "day"];
+    return `${count} ${unit}${count === 1 ? "" : "s"} ago`;
+  };
   const localTimes = (root) => {
     for (const el of root.querySelectorAll("time[data-local-time]")) {
       const at = new Date(el.dateTime);
-      if (!Number.isNaN(at.getTime())) el.textContent = localTime(at);
+      if (Number.isNaN(at.getTime())) continue;
+      el.textContent = "ago" in el.dataset ? `${ago(at)}, at ${localTime(at)}` : localTime(at);
     }
     for (const el of root.querySelectorAll("[data-local-title]")) {
       for (const name of ["title", "aria-label"]) {

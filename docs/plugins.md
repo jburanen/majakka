@@ -614,7 +614,7 @@ sorts them: the plugin does nothing else.
 
 **Tools of a table:** `tools=[Button(action="read", label="Read again", icon="refresh", last=read_at)]` puts buttons
 about the whole table next to its search box. One with `last` says when, in the browser's time zone, next to it:
-"Refreshed" and the time for a button with the icon `refresh`. Users without read-write access see the time, but not
+"Refreshed 90 minutes ago, at" and the time, for a button with the icon `refresh`. Users without read-write access see the time, but not
 the button.
 
 **Sizes:** a column of sizes has no unit in its title: "Size", not "Size (MB)". Each cell is a whole number with its
