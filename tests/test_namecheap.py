@@ -7,6 +7,7 @@ must send every other record too, unchanged, and must write nothing when that is
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Iterator
 from datetime import date, timedelta
 from pathlib import Path
@@ -748,3 +749,18 @@ def test_auto_renew_is_a_check_or_a_cross() -> None:
         (True, HealthStatus.OK),
         (True, HealthStatus.CRITICAL),
     ]
+
+
+def test_a_domain_can_be_a_favorite(client: TestClient, namecheap: Namecheap) -> None:
+    _connect(client)
+    assert _press(client, "connect", "test")["ok"]
+
+    def stars() -> list[str]:
+        page = _panel(client, "domains")
+        return re.findall(r'class="star" data-favorite="([^"]+)" aria-pressed="(\w+)"', page)
+
+    first, last = (name for name, _ in stars())
+    table = re.findall(r'data-table-id="([^"]+)"', _panel(client, "domains"))[0]
+    data = {"csrf": csrf_from(client, "/hosts"), "table": table, "key": last, "on": "1"}
+    assert client.post("/tables/favorite", data=data).status_code == 204
+    assert stars() == [(last, "true"), (first, "false")]

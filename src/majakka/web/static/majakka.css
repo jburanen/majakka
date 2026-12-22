@@ -353,6 +353,12 @@ form.panel-fields:not(:has(> .field ~ .field .help)) > .field:first-child .help 
 .table-tools .field label { display: flex; align-items: center; gap: .5rem; color: var(--muted); white-space: nowrap; }
 .table-tools .field input[type=text] { width: 14rem; }
 .tick { width: 2rem; }
+/* The star of a favorite row (_tables.html): an outline in the theme colour, filled when it is one. */
+th.star, td.star { width: 1.75rem; padding-right: 0; text-align: center; }
+button.star { display: inline-flex; padding: .1rem; background: none; border: 0; color: var(--accent); opacity: .55; cursor: pointer; }
+button.star:hover, button.star:focus-visible, button.star[aria-pressed="true"] { opacity: 1; }
+button.star .icon { width: 1.1rem; height: 1.1rem; }
+button.star[aria-pressed="true"] .icon { fill: currentColor; }
 .pager { display: flex; align-items: center; gap: .75rem; margin-top: .6rem; }
 button:disabled { opacity: .55; }
 .plot { position: relative; }

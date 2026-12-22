@@ -26,7 +26,7 @@ If you reset the API key at Namecheap, Majakka stops working until you enter the
 
 | Panel | What it does |
 |---|---|
-| Domains | The domains of the account, whether they use Namecheap's DNS, and when they expire. Under Records, how many A, CNAME, TXT, MX and CAA records each has, and how many of other types, once its records were read. Click one for its records |
+| Domains | The domains of the account, whether they use Namecheap's DNS, and when they expire. Under Records, how many A, CNAME, TXT, MX and CAA records each has, and how many of other types, once its records were read. Click one for its records, or its star to keep it at the top, for you |
 | Expiring domains | How many domains that are not set to auto-renew expire within 30 days (red) and within 90 days (orange), with the first few names. Expired domains are not counted: the Domains table shows them |
 | Namecheap account | Which account and environment are used, and whether the last test worked |
 | Records (page of a domain) | The records, to change with the pencil or remove with the bin. Select rows to remove several. The buttons above it show only some types |

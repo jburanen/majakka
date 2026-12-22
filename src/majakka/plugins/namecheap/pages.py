@@ -188,6 +188,8 @@ def domains(
         groups={"Records": types},
         hidden=["Locked"],
         rows=rows,
+        keys=[d.name for d in found],
+        favorites=True,
         search=len(rows) > 10,
         tools=[_refresh(read_at)],
         page_size=PAGE,

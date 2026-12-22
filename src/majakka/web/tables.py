@@ -103,6 +103,7 @@ class TablePage:
     total: int  # rows that match
     sort: str  # the title of a column, after "+" or "-" for the direction; or empty
     pick: str = ""  # the name of the pick that is on
+    favorites: frozenset[str] = frozenset()  # the keys of the rows that the user starred
 
 
 def _text(cell: Any) -> str:
@@ -198,10 +199,13 @@ def table_page(
     view: Mapping[str, str],
     unseen: Collection[str] = (),
     saved_sort: str = "",
+    favorites: Collection[str] = (),
 ) -> TablePage:
     """The rows to show of table ``number`` in a panel, from 0. ``view`` has what the
     browser sent: names with a dot are core's, and a plugin's filter cannot have one. ``unseen``:
-    the titles of the columns that are hidden now. ``saved_sort``: how the user sorted it before."""
+    the titles of the columns that are hidden now. ``saved_sort``: how the user sorted it before.
+    ``favorites``: the keys of the rows that the user starred, if the table has Table.favorites.
+    They come first, in the order of the sort."""
     keys = table.keys if table.keys is not None else [None] * len(table.rows)
     rows = list(zip(keys, table.rows, strict=True))
     # Before the search, so that the arrow stays where it is while someone types.
@@ -209,6 +213,9 @@ def table_page(
     rows, sort = _sorted(table, rows, chosen)
     if not sort:
         rows, sort = _sorted(table, rows, _usual_sort(table, rows, unseen))
+    starred = frozenset(favorites) if table.favorites else frozenset()
+    if starred:  # stable: the sort stays within each part
+        rows = [r for r in rows if r[0] in starred] + [r for r in rows if r[0] not in starred]
     on = next((p for p in table.picks if p.name == view.get(f"pick.{number}")), None)
     pick = on.name if on else ""
     if on:
@@ -220,11 +227,11 @@ def table_page(
         rows = [r for r, text in zip(rows, texts, strict=True) if all(w in text for w in words)]
     total = len(rows)
     if table.page_size is None:
-        return TablePage(rows, search, 1, 1, total, sort, pick)
+        return TablePage(rows, search, 1, 1, total, sort, pick, starred)
     pages = max(1, -(-total // table.page_size))
     asked = view.get(f"page.{number}", "1")
     page = int(asked) if asked.isascii() and asked.isdecimal() and len(asked) < 9 else 1
     page = min(max(page, 1), pages)
     start = (page - 1) * table.page_size
     shown = rows[start : start + table.page_size]
-    return TablePage(shown, search, page, pages, total, sort, pick)
+    return TablePage(shown, search, page, pages, total, sort, pick, starred)

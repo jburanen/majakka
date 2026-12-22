@@ -226,6 +226,8 @@ class TableColumnsRecord(Base):
     sequence: Mapped[list[str]] = mapped_column(JSON, default=list)  # titles; empty: the usual
     # The title of a column after "+" or "-", as in web/tables.py. Empty: the usual.
     sort: Mapped[str] = mapped_column(String(201), default="")
+    # The keys of the rows they marked with a star: they stay at the top, whatever the sort.
+    favorites: Mapped[list[str]] = mapped_column(JSON, default=list)
 
 
 class SidebarRecord(Base):

@@ -321,6 +321,10 @@ class Table(_Strict):
     # One with ``last`` says when that was, in the browser's time zone, next to it. Users
     # without read-write access see that time, but not the button.
     tools: list[Button] = Field(default_factory=list)
+    # A star at the start of each row, which users click to mark it as a favorite. Each user's
+    # favorites stay at the top, in the order of the sort, wherever they are in ``rows``. Needs
+    # ``keys``: they are what is kept. Read-only users can have favorites too.
+    favorites: bool = False
     page_size: int | None = Field(default=None, ge=1, le=500)  # None = all on one page
     # Buttons for the rows a user ticked. panel_action() gets the keys of those rows as
     # params["selected"], one per line. Users without read-write access see none of it.
@@ -351,6 +355,8 @@ class Table(_Strict):
                 raise ValueError("a group needs a short title, and columns")
         if bool(self.select) and self.keys is None:
             raise ValueError("rows can only be selected if they have keys")
+        if self.favorites and self.keys is None:
+            raise ValueError("rows can only be favorites if they have keys")
         if self.keys is not None:
             if len(self.keys) != len(self.rows) or len(set(self.keys)) != len(self.keys):
                 raise ValueError("every row needs its own key")

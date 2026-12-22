@@ -1,4 +1,4 @@
-{% from "_tables.html" import table_head with context %}
+{% from "_tables.html" import table_head, star with context %}
 {% from "_icons.html" import icon, os_logo_svg %}
 {% from "_panel_inputs.html" import input %}
 {% set status_icons = {'ok': 'check', 'warning': 'alert', 'critical': 'x', 'unknown': 'clock'} %}
@@ -52,7 +52,7 @@
 {% set tables.seen = number + 1 %}
 {% if b.rows %}
 {% set saved = (column_choices or {}).get(panel_key ~ '/' ~ number) or {} %}
-{% set t = table_page(b, number, view, table_columns(b.columns, b.hidden, saved.shown or {}) | rejectattr('shown') | map(attribute='title') | list, saved.sort or '') %}
+{% set t = table_page(b, number, view, table_columns(b.columns, b.hidden, saved.shown or {}) | rejectattr('shown') | map(attribute='title') | list, saved.sort or '', saved.favorites or []) %}
 {% set looks = column_looks(b) %}{% set groups = column_groups(b) %}
 {% set select = can_write and b.select %}
 <div class="block"{% if select %} data-table="{{ number }}"{% endif %}>
@@ -66,8 +66,8 @@
   </div>
   {% endif %}
   {% if t.rows %}
-  <div class="table-wrap">{{ table_head(panel_key ~ '/' ~ number, b.columns, b.hidden, ticks=select, looks=looks, sort=t.sort, groups=groups) }}
-    <tbody>{% for key, r in t.rows %}<tr>{% if select %}<td class="tick"><input type="checkbox" data-key="{{ key }}" aria-label="Select {{ key }}"></td>{% endif %}{% for c in r %}<td{% if looks[loop.index0] %} class="{{ looks[loop.index0] }}"{% endif %}>{{ cell(c) }}</td>{% endfor %}</tr>{% endfor %}</tbody>
+  <div class="table-wrap">{{ table_head(panel_key ~ '/' ~ number, b.columns, b.hidden, ticks=select, looks=looks, sort=t.sort, groups=groups, star=b.favorites) }}
+    <tbody>{% for key, r in t.rows %}<tr{% if key in t.favorites %} data-favorite{% endif %}>{% if b.favorites %}<td class="star">{{ star(key, key in t.favorites) }}</td>{% endif %}{% if select %}<td class="tick"><input type="checkbox" data-key="{{ key }}" aria-label="Select {{ key }}"></td>{% endif %}{% for c in r %}<td{% if looks[loop.index0] %} class="{{ looks[loop.index0] }}"{% endif %}>{{ cell(c) }}</td>{% endfor %}</tr>{% endfor %}</tbody>
   </table></div>
   {% else %}<p class="muted">Nothing matches.</p>{% endif %}
   {% if t.pages > 1 %}

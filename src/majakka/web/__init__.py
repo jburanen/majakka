@@ -84,7 +84,13 @@ async def column_choices(db: Database, principal: Principal) -> dict[str, dict[s
     async with db.session() as s:
         found = (await s.execute(query)).scalars()
         return {
-            r.table_id: {"shown": r.columns, "order": r.sequence, "sort": r.sort} for r in found
+            r.table_id: {
+                "shown": r.columns,
+                "order": r.sequence,
+                "sort": r.sort,
+                "favorites": r.favorites,
+            }
+            for r in found
         }
 
 

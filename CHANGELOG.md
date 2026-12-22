@@ -10,6 +10,16 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.1.71] - 2026-12-22
+
+### Added
+- [core] Favorites: a star at the start of each row of the Hosts table marks the host as a favorite of the user.
+  Favorites stay at the top of the table, in the order of the sort, and the star is filled in the theme colour.
+- [core] Plugin API 7.14: `Table(favorites=True)` gives the rows of a table those stars. It needs `keys`, which are
+  kept for each user. Read-only users can have favorites too.
+- [modular:namecheap] 0.1.2: the domains of the Domains table can be favorites.
+- [modular:msft_dns] 0.1.10: the zones of the Zones table can be favorites.
+
 ## [0.1.70] - 2026-12-22
 
 ### Added

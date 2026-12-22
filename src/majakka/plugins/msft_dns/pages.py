@@ -273,9 +273,11 @@ def _zone_type(z: Zone) -> str:
 def zones(s: Server, pings: Pings, busy: bool, kinds: set[str]) -> PanelContent:
     """``kinds``: the ones of KINDS to show, or none for all."""
     rows: list[Row] = []
+    keys: list[str] = []  # the names of the zones, for the favorites of users
     for z in sorted(s.zones, key=lambda z: (_zone_type(z), z.name.casefold())):
         if kinds and _kind(z) not in kinds:
             continue
+        keys.append(z.name)
         here = {"host": s.host.id, "zone": z.name}
         replicated = _replicated(z)
         row: Row = [len(s.entries(z)), Cell(text=z.name, href=zone_link(s.host, z.name))]
@@ -295,6 +297,8 @@ def zones(s: Server, pings: Pings, busy: bool, kinds: set[str]) -> PanelContent:
         columns=["Entries", "Zone", *ping, "Type", "Replicated to", "Dynamic updates"],
         fixed=["Entries", "Zone", *ping, "Type"],
         rows=rows,
+        keys=keys,
+        favorites=True,
         search=True,
         page_size=PAGE,
         empty="No zones of this kind." if kinds and s.zones else empty,

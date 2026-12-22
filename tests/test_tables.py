@@ -220,8 +220,8 @@ def test_every_table_has_the_button(client: TestClient) -> None:
 
 def test_readers_choose_too(reader_client: TestClient) -> None:
     assert _save(reader_client, "hosts", {"Tags": False}).status_code == 204
-    # After the columns of the data of apt: Patches, Crit and High.
-    assert _classes(reader_client.get("/hosts").text, "hosts") == "hide-11"
+    # After the star, and the columns of the data of apt: Patches, Crit and High.
+    assert _classes(reader_client.get("/hosts").text, "hosts") == "hide-12"
 
 
 def test_columns_are_checked(client: TestClient) -> None:
@@ -235,3 +235,60 @@ def test_columns_are_checked(client: TestClient) -> None:
         assert _save(client, table, columns).status_code == 400
     data = {"table": "hosts", "columns": "{}"}
     assert client.post("/tables/columns", data=data).status_code in (400, 403)
+
+
+# ------------------------------------------------------------------ favorites
+def _favorite(c: TestClient, table: str, key: str, on: bool = True) -> int:
+    data = {"csrf": csrf_from(c, "/hosts"), "table": table, "key": key, "on": "1" if on else "0"}
+    return c.post("/tables/favorite", data=data).status_code
+
+
+def test_favorites_stay_on_top_in_the_order_of_the_sort() -> None:
+    names = ["delta", "alpha", "echo", "charlie", "bravo"]
+    table = Table(columns=["Name"], rows=[[n] for n in names], keys=names, favorites=True)
+
+    def order(sort: str, favorites: tuple[str, ...]) -> list[str | None]:
+        page = table_page(table, 0, {"sort.0": sort}, favorites=favorites)
+        return [key for key, _ in page.rows]
+
+    assert order("+Name", ("echo", "bravo")) == ["bravo", "echo", "alpha", "charlie", "delta"]
+    assert order("-Name", ("echo", "bravo")) == ["echo", "bravo", "delta", "charlie", "alpha"]
+    assert order("+Name", ("gone",)) == ["alpha", "bravo", "charlie", "delta", "echo"]
+    plain = Table(columns=["Name"], rows=[[n] for n in names], keys=names)
+    page = table_page(plain, 0, {"sort.0": "+Name"}, favorites=("echo",))
+    assert page.rows[0][0] == "alpha" and not page.favorites  # only if the table asks for it
+    with pytest.raises(ValidationError, match="favorites if they have keys"):
+        Table(columns=["Name"], rows=[["a"]], favorites=True)
+
+
+def test_favorites_are_kept_for_each_user(client: TestClient) -> None:
+    from test_hosts import WEB01
+
+    client.cookies.clear()
+    login(client, "admin", ADMIN_PASSWORD)
+    assert client.post("/api/hosts", json=WEB01 | {"name": "zulu"}).status_code == 201
+
+    def names() -> list[str]:
+        page = client.get("/hosts").text
+        return re.findall(r'<button type="button" class="star" data-favorite="([^"]+)"', page)
+
+    assert names() == ["t1", "zulu"]
+    assert _favorite(client, "hosts", "zulu") == 204
+    page = client.get("/hosts").text
+    assert names() == ["zulu", "t1"]  # at the top
+    assert "<tr data-favorite>" in page and 'aria-pressed="true"' in page
+    assert _favorite(client, "hosts", "zulu", on=False) == 204
+    assert names() == ["t1", "zulu"]
+    assert _favorite(client, "hosts", "") == 400
+    assert _favorite(client, "A b", "zulu") == 400
+
+
+def test_a_reader_has_favorites_of_their_own(client: TestClient, reader_client: TestClient) -> None:
+    client.cookies.clear()
+    login(client, "admin", ADMIN_PASSWORD)
+    assert _favorite(client, "hosts", "t1") == 204
+    client.cookies.clear()
+    login(client, "reader", READER_PASSWORD)
+    assert "data-favorite>" not in client.get("/hosts").text
+    assert _favorite(client, "hosts", "t1") == 204
+    assert "<tr data-favorite>" in client.get("/hosts").text

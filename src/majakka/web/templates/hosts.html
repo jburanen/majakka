@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_tables.html" import table_head with context %}
+{% from "_tables.html" import table_head, star with context %}
 {% from "_icons.html" import icon, icon_button, os_logo_svg, plugin_icon with context %}
 {% block title %}Hosts · Majakka{% endblock %}
 {% block head %}{% if hosts %}<script src="/static/dashboard.js?v={{ asset_version }}" defer></script>{% endif %}{% endblock %}
@@ -72,10 +72,11 @@
       + ([['High', 'mark', 'Security updates available that are High: CVSS 7 to 8.9']] if show_high else [])
       + [['Ping', 'mark'], ['Login', 'mark', 'Yellow: it works, but without sudo or administrator rights'],
       ['Host key', 'mark'],
-      'Uptime', 'OS', 'Address', 'Tags', 'Plugins', 'Source'] + ([''] if writer else []), sort='+Name') }}
+      'Uptime', 'OS', 'Address', 'Tags', 'Plugins', 'Source'] + ([''] if writer else []), sort='+Name', star=true) }}
     <tbody>
     {% for t in hosts %}
-      <tr>
+      <tr{% if t.id in favorites %} data-favorite{% endif %}>
+        <td class="star">{{ star(t.id, t.id in favorites) }}</td>
         <td>{% if writer and is_own(t.id) %}<a href="/hosts/{{ t.id }}/edit">{{ t.name }}</a>{% else %}{{ t.name }}{% endif %}
           {%- if needs_credentials(t) %}<br>{% if writer %}<a href="/hosts/{{ t.id }}/bootstrap"><small>create its account</small></a>{% else %}<small class="muted">no account yet</small>{% endif %}{% endif %}</td>
         {% if show_patches or show_crit or show_high %}{% set reports = data(t) %}{% endif %}

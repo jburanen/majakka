@@ -22,7 +22,7 @@ more, each shows its own copy.
 |---|---|
 | DNS servers | Click the row of a server to see its zones: the other panels are about that one, and name it in their titles. The arrow reads it again, and shows when that was last done |
 | Add a zone | Creates a primary zone on the chosen server, replicated to all DNS servers of the domain or the forest. For a reverse zone, enter the network, such as `192.0.2.0/24` |
-| Zones | The zones of the chosen server, and how many of the entries that are pinged answer. The buttons above it show only forward or reverse zones, or forwarders. Click a zone for its entries |
+| Zones | The zones of the chosen server, and how many of the entries that are pinged answer. The buttons above it show only forward or reverse zones, or forwarders. Click a zone for its entries. Click the star of a zone to keep it at the top, for you |
 | DNS servers (page of a zone) | Those that have this zone. Click one to see its copy |
 | Add an entry (page of a zone) | Adds an entry on the chosen server |
 | Delete zone (page of a zone) | Deletes the zone with all of its entries on the chosen server, after a question. If the zone is in Active Directory, that syncs the deletion to the other DNS servers that have it |
