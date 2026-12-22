@@ -617,6 +617,9 @@ about the whole table next to its search box. One with `last` says when, in the 
 "Refreshed 90 minutes ago, at" and the time, for a button with the icon `refresh`. Users without read-write access see the time, but not
 the button.
 
+**Note of a table:** `note="Kept for 30 days."` shows a short hint after the search box and the tools, up to 200
+characters. Since plugin API 7.15.
+
 **Sizes:** a column of sizes has no unit in its title: "Size", not "Size (MB)". Each cell is a whole number with its
 unit, such as `"22 MB"` or `"732 GB"`, and something that has a size is never 0: show at least 1. Keep one unit in a
 column, as the table sorts by the number in the text.

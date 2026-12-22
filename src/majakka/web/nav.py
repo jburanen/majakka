@@ -56,6 +56,7 @@ class SettingsGroup:
 # new section is an entry here and a page at its address.
 SETTINGS_NAV = (
     SettingsGroup("Basics", (SettingsItem("General", "/settings/general"),)),
+    SettingsGroup("Logging", (SettingsItem("Logs and jobs", "/settings/logging"),)),
     SettingsGroup(
         "Security",
         (

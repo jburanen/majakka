@@ -61,6 +61,13 @@ class JobKind(StrEnum):
 JOB_KINDS = {JobKind.PATCH_CHECK: "Check for updates", JobKind.PATCH_APPLY: "Apply updates"}
 
 
+def job_plugin(job: JobRecord) -> str | None:
+    """The id of the plugin that started the job, or None for Majakka itself."""
+    if job.kind == PLUGIN_RUN and (steps := job.params.get("steps")):
+        return str(steps[0].get("plugin")) or None
+    return None
+
+
 def job_title(job: JobRecord) -> str:
     if job.kind == WORKFLOW_RUN:
         return f"Workflow: {job.params['workflow']['name']}"

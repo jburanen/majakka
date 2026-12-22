@@ -13,7 +13,7 @@ from majakka.core.logbook import MAX_RETENTION_DAYS
 from majakka.core.proxies import ProxyMode
 from majakka.core.runtime import Runtime
 from majakka.core.schedule import DEFAULT_CRON, MIN_MINUTES, time_zones
-from majakka.core.system import DEFAULT_SUBTITLE, DEFAULT_TITLE, MAX_SESSION_HOURS, MAX_TITLE
+from majakka.core.system import DEFAULT_SUBTITLE, DEFAULT_TITLE, MAX_TITLE
 from majakka.log import LEVELS
 from majakka.web import render
 from majakka.web.nav import settings_for
@@ -56,6 +56,20 @@ def _number(raw: str, wrong: int) -> int:
     return int(raw) if raw.isascii() and raw.isdecimal() and len(raw) < 6 else wrong
 
 
+async def _save_system(rt: Runtime, **changes: Any) -> None:
+    """Save what one form changes, and keep the rest of the system settings as they are."""
+    system = rt.system
+    now: dict[str, Any] = {
+        "session_hours": system.session_hours,
+        "log_level": system.log_level,
+        "title": system.own_title,
+        "subtitle": system.own_subtitle,
+        "host_refresh": system.host_refresh,
+        "time_zone": system.time_zone,
+    }
+    await system.save(**(now | changes))
+
+
 async def _general(request: Request, values: dict[str, str], error: str = "") -> Response:
     """``values``: what the form shows, by the name of the field."""
     return await _section(
@@ -63,8 +77,6 @@ async def _general(request: Request, values: dict[str, str], error: str = "") ->
         "settings/general.html",
         error,
         **values,
-        max_hours=MAX_SESSION_HOURS,
-        levels=LEVELS,
         default_title=DEFAULT_TITLE,
         default_subtitle=DEFAULT_SUBTITLE,
         max_title=MAX_TITLE,
@@ -72,25 +84,22 @@ async def _general(request: Request, values: dict[str, str], error: str = "") ->
         min_minutes=MIN_MINUTES,
         next_refresh=_rt(request).system.next_host_refresh(),
         time_zones=time_zones(),
-        max_days=MAX_RETENTION_DAYS,
     )
+
+
+GENERAL = ("title", "subtitle", "host_refresh", "time_zone")
 
 
 @router.get("/settings/general", response_class=HTMLResponse)
 async def general(request: Request, _: Writer) -> Response:
-    rt = _rt(request)
-    system = rt.system
+    system = _rt(request).system
     return await _general(
         request,
         {
-            "session_hours": str(system.session_hours),
-            "log_level": system.log_level,
             "title": system.own_title,
             "subtitle": system.own_subtitle,
             "host_refresh": system.host_refresh,
             "time_zone": system.time_zone,
-            "activity_days": str(await rt.activity.retention_days()),
-            "audit_days": str(await rt.audit.retention_days()),
         },
     )
 
@@ -99,29 +108,86 @@ async def general(request: Request, _: Writer) -> Response:
 async def save_general(request: Request, _: Writer) -> Response:
     await verify_csrf(request)
     form = await request.form()
-    names = ("log_level", "title", "subtitle", "host_refresh", "time_zone")
-    values = {name: str(form.get(name, "")) for name in ("session_hours", *names)}
-    rt = _rt(request)
-    hours = _number(values["session_hours"], 0)  # which is refused by save()
-    # How long to keep each log. Without a field for it, that stays as it is.
-    logs = []
-    for name, book in (("activity_days", rt.activity), ("audit_days", rt.audit)):
-        kept = await book.retention_days()
-        values[name] = str(form.get(name, kept))
-        logs.append((book, kept, _number(values[name], -1)))
+    values = {name: str(form.get(name, "")) for name in GENERAL}
     try:
-        for book, _kept, days in logs:
-            book.check_days(days)
-        await rt.system.save(hours, *(values[n] for n in names))
+        await _save_system(_rt(request), **values)
     except ValueError as exc:
         return await _general(request, values, str(exc))
-    deleted = 0
-    for book, kept, days in logs:
-        if days != kept:
-            deleted += await book.set_retention_days(days)
-    more = f" {deleted} old log entries deleted." if deleted else ""
-    flash(request, f"Settings saved.{more}", "success")
+    flash(request, "Settings saved.", "success")
     return RedirectResponse("/settings/general", 303)
+
+
+# ------------------------------------------------------------------ logging
+def _books(rt: Runtime) -> dict[str, Any]:
+    """Each log, and the jobs, by the name of its field: see settings/logging.html."""
+    return {"activity_days": rt.activity, "audit_days": rt.audit, "job_days": rt.jobs_kept}
+
+
+async def _logging(request: Request, values: dict[str, str], error: str = "") -> Response:
+    rt = _rt(request)
+    return await _section(
+        request,
+        "settings/logging.html",
+        error,
+        **values,
+        levels=LEVELS,
+        max_days=MAX_RETENTION_DAYS,
+        stats={name: await book.stats() for name, book in _books(rt).items()},
+    )
+
+
+@router.get("/settings/logging", response_class=HTMLResponse)
+async def logging_settings(request: Request, _: Writer) -> Response:
+    rt = _rt(request)
+    values = {name: str(await book.retention_days()) for name, book in _books(rt).items()}
+    return await _logging(request, values | {"log_level": rt.system.log_level})
+
+
+@router.post("/settings/logging")
+async def save_logging(request: Request, _: Writer) -> Response:
+    await verify_csrf(request)
+    form = await request.form()
+    rt = _rt(request)
+    values = {"log_level": str(form.get("log_level", rt.system.log_level))}
+    # How long to keep each. Without a field for it, that stays as it is.
+    changes = []
+    for name, book in _books(rt).items():
+        kept = await book.retention_days()
+        values[name] = str(form.get(name, kept))
+        changes.append((book, kept, _number(values[name], -1)))
+    try:
+        for book, _kept, days in changes:
+            book.check_days(days)
+        await _save_system(rt, log_level=values["log_level"])
+    except ValueError as exc:
+        return await _logging(request, values, str(exc))
+    entries = jobs = 0
+    for book, kept, days in changes:
+        if days != kept:
+            deleted = await book.set_retention_days(days)
+            if book is rt.jobs_kept:
+                jobs = deleted
+            else:
+                entries += deleted
+    more = f" {entries} old log entries deleted." if entries else ""
+    more += f" {jobs} old jobs deleted." if jobs else ""
+    flash(request, f"Settings saved.{more}", "success")
+    return RedirectResponse("/settings/logging", 303)
+
+
+# ------------------------------------------------------------------ session length
+@router.post("/settings/auth/session")
+async def save_session(request: Request, _: Writer) -> Response:
+    """On the Authentication page, see pages.py."""
+    await verify_csrf(request)
+    form = await request.form()
+    hours = _number(str(form.get("session_hours", "")), 0)  # which is refused by save()
+    try:
+        await _save_system(_rt(request), session_hours=hours)
+        flash(request, "Session length saved.", "success")
+    except ValueError as exc:
+        flash(request, str(exc), "error")
+    return RedirectResponse("/settings/auth", 303)
 
 
 # ------------------------------------------------------------------ domain accounts

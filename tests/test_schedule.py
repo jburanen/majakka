@@ -57,7 +57,7 @@ def test_next_run_follows_the_time_zone() -> None:
 
 
 def _save(c: TestClient, cron: str, zone: str = "UTC") -> Any:
-    data = {"session_hours": "8", "log_level": "INFO", "host_refresh": cron, "time_zone": zone}
+    data = {"host_refresh": cron, "time_zone": zone}
     return c.post("/settings/general", data={**data, "csrf": csrf_from(c, "/settings/general")})
 
 

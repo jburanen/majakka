@@ -45,6 +45,7 @@ src/majakka/
 │   ├── dashboard.py     Dashboard panels: built-in and from plugins; each user's layout
 │   ├── toasts.py        Short messages from plugins, shown in the web UI
 │   ├── logbook.py       Audit log and activity log: entries, retention, size
+│   ├── job_retention.py How long finished jobs are kept
 │   ├── migrations/      Alembic database migrations
 │   ├── transport/       SSH, WinRM and HTTPS transports
 │   └── db.py            Operational state and settings; runs migrations
@@ -230,7 +231,8 @@ The page **Logs** shows both together, with a button to filter on each. They sta
 own, and only read-write users see the audit log.
 
 Entries older than the retention limit (90 days by default, set for each log under **Settings →
-General**, 0 = forever) are deleted at startup and every six hours. With SQLite the
+Logging**, 0 = forever) are deleted at startup and every six hours. Finished jobs have a limit of
+their own there, which keeps them forever by default (`core/job_retention.py`). With SQLite the
 freed space is reused, but the database file itself does not shrink.
 
 Times are stored in UTC, and the API returns UTC. The web UI shows all times in the

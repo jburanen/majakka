@@ -10,6 +10,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from majakka.core.auth.models import Principal, Role
 from majakka.core.auth.providers import SPECS, authentik
 from majakka.core.auth.service import AuthError, LocalAuthMode
+from majakka.core.system import MAX_SESSION_HOURS
 from majakka.web import render
 from majakka.web.authentik_guide import connect_page, connect_submit, guide_form, guide_submit
 from majakka.web.provider_forms import (
@@ -42,6 +43,8 @@ async def auth_settings(request: Request, _: Writer) -> Response:
         users=await auth.list_local_users(),
         local_mode=(await auth.local_auth_mode()).value,
         has_external=await auth.has_external_provider(),
+        session_hours=_rt(request).system.session_hours,
+        max_hours=MAX_SESSION_HOURS,
     )
 
 

@@ -292,10 +292,10 @@ def test_jobs_on_one_host_show_its_name(client: TestClient) -> None:
             await s.commit()
 
     client.portal.call(add)  # type: ignore[union-attr]
-    for page in ("/jobs", "/dashboard/panels/_core/jobs"):
+    for page in ("/dashboard/panels/_core/job_list", "/dashboard/panels/_core/jobs"):
         text = client.get(page).text
         for shown in ("t1.example.lan", "gone", "2"):
-            assert f"<td>{shown}</td>" in text
+            assert re.search(rf"<td( class=\"fixed\")?>{shown}</td>", text)
 
 
 def test_unknown_job(client: TestClient) -> None:
@@ -318,3 +318,68 @@ def test_sidebar_links_to_the_project(client: TestClient) -> None:
     assert foot.index('href="/docs"') < foot.index("/blob/main/docs/plugins.md")
     assert 'href="https://github.com/jburanen/majakka"' in page
     assert f'<span class="label">v{__version__}</span>' in page
+
+
+def _add_jobs(client: TestClient) -> None:
+    db = client.app.state.runtime.db  # type: ignore[attr-defined]
+    steps = [{"plugin": "apt", "action": "check"}]
+    jobs = [
+        (
+            "a",
+            "plugin.run",
+            "succeeded",
+            "admin",
+            {"title": "Check", "hosts": ["t1"], "steps": steps},
+        ),
+        ("b", "patch.check", "failed", "admin", {"hosts": ["t1", "gone"]}),
+        ("c", "patch.apply", "succeeded", "scheduler", {"hosts": []}),
+    ]
+
+    async def add() -> None:
+        async with db.session() as s:
+            for job_id, kind, status, by, params in jobs:
+                s.add(
+                    JobRecord(id=job_id, kind=kind, status=status, requested_by=by, params=params)
+                )
+            await s.commit()
+
+    client.portal.call(add)  # type: ignore[union-attr]
+
+
+def _ring(client: TestClient, panel: str, **view: str) -> dict[str, int]:
+    from html import unescape
+
+    text = unescape(client.get(f"/dashboard/panels/_core/{panel}", params=view).text)
+    match = re.search(r'data-chart="(\{.*\})"', text)
+    assert match, text
+    chart = json.loads(match[1])
+    return dict(zip(chart["labels"], chart["series"][0]["values"], strict=True))
+
+
+def test_the_jobs_page_has_rings_that_filter(client: TestClient) -> None:
+    _add_jobs(client)
+    page = client.get("/jobs").text
+    for panel in ("job_plugins", "job_hosts", "job_outcomes", "job_requesters", "job_list"):
+        assert f'data-panel="_core/{panel}"' in page
+    assert 'data-add="_core/job_list"' not in client.get("/").text  # not for the dashboard
+    assert _ring(client, "job_plugins") == {"Majakka Core": 2, "Apt Packages": 1}
+    assert _ring(client, "job_hosts") == {"t1.example.lan": 2, "gone": 1, "No host": 1}
+    assert _ring(client, "job_outcomes") == {"succeeded": 2, "failed": 1}
+    assert _ring(client, "job_requesters") == {"admin": 2, "scheduler": 1}
+    # A part chosen in one ring filters the others, and the table, but not itself.
+    assert _ring(client, "job_outcomes", by="admin") == {"succeeded": 1, "failed": 1}
+    assert _ring(client, "job_requesters", by="admin") == {"admin": 2, "scheduler": 1}
+    assert _ring(client, "job_plugins", outcome="failed") == {"Majakka Core": 1}
+    table = client.get("/dashboard/panels/_core/job_list", params={"plugin": "Apt Packages"}).text
+    assert "/jobs/a" in table and "/jobs/b" not in table and "/jobs/c" not in table
+    assert "<td>Apt Packages</td>" in table
+
+
+def test_the_job_list_says_how_long_jobs_are_kept(client: TestClient) -> None:
+    rt = client.app.state.runtime  # type: ignore[attr-defined]
+    _add_jobs(client)
+    table = client.get("/dashboard/panels/_core/job_list").text
+    assert "Jobs are kept forever." in table and 'type="search"' in table
+    assert "<td>Majakka Core</td>" in table
+    client.portal.call(rt.jobs_kept.set_retention_days, 30)  # type: ignore[union-attr]
+    assert "Jobs are kept for 30 days." in client.get("/dashboard/panels/_core/job_list").text

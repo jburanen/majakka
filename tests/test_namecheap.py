@@ -82,6 +82,7 @@ class Namecheap:
             "example.co.uk": [Host(name="@", type="A", address="192.0.2.20")],
         }
         self.our_dns = {"example.com": True, "example.co.uk": False}
+        self.lapsing: set[str] = set()  # domains without auto-renew
         self.email_type: dict[str, str | None] = {"example.com": None, "example.co.uk": None}
         self.calls: list[dict[str, str]] = []
         self.error: tuple[int, str] | None = None  # answer every call with this
@@ -104,7 +105,8 @@ class Namecheap:
         if command == "namecheap.domains.getList":
             items = "".join(
                 f'<Domain ID="{n}" Name="{d}" User="u" Created="02/15/2016" Expires="02/15/2030" '
-                f'IsExpired="false" IsLocked="false" AutoRenew="true" WhoisGuard="ENABLED" '
+                f'IsExpired="false" IsLocked="false" '
+                f'AutoRenew="{str(d not in self.lapsing).lower()}" WhoisGuard="ENABLED" '
                 f'IsPremium="false" IsOurDNS="{str(self.our_dns[d]).lower()}"/>'
                 for n, d in enumerate(self.domains)
             )
@@ -720,7 +722,7 @@ def test_auto_renew_is_a_check_or_a_cross() -> None:
         Domain(name="renews.example", auto_renew=True),
         Domain(name="lapses.example", auto_renew=False),
     ]
-    table = pages.domains(found, {}, None, "", busy=False).blocks[-1]
+    table = pages.domains(found, {}, None, "", busy=False, today=date(2026, 12, 22)).blocks[-1]
     assert isinstance(table, Table)
     column = table.columns.index("Auto-renew")
     cells = [row[column] for row in table.rows]
@@ -743,3 +745,35 @@ def test_a_domain_can_be_a_favorite(client: TestClient, namecheap: Namecheap) ->
     data = {"csrf": csrf_from(client, "/hosts"), "table": table, "key": last, "on": "1"}
     assert client.post("/tables/favorite", data=data).status_code == 204
     assert stars() == [(last, "true"), (first, "false")]
+
+
+def test_a_part_of_the_ring_filters_the_domains() -> None:
+    today = date(2026, 12, 22)
+    found = [
+        Domain(name="soon.example", expires=today + timedelta(days=10)),
+        Domain(name="far.example", expires=today + timedelta(days=200)),
+        Domain(name="renews.example", expires=today + timedelta(days=10), auto_renew=True),
+    ]
+    ring = pages.expiring(found, today, busy=False).blocks[0]
+    assert isinstance(ring, Chart)
+    assert (ring.filter, ring.keys) == ("due", ["soon", "later", "far", "renews"])
+
+    def names(due: str) -> list[str]:
+        table = pages.domains(found, {}, None, "", busy=False, today=today, due=due).blocks[-1]
+        assert isinstance(table, Table)
+        return [str(table.keys[n]) for n in range(len(table.rows))]  # type: ignore[index]
+
+    assert sorted(names("")) == ["far.example", "renews.example", "soon.example"]
+    assert names("soon") == ["soon.example"]
+    assert names("renews") == ["renews.example"]
+    assert names("later") == []
+    assert sorted(names("gone")) == sorted(names(""))  # not a part: all
+
+
+def test_the_domains_panel_follows_the_ring(client: TestClient, namecheap: Namecheap) -> None:
+    namecheap.lapsing.add("example.com")  # expires in 2030: more than 90 days
+    _connect(client)
+    assert _press(client, "connect", "test")["ok"]
+    page = _panel(client, "domains", due="far")
+    assert 'data-favorite="example.com"' in page and "example.co.uk" not in page
+    assert "No domains in this part" in _panel(client, "domains", due="soon")

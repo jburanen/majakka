@@ -188,7 +188,7 @@ def test_steps_run_in_order_and_are_logged(client: TestClient, lab: LabPlugin) -
     page = c.get(f"/jobs/{job['id']}").text
     assert "Workflow: Move" in page and "t1.example.lan" in page and "lab.rename" in page
     assert "&lt;b&gt;log" in page and "<b>log" not in page
-    assert "Workflow: Move" in c.get("/jobs").text
+    assert "Workflow: Move" in c.get("/dashboard/panels/_core/job_list").text
     assert "Workflow: Move" in c.get("/dashboard/panels/_core/jobs").text
 
 

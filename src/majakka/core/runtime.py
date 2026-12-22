@@ -20,6 +20,7 @@ from majakka.core.host_data import HostData
 from majakka.core.host_keys import HostKeyService, endpoint
 from majakka.core.host_use import HostUse
 from majakka.core.inventory import InventoryService
+from majakka.core.job_retention import JobRetention
 from majakka.core.jobs import JobEngine
 from majakka.core.logbook import ActivityLog, AuditLog
 from majakka.core.models import Host
@@ -81,6 +82,7 @@ class Runtime:
     plugin_options: PluginOptions
     plugin_icons: PluginIcons
     host_data: HostData
+    jobs_kept: JobRetention
 
     @classmethod
     def build(cls, settings: Settings) -> Runtime:
@@ -213,6 +215,7 @@ class Runtime:
 
         bootstrap.on_created = first_read
         auth = AuthService(db, auth_secrets, audit, settings.base_url, system)
+        jobs_kept = JobRetention(db, audit)
         return cls(
             settings,
             db,
@@ -226,7 +229,7 @@ class Runtime:
             host_keys,
             jobs,
             auth,
-            DashboardService(db, plugins, inventory, audit, activity, host_use),
+            DashboardService(db, plugins, inventory, audit, activity, host_use, jobs_kept),
             toasts,
             ProxyService(db, audit),
             system,
@@ -243,6 +246,7 @@ class Runtime:
             options,
             PluginIcons(db, audit, plugins),
             host_data,
+            jobs_kept,
         )
 
     async def start(self) -> None:
@@ -263,6 +267,7 @@ class Runtime:
         await self.inventory.refresh()
         self.audit.start()
         self.activity.start()
+        self.jobs_kept.start()
         self.pings.start()
         self.host_refresh.start()
         self.plugin_refresh.start()
@@ -272,6 +277,7 @@ class Runtime:
         await self.host_refresh.stop()
         await self.pings.stop()
         await self.activity.stop()
+        await self.jobs_kept.stop()
         await self.audit.stop()
         await self.plugins.unload_all()
         await self.access.stop()

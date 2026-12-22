@@ -3,6 +3,19 @@
 {% block title %}Authentication · Majakka{% endblock %}
 {% block content %}
 <section class="card">
+  <h2>Sessions</h2>
+  <form method="post" action="/settings/auth/session">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <div class="setting">
+      <div><label for="f-hours">Session length</label>
+        <p class="help" id="h-hours">Hours until people sign in again. Directory group changes apply then. A shorter time
+          also ends sessions that are already older.</p></div>
+      <input id="f-hours" type="number" name="session_hours" min="1" max="{{ max_hours }}" value="{{ session_hours }}" required aria-describedby="h-hours">
+    </div>
+    <p class="actions"><button type="submit">Save</button></p>
+  </form>
+</section>
+<section class="card">
   <h2>Login methods</h2>
   <p class="help">Password sign-ins try local accounts first, then each enabled LDAP directory in order.
     OIDC and SAML appear as buttons on the sign-in page.</p>

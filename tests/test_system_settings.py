@@ -26,8 +26,12 @@ def _system(c: TestClient) -> Any:
 
 
 def _save(c: TestClient, hours: str, level: str = "INFO") -> Any:
-    data = {"session_hours": hours, "log_level": level, "csrf": csrf_from(c, "/settings/general")}
-    return c.post("/settings/general", data=data)
+    """Session length is on the Authentication page, the log level on Logging."""
+    csrf = csrf_from(c, "/settings/auth")
+    session = c.post("/settings/auth/session", data={"session_hours": hours, "csrf": csrf})
+    if "Session length saved." not in session.text:
+        return session
+    return c.post("/settings/logging", data={"log_level": level, "csrf": csrf})
 
 
 def test_changes_apply_at_once_and_are_kept(
@@ -82,7 +86,7 @@ def test_title_and_subtitle(client: TestClient, settings: Settings) -> None:
     assert default in c.get("/").text
 
     def save(title: str, subtitle: str) -> Any:
-        data = {"session_hours": "8", "log_level": "INFO", "title": title, "subtitle": subtitle}
+        data = {"title": title, "subtitle": subtitle}
         return c.post("/settings/general", data={**data, "csrf": csrf_from(c, "/settings/general")})
 
     page = save("  Lab <b>1</b> ", "Rack  2").text
@@ -103,13 +107,14 @@ def test_title_and_subtitle(client: TestClient, settings: Settings) -> None:
 def test_bad_input(client: TestClient) -> None:
     for hours in ("0", "721", "-1", "1.5", "soon", ""):
         r = _save(client, hours)
-        assert r.status_code == 400 and "from 1 to 720 hours" in r.text
+        assert "from 1 to 720 hours" in r.text and "Session length saved." not in r.text
     assert _save(client, "8", "LOUD").status_code == 400
     assert (_system(client).session_hours, _system(client).log_level) == (8, "INFO")
 
 
 def test_needs_read_write(reader_client: TestClient) -> None:
-    assert reader_client.post("/settings/general").status_code == 403
+    for page in ("/settings/general", "/settings/logging", "/settings/auth/session"):
+        assert reader_client.post(page).status_code == 403
 
 
 @pytest.mark.parametrize(

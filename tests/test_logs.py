@@ -264,14 +264,12 @@ def test_readers_see_activity_without_addresses(reader_client: TestClient) -> No
         assert "inventory.refresh" in page or "q=" in query
         assert "secret-box</td>" not in page and "host.add" not in page, query
         assert "Audit" not in page and 'data-column="Address"' not in page
-        assert "/settings/general" not in page
+        assert "/settings/logging" not in page
 
 
 def _save_days(c: TestClient, **days: str) -> Response:
-    system = _rt(c).system
-    data = {"session_hours": str(system.session_hours), "log_level": system.log_level}
-    data["csrf"] = csrf_from(c, "/settings/general")
-    return c.post("/settings/general", data=data | days)
+    data = {"csrf": csrf_from(c, "/settings/logging"), **days}
+    return c.post("/settings/logging", data=data)
 
 
 def test_activity_has_its_own_retention(client: TestClient) -> None:
@@ -286,7 +284,8 @@ def test_activity_has_its_own_retention(client: TestClient) -> None:
 def test_page_needs_read_write(reader_client: TestClient) -> None:
     c = reader_client
     assert c.get("/api/audit").status_code == 403
-    assert c.post("/settings/general", data={"audit_days": "1"}).status_code == 403
+    assert c.post("/settings/logging", data={"audit_days": "1"}).status_code == 403
+    assert c.get("/settings/logging").status_code == 403
 
 
 def test_search_and_paging(client: TestClient) -> None:
@@ -404,3 +403,42 @@ def test_templates_do_not_format_times_themselves() -> None:
         assert ".strftime(" not in text, file.name
         if re.search(r"\| *utc\b", text):
             assert "data-local-title" in text, file.name
+
+
+def test_the_logging_page_shows_sizes(client: TestClient) -> None:
+    page = client.get("/settings/logging").text
+    for title in ("Activity log: size on disk", "Audit log: size on disk", "Jobs: size on disk"):
+        assert title in page
+    assert "Whole database" in page and 'name="job_days"' in page and 'value="0"' in page
+    general = client.get("/settings/general").text
+    assert 'name="log_level"' not in general and 'name="audit_days"' not in general
+    assert 'name="session_hours"' not in general
+    assert 'name="session_hours"' in client.get("/settings/auth").text
+
+
+def test_jobs_have_their_own_retention(client: TestClient) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    from majakka.core.db import JobRecord
+
+    c = client
+    old = datetime.now(UTC) - timedelta(days=40)
+
+    async def add() -> None:
+        async with _rt(c).db.session() as s:
+            for job_id, status, at in (
+                ("old", "succeeded", old),
+                ("stuck", "running", old),  # never deleted while it runs
+                ("new", "failed", datetime.now(UTC)),
+            ):
+                s.add(JobRecord(id=job_id, kind="patch.check", status=status, created_at=at))
+            await s.commit()
+
+    c.portal.call(add)  # type: ignore[union-attr]
+    assert "jobs deleted" not in _save_days(c, job_days="0").text  # forever, as before
+    assert "1 old jobs deleted." in _save_days(c, job_days="30").text
+    assert c.get("/jobs/old").status_code == 404
+    assert c.get("/jobs/stuck").status_code == c.get("/jobs/new").status_code == 200
+    entry = _entries(c, area="settings")[0]
+    assert entry["subject"] == "Jobs retention (days)" and entry["detail"]["jobs_deleted"] == 1
+    assert "Jobs: enter a number of days" in _save_days(c, job_days="99999").text

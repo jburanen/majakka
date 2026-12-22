@@ -98,6 +98,25 @@ class LogStats:
     database_size: int
 
 
+async def table_size(db: Database, model: Any) -> tuple[int, bool]:
+    """Bytes on disk of the table of ``model`` and its indexes, and whether that is exact."""
+    table = model.__tablename__  # of a model of Majakka, never user input
+    if db.engine.dialect.name == "postgresql":
+        return await db.scalar_int(f"SELECT pg_total_relation_size('{table}')"), True
+    try:
+        return (
+            await db.scalar_int(
+                "SELECT sum(pgsize) FROM dbstat WHERE aggregate = TRUE AND name IN "  # noqa: S608
+                f"(SELECT name FROM sqlite_master WHERE tbl_name = '{table}')"
+            ),
+            True,
+        )
+    except Exception:  # noqa: BLE001 - SQLite built without dbstat (Windows)
+        columns = " + ".join(f"coalesce(length({c.name}), 0)" for c in model.__table__.columns)
+        # 50: roughly what SQLite adds per row for headers and the index.
+        return await db.scalar_int(f"SELECT sum({columns} + 50) FROM {table}"), False  # noqa: S608
+
+
 class Logbook[R: LogRecord]:
     """What both logs have in common: reading, retention and size."""
 
@@ -162,25 +181,7 @@ class Logbook[R: LogRecord]:
         return LogStats(count, oldest, size, exact, await self._db.size())
 
     async def _size(self) -> tuple[int, bool]:
-        table = self._table  # "audit" or "activity", never user input
-        if self._db.engine.dialect.name == "postgresql":
-            return await self._db.scalar_int(f"SELECT pg_total_relation_size('{table}')"), True
-        try:
-            return (
-                await self._db.scalar_int(
-                    "SELECT sum(pgsize) FROM dbstat WHERE aggregate = TRUE AND name IN "  # noqa: S608
-                    f"(SELECT name FROM sqlite_master WHERE tbl_name = '{table}')"
-                ),
-                True,
-            )
-        except Exception:  # noqa: BLE001 - SQLite built without dbstat (Windows)
-            columns = " + ".join(
-                f"coalesce(length({c.name}), 0)" for c in self._model.__table__.columns
-            )
-            # 50: roughly what SQLite adds per row for headers and the index.
-            return await self._db.scalar_int(
-                f"SELECT sum({columns} + 50) FROM {table}"  # noqa: S608
-            ), False
+        return await table_size(self._db, self._model)
 
     # ------------------------------------------------------------------ retention
     @property
