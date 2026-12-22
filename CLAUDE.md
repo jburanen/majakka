@@ -95,3 +95,14 @@ ruff check . && ruff format .
 mypy
 majakka plugins       # list discovered plugins and load errors
 ```
+
+## Contributing with others
+
+Several people work on Majakka at once.
+- New plugins and features go on a feature branch (`feat/<name>`) with a pull request.
+- Before every commit, run `ruff check . && ruff format --check . && mypy`, and the tests you
+  touched. CI runs all of them, and pytest, on every push and pull request.
+- Before merging, check that `gh pr checks` is green, and fetch main: if someone else has
+  merged, take the next free `__version__`, and keep their CHANGELOG section below yours.
+- The hooks in `.claude/settings.json` run ruff on each Python file you edit, and say at the
+  start of a session if this clone lacks the pre-commit hooks or ruff. Pass that on to the user.

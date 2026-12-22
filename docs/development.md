@@ -11,6 +11,24 @@ cp .git-blocklist.example .git-blocklist   # list your real private strings
 pytest -q
 ```
 
+`pre-commit install` is needed once in every clone: git does not install hooks by itself.
+Without it, commits are not checked for secrets, private names or ruff problems, and CI is the
+first to notice.
+
+### Checks that run by themselves
+
+- **On every commit**, with the pre-commit hooks: secret scanning, the private-string guard
+  (with your `.git-blocklist`), ruff and ruff-format.
+- **In VS Code**: open the folder and install the recommended extensions
+  (`.vscode/extensions.json`). The Ruff extension fixes and formats Python files on save.
+- **With Claude Code**: the hooks in `.claude/settings.json` run ruff on each Python file
+  Claude edits, and tell Claude at the start of a session if the pre-commit hooks, ruff or the
+  blocklist are missing. They use the `.venv` of the project if there is one.
+- **In CI**, on every push and pull request: gitleaks, ruff, mypy, pytest and a Docker build.
+
+ruff is pinned to one version in `pyproject.toml` and `.pre-commit-config.yaml`, so that all
+of these agree. A test fails if the two differ: update both together.
+
 Run locally with a config in development mode:
 
 ```sh

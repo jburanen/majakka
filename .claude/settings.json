@@ -19,5 +19,30 @@
       "Bash(git add -f:*)",
       "Bash(git add --force:*)"
     ]
+  },
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"$CLAUDE_PROJECT_DIR/scripts/claude_hooks/run.sh\" check_setup",
+            "timeout": 30
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write|MultiEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"$CLAUDE_PROJECT_DIR/scripts/claude_hooks/run.sh\" ruff_file",
+            "timeout": 60
+          }
+        ]
+      }
+    ]
   }
 }
