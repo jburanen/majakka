@@ -77,8 +77,8 @@ def test_sort_by_any_column() -> None:
         for c in ("orange", "red", "grey", None)
     ]
     assert order(colors, "-It") == "bacd"
-    with pytest.raises(ValueError, match="only a dot"):
-        Cell(text="x", status=HealthStatus.OK, color="red")
+    with pytest.raises(ValueError, match="a colour is for a dot"):
+        Cell(text="x", color="red")  # without a status
     times = [datetime(2026, 5, 2), datetime(2026, 5, 1, tzinfo=UTC), None, datetime(2025, 1, 1)]
     assert order(times, "+It") == "dbac"
     assert order(["1" * 5000, "b", "a", "c"], "+It") == "acbd"
@@ -292,3 +292,11 @@ def test_a_reader_has_favorites_of_their_own(client: TestClient, reader_client: 
     assert "data-favorite>" not in client.get("/hosts").text
     assert _favorite(client, "hosts", "t1") == 204
     assert "<tr data-favorite>" in client.get("/hosts").text
+
+
+def test_a_colour_goes_with_a_status_or_a_dot() -> None:
+    Cell(text="a", dot=True, status=HealthStatus.OK, color="yellow")
+    yellow = Cell(text="2027-01-01", status=HealthStatus.WARNING, color="yellow")
+    with pytest.raises(ValidationError, match="a colour is for a dot"):
+        Cell(text="a", color="yellow")
+    assert yellow.color == "yellow"

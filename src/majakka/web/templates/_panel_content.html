@@ -2,10 +2,10 @@
 {% from "_icons.html" import icon, os_logo_svg %}
 {% from "_panel_inputs.html" import input %}
 {% set status_icons = {'ok': 'check', 'warning': 'alert', 'critical': 'x', 'unknown': 'clock'} %}
-{% macro mark(status, text) %}<span class="status {{ status.value }}">{{ icon(status_icons[status.value]) }}{{ text }}</span>{% endmacro %}
+{% macro mark(status, text, color=none) %}<span class="status {{ status.value }}{% if color %} color-{{ color }}{% endif %}">{{ icon(status_icons[status.value]) }}{{ text }}</span>{% endmacro %}
 {% macro target(href, window=False) %}{% if not href.startswith('/') %} target="_blank" rel="noopener"{% if window %} data-window{% endif %}{% endif %}{% endmacro %}
 {% macro linked(href, text, window=False) %}{% if href %}<a href="{{ href }}"{{ target(href, window) }}>{{ text }}</a>{% else %}{{ text }}{% endif %}{% endmacro %}
-{% macro words(c) %}{% if c.filter %}<button type="button" class="link choose{% if c.status %} {{ c.status.value }}{% endif %}" data-choose="{{ c.filter }}" value="{{ c.value }}" aria-pressed="{{ 'true' if c.chosen else 'false' }}">{{ c.text }}</button>{% elif c.status %}{{ mark(c.status, linked(c.href, c.text, c.window)) }}{% else %}{{ linked(c.href, c.text, c.window) }}{% endif %}{% if c.note %} {{ c.note }}{% endif %}{% endmacro %}
+{% macro words(c) %}{% if c.filter %}<button type="button" class="link choose{% if c.status %} {{ c.status.value }}{% endif %}" data-choose="{{ c.filter }}" value="{{ c.value }}" aria-pressed="{{ 'true' if c.chosen else 'false' }}">{{ c.text }}</button>{% elif c.status %}{{ mark(c.status, linked(c.href, c.text, c.window), c.color) }}{% else %}{{ linked(c.href, c.text, c.window) }}{% endif %}{% if c.note %} {{ c.note }}{% endif %}{% endmacro %}
 {% macro links(all) %}{% for x in all %}<span class="scored">{% if x.pill %}<span class="pill{% if x.status %} {{ x.status.value }}{% endif %}"{% if x.note %} title="{{ x.note }}"{% endif %}>{{ x.pill }}</span>{% endif %}{{ linked(x.href, x.text) }}</span>{% endfor %}{% endmacro %}
 {% macro cell(c) -%}
   {%- if c is none %}-
@@ -16,7 +16,7 @@
   {%- elif c.dot %}<span class="dot {{ ('color-' ~ c.color) if c.color else c.status.value }}" role="img" title="{{ c.text }}" aria-label="{{ c.text }}"></span>
   {%- elif c.symbol and c.href %}<a class="symbol status{% if c.status %} {{ c.status.value }}{% endif %}" href="{{ c.href }}"{{ target(c.href, c.window) }} title="{{ c.text }}" aria-label="{{ c.text }}">{{ icon(c.symbol) }}</a>
   {%- elif c.symbol %}<span class="status{% if c.status %} {{ c.status.value }}{% endif %}" role="img" title="{{ c.text }}" aria-label="{{ c.text }}">{{ icon(c.symbol) }}</span>
-  {%- elif c.icon %}<span class="status {{ c.status.value }}" role="img" title="{{ c.text }}" aria-label="{{ c.text }}">{{ icon(status_icons[c.status.value]) }}</span>
+  {%- elif c.icon %}<span class="status {{ c.status.value }}{% if c.color %} color-{{ c.color }}{% endif %}" role="img" title="{{ c.text }}" aria-label="{{ c.text }}">{{ icon(status_icons[c.status.value]) }}</span>
   {%- elif c.meter is not none %}<span class="meter{% if c.status %} {{ c.status.value }}{% endif %}"><span class="gauge" role="img" aria-label="{{ (c.meter * 100) | round | int }}%"><span style="width: {{ (c.meter * 100) | round(1) }}%"></span></span>{{ linked(c.href, c.text) }}</span>{% if c.note %} {{ c.note }}{% endif %}
   {%- elif c.os_logo %}<span class="os">{{ os_logo_svg(os_logo(c.os_logo)) }}<span>{{ words(c) }}</span></span>
   {%- elif c.muted or c.tooltip %}<span{% if c.muted %} class="muted"{% endif %}{% if c.tooltip %} title="{{ c.tooltip }}"{% endif %}>{{ words(c) }}</span>

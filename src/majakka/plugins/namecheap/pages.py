@@ -159,15 +159,7 @@ def domains(
             if d.our_dns
             else Cell(text="Elsewhere: its records are not at Namecheap", dot=True, status=UNKNOWN)
         )
-        expires = d.expires.isoformat() if d.expires else None
-        due = renewal_due(d, today)
-        state: Cell | str | None = expires
-        if d.expired:
-            state = Cell(text="Expired", status=CRITICAL)
-        elif due and expires:
-            state = Cell(
-                text=expires, status=due, tooltip="Expires soon and is not set to auto-renew"
-            )
+        state = _expiry_cell(d, today)
         known = counts.get(d.name)  # None until its records were read
         rows.append(
             [
@@ -215,11 +207,25 @@ def _expires_within(d: Domain, today: date, days: int) -> bool:
 
 
 def renewal_due(d: Domain, today: date) -> HealthStatus | None:
-    """The colour of its expiry date, by the rules of the expiring panel: red within SOON days,
-    orange within LATER days, and none otherwise."""
+    """The status of its expiry date: critical within SOON days, a warning within LATER days, and
+    none otherwise. A domain that has expired has none: the table says "Expired"."""
     if _expires_within(d, today, SOON):
         return CRITICAL
     return WARNING if _expires_within(d, today, LATER) else None
+
+
+def _expiry_cell(d: Domain, today: date) -> Cell | str | None:
+    """Its expiry date, coloured as its part of the expiring ring: red, orange or yellow for a
+    domain without auto-renew, and plain with it."""
+    expires = d.expires.isoformat() if d.expires else None
+    if d.expired:
+        return Cell(text="Expired", status=CRITICAL)
+    if d.auto_renew or not expires:
+        return expires
+    if due := renewal_due(d, today):
+        return Cell(text=expires, status=due, tooltip="Expires soon and is not set to auto-renew")
+    tooltip = f"Not set to auto-renew, but expires in more than {LATER} days"
+    return Cell(text=expires, status=WARNING, color="yellow", tooltip=tooltip)
 
 
 # The parts of the expiring ring, in order: label and colour.

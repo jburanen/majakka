@@ -173,8 +173,8 @@ class Cell(_Strict):
     # hover, such as where it comes from.
     muted: bool = False
     tooltip: str = ""
-    # Dots only: this colour in place of that of the status, where it says more, such as how
-    # severe something is. The status still decides how the column sorts.
+    # With a status: this colour in place of that of the status, for the dot or the icon, where it
+    # says more, such as how severe something is. The status still decides how the column sorts.
     color: ChartColor | None = None
     icon: bool = False  # the same, with only the icon of the status
     os_logo: str = ""  # the id of a host: show the logo of its OS before the text
@@ -204,8 +204,8 @@ class Cell(_Strict):
             raise ValueError("a window is for a link to another site")
         if (self.muted or self.tooltip) and (self.dot or self.icon or self.symbol):
             raise ValueError("a dot, icon or symbol has its text as its tooltip already")
-        if self.color and not self.dot:
-            raise ValueError("only a dot can have a colour")
+        if self.color and not (self.dot or self.status):
+            raise ValueError("a colour is for a dot, or a text or icon with a status")
         if self.dot and self.icon:
             raise ValueError("choose a dot or an icon")
         if self.filter:
