@@ -32,7 +32,7 @@ from majakka.core.runtime import Runtime
 from majakka.web import column_choices, render, templates
 from majakka.web.diagram import layout as diagram_layout
 from majakka.web.security import Forbidden, flash, require_page, verify_csrf
-from majakka.web.tables import column_looks, table_page
+from majakka.web.tables import column_groups, column_looks, table_page
 from majakka.web.toast_routes import toast_json
 
 router = APIRouter(include_in_schema=False)
@@ -45,6 +45,7 @@ _places = TypeAdapter(Annotated[list[int], Field(max_length=1000)])
 templates.env.globals["diagram_layout"] = diagram_layout
 templates.env.globals["table_page"] = table_page
 templates.env.globals["column_looks"] = column_looks
+templates.env.globals["column_groups"] = column_groups
 MAX_VIEW = 50  # values that choose what a panel shows
 MAX_VIEW_TEXT = 1000
 

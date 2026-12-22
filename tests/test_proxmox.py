@@ -8,6 +8,7 @@ import html
 import json
 import re
 import ssl
+import urllib.parse
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -78,13 +79,21 @@ class Pve:
         self.sudo_error = ""
         self.os = CommandResult(0, 'NAME="Proxmox VE"\nVERSION_ID="9.1.2"\n', "")
         self.task_result = "OK"
-        self.privileges = {"Sys.Audit", "SDN.Audit"}
+        self.privileges = {"Sys.Audit", "SDN.Audit", "VM.Config.CDROM", "VM.GuestAgent.Audit"}
+        self.form: dict[str, str] = {}  # what the last request sent
+        self.images = [
+            {"volid": "local:iso/debian-13.iso", "size": 700 * 1024**2, "format": "iso"},
+            {"volid": "local:iso/alpine.iso", "size": 60 * 1024**2, "format": "iso"},
+        ]
         self.nets: dict[int, dict[str, str]] = {
             101: {
                 "net0": "virtio=02:00:00:00:00:01,bridge=vmbr0,firewall=1,tag=10",
                 "net1": "virtio=02:00:00:00:00:02,bridge=vmbr0,tag=20",
                 "ide2": "local:iso/debian-13.iso,media=cdrom,size=700M",
                 "scsi0": "local-lvm:vm-101-disk-0,size=32G",
+                "agent": "enabled=1,fstrim_cloned_disks=1",
+                "sockets": "2",
+                "cores": "6",
             },
             103: {"net0": "name=eth0,bridge=vmbr0,hwaddr=02:00:00:00:00:03,ip=dhcp,type=veth"},
             900: {
@@ -93,11 +102,25 @@ class Pve:
             },  # 102 cannot be read
         }
         self.guests: dict[int, dict[str, Any]] = {
-            101: {"kind": "qemu", "name": "web<b>", "status": "running", "cpu": 0.25, "cpus": 4},
+            101: {
+                "kind": "qemu",
+                "name": "web<b>",
+                "status": "running",
+                "cpu": 0.25,
+                "cpus": 12,
+                "maxmem": 8 * GB,
+            },
             102: {"kind": "qemu", "name": "db", "status": "stopped", "tags": "prod;sql"},
             900: {"kind": "qemu", "name": "golden", "status": "stopped", "template": 1},
             # Containers have some numbers as text.
-            103: {"kind": "lxc", "vmid": "103", "name": "dns", "status": "running", "cpus": "2"},
+            103: {
+                "kind": "lxc",
+                "vmid": "103",
+                "name": "dns",
+                "status": "running",
+                "cpus": "2",
+                "maxmem": str(GB * 3 // 2),
+            },
         }
 
     # -------------------------------------------------------------- SSH
@@ -120,7 +143,9 @@ class Pve:
         self.scripts.append(command)
         role = re.search(r"^privileges='(.+)'$", command, re.MULTILINE)
         assert role
-        self.privileges = set(role[1].split())
+        agent = re.search(r"^agent='?([\w.]+)'?$", command, re.MULTILINE)
+        assert agent
+        self.privileges = set(role[1].split()) | {agent[1]}
         name = re.search(r"^token=(\S+)$", command, re.MULTILINE)
         assert name
         full = f"majakka@pve!{name[1]}"
@@ -190,6 +215,34 @@ class Pve:
             if path == f"{node}/{kind}":
                 found = [{"vmid": i, **g} for i, g in self.guests.items() if g["kind"] == kind]
                 return 200, "OK", found
+        if path == f"{node}/storage/local/content?content=iso":
+            return 200, "OK", self.images
+        if path == f"{node}/qemu/101/agent/network-get-interfaces":
+            if "VM.GuestAgent.Audit" not in self.privileges:
+                return 403, "Permission check failed", None
+            cards = [
+                {"name": "lo", "ip-addresses": [{"ip-address": "127.0.0.1"}]},
+                {
+                    "name": "eth0",
+                    "ip-addresses": [{"ip-address": "192.0.2.21"}, {"ip-address": "fe80::1"}],
+                },
+                {"name": "docker0", "ip-addresses": [{"ip-address": "172.17.0.1"}]},
+            ]
+            return 200, "OK", {"result": cards}
+        if path == f"{node}/lxc/103/interfaces":
+            return (
+                200,
+                "OK",
+                [
+                    {"name": "lo", "inet": "127.0.0.1/8"},
+                    {"name": "eth0", "inet": "192.0.2.23/24", "inet6": "2001:db8::23/64"},
+                ],
+            )
+        if method == "PUT" and (m := re.fullmatch(f"{node}/qemu/(\\d+)/config", path)):
+            if "VM.Config.CDROM" not in self.privileges:
+                return 403, "Permission check failed", None
+            self.nets[int(m[1])].update(self.form)
+            return 200, "OK", None
         if m := re.fullmatch(f"{node}/(qemu|lxc)/(\\d+)/config", path):
             if int(m[2]) not in self.nets:
                 return 500, "Configuration file does not exist", None
@@ -211,7 +264,8 @@ class Pve:
             while head := (await reader.readuntil(b"\r\n\r\n")).decode():
                 line, *rest = head.split("\r\n")
                 headers = {k.lower(): v for k, _, v in (h.partition(": ") for h in rest)}
-                await reader.readexactly(int(headers.get("content-length", 0)))
+                sent = await reader.readexactly(int(headers.get("content-length", 0)))
+                self.form = dict(urllib.parse.parse_qsl(sent.decode()))
                 method, path, _ = line.split(" ")
                 if headers.get("authorization") == f"PVEAPIToken={self.token}":
                     self.requests.append(f"{method} {path}")
@@ -343,7 +397,9 @@ def test_creates_and_stores_a_token(
     result = _run(c, "list")
     assert (result.ok, result.message) == (True, "4 guest(s), 2 running, 3 storage(s).")
     (script,) = pve.scripts
-    assert "privileges='Datastore.Audit SDN.Audit Sys.Audit VM.Audit VM.PowerMgmt'\n" in script
+    privileges = "Datastore.Audit SDN.Audit Sys.Audit VM.Audit VM.Config.CDROM VM.PowerMgmt"
+    assert f"privileges='{privileges}'\n" in script
+    assert "agent=VM.GuestAgent.Audit\nagent_before=VM.Monitor\n" in script
     assert "token=majakka-pve1\n" in script and "--privsep 1" in script
     saved = c.get("/api/hosts/pve1").json()
     assert _rt(c).secrets.get(saved["secret_refs"]["api_token"]).reveal() == pve.token
@@ -467,34 +523,59 @@ def test_the_page(client: TestClient, pve: Pve) -> None:
     assert 'class="status critical" role="img" title="stopped"' in by_id[102]
     assert "running" not in _text(by_id[101]) and "stopped" not in _text(by_id[102])
     assert "102" in _panel(c, "guests", **{"search.0": "stopped"})  # the text still counts
-    assert ">4</td>" in by_id[101] and "4.0" not in by_id[101]  # CPUs
+    assert ">12(2,6)</td>" in by_id[101] and ">2</td>" in by_id[103]  # CPUs: all (sockets, cores)
+    assert ">8 GB</td>" in by_id[101] and ">2 GB</td>" in by_id[103]  # 1.5 GB
     assert _text(by_id[102]).startswith("102 db VM")
     assert "template" in by_id[900] and "data-action" not in by_id[900]
     assert ">LXC</td>" in by_id[103] and "prod, sql" in by_id[102]
 
     # From the configurations of the guests.
     assert "vmbr0 (VLAN 10, 20)" in by_id[101] and "<td>vmbr0</td>" in by_id[103]
-    assert 'class="status ok" role="img" title="debian-13.iso"' in by_id[101]
-    assert 'class="status" role="img" title="no ISO image"' in by_id[900]
+    assert 'aria-label="debian-13.iso. Eject"' in by_id[101]  # a click ejects it
+    assert 'class="status" role="img" title="no ISO image"' in by_id[900]  # a template
     assert "ISO" not in by_id[102] and "ISO" not in by_id[103]  # not known, and a container
     assert guests.index('data-column="ISO"') < guests.index('data-column="Network"')
-    for column, shown in (("Network", True), ("ISO", True), ("RAM (GB)", True), ("CPUs", False)):
+    # The QEMU guest agent, and the addresses that it and Proxmox VE say.
+    assert ">yes</td>" in by_id[101] and ">no</td>" in by_id[900]
+    assert "<td>192.0.2.21</td>" in by_id[101] and "<td>192.0.2.23</td>" in by_id[103]
+    assert "172.17" not in guests and "fe80" not in guests and "2001:db8::23" not in guests
+    for column, shown in (
+        *(("Network", False), ("IP address", True), ("Agent", True)),
+        *(("ISO", True), ("RAM", True), ("CPUs", False)),
+    ):
         th = re.search(rf'<th[^>]*data-column="{re.escape(column)}"[^>]*>', guests)
         assert th and ("data-usual" in th[0]) is shown
     fixed = re.findall(r'<th class="[^"]*fixed"[^>]*data-column="([^"]+)"', guests)
-    assert fixed == ["ID", "State", "Type", "Uptime", "CPUs", "RAM (GB)", "ISO"]
+    assert fixed == ["ID", "State", "Name", "Type", "Uptime", "CPUs", "RAM", "ISO", "Agent"]
+
+    # The console of the web interface of Proxmox VE, in a window of its own.
+    console = re.search(r'<a class="symbol status" href="([^"]+)"[^>]*>', by_id[101])
+    assert console and "data-window" in console[0] and 'target="_blank"' in console[0]
+    assert html.unescape(console[1]) == (
+        f"https://127.0.0.1:{pve.port}/?console=kvm&novnc=1&vmid=101&vmname=web%3Cb%3E"
+        "&node=pve-a&resize=scale"
+    )
+    assert "console=lxc&amp;xtermjs=1" in by_id[103]
+    assert "console=" not in by_id[102] and "console=" not in by_id[900]  # stopped, a template
 
     # Majakka does not monitor performance.
     assert 'data-column="CPU"' not in guests and 'data-column="Memory"' not in guests
 
     storage = _text(_panel(c, "storage"))
     assert "95%" in storage and "iso, vztmpl" in storage
+    assert "95 GB" in storage and "100 GB" in storage and "(GB)" not in storage
+    assert 'class="meter' in _panel(c, "storage")
     assert "nas pve1 nfs not active" in storage and "old pve1 dir disabled" in storage
 
 
 def test_cd_drives() -> None:
     def iso(**config: str) -> str:
         return api.setup_of(config).iso
+
+    found = api.setup_of({"ide2": "none,media=cdrom", "sata1": "local:iso/a.iso,media=cdrom"})
+    assert found.cd_drives == {"ide2": "none", "sata1": "local:iso/a.iso"}
+    assert api.setup_of({"agent": "1"}).agent and not api.setup_of({"agent": "0"}).agent
+    assert (api.setup_of({"cores": "4"}).sockets, api.setup_of({}).sockets) == (1, 0)
 
     assert (
         iso(sata0="nas:iso/a.iso,media=cdrom", ide2="file=b:iso/b.iso,media=cdrom")
@@ -503,6 +584,65 @@ def test_cd_drives() -> None:
     assert iso(ide2="cdrom,media=cdrom") == "CD drive of the host"
     assert iso(ide2="none,media=cdrom") == iso(ide2="lvm:vm-1-cloudinit,media=cdrom") == ""
     assert iso(scsi0="local:iso/a.iso,size=1G", description="ide2: x.iso,media=cdrom") == ""
+
+
+def test_changing_the_iso_image(client: TestClient, pve: Pve) -> None:
+    c = client
+    _add(c, pve)
+    assert _run(c, "list").ok
+
+    def done(body: dict[str, Any]) -> str:
+        found = _job(c, body)
+        assert found["ok"], found
+        return found["message"]  # type: ignore[no-any-return]
+
+    # Eject: the button asks first, in the browser.
+    assert done(_press(c, "guests", "iso", host="pve1", guest="101", image="").json()) == (
+        "web<b> (101): ejected debian-13.iso."
+    )
+    assert pve.nets[101]["ide2"] == "none,media=cdrom"
+    row = next(r for r in _panel(c, "guests").split("<tr>") if 'data-key="101 on pve1"' in r)
+    assert 'aria-label="No ISO image. Choose one"' in row
+
+    # Choose one on a page of its own, with what is on the storages that hold ISO images.
+    body = _press(c, "guests", "images", host="pve1", guest="101").json()
+    assert (
+        body["ok"]
+        and body["href"] == "/plugins/proxmox/pages/iso?guest=web%3Cb%3E&host=pve1&id=101"
+    )
+    page = c.get(body["href"])
+    assert page.status_code == 200 and "ISO image" in page.text and "web&lt;b&gt;" in page.text
+    images = _panel(c, "iso", host="pve1", id="101")
+    assert _text(images).index("alpine.iso local") < _text(images).index("debian-13.iso local")
+    assert "alpine.iso local 1 GB" in _text(images)  # 60 MB: never 0 GB
+    assert 'data-confirm="Put alpine.iso in the CD drive of web&lt;b&gt; (101)?"' in images
+    body = _press(c, "iso", "iso", host="pve1", guest="101", image="local:iso/alpine.iso").json()
+    assert body["href"] == "/plugins/proxmox"
+    assert done(body) == "web<b> (101): put alpine.iso in its CD drive (ide2)."
+    assert pve.nets[101]["ide2"] == "local:iso/alpine.iso,media=cdrom"
+
+    # What a browser sends is checked.
+    assert "No such virtual machine" in _panel(c, "iso", host="pve1", id="103")
+    for wrong in ("nas:iso/other.iso", "local:iso/a.iso,media=disk", "local:images/x.qcow2"):
+        result = _run(c, "iso", guest="101", image=wrong)
+        assert not result.ok and "no such ISO image" in result.message
+    assert not _run(c, "iso", guest="103", image="").ok  # a container
+    assert pve.nets[101]["ide2"] == "local:iso/alpine.iso,media=cdrom"
+
+    # A token from an older version lacks the privilege.
+    pve.privileges -= {"VM.Config.CDROM"}
+    result = _run(c, "iso", guest="101", image="")
+    assert not result.ok and "Create a new API token" in result.message
+
+
+def test_a_token_that_may_not_ask_guest_agents(client: TestClient, pve: Pve) -> None:
+    _add(client, pve)
+    assert _run(client, "list").ok
+    pve.privileges -= {"VM.GuestAgent.Audit"}
+    assert _run(client, "list").ok  # the rest is still read
+    guests = _panel(client, "guests")
+    assert "may not ask guest agents" in guests and "192.0.2.21" not in guests
+    assert "192.0.2.23" in guests  # containers need no agent
 
 
 def test_networking(client: TestClient, pve: Pve) -> None:
@@ -574,18 +714,26 @@ def test_a_token_that_may_not_see_bridges(client: TestClient, pve: Pve) -> None:
     assert "privilege SDN.Audit" not in page and "<td>vmbr0</td>" in page
 
 
-def test_the_host_column_is_for_several_hosts(client: TestClient, pve: Pve) -> None:
+def test_the_other_panels_are_about_the_chosen_host(client: TestClient, pve: Pve) -> None:
     def shown(panel: str) -> bool:
         title = re.search(r'<th[^>]*data-column="Host"[^>]*>', _panel(client, panel))
         assert title  # users can always turn it on
         return "data-usual" in title[0]
 
+    def chosen(**view: str) -> list[str]:
+        page = _panel(client, "nodes", **view)
+        return re.findall(r'data-choose="host" value="([^"]+)" aria-pressed="true"', page)
+
     _add(client, pve)
-    assert _run(client, "list").ok
-    tables = ("guests", "storage", "networks")
-    assert not any(map(shown, tables)) and shown("nodes")
     _add(client, pve, id="pve2", name="pve2")
-    assert all(map(shown, tables))
+    assert _run(client, "list").ok
+    # The first one at first, as in the other plugins.
+    assert chosen() == chosen(host="gone") == ["pve1"] and chosen(host="pve2") == ["pve2"]
+    assert 'data-choose="host" value="pve2" aria-pressed="false"' in _panel(client, "nodes")
+    assert re.search(r'data-key="\d+ on pve1"', _panel(client, "guests"))
+    assert not re.search(r'data-key="\d+ on pve1"', _panel(client, "guests", host="pve2"))
+    # All rows are about one host.
+    assert not any(map(shown, ("guests", "storage", "networks"))) and shown("nodes")
 
 
 def test_the_rings_filter_the_guests(client: TestClient, pve: Pve) -> None:
@@ -676,7 +824,7 @@ def test_the_page_follows_what_is_going_on(client: TestClient, pve: Pve) -> None
     plugin._doing["pve1", 101] = "shutting down"
     page = _panel(client, "guests")
     row = next(r for r in page.split("<tr>") if 'data-key="101 on pve1"' in r)
-    assert "shutting down" in row and "data-action" not in row
+    assert "shutting down" in row and not re.search(r"data-action=\"(start|stop|restart)\"", row)
     result = _run(client, "stop", guests="101")
     assert result.message == "web<b> (101): it is shutting down already"
     assert plugin._doing == {("pve1", 101): "shutting down"}  # that of the other one

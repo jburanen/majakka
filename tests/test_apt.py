@@ -893,6 +893,13 @@ def test_how_severe_updates_are(client: TestClient, looked: FakeHost) -> None:
     assert ">Crit<" in hosts and ">High<" in hosts
     assert hosts.index(">Security<") < hosts.index(">Crit<") < hosts.index(">High<")
     assert hosts.index(">High<") < hosts.index(">Major<")
+    for group in ("Security updates", "Version change"):
+        assert f'data-group="{group}"' in hosts
+    # Security counts curl too: it is not labeled as security, but resolves CVEs.
+    row = re.search(r"<tbody><tr>(.*?)</tr>", hosts, re.S)
+    assert row
+    cells = re.findall(r'<td(?: class="(?!tick)[^"]*")?>(.*?)</td>', row[1], re.S)
+    assert cells[2].strip() == "2"
     # High does not count those that are Critical.
     chosen = re.findall(r'class="link choose warning" data-choose="cves" value="([^"]+)"', hosts)
     assert chosen == ["critical t1"] and ">0</td>" in hosts

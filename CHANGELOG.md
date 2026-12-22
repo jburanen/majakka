@@ -10,6 +10,49 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.1.67] - 2026-12-22
+
+### Added
+- [modular:proxmox] 0.1.13: a button in each row of a running guest opens its console in a window of its own: noVNC for
+  virtual machines, and xterm.js for containers. It is the console of the web interface of Proxmox VE, so it asks you to
+  sign in there, with your own account.
+- [modular:proxmox] A click on the disc in the ISO column ejects the ISO image, after asking, or goes to a page with the
+  ISO images on the storages of the host, to put one in the CD drive. The new action `pve.iso` does that, also in
+  workflows. It needs the privilege `VM.Config.CDROM`: create a new API token with the key in Proxmox hosts.
+- [modular:proxmox] The guests table has the columns **IP address**, with the addresses that the QEMU guest agent or
+  Proxmox VE says a running guest has, and **Agent**, whether the guest agent is turned on in a virtual machine. Asking
+  the agent needs the privilege `VM.GuestAgent.Audit`, or `VM.Monitor` before Proxmox VE 9.
+- [core] Plugin API 7.11: `Cell.window` opens a link in a window of its own; a cell with a `symbol` can be a link; the
+  symbol `console`, and the button icon `disc`. `Table.groups` puts columns that belong together in a band of colour,
+  with the title of the group above them. A panel with `PanelSpec(usual=False)` is not on its page at first, but users
+  can add it there.
+- [modular:msft_wu] A new layout at first: the rings Security and Updates by Type on the left, By Host beside them, and
+  By Update below, down to the bottom of the window. The rings Updates by Host and Updates by OS can be added when you
+  customize the page.
+- [modular:msft_wu] [modular:apt] [modular:proxmox] Sizes are whole numbers with their unit in each row, such as
+  22 MB, and the columns are called Size: in By Update and on the page of a host of Windows Update, in the packages
+  of a host of apt, and in the ISO images of Proxmox VE. Something with a size is never shown as 0.
+- [modular:apt] By Host shows Security, Crit and High as **Security updates**, and Major, Minor, Patch and Other as
+  **Version change**, each in a band of its own colour.
+
+### Changed
+- [modular:proxmox] CPUs of virtual machines show as all of them, with sockets and cores, such as 12(2,6). The column
+  **RAM** has whole GB, such as 8 GB. Network is hidden at first, and Name is as narrow as its content, where Network
+  and IP address take the rest.
+- [modular:proxmox] A click on a host in **Proxmox hosts** chooses it, as in Windows DNS and DHCP. The rings, the guests,
+  storage and networking on the same page are about that host, the first one at first.
+- [modular:proxmox] **Storage** has a bar of how full each one is, yellow from 75% and red from 95% (before: 80% and
+  90%). Used and Size are in whole GB, such as 732 GB. Host, Type, Status and Shared are hidden at first.
+- [modular:proxmox] The rings Virtual machines and Containers have Running in green and Stopped in red. A ring of
+  something wanted and something not is green and red in every plugin.
+- [modular:apt] 0.3.21: the column **Security** in By Host counts the updates that are labeled as security or resolve a
+  CVE, as the Security ring and the columns Crit and High do. Before, it counted only those from a security suite, so
+  fixes from Proxmox VE or a -updates suite that name CVEs were left out.
+- [modular:msft_wu] 0.1.1: the column **Auto install** in By Host shows the schedule itself, such as "every Tuesday at
+  2am" or "first Sunday of the month at 1am", and the time until the next install as its tooltip.
+- [modular:msft_dns] [modular:msft_dhcp] New layouts at first: on the main pages and the page of a zone or scope, the
+  largest table takes most of the width, with the other panels beside it.
+
 ## [0.1.66] - 2026-12-22
 
 ### Added

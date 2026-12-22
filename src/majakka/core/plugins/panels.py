@@ -95,6 +95,8 @@ class PanelSpec(_Strict):
     page: Id | None = None
     # Whether users can add it to their dashboard. Those with per_host or page never are.
     dashboard: bool = True
+    # Whether it is on its page at first. If not, users can add it there when they customize it.
+    usual: bool = True
 
     @model_validator(mode="after")
     def _consistent(self) -> PanelSpec:
@@ -152,7 +154,7 @@ class Stats(_Strict):
     items: list[Stat] = Field(min_length=1)
 
 
-CellSymbol = Literal["disc"]
+CellSymbol = Literal["console", "disc"]
 # Colours that say something, in the colours of the theme: see Chart.colors and Cell.color.
 ChartColor = Literal["red", "orange", "yellow", "green", "blue", "grey"]
 
@@ -163,6 +165,8 @@ class Cell(_Strict):
     text: str
     status: HealthStatus | None = None
     href: Href | None = None
+    # A link to another site opens in a window of its own, and not in a tab, such as a console.
+    window: bool = False
     note: str = ""  # plain text after it, which is not part of the link
     dot: bool = False  # only a dot in the colour of the status; the text is its tooltip
     # Grey, for a value that is not its own, such as one that is inherited. ``tooltip``: shown on
@@ -175,6 +179,7 @@ class Cell(_Strict):
     icon: bool = False  # the same, with only the icon of the status
     os_logo: str = ""  # the id of a host: show the logo of its OS before the text
     # Only this symbol, in the colour of the status, or grey without one. The text is its tooltip.
+    # With ``href``, the symbol is the link.
     symbol: CellSymbol | None = None
     # A bar that is this full, from 0 to 1, before the text, in the colour of the status.
     meter: float | None = Field(default=None, ge=0, le=1)
@@ -193,10 +198,10 @@ class Cell(_Strict):
             raise ValueError("a dot or icon needs a status and a text, but no link, note or logo")
         if self.meter is not None and (self.dot or self.icon or self.os_logo or self.filter):
             raise ValueError("a meter goes with a text, but no dot, icon, logo or filter")
-        if self.symbol and (
-            not self.text or self.dot or self.icon or self.href or self.note or self.os_logo
-        ):
-            raise ValueError("a symbol needs a text, but no dot, icon, link, note or logo")
+        if self.symbol and (not self.text or self.dot or self.icon or self.note or self.os_logo):
+            raise ValueError("a symbol needs a text, but no dot, icon, note or logo")
+        if self.window and (not self.href or self.href.startswith("/")):
+            raise ValueError("a window is for a link to another site")
         if (self.muted or self.tooltip) and (self.dot or self.icon or self.symbol):
             raise ValueError("a dot, icon or symbol has its text as its tooltip already")
         if self.color and not self.dot:
@@ -236,6 +241,7 @@ class Links(_Strict):
 ButtonIcon = Literal[
     "add",
     "delete",
+    "disc",
     "download",
     "key",
     "pencil",
@@ -300,6 +306,10 @@ class Table(_Strict):
     # The columns that are only as wide as their title and text need, on one line. The others share
     # the rest of the panel. For short things, such as a status or a number.
     fixed: list[str] = Field(default_factory=list)
+    # Columns that belong together, by the title of the group, such as {"Version change":
+    # ["Major", "Minor"]}. Each group has a band of its own colour, and its title centred above its
+    # columns. Put the columns of a group next to each other.
+    groups: dict[str, list[str]] = Field(default_factory=dict)
     # A Button in a row is about that row. Users without read-write access do not see it.
     rows: Sequence[Sequence[Cell | Links | Button | str | int | float | datetime | None]]
     empty: str = "Nothing to show."
@@ -324,6 +334,14 @@ class Table(_Strict):
             raise ValueError(f"fixed has titles that are not in columns: {sorted(unknown)}")
         if self.hidden and titles == set(self.hidden):
             raise ValueError("a table needs at least one column that is not hidden")
+        grouped = [c for columns in self.groups.values() for c in columns]
+        if unknown := set(grouped) - titles:
+            raise ValueError(f"groups has titles that are not in columns: {sorted(unknown)}")
+        if len(set(grouped)) != len(grouped):
+            raise ValueError("a column can be in one group only")
+        for group, columns in self.groups.items():
+            if not group or len(group) > 40 or not group.isprintable() or not columns:
+                raise ValueError("a group needs a short title, and columns")
         if bool(self.select) and self.keys is None:
             raise ValueError("rows can only be selected if they have keys")
         if self.keys is not None:

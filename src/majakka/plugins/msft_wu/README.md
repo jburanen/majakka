@@ -33,8 +33,9 @@ restart, and its schedule of automatic installs, with the next time.
 ## Automatic installs
 
 Many hosts install updates by themselves, as Group Policy or a local setting says. Majakka reads that
-schedule, and shows when it is next: in By Host as "in 2d 5h", with "by policy" if it comes from
-Group Policy, and on the page of a host in full, such as "Every Sunday at 03:00, set by Group Policy".
+schedule, and shows it: in By Host in short, such as "every Tuesday at 2am" or "first Sunday of the month at 1am",
+with "(by GPO)" if it comes from Group Policy and the time until the next one as its tooltip, such as "Next: in 2d 5h",
+and on the page of a host in full, such as "Every Sunday at 03:00, set by Group Policy".
 
 - Group Policy (`HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU`) goes first, then the
   setting of the host itself (`...\CurrentVersion\WindowsUpdate\Auto Update`).

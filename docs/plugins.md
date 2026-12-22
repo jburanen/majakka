@@ -529,6 +529,11 @@ On the page of the plugin, each panel has a button to add it to the dashboard, w
 the defaults of its settings. For a panel that only makes sense on that page, set `dashboard=False`:
 it then has no such button, and **Customize** does not offer it. That needs `sidebar=True`.
 
+A panel with `usual=False` is not on its page at first: users add it there when they customize the page. For panels
+that some want and most do not, such as the rings Updates by Host and Updates by OS of Windows Update. The order of
+`panels` is the order on the page, and a panel goes on the first row that has room for it: put a tall panel before
+those that go in a column beside it.
+
 | Block | Shows |
 |---|---|
 | `Text` | A paragraph, with an optional heading and status icon. With `hint=True` it is smaller and gray |
@@ -562,6 +567,15 @@ smaller than its graphs need, and on a small screen the graphs shrink.
 **Long tables:** pass all rows, with `search=True` and `page_size=50`. Core searches and
 pages them, and sends only the visible rows to the browser.
 
+**Sizes:** a column of sizes has no unit in its title: "Size", not "Size (MB)". Each cell is a whole number with its
+unit, such as `"22 MB"` or `"732 GB"`, and something that has a size is never 0: show at least 1. Keep one unit in a
+column, as the table sorts by the number in the text.
+
+**Groups of columns:** `groups={"Version change": ["Major", "Minor", "Patch"]}` shows columns that belong together in
+a band of colour, with the title of the group centred above them, and a line on each side. Groups side by side have two
+colours. Put the columns of a group next to each other: users can still hide and move them. A column is in one group at
+most. By Host of apt has two, to keep what is about security apart from how far the versions go.
+
 **Selecting certain rows at once:** `picks=[Pick(name="security", label="Select all security updates", keys=[...],
 status=HealthStatus.WARNING)]` adds a button next to those in `select`. It shows and selects only the rows with these
 keys, and a second click undoes that. Leave it out while there are no such rows.
@@ -592,7 +606,8 @@ eight, and adds the rest up in one last part, such as "3 others". Up to four are
 **Colours that mean something:** a ring can give each part a colour of the theme in `colors`, one per label: `red`,
 `orange`, `yellow`, `green`, `blue` or `grey`. Use them only where the colour says something, such as how severe it
 is: the Security ring of apt has red for Critical, orange for High, yellow for Medium, green for Low and grey for
-Unknown. Without them, the parts have the usual colours.
+Unknown. Without them, the parts have the usual colours. A ring of two parts, one of which is wanted and the other
+not, always has `green` and `red`, such as Running and Stopped in the rings of Proxmox VE.
 
 **Rings as filters:** with `filter="kind"` and a key for each part in `keys`, a click on a part
 puts its key in `view["kind"]`, and a second click clears it. If someone clicks the part with the others, the value
@@ -610,7 +625,12 @@ is in its colour, such as orange for `HealthStatus.WARNING`. If the address of t
 after its `?`, it changes too.
 
 **A symbol in a cell:** `Cell(text="debian-13.iso", symbol="disc", status=HealthStatus.OK)` shows only that symbol, in
-the colour of the status, or grey without one, with the text as its tooltip. The symbols: `disc`.
+the colour of the status, or grey without one, with the text as its tooltip. The symbols: `console` and `disc`. With an
+`href`, the symbol is the link, in the colour of links if it has no status.
+
+**A link that opens a window:** with `window=True`, a link to another site opens in a window of its own, and not in a
+tab, such as `Cell(text="Open the console", symbol="console", href="https://...", window=True)`. If the browser blocks
+that, it opens in a tab.
 
 **A meter in a cell:** `Cell(text="45 of 50", meter=0.9, status=HealthStatus.CRITICAL)` shows a bar that is that
 full before the text, in the colour of the status.

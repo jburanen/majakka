@@ -216,10 +216,12 @@ def ahead(when: datetime, now: datetime) -> str:
 
 
 def _auto(s: HostState, now: datetime) -> Cell:
-    """When Windows next installs updates by itself, or why it does not."""
+    """When Windows installs updates by itself, with the next time as its tooltip, or why it
+    does not."""
     plan = s.schedule
     if when := plan.next_install(now):
-        return Cell(text=ahead(when, now), note="by policy" if plan.source == "policy" else "")
+        note = "(by GPO)" if plan.source == "policy" else ""
+        return Cell(text=plan.plan(), note=note, tooltip=f"Next: {ahead(when, now)}")
     if not plan.source:
         return Cell(text="not set")
     return Cell(text=AUTO_LEVELS.get(plan.level, "").lower() or "not scheduled")
@@ -373,8 +375,10 @@ def _title(u: PendingUpdate) -> Cell:
     return Cell(text=title(u), href=href or None)
 
 
-def _megabytes(u: PendingUpdate) -> float:
-    return round(int(u.metadata.get("size") or 0) / 1024 / 1024, 1)
+def _megabytes(u: PendingUpdate) -> str | None:
+    """Such as "22 MB": whole MB, but never 0 MB for an update with a size."""
+    size = int(u.metadata.get("size") or 0)
+    return f"{max(1, int(size / 1024**2 + 0.5))} MB" if size else None
 
 
 def _kb(u: PendingUpdate) -> Cell | str:
@@ -407,7 +411,7 @@ def updates(
         f"{u.package}{ON}{label[h.id]}" for u, h in found if u.severity is UpdateSeverity.SECURITY
     ]
     table = Table(
-        columns=["Update", "KB", "Type", "Severity", "CVEs", "Size (MB)", "Restart", "Host", ""],
+        columns=["Update", "KB", "Type", "Severity", "CVEs", "Size", "Restart", "Host", ""],
         fixed=["KB", "Type", "Severity", "Host"],
         hidden=["KB", "Type"],
         keys=[f"{u.package}{ON}{label[h.id]}" for u, h in found],
@@ -494,7 +498,7 @@ def host_updates(
         )
     else:
         table = Table(
-            columns=["Update", "KB", "Type", "Severity", "CVEs", "Size (MB)", "Restart", ""],
+            columns=["Update", "KB", "Type", "Severity", "CVEs", "Size", "Restart", ""],
             fixed=["KB", "Type", "Severity"],
             keys=[u.package for u in state.updates],
             rows=[

@@ -17,7 +17,7 @@ from conftest import ADMIN_PASSWORD, READER_PASSWORD, csrf_from, login
 from majakka.core.models import HealthStatus
 from majakka.core.plugins import Cell, Table
 from majakka.web import WEB_DIR
-from majakka.web.tables import MAX_PLACE, column_looks, table_columns, table_page
+from majakka.web.tables import MAX_PLACE, column_groups, column_looks, table_columns, table_page
 
 
 def _save(c: TestClient, table: str, columns: object, order: object = ()) -> Response:
@@ -116,6 +116,18 @@ def test_the_arrow_shows_the_order_of_the_plugin() -> None:
     assert usual(["x", "x", "x"], [2, 3, 1], ["b", "c", "a"]) == ("", "bca")  # left alone
     assert usual(["x"], [1])[0] == "+C0"
     assert usual(["h1", "h10", "h9"], [1, 2, 3]) == ("+C0", "132")  # as after a click
+
+
+def test_groups_of_columns() -> None:
+    groups = {"Security": ["B", "C"], "Versions": ["D"]}
+    table = Table(
+        columns=["A", "B", "C", "D", ""], rows=[["a", "b", "c", "d", None]], groups=groups
+    )
+    assert column_looks(table) == ["", "group group-a", "group group-a", "group group-b", "fixed"]
+    assert column_groups(table) == ["", "Security", "Security", "Versions", ""]
+    for wrong in ({"X": ["Z"]}, {"X": ["A"], "Y": ["A"]}, {"": ["A"]}, {"X": []}, {"X": [""]}):
+        with pytest.raises(ValidationError):
+            Table(columns=["A", ""], rows=[], groups=wrong)
 
 
 def test_a_plugin_defines_the_defaults() -> None:

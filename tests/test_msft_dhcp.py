@@ -330,10 +330,10 @@ def test_addresses(ready: TestClient) -> None:
 
 def test_the_panels_of_the_pages(ready: TestClient) -> None:
     for address, wanted in (
-        ("", ["servers", "add_scope", "options", "scopes"]),
+        ("", ["servers", "options", "add_scope", "scopes"]),
         (
             f"/pages/scope?host=dhcp1&scope={LAB}",
-            ["scope_servers", "scope_options", "add_reservation", "delete_scope", "addresses"],
+            ["scope_servers", "scope_options", "delete_scope", "addresses", "add_reservation"],
         ),
         (f"/pages/edit_scope?host=dhcp1&scope={LAB}", ["edit_scope"]),
         (f"/pages/address?host=dhcp1&scope={LAB}&address={UP}", ["address"]),

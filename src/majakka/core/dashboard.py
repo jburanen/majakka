@@ -350,8 +350,13 @@ class DashboardService:
     # ------------------------------------------------------------------ layouts
     @staticmethod
     def _default(page: str, available: dict[str, AvailablePanel]) -> list[Placement]:
-        """All of the page's own panels: on the dashboard, the built-in ones, without links."""
-        specs = [(k, p.spec) for k, p in available.items() if p.page == page and k != LINKS]
+        """The page's own panels, but not those that are not there at first (PanelSpec.usual):
+        on the dashboard, the built-in ones, without links."""
+        specs = [
+            (k, p.spec)
+            for k, p in available.items()
+            if p.page == page and k != LINKS and p.spec.usual
+        ]
         if page == DASHBOARD:
             specs += [(k, available[k].spec) for k in DASHBOARD_TOO if k in available]
         return [Placement(panel=k, width=s.width, height=s.height) for k, s in specs]
