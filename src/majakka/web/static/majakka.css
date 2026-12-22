@@ -191,6 +191,12 @@ a.tile:hover { background: var(--hover); }
 .dot.bad, .dot.critical { background: var(--error); }
 .dot.warning { background: var(--caution); }
 .dot.unknown { border: 2px solid var(--muted); }
+.dot.color-red { background: var(--error); }
+.dot.color-orange { background: var(--warn); }
+.dot.color-yellow { background: var(--caution); }
+.dot.color-green { background: var(--ok); }
+.dot.color-blue { background: var(--info); }
+.dot.color-grey { background: var(--muted); }
 .status.running .icon { color: var(--info); animation: spin 1s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 .tag { display: inline-block; padding: .05rem .5rem; margin: .1rem .25rem .1rem 0; border: 1px solid var(--line);

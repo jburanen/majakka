@@ -104,6 +104,8 @@ def _text(cell: Any) -> str:
 
 
 _PARTS = re.compile(r"[0-9]{1,18}|[^0-9]+")
+# Within one status, dots of these colours sort as more severe the later they are.
+_COLOR_RANK = {"grey": 1, "blue": 2, "green": 3, "yellow": 4, "orange": 5, "red": 6}
 _SEVERITY = {
     HealthStatus.OK: 0,
     HealthStatus.UNKNOWN: 1,
@@ -129,7 +131,8 @@ def _sort_key(cell: Any) -> _SortKey:
     parts = _PARTS.findall(_text(cell).casefold())
     key = tuple((0, int(p), "") if p.isdecimal() else (1, 0, p) for p in parts)
     if isinstance(cell, Cell) and (cell.dot or cell.icon) and cell.status:
-        return ((0, _SEVERITY[cell.status], ""), *key)
+        color = _COLOR_RANK.get(cell.color or "", 0) if isinstance(cell, Cell) else 0
+        return ((0, _SEVERITY[cell.status], ""), (0, color, ""), *key)
     return key
 
 

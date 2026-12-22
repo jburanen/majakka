@@ -12,7 +12,7 @@
   {%- elif c.action is defined %}{% if can_write %}{{ button(c) }}{% elif c.on is not none %}{{ state(c) }}{% endif %}
   {%- elif c is string or c is number %}{{ c }}
   {%- elif c.strftime is defined %}<span class="nowrap">{{ c | local_time }}</span>
-  {%- elif c.dot %}<span class="dot {{ c.status.value }}" role="img" title="{{ c.text }}" aria-label="{{ c.text }}"></span>
+  {%- elif c.dot %}<span class="dot {{ ('color-' ~ c.color) if c.color else c.status.value }}" role="img" title="{{ c.text }}" aria-label="{{ c.text }}"></span>
   {%- elif c.symbol %}<span class="status{% if c.status %} {{ c.status.value }}{% endif %}" role="img" title="{{ c.text }}" aria-label="{{ c.text }}">{{ icon(c.symbol) }}</span>
   {%- elif c.icon %}<span class="status {{ c.status.value }}" role="img" title="{{ c.text }}" aria-label="{{ c.text }}">{{ icon(status_icons[c.status.value]) }}</span>
   {%- elif c.meter is not none %}<span class="meter{% if c.status %} {{ c.status.value }}{% endif %}"><span class="gauge" role="img" aria-label="{{ (c.meter * 100) | round | int }}%"><span style="width: {{ (c.meter * 100) | round(1) }}%"></span></span>{{ linked(c.href, c.text) }}</span>{% if c.note %} {{ c.note }}{% endif %}

@@ -10,6 +10,14 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.1.64] - 2026-12-21
+
+### Added
+- [core] Plugin API 7.8: `Cell(dot=True, color=...)` gives a dot one of the colours of `Chart.colors` in place of that
+  of its status. Within one status, dots sort by that colour.
+- [modular:apt] The Status dot in By Host has the colour of the most severe pending update, as in the Security ring:
+  red, orange, yellow, green or grey. It is blue if no update is about security, and green if there are none.
+
 ## [0.1.63] - 2026-12-21
 
 ### Added
