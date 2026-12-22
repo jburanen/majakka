@@ -212,6 +212,23 @@ def _dot(status: HealthStatus, text: str) -> Cell:
     return Cell(text=text, status=status, dot=True)
 
 
+def _state(s: HostState, cves: Cves | None) -> Cell:
+    """A dot in the colour of the most severe pending update, as in the Security ring."""
+    found = {_severity(u, cves) for u in s.updates} - {""}
+    worst = next((word for word in SEVERITIES if word in found), None)
+    if worst:
+        status = HealthStatus.CRITICAL if worst in ("critical", "high") else WARNING
+        text = "Security updates are pending: " + (
+            "of unknown severity"
+            if worst == "unknown"
+            else f"the most severe is {SEVERITIES[worst]}"
+        )
+        return Cell(text=text, status=status, dot=True, color=SEVERITY_COLORS[worst])
+    if s.updates:
+        return Cell(text="Updates are pending", status=WARNING, dot=True, color="blue")
+    return _dot(HealthStatus.OK, "Up to date")
+
+
 def _host_row(
     host: Host, s: HostState | None, cves: Cves | None, now: tuple[str, str] | None
 ) -> list[Cell | Button | str | int | None]:
@@ -230,12 +247,7 @@ def _host_row(
             check,
         ]
     sizes = Counter(size(u) for u in s.updates)
-    if s.security:
-        state = _dot(HealthStatus.CRITICAL, "Security updates are pending")
-    elif s.updates:
-        state = _dot(WARNING, "Updates are pending")
-    else:
-        state = _dot(HealthStatus.OK, "Up to date")
+    state = _state(s, cves)
     pro = {
         "on": _dot(HealthStatus.OK, "Ubuntu Pro is enabled"),
         "off": _dot(HealthStatus.CRITICAL, "Ubuntu Pro is not enabled"),

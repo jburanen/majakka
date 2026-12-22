@@ -71,6 +71,14 @@ def test_sort_by_any_column() -> None:
     assert order(["b", 2, "a", Cell(text="1", href="/x")], "+It") == "dbca"
     states = [HealthStatus.CRITICAL, HealthStatus.OK, HealthStatus.WARNING, HealthStatus.UNKNOWN]
     assert order([dot(s) for s in states], "+It") == "bdca"
+    # Within one status, the colour of a dot says how severe it is.
+    colors = [
+        Cell(text="x", status=HealthStatus.CRITICAL, dot=True, color=c)
+        for c in ("orange", "red", "grey", None)
+    ]
+    assert order(colors, "-It") == "bacd"
+    with pytest.raises(ValueError, match="only a dot"):
+        Cell(text="x", status=HealthStatus.OK, color="red")
     times = [datetime(2026, 5, 2), datetime(2026, 5, 1, tzinfo=UTC), None, datetime(2025, 1, 1)]
     assert order(times, "+It") == "dbac"
     assert order(["1" * 5000, "b", "a", "c"], "+It") == "acbd"

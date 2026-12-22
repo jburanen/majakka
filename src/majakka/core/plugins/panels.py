@@ -140,6 +140,8 @@ class Stats(_Strict):
 
 
 CellSymbol = Literal["disc"]
+# Colours that say something, in the colours of the theme: see Chart.colors and Cell.color.
+ChartColor = Literal["red", "orange", "yellow", "green", "blue", "grey"]
 
 
 class Cell(_Strict):
@@ -150,6 +152,9 @@ class Cell(_Strict):
     href: Href | None = None
     note: str = ""  # plain text after it, which is not part of the link
     dot: bool = False  # only a dot in the colour of the status; the text is its tooltip
+    # Dots only: this colour in place of that of the status, where it says more, such as how
+    # severe something is. The status still decides how the column sorts.
+    color: ChartColor | None = None
     icon: bool = False  # the same, with only the icon of the status
     os_logo: str = ""  # the id of a host: show the logo of its OS before the text
     # Only this symbol, in the colour of the status, or grey without one. The text is its tooltip.
@@ -175,6 +180,8 @@ class Cell(_Strict):
             not self.text or self.dot or self.icon or self.href or self.note or self.os_logo
         ):
             raise ValueError("a symbol needs a text, but no dot, icon, link, note or logo")
+        if self.color and not self.dot:
+            raise ValueError("only a dot can have a colour")
         if self.dot and self.icon:
             raise ValueError("choose a dot or an icon")
         if self.filter:
@@ -321,10 +328,6 @@ class Table(_Strict):
             if taken & {f.name for f in self.fields}:
                 raise ValueError("a field and a parameter have the same name")
         return self
-
-
-# Colours that say something, in the colours of the theme: see Chart.colors.
-ChartColor = Literal["red", "orange", "yellow", "green", "blue", "grey"]
 
 
 class Series(_Strict):

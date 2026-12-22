@@ -178,7 +178,8 @@ def test_overview(client: TestClient, host: FakeHost) -> None:
     assert 'title="Check t1.example.lan for updates. Last: 20' in page
     assert f"{logo_for('Ubuntu')}</svg><span>{row}" in page
     assert 'title="Ubuntu Pro is not enabled"' in page
-    assert 'class="dot critical" role="img" title="Security updates are pending"' in page
+    pending = "Security updates are pending: of unknown severity"
+    assert f'class="dot color-grey" role="img" title="{pending}"' in page
     assert row in _panel(client, "pending", severity="unknown")
     assert row in _panel(client, "pending", severity="unknown", size="patch")
     # Each filter fits an update, but none fits both.
