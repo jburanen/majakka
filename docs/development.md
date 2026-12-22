@@ -97,6 +97,19 @@ It deletes all Majakka data (users, login methods, the secret vault, job
 history), restarts Majakka and prints the new setup token. `.env`, `config/`,
 `plugins/` and `secrets/` are kept. There is no undo.
 
+## Screenshots
+
+The pictures in the README come from `scripts/readme_screenshots.py`. It runs Majakka on this machine with a
+made-up lab: hosts in `example.lan` and `192.0.2.0/24`, and a Proxmox VE, all answered by the fakes of the tests.
+Nothing goes to the network, and nothing of your own Majakka is used. Microsoft Edge takes the pictures.
+
+```sh
+pip install -e ".[dev,screenshots]"
+pytest scripts/readme_screenshots.py   # writes docs/screenshots/*.png
+```
+
+Run it again after a change to how a page looks, and look at the pictures before you commit them.
+
 ## Versions
 
 Every functional change (feature, fix, changed behavior) raises the third number

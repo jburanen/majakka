@@ -8,6 +8,30 @@ needs attention. It also drives patching with each platform's own tools.
 
 > **Status:** early development (pre-alpha). APIs and config will change.
 
+## Screenshots
+
+Made from a demo lab of made-up hosts, not a real network.
+
+**Dashboard**: panels you choose, from Majakka and its plugins.
+
+![Dashboard](docs/screenshots/dashboard.png)
+
+**Hosts**: every host, whether it answers and lets Majakka in, its OS and uptime, and its updates.
+
+![Hosts](docs/screenshots/hosts.png)
+
+**Plugins**: what each plugin does, its version and tag, and its settings.
+
+![Plugins](docs/screenshots/plugins.png)
+
+**Apt Packages**: pending updates by severity, host and OS, with the CVEs they resolve, ready to upgrade.
+
+![Apt Packages](docs/screenshots/apt.png)
+
+**Proxmox VE**: virtual machines and containers, storage and networks, with power controls.
+
+![Proxmox VE](docs/screenshots/proxmox.png)
+
 ## Principles
 
 - **An orchestrator, not a repository.** Majakka stores no packages, code,

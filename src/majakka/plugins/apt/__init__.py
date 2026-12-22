@@ -277,6 +277,7 @@ class AptPlugin(Plugin):
                 min_width=480,
                 width=_TABLE_WIDTH,
                 height=2.5,
+                fit="height",  # on the page: tall enough for its rows, without a scroll bar
                 shares=TABLES,
                 actions=["check", "search", "preview"],
             ),
