@@ -560,6 +560,37 @@
       const heads = [...el.tHead.querySelectorAll("th[data-column]")].filter((th) => !el.classList.contains(`hide-${th.cellIndex + 1}`));
       el.classList.toggle("only-fixed", heads.length > 0 && heads.every((th) => th.matches(".fixed, .mark")));
       el.dataset.arranged = "";
+      if (el.tHead.querySelector("th[data-group]")) {
+        groupTitles(el);
+        if (!groupsWatched.has(el)) {
+          groupsWatched.add(el);
+          new ResizeObserver(() => groupTitles(el)).observe(el); // columns get wider or narrower
+        }
+      }
+    };
+    // Table.groups: the title of a group, centred above its columns that are shown side by side. It
+    // goes in the first of them, as wide as all of them together.
+    const groupsWatched = new WeakSet();
+    const groupTitles = (el) => {
+      for (const old of el.tHead.querySelectorAll(".group-title")) old.remove();
+      for (const th of el.tHead.querySelectorAll("th.group-first")) th.classList.remove("group-first");
+      let run = [];
+      const close = () => {
+        if (!run.length) return;
+        const title = document.createElement("span");
+        title.className = "group-title";
+        title.textContent = run[0].dataset.group;
+        title.style.width = `${run.reduce((width, th) => width + th.getBoundingClientRect().width, 0)}px`;
+        run[0].classList.add("group-first");
+        run[0].append(title);
+        run = [];
+      };
+      for (const th of el.tHead.rows[0].cells) {
+        if (!th.offsetWidth) continue; // a hidden column
+        if (run.length && th.dataset.group !== run[0].dataset.group) close();
+        if (th.dataset.group) run.push(th);
+      }
+      close();
     };
     window.majakka.arrangeTables = (within) => {
       for (const el of within.querySelectorAll("table[data-table-id]")) {

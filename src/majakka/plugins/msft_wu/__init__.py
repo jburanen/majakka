@@ -91,7 +91,7 @@ def _panel(
     )
 
 
-_TABLE_WIDTH = 10.5  # as wide as the four rings above
+_RING_WIDTH, _BESIDE = 2.3333, 9.6667  # of 12 columns: a ring, and By Host beside the rings
 # What the rings filter the tables by. Each panel: the id, and the name in its view.
 _RING_OF = {"types": "severity", "classes": "type", "hosts": "on", "systems": "os"}
 RINGS = list(_RING_OF.values())
@@ -131,13 +131,13 @@ class MsftWuPlugin(Plugin):
         # A window in perspective with two round arrows, like the icon of Windows Update.
         icon='<path d="M3.5 6.5L20.5 3.5v17L3.5 17.5z"/><path d="M9 12a3.5 3.5 0 0 1 6.5-1.8'
         'M15.8 7.9l-.3 2.3-2.3-.4M16 12a3.5 3.5 0 0 1-6.5 1.8M9.2 16.1l.3-2.3 2.3.4"/>',
-        version="0.1.0",
+        version="0.1.1",
         author="Majakka contributors",
         source_url="https://github.com/jburanen/majakka/tree/main/src/majakka/plugins/msft_wu",
         description="Find and install the updates of Windows servers and desktops with Windows "
         "Update, over WinRM.",
         tier=PluginTier.CORE,
-        api_version="7.8",
+        api_version="7.11",
         uses_hosts=True,
         default_tag="msft-wu",
         refresh=RefreshSpec(action="list"),  # asks no server: that is up to the user
@@ -197,30 +197,15 @@ class MsftWuPlugin(Plugin):
                 _switch("allow_reboot", "Restart the host if an update needs it"),
             ),
         ],
+        # At first: the rings Security and Updates by Type one above the other on the left, By
+        # Host beside them, and By Update below, down to the bottom of the window. The rings by
+        # host and by OS are there to add.
         panels=[
             _overview(
                 "types",
                 "Security",
                 "A ring of the security updates, by how severe Microsoft rates them.",
-                shares=RINGS,
-            ),
-            _overview(
-                "classes",
-                "Updates by Type",
-                "A ring of all pending updates, by their classification in Windows Update.",
-                shares=RINGS,
-            ),
-            _overview(
-                "hosts",
-                "Updates by Host",
-                "A ring of all pending updates, by the host that needs them.",
-                shares=RINGS,
-            ),
-            _overview(
-                "systems",
-                "Updates by OS",
-                "A ring of all pending updates, by operating system and version.",
-                width=3,
+                width=_RING_WIDTH,
                 shares=RINGS,
             ),
             _overview(
@@ -228,10 +213,32 @@ class MsftWuPlugin(Plugin):
                 "By Host",
                 "A table of the hosts and their updates. The rings on the same page filter it.",
                 min_width=480,
-                width=_TABLE_WIDTH,
-                height=2.5,
+                width=_BESIDE,
+                height=5,
                 shares=TABLES,
                 actions=["check"],
+            ),
+            _overview(
+                "classes",
+                "Updates by Type",
+                "A ring of all pending updates, by their classification in Windows Update.",
+                width=_RING_WIDTH,
+                shares=RINGS,
+            ),
+            _overview(
+                "hosts",
+                "Updates by Host",
+                "A ring of all pending updates, by the host that needs them.",
+                shares=RINGS,
+                usual=False,
+            ),
+            _overview(
+                "systems",
+                "Updates by OS",
+                "A ring of all pending updates, by operating system and version.",
+                width=3,
+                shares=RINGS,
+                usual=False,
             ),
             _panel(
                 "updates",
@@ -240,7 +247,7 @@ class MsftWuPlugin(Plugin):
                 "same page filter it.",
                 6.5,
                 "apply",
-                width=_TABLE_WIDTH,
+                fit="window",
                 shares=TABLES,
             ),
             _panel(

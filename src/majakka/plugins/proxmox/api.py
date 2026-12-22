@@ -4,6 +4,7 @@ things that need SSH: creating the API token, and learning the certificate of th
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import json
 import re
 import shlex
@@ -15,12 +16,19 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 
 USER = "majakka@pve"  # for the API only: it has no password
 ROLE = "Majakka"
-# See everything, and start and stop guests. Nothing else.
+# See everything, start and stop guests, and change the disc in their CD drives. Nothing else.
 # Without SDN.Audit, the API leaves out bridges, and does not say so.
-PRIVILEGES = "Datastore.Audit SDN.Audit Sys.Audit VM.Audit VM.PowerMgmt"
+PRIVILEGES = "Datastore.Audit SDN.Audit Sys.Audit VM.Audit VM.Config.CDROM VM.PowerMgmt"
+# To ask the QEMU guest agent for the addresses of a guest. Proxmox VE 9 has the first, and
+# Proxmox VE 8 only the second.
+AGENT_PRIVILEGES = ("VM.GuestAgent.Audit", "VM.Monitor")
+AGENT_TIMEOUT = 5  # seconds: an agent that was turned on, but does not run, can be slow to say so
+# Network interfaces of a guest whose addresses are not the address of the guest itself.
+NOT_ITS_OWN = ("docker", "br-", "veth", "virbr", "cni")
 READ_AT_ONCE = 8  # configurations of guests
 SETUPS_FRESH = timedelta(minutes=1)  # they take a request for each guest
 POLL = 1.0  # seconds between looks at a task
+PORT = 8006  # of the API and the web interface
 _TOKEN = re.compile(r"[^\s!=@]+@[^\s!=@]+![^\s!=@]+=[\x21-\x7e]+")
 
 
@@ -30,6 +38,10 @@ class ApiError(RuntimeError):
 
 class TokenRefusedError(ApiError):
     """The token is wrong, expired or deleted."""
+
+
+class NotAllowedError(ApiError):
+    """The token lacks a privilege, such as one that a newer version of Majakka needs."""
 
 
 # ------------------------------------------------------------------ what is read
@@ -109,6 +121,34 @@ class Setup(BaseModel):
 
     nics: list[Nic] = []
     iso: str = ""  # the image or drive that is in a CD drive
+    cd_drives: dict[str, str] = {}  # such as {"ide2": "local:iso/debian.iso"}, or "none" if empty
+    agent: bool = False  # whether the QEMU guest agent is turned on
+    sockets: int = 0  # of a virtual machine; 0 = not known
+    cores: int = 0  # in each socket
+    addresses: list[str] = []  # that the guest has now, as the agent or Proxmox VE says
+
+
+class Image(BaseModel):
+    """An ISO image on a storage."""
+
+    volid: str  # such as local:iso/debian-13.iso
+    size: int = 0  # bytes
+
+    @property
+    def name(self) -> str:
+        return self.volid.rpartition("/")[2]
+
+    @property
+    def storage(self) -> str:
+        return self.volid.partition(":")[0]
+
+
+IMAGE = re.compile(r"[A-Za-z][\w.-]*:iso/[^\s,;=]+")
+STORAGE = re.compile(r"[A-Za-z][\w.-]*")
+
+
+def _number(text: str) -> int:
+    return int(text) if text.isdecimal() else 0
 
 
 def setup_of(config: Mapping[str, Any]) -> Setup:
@@ -122,11 +162,38 @@ def setup_of(config: Mapping[str, Any]) -> Setup:
             found.nics.append(Nic(bridge=parts["bridge"], vlan=parts.get("tag", "")))
         elif re.fullmatch(r"(ide|sata|scsi)\d+", key) and parts.get("media") == "cdrom":
             disc = first.removeprefix("file=")
+            found.cd_drives[key] = disc
             # An empty drive, and the settings that Proxmox VE itself hands to a guest.
             if disc != "none" and "cloudinit" not in disc:
                 name = "CD drive of the host" if disc == "cdrom" else disc.rpartition("/")[2]
                 found.iso = ", ".join(filter(None, (found.iso, name)))
+        elif key == "agent":  # such as "1", or "enabled=1,fstrim_cloned_disks=1"
+            found.agent = "1" in (first, parts.get("enabled"))
+        elif key in ("sockets", "cores"):
+            setattr(found, key, _number(first))
+    if found.cores and not found.sockets:
+        found.sockets = 1  # what Proxmox VE uses if it is not set
     return found
+
+
+def addresses_of(answer: Any) -> list[str]:
+    """The IPv4 addresses in what the guest agent or the API says about the network interfaces
+    of a guest, or the IPv6 addresses if it has none. Not those of the loopback or links."""
+    cards = answer.get("result", []) if isinstance(answer, dict) else answer
+    found: dict[int, list[str]] = {4: [], 6: []}
+    for card in cards if isinstance(cards, list) else []:
+        if not isinstance(card, dict) or str(card.get("name", "")).startswith(NOT_ITS_OWN):
+            continue
+        texts = [str(a.get("ip-address", "")) for a in card.get("ip-addresses") or []]
+        texts += f"{card.get('inet') or ''} {card.get('inet6') or ''}".split()
+        for text in texts:
+            try:
+                ip = ipaddress.ip_address(text.partition("/")[0])
+            except ValueError:
+                continue
+            if not (ip.is_loopback or ip.is_link_local or ip.is_unspecified):
+                found[ip.version].append(str(ip))
+    return list(dict.fromkeys(found[4] or found[6]))
 
 
 class NodeState(BaseModel):
@@ -142,6 +209,7 @@ class NodeState(BaseModel):
     setups: dict[int, Setup | None] = {}  # by the id of the guest; None = could not be read
     setups_at: datetime | None = None  # when all of those were read
     hides_bridges: bool = False  # the token may not see them
+    hides_addresses: bool = False  # the token may not ask guest agents
 
 
 class Api:
@@ -154,6 +222,11 @@ class Api:
         r = await self._http.request(method, f"/api2/json{path}", **more)
         if r.status == 401:
             raise TokenRefusedError("Proxmox VE refused the API token.")
+        if r.status == 403:
+            raise NotAllowedError(
+                "The API token lacks a privilege for this. Create a new API token with the key "
+                "in the panel Proxmox hosts: Majakka then gives it all that it needs."
+            )
         if not r.ok:
             # The reason says what went wrong, such as "CT 101 not running".
             reason = " ".join(r.reason.split())[:300]
@@ -173,20 +246,41 @@ class Api:
                 return str(entry["name"])
         raise ApiError("Proxmox VE does not say which node this is.")
 
-    async def _setups(self, node: str, guests: list[Guest]) -> dict[int, Setup | None]:
+    async def _setups(self, node: str, guests: list[Guest]) -> tuple[dict[int, Setup | None], bool]:
+        """And whether the token may not ask guest agents for addresses."""
         limit = asyncio.Semaphore(READ_AT_ONCE)
+        refused = False
 
         async def one(g: Guest) -> Setup | None:
+            nonlocal refused
             async with limit:
                 try:
-                    return setup_of(await self.get(f"/nodes/{node}/{g.kind}/{g.vmid}/config"))
+                    setup = setup_of(await self.get(f"/nodes/{node}/{g.kind}/{g.vmid}/config"))
                 except TokenRefusedError:
                     raise
                 except ApiError:  # such as one that was deleted just now
                     return None
+                try:
+                    setup.addresses = await self._addresses(node, g, setup)
+                except NotAllowedError:
+                    refused = True
+                return setup
 
         found = await asyncio.gather(*map(one, guests))
-        return {g.vmid: setup for g, setup in zip(guests, found, strict=True)}
+        return {g.vmid: setup for g, setup in zip(guests, found, strict=True)}, refused
+
+    async def _addresses(self, node: str, g: Guest, setup: Setup) -> list[str]:
+        """Those of a guest that runs: a virtual machine says them with its guest agent."""
+        if not g.running or g.template or (g.kind == "qemu" and not setup.agent):
+            return []
+        ask = "agent/network-get-interfaces" if g.kind == "qemu" else "interfaces"
+        try:
+            async with asyncio.timeout(AGENT_TIMEOUT):
+                return addresses_of(await self.get(f"/nodes/{node}/{g.kind}/{g.vmid}/{ask}"))
+        except (TokenRefusedError, NotAllowedError):
+            raise
+        except (ApiError, OSError, TimeoutError):  # such as an agent that does not run
+            return []
 
     async def _hides_bridges(self) -> bool:
         """Whether the token lacks the privilege for them. That can be on / or on a part of /sdn."""
@@ -209,11 +303,44 @@ class Api:
         if before and before.setups_at and now - before.setups_at < SETUPS_FRESH:
             known = {i: s for i, s in before.setups.items() if i in {g.vmid for g in state.guests}}
             state.setups_at, state.hides_bridges = before.setups_at, before.hides_bridges
+            state.hides_addresses = before.hides_addresses
         else:
             state.hides_bridges = await self._hides_bridges()
         new = [g for g in state.guests if g.vmid not in known]
-        state.setups = known | await self._setups(state.node, new)
+        setups, refused = await self._setups(state.node, new)
+        state.setups = known | setups
+        state.hides_addresses |= refused
         return state
+
+    async def images(self, state: NodeState) -> list[Image]:
+        """The ISO images on the storages of the host that hold them."""
+        where = [
+            s.storage
+            for s in state.storages
+            if s.active
+            and s.enabled
+            and "iso" in s.content.split(",")
+            and STORAGE.fullmatch(s.storage)
+        ]
+        found = await asyncio.gather(
+            *(self.get(f"/nodes/{state.node}/storage/{s}/content?content=iso") for s in where)
+        )
+        images = [
+            Image(volid=str(i["volid"]), size=int(i.get("size") or 0))
+            for entries in found
+            for i in entries
+            if isinstance(i, dict) and IMAGE.fullmatch(str(i.get("volid", "")))
+        ]
+        return sorted(images, key=lambda i: (i.name.lower(), i.storage))
+
+    async def set_cd_drive(self, node: str, vmid: int, drive: str, disc: str) -> None:
+        """Put an ISO image in a CD drive of a virtual machine, or "none" to empty it."""
+        if not re.fullmatch(r"(ide|sata|scsi)\d+", drive) or not (
+            disc == "none" or IMAGE.fullmatch(disc)
+        ):
+            raise ApiError("That is not a CD drive or an ISO image.")
+        path = f"/nodes/{node}/qemu/{vmid}/config"
+        await self._call("PUT", path, data={drive: f"{disc},media=cdrom"})
 
     async def _read(self, address: str, now: datetime) -> NodeState:
         node = await self._node()
@@ -260,8 +387,11 @@ set -eu
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
 export PATH
 command -v pveum >/dev/null || { echo "This is not Proxmox VE: there is no pveum." >&2; exit 3; }
-pveum role modify "$role" --privs "$privileges" >/dev/null 2>&1 ||
-  pveum role add "$role" --privs "$privileges" >&2
+# The privilege for guest agents has another name in older versions.
+pveum role modify "$role" --privs "$privileges $agent" >/dev/null 2>&1 ||
+  pveum role modify "$role" --privs "$privileges $agent_before" >/dev/null 2>&1 ||
+  pveum role add "$role" --privs "$privileges $agent" >/dev/null 2>&1 ||
+  pveum role add "$role" --privs "$privileges $agent_before" >&2
 pveum user modify "$user" --enable 1 >/dev/null 2>&1 ||
   pveum user add "$user" --comment "Used by Majakka" >&2
 pveum acl modify / --users "$user" --roles "$role" >&2
@@ -278,7 +408,14 @@ def token_name(host_id: str) -> str:
 
 async def create_token(transport: Any, host_id: str) -> str:
     """Create the user, role and token as root. Returns the token as the API wants it."""
-    values = {"user": USER, "role": ROLE, "privileges": PRIVILEGES, "token": token_name(host_id)}
+    values = {
+        "user": USER,
+        "role": ROLE,
+        "privileges": PRIVILEGES,
+        "agent": AGENT_PRIVILEGES[0],
+        "agent_before": AGENT_PRIVILEGES[1],
+        "token": token_name(host_id),
+    }
     script = "".join(f"{k}={shlex.quote(v)}\n" for k, v in values.items()) + _CONNECT
     done = await transport.run(script, sudo=True, timeout=120)
     if not done.ok:  # never show stdout: the token could be there

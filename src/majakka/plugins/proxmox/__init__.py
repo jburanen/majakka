@@ -15,6 +15,7 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from functools import partial
 from typing import Any
+from urllib.parse import urlencode
 
 from majakka.core.models import Host
 from majakka.core.plugins import (
@@ -25,6 +26,7 @@ from majakka.core.plugins import (
     FieldType,
     InputField,
     OSTypeSpec,
+    PageSpec,
     PanelContent,
     PanelSpec,
     Plugin,
@@ -36,16 +38,19 @@ from majakka.core.plugins import (
 
 from . import pages
 from .api import (
+    PORT,
     ROLE,
     USER,
     Api,
     ApiError,
     Guest,
+    Image,
     NodeState,
     TokenRefusedError,
     check_token,
     create_token,
     read_certificate,
+    setup_of,
 )
 
 # The symbol of Proxmox, from Simple Icons (CC0). Its black part has the colour of the text.
@@ -73,11 +78,11 @@ LOGO = (
     '5.214c-.087-.45-1.366-.968-2.473-1.038-.795-.034-1.21.035-1.763.312z"/>'
 )
 OS_TYPE = "proxmox"
-PORT = 8006
 FRESH = 10  # seconds that what was read is recent enough for the page
 JUST = 5  # seconds in which a job that a button started should have begun
 READ_TIMEOUT = 60
 AT_ONCE = 4  # guests of a host that start or stop at the same time
+IMAGES_FRESH = 30  # seconds that the ISO images that were read are recent enough
 # Its /etc/os-release is that of Debian.
 READ_OS = """v=$(dpkg-query -W -f='${Version}' pve-manager) &&
 printf 'NAME="Proxmox VE"\\nVERSION_ID="%s"\\n' "$v\""""
@@ -122,13 +127,13 @@ class ProxmoxPlugin(Plugin):
         long_name="Proxmox VE",
         icon='<path d="M4 6l5.5 6L4 18M20 6l-5.5 6L20 18M8.5 5L12 8.8 15.5 5M8.5 19l3.5-3.8 '
         '3.5 3.8"/>',
-        version="0.1.12",
+        version="0.1.13",
         author="Majakka contributors",
         source_url="https://github.com/jburanen/majakka/tree/main/src/majakka/plugins/proxmox",
         description="See the virtual machines, containers, storage and networks of Proxmox VE, "
-        "and start, stop and restart guests.",
+        "start, stop and restart guests, open their consoles, and change their ISO images.",
         tier=PluginTier.CORE,
-        api_version="7.5",
+        api_version="7.11",
         uses_hosts=True,
         refresh=RefreshSpec(action="list"),
         sidebar=True,
@@ -200,30 +205,63 @@ class ProxmoxPlugin(Plugin):
                 "Restart virtual machines and containers",
                 "Shut guests down and start them again.",
             ),
+            ActionSpec(
+                short_name="iso",
+                name="Change the ISO image of a virtual machine",
+                description="Put an ISO image in the CD drive of a virtual machine, or eject it.",
+                uses_hosts=True,
+                workflow=True,
+                inputs=[
+                    InputField(
+                        name="guest",
+                        label="ID of the virtual machine",
+                        placeholder="100",
+                        required=True,
+                        max_length=20,
+                    ),
+                    InputField(
+                        name="image",
+                        label="ISO image",
+                        placeholder="local:iso/debian-13.iso",
+                        help="As Proxmox VE names it. Leave empty to eject the one in it.",
+                        max_length=500,
+                    ),
+                ],
+                timeout_seconds=300,
+            ),
+            ActionSpec(
+                short_name="images",
+                name="Choose an ISO image",
+                description="Go to the ISO images that a virtual machine can use.",
+                uses_hosts=True,
+            ),
         ],
+        pages=[PageSpec(id="iso", title="ISO image", about="guest")],
         panels=[
             _panel(
                 "vms",
                 "Virtual machines",
-                "How many virtual machines are running and stopped. A click on a part filters the "
-                "guests on the same page.",
-                shares=["vms"],
+                "How many virtual machines are running and stopped on the chosen host. A click on "
+                "a part filters the guests on the same page.",
+                shares=["vms", "host"],
                 width=3,
                 height=2,
             ),
             _panel(
                 "containers",
                 "Containers",
-                "How many LXC containers are running and stopped. A click on a part filters the "
-                "guests on the same page.",
-                shares=["containers"],
+                "How many LXC containers are running and stopped on the chosen host. A click on "
+                "a part filters the guests on the same page.",
+                shares=["containers", "host"],
                 width=3,
                 height=2,
             ),
             _panel(
                 "nodes",
                 "Proxmox hosts",
-                "The version, uptime and number of guests of each Proxmox VE host.",
+                "The version, uptime and number of guests of each Proxmox VE host, to choose the "
+                "one that the other panels on the same page are about.",
+                shares=["host"],
                 min_width=400,
                 width=6,
                 height=2,
@@ -232,17 +270,28 @@ class ProxmoxPlugin(Plugin):
             _panel(
                 "guests",
                 "Virtual machines and containers",
-                "All guests, to start, stop and restart. The rings on the same page filter it.",
-                shares=list(pages.RINGS),
+                "The guests of the chosen host, to start, stop and restart. The rings on the same "
+                "page filter it.",
+                shares=[*pages.RINGS, "host"],
                 min_width=480,
                 width=12,
                 height=6,
-                actions=list(POWER),
+                actions=[*POWER, "iso", "images"],
+            ),
+            _panel(
+                "iso",
+                "ISO images",
+                "The ISO images that a virtual machine can use, to put one in its CD drive.",
+                page="iso",
+                width=12,
+                height=8,
+                actions=["iso"],
             ),
             _panel(
                 "storage",
                 "Storage",
-                "The storage of each host, and how full it is.",
+                "The storage of the chosen host, and how full it is.",
+                shares=["host"],
                 min_width=400,
                 width=6,
                 height=4,
@@ -250,8 +299,9 @@ class ProxmoxPlugin(Plugin):
             _panel(
                 "networks",
                 "Networking",
-                "The bridges, bonds and other network interfaces of each host, and the "
+                "The bridges, bonds and other network interfaces of the chosen host, and the "
                 "guests on them.",
+                shares=["host"],
                 min_width=400,
                 width=6,
                 height=4,
@@ -269,6 +319,7 @@ class ProxmoxPlugin(Plugin):
         self._pressed = -float(JUST)  # when a button was last used
         self._connecting: dict[str, asyncio.Lock] = {}  # by host id
         self._reading: dict[str, asyncio.Task[None]] = {}  # by host id: for the page
+        self._read_images: dict[str, tuple[float, list[Image]]] = {}  # by host id, with when read
 
     async def setup(self) -> None:
         for key in await self.ctx.cache.keys():
@@ -416,6 +467,8 @@ class ProxmoxPlugin(Plugin):
         try:
             if action in POWER:
                 return await self._change(action, host, inputs)
+            if action == "iso":
+                return await self._iso(host, inputs)
             return await self._list(host, renew=action == "connect")
         except Exception as exc:  # noqa: BLE001 - also shown on the page
             return ActionResult(ok=False, message=self._failed(host, exc))
@@ -477,21 +530,107 @@ class ProxmoxPlugin(Plugin):
         message = lines[0] if len(lines) == 1 else f"{done} of {len(lines)} done."
         return ActionResult(ok=done == len(lines), message=message, output="\n".join(lines))
 
+    async def _iso(self, host: Host, inputs: dict[str, Any]) -> ActionResult:
+        try:
+            wanted = guest_ids(str(inputs["guest"]))
+        except ValueError as exc:
+            return ActionResult(ok=False, message=str(exc))
+        if len(wanted) != 1:
+            return ActionResult(ok=False, message="Choose one virtual machine.")
+        image = str(inputs.get("image") or "").strip()
+        async with self._api(host) as api:
+            state = await self._read(api, host)
+            g = next((g for g in state.guests if g.vmid == wanted[0]), None)
+            if g is None or g.kind != "qemu" or g.template:
+                return ActionResult(
+                    ok=False, message=f"No such virtual machine on {host.name}: {wanted[0]}."
+                )
+            what = f"{g.name or 'Guest'} ({g.vmid})"
+            # Not what was read before: the drive could have changed since.
+            setup = setup_of(await api.get(f"/nodes/{state.node}/qemu/{g.vmid}/config"))
+            if not setup.cd_drives:
+                return ActionResult(ok=False, message=f"{what} has no CD drive.")
+            if image:
+                found = {i.volid: i for i in await api.images(state)}
+                if image not in found:
+                    return ActionResult(
+                        ok=False,
+                        message=f"There is no such ISO image on {host.name}: {image[:200]}.",
+                    )
+                empty = [d for d, disc in setup.cd_drives.items() if disc == "none"]
+                drive = (empty or list(setup.cd_drives))[0]
+                await api.set_cd_drive(state.node, g.vmid, drive, image)
+                message = f"{what}: put {found[image].name} in its CD drive ({drive})."
+            else:
+                full = [d for d, disc in setup.cd_drives.items() if disc != "none"]
+                for drive in full:
+                    await api.set_cd_drive(state.node, g.vmid, drive, "none")
+                message = (
+                    f"{what}: ejected {setup.iso}." if full else f"{what}: its CD drive was empty."
+                )
+            try:
+                await self._read(api, host, all_of_it=True)
+            except Exception as exc:  # noqa: BLE001 - what was done still counts
+                self._failed(host, exc)
+        return ActionResult(message=message)
+
+    async def _images(self, host: Host, state: NodeState) -> list[Image]:
+        """The ISO images on the host, read again after a while."""
+        at, found = self._read_images.get(host.id, (-float(IMAGES_FRESH), []))
+        if time.monotonic() - at < IMAGES_FRESH:
+            return found
+        certificate = await self._known_certificate(host)
+        if certificate is None:
+            raise ApiError("Majakka has not read this host yet. Refresh it first.")
+        async with self._open(host, certificate) as http, asyncio.timeout(READ_TIMEOUT):
+            found = await Api(http).images(state)
+        self._read_images[host.id] = (time.monotonic(), found)
+        return found
+
+    async def _iso_page(self, hosts: list[Host], view: dict[str, str]) -> PanelContent:
+        host = next((h for h in hosts if h.id == view.get("host")), None)
+        state = self._state(host) if host else None
+        g = (
+            next((g for g in state.guests if str(g.vmid) == view.get("id")), None)
+            if state
+            else None
+        )
+        setup = state.setups.get(g.vmid) if state and g else None
+        if (
+            host is None
+            or state is None
+            or g is None
+            or g.kind != "qemu"
+            or not setup
+            or not setup.cd_drives
+        ):
+            return pages.no_guest()
+        try:
+            return pages.images(host, g, await self._images(host, state))
+        except Exception as exc:  # noqa: BLE001 - shown on the page
+            return pages.images(host, g, None, _text(exc))
+
     # ------------------------------------------------------------------ panels
     async def panel_view(self, panel_id: str, view: dict[str, str]) -> PanelContent:
         hosts = self._hosts()
         if not hosts:
             return pages.no_hosts()
+        if panel_id == "iso":
+            return await self._iso_page(hosts, view)
         first = self._freshen(hosts)
-        known = [(h, self._state(h)) for h in hosts]
         busy = self._running > 0 or time.monotonic() - self._pressed < JUST
-        if panel_id in pages.RINGS:
-            return pages.ring(known, panel_id)
+        # The host chosen in the panel Proxmox hosts, or the first one: the others are about it.
+        chosen = next((h for h in hosts if h.id == view.get("host")), hosts[0])
+        known = [(h, self._state(h)) for h in hosts]
         if panel_id == "nodes":
-            return pages.nodes(known, self._problems, busy or first)
+            return pages.nodes(known, self._problems, busy or first, chosen)
+        if panel_id in pages.RINGS:
+            return pages.ring(known, panel_id, chosen)
         if panel_id == "guests":
-            return pages.guests(known, view, self._doing, busy)
-        return pages.storage(known) if panel_id == "storage" else pages.networks(known, view)
+            return pages.guests(known, view, self._doing, busy, chosen)
+        if panel_id == "storage":
+            return pages.storage(known, chosen)
+        return pages.networks(known, view, chosen)
 
     async def panel_action(
         self, panel_id: str, action: str, params: dict[str, str]
@@ -500,6 +639,8 @@ class ProxmoxPlugin(Plugin):
         assert spec is not None  # core only passes on what a panel declares
         inputs = {"force": True} if action == "stop" and params.get("force") == "true" else {}
         hosts = self._hosts()
+        if action in ("iso", "images"):
+            return await self._iso_step(hosts, panel_id, action, params)
         try:
             if "selected" in params:
                 chosen = _selected(params["selected"], hosts)
@@ -521,6 +662,34 @@ class ProxmoxPlugin(Plugin):
             message = f"{spec.name}: started on {chosen[0][0].name}."
             return ActionResult(message=message, job_id=jobs[0])
         return ActionResult(message=f"{spec.name}: started on {len(jobs)} hosts.")
+
+    async def _iso_step(
+        self, hosts: list[Host], panel_id: str, action: str, params: dict[str, str]
+    ) -> ActionResult:
+        """The ISO column of the guests, and the buttons on the page of ISO images."""
+        host = next((h for h in hosts if h.id == params.get("host")), None)
+        state = self._state(host) if host else None
+        g = (
+            next((g for g in state.guests if str(g.vmid) == params.get("guest")), None)
+            if state
+            else None
+        )
+        if host is None or g is None or g.kind != "qemu":
+            return ActionResult(ok=False, message="No such virtual machine. Reload the page.")
+        if action == "images":
+            self._read_images.pop(host.id, None)  # read them again: one may have been uploaded
+            about = {"guest": g.name or str(g.vmid), "host": host.id, "id": g.vmid}
+            return ActionResult(
+                message="Reading the ISO images.",
+                href=f"/plugins/proxmox/pages/iso?{urlencode(about)}",
+            )
+        image = params.get("image", "")
+        job = await self.ctx.start_job("iso", [host], {"guest": str(g.vmid), "image": image})
+        self._pressed = time.monotonic()
+        doing = "Putting in the ISO image" if image else "Ejecting the ISO image"
+        message = f"{doing} of {g.name or g.vmid}: started."
+        back = "/plugins/proxmox" if panel_id == "iso" else None
+        return ActionResult(message=message, job_id=job, href=back)
 
 
 def _place(host: Host) -> str:

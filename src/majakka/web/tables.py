@@ -74,8 +74,18 @@ def column_looks(table: Table) -> list[str]:
         center = cells and (icons or all(map(_centered, cells)))
         title = table.columns[place]
         fixed = not title or title in table.fixed  # those without a title have buttons
-        looks.append(" ".join(filter(None, ("center" if center else "", "fixed" if fixed else ""))))
+        # Table.groups: next to each other, two groups differ in colour.
+        group = next((n for n, g in enumerate(table.groups.values()) if title in g), None)
+        band = "" if group is None else f"group group-{'ab'[group % 2]}"
+        classes = ("center" if center else "", "fixed" if fixed else "", band)
+        looks.append(" ".join(filter(None, classes)))
     return looks
+
+
+def column_groups(table: Table) -> list[str]:
+    """The title of the group of each column of Table.groups, or empty."""
+    of = {c: name for name, columns in table.groups.items() for c in columns}
+    return [of.get(title, "") if title else "" for title in table.columns]
 
 
 def _blank(cell: Any) -> bool:

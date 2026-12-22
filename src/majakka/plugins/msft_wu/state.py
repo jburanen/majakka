@@ -76,6 +76,7 @@ AUTO_LEVELS = {
     7: "Download only",
 }
 DAYS = ("every day", "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday")
+ORDINALS = {1: "first", 2: "second", 3: "third", 4: "fourth"}  # weeks of the month
 
 
 class Schedule(BaseModel):
@@ -103,10 +104,22 @@ class Schedule(BaseModel):
         day = DAYS[self.day] if 0 <= self.day < len(DAYS) else "every day"
         weeks = ""
         if self.weeks:
-            ordinals = {1: "first", 2: "second", 3: "third", 4: "fourth"}
-            weeks = f" in the {' and '.join(ordinals[w] for w in self.weeks)} week of the month"
+            weeks = f" in the {' and '.join(ORDINALS[w] for w in self.weeks)} week of the month"
         when = "Every day" if day == "every day" else f"Every {day}"
         return f"{when}{weeks} at {self.hour:02d}:00, set by {by}"
+
+    def plan(self) -> str:
+        """Short, for a table: such as "every Tuesday at 2am", "first Sunday of the month at 1am"
+        or "every day at 3am". Only for a schedule with a time."""
+        hour = self.hour % 24
+        at = f"{hour % 12 or 12}{'am' if hour < 12 else 'pm'}"
+        day = DAYS[self.day] if 0 < self.day < len(DAYS) else ""
+        if not self.weeks:
+            return f"every {day or 'day'} at {at}"
+        which = " and ".join(ORDINALS[w] for w in self.weeks)
+        if not day:
+            return f"every day of the {which} week of the month at {at}"
+        return f"{which} {day} of the month at {at}"
 
     def next_install(self, now: datetime) -> datetime | None:
         """The next time that Windows installs updates by itself, in UTC. None if not scheduled."""

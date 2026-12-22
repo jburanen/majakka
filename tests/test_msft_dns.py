@@ -326,16 +326,16 @@ def test_servers_of_a_zone(ready: TestClient, dns: Dns) -> None:
 
 
 def test_the_order_of_the_panels(ready: TestClient) -> None:
-    for address, wanted in (
-        ("", ["servers", "add_zone", "zones"]),
+    for address, wanted, fits in (
+        ("", ["zones", "servers", "add_zone"], ["window", "height", "height"]),
         (
             "/pages/zone?host=dns1&zone=example.lan",
-            ["zone_servers", "add_entry", "delete_zone", "entries"],
+            ["entries", "zone_servers", "add_entry", "delete_zone"],
+            ["window", "height", "height", "height"],
         ),
     ):
         page = ready.get(f"/plugins/msft_dns{address}").text.split('id="dashboard"')[1]
         assert re.findall(r'data-panel="msft_dns/(\w+)"', page) == wanted
-        fits = ["height"] * (len(wanted) - 1) + ["window"]
         assert re.findall(r'data-fit="(\w+)"', page) == fits
     # On the dashboard they have a size of their own.
     data = {"csrf": csrf_from(ready, "/hosts"), "panel": "msft_dns/zones"}

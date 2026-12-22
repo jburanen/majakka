@@ -15,6 +15,7 @@ from httpx import Response
 
 import majakka.plugins.msft_wu as msft_wu
 from conftest import csrf_from
+from majakka.core.auth.models import Principal, Role
 from majakka.core.models import Host
 from majakka.core.plugins import PluginTier
 from majakka.core.runtime import Runtime
@@ -259,12 +260,25 @@ def test_it_is_a_core_plugin(client: TestClient) -> None:
     assert "No hosts to show" in _panel(client, "pending")
 
 
+def test_the_panels_at_first(ready: TestClient) -> None:
+    page = ready.get("/plugins/msft_wu").text.split('id="dashboard"')[1]
+    shown = re.findall(r'data-panel="msft_wu/(\w+)"', page)
+    assert shown == ["types", "pending", "classes", "updates"]
+    # The rings by host and by OS are not there at first, but can be added (PanelSpec.usual).
+    user = Principal(username="a", role=Role.READ_ONLY, provider="local")
+    available = _rt(ready).dashboard.available(user, "msft_wu")
+    assert {"msft_wu/hosts", "msft_wu/systems"} <= set(available)
+
+
 def test_overview(ready: TestClient) -> None:
     page = _panel(ready, "pending")
     text = _text(page)
     assert "win1 (2 to install)" in text and "Windows Update" in text and "2026-11-12" in text
-    # Monday at 03:00 in the time of the host: Majakka counts from now.
-    assert re.search(r"in \d+d \d+h|in \d+h \d+m|in \d+m by policy", text) and "by policy" in text
+    # The schedule itself, and when it is next as its tooltip: Majakka counts from now.
+    assert "every Monday at 3am (by GPO)" in text
+    assert re.search(r'title="Next: in (\d+d \d+h|\d+d|\d+h \d+m|\d+m)"', page)
+    updates = _panel(ready, "updates")
+    assert ">512 MB</td>" in updates and "(MB)" not in updates  # the unit in each row
     assert 'class="dot color-red" role="img" title="Security updates are pending: the most ' in page
     assert _ring(_panel(ready, "types")) == {
         "critical": 1,
@@ -386,6 +400,14 @@ def test_schedule() -> None:
     # In the third week of the month only: from the 15th to the 21st.
     third = Schedule(source="policy", level=4, day=1, hour=3, weeks=[3])
     assert third.next_install(now) == datetime(2027, 1, 17, 3, 0, tzinfo=UTC)
+    # Short, for By Host.
+    assert weekly.plan() == "every Monday at 3am" and daily.plan() == "every day at 12pm"
+    assert third.plan() == "third Sunday of the month at 3am"
+    both = Schedule(level=4, day=0, hour=0, weeks=[1, 3])
+    assert both.plan() == "every day of the first and third week of the month at 12am"
+    assert (
+        Schedule(level=4, day=3, hour=14, weeks=[1]).plan() == "first Tuesday of the month at 2pm"
+    )
     off = schedule({"off": 1, "options": 4}, None, None)
     assert off.next_install(now) is None and off.describe() == "Off, set by Group Policy"
     local = schedule({"off": None, "options": None}, {"options": 3}, None)

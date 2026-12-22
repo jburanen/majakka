@@ -11,7 +11,7 @@
    sorted that way again. The tables of panels are sorted by the server, and have
    "sort": the title of the column, after "+" or "-" for the direction. Other tables give the
    order that their rows are in as "sort". #}
-{% macro table_head(id, columns, hidden=[], ticks=false, looks=[], sort='') %}
+{% macro table_head(id, columns, hidden=[], ticks=false, looks=[], sort='', groups=[]) %}
 {% set chosen = (column_choices or {}).get(id, {}) %}
 {% set choice = chosen.shown or {} %}
 {% set cols = table_columns(columns, hidden, choice, 1 if ticks else 0) %}
@@ -21,6 +21,7 @@
   <thead><tr>
     {%- if ticks %}<th class="tick"><input type="checkbox" data-select-all aria-label="Select all on this page"></th>{% endif %}
     {%- for c in cols %}{% if c.title or not loop.last %}<th{% set look = c.look or looks[loop.index0] %}{% if look %} class="{{ look }}"{% endif %}{% if c.hint %} title="{{ c.hint }}"{% endif %}
+      {%- if groups[loop.index0] %} data-group="{{ groups[loop.index0] }}"{% endif %}
       {%- if c.can_hide %} data-column="{{ c.title }}" data-place="{{ c.place }}"{% if c.usual %} data-usual{% endif %}{% endif %}
       {%- if c.title and sort[1:] == c.title %} aria-sort="{{ 'descending' if sort[0] == '-' else 'ascending' }}"{% endif %}>
       {%- if c.title %}<button type="button" class="sort" data-sort="{{ c.title }}">{{ c.title }}{{ icon('up') }}</button>{% endif %}</th>{% endif %}{% endfor %}

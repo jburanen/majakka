@@ -152,6 +152,15 @@
   });
   window.addEventListener("majakka:columns", () => panels().forEach(foldLinks));
 
+  // Links that open a window of their own, such as a console (Cell.window). Without scripts, or
+  // if the browser blocks it, they open in a tab.
+  grid.addEventListener("click", (e) => {
+    const link = e.target.closest("a[data-window]");
+    if (!link || e.ctrlKey || e.metaKey || e.shiftKey || e.button !== 0) return;
+    e.preventDefault();
+    window.open(link.href, "_blank", "popup,width=1100,height=820,noopener");
+  });
+
   // ---------------------------------------------------------------- charts
   const SVG = "http://www.w3.org/2000/svg";
   const svg = (name, attrs, parent) => {

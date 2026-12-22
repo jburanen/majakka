@@ -105,6 +105,12 @@ def is_proxmox(host: Host) -> bool:
     return family == "proxmox" or _system(host).startswith("Proxmox")
 
 
+def _megabytes(kib: int) -> str | None:
+    """dpkg's Installed-Size, in KiB, such as "22 MB": whole MB, but never 0 MB for a package
+    with a size."""
+    return f"{max(1, int(kib / 1024 + 0.5))} MB" if kib else None
+
+
 def _available(update: PendingUpdate) -> Cell | str:
     """The new version, linked to its changelog if apt knows where that is."""
     version = update.available_version or ""
@@ -266,7 +272,7 @@ def _host_row(
     return [
         _link(host, f"({len(s.updates)} to upgrade)", logo=True),
         state,
-        len(s.security),
+        sum(bool(_severity(u, cves)) for u in s.updates),  # labeled, or resolves a CVE
         *([_cve_cell(host, s, word, cves, now) for word in CVE_LEVELS] if cves else []),
         *(sizes[k] for k in SIZES),
         _dot(WARNING, "A restart is needed")
@@ -355,6 +361,11 @@ def overview(
             *SIZES.values(),
             *("Restart", "Ubuntu Pro", "Installed", "", "", ""),
         ],
+        # What is about security, apart from how far the versions go.
+        groups={
+            "Security updates": ["Security", *(CVE_LEVELS.values() if cves else [])],
+            "Version change": list(SIZES.values()),
+        },
         keys=[label[h.id] for h, _ in rows],
         rows=[_host_row(h, s, cves, now) for h, s in rows],
         empty="No host has such updates.",
@@ -522,7 +533,7 @@ def packages(
                 _kind(u) if u else Cell(text=""),
                 *([_fixes(u, cves) if u else Links(links=[])] if cves else []),
                 "as a dependency" if p.auto else "on request",
-                round(p.size / 1024, 1),
+                _megabytes(p.size),
                 p.summary,
                 _upgrade(host, u) if u else Cell(text=""),
             ]
@@ -531,7 +542,7 @@ def packages(
         columns=[
             *("Package", "Installed", "Available", "Type"),
             *(["CVEs"] if cves else []),
-            *("Reason", "Size (MB)", "Description", ""),
+            *("Reason", "Size", "Description", ""),
         ],
         keys=[p.name for p in shown],
         rows=rows,

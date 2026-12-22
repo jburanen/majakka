@@ -160,6 +160,8 @@ a.tile:hover { background: var(--hover); }
 .status { display: inline-flex; align-items: center; gap: .35rem; color: var(--fg); white-space: nowrap; }
 .status .icon { width: 1rem; height: 1rem; stroke-width: 2.5; color: var(--muted); }
 .status .icon:has(circle) { width: 1.15rem; height: 1.15rem; stroke-width: 2; } /* symbols with round shapes */
+a.symbol .icon { color: var(--accent, currentColor); }
+a.symbol:hover .icon { opacity: .75; }
 .status.succeeded .icon, .status.ok .icon { color: var(--ok); }
 .status.partial .icon, .status.warning .icon { color: var(--warn); }
 .status.failed .icon, .status.critical .icon { color: var(--error); }
@@ -563,6 +565,21 @@ table.only-fixed { width: auto; }
 .center { width: 1px; text-align: center; white-space: nowrap; }
 /* The button to choose the columns, and what it hides: see _tables.html. */
 th.choose { width: 1px; padding: 0 .25rem; text-align: right; }
+/* Table.groups: a band of colour for the columns of a group, two colours so that groups side by
+   side differ, a line where one starts, and its title above its first column. An image over the
+   background, which the column titles need to cover the rows below them. */
+.group-a { --band: color-mix(in srgb, var(--accent) 7%, transparent); }
+.group-b { --band: color-mix(in srgb, var(--info) 8%, transparent); }
+.group { background-image: linear-gradient(var(--band), var(--band)); }
+.group-a:not(.group-a + .group-a), .group-b:not(.group-b + .group-b), .group + :not(.group) {
+  border-left: 1px solid var(--line); }
+thead tr:has(> th[data-group]) > th { padding-top: 1.3rem; vertical-align: bottom; }
+th[data-group] { position: relative; }
+/* The title, see groupTitles in majakka.js: in the first column of the group that is shown, as wide
+   as the group. That column is above the others, which have a background of their own. */
+thead th.group-first { z-index: 2; }
+.group-title { position: absolute; top: .2rem; left: 0; overflow: hidden; text-overflow: ellipsis;
+  font-size: .75rem; text-align: center; white-space: nowrap; pointer-events: none; }
 .hide-1 > * > tr > :nth-child(1), .hide-2 > * > tr > :nth-child(2), .hide-3 > * > tr > :nth-child(3),
 .hide-4 > * > tr > :nth-child(4), .hide-5 > * > tr > :nth-child(5), .hide-6 > * > tr > :nth-child(6),
 .hide-7 > * > tr > :nth-child(7), .hide-8 > * > tr > :nth-child(8), .hide-9 > * > tr > :nth-child(9),
