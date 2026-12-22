@@ -16,8 +16,8 @@ such as Proxmox VE. It is a core plugin: it ships with Majakka, and can be disab
 | Panel | What it does |
 |---|---|
 | Security, Updates by Type, Updates by Host, Updates by OS | Four rings of pending updates. Security has those that are labeled as security or resolve a CVE, by the CVSS score of the worst one: critical from 9 (red), high from 7 (orange), medium from 4 (yellow), low (green), or unknown if there is no score (grey). The others have all updates: major, minor, patch or other; by host; and by operating system and version, such as Debian 12, Ubuntu 24.04 or Proxmox VE 9.1.2. The rings by host and by operating system show those with the most updates, as many as fit in the panel, and one part for all others. Make the panel larger to see more, up to eight. Point at a part to see its number. Click it to filter By Host and By Package, and again to clear it. The operating system is the one on the Hosts page |
-| By Host | Every host, with the logo of its OS and a link to [its page](#the-page-of-a-host), with the number of its updates, a status dot in the colour of its most severe pending update as in the Security ring (blue if no update is about security, green if there are none), the updates whose worst CVE is Critical, with a CVSS score of 9 or more (Crit), and High, from 7 to 8.9 (High), in orange if there are any: click one to see only those in By Package, and again to see all, whether it needs a restart, and whether Ubuntu Pro is enabled (blank if it is not Ubuntu), and how many packages are installed. A button checks one host for updates, and its tooltip says when that was last done. Select hosts to [install packages](#installing-packages) on them |
-| By Package | Every update, with a row for each host that needs it. The button in a row upgrades that package on that host. Or select rows to upgrade together, or to simulate that: each package is only upgraded on the hosts you selected it for. **Select all security updates** shows only those and selects them all, and a second click undoes that. Also removes packages that nothing needs any more, on all hosts |
+| By Host | Every host, with the logo of its OS and a link to [its page](#the-page-of-a-host), with the number of its updates, a status dot in the colour of its most severe pending update as in the Security ring (blue if no update is about security, green if there are none), the updates whose worst CVE is Critical, with a CVSS score of 9 or more (Crit), and High, from 7 to 8.9 (High), in orange if there are any: click one to see only those in By Package, and again to see all, whether it needs a restart, and whether Ubuntu Pro is enabled (blank if it is not Ubuntu), and how many packages are installed. Two buttons [upgrade all updates](#upgrading-a-host) of one host, with apt upgrade or apt full-upgrade. A button checks one host for updates, and its tooltip says when that was last done. Select hosts to [install packages](#installing-packages) on them |
+| By Package | Every update, with a row for each host that needs it. The available version links to its changelog, where apt knows one. The CVEs are side by side on up to two lines: with more, the first line shows what fits, and the second says how many more there are, to show them. The button in a row upgrades that package on that host. Or select rows to upgrade together, or to simulate that: each package is only upgraded on the hosts you selected it for. **Select all security updates** shows only those and selects them all, and a second click undoes that. Also removes packages that nothing needs any more, on all hosts |
 
 The four rings and By Host can be added to the dashboard, also more than once, each for the hosts
 with other tags.
@@ -44,6 +44,24 @@ After each read of a host, the plugin tells Majakka how many updates it has, and
 the CVSS score of their worst CVE: critical, high, medium, low, or unknown. These are data points that core defines for
 every OS, so they can be put together with those of other plugins. See **Data Enrichment** in the settings of the plugin.
 Without the CVE lookup, every update that is labeled as security counts as unknown.
+
+## Upgrading a host
+
+The buttons in By Host upgrade every update of one host: one with `apt upgrade`, which never removes
+a package and keeps back what would need that, and one with `apt full-upgrade`, which may remove
+packages to install new ones. Either goes to a page that simulates it first, and shows what would be
+upgraded, newly installed, removed and kept back. Nothing changes until you press **Run**, which
+starts it as a job. Simulate again if the host may have changed meanwhile.
+
+Proxmox VE hosts always use full-upgrade, as Proxmox requires: the button for apt upgrade is off
+there, and `apt.apply` runs full-upgrade on them when asked for all updates without removals. Single
+packages are still upgraded by themselves.
+
+## Changelogs
+
+The available version of an update links to its changelog, where apt knows the address from the
+repository, as Debian and Ubuntu publish them. Majakka asks apt with `apt-get changelog --print-uris`,
+which downloads nothing, once for each new version of a package.
 
 ## The page of a host
 
@@ -79,7 +97,7 @@ patch. Versions that are dates, or that cannot be compared, count as other.
 
 ## Actions
 
-They run as jobs. All but the last three can also be steps in workflows.
+They run as jobs. All but the last four can also be steps in workflows.
 
 | Action | What it does |
 |---|---|
@@ -91,7 +109,8 @@ They run as jobs. All but the last three can also be steps in workflows.
 | `apt.autoremove` | Remove what nothing needs any more |
 | `apt.search` | Search for packages to install (only on the page) |
 | `apt.plan` | Find out what would be installed (only on the page) |
-| `apt.cancel` | Cancel before anything is installed (only on the page) |
+| `apt.cancel` | Cancel before anything is installed, or an upgrade after its preview (only on the pages) |
+| `apt.preview` | Simulate apt upgrade or full-upgrade of one host, to confirm it (only in By Host) |
 
 ## Regular refresh
 

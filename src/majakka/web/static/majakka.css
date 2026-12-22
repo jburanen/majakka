@@ -186,8 +186,10 @@ a.tile:hover { background: var(--hover); }
 .pill.ok { border-color: var(--ok); color: var(--ok); }
 .pill.warning { border-color: var(--warn); color: var(--warn); }
 .pill.critical { border-color: var(--error); color: var(--error); }
-.links-more summary { width: max-content; color: var(--muted); cursor: pointer; font-size: .85rem; }
-.links-more .links { padding-top: .2rem; }
+/* Links with a score, such as CVEs: side by side, on up to two lines. If more would be needed,
+   dashboard.js hides those after the first line, and the toggle on the second shows them. */
+.scored-list { display: flex; flex-wrap: wrap; align-items: center; gap: .2rem .8rem; }
+.links-toggle { flex-basis: 100%; text-align: left; color: var(--muted); font-size: .85rem; }
 .dot.bad, .dot.critical { background: var(--error); }
 .dot.warning { background: var(--caution); }
 .dot.unknown { border: 2px solid var(--muted); }
@@ -224,12 +226,13 @@ tbody tr:has(.choose[aria-pressed=true]) { background: var(--hover); box-shadow:
 .facts dt { color: var(--muted); font-size: .85rem; }
 .facts dd { margin: 0; overflow-wrap: anywhere; }
 
-/* ---- dashboard: a grid with two tracks for each of 12 columns and for each row. --w and --h
-   are tracks, so panels have sizes in steps of a half ---- */
+/* ---- dashboard: a grid with six tracks for each of 12 columns and for each row. --w and --h
+   are tracks, so panels have sizes in sixths. There is no gap between tracks: each panel has a
+   margin of half the space between panels, and the grid as much less on each side ---- */
 [hidden] { display: none !important; }
-.dashboard { display: grid; grid-template-columns: repeat(24, minmax(0, 1fr)); grid-auto-rows: 1.75rem; gap: 1rem; }
+.dashboard { display: grid; grid-template-columns: repeat(72, minmax(0, 1fr)); grid-auto-rows: .75rem; margin: -.5rem; }
 .dashboard:not(:empty) ~ .card { margin-top: 1rem; }
-.panel { position: relative; display: flex; flex-direction: column; min-width: 0; overflow: hidden;
+.panel { position: relative; display: flex; flex-direction: column; min-width: 0; overflow: hidden; margin: .5rem;
   grid-column: span var(--w); grid-row: span var(--h);
   background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
 .panel[data-new-row] { grid-column: 1 / span var(--w); }
@@ -239,7 +242,7 @@ tbody tr:has(.choose[aria-pressed=true]) { background: var(--hover); box-shadow:
   .panel, .panel[data-new-row] { grid-column: 1 / -1; }
 }
 /* PanelSpec.fit: as high as the content. .measuring: as wide as it would like to be. */
-.panel.fitted { align-self: start; max-height: 100%; }
+.panel.fitted { align-self: start; max-height: calc(100% - 1rem); }
 .panel.measuring { width: max-content; }
 .panel.measuring-height { align-self: start; height: auto !important; }
 .panel-head { display: flex; align-items: center; gap: .5rem; padding: .7rem 1.1rem .1rem; }

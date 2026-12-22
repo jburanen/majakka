@@ -10,6 +10,23 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.1.66] - 2026-12-22
+
+### Added
+- [modular:apt] 0.3.20: two buttons in By Host upgrade all updates of a host, with apt upgrade or apt full-upgrade. Each
+  goes to a page that simulates it first, and shows what would be upgraded, newly installed, removed and kept back, to
+  run it or cancel.
+- [modular:apt] The available version of an update links to its changelog, where apt knows one.
+- [core] Plugin API 7.10: the button icon `upgrade_full`.
+
+### Changed
+- [core] Panels are resized in steps of a third of a column or row, where it was a half. The grid has sixths, so the
+  halves of sizes that were chosen before still fit.
+- [core] Links with scores, such as CVEs, are side by side on up to two lines. With more, the first line shows what
+  fits, and the second a toggle with how many more there are.
+- [modular:apt] Proxmox VE hosts always use full-upgrade: `apt.apply` with all updates and without removals runs it.
+- [modular:apt] In By Package, Package, Installed and Available are as narrow as their content, and CVEs takes the rest.
+
 ## [0.1.65] - 2026-12-21
 
 ### Added
