@@ -162,14 +162,14 @@ class NamecheapPlugin(Plugin):
         short_name="namecheap",
         long_name="Namecheap DNS",
         icon=_ICON,
-        version="0.1.3",
+        version="0.1.4",
         author="Majakka contributors",
         source_url="https://github.com/jburanen/majakka/tree/main/src/majakka/plugins/namecheap",
         description="View, add, change and remove the public DNS records of the domains in a "
         "Namecheap account, over the Namecheap API, with a setup that walks you through the "
         "credentials.",
         tier=PluginTier.CORE,
-        api_version="7.14",
+        api_version="7.16",
         sidebar=True,
         settings=[
             InputField(
@@ -626,10 +626,19 @@ class NamecheapPlugin(Plugin):
         busy = self._busy() or "" in self._reading
         if panel_id == "domains":
             counts = {d: pages.count_types(h.hosts) for d, (h, _) in self._records.items()}
+            read = {d: at for d, (_, at) in self._records.items()}
             problem = self._problems.get("", "") or self._paused()
-            today, due = datetime.now(UTC).date(), view.get(pages.DUE, "")
+            now = datetime.now(UTC)
             return pages.domains(
-                self._domains, counts, self._domains_read, problem, busy, today, due
+                self._domains,
+                counts,
+                self._domains_read,
+                problem,
+                busy or bool(self._reading),  # also while one domain is read again
+                now.date(),
+                view.get(pages.DUE, ""),
+                records_read=read,
+                now=now,
             )
         if panel_id == "expiring":
             return pages.expiring(self._domains, datetime.now(UTC).date(), busy)

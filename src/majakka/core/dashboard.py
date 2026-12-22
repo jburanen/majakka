@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any
 
-from pydantic import BaseModel, Field
+from pydantic import AfterValidator, BaseModel, Field
 from sqlalchemy import func, select
 
 from majakka.core.auth.models import Principal
@@ -27,7 +27,7 @@ from majakka.core.host_use import HostUse
 from majakka.core.inventory import InventoryService
 from majakka.core.job_retention import JobRetention
 from majakka.core.jobs import JobStatus, job_plugin, job_title
-from majakka.core.links import MAX_LINKS, Link
+from majakka.core.links import MAX_LINKS, Link, LinkIcon, icon_tag, link_icon
 from majakka.core.logbook import ActivityLog, AuditLog
 from majakka.core.models import HealthStatus
 from majakka.core.os_types import check_value
@@ -235,6 +235,14 @@ class Placement(PanelSize):
     # Only of a Links panel. The browser sends the id back, but never the links.
     id: str = Field(default="", pattern=r"^[0-9a-f]{0,32}$")
     links: list[Link] = Field(default_factory=list)
+    # Also only of a Links panel: below its title in place of "Majakka Core", and its icon, as
+    # that of a link.
+    subtitle: str = Field(default="", max_length=80)
+    icon: Annotated[str, Field(max_length=100), AfterValidator(icon_tag)] = ""
+
+    @property
+    def image(self) -> LinkIcon | None:
+        return link_icon(self.icon)
 
 
 @dataclass(frozen=True)
@@ -352,7 +360,7 @@ class DashboardService:
     def panels(self, principal: Principal) -> dict[str, AvailablePanel]:
         """Every panel this user can see, on any page. Plugins that are not loaded have none."""
         core = (*CORE_PANELS, LINKS_PANEL, *HOST_PANELS, *JOB_PANELS)
-        found = [AvailablePanel(CORE, "Majakka Core", s) for s in core]
+        found = [AvailablePanel(CORE, MAJAKKA, s) for s in core]
         for plugin_id, loaded in self._plugins.plugins.items():
             if principal.can_read(plugin_id):
                 m = loaded.instance.manifest
@@ -492,9 +500,12 @@ class DashboardService:
             except ValueError as exc:
                 raise ValueError(f"{p.title or spec.title}: {exc}") from None
         async with self._changing:
-            known = {p.id: p.links for p in await self.layout(principal, page) if p.id}
+            # The browser sends neither the links nor the subtitle and icon of a Links panel.
+            known = {p.id: p for p in await self.layout(principal, page) if p.id}
             for p in placements:
-                p.links = known.pop(p.id, [])
+                was = known.pop(p.id, None)
+                p.links = was.links if was else []
+                p.subtitle, p.icon = (was.subtitle, was.icon) if was else ("", "")
             await self._store(principal, placements, page)
         await self._log(page, panels=len(placements))
 
@@ -503,7 +514,13 @@ class DashboardService:
         return next((p for p in layout if p.panel == LINKS and p.id == panel_id), None)
 
     async def save_links(
-        self, principal: Principal, panel_id: str, title: str, links: list[Link]
+        self,
+        principal: Principal,
+        panel_id: str,
+        title: str,
+        links: list[Link],
+        subtitle: str = "",
+        icon: str = "",
     ) -> None:
         if len(links) > MAX_LINKS:
             raise ValueError(f"A panel has up to {MAX_LINKS} links.")
@@ -513,6 +530,7 @@ class DashboardService:
             if panel is None:
                 raise ValueError("This panel is not on your dashboard any more.")
             panel.title, panel.links = " ".join(title.split()), links
+            panel.subtitle, panel.icon = " ".join(subtitle.split()), icon_tag(icon)
             await self._store(principal, layout)
         await self._log(DASHBOARD, panel=panel.title or LINKS_PANEL.title, links=len(links))
 
@@ -751,11 +769,13 @@ class DashboardService:
             note += f" The newest {JOB_LIMIT} are here."
         rows = [
             [
-                Cell(text=job_title(j), href=f"/jobs/{j.id}", note=j.id[:8]),
-                self._plugin_name(j),
                 Cell(
-                    text=j.status, status=JOB_STATUS.get(JobStatus(j.status), HealthStatus.UNKNOWN)
+                    text=j.status,
+                    status=JOB_STATUS.get(JobStatus(j.status), HealthStatus.UNKNOWN),
+                    icon=True,
                 ),
+                Cell(text=job_title(j), href=f"/jobs/{j.id}", hint=j.id[:8]),
+                self._plugin_name(j),
                 self._hosts_of(j),
                 j.requested_by or NOT_RECORDED,
                 j.created_at,
@@ -767,9 +787,9 @@ class DashboardService:
             blocks=[
                 Table(
                     columns=[
+                        "Status",
                         "Job",
                         "Plugin",
-                        "Status",
                         "Hosts",
                         "Requested by",
                         "Created",

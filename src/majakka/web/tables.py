@@ -57,6 +57,8 @@ def _centered(cell: Any) -> bool:
             or (
                 (cell.status is None or cell.filter is not None)
                 and not cell.note
+                and not cell.hint
+                and not cell.to
                 and not cell.os_logo
                 and cell.text.isdecimal()
             )
@@ -111,7 +113,9 @@ def _text(cell: Any) -> str:
         return ""  # times are shown in the browser's time zone, which is not known here
     if isinstance(cell, Links):
         return " ".join(f"{link.pill} {link.text}" for link in cell.links)
-    return f"{cell.text} {cell.note}" if isinstance(cell, Cell) else str(cell)
+    if isinstance(cell, Cell):
+        return " ".join(filter(None, (cell.text, cell.note, cell.to, cell.hint)))
+    return str(cell)
 
 
 _PARTS = re.compile(r"[0-9]{1,18}|[^0-9]+")

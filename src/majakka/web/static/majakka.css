@@ -205,6 +205,9 @@ a.symbol:hover .icon { opacity: .75; }
 @keyframes spin { to { transform: rotate(360deg); } }
 .tag { display: inline-block; padding: .05rem .5rem; margin: .1rem .25rem .1rem 0; border: 1px solid var(--line);
   border-radius: 4px; font-size: .85rem; white-space: nowrap; }
+button.tag { background: none; color: inherit; font-family: inherit; font-weight: inherit; line-height: inherit; cursor: pointer; }
+button.tag:hover { border-color: var(--accent); }
+button.tag[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 .tile label { color: var(--muted); margin: 0; }
 .tile input { max-width: 8rem; }
 .tile .actions { margin: .35rem 0; }
@@ -290,6 +293,7 @@ tbody tr:has(.choose[aria-pressed=true]) { background: var(--hover); box-shadow:
 .links li > div { min-width: 0; }
 .link-icon { display: inline-block; flex: none; width: 1.5rem; height: 1.5rem; object-fit: contain; }
 .link-icon.mono { background: currentColor; mask: var(--icon) center / contain no-repeat; }
+.panel-source .link-icon { width: 1.25rem; height: 1.25rem; }
 .icon-field { position: relative; padding-left: 2.1rem; } /* room for the icon */
 .icon-preview { position: absolute; left: 0; bottom: .75rem; line-height: 0; }
 .icon-note { position: absolute; right: 0; top: 0; color: var(--warn); font-size: .85rem; }
@@ -396,7 +400,8 @@ button:disabled { opacity: .55; }
 /* As much space above a ring as below it. */
 .graphs .panel-body:has(.ring) { display: flex; flex-direction: column; justify-content: safe center; }
 .panel.graphs:hover { z-index: 1; }
-.ring { display: flex; align-items: center; justify-content: center; gap: 1rem; }
+/* Left-aligned, so that rings in panels above each other line up. */
+.ring { display: flex; align-items: center; justify-content: flex-start; gap: 1rem; }
 .ring svg { flex: none; }
 .ring.measuring .legend { flex: none; white-space: nowrap; }
 .ring circle { fill: none; transition: opacity .15s; }
@@ -572,6 +577,11 @@ button.danger { background: var(--danger); color: var(--on-danger); }
 .presets a { margin-right: .4rem; }
 table { width: 100%; border-collapse: collapse; margin: .5rem 0 1rem; }
 th, td { text-align: left; padding: .4rem .4rem; }
+/* Table(lines=2): every row two lines tall. Cell.to: what replaces the text, on a second line. */
+.lines-2 tbody td { height: calc(2.9em + .8rem); }
+.cell-to { display: flex; align-items: center; gap: .2rem; white-space: nowrap; }
+.cell-to .icon { flex: none; width: 1em; height: 1em; color: var(--muted); stroke-width: 2.4; }
+.cell-hint { margin-left: .35rem; color: var(--muted); font-size: .8rem; white-space: nowrap; }
 tr { border-bottom: 1px solid var(--line); }
 /* Columns that take no more width than their title and text need. */
 .fixed, .mark { width: 1px; white-space: nowrap; }

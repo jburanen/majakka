@@ -172,7 +172,7 @@ def test_overview(client: TestClient, host: FakeHost) -> None:
     }
     assert _ring(_panel(client, "sizes")) == {"major": 1, "minor": 0, "patch": 1, "other": 0}
 
-    row = '<a href="/plugins/apt/hosts/t1">t1.example.lan</a> (2 to upgrade)</span></span></td>'
+    row = '<a href="/plugins/apt/hosts/t1">t1.example.lan</a></span></span></td>'
     page = _panel(client, "pending")
     assert 'data-filter="severity"' not in page and 'data-column="Installed"' in page
     assert 'title="Check t1.example.lan for updates. Last: 20' in page
@@ -320,7 +320,7 @@ def test_check_fills_every_panel(client: TestClient, host: FakeHost) -> None:
     assert _keys(page) == ["openssl", "curl", "libc6", "libc6:i386", "libcurl4"]
     assert "&lt;b&gt;URLs" in page and "<b>URLs" not in page
     assert 'title="Upgrade openssl to 3.0.13-2"' in page and page.count('data-action="apply"') == 2
-    assert "3.0.13-2</td>" in page
+    assert "</svg>3.0.13-2</span></td>" in page  # the new version, below the installed one
     entries = client.get("/api/activity").json()["entries"]
     assert [(e["action"], e["actor"]) for e in entries if e["job_id"]] == [
         ("apt.check", "admin"),
@@ -731,7 +731,12 @@ def test_removal_refusals(client: TestClient, host: FakeHost) -> None:
 
 def test_autoremove(client: TestClient, host: FakeHost) -> None:
     _job(client, "pending", "check", host="t1")
-    assert "Remove unneeded packages (1)" in _panel(client, "updates", host="t1")
+    page = _panel(client, "updates", host="t1")
+    assert "Remove unneeded packages (1)" in page.split('class="table-tools"')[1]  # with the search
+    # The question says what goes, from which host.
+    question = "Remove 1 package that nothing needs any more from 1 host?"
+    question += "\n\nt1.example.lan: libcurl4"
+    assert f'data-confirm="{question}"' in page
     assert _job(client, "updates", "autoremove", host="t1")["ok"]
     assert host.changes[-1] == "autoremove"
 
@@ -1150,8 +1155,9 @@ def test_versions_link_to_their_changelogs(client: TestClient, host: FakeHost) -
     updates = _panel(client, "updates")
     assert f'<a href="{address}" target="_blank" rel="noopener">8.5.0-2</a>' in updates
     assert ">3.0.13-2<" in updates  # not on the web: no link
+    assert updates.count('<span class="cell-to">') == 2 and 'class="table-wrap lines-2"' in updates
     head = re.findall(r'<th class="fixed"[^>]*data-column="([^"]+)"', updates)
-    assert {"Package", "Installed", "Available"} <= set(head) and "CVEs" not in head
+    assert {"Package", "Version"} <= set(head) and "CVEs" not in head
     # Kept for the same update, without asking again.
     del host.answers["--print-uris"]
     _read(client)

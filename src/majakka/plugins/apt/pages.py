@@ -93,10 +93,10 @@ def labels(hosts: Iterable[Host]) -> dict[str, Host]:
     return {h.name if names[h.name] == 1 and h.name.isprintable() else h.id: h for h in hosts}
 
 
-def _link(host: Host, note: str = "", logo: bool = False) -> Cell:
+def _link(host: Host, logo: bool = False) -> Cell:
     """To the page about the host."""
     href = f"/plugins/apt/hosts/{quote(host.id, safe='')}"
-    return Cell(text=host.name, note=note, href=href, os_logo=host.id if logo else "")
+    return Cell(text=host.name, href=href, os_logo=host.id if logo else "")
 
 
 def is_proxmox(host: Host) -> bool:
@@ -111,11 +111,14 @@ def _megabytes(kib: int) -> str | None:
     return f"{max(1, int(kib / 1024 + 0.5))} MB" if kib else None
 
 
-def _available(update: PendingUpdate) -> Cell | str:
-    """The new version, linked to its changelog if apt knows where that is."""
-    version = update.available_version or ""
-    href = str(update.metadata.get("changelog", ""))
-    return Cell(text=version, href=href, note="") if version and href else version
+def _version(installed: str | None, update: PendingUpdate | None) -> Cell | str:
+    """The installed version, and below it the new one, linked to its changelog if apt knows where
+    that is."""
+    new = update.available_version if update else ""
+    if not new:
+        return installed or ""
+    href = str(update.metadata.get("changelog", "")) if update else ""
+    return Cell(text=installed or "-", to=new, to_href=href or None)
 
 
 def _kind(update: PendingUpdate) -> Cell | str:
@@ -270,7 +273,7 @@ def _host_row(
         "off": _dot(HealthStatus.CRITICAL, "Ubuntu Pro is not enabled"),
     }
     return [
-        _link(host, f"({len(s.updates)} to upgrade)", logo=True),
+        _link(host, logo=True),
         state,
         sum(bool(_severity(u, cves)) for u in s.updates),  # labeled, or resolves a CVE
         *([_cve_cell(host, s, word, cves, now) for word in CVE_LEVELS] if cves else []),
@@ -434,17 +437,17 @@ def updates(
     ]
     table = Table(
         columns=[
-            *("Package", "Installed", "Available", "Type"),
+            *("Package", "Version", "Type"),
             *(["CVEs"] if cves else []),
             *("Host", ""),
         ],
-        fixed=["Package", "Installed", "Available", "Type", "Host"] if cves else [],
+        fixed=["Package", "Version", "Type", "Host"] if cves else [],
+        lines=2,
         keys=[f"{u.package}{ON}{label[h.id]}" for u, h in found],
         rows=[
             [
                 u.package,
-                u.current_version,
-                _available(u),
+                _version(u.current_version, u),
                 _kind(u),
                 *([_fixes(u, cves)] if cves else []),
                 _link(h),
@@ -454,6 +457,7 @@ def updates(
         ],
         empty=empty if read else "Nothing read yet.",
         search=True,
+        tools=_all_hosts_buttons(read, label),
         page_size=PAGE,
         select=[
             Button(
@@ -470,28 +474,36 @@ def updates(
         if urgent
         else [],
     )
-    buttons = _all_hosts_buttons(read)
-    return PanelContent(
-        blocks=[
-            *working,
-            *([Buttons(items=buttons)] if buttons else []),
-            table,
-        ]
-    )
+    return PanelContent(blocks=[*working, table])
 
 
-def _all_hosts_buttons(read: list[tuple[Host, HostState]]) -> list[Button]:
-    buttons = []
-    if unneeded := sum(len(s.unneeded) for _, s in read):
-        buttons.append(
-            Button(
-                action="autoremove",
-                label=f"Remove unneeded packages ({unneeded})",
-                params={"host": ALL},
-                confirm="Remove the packages that nothing needs any more from all hosts?",
-            )
+PREVIEW_HOSTS, PREVIEW_PACKAGES = 15, 8  # at most, in the question of autoremove
+
+
+def _all_hosts_buttons(read: list[tuple[Host, HostState]], label: dict[str, str]) -> list[Button]:
+    """Autoremove on all hosts, if any has packages that nothing needs any more. Its question
+    names them, by host."""
+    some = [(h, s.unneeded) for h, s in read if s.unneeded]
+    if not some:
+        return []
+    some.sort(key=lambda found: label[found[0].id].lower())
+    lines = []
+    for h, names in some[:PREVIEW_HOSTS]:
+        more = f" and {len(names) - PREVIEW_PACKAGES} more" if len(names) > PREVIEW_PACKAGES else ""
+        lines.append(f"{label[h.id]}: {', '.join(names[:PREVIEW_PACKAGES])}{more}")
+    if len(some) > PREVIEW_HOSTS:
+        lines.append(f"and {len(some) - PREVIEW_HOSTS} more hosts")
+    total = sum(len(names) for _, names in some)
+    hosts = _count(len(some), "host")
+    question = f"Remove {_count(total, 'package')} that nothing needs any more from {hosts}?"
+    return [
+        Button(
+            action="autoremove",
+            label=f"Remove unneeded packages ({total})",
+            params={"host": ALL},
+            confirm=question + "\n\n" + "\n".join(lines),
         )
-    return buttons
+    ]
 
 
 # ------------------------------------------------------------------ one host
@@ -528,8 +540,7 @@ def packages(
         rows.append(
             [
                 p.name,
-                p.version,
-                _available(u) if u else Cell(text=""),
+                _version(p.version, u),
                 _kind(u) if u else Cell(text=""),
                 *([_fixes(u, cves) if u else Links(links=[])] if cves else []),
                 "as a dependency" if p.auto else "on request",
@@ -540,10 +551,11 @@ def packages(
         )
     table = Table(
         columns=[
-            *("Package", "Installed", "Available", "Type"),
+            *("Package", "Version", "Type"),
             *(["CVEs"] if cves else []),
             *("Reason", "Size", "Description", ""),
         ],
+        lines=2,
         keys=[p.name for p in shown],
         rows=rows,
         empty="No such packages.",
