@@ -142,7 +142,6 @@ def domains(
     read_at: datetime | None,
     problem: str,
     busy: bool,
-    today: date,
 ) -> PanelContent:
     blocks: list[Block] = []
     if problem:
@@ -159,7 +158,7 @@ def domains(
             if d.our_dns
             else Cell(text="Elsewhere: its records are not at Namecheap", dot=True, status=UNKNOWN)
         )
-        state = _expiry_cell(d, today)
+        state = "Expired" if d.expired else d.expires.isoformat() if d.expires else None
         known = counts.get(d.name)  # None until its records were read
         rows.append(
             [
@@ -193,39 +192,6 @@ def domains(
 
 
 SOON, LATER = 30, 90  # days: the two numbers of the expiring panel
-
-
-def _expires_within(d: Domain, today: date, days: int) -> bool:
-    """Whether it expires within ``days`` and will not be renewed by itself. One that has expired
-    already is not: the domains table says so."""
-    return (
-        d.expires is not None
-        and not d.auto_renew
-        and not d.expired
-        and 0 <= (d.expires - today).days <= days
-    )
-
-
-def renewal_due(d: Domain, today: date) -> HealthStatus | None:
-    """The status of its expiry date: critical within SOON days, a warning within LATER days, and
-    none otherwise. A domain that has expired has none: the table says "Expired"."""
-    if _expires_within(d, today, SOON):
-        return CRITICAL
-    return WARNING if _expires_within(d, today, LATER) else None
-
-
-def _expiry_cell(d: Domain, today: date) -> Cell | str | None:
-    """Its expiry date, coloured as its part of the expiring ring: red, orange or yellow for a
-    domain without auto-renew, and plain with it."""
-    expires = d.expires.isoformat() if d.expires else None
-    if d.expired:
-        return Cell(text="Expired", status=CRITICAL)
-    if d.auto_renew or not expires:
-        return expires
-    if due := renewal_due(d, today):
-        return Cell(text=expires, status=due, tooltip="Expires soon and is not set to auto-renew")
-    tooltip = f"Not set to auto-renew, but expires in more than {LATER} days"
-    return Cell(text=expires, status=WARNING, color="yellow", tooltip=tooltip)
 
 
 # The parts of the expiring ring, in order: label and colour.

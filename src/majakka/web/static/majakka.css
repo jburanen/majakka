@@ -165,13 +165,6 @@ a.symbol:hover .icon { opacity: .75; }
 .status.succeeded .icon, .status.ok .icon { color: var(--ok); }
 .status.partial .icon, .status.warning .icon { color: var(--warn); }
 .status.failed .icon, .status.critical .icon { color: var(--error); }
-/* Cell.color: in place of that of the status. */
-.status.color-red .icon { color: var(--error); }
-.status.color-orange .icon { color: var(--warn); }
-.status.color-yellow .icon { color: var(--caution); }
-.status.color-green .icon { color: var(--ok); }
-.status.color-blue .icon { color: var(--info); }
-.status.color-grey .icon { color: var(--muted); }
 .plugin-icons, .plugin-name { display: inline-flex; align-items: center; gap: .5rem; }
 .plugin-icons a, .plugin-icons span { display: inline-flex; }
 /* Status columns, see .fixed too. */

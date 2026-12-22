@@ -623,8 +623,7 @@ class NamecheapPlugin(Plugin):
         if panel_id == "domains":
             counts = {d: pages.count_types(h.hosts) for d, (h, _) in self._records.items()}
             problem = self._problems.get("", "") or self._paused()
-            today = datetime.now(UTC).date()
-            return pages.domains(self._domains, counts, self._domains_read, problem, busy, today)
+            return pages.domains(self._domains, counts, self._domains_read, problem, busy)
         if panel_id == "expiring":
             return pages.expiring(self._domains, datetime.now(UTC).date(), busy)
         try:

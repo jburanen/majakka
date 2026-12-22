@@ -16,16 +16,13 @@ Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 - [core] Favorites: a star at the start of each row of the Hosts table marks the host as a favorite of the user.
   Favorites stay at the top of the table, in the order of the sort, and the star is filled in the theme colour.
 - [core] Plugin API 7.14: `Table(favorites=True)` gives the rows of a table those stars. It needs `keys`, which are
-  kept for each user. Read-only users can have favorites too. `Cell.color` also colours the icon of a text or icon
-  with a status, and not only a dot.
+  kept for each user. Read-only users can have favorites too.
 - [modular:namecheap] 0.1.2: the domains of the Domains table can be favorites.
 - [modular:msft_dns] 0.1.10: the zones of the Zones table can be favorites.
 
 ### Changed
 - [core] The time next to a button in the tools of a table says how long ago it was, in one unit, and then when:
   "Refreshed 90 minutes ago, at 2026-12-22 14:36:19 CST".
-- [modular:namecheap] In the Domains table, the expiry date of a domain without auto-renew that expires in more
-  than 90 days is yellow, as in Domain expiration.
 - [modular:namecheap] Expiring domains is now **Domain expiration**, a ring of all domains. Those not set to auto-renew are red if they expire
   within 30 days (or have expired), orange in 31 to 90 days, and yellow later. Those set to auto-renew are green.
 
@@ -42,8 +39,6 @@ Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 ### Changed
 - [modular:namecheap] The refresh buttons of Domains and Records are next to the search box, and say when the
   domains or records were last read, in the browser's time zone.
-- [modular:namecheap] In the Domains table, the expiry date of a domain that is not set to auto-renew is red
-  within 30 days and orange within 90 days, as in Expiring domains.
 - [modular:namecheap] The column Auto-renew of the Domains table is a green check or a red cross.
 - [modular:namecheap] The Domains table counts the records of each domain by type, in the group of columns Records:
   A, CNAME, TXT, MX, CAA and Other.

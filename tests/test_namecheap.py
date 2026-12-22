@@ -82,7 +82,6 @@ class Namecheap:
             "example.co.uk": [Host(name="@", type="A", address="192.0.2.20")],
         }
         self.our_dns = {"example.com": True, "example.co.uk": False}
-        self.lapsing: set[str] = set()  # domains without auto-renew
         self.email_type: dict[str, str | None] = {"example.com": None, "example.co.uk": None}
         self.calls: list[dict[str, str]] = []
         self.error: tuple[int, str] | None = None  # answer every call with this
@@ -105,8 +104,7 @@ class Namecheap:
         if command == "namecheap.domains.getList":
             items = "".join(
                 f'<Domain ID="{n}" Name="{d}" User="u" Created="02/15/2016" Expires="02/15/2030" '
-                f'IsExpired="false" IsLocked="false" '
-                f'AutoRenew="{str(d not in self.lapsing).lower()}" WhoisGuard="ENABLED" '
+                f'IsExpired="false" IsLocked="false" AutoRenew="true" WhoisGuard="ENABLED" '
                 f'IsPremium="false" IsOurDNS="{str(self.our_dns[d]).lower()}"/>'
                 for n, d in enumerate(self.domains)
             )
@@ -717,35 +715,12 @@ def test_domains_count_records_by_type(client: TestClient, namecheap: Namecheap)
     assert page.count('data-group="Records"') == 6
 
 
-def test_expiry_dates_have_the_colours_of_the_expiring_panel() -> None:
-    today = date(2026, 12, 22)
-    found = [
-        Domain(name="soon.example", expires=today + timedelta(days=10)),
-        Domain(name="later.example", expires=today + timedelta(days=60)),
-        Domain(name="renews.example", expires=today + timedelta(days=10), auto_renew=True),
-        Domain(name="far.example", expires=today + timedelta(days=200)),
-    ]
-    table = pages.domains(found, {}, None, "", busy=False, today=today).blocks[-1]
-    assert isinstance(table, Table)
-    expires = table.columns.index("Expires")
-    marks = [
-        (getattr(row[expires], "status", None), getattr(row[expires], "color", None))
-        for row in table.rows
-    ]
-    assert marks == [
-        (HealthStatus.CRITICAL, None),  # red
-        (HealthStatus.WARNING, None),  # orange
-        (None, None),  # auto-renew: plain
-        (HealthStatus.WARNING, "yellow"),
-    ]
-
-
 def test_auto_renew_is_a_check_or_a_cross() -> None:
     found = [
         Domain(name="renews.example", auto_renew=True),
         Domain(name="lapses.example", auto_renew=False),
     ]
-    table = pages.domains(found, {}, None, "", busy=False, today=date(2026, 12, 22)).blocks[-1]
+    table = pages.domains(found, {}, None, "", busy=False).blocks[-1]
     assert isinstance(table, Table)
     column = table.columns.index("Auto-renew")
     cells = [row[column] for row in table.rows]
@@ -768,11 +743,3 @@ def test_a_domain_can_be_a_favorite(client: TestClient, namecheap: Namecheap) ->
     data = {"csrf": csrf_from(client, "/hosts"), "table": table, "key": last, "on": "1"}
     assert client.post("/tables/favorite", data=data).status_code == 204
     assert stars() == [(last, "true"), (first, "false")]
-
-
-def test_a_far_date_without_auto_renew_is_yellow(client: TestClient, namecheap: Namecheap) -> None:
-    namecheap.lapsing.add("example.com")  # expires in 2030
-    _connect(client)
-    assert _press(client, "connect", "test")["ok"]
-    page = _panel(client, "domains")
-    assert page.count('class="status warning color-yellow"') == 1
