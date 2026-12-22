@@ -73,6 +73,7 @@ def test_each_user_has_their_own_order_of_the_sidebar(setup_client: TestClient) 
     own = [
         "/plugins/apt",
         "/plugins/namecheap",
+        "/plugins/npm",
         "/plugins/proxmox",
         "/plugins/msft_dhcp",
         "/plugins/msft_dns",

@@ -10,7 +10,7 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
-## [0.1.68] - 2026-12-22
+## [0.1.69] - 2026-12-22
 
 ### Added
 - [modular:namecheap] 0.1.0: a new core plugin, **Namecheap DNS**, that shows, adds, changes and removes the public DNS
@@ -32,6 +32,19 @@ Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 ### Changed
 - [core] Secret names that start with `plugin.` or `plugin-vault` are refused as credentials of hosts, and never
   looked up as Docker secrets or variables.
+
+## [0.1.68] - 2026-12-22
+
+### Added
+- [modular:npm] 0.1.0: new core plugin **Nginx Proxy Manager**. Add a host with the OS type
+  Nginx Proxy Manager (admin email, password, port) to view all proxy hosts and SSL certificates
+  over the NPM REST API. The **Proxy hosts** panel lists every proxy host across all NPM
+  instances with its status, forward target and SSL certificate, and lets you enable or disable
+  selected rows. The **Nginx Proxy Manager** panel shows totals and flags certificates that have
+  expired or will expire within 30 days. The actions `npm.check`, `npm.enable` and
+  `npm.disable` can also be used in workflows.
+- [core] `HttpsApi.request()` now accepts a `json=` parameter to send a JSON body, used by the
+  Nginx Proxy Manager plugin for its token endpoint.
 
 ## [0.1.67] - 2026-12-22
 
