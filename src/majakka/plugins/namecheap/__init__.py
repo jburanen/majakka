@@ -319,12 +319,11 @@ class NamecheapPlugin(Plugin):
             _panel(
                 "expiring",
                 "Expiring domains",
-                f"How many domains without auto-renew expire within {pages.SOON} days (red) and "
-                f"{pages.LATER} days (orange).",
+                f"All domains: red for those that expire within {pages.SOON} days and are not set "
+                f"to auto-renew, orange within {pages.LATER} days, and green for the others.",
                 min_width=260,
                 width=4,
                 height=2,
-                fit="height",
                 refresh_seconds=60,
             ),
             _panel(

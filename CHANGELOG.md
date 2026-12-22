@@ -20,6 +20,10 @@ Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 - [modular:namecheap] 0.1.2: the domains of the Domains table can be favorites.
 - [modular:msft_dns] 0.1.10: the zones of the Zones table can be favorites.
 
+### Changed
+- [modular:namecheap] Expiring domains is a ring of all domains: red for those that are not set to auto-renew and
+  expire within 30 days, orange within 90 days, and green for the others.
+
 ## [0.1.70] - 2026-12-22
 
 ### Added

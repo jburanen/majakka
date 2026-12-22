@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -13,13 +14,13 @@ from majakka.core.plugins import (
     Button,
     Buttons,
     Cell,
+    Chart,
     FieldType,
     Filters,
     Form,
     InputField,
     PanelContent,
-    Stat,
-    Stats,
+    Series,
     Table,
     Text,
 )
@@ -220,41 +221,30 @@ def renewal_due(d: Domain, today: date) -> HealthStatus | None:
     return WARNING if _expires_within(d, today, LATER) else None
 
 
-def without_renewal(found: Sequence[Domain], today: date, days: int) -> list[Domain]:
-    """The domains that expire within ``days`` and will not renew by themselves, soonest first."""
-    due = [d for d in found if _expires_within(d, today, days)]
-    return sorted(due, key=lambda d: (d.expires or today, d.name))
-
-
-def _names(due: Sequence[Domain]) -> str:
-    if not due:
-        return "none"
-    shown = ", ".join(d.name for d in due[:3])
-    return f"{shown} and {len(due) - 3} more" if len(due) > 3 else shown
+DUE = {  # the parts of the expiring ring, in order: status -> label
+    CRITICAL: f"Within {SOON} days",
+    WARNING: f"Within {LATER} days",
+    OK: "Not due",
+}
 
 
 def expiring(found: Sequence[Domain] | None, today: date, busy: bool) -> PanelContent:
-    """At a glance: how many domains without auto-renew expire within 30 and 90 days."""
+    """A ring of all domains: red for those that expire within SOON days and do not renew by
+    themselves, orange for those within LATER days, and green for the others."""
     if found is None:
         text = "Reading the domains." if busy else "Not read yet."
         return PanelContent(blocks=[Text(text=text)], reload_seconds=2 if busy else None)
-    soon, later = without_renewal(found, today, SOON), without_renewal(found, today, LATER)
-    items = [
-        Stat(
-            label=f"Within {SOON} days",
-            value=len(soon),
-            note=_names(soon),
-            status=CRITICAL if soon else OK,
-        ),
-        Stat(
-            label=f"Within {LATER} days",
-            value=len(later),
-            note=_names(later),
-            status=WARNING if later else OK,
-        ),
-    ]
-    text = "Domains that expire and are not set to renew by themselves."
-    return PanelContent(blocks=[Stats(items=items), Text(text=text)])
+    if not found:
+        return PanelContent(blocks=[Text(text="There are no domains in this account.")])
+    parts = Counter(renewal_due(d, today) or OK for d in found)
+    chart = Chart(
+        kind="ring",
+        title="",
+        labels=list(DUE.values()),
+        series=[Series(name="Domains", values=[parts[status] for status in DUE])],
+        colors=["red", "orange", "green"],
+    )
+    return PanelContent(blocks=[chart])
 
 
 @dataclass(frozen=True, slots=True)

@@ -21,7 +21,7 @@ from httpx import Response
 from conftest import csrf_from
 from majakka.config import Settings
 from majakka.core.models import HealthStatus
-from majakka.core.plugins import Stats, Table
+from majakka.core.plugins import Chart, Table, Text
 from majakka.core.runtime import Runtime
 from majakka.core.secrets import (
     PLUGIN_VAULT,
@@ -637,7 +637,7 @@ def test_the_settings_api_never_takes_a_secret(client: TestClient, namecheap: Na
 
 
 # ------------------------------------------------------------------ expiring domains
-def test_expiring_counts_domains_without_auto_renew() -> None:
+def test_expiring_is_a_ring_of_all_domains() -> None:
     today = date(2026, 12, 22)
 
     def domain(name: str, days: int, renew: bool = False, expired: bool = False) -> Domain:
@@ -653,20 +653,13 @@ def test_expiring_counts_domains_without_auto_renew() -> None:
         domain("far.example", 91),
         domain("gone.example", -1, expired=True),
     ]
-    assert [d.name for d in pages.without_renewal(found, today, 30)] == [
-        "today.example",
-        "soon.example",
-    ]
-    stats = pages.expiring(found, today, busy=False).blocks[0]
-    assert isinstance(stats, Stats)
-    soon, later = stats.items
-    assert (soon.value, soon.status) == (2, HealthStatus.CRITICAL)
-    assert (later.value, later.status) == (3, HealthStatus.WARNING)
-    assert later.note == "today.example, soon.example, later.example"
-
-    calm = pages.expiring([domain("renews.example", 5, renew=True)], today, busy=False).blocks[0]
-    assert isinstance(calm, Stats)
-    assert [(s.value, s.status) for s in calm.items] == [(0, HealthStatus.OK)] * 2
+    ring = pages.expiring(found, today, busy=False).blocks[0]
+    assert isinstance(ring, Chart) and ring.kind == "ring"
+    assert ring.labels == ["Within 30 days", "Within 90 days", "Not due"]
+    assert ring.colors == ["red", "orange", "green"]
+    assert list(ring.series[0].values) == [2, 1, 3]  # every domain, in one part each
+    empty = pages.expiring([], today, busy=False).blocks[0]
+    assert isinstance(empty, Text)
 
 
 def test_expiring_panel_on_the_page(client: TestClient, namecheap: Namecheap) -> None:
