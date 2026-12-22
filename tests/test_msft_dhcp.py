@@ -298,6 +298,19 @@ def test_scopes(ready: TestClient) -> None:
     assert re.search(r"dhcp1.*2.*3", _text(_panel(ready, "servers")))
 
 
+def test_inherited_options_are_grey(ready: TestClient, dhcp: Dhcp) -> None:
+    # The scopes have no DNS servers of their own, so they have those of the server.
+    inherited = '<span class="muted" title="Inherited from dhcp1">192.0.2.53</span>'
+    assert inherited in _row(_panel(ready, "scopes"), f"{LAB}/24")
+    dhcp.options["router"] = ["192.0.2.254"]
+    dhcp.scopes[LAB]["router"] = []
+    dhcp.scopes[LAB]["dns"] = ["192.0.2.5"]
+    _read(ready)
+    row = _row(_panel(ready, "scopes"), f"{LAB}/24")
+    assert '<span class="muted" title="Inherited from dhcp1">192.0.2.254</span>' in row
+    assert "<td>192.0.2.5</td>" in row  # its own
+
+
 def test_addresses(ready: TestClient) -> None:
     page = _addresses(ready)
     assert [a for r in _rows(page) for a in re.findall(r">(192\.0\.2\.\d+)<", r)] == [

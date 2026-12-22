@@ -178,32 +178,29 @@ def ring(known: Known, by: str, cves: Cves | None) -> PanelContent:
     return PanelContent(blocks=[chart])
 
 
-# The CVE columns of the hosts: the least CVSS score, and the severities from there. A click
-# puts "<least> <host id>" in view[CVES], and filters the updates by it.
+# The CVE columns of the hosts: a severity each. A click puts "<severity> <host id>" in view[CVES],
+# and filters the updates by it.
 CVES = "cves"
-CVE_LEVELS = {"7": ("critical", "high"), "9": ("critical",)}
+CVE_LEVELS = {"critical": "Crit", "high": "High"}
 NOT_CHOSEN = "none"
 
 
 def _cve_choice(view: dict[str, str]) -> tuple[str, str] | None:
-    """The least score and the host id that a user chose in a CVE column."""
-    least, _, host_id = view.get(CVES, "").partition(" ")
-    return (least, host_id) if least in CVE_LEVELS and host_id else None
+    """The severity and the host id that a user chose in a CVE column."""
+    word, _, host_id = view.get(CVES, "").partition(" ")
+    return (word, host_id) if word in CVE_LEVELS and host_id else None
 
 
-def _cve_cell(
-    host: Host, s: HostState, least: str, cves: Cves, now: tuple[str, str] | None
-) -> Cell:
-    words = CVE_LEVELS[least]
-    n = sum(_severity(u, cves) in words for u in s.updates)
+def _cve_cell(host: Host, s: HostState, word: str, cves: Cves, now: tuple[str, str] | None) -> Cell:
+    n = sum(_severity(u, cves) == word for u in s.updates)
     if not n:
         return Cell(text="0")
-    chosen = now == (least, host.id)
+    chosen = now == (word, host.id)
     return Cell(
         text=str(n),
         status=WARNING,
         filter=CVES,
-        value=NOT_CHOSEN if chosen else f"{least} {host.id}",
+        value=NOT_CHOSEN if chosen else f"{word} {host.id}",
         chosen=chosen,
     )
 
@@ -256,7 +253,7 @@ def _host_row(
         _link(host, f"({len(s.updates)} to upgrade)", logo=True),
         state,
         len(s.security),
-        *([_cve_cell(host, s, least, cves, now) for least in CVE_LEVELS] if cves else []),
+        *([_cve_cell(host, s, word, cves, now) for word in CVE_LEVELS] if cves else []),
         *(sizes[k] for k in SIZES),
         _dot(WARNING, "A restart is needed")
         if s.reboot_required
@@ -278,8 +275,7 @@ def _chosen(
     chosen = {by: keys for by, keys in found_in.items() if keys is not None}
     if columns and cves and (column := _cve_choice(view)):
         chosen["on"] = chosen.get("on", {column[1]}) & {column[1]}
-        chosen["severity"] = set(chosen.get("severity", CVE_LEVELS[column[0]]))
-        chosen["severity"] &= set(CVE_LEVELS[column[0]])
+        chosen["severity"] = chosen.get("severity", {column[0]}) & {column[0]}
     if not chosen:
         return None
 
@@ -317,7 +313,7 @@ def overview(
     table = Table(
         columns=[
             *("Host", "Status", "Security"),
-            *(["CVE 7+", "CVE 9+"] if cves else []),
+            *(CVE_LEVELS.values() if cves else []),
             *SIZES.values(),
             *("Restart", "Ubuntu Pro", "Installed", ""),
         ],

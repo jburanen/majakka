@@ -17,6 +17,7 @@
   {%- elif c.icon %}<span class="status {{ c.status.value }}" role="img" title="{{ c.text }}" aria-label="{{ c.text }}">{{ icon(status_icons[c.status.value]) }}</span>
   {%- elif c.meter is not none %}<span class="meter{% if c.status %} {{ c.status.value }}{% endif %}"><span class="gauge" role="img" aria-label="{{ (c.meter * 100) | round | int }}%"><span style="width: {{ (c.meter * 100) | round(1) }}%"></span></span>{{ linked(c.href, c.text) }}</span>{% if c.note %} {{ c.note }}{% endif %}
   {%- elif c.os_logo %}<span class="os">{{ os_logo_svg(os_logo(c.os_logo)) }}<span>{{ words(c) }}</span></span>
+  {%- elif c.muted or c.tooltip %}<span{% if c.muted %} class="muted"{% endif %}{% if c.tooltip %} title="{{ c.tooltip }}"{% endif %}>{{ words(c) }}</span>
   {%- else %}{{ words(c) }}{% endif -%}
 {%- endmacro %}
 {% macro look(x) %}{{ 'off' if not x.on else 'failing' if x.status and x.status.value in ('warning', 'critical') else 'waiting' if x.status and x.status.value == 'unknown' else 'on' }}{% endmacro %}

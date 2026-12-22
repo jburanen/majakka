@@ -48,7 +48,7 @@ src/majakka/
 │   ├── migrations/      Alembic database migrations
 │   ├── transport/       SSH, WinRM and HTTPS transports
 │   └── db.py            Operational state and settings; runs migrations
-├── plugins/             Bundled plugins. Core: static_inventory, apt, msft_dns, msft_dhcp. Modular: proxmox
+├── plugins/             Bundled plugins. Core: static_inventory, apt, msft_wu, msft_dns, msft_dhcp. Modular: proxmox
 └── web/                 UI: pages, first-run wizard, sign-in routes, sessions/CSRF, templates
 ```
 

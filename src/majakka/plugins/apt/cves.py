@@ -3,6 +3,10 @@
 The changelog of the new version says which ones it fixes. The host gets it with apt, so no other
 service learns what is installed where. The scores come from cve.org, or from the NVD if it has
 none there. Those only get the numbers of the CVEs.
+
+The Windows Update plugin has a copy of the part that looks up the scores, on purpose: plugins
+share no code, as each can be disabled, but the core plugins work the same way. Change both
+together.
 """
 
 from __future__ import annotations

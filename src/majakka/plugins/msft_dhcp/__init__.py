@@ -135,13 +135,13 @@ class MsftDhcpPlugin(Plugin):
         # A folder with a clock on a network, like that of the DHCP console of Windows.
         icon='<path d="M11 3.5h3.5L16 5h5v10H11zM11 7.5h10M16 15v4.5M3 19.5h18M5 19.5v2.5'
         'M19 19.5v2.5"/><circle cx="6.5" cy="8" r="4.5"/><path d="M6.5 5.5V8l1.7 1.3"/>',
-        version="0.1.3",
+        version="0.1.4",
         author="Majakka contributors",
         source_url="https://github.com/jburanen/majakka/tree/main/src/majakka/plugins/msft_dhcp",
         description="View, add, change and remove the scopes and reservations of Windows DHCP "
         "servers, see their leases, and which addresses in use answer to ping.",
         tier=PluginTier.CORE,
-        api_version="7.3",
+        api_version="7.9",
         uses_hosts=True,
         default_tag="msft-dhcp",
         refresh=RefreshSpec(action="list"),

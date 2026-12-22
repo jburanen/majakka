@@ -80,7 +80,7 @@ Majakka create its own service account with an administrator's login that it use
 
 Each feature is either **core** or **modular**:
 
-- **Core** ships with Majakka: in `majakka.core`, or as a core plugin such as `apt`, `msft_dns` or `msft_dhcp`.
+- **Core** ships with Majakka: in `majakka.core`, or as a core plugin such as `apt`, `msft_wu`, `msft_dns` or `msft_dhcp`.
   Core plugins can be disabled, but not removed. They use the same
   plugin API as any other plugin.
 - **Modular** ships as an optional plugin. It can be bundled in
@@ -114,7 +114,6 @@ items are complete. Until then, changes are released as 0.1.x.
 | Status | Tier | Feature |
 |---|---|---|
 | 📋 | modular | `dnf` / `yum` patch provider (RHEL, Rocky, Alma, Fedora) |
-| 📋 | modular | Windows patch provider (WinRM / OpenSSH + PSWindowsUpdate) |
 | 📋 | core | Patch policies per group/tag (security-only, auto-reboot, ordering, serial vs parallel) |
 | 📋 | core | Pre/post hooks per job (snapshot, drain, health gate) |
 | 🚧 | core | Dashboard panels for: last patched, failures (so far: hosts, unreachable hosts, operating systems and plugin usage on the Hosts page; for apt: pending updates by type, size, host and OS version, reboot-required) |
