@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import ipaddress
+import re
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
@@ -14,6 +16,27 @@ if TYPE_CHECKING:
 
 
 SUPPORTED = frozenset({"ssh", "winrm"})  # what TransportFactory can open
+_LABEL = re.compile(r"^(?!-)[a-z0-9-]{1,63}(?<!-)$")
+# Names that are only for local networks: hosts are reached with open_api(), not by name.
+LOCAL_SUFFIXES = (".local", ".lan", ".internal", ".localhost", ".localdomain", ".home.arpa")
+
+
+def public_name(name: str) -> str:
+    """The DNS name of a public service, in lower case. Raises ValueError for an address, or a
+    name that is only for local networks."""
+    name = name.strip().lower().removesuffix(".")
+    try:
+        ipaddress.ip_address(name.strip("[]"))
+    except ValueError:
+        pass
+    else:
+        raise ValueError("a public API is reached by its name, not an address")
+    labels = name.split(".")
+    if len(name) > 253 or len(labels) < 2 or not all(_LABEL.match(x) for x in labels):
+        raise ValueError(f"not the DNS name of a public service: {name[:80]!r}")
+    if f".{name}".endswith(LOCAL_SUFFIXES) or labels[-1].isdigit():
+        raise ValueError(f"not the name of a public service: {name[:80]!r}")
+    return name
 
 
 @dataclass(slots=True)
@@ -104,6 +127,16 @@ class TransportFactory:
         """The HTTPS API of a host. Without ``certificate`` (PEM), the host needs one that the
         system trusts. With it, only that one is accepted, whatever name it has."""
         return HttpsApi(host.connection.address, port, headers, certificate)
+
+    def open_web_api(
+        self, name: str, *, port: int = 443, headers: Mapping[str, str] | None = None
+    ) -> HttpsApi:
+        """The HTTPS API of a public service, by its DNS name, such as ``api.example.com``, for
+        plugins that use no host. Its certificate must be one that the system trusts. Raises
+        ValueError for an address, or a name that is only for local networks."""
+        if not 1 <= port <= 65535:
+            raise ValueError("invalid port")
+        return HttpsApi(public_name(name), port, headers)
 
     async def open_as(self, host: Host, login: Login) -> Transport:
         """Connect with another login than the host's own."""

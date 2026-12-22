@@ -970,9 +970,10 @@ def test_settings_of_plugins(client: TestClient) -> None:
         "hide_system": True,
     }
     given = MsftDnsPlugin.manifest.model_dump()
-    secret = {"name": "x", "label": "X", "type": "secret"}
-    with pytest.raises(ValueError, match="settings cannot be secrets"):
-        PluginManifest(**{**given, "settings": [secret]})
+    # Secrets are allowed since plugin API 7.12, in a vault of the plugin's own; SSH keys are not.
+    key = {"name": "x", "label": "X", "type": "ssh_key"}
+    with pytest.raises(ValueError, match="settings cannot be SSH keys"):
+        PluginManifest(**{**given, "settings": [key]})
 
 
 def test_settings_survive_a_restart(client: TestClient, settings: Settings) -> None:

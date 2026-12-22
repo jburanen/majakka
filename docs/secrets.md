@@ -22,12 +22,17 @@ name up in this order:
 1. The file `/run/secrets/<name>`. Docker Compose secrets are mounted here
    read-only from `./secrets/<name>` next to your `docker-compose.yml`.
 2. An **encrypted vault**, for secrets typed into the web UI or sent to the API.
-   Each one is encrypted with a key derived from the master key. There are two:
+   Each one is encrypted with a key derived from the master key. There are three:
    - `/data/vault/` holds those of login methods, such as an OIDC client
      secret. Only the auth service can read it. Plugins can't.
    - `/data/host-vault/` holds the SSH keys and passwords of hosts. Plugins
      can read it, because they work with the hosts. Deleting a host, or
      switching it to another way to sign in, deletes the secret.
+   - `/data/plugin-vault/<plugin id>/` holds the secret settings of plugins, such
+     as an API key, with a key for each plugin. Only that plugin can read them:
+     not other plugins, and not through any secret name, Docker secret or
+     variable. A plugin that is removed leaves its folder behind; delete it by
+     hand if you want.
 3. The environment variable `MAJAKKA_SECRET_<NAME>`.
 
 Secret values are wrapped in `SecretValue`, which redacts itself when printed.

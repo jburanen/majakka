@@ -5,6 +5,7 @@
   {% if f.type.value == 'bool' %}<input type="checkbox" {{ attrs }}{% if f.default %} checked{% endif %}> {{ f.label }}
   {% else %}<span>{{ f.label }}</span>
   {% if f.type.value == 'select' %}<select {{ attrs }}>{% for value, label in f.choices.items() %}<option value="{{ value }}"{% if value == f.default %} selected{% endif %}>{{ label }}</option>{% endfor %}</select>
+  {% elif f.type.value == 'secret' %}<input type="password" {{ attrs }} value="" placeholder="{{ f.placeholder }}" maxlength="{{ f.max_length }}" autocomplete="new-password" spellcheck="false">
   {% elif f.type.value == 'number' %}<input type="number" {{ attrs }} value="{{ f.default if f.default is not none else '' }}"{% if f.min is not none %} min="{{ f.min }}"{% endif %}{% if f.max is not none %} max="{{ f.max }}"{% endif %}>
   {% else %}<input type="text" {{ attrs }} value="{{ f.default or '' }}" placeholder="{{ f.placeholder }}"{% if f.placeholders %} data-placeholders="{{ f.placeholders | tojson | forceescape }}"{% endif %} maxlength="{{ f.max_length }}" autocomplete="off" spellcheck="false">{% endif %}
   {% endif %}</label>

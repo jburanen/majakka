@@ -1,4 +1,4 @@
-"""HTTPS, for hosts with a management API.
+"""HTTPS, for hosts with a management API, and for public services such as that of a registrar.
 
 The certificate is always checked: against the certificate authorities that the system trusts,
 or, for the self-signed ones that appliances have, against the one certificate that the caller

@@ -294,6 +294,7 @@ async def _settings_page(
         tag=given.get("tag", rt.host_use.tag(plugin_id)),
         refresh=given.get("refresh", rt.plugin_refresh.schedule(plugin_id)),
         options=rt.plugin_options.values(plugin_id) if options is None else options,
+        secrets_set=rt.plugin_options.secrets_set(plugin_id) if loaded else set(),
         next_refresh=rt.plugin_refresh.next_run(plugin_id),
         host_refresh=rt.system.host_refresh,
         time_zone=rt.system.time_zone,
@@ -326,18 +327,29 @@ async def save_plugin_settings(request: Request, plugin_id: str, principal: Writ
     names = ("icon", "tag", "refresh") if loaded and manifest.uses_hosts else ("icon",)
     given = {k: str(form[k]) for k in names if k in form}
     options: dict[str, str | bool] | None = None
+    secrets: dict[str, str] = {}
+    cleared: list[str] = []
     if (
         loaded and "options" in form
     ):  # an unchecked box is not in the form, so this says that they are there
         options = {
             f.name: name in form if f.type is FieldType.BOOL else str(form.get(name, ""))
             for f in manifest.settings
-            if (name := f"option-{f.name}")
+            if (name := f"option-{f.name}") and not f.is_secret
         }
+        # Never shown again: empty keeps what is saved, and "clear" removes it.
+        secrets = {
+            f.name: str(form.get(f"option-{f.name}", ""))
+            for f in manifest.settings
+            if f.is_secret and str(form.get(f"option-{f.name}", "")).strip()
+        }
+        cleared = [f.name for f in manifest.settings if f.is_secret and f"clear-{f.name}" in form]
     try:
         rt.plugin_icons.check(given.get("icon", ""))
         if options is not None:
             rt.plugin_options.check(plugin_id, options)
+            for name, value in secrets.items():
+                rt.plugin_options.check_secret(plugin_id, name, value)
         rt.plugin_refresh.check(given.get("refresh", ""))  # before anything is saved
         if "tag" in given:
             await rt.host_use.save_tag(plugin_id, given["tag"])
@@ -345,6 +357,11 @@ async def save_plugin_settings(request: Request, plugin_id: str, principal: Writ
             await rt.plugin_refresh.save(plugin_id, given["refresh"])
         if options is not None:
             await rt.plugin_options.save(plugin_id, options)
+            for name in cleared:
+                if name not in secrets:
+                    await rt.plugin_options.clear_secret(plugin_id, name)
+            for name, value in secrets.items():
+                await rt.plugin_options.save_secret(plugin_id, name, value)
         if "icon" in given:
             await rt.plugin_icons.save(plugin_id, given["icon"])
         if "data" in form and manifest.enriches:  # an unchecked box is not in the form

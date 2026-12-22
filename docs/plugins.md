@@ -96,9 +96,34 @@ if self.ctx.settings().get("ping"):
 A text or number field can have `presets`, links below it that fill it in: `presets={"1m": 60, "1h": 3600}`.
 
 Majakka draws the fields, checks the input, saves it and logs changes in the audit log. The types are those
-under [OS types](#os-types), without the secrets and `when`. A setting without a value or default is left out of
+under [OS types](#os-types), without SSH keys and `when`. A setting without a value or default is left out of
 `ctx.settings()`. Call it each time you need it, since users can change settings at any moment. In the API they are at
-`PUT /api/plugins/<id>/settings`.
+`PUT /api/plugins/<id>/settings`. To change some of them from a page of the plugin, such as a setup, use
+`await self.ctx.save_settings({"username": "..."})`: the others stay as they are.
+
+### Secret settings
+
+A setting of the type `SECRET` (one line) or `SECRET_TEXT`, such as the API key of a service, is not in the database
+and not in `ctx.settings()`. Majakka keeps it encrypted in a vault of the plugin's own, `/data/plugin-vault/<id>/`, with
+a key of the plugin's own: **only that plugin can read it**, and `ctx.secrets` never reaches it.
+
+```python
+# in the manifest:
+settings = [InputField(name="api_key", label="API key", type=FieldType.SECRET, max_length=50)]
+
+# in the plugin:
+key = self.ctx.secret("api_key")  # a SecretValue, or None if it has none
+if key is not None:
+    headers = {"Authorization": f"Bearer {key.reveal()}"}
+
+# from a Form on a page of the plugin, with a SECRET field:
+await self.ctx.save_setting_secret("api_key", params["api_key"])
+```
+
+The settings page shows only whether it is set. Left empty, it stays as it is, and **Clear** removes it. The audit
+log has the name, never the value. `PUT /api/plugins/<id>/settings` does not take secrets. A `Form` in a panel may have
+one-line `SECRET` fields for this. They are empty each time, and their values are never logged: never put one in a
+message. Both functions raise `ValueError` for a name that is not a secret setting of the plugin.
 
 ## README and source
 
@@ -129,6 +154,7 @@ in the colour of the text, like its own icons. Allowed are the shapes `path`, `c
 | `ctx.secrets` | `get(name)` returns `SecretValue` (call `.reveal()` only at the point of use). For a host's secret: `get(host.secret_refs["password"])` |
 | `ctx.transports` | `await ctx.transports.open(host)` returns a `Transport`. Use it as `async with`, then `await t.run(cmd, sudo=True)`. On Windows hosts, `cmd` is PowerShell and `sudo` has no effect |
 | `ctx.transports.open_api()` | The HTTPS API of a host, see [HTTPS APIs](#https-apis) |
+| `ctx.transports.open_web_api()` | The HTTPS API of a public service, by its name, see [HTTPS APIs](#https-apis) |
 | `ctx.save_secret` | `await save_secret(host, name, value)` saves a secret that the plugin made on a host, see [HTTPS APIs](#https-apis) |
 | `ctx.hosts()` | The hosts this plugin is to use now, see [Using hosts](#using-hosts) |
 | `ctx.record` | `await record(action, host=None, success=True, **detail)` adds an entry to the activity log, see [Actions](#actions) |
@@ -136,6 +162,9 @@ in the colour of the text, like its own icons. Allowed are the shapes `path`, `c
 | `ctx.cache` | `await get(key)`, `set(key, value)`, `delete(key)` and `keys()`, see [Cache](#cache) |
 | `ctx.store` | The same, for the little that the plugin cannot read again, see [Store](#store) |
 | `ctx.settings()` | The settings of the plugin now, by name, see [The settings page](#the-settings-page) |
+| `ctx.save_settings` | `await save_settings(values)` changes some of those settings |
+| `ctx.secret` | `secret(name)` returns a secret setting of this plugin as `SecretValue`, or `None`, see [Secret settings](#secret-settings) |
+| `ctx.save_setting_secret` | `await save_setting_secret(name, value)` saves one, such as from a form |
 | `ctx.ping` | `await ping(address)` returns a `PingReply`, see [Ping](#ping) |
 | `ctx.enrich` | `await enrich(host, {DataPoint.UPDATES: 12, ...})` reports data points about a host, see [Data enrichment](#data-enrichment) |
 | `ctx.events` | `subscribe(prefix, handler)`, `await publish(Event(...))` |
@@ -466,6 +495,18 @@ async with self.ctx.transports.open_api(host, port=8443, headers=headers) as api
   the plugin's own OS types. It returns the host with the new entry in `secret_refs`.
 
 The [Proxmox plugin](../src/majakka/plugins/proxmox/README.md) does all of this.
+
+For a public service that is not a host, such as the API of a registrar, use `open_web_api()` with its DNS name. It
+works the same, but its certificate must be one that the system trusts. It refuses addresses and names that are only for
+local networks, such as `nas.lan`: reach those as hosts.
+
+```python
+async with self.ctx.transports.open_web_api("api.example.com", headers=headers) as api:
+    r = await api.request("POST", "/v1/records", data={"name": "www"})
+```
+
+Keep its credentials as [secret settings](#secret-settings). The
+[Namecheap plugin](../src/majakka/plugins/namecheap/README.md) does this.
 
 ## Dashboard panels
 

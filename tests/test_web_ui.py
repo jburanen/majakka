@@ -72,6 +72,7 @@ def test_each_user_has_their_own_order_of_the_sidebar(setup_client: TestClient) 
     login(client, "reader", READER_PASSWORD)  # read-only is enough
     own = [
         "/plugins/apt",
+        "/plugins/namecheap",
         "/plugins/proxmox",
         "/plugins/msft_dhcp",
         "/plugins/msft_dns",

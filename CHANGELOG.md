@@ -10,6 +10,29 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.1.68] - 2026-12-22
+
+### Added
+- [modular:namecheap] 0.1.0: a new core plugin, **Namecheap DNS**, that shows, adds, changes and removes the public DNS
+  records of the domains in a Namecheap account over its API, of all types (A, AAAA, ALIAS, CAA, CNAME, MX, MXE, NS,
+  TXT, and the redirects URL, URL301 and FRAME). It uses no hosts. A setup page walks you through turning API access
+  on, entering and saving the credentials, whitelisting Majakka's address, and testing them, in the sandbox first.
+  Because Namecheap's `setHosts` replaces all records of a domain, every change reads all records again, writes
+  nothing if they changed meanwhile or if anything in them is unknown, writes the whole list, and reads it back to
+  check. Each job's output has all records before and after. Adding and removing a record can be workflow steps.
+- [core] Plugin API 7.12: plugins can have secret settings, such as an API key. They are not in the database: each
+  plugin has a vault of its own (`/data/plugin-vault/<id>/`) with a key of its own, so only that plugin can read
+  them, with `ctx.secret(name)`. `ctx.save_setting_secret()` saves one, and a `Form` in a panel may have a one-line
+  `SECRET` field for that. `ctx.save_settings()` changes some of the other settings. The settings page shows whether a
+  secret is set, keeps it when left empty, and can clear it. Settings still cannot be SSH keys.
+- [core] Plugin API 7.12: `ctx.transports.open_web_api(name)` opens the HTTPS API of a public service by its DNS name,
+  for plugins that use no host. Its certificate must be one that the system trusts; addresses and names of local
+  networks are refused.
+
+### Changed
+- [core] Secret names that start with `plugin.` or `plugin-vault` are refused as credentials of hosts, and never
+  looked up as Docker secrets or variables.
+
 ## [0.1.67] - 2026-12-22
 
 ### Added

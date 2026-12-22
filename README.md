@@ -132,7 +132,6 @@ items are complete. Until then, changes are released as 0.1.x.
 | 💡 | modular | Nginx UI |
 | 💡 | modular | Docker |
 | 💡 | modular | Ubuntu |
-| 💡 | modular | Namecheap DNS |
 | 💡 | modular | Authentik |
 | 💡 | modular | Home Assistant |
 | 💡 | modular | GitHub |
