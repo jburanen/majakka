@@ -17,9 +17,11 @@
          data-width="{{ '%g' % width }}" data-height="{{ '%g' % height }}" data-usual="{{ '%g' % p.spec.width }} {{ '%g' % p.spec.height }}" data-refresh="{{ p.spec.refresh_seconds or '' }}"
          data-settings="{{ dict(placed.settings if placed else {}, **view) | tojson | forceescape }}" data-shares="{{ p.spec.shares | join(' ') }}"
          style="--w: {{ (width * 6) | round | int }}; --h: {{ (height * 6) | round | int }}" data-usual-title="{{ p.spec.title }}" aria-label="{{ title }}">
+  {# On the dashboard, the icon, title and name of a plugin's panel go to the page of the plugin. #}
+  {% set plugin_id = p.key.split('/')[0] %}{% set home = '/plugins/' ~ plugin_id if dashboard and not plugin_id.startswith('_') else '' %}
   <header class="panel-head">
-    <span class="panel-source" title="{{ p.source_name }}">{% if p.icon %}{{ plugin_shape(p.key.split('/')[0], p.icon) }}{% else %}{{ icon('lighthouse') }}{% endif %}</span>
-    <div class="panel-title"><h2>{{ title }}</h2>{% if by %}<small>{{ by }}</small>{% endif %}</div>
+    {% if home %}<a class="panel-source" href="{{ home }}" title="{{ p.source_name }}">{% else %}<span class="panel-source" title="{{ p.source_name }}">{% endif %}{% if p.icon %}{{ plugin_shape(plugin_id, p.icon) }}{% else %}{{ icon('lighthouse') }}{% endif %}{% if home %}</a>{% else %}</span>{% endif %}
+    <div class="panel-title">{% if home %}<h2><a href="{{ home }}">{{ title }}</a></h2>{% if by %}<small><a href="{{ home }}">{{ by }}</a></small>{% endif %}{% else %}<h2>{{ title }}</h2>{% if by %}<small>{{ by }}</small>{% endif %}{% endif %}</div>
     {% if add %}<button type="button" class="panel-add"{% if p.multiple %} data-multiple{% endif %}{% if add == 'added' %} disabled title="On your dashboard" aria-label="On your dashboard"{% else %} title="Add to dashboard" aria-label="Add to dashboard"{% endif %}>{{ icon('to_dashboard') }}{{ icon('check') }}</button>{% endif %}
     <button type="button" class="panel-remove" aria-label="Remove this panel" title="Remove">{{ icon('x') }}</button>
   </header>

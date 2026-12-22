@@ -265,6 +265,10 @@ tbody tr:has(.choose[aria-pressed=true]) { background: var(--hover); box-shadow:
 .editing .panel { border-style: dashed; border-color: var(--muted); }
 .editing .panel-head { cursor: grab; touch-action: none; user-select: none; }
 .panel-source { flex: none; line-height: 0; color: var(--muted); }
+/* On the dashboard they go to the page of the plugin: links that do not look like ones. Not while
+   the panels are arranged, as the header moves them then. */
+.panel-head a, .panel-head a:hover { color: inherit; text-decoration: none; }
+.editing .panel-head a { pointer-events: none; }
 .panel-source .icon { width: 1.4rem; height: 1.4rem; }
 /* The corner with edit, move and resize. */
 .panel-tools { position: absolute; right: 0; bottom: 0; display: flex; opacity: 0; border-radius: 6px 0 0; background: var(--panel); }
@@ -304,7 +308,14 @@ tbody tr:has(.choose[aria-pressed=true]) { background: var(--hover); box-shadow:
 .link-row [data-move-link] { margin: 0 -.35rem .75rem; padding: .15rem; line-height: 0; cursor: grab; touch-action: none; }
 .link-row.dragging { background: var(--hover); outline: 1px solid var(--accent); border-radius: 6px; }
 .link-row.dragging [data-move-link] { cursor: grabbing; }
-#panel-search { width: 18rem; max-width: 100%; margin-top: .75rem; }
+.picker-tools { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .75rem; margin-top: .75rem; }
+#panel-search { width: 18rem; max-width: 100%; }
+/* Which plugins' panels to show: an icon each, in the theme colour when on. */
+.picker-sources { display: flex; flex-wrap: wrap; gap: .35rem; }
+.picker-sources .source { display: inline-flex; padding: .4rem; background: none; color: var(--muted); border: 1px solid var(--line); }
+.picker-sources .source:hover { color: var(--fg); background: var(--hover); }
+.picker-sources .source[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); }
+.picker-sources .source .icon { width: 1.25rem; height: 1.25rem; }
 .picker { display: grid; grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr)); gap: .75rem; margin-top: .75rem; }
 .pick { display: flex; flex-direction: column; justify-content: flex-start; padding: .7rem .9rem; background: var(--bg); color: var(--fg); border: 1px solid var(--line); text-align: left; }
 .pick:hover:enabled { background: var(--hover); }

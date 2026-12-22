@@ -10,6 +10,17 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.1.72] - 2026-12-22
+
+### Added
+- [core] **Patches available** on the Hosts page: a ring of the hosts by how many updates they have available to
+  install, as in the Patches column. The five panels of the Hosts page fit on one row.
+- [core] Add a panel: buttons next to the search show only the panels of the plugins chosen, by their icon. The name
+  of the plugin shows when you point at one.
+
+### Changed
+- [core] On the dashboard, the title, icon and plugin name of a panel from a plugin link to the page of that plugin.
+
 ## [0.1.71] - 2026-12-22
 
 ### Added

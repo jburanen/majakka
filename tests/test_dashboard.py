@@ -237,7 +237,8 @@ def test_a_panel_more_than_once_with_its_own_settings(client: TestClient, demo: 
     page = save(critical, {"settings": {"tag": "lab", "gone": "x"}})
     assert "Dashboard saved." in page and _shown(client) == ["demo/group"] * 2
     grid = page.split('id="dashboard"')[1]
-    assert "<h2>Critical &lt;b&gt;</h2>" in grid and "<h2>Group</h2>" in grid
+    link = '<h2><a href="/plugins/demo">'
+    assert f"{link}Critical &lt;b&gt;</a></h2>" in grid and f"{link}Group</a></h2>" in grid
     assert "&#34;big&#34;: &#34;false&#34;" in grid and "gone" not in grid
     assert "Group: Tag: enter a value." in save({})
     assert "could not be saved" in save({"settings": {"tag": "x" * 501}})
@@ -593,8 +594,10 @@ def test_plugins_can_have_a_page_in_the_sidebar(client: TestClient, demo: DemoPl
     assert page.count('aria-current="page"') == 1  # and not Plugins too
     assert 'href="/plugins/demo" title="Demo plugin" aria-current="page"' in page
     assert 'data-short="demo">Demo plugin<' in page
-    assert "<small>Demo plugin</small>" not in page  # only on the dashboard
-    assert "<small>Demo plugin</small>" in client.get("/").text
+    assert (
+        "Demo plugin</a></small>" not in page and "<small>Demo plugin" not in page
+    )  # dashboard only
+    assert '<small><a href="/plugins/demo">Demo plugin</a></small>' in client.get("/").text
     # The icon of where a panel is from is on every page.
     source = page.split('<span class="panel-source" title="Demo plugin">')[1]
     assert ICON in source.split("</span>")[0]
@@ -865,12 +868,18 @@ def test_diagram_columns_follow_the_arrows_even_in_a_loop() -> None:
 
 # ------------------------------------------------------------------ Hosts page
 def test_panels_on_the_hosts_page(client: TestClient) -> None:
-    usual = ["_core/reachable", "_core/systems", "_core/plugin_use", "_core/important_cves"]
+    usual = [
+        "_core/reachable",
+        "_core/systems",
+        "_core/plugin_use",
+        "_core/patches",
+        "_core/important_cves",
+    ]
     html = client.get("/hosts").text
     assert _on_page(client, "/hosts") == usual and 'id="customize"' in html
     grid = html.split('id="dashboard"')[1]
     sizes = re.findall(r'data-width="(\S+)" data-height="(\S+)" data-usual="([^"]+)"', grid)
-    assert sizes == [("3", "2", "3 2")] + [("2.5", "2.5", "2.5 2.5")] * 3
+    assert sizes == [("2.66667", "2", "2.66667 2")] + [("2.33333", "2.5", "2.33333 2.5")] * 4
     assert 'data-fit-screen="hosts"' in html and "table-resize" in html
     assert 'data-add="_core/jobs"' not in html and 'class="panel-add"' in html
     assert _shown(client) == DEFAULT
@@ -879,8 +888,8 @@ def test_panels_on_the_hosts_page(client: TestClient) -> None:
         data = {"csrf": csrf_from(client, "/hosts"), "page": "_hosts", **form}
         return client.post(f"/dashboard/{what}", data=data)
 
-    moved = [usual[2], usual[0], usual[1], usual[3]]
-    order = {"places": "[2, 0, 1, 3]", "panels": json.dumps(moved), "new_rows": "[1]"}
+    moved = [usual[2], usual[0], usual[1], usual[3], usual[4]]
+    order = {"places": "[2, 0, 1, 3, 4]", "panels": json.dumps(moved), "new_rows": "[1]"}
     assert post("order", **order).status_code == 204
     assert post("size", place=0, panel=usual[2], width=6.5, height=4).status_code == 204
     assert _on_page(client, "/hosts") == moved
@@ -935,6 +944,7 @@ def test_what_the_panels_on_the_hosts_page_show(
 
     # Critical and High security updates together, by host, as the plugins reported them.
     assert "No plugin reports security updates yet." in panel("important_cves")
+    assert "No plugin reports updates yet." in panel("patches")
     reported = [
         {"data": {"updates": 9, "security.critical": 2, "security.high": 1}},
         {"data": {"updates": 3, "security.high": 1}},
@@ -946,6 +956,7 @@ def test_what_the_panels_on_the_hosts_page_show(
     ]
     monkeypatch.setattr(rt.inventory, "all", lambda: found)
     assert ring("important_cves") == {"d0": 3, "d1": 1}
+    assert ring("patches") == {"d0": 9, "d1": 3, "d2": 1}  # all updates, as in Patches
     monkeypatch.setattr(rt.inventory, "all", lambda: found[2:])
     assert "No host has Critical or High security updates." in panel("important_cves")
 
@@ -955,3 +966,24 @@ def test_what_the_panels_on_the_hosts_page_show(
     assert "critical" not in panel("reachable")
     hosts(up, up, plugins=[])  # all answer: nothing to mark
     assert "status ok" not in panel("reachable")
+
+
+def test_a_plugin_panel_links_to_its_plugin(client: TestClient) -> None:
+    assert _save(client, ("apt/pending", 4, 3), ("_core/jobs", 4, 3)).status_code == 200
+    page = client.get("/").text
+    head = page.split('data-panel="apt/pending"', 1)[1].split("</header>", 1)[0]
+    assert head.count('href="/plugins/apt"') == 3  # the icon, the title and the name of the plugin
+    core = page.split('data-panel="_core/jobs"', 1)[1].split("</header>", 1)[0]
+    assert "href=" not in core
+    plugin_page = client.get("/plugins/apt").text  # not on the page of the plugin itself
+    head = plugin_page.split('data-panel="apt/pending"', 1)[1].split("</header>", 1)[0]
+    assert 'href="/plugins/apt"' not in head
+
+
+def test_the_picker_filters_by_plugin(client: TestClient) -> None:
+    page = client.get("/").text
+    tools = page.split('class="picker-sources"', 1)[1].split("</div>", 1)[0]
+    sources = re.findall(r'data-source="([^"]+)" aria-pressed="false" title="([^"]+)"', tools)
+    names = dict(sources)
+    assert names["_core"] == "Majakka Core" and "apt" in names  # the name is the tooltip
+    assert re.search(r'data-add="apt/pending"[^>]* data-source="apt"', page)

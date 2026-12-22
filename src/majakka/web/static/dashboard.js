@@ -1169,11 +1169,23 @@
   const words = new Map(
     picks.map((b) => [b, [...b.querySelectorAll("strong, small, .help")].map((e) => e.textContent).join(" ").toLowerCase()]),
   );
-  search.addEventListener("input", () => {
+  // The buttons next to it show only the panels of the plugins that are on, or all if none is.
+  const sources = [...document.querySelectorAll(".picker-sources [data-source]")];
+  const filterPicks = () => {
     const wanted = search.value.toLowerCase().split(/\s+/);
-    for (const b of picks) b.hidden = !wanted.every((w) => words.get(b).includes(w));
+    const chosen = new Set(sources.filter((s) => s.getAttribute("aria-pressed") === "true").map((s) => s.dataset.source));
+    for (const b of picks) {
+      b.hidden = !wanted.every((w) => words.get(b).includes(w)) || (chosen.size > 0 && !chosen.has(b.dataset.source));
+    }
     document.getElementById("no-picks").hidden = picks.some((b) => !b.hidden);
-  });
+  };
+  search.addEventListener("input", filterPicks);
+  for (const s of sources) {
+    s.addEventListener("click", () => {
+      s.setAttribute("aria-pressed", s.getAttribute("aria-pressed") === "true" ? "false" : "true");
+      filterPicks();
+    });
+  }
   const startEditing = () => {
     saveNow();
     editing = true;
