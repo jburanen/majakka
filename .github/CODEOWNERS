@@ -1,0 +1,29 @@
+# Changes to these paths need the maintainer's review (with "Require review from Code
+# Owners" on in the main branch ruleset). They steer CI, the commit hooks and every
+# contributor's Claude Code, guard against leaks, or are the public plugin API.
+
+# Claude Code: instructions, permissions and the hooks that run on contributors' machines
+/CLAUDE.md                          @jburanen
+/.claude/                           @jburanen
+/.claudeignore                      @jburanen
+/scripts/claude_hooks/              @jburanen
+
+# Leak guards and repository rules
+/.gitignore                         @jburanen
+/.dockerignore                      @jburanen
+/.git-blocklist.example             @jburanen
+/.pre-commit-config.yaml            @jburanen
+/scripts/check_private_strings.py   @jburanen
+/.github/                           @jburanen
+/SECURITY.md                        @jburanen
+/CONTRIBUTING.md                    @jburanen
+
+# Build, dependencies and deployment
+/pyproject.toml                     @jburanen
+/Dockerfile                         @jburanen
+/deploy/                            @jburanen
+/scripts/deploy-dev.sh              @jburanen
+
+# Public plugin API and authentication
+/src/majakka/core/plugins/          @jburanen
+/src/majakka/core/auth/             @jburanen

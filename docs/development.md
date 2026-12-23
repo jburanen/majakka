@@ -2,6 +2,8 @@
 
 ## Local setup
 
+The rules for contributors are in [CONTRIBUTING.md](../CONTRIBUTING.md).
+
 ```sh
 python3.12 -m venv .venv
 . .venv/bin/activate            # Windows: .venv\Scripts\activate
