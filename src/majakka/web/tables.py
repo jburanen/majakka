@@ -47,12 +47,13 @@ def table_columns(
 
 
 def _centered(cell: Any) -> bool:
-    """Only a number, the circle or icon of a status, or a button that is on or off."""
+    """Only a number, the circle, symbol or icon of a status, or a button that is on or off."""
     if isinstance(cell, Button):
         return cell.on is not None
     if isinstance(cell, Cell):
         return (
             cell.dot
+            or bool(cell.symbol)
             or cell.icon
             or (
                 (cell.status is None or cell.filter is not None)
