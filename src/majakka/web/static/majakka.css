@@ -365,6 +365,7 @@ form.panel-fields:not(:has(> .field ~ .field .help)) > .field:first-child .help 
 .table-tools { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .75rem; margin-bottom: .5rem; }
 .table-tools input[type=search] { flex: 0 1 18rem; width: auto; }
 .table-tools .field { margin: 0; }
+.table-tools > select { flex: none; width: auto; max-width: 100%; }
 .table-tools .field label { display: flex; align-items: center; gap: .5rem; color: var(--muted); white-space: nowrap; }
 .table-tools .field input[type=text] { width: 14rem; }
 .tick { width: 2rem; }
@@ -558,6 +559,7 @@ button.power:disabled, .power.unavailable { opacity: .35; cursor: default; }
 button.link { background: none; color: var(--accent); padding: 0; text-decoration: underline; }
 button.choose { text-align: left; overflow-wrap: anywhere; }
 button.choose[aria-pressed=true] { color: var(--fg); font-weight: 600; text-decoration: none; }
+button.choose.muted:not([aria-pressed=true]) { color: var(--muted); text-decoration: none; }
 button.choose.warning, button.choose.critical { color: var(--warn); font-weight: 600; }
 /* On or off, see Pick in core/plugins/panels.py. */
 button.row-pick { --pick: var(--accent); border: 1px solid var(--pick); background: none; color: var(--pick); }
@@ -581,6 +583,13 @@ th, td { text-align: left; padding: .4rem .4rem; }
 .lines-2 tbody td { height: calc(2.9em + .8rem); }
 .cell-to { display: flex; align-items: center; gap: .2rem; white-space: nowrap; }
 .cell-to .icon { flex: none; width: 1em; height: 1em; color: var(--muted); stroke-width: 2.4; }
+/* Cell.below: the second line of a row, which may run on below the cells to its right. */
+tr:has(.cell-below) > td { vertical-align: top; }
+td:has(.cell-below) { position: relative; }
+.cell-below { position: absolute; left: .4rem; bottom: .4rem; max-width: 60vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: .8rem; }
+.cell-below-more { color: var(--accent); }
+.cell-info { display: inline-flex; vertical-align: -.15em; margin-left: .3rem; color: var(--muted); cursor: help; }
+.cell-info .icon { width: 1em; height: 1em; stroke-width: 2.4; }
 .cell-hint { margin-left: .35rem; color: var(--muted); font-size: .8rem; white-space: nowrap; }
 tr { border-bottom: 1px solid var(--line); }
 /* Columns that take no more width than their title and text need. */

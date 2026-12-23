@@ -185,7 +185,8 @@ class Cell(_Strict):
     meter: float | None = Field(default=None, ge=0, le=1)
     # A click on the text, or on the rest of its row if it has no other filter, sets this name in
     # ``view`` to ``value``, as with Filters. ``chosen``: that is the value now, so the row stands
-    # out. With a status, the text is in its colour.
+    # out. With a status, the text is in its colour; with ``muted``, grey and not underlined, for
+    # a row that is a filter more than the text is.
     filter: Id | None = None
     value: str = ""
     chosen: bool = False
@@ -196,13 +197,27 @@ class Cell(_Strict):
     # column sorts by the text first.
     to: str = Field(default="", max_length=200)
     to_href: Href | None = None
+    # An info icon (a circle with an i) right after the text, with this as its tooltip, such as
+    # advice about the value: "The name comes from the first service".
+    info: str = Field(default="", max_length=200)
+    # Small grey text on a second line, at the bottom of the row, such as what is in a project:
+    # "Running services: web, db". It may run on below the cells to its right, so the other
+    # cells of its row keep to the first line. Give the table ``lines=2``. Searched with the text.
+    below: str = Field(default="", max_length=300)
+    # More of that line, after a bar, in the theme colour: what needs attention, such as
+    # "Stopped or exited services: db".
+    below_more: str = Field(default="", max_length=300)
 
     @model_validator(mode="after")
     def _consistent(self) -> Cell:
-        if (self.hint or self.to) and (
+        if (self.hint or self.to or self.info or self.below) and (
             self.dot or self.icon or self.symbol or self.meter is not None
         ):
-            raise ValueError("a hint or a to is for a cell with a text")
+            raise ValueError("a hint, a to, an info or a below is for a cell with a text")
+        if self.below_more and not self.below:
+            raise ValueError("below_more follows below")
+        if self.below and self.to:
+            raise ValueError("a cell has a to or a below: both are on its second line")
         if self.to_href and not self.to:
             raise ValueError("to_href is the link of to")
         if (self.dot or self.icon) and (
@@ -351,6 +366,14 @@ class Table(_Strict):
     # Every row this many lines of text tall, also those with less in them, so that rows with
     # two lines, such as cells with ``to``, do not make the table uneven.
     lines: Literal[1, 2] = 1
+    # How it is sorted until a user sorts it: the title of a column after "+" (up) or "-" (down),
+    # such as "+State". Empty: in the order of ``rows``.
+    sort: str = Field(default="", max_length=81)
+    # What the table shows, chosen after its search and tools: fields of the type BOOL, buttons
+    # that are on or off as with Filters(buttons=True), or SELECT, a menu with its label as its
+    # name for screen readers. ``default`` is how they are now. Leave out the rows that they
+    # hide: panel_view() gets a BOOL as "true" or "false", and a SELECT as its chosen key.
+    filters: list[InputField] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def _rows_match(self) -> Table:
@@ -361,6 +384,12 @@ class Table(_Strict):
             raise ValueError(f"hidden has titles that are not in columns: {sorted(unknown)}")
         if unknown := set(self.fixed) - titles:
             raise ValueError(f"fixed has titles that are not in columns: {sorted(unknown)}")
+        if self.filters:
+            _check_inputs(self.filters)
+            if any(f.type not in (FieldType.BOOL, FieldType.SELECT) for f in self.filters):
+                raise ValueError("the filters of a table are of the type BOOL or SELECT")
+        if self.sort and (self.sort[:1] not in "+-" or self.sort[1:] not in titles):
+            raise ValueError("sort is + or - and the title of a column")
         if self.hidden and titles == set(self.hidden):
             raise ValueError("a table needs at least one column that is not hidden")
         grouped = [c for columns in self.groups.values() for c in columns]

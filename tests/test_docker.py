@@ -8,6 +8,7 @@ import json
 import re
 import shlex
 from datetime import UTC, datetime
+from html import unescape
 from typing import Any
 
 import pytest
@@ -15,15 +16,17 @@ from fastapi.testclient import TestClient
 from httpx import Response
 
 from conftest import csrf_from
-from majakka.core.models import Host
+from majakka.core.models import HealthStatus, Host
+from majakka.core.plugins import Cell
 from majakka.core.transport.base import CommandResult
-from majakka.plugins.docker import DockerPlugin, registry
+from majakka.plugins.docker import DockerPlugin, pages, registry
 from majakka.plugins.docker.compose import Compose, ComposeError, split_image
 from majakka.plugins.docker.envfile import EnvFile, masked
 from majakka.plugins.docker.lint import Level, findings, line_changes, standardize
 from majakka.plugins.docker.state import (
     PS_FORMAT,
     Project,
+    describe,
     differences,
     parse,
     parse_project,
@@ -178,6 +181,7 @@ def _ps(*rows: tuple[str, ...]) -> str:
     return "\n".join("\t".join(r) for r in rows)
 
 
+OLD = "sha256:" + "d" * 64
 CONTAINERS = _ps(
     (
         "a" * 64,
@@ -191,14 +195,16 @@ CONTAINERS = _ps(
         "/opt/web/compose.yaml",
         "2026-12-22",
     ),
-    ("b" * 64, "web-db-1", "postgres", "exited", "Exited (1) 1 hour ago", "", "web", "db", "", ""),
+    # Its image was pulled again since: docker ps names it by its id.
+    ("b" * 64, "web-db-1", OLD, "exited", "Exited (1) 1 hour ago", "", "web", "db", "", ""),
     ("c" * 64, "scratch", "alpine", "running", "Up 5 minutes", "", "", "", "", ""),
 )
 PROJECTS = json.dumps(
     [{"Name": "web", "Status": "running(1)", "ConfigFiles": "/opt/web/compose.yaml"}]
 )
 READ = (
-    f"@@version\n27.3.1\n@@compose\n2.29.7\n@@containers\n{CONTAINERS}\n@@projects\n{PROJECTS}\n"
+    f"@@version\n27.3.1\n@@compose\n2.29.7\n@@containers\n{CONTAINERS}\n"
+    f"@@images\n{'b' * 64}\tpostgres\n@@projects\n{PROJECTS}\n"
     "@@files\n/opt/web/compose.yaml\n/opt/idle/docker-compose.yml\n@@end\n"
 )
 
@@ -209,6 +215,10 @@ def test_a_host_is_read_from_what_docker_prints() -> None:
     assert [c.name for c in state.standalone] == ["scratch"]
     web = next(c for c in state.containers if c.name == "web-web-1")
     assert (web.name, web.ports, web.running) == ("web-web-1", "8080->80/tcp", True)
+    assert (web.image, web.outdated) == ("nginx:1.25", False)
+    # Named by the name it was created with, and older than the image of that name now.
+    db = next(c for c in state.containers if c.name == "web-db-1")
+    assert (db.image, db.image_id, db.outdated) == ("postgres", OLD, True)
     assert [(p.path, p.docker_name) for p in state.projects] == [
         ("/opt/idle/docker-compose.yml", ""),
         ("/opt/web/compose.yaml", "web"),
@@ -392,14 +402,123 @@ def test_the_main_page_lists_containers_and_projects(
     client: TestClient, docker: FakeDocker
 ) -> None:
     assert client.get("/plugins/docker").status_code == 200
-    assert "Running" in _panel(client, "overview")
+    # At first every container; a menu next to the search chooses which.
     containers = _panel(client, "containers")
     assert "web-web-1" in containers and "scratch" in containers
-    assert "web-db-1" not in _panel(client, "containers", only="running")
+    assert OLD not in containers
+    assert "Runs an older image: postgres is now another one" in containers
+    menu = re.search(r'<select data-filter="only" aria-label="Show">(.*?)</select>', containers)
+    assert menu, containers
+    choices = re.findall(r'<option value="(\w*)"( selected)?>([^<]+)</option>', menu[1])
+    assert choices == [
+        ("", " selected", "All containers (3)"),
+        ("running", "", "Running (2)"),
+        ("standalone", "", "Not in a project (1)"),
+    ], choices
     standalone = _panel(client, "containers", only="standalone")
     assert "scratch" in standalone and "web-web-1" not in standalone
+    # A click on the row of a project shows only its containers, and a second click all.
     projects = _panel(client, "projects")
-    assert "/plugins/docker/pages/project?host=t1" in projects and "web, db" in projects
+    key = "/opt/web/compose.yaml on t1"
+    assert f'data-choose="project" value="{key}" aria-pressed="false"' in projects
+    assert 'class="link choose muted"' in projects
+    only = _panel(client, "containers", project=key)
+    assert "web-web-1" in only and "scratch" not in only and "Only the project web" in only
+    assert "All containers (2)" in only
+    chosen = _panel(client, "projects", project=key)
+    assert 'data-choose="project" value="all" aria-pressed="true"' in chosen
+    assert "web-db-1" not in _panel(client, "containers", only="running")
+    projects = _panel(client, "projects")
+    assert "/plugins/docker/pages/project?host=t1" in projects
+    # web has no name in its file: an info icon says so. Its path is the folder, not the file.
+    assert 'class="cell-info"' in projects and "has no name" in projects
+    assert ">/opt/web<" in projects and "compose.yaml<" not in projects
+    assert 'class="star"' in projects  # favorites
+    # db has exited
+    assert (
+        '>Running services: web | <span class="cell-below-more">Stopped or exited services: db'
+        in projects
+    )
+    # Project first, which it is sorted by until someone sorts it otherwise, then State.
+    assert re.search(r'aria-sort="ascending"><button[^>]*data-sort="Project"', projects)
+    titles = re.findall(r'data-sort="([^"]+)"', projects)
+    assert titles[:5] == ["Project", "State", "Svcs", "Nets", "Vols"], titles
+    assert "Add a compose file" not in projects
+    # At first only the projects that run: idle is not running.
+    assert "/opt/idle" not in projects
+    assert 'data-filter="running" checked>Running (1)' in projects
+    assert 'data-filter="stopped">Not running (1)' in projects
+    stopped = _panel(client, "projects", running="false", stopped="true")
+    assert "/opt/idle" in stopped and ">/opt/web<" not in stopped
+    assert "Start (docker compose up -d)" in stopped
+    both = _panel(client, "projects", stopped="true")
+    assert "/opt/idle" in both and ">/opt/web<" in both
+    # One power button each: down for web, which runs, and up for idle.
+    assert both.count('data-action="up"') == 1 and both.count('data-action="down"') == 1
+    none = _panel(client, "projects", running="false")
+    assert "No project here is in the state" in none and 'data-filter="running"' in none
+    # The rest of the table stays: its search and its columns, with the message in it.
+    assert 'type="search"' in none and 'data-sort="Project"' in none
+    assert "runs as" not in projects
+
+
+def test_each_host_has_settings_on_its_page(client: TestClient, docker: FakeDocker) -> None:
+    assert 'href="/plugins/docker/hosts/t1"' in _panel(client, "projects")
+    assert client.get("/plugins/docker/hosts/t1").status_code == 200
+    form = _panel(client, "host_settings", host="t1")
+    assert "/opt, /srv" in form and "Preferred project folder" in form
+    assert 'data-field="skip_hidden" checked' in form
+    body = _press(
+        client,
+        "host_settings",
+        "host_settings",
+        host="t1",
+        folders="/srv/stacks, /home/me/.stacks",
+        skip_hidden="false",
+        preferred="/srv/stacks",
+    )
+    assert body["ok"] and body["toast"]["job"], body
+    _settle(client)
+    read = next(c for c in reversed(docker.ran) if "echo @@version" in c)
+    assert "for d in /srv/stacks /home/me/.stacks;" in read and "-prune" not in read
+    assert "-maxdepth 2" in read
+    form = _panel(client, "host_settings", host="t1")
+    assert (
+        "/srv/stacks, /home/me/.stacks" in form and 'data-field="skip_hidden" checked' not in form
+    )
+    for bad in ({"folders": "relative/path"}, {"folders": "/a", "preferred": "/x/../etc"}):
+        body = _press(client, "host_settings", "host_settings", host="t1", **bad)
+        assert not body["ok"] and "full path" in body["toast"]["message"]
+
+
+def test_rings_of_what_runs_by_host_filter_the_tables(
+    client: TestClient, docker: FakeDocker
+) -> None:
+    for ring, count in (("projects_ring", 1), ("containers_ring", 2), ("standalone_ring", 1)):
+        chart = re.search(r'data-chart="([^"]+)"', _panel(client, ring))
+        assert chart, ring
+        data = json.loads(unescape(chart[1]))
+        assert (data["kind"], data["filter"], data["keys"]) == ("ring", "on", ["t1"])
+        assert data["series"][0]["values"] == [count]
+    plugin = _plugin(client)
+    t1 = _t1(client)
+    other = t1.model_copy(update={"id": "t2", "name": "t2.example.lan"})
+    known = [(t1, plugin._state(t1)), (other, plugin._state(t1))]
+    assert [h.id for h, _ in pages.chosen_hosts(known, {"on": "t2"})] == ["t2"]
+    assert len(pages.chosen_hosts(known, {})) == 2
+    assert len(pages.chosen_hosts(known, {"on": "gone"})) == 2  # not there any more: all
+    assert "web-web-1" in _panel(client, "containers", on="t1", only="")
+
+
+def test_counts_of_a_project_and_the_info_of_a_cell() -> None:
+    project = Project(path="/opt/web/compose.yaml")
+    describe(project, WEB + "networks:\n  edge:\n")
+    assert (len(project.services), project.networks, project.volumes) == (2, 1, 1)
+    describe(project, WEB.replace("    depends_on:", "    networks: [edge]\n    depends_on:"))
+    assert project.networks == 2  # edge, and default for db
+    assert Cell(text="web", info="Advice").info == "Advice"
+    with pytest.raises(ValueError, match="info"):
+        Cell(text="web", info="Advice", dot=True, status=HealthStatus.OK)
 
 
 def test_the_page_of_a_project(client: TestClient, docker: FakeDocker) -> None:
@@ -493,7 +612,8 @@ def test_the_standard_layout_is_shown_first_and_applied_on_request(
 
 
 def test_buttons_start_jobs(client: TestClient, docker: FakeDocker) -> None:
-    body = _press(client, "containers", "stop", selected="web-web-1 on t1")
+    # A container of a project stops with compose, by its service; others with docker.
+    body = _press(client, "containers", "stop", selected="web-web-1 on t1\nscratch on t1")
     assert body["ok"] and body["toast"]["job"]
     body = _press(client, "projects", "pull", **WHERE)
     assert body["ok"]
@@ -501,10 +621,19 @@ def test_buttons_start_jobs(client: TestClient, docker: FakeDocker) -> None:
     assert body["ok"]
     _settle(client)
     ran = "\n".join(docker.ran)
-    assert "docker stop web-web-1" in ran
+    assert "docker compose -f /opt/web/compose.yaml -p web stop web && docker stop scratch" in ran
+    assert "docker stop web-web-1" not in ran
     assert "docker compose -f /opt/web/compose.yaml -p web pull" in ran
     assert "-p web down" in ran and "-p shop up -d" in ran
     assert "\nname: shop\n" in docker.files["/opt/web/compose.yaml"]
+    body = _press(client, "project", "options", **WHERE, up="attached")
+    assert body["ok"], body
+    _open_project(client)
+    assert "Start (docker compose up), and recreate" in _panel(client, "project", **WHERE)
+    assert _press(client, "projects", "up", **WHERE)["ok"]
+    _settle(client)
+    assert any(c.endswith(" up 2>&1") for c in docker.ran)  # in the foreground
+    assert not _press(client, "project", "options", **WHERE, up="sideways")["ok"]
     body = _press(client, "containers", "logs", selected="scratch on t1")
     assert body["ok"]
     body = _press(client, "containers", "remove", selected="x; rm -rf / on t1")
@@ -518,7 +647,7 @@ def test_readers_see_the_pages_but_cannot_change_anything(
 
     client.post("/logout", data={"csrf": csrf_from(client, "/hosts")})
     login(client, "reader", READER_PASSWORD)
-    assert "web-web-1" in _panel(client, "containers")
+    assert "web-web-1" in _panel(client, "containers", only="")
     data = {"csrf": csrf_from(client, "/hosts"), "params": json.dumps(WHERE)}
     r = client.post("/dashboard/panels/docker/projects/actions/up", data=data)
     assert r.status_code == 403

@@ -15,7 +15,7 @@ from pydantic import ValidationError
 
 from conftest import ADMIN_PASSWORD, READER_PASSWORD, csrf_from, login
 from majakka.core.models import HealthStatus
-from majakka.core.plugins import Cell, Table
+from majakka.core.plugins import Cell, FieldType, InputField, Table
 from majakka.web import WEB_DIR
 from majakka.web.tables import MAX_PLACE, column_groups, column_looks, table_columns, table_page
 
@@ -85,6 +85,26 @@ def test_sort_by_any_column() -> None:
     assert order([2, 1, 2, 1], "+It") == "bdac" and order([2, 1, 2, 1], "-It") == "acbd"
     for wrong in ("", "It", "+", "+Nope", "*It"):
         assert order([2, 1, 4, 3], wrong) == "abcd"
+
+
+def test_a_table_can_be_sorted_by_a_column_at_first() -> None:
+    table = Table(columns=["Name", "It"], rows=[["a", 2], ["b", 1], ["c", 3]], sort="-It")
+    assert [r[0] for _, r in table_page(table, 0, {}).rows] == ["c", "a", "b"]
+    assert table_page(table, 0, {}).sort == "-It"
+    chosen = table_page(table, 0, {"sort.0": "+Name"})  # what users choose comes first
+    assert [r[0] for _, r in chosen.rows] == ["a", "b", "c"]
+    assert [r[0] for _, r in table_page(table, 0, {}, saved_sort="+It").rows] == ["b", "a", "c"]
+    for wrong in ("It", "+Nope", "*It"):
+        with pytest.raises(ValidationError, match="sort"):
+            Table(columns=["Name", "It"], rows=[], sort=wrong)
+
+
+def test_the_filters_of_a_table_are_on_or_off_or_a_menu() -> None:
+    on = InputField(name="running", label="Running", type=FieldType.BOOL, default=True)
+    menu = InputField(name="only", label="Show", type=FieldType.SELECT, choices={"": "A"})
+    assert Table(columns=["A"], rows=[], filters=[on, menu]).filters == [on, menu]
+    with pytest.raises(ValidationError, match="BOOL or SELECT"):
+        Table(columns=["A"], rows=[], filters=[InputField(name="q", label="Q")])
 
 
 def test_sorting_comes_before_the_pages(client: TestClient) -> None:

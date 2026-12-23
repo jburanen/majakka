@@ -196,6 +196,7 @@ class Service:
     env_files: list[str] = field(default_factory=list)
     depends_on: list[str] = field(default_factory=list)
     networks: list[str] = field(default_factory=list)
+    network_mode: str = ""
     command: str = ""
 
 
@@ -256,6 +257,7 @@ class Compose:
             env_files=names(raw.get("env_file")),
             depends_on=names(raw.get("depends_on")),
             networks=names(raw.get("networks")),
+            network_mode=_text(raw.get("network_mode")),
             command=" ".join(map(_text, command)) if isinstance(command, list) else _text(command),
         )
 
@@ -266,6 +268,17 @@ class Compose:
     def top(self, key: str) -> list[str]:
         """The names under a top-level key, such as volumes or networks."""
         return names(self.data.get(key))
+
+    def networks_used(self) -> list[str]:
+        """The networks that the services are on: those they name, and "default" for a service
+        that names none, as compose then puts it on the default network of the project."""
+        used: dict[str, None] = {}
+        for s in self.all_services():
+            if s.network_mode:
+                continue
+            for n in s.networks or ["default"]:
+                used[n] = None
+        return list(used)
 
     def env_files(self) -> list[str]:
         """Every env_file of every service, once, in the order they come."""

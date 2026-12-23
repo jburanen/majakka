@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from typing import Any
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 
 from majakka.core.models import HealthStatus, Host
 from majakka.core.plugins import (
@@ -12,6 +12,7 @@ from majakka.core.plugins import (
     Button,
     Buttons,
     Cell,
+    Chart,
     Diagram,
     Edge,
     FieldType,
@@ -20,22 +21,23 @@ from majakka.core.plugins import (
     InputField,
     Node,
     PanelContent,
+    Series,
     Stat,
     Stats,
     Table,
     Text,
+    chosen_keys,
 )
 
 from .compose import RESTART, Service, split_image
 from .envfile import EnvFile, masked
 from .lint import Finding, Level, line_changes
-from .state import Container, HostState, Project, ProjectView, differences
+from .state import Container, HostSettings, HostState, Project, ProjectView, differences
 
-ON = " on "  # between a container and the id of its host, in what a user selects
 OTHER = "_other"  # the choice of a tag that is not in the list
 DOTENV = ".env"
 Known = Sequence[tuple[Host, HostState | None]]
-Row = list[Cell | Button | str]
+Row = list[Cell | Button | str | int]
 OK, WARNING, CRITICAL, UNKNOWN = (
     HealthStatus.OK,
     HealthStatus.WARNING,
@@ -63,6 +65,48 @@ def service_href(host: Host, project: Project, service: str) -> str:
 
 def layout_href(host: Host, project: Project) -> str:
     return _page("layout", host=host.id, path=project.path, project=project.title)
+
+
+def host_href(host: Host) -> str:
+    return f"/plugins/docker/hosts/{quote(host.id, safe='')}"
+
+
+def _host(host: Host) -> Cell:
+    """A link to the page of the host in this plugin, with its settings."""
+    return Cell(text=host.name, href=host_href(host))
+
+
+def host_settings(host: Host, settings: HostSettings) -> PanelContent:
+    fields = [
+        InputField(
+            name="folders",
+            label="Folders with compose files",
+            default=settings.folders,
+            placeholder="/opt, /srv",
+            max_length=2000,
+            help="Separated by commas. Majakka looks for compose.yaml and docker-compose.yml in "
+            "these folders and one level of folders in them, such as /opt/web/compose.yaml, next "
+            "to the projects that Docker knows.",
+        ),
+        InputField(
+            name="preferred",
+            label="Preferred project folder",
+            default=settings.preferred,
+            placeholder="/opt/stacks",
+            max_length=500,
+            help="Where the projects of this host should be. Kept for now: later, Majakka can move "
+            "projects that are elsewhere into it.",
+        ),
+        InputField(
+            name="skip_hidden",
+            label="Ignore hidden folders",
+            type=FieldType.BOOL,
+            default=settings.skip_hidden,
+            help="Leave out folders whose names start with a dot, such as .git or .trash.",
+        ),
+    ]
+    button = Button(action="host_settings", label="Save", params={"host": host.id})
+    return PanelContent(blocks=[Form(fields=fields, button=button)])
 
 
 def no_hosts() -> PanelContent:
@@ -102,34 +146,82 @@ def _problems(known: Known, errors: dict[str, str]) -> list[Block]:
 
 
 # ------------------------------------------------------------------ the main page
-def overview(known: Known, errors: dict[str, str]) -> PanelContent:
-    states = [s for _, s in known if s]
-    containers = [c for s in states for c in s.containers]
-    running = sum(c.running for c in containers)
-    failing = sum(_state_status(c) is CRITICAL for c in containers)
-    projects = sum(len(s.projects) for s in states)
-    stats = [
-        Stat(label="Hosts", value=len(known)),
-        Stat(label="Running", value=running, status=OK if running else None),
-        Stat(label="Stopped", value=len(containers) - running),
-        Stat(label="Projects", value=projects),
-    ]
-    if failing:
-        stats.append(Stat(label="Failing", value=failing, status=CRITICAL))
-    blocks: list[Block] = [Stats(items=stats), *_problems(known, errors)]
-    blocks.append(Buttons(items=[_refresh(known)]))
-    return PanelContent(blocks=blocks)
+ON = " on "  # between a container or project and the id of its host, in what a user selects
+HOST = "on"  # the name in the view that the rings set, and that the tables follow
+PROJECT = "project"  # in view: the key of the project whose containers the table shows
+ALL = "all"  # in view: no project chosen
+RINGS = {
+    "projects": ("projects", "running projects"),
+    "containers": ("containers", "running containers"),
+    "standalone": ("containers", "running containers outside projects"),
+}
 
 
-def containers(known: Known, errors: dict[str, str], only: str) -> PanelContent:
+def chosen_hosts(known: Known, view: dict[str, str]) -> Known:
+    """The hosts that a user chose in a ring, or all."""
+    chosen = chosen_keys(view.get(HOST, ""), [h.id for h, _ in known])
+    return [(h, s) for h, s in known if chosen is None or h.id in chosen]
+
+
+def _running(state: HostState, by: str) -> int:
+    if by == "projects":
+        return sum(any(c.running for c in state.containers_of(p)) for p in state.projects)
+    if by == "standalone":
+        return sum(c.running for c in state.standalone)
+    return sum(c.running for c in state.containers)
+
+
+def ring(known: Known, by: str) -> PanelContent:
+    """What runs, by host: projects, containers, or containers that are in no project. A click on
+    a host shows only that host in the tables."""
+    counts = sorted(
+        ((h, _running(s, by)) for h, s in known if s), key=lambda x: (-x[1], x[0].name.lower())
+    )
+    if not counts:
+        return PanelContent(blocks=[Text(text="Nothing read yet.", hint=True)])
+    unit, what = RINGS[by]
+    if not any(n for _, n in counts):
+        return PanelContent(blocks=[Text(text=f"No {what}.", hint=True)])
+    chart = Chart(
+        kind="ring",
+        title="",
+        unit=unit,
+        labels=[h.name for h, _ in counts],
+        keys=[h.id for h, _ in counts],
+        filter=HOST,
+        series=[Series(name=what.capitalize(), values=[n for _, n in counts])],
+    )
+    return PanelContent(blocks=[chart])
+
+
+STANDALONE = "standalone"  # containers not in a compose project
+
+
+def _title_of(known: Known, key: str) -> str:
+    for host, state in known:
+        for p in state.projects if state else []:
+            if project_key(host, p) == key:
+                return p.title
+    return "chosen"
+
+
+def containers(known: Known, errors: dict[str, str], only: str, chosen: str = ALL) -> PanelContent:
     rows: list[Row] = []
     keys: list[str] = []
     stopped: list[str] = []
+    counts = {"": 0, "running": 0, STANDALONE: 0}  # on the hosts shown
     for host, state in known:
         if state is None:
             continue
         for c in state.containers:
-            if (only == "running" and not c.running) or (only == "standalone" and c.project):
+            if chosen != ALL:
+                of = state.project_of(c)
+                if of is None or project_key(host, of) != chosen:
+                    continue
+            counts[""] += 1
+            counts["running"] += c.running
+            counts[STANDALONE] += not c.project
+            if (only == "running" and not c.running) or (only == STANDALONE and c.project):
                 continue
             key = f"{c.name}{ON}{host.id}"
             project = state.project_of(c)
@@ -137,12 +229,20 @@ def containers(known: Known, errors: dict[str, str], only: str) -> PanelContent:
                 [
                     Cell(text=c.status or c.state, status=_state_status(c), dot=True),
                     Cell(text=c.name, hint=c.service if c.service and c.service != c.name else ""),
-                    c.image,
+                    Cell(
+                        text=c.image,
+                        status=HealthStatus.WARNING,
+                        info=f"Runs an older image: {c.image} is now another one, after a pull "
+                        f"or a build. Create the container again to use it (up, for a project). "
+                        f"It runs {c.image_id[:19]}.",
+                    )
+                    if c.outdated
+                    else c.image,
                     c.ports,
                     Cell(text=project.title, href=project_href(host, project))
                     if project
                     else Cell(text=c.project or "-", muted=not c.project),
-                    host.name,
+                    _host(host),
                     Button(
                         action="stop" if c.running else "start",
                         label="Stop" if c.running else "Start",
@@ -163,35 +263,30 @@ def containers(known: Known, errors: dict[str, str], only: str) -> PanelContent:
             keys.append(key)
             if not c.running:
                 stopped.append(key)
+    names = {"": "All containers", "running": "Running", STANDALONE: "Not in a project"}
     blocks: list[Block] = [*_problems(known, errors)]
-    blocks.append(
-        Filters(
-            fields=[
-                InputField(
-                    name="only",
-                    label="Show",
-                    type=FieldType.SELECT,
-                    choices={
-                        "": "All containers",
-                        "running": "Running",
-                        "standalone": "Not in a project",
-                    },
-                    default=only,
-                    narrow=True,
-                )
-            ]
-        )
-    )
     blocks.append(
         Table(
             columns=["", "Container", "Image", "Ports", "Project", "Host", "", "", ""],
-            fixed=["Host"],
+            fixed=["Container", "Image", "Project", "Host"],
             rows=rows,
             keys=keys,
             search=True,
             page_size=50,
-            empty="No containers.",
+            empty="No container here is of the kind chosen." if counts[""] else "No containers.",
+            note=f"Only the project {_title_of(known, chosen)}: click its row again for all."
+            if chosen != ALL
+            else "",
             tools=[_refresh(known)],
+            filters=[
+                InputField(
+                    name="only",
+                    label="Show",
+                    type=FieldType.SELECT,
+                    choices={k: f"{v} ({counts[k]})" for k, v in names.items()},
+                    default=only if only in names else "",
+                )
+            ],
             select=[
                 Button(action="start", label="Start", icon="run"),
                 Button(action="stop", label="Stop", icon="stop", confirm="Stop these containers?"),
@@ -221,30 +316,91 @@ def _project_status(project: Project, state: HostState) -> Cell:
     return Cell(text=f"{len(running)} of {total} running", status=status, dot=True)
 
 
-def projects(known: Known, errors: dict[str, str]) -> PanelContent:
+DERIVED = (
+    "The compose file has no name, so this is its first service. Rename the project to write a "
+    "name to the file."
+)
+
+
+UP = {
+    "detached": "docker compose up -d: in the background",
+    "attached": "docker compose up: in the foreground",
+}
+
+
+def project_key(host: Host, project: Project) -> str:
+    return f"{project.path}{ON}{host.id}"
+
+
+def _start(attached: bool) -> str:
+    return f"Start (docker compose up{'' if attached else ' -d'})"
+
+
+def _in_file_order(project: Project, names: set[str]) -> list[str]:
+    ordered = [s for s in project.services if s in names]
+    return ordered + sorted(names - set(ordered))  # no longer in the file
+
+
+def _running_services(project: Project, state: HostState) -> tuple[str, str]:
+    """The second line of a project: its services that run, and those whose containers are all
+    stopped or exited, in the order of the file. Services without a container are in neither."""
+    containers = state.containers_of(project)
+    running = {c.service for c in containers if c.running}
+    stopped = {c.service for c in containers if not c.running} - running
+    text = f"Running services: {', '.join(_in_file_order(project, running)) or 'none'}"
+    more = f"Stopped or exited services: {', '.join(_in_file_order(project, stopped))}"
+    return text, more if stopped else ""
+
+
+def projects(
+    known: Known, errors: dict[str, str], attached: set[str], view: dict[str, str]
+) -> PanelContent:
+    show_running = view.get("running", "true") != "false"  # at first, only those that run
+    chosen = view.get(PROJECT, ALL)
+    show_stopped = view.get("stopped", "false") == "true"
     rows: list[Row] = []
+    keys: list[str] = []
+    counts = {True: 0, False: 0}  # projects that run, and that don't, on the hosts shown
     for host, state in known:
         if state is None:
             continue
         for p in state.projects:
             params = {"host": host.id, "path": p.path}
+            key = project_key(host, p)
             running = any(c.running for c in state.containers_of(p))
+            counts[running] += 1
+            if not (show_running if running else show_stopped):
+                continue
+            derived = bool(p.name) and not p.named and not p.error
+            below, below_more = ("", "") if p.error else _running_services(p, state)
             rows.append(
                 [
-                    _project_status(p, state),
                     Cell(
                         text=p.title,
                         href=project_href(host, p),
-                        hint=f"runs as {p.docker_name}"
-                        if p.docker_name and p.docker_name != p.title
-                        else "",
+                        info=DERIVED if derived else "",
+                        below=below,
+                        below_more=below_more,
                     ),
-                    ", ".join(p.services) or "-",
-                    Cell(text=p.path, muted=True),
-                    host.name,
+                    _project_status(p, state),
+                    len(p.services),
+                    p.networks,
+                    p.volumes,
+                    # A click on the row, but not on its links or buttons, shows only the
+                    # containers of the project, and a second click all of them again.
+                    Cell(
+                        text=p.directory,
+                        muted=True,
+                        filter=PROJECT,
+                        value=ALL if key == chosen else key,
+                        chosen=key == chosen,
+                    ),
+                    _host(host),
                     Button(
                         action="down" if running else "up",
-                        label="Stop and remove the containers (down)" if running else "Start (up)",
+                        label="Stop and remove the containers (down)"
+                        if running
+                        else _start(project_key(host, p) in attached),
                         icon="power",
                         on=running,
                         params=params,
@@ -259,48 +415,51 @@ def projects(known: Known, errors: dict[str, str]) -> PanelContent:
                     ),
                 ]
             )
+            keys.append(key)
     blocks: list[Block] = [
         Table(
-            columns=["", "Project", "Services", "Compose file", "Host", "", ""],
-            fixed=["Host"],
-            hidden=["Compose file"],
+            columns=[
+                *("Project", "State", "Svcs", "Nets", "Vols", "Project path", "Host"),
+                *("", ""),
+            ],
+            fixed=["Project", "State", "Svcs", "Nets", "Vols", "Host"],
+            sort="+Project",  # running first, then stopped, then partly running and failing
             rows=rows,
+            keys=keys,
+            favorites=True,
+            lines=2,
             search=True,
             page_size=50,
-            empty="No compose projects. Docker knows none, and none are in the folders in the "
-            "settings of the plugin.",
+            empty="No project here is in the state that the buttons show."
+            if any(s and s.projects for _, s in known)
+            else "No compose projects. Docker knows none, and none are in the folders in the "
+            "settings of the hosts.",
             tools=[_refresh(known)],
+            filters=[
+                InputField(
+                    name="running",
+                    label=f"Running ({counts[True]})",
+                    type=FieldType.BOOL,
+                    default=show_running,
+                    help="Projects with a container that runs",
+                ),
+                InputField(
+                    name="stopped",
+                    label=f"Not running ({counts[False]})",
+                    type=FieldType.BOOL,
+                    default=show_stopped,
+                    help="Projects without a container that runs",
+                ),
+            ],
         )
     ]
-    hosts = {h.id: h.name for h, _ in known}
-    if hosts:
-        blocks.append(
-            Form(
-                fields=[
-                    InputField(
-                        name="host",
-                        label="Host",
-                        type=FieldType.SELECT,
-                        choices=hosts,
-                        default=next(iter(hosts)),
-                        narrow=True,
-                    ),
-                    InputField(
-                        name="path",
-                        label="Add a compose file",
-                        placeholder="/opt/stacks/web/compose.yaml",
-                        max_length=1000,
-                        required=True,
-                    ),
-                ],
-                button=Button(action="add_path", label="Add", icon="add"),
-            )
-        )
     return PanelContent(blocks=blocks)
 
 
 # ------------------------------------------------------------------ the page of a project
-def summary(host: Host, project: Project, view: ProjectView, state: HostState) -> PanelContent:
+def summary(
+    host: Host, project: Project, view: ProjectView, state: HostState, attached: bool
+) -> PanelContent:
     params = {"host": host.id, "path": project.path}
     running = [c for c in state.containers_of(project) if c.running]
     stats = [
@@ -321,7 +480,7 @@ def summary(host: Host, project: Project, view: ProjectView, state: HostState) -
         blocks.append(Text(text=view.error, status=CRITICAL))
     if view.config_error:
         blocks.append(Text(text=f"docker compose config: {view.config_error}", status=WARNING))
-    up_label = "Start, and recreate what changed (up)"
+    up_label = f"{_start(attached)}, and recreate what changed"
     blocks.append(
         Buttons(
             items=[
@@ -384,6 +543,22 @@ def summary(host: Host, project: Project, view: ProjectView, state: HostState) -
                 ),
             )
         )
+    blocks.append(
+        Form(
+            fields=[
+                InputField(
+                    name="up",
+                    label="Starting",
+                    type=FieldType.SELECT,
+                    choices=UP,
+                    default="attached" if attached else "detached",
+                    help="What the power button and Start run. In the foreground, the job shows "
+                    "what the containers write and lasts as long as they run, up to 30 minutes.",
+                )
+            ],
+            button=Button(action="options", label="Save", params=params),
+        )
+    )
     return PanelContent(blocks=blocks, title=f"Project {project.title}")
 
 

@@ -5,9 +5,9 @@
 {% macro mark(status, text) %}<span class="status {{ status.value }}">{{ icon(status_icons[status.value]) }}{{ text }}</span>{% endmacro %}
 {% macro target(href, window=False) %}{% if not href.startswith('/') %} target="_blank" rel="noopener"{% if window %} data-window{% endif %}{% endif %}{% endmacro %}
 {% macro linked(href, text, window=False) %}{% if href %}<a href="{{ href }}"{{ target(href, window) }}>{{ text }}</a>{% else %}{{ text }}{% endif %}{% endmacro %}
-{# Cell.hint, small and grey after the rest, and Cell.to, on a line of its own after an arrow. #}
-{% macro more(c) %}{% if c.hint %} <small class="cell-hint">{{ c.hint }}</small>{% endif %}{% if c.to %}<span class="cell-to">{{ icon('turn') }}{{ linked(c.to_href, c.to) }}</span>{% endif %}{% endmacro %}
-{% macro words(c) %}{% if c.filter %}<button type="button" class="link choose{% if c.status %} {{ c.status.value }}{% endif %}" data-choose="{{ c.filter }}" value="{{ c.value }}" aria-pressed="{{ 'true' if c.chosen else 'false' }}">{{ c.text }}</button>{% elif c.status %}{{ mark(c.status, linked(c.href, c.text, c.window)) }}{% else %}{{ linked(c.href, c.text, c.window) }}{% endif %}{% if c.note %} {{ c.note }}{% endif %}{{ more(c) }}{% endmacro %}
+{# Cell.info, an icon with a tooltip; Cell.hint, small and grey after the rest; and Cell.to, on a line of its own after an arrow. #}
+{% macro more(c) %}{% if c.info %}<span class="cell-info" role="img" title="{{ c.info }}" aria-label="{{ c.info }}">{{ icon('info') }}</span>{% endif %}{% if c.hint %} <small class="cell-hint">{{ c.hint }}</small>{% endif %}{% if c.to %}<span class="cell-to">{{ icon('turn') }}{{ linked(c.to_href, c.to) }}</span>{% endif %}{% if c.below %}<span class="cell-below" title="{{ c.below }}{{ ' | ' ~ c.below_more if c.below_more }}">{{ c.below }}{% if c.below_more %} | <span class="cell-below-more">{{ c.below_more }}</span>{% endif %}</span>{% endif %}{% endmacro %}
+{% macro words(c) %}{% if c.filter %}<button type="button" class="link choose{% if c.status %} {{ c.status.value }}{% elif c.muted %} muted{% endif %}" data-choose="{{ c.filter }}" value="{{ c.value }}" aria-pressed="{{ 'true' if c.chosen else 'false' }}">{{ c.text }}</button>{% elif c.status %}{{ mark(c.status, linked(c.href, c.text, c.window)) }}{% else %}{{ linked(c.href, c.text, c.window) }}{% endif %}{% if c.note %} {{ c.note }}{% endif %}{{ more(c) }}{% endmacro %}
 {% macro links(all) %}{% for x in all %}<span class="scored">{% if x.pill %}<span class="pill{% if x.status %} {{ x.status.value }}{% endif %}"{% if x.note %} title="{{ x.note }}"{% endif %}>{{ x.pill }}</span>{% endif %}{{ linked(x.href, x.text) }}</span>{% endfor %}{% endmacro %}
 {% macro cell(c) -%}
   {%- if c is none %}-
@@ -29,7 +29,7 @@
 {% macro button(x, number=None, type='button') %}{% set hint = (x.note ~ '. ' if x.note else '') ~ x.label ~ ('. Last: ' ~ (x.last | utc) if x.last else '') %}<button type="{{ type }}" class="{{ 'danger' if x.danger else ('power ' ~ look(x)) if x.on is not none else '' if x.primary else 'secondary' }}{% if x.icon %} icon-button{% endif %}"{% if x.icon or x.last %} title="{{ hint }}" data-local-title{% endif %}{% if x.icon %} aria-label="{{ (x.note ~ '. ' if x.note else '') ~ x.label }}"{% endif %} data-action="{{ x.action }}"
   data-params="{{ x.params | tojson | forceescape }}"{% if x.confirm %} data-confirm="{{ x.confirm }}"{% endif %}{% if number is not none %} data-selection="{{ number }}" disabled{% elif x.disabled %} disabled{% endif %}>{% if x.icon %}{{ icon(x.icon) }}{% else %}{{ x.label }}{% endif %}</button>{% endmacro %}
 {# Buttons about a whole table (Table.tools), next to its search box, each with when it was last used. #}
-{% macro table_tools(b) %}{% for x in b.tools %}{% if can_write %}{{ button(x) }}{% endif %}{% if x.last %}<small class="muted nowrap">{{ 'Refreshed' if x.icon == 'refresh' else 'Last done' }} {{ x.last | local_time(ago=true) }}</small>{% endif %}{% endfor %}{% endmacro %}
+{% macro table_tools(b) %}{% for x in b.tools %}{% if can_write %}{{ button(x) }}{% endif %}{% if x.last %}<small class="muted nowrap">{{ 'Refreshed' if x.icon == 'refresh' else 'Last done' }} {{ x.last | local_time(ago=true) }}</small>{% endif %}{% endfor %}{% for f in b.filters %}{% if f.type.value == 'select' %}<select data-filter="{{ f.name }}" aria-label="{{ f.label }}"{% if f.help %} title="{{ f.help }}"{% endif %}>{% for value, label in f.choices.items() %}<option value="{{ value }}"{% if value == f.default %} selected{% endif %}>{{ label }}</option>{% endfor %}</select>{% else %}<label class="toggle"{% if f.help %} title="{{ f.help }}"{% endif %}><input type="checkbox" data-filter="{{ f.name }}"{% if f.default %} checked{% endif %}>{{ f.label }}</label>{% endif %}{% endfor %}{% endmacro %}
 {% if error %}
 <p class="status failed">{{ icon('x') }}This panel could not be loaded.</p>
 {% if can_write %}<p class="help detail">{{ error }}</p>{% endif %}
@@ -52,13 +52,14 @@
 {% elif b.type == 'table' %}
 {% set number = tables.seen %}
 {% set tables.seen = number + 1 %}
-{% if b.rows %}
+{# A table with filters keeps its tools and columns when they hide every row. #}
+{% if b.rows or b.filters %}
 {% set saved = (column_choices or {}).get(panel_key ~ '/' ~ number) or {} %}
 {% set t = table_page(b, number, view, table_columns(b.columns, b.hidden, saved.shown or {}) | rejectattr('shown') | map(attribute='title') | list, saved.sort or '', saved.favorites or []) %}
 {% set looks = column_looks(b) %}{% set groups = column_groups(b) %}
 {% set select = can_write and b.select %}
 <div class="block"{% if select %} data-table="{{ number }}"{% endif %}>
-  {% if b.search or select or b.tools or b.note %}
+  {% if b.search or select or b.tools or b.note or b.filters %}
   <div class="table-tools">
     {% if b.search %}<input type="search" data-filter="search.{{ number }}" value="{{ t.search }}" placeholder="Search" aria-label="Search this table" autocomplete="off" spellcheck="false">{% endif %}
     {{ table_tools(b) }}
@@ -68,9 +69,9 @@
     <span class="muted" data-count></span><button type="button" class="link" data-clear hidden>Clear selection</button>{% endif %}
   </div>
   {% endif %}
-  {% if t.rows %}
+  {% if t.rows or b.filters %}
   <div class="table-wrap{% if b.lines == 2 %} lines-2{% endif %}">{{ table_head(panel_key ~ '/' ~ number, b.columns, b.hidden, ticks=select, looks=looks, sort=t.sort, groups=groups, star=b.favorites) }}
-    <tbody>{% for key, r in t.rows %}<tr{% if key in t.favorites %} data-favorite{% endif %}>{% if b.favorites %}<td class="star">{{ star(key, key in t.favorites) }}</td>{% endif %}{% if select %}<td class="tick"><input type="checkbox" data-key="{{ key }}" aria-label="Select {{ key }}"></td>{% endif %}{% for c in r %}<td{% if looks[loop.index0] %} class="{{ looks[loop.index0] }}"{% endif %}>{{ cell(c) }}</td>{% endfor %}</tr>{% endfor %}</tbody>
+    <tbody>{% if not t.rows %}<tr class="empty"><td colspan="99" class="muted">{{ 'Nothing matches.' if b.rows else b.empty }}</td></tr>{% endif %}{% for key, r in t.rows %}<tr{% if key in t.favorites %} data-favorite{% endif %}>{% if b.favorites %}<td class="star">{{ star(key, key in t.favorites) }}</td>{% endif %}{% if select %}<td class="tick"><input type="checkbox" data-key="{{ key }}" aria-label="Select {{ key }}"></td>{% endif %}{% for c in r %}<td{% if looks[loop.index0] %} class="{{ looks[loop.index0] }}"{% endif %}>{{ cell(c) }}</td>{% endfor %}</tr>{% endfor %}</tbody>
   </table></div>
   {% else %}<p class="muted">Nothing matches.</p>{% endif %}
   {% if t.pages > 1 %}
@@ -79,7 +80,7 @@
     <button type="button" class="icon-button secondary" title="Next" aria-label="Next page" data-page="page.{{ number }}" value="{{ t.page + 1 }}"{% if t.page == t.pages %} disabled{% endif %}>{{ icon('next') }}</button></div>
   {% endif %}
 </div>
-{% else %}{% if b.tools %}<div class="block table-tools">{{ table_tools(b) }}</div>{% endif %}<p class="block muted">{{ b.empty }}</p>{% endif %}
+{% else %}{% if b.tools or b.filters %}<div class="block table-tools">{{ table_tools(b) }}</div>{% endif %}<p class="block muted">{{ b.empty }}</p>{% endif %}
 {% elif b.type == 'chart' %}
 <figure class="block chart" data-chart="{{ b.model_dump_json() }}">
   {% if b.title %}<figcaption>{{ b.title }}{% if b.unit and b.kind != 'ring' %} <small class="muted">({{ b.unit }})</small>{% endif %}</figcaption>{% endif %}

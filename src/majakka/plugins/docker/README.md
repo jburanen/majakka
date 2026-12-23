@@ -21,35 +21,44 @@ writes it. Comments, the order of keys, quotes and indentation stay as they were
 
 ## Where projects come from
 
-A compose project is one compose file. The plugin finds them in three places:
+A compose project is one compose file. The plugin finds them in two places:
 
 - the projects that Docker knows, running or stopped (`docker compose ls --all`);
-- the files named `compose.yaml`, `compose.yml`, `docker-compose.yaml` or `docker-compose.yml` up to
-  three folders deep in the folders of the setting **Folders with compose files**, which is
-  `/opt, /srv` at first;
-- the files you add by hand under **Compose projects**.
+- the files named `compose.yaml`, `compose.yml`, `docker-compose.yaml` or `docker-compose.yml` in the
+  **Folders with compose files** of the host, and one level of folders in them, such as
+  `/opt/web/compose.yaml`. That is `/opt, /srv` at first. Folders whose names start with a dot are
+  left out, unless **Ignore hidden folders** is off.
+
+These are settings of each host, on its page of the plugin: click the name of a host in a table.
+
+## The page of a host
+
+| Panel | What it does |
+|---|---|
+| Settings | **Folders with compose files**, separated by commas; **Ignore hidden folders**; and **Preferred project folder**, where the projects of the host should be. That one is only kept for now: later, Majakka can move projects that are elsewhere into it. Saving reads the host again |
 
 **The name of a project** is the `name:` in its compose file. If the file has none, the plugin
-calls it after its first service. Renaming a project writes the new `name:` to the file, and can
-stop the project and start it again under the new name. A project that Docker runs under another
-name (that of its folder, when the file had no name) says so: "runs as". Commands use the name that
-it runs as until it is recreated.
+calls it after its first service, and an info icon after the name says that it should get one.
+Renaming a project writes the new `name:` to the file, and can stop the project and start it again
+under the new name. Docker may run a project under another name (that of its folder, when the file
+had no name): the page of the project shows it as "Runs as", and commands use that name until it
+is recreated.
 
 ## The page
 
 | Panel | What it does |
 |---|---|
-| Docker | How many containers run, how many are stopped, on how many hosts, and in how many projects. A host that could not be read says why |
-| Containers | Every container of every host: its state as a dot, name, image, ports, its project (a link to its page), and host. Buttons in each row start or stop it, restart it, or show its log in a job. Select rows to start, stop, restart or remove them together. **Show** chooses all containers, only those that run, or only those that are in no project |
-| Compose projects | Every project of every host: how many of its containers run, its name (a link to its page), its services, the path of its file (a hidden column) and the host. Buttons start it (`up -d`) or stop and remove its containers (`down`), and pull its images and recreate what changed. A form adds a compose file by its path |
+| Running Projects, Running Containers, Containers Outside Projects | Three rings, by host: how many compose projects run (with at least one running container), how many containers run, and how many running containers are in no project. Click a host to see only it in Containers and Compose projects, and again to see all |
+| Containers | A host that could not be read says why. Every container of every host: its state as a dot, name, image (in orange, with an info icon, if the container runs an older image than its name now has, after a pull or a build: create it again to use the new one), ports, its project (a link to its page), and host. Buttons in each row start or stop it, restart it, or show its log in a job. Select rows to start, stop, restart or remove them together. A menu next to the search chooses all containers, only those that run, or only those that are in no project; at first all. Each choice says how many there are. A click on the row of a compose project, but not on its links or buttons, shows only the containers of that project, and a second click all again |
+| Compose projects | Every project of every host: its name (a link to its page, with an info icon if the file has no name), its State (how many of its containers run), how many services (Svcs), networks that its services use (Nets) and volumes defined in the file (Vols) it has, its folder (Project path), and the host. It is sorted by name at first. Below the name, the services that run, and those whose containers have all stopped or exited, if there are any: "Running services: web | Stopped or exited services: db". **Running** and **Not running**, after the time it was refreshed, choose which projects it shows: at first only those that run, with at least one running container. Click the star of a row to keep it at the top. A power button starts it (`docker compose up -d`, or `up` if the project is set to start in the foreground) or stops and removes its containers (`down`); another pulls its images and recreates what changed |
 
-Containers and Compose projects can be added to the dashboard.
+The rings, Containers and Compose projects can be added to the dashboard.
 
 ## The page of a project
 
 | Panel | What it does |
 |---|---|
-| Project | How many services there are and how many run, what Docker calls it, and the path of its file. Buttons: up, restart, pull and recreate, down, and read it again. A form renames it |
+| Project | How many services there are and how many run, what Docker calls it, and the path of its file. Buttons: start, restart, pull and recreate, down, and read it again. A form renames it. **Starting** chooses what the power button and Start run: `docker compose up -d`, in the background, or `docker compose up`, in the foreground, where the job shows what the containers write and lasts as long as they run, up to 30 minutes |
 | Services | A diagram of the services and what each depends on, coloured by whether they run, and a table with the image, ports, how many mounts and variables, and the restart policy of each. Each name links to the page of the service |
 | Running vs compose file | What Docker runs next to what the file says, setting by setting: whether the container is there and runs, whether its configuration is that of the file (by compose's own hash), the image, ports, mounts, restart policy and the variables of the file. Only the differences at first: **Show what is the same** shows all. The file side is what `docker compose config` makes of it, with the variables of `.env` filled in |
 | Best practice | What could be better, as a warning, advice or a matter of layout: an image without a fixed version, no restart policy, a password written in the file, privileged containers, two services that publish the same port, `links`, the obsolete `version`, unquoted ports, the environment as a list, keys in an unusual order. **Suggest a standard layout** goes to the page below |
@@ -102,17 +111,17 @@ Most run as jobs, and can be steps in workflows.
 | Action | What it does |
 |---|---|
 | `docker.read` | Read the containers and projects of the hosts. This is also the regular refresh |
-| `docker.up` | `docker compose up -d` for a compose file |
+| `docker.up` | `docker compose up -d` for a compose file, or `up` without **In the background** |
 | `docker.down` | `docker compose down`. Volumes stay |
 | `docker.restart` | `docker compose restart` |
 | `docker.pull` | `docker compose pull`, and then `up -d`, which recreates the containers whose image changed |
 | `docker.rename` | Write a new name to a compose file, and optionally recreate its containers under it |
-| `docker.start`, `docker.stop`, `docker.restart_container`, `docker.remove` | `docker start`, `stop`, `restart` and `rm -f` for containers by name |
+| `docker.start`, `docker.stop`, `docker.restart_container`, `docker.remove` | `docker rm -f` for containers by name. Start, stop and restart use `docker compose start`, `stop` and `restart` with the service for a container of a compose project, so that compose knows, and `docker start`, `stop` and `restart` for the others |
 | `docker.logs` | The last lines of the log of a container, in the output of the job |
 | `docker.prune` | `docker image prune`: remove unused images, optionally also tagged ones |
 
 Changes to files are not jobs: `docker.edit`, `docker.env_set`, `docker.env_remove`,
-`docker.apply_layout` and `docker.add_path` happen right away. The activity log names the fields
+`docker.apply_layout` and `docker.options` happen right away. The activity log names the fields
 that were sent, but never their values, which can be secrets.
 
 ## What it keeps
@@ -120,5 +129,5 @@ that were sent, but never their values, which can be secrets.
 The cache has what the lists show: the containers of each host, and the path, name and services of
 each project, and the tags of images from registries. It holds no file contents and no variables:
 those are kept in memory while the pages of a project are open, and read again after ten minutes or
-a change. The compose files that you add by hand are in the plugin's store. Nothing is sent to a
+a change. Which projects start in the foreground is in the plugin's store. Nothing is sent to a
 registry but the name of an image.

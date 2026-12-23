@@ -29,7 +29,9 @@ from .envfile import EnvFile, masked
 
 MAX_FILES = 200  # compose files of one host that the list shows
 FILE_NAMES = ("compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml")
-DEPTH = 3  # how deep below a chosen folder to look for compose files
+DEPTH = 2  # the folder, and one level of folders in it: /opt/web/compose.yaml
+FOLDERS = "/opt, /srv"  # where a host has its compose projects, until the user sets others
+_PATH = re.compile(r"^/[^\x00-\x1f,]{0,499}$")
 _LABEL = "com.docker.compose"
 _FIELDS = (
     "{{.ID}}",
@@ -52,11 +54,41 @@ def quoted(paths: Iterable[str]) -> str:
     return " ".join(shlex.quote(p) for p in paths)
 
 
-def read_command(folders: Sequence[str], added: Sequence[str]) -> str:
+class HostSettings(BaseModel):
+    """What users set for each host, on its page of the plugin. Kept in the plugin's store."""
+
+    folders: str = FOLDERS  # with compose projects, separated by commas
+    skip_hidden: bool = True  # leave out folders whose names start with a dot
+    # Where the projects of the host should be. Not used yet: one day, projects elsewhere can be
+    # moved there.
+    preferred: str = ""
+
+    @property
+    def folder_list(self) -> list[str]:
+        return [f.strip().rstrip("/") or "/" for f in self.folders.split(",") if f.strip()]
+
+
+def check_settings(folders: str, skip_hidden: bool, preferred: str) -> HostSettings:
+    """Raises ValueError with a message for the user."""
+    found = [f.strip() for f in folders.split(",") if f.strip()]
+    if len(found) > 20:
+        raise ValueError("Give up to 20 folders.")
+    for f in found:
+        if not _PATH.match(f) or "/../" in f"{f}/":
+            raise ValueError(f"Not the full path of a folder: {f[:80]!r}.")
+    preferred = preferred.strip()
+    if preferred and (not _PATH.match(preferred) or "/../" in f"{preferred}/"):
+        raise ValueError(f"Not the full path of a folder: {preferred[:80]!r}.")
+    return HostSettings(folders=", ".join(found), skip_hidden=skip_hidden, preferred=preferred)
+
+
+def read_command(folders: Sequence[str], added: Sequence[str], skip_hidden: bool = True) -> str:
     names = " -o ".join(f"-name {n}" for n in FILE_NAMES)
+    # -mindepth 1: the folder itself may be hidden, as it was chosen.
+    hidden = "-mindepth 1 -name '.*' -prune -o " if skip_hidden else ""
     find = (
-        f'for d in {quoted(folders)}; do [ -d "$d" ] && '
-        f'find "$d" -maxdepth {DEPTH} -type f \\( {names} \\) 2>/dev/null; done; '
+        f'for d in {quoted(folders)}; do [ -d "$d" ] && find "$d" -maxdepth {DEPTH} '
+        f"{hidden}-type f \\( {names} \\) -print 2>/dev/null; done; "
         if folders
         else ""
     )
@@ -67,6 +99,11 @@ def read_command(folders: Sequence[str], added: Sequence[str]) -> str:
         "echo @@compose; docker compose version --short 2>&1; "
         f"echo @@containers; docker ps -a --no-trunc --format {shlex.quote(PS_FORMAT)}"
         " 2>/dev/null; "
+        # docker ps names an image by its id when its tag has moved on to another image: the
+        # name that the container was created with is still in its configuration.
+        "echo @@images; ids=$(docker ps -a --no-trunc --format '{{.ID}} {{.Image}}' 2>/dev/null"
+        " | awk '$2 ~ /^sha256:/ {print $1}'); "
+        "[ -n \"$ids\" ] && docker inspect --format '{{.Id}}\t{{.Config.Image}}' $ids 2>/dev/null; "
         "echo @@projects; docker compose ls -a --format json 2>/dev/null; "
         f"echo @@files; {find}{extra}"
         "echo @@end"
@@ -118,10 +155,17 @@ class Container(BaseModel):
     service: str = ""
     config_files: str = ""
     created: str = ""
+    # The id of the image, if its name now belongs to another one, as after a pull or a build:
+    # the container runs an older image than its name says, until it is created again.
+    image_id: str = ""
 
     @property
     def running(self) -> bool:
         return self.state == "running"
+
+    @property
+    def outdated(self) -> bool:
+        return bool(self.image_id)
 
 
 class Project(BaseModel):
@@ -133,6 +177,8 @@ class Project(BaseModel):
     named: bool = False  # the file has a name of its own
     services: list[str] = Field(default_factory=list)
     images: list[str] = Field(default_factory=list)
+    networks: int = 0  # that the services use
+    volumes: int = 0  # defined at the top of the file
     error: str = ""  # why the file could not be read
 
     @property
@@ -178,6 +224,33 @@ class HostState(BaseModel):
     def standalone(self) -> list[Container]:
         return [c for c in self.containers if not c.project]
 
+    def container_commands(self, verb: str, names: Sequence[str]) -> list[str]:
+        """Commands that start, stop or restart these containers: those of a compose project with
+        docker compose, by service, so that compose knows; the others with docker."""
+        loose: list[str] = []
+        by_project: dict[str, tuple[str, list[str]]] = {}
+        for name in names:
+            c = next((c for c in self.containers if c.name == name), None)
+            if c is None or not c.project or not c.service:
+                loose.append(name)
+                continue
+            project = self.project_of(c)
+            # The project's files if they can be read; or else only its name, which is enough
+            # for compose to find the containers by their labels.
+            args = (
+                project.compose_args()
+                if project and project.files and not project.error
+                else f"-p {shlex.quote(c.project)}"
+            )
+            by_project.setdefault(c.project, (args, []))[1].append(c.service)
+        commands = [
+            f"docker compose {args} {verb} {' '.join(shlex.quote(s) for s in services)}"
+            for args, services in by_project.values()
+        ]
+        if loose:
+            commands.append(f"docker {verb} {' '.join(shlex.quote(n) for n in loose)}")
+        return commands
+
 
 def _ports(text: str) -> str:
     """Docker lists each port for IPv4 and IPv6: once is enough."""
@@ -189,13 +262,20 @@ def _ports(text: str) -> str:
     return ", ".join(seen)
 
 
-def parse_containers(text: str) -> list[Container]:
+def parse_containers(text: str, images: str = "") -> list[Container]:
+    """``images``: the id of a container and the name of its image, by line, for those that
+    docker ps names by the id of their image."""
+    names_of = dict(line.split("\t", 1) for line in images.splitlines() if "\t" in line)
     found = []
     for line in text.splitlines():
         cells = line.split("\t")
         if len(cells) != len(_FIELDS):
             continue
         cid, names, image, state, status, ports, project, service, configs, created = cells
+        image_id = ""
+        named = names_of.get(cid, "").strip()
+        if image.startswith("sha256:") and named and not named.startswith("sha256:"):
+            image, image_id = named, image
         found.append(
             Container(
                 id=cid[:64],
@@ -208,6 +288,7 @@ def parse_containers(text: str) -> list[Container]:
                 service=service,
                 config_files=configs,
                 created=created,
+                image_id=image_id,
             )
         )
     return sorted(found, key=lambda c: (c.project, c.name))
@@ -262,7 +343,7 @@ def parse(text: str, address: str, now: datetime) -> HostState:
         read_at=now,
         version=version,
         compose=_version(parts.get("compose", "")),
-        containers=parse_containers(parts.get("containers", "")),
+        containers=parse_containers(parts.get("containers", ""), parts.get("images", "")),
         projects=sorted(projects.values(), key=lambda p: p.path)[:MAX_FILES],
     )
 
@@ -282,6 +363,8 @@ def describe(project: Project, text: str | None) -> None:
     project.named = bool(compose.name_in_file)
     project.services = compose.service_names
     project.images = [s.image for s in compose.all_services() if s.image]
+    project.networks = len(compose.networks_used())
+    project.volumes = len(compose.top("volumes"))
 
 
 # ------------------------------------------------------------------ one project

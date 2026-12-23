@@ -46,9 +46,11 @@ from .envfile import EnvFile
 from .lint import findings, standardize
 from .state import (
     DENIED,
+    HostSettings,
     HostState,
     Project,
     ProjectView,
+    check_settings,
     describe,
     env_files_command,
     files,
@@ -67,7 +69,6 @@ ICON = (
     '<path d="M5 9.5h3v3H5zM8 9.5h3v3H8zM11 9.5h3v3h-3zM14 9.5h3v3h-3z'
     'M8 6.5h3v3H8zM11 6.5h3v3h-3zM11 3.5h3v3h-3z"/>'
 )
-FOLDERS = "/opt, /srv"  # where to look for compose files until the user sets others
 MAX_WRITE = 96 * 1024  # bytes: a file goes to the host inside the command, which has a limit
 MAX_OUTPUT = 20_000
 BACKUP = ".majakka-backup"  # after the name of a file that Majakka changed: the old one
@@ -130,7 +131,7 @@ def _panel(id: str, title: str, description: str, *actions: str, **more: Any) ->
     return PanelSpec(id=id, title=title, description=description, actions=list(actions), **spec)
 
 
-_PROJECT_ACTIONS = ("up", "down", "restart", "pull", "read_project", "rename")
+_PROJECT_ACTIONS = ("up", "down", "restart", "pull", "read_project", "rename", "options")
 _CONTAINER_ACTIONS = ("start", "stop", "restart_container", "remove", "logs")
 
 
@@ -145,22 +146,11 @@ class DockerPlugin(Plugin):
         source_url="https://github.com/jburanen/majakka/tree/main/src/majakka/plugins/docker",
         description="Control containers, and manage compose projects and their files, over SSH.",
         tier=PluginTier.CORE,
-        api_version="7.16",
+        api_version="7.17",
         uses_hosts=True,
         default_tag="docker",
         refresh=RefreshSpec(action="read"),
         sidebar=True,
-        settings=[
-            InputField(
-                name="folders",
-                category="Compose projects",
-                label="Folders with compose files",
-                default=FOLDERS,
-                max_length=2000,
-                help="Separated by commas. Majakka looks for compose.yaml and docker-compose.yml "
-                "up to three folders deep, next to the projects that Docker knows.",
-            )
-        ],
         actions=[
             _action(
                 "read",
@@ -171,9 +161,17 @@ class DockerPlugin(Plugin):
             _action(
                 "up",
                 "Start a compose project",
-                "docker compose up -d: create and start its containers, and recreate those that "
+                "docker compose up: create and start its containers, and recreate those that "
                 "changed.",
                 _PROJECT,
+                InputField(
+                    name="detach",
+                    label="In the background (-d)",
+                    type=FieldType.BOOL,
+                    default=True,
+                    help="Without it, the job lasts as long as the containers run, up to 30 "
+                    "minutes, and shows what they write.",
+                ),
                 timeout=1800,
             ),
             _action(
@@ -244,7 +242,8 @@ class DockerPlugin(Plugin):
                 ),
             ),
             _inline("read_project", "Read a compose project again"),
-            _inline("add_path", "Add a compose file"),
+            _inline("options", "Choose how a compose project starts"),
+            _inline("host_settings", "Change the Docker settings of a host"),
             _inline("edit", "Change a compose file"),
             _inline("env_set", "Set a variable in an env file"),
             _inline("env_remove", "Remove a variable from an env file"),
@@ -258,27 +257,6 @@ class DockerPlugin(Plugin):
             PageSpec(id="layout", title="Standard layout", about="project"),
         ],
         panels=[
-            PanelSpec(
-                id="overview",
-                title="Docker",
-                description="How many containers run and are stopped, on how many hosts, and in "
-                "how many compose projects.",
-                min_width=320,
-                width=4,
-                height=2,
-                fit=True,
-                refresh_seconds=30,
-                actions=["read"],
-            ),
-            _panel(
-                "containers",
-                "Containers",
-                "Every container on every host, to start, stop, restart or remove.",
-                "read",
-                *_CONTAINER_ACTIONS,
-                height=7,
-                dashboard=True,
-            ),
             _panel(
                 "projects",
                 "Compose projects",
@@ -288,9 +266,45 @@ class DockerPlugin(Plugin):
                 "up",
                 "down",
                 "pull",
-                "add_path",
+                width=8,
                 height=5,
                 dashboard=True,
+                shares=[pages.HOST, pages.PROJECT],
+            ),
+            *(
+                PanelSpec(
+                    id=f"{by}_ring",
+                    title=title,
+                    description=f"A ring of the {what}, by host. Click a host to see only it in "
+                    "the tables on the same page, and again to see all.",
+                    min_width=260,
+                    width=4,
+                    height=2.5,
+                    refresh_seconds=30,
+                    shares=[pages.HOST],
+                    # Not on the page at first, which has the other two beside the projects.
+                    usual=by != "standalone",
+                )
+                for by, title, what in (
+                    ("projects", "Running Projects", "compose projects that run"),
+                    ("containers", "Running Containers", "containers that run"),
+                    (
+                        "standalone",
+                        "Containers Outside Projects",
+                        "running containers in no project",
+                    ),
+                )
+            ),
+            _panel(
+                "containers",
+                "Containers",
+                "Every container on every host, to start, stop, restart or remove.",
+                "read",
+                *_CONTAINER_ACTIONS,
+                width=12,
+                height=7,
+                dashboard=True,
+                shares=[pages.HOST, pages.PROJECT],
             ),
             _panel(
                 "project",
@@ -380,6 +394,16 @@ class DockerPlugin(Plugin):
                 height=4,
                 fit="height",
             ),
+            PanelSpec(
+                id="host_settings",
+                title="Settings",
+                description="Where the compose projects of this host are.",
+                width=6,
+                height=4,
+                fit="height",
+                per_host=True,
+                actions=["host_settings"],
+            ),
             _panel(
                 "layout",
                 "What would change",
@@ -439,9 +463,38 @@ class DockerPlugin(Plugin):
     def _known(self) -> list[tuple[Host, HostState | None]]:
         return [(h, self._state(h)) for h in self._hosts()]
 
-    def _folders(self) -> list[str]:
-        text = str(self.ctx.settings().get("folders", FOLDERS) or "")
-        return [f.strip() for f in text.split(",") if f.strip().startswith("/")]
+    async def _host_settings(self) -> dict[str, HostSettings]:
+        entry = await self.ctx.store.get("hosts")
+        found: dict[str, HostSettings] = {}
+        for host_id, value in (
+            entry.value if entry and isinstance(entry.value, dict) else {}
+        ).items():
+            try:
+                found[str(host_id)] = HostSettings.model_validate(value)
+            except ValueError:
+                continue
+        return found
+
+    async def _settings_of(self, host: Host) -> HostSettings:
+        return (await self._host_settings()).get(host.id, HostSettings())
+
+    async def _save_host_settings(self, host_id: str, params: dict[str, str]) -> ActionResult:
+        host = self._host(host_id)
+        if host is None:
+            return ActionResult(ok=False, message="No such host. Reload the page.")
+        try:
+            new = check_settings(
+                params.get("folders", ""),
+                params.get("skip_hidden") == "true",
+                params.get("preferred", ""),
+            )
+        except ValueError as exc:
+            return ActionResult(ok=False, message=str(exc))
+        saved = await self._host_settings()
+        saved[host.id] = new
+        await self.ctx.store.set("hosts", {k: v.model_dump() for k, v in saved.items()})
+        job = await self.ctx.start_job("read", [host], {})
+        return ActionResult(message=f"Saved. Reading {host.name} again…", job_id=job)
 
     async def _added(self) -> dict[str, list[str]]:
         entry = await self.ctx.store.get("paths")
@@ -469,8 +522,10 @@ class DockerPlugin(Plugin):
     # ------------------------------------------------------------------ reading
     async def _read(self, host: Host) -> HostState:
         added = (await self._added()).get(host.id, [])
+        settings = await self._settings_of(host)
+        command = read_command(settings.folder_list, added, settings.skip_hidden)
         async with self._connect(host) as t:
-            result = await self._run(t, host, read_command(self._folders(), added), timeout=180)
+            result = await self._run(t, host, command, timeout=180)
             state = parse(result.stdout, host.connection.address, datetime.now(UTC))
             if state.projects:
                 paths = [p.path for p in state.projects]
@@ -722,7 +777,9 @@ class DockerPlugin(Plugin):
         compose = f"docker compose {project.compose_args()}"
         self._views.pop((host.id, project.path), None)
         if action == "up":
-            return await self._docker(host, f"{compose} up -d", f"Started {project.title}.", 1800)
+            detach = " -d" if inputs.get("detach", True) else ""
+            command = f"{compose} up{detach}"
+            return await self._docker(host, command, f"Started {project.title}.", 1800)
         if action == "down":
             return await self._docker(host, f"{compose} down", f"Stopped {project.title}.")
         if action == "restart":
@@ -775,7 +832,11 @@ class DockerPlugin(Plugin):
             "restart_container": ("restart", "Restarted"),
             "remove": ("rm -f", "Removed"),
         }[action]
-        command = f"docker {verb} {' '.join(shlex.quote(n) for n in names)}"
+        state = self._state(host)
+        if verb in ("start", "stop", "restart") and state is not None:
+            command = " && ".join(state.container_commands(verb, names))
+        else:
+            command = f"docker {verb} {' '.join(shlex.quote(n) for n in names)}"
         return await self._docker(host, command, f"{done} {', '.join(names)}.")
 
     async def _logs(self, host: Host, inputs: dict[str, Any]) -> ActionResult:
@@ -796,12 +857,20 @@ class DockerPlugin(Plugin):
         known = self._known()
         if not known:
             return pages.no_hosts()
-        if panel_id == "overview":
-            return pages.overview(known, self._errors)
+        if panel_id == "host_settings":
+            host = self._host(view.get("host", ""))
+            if host is None:
+                return pages.no_hosts()
+            return pages.host_settings(host, await self._settings_of(host))
+        if panel_id.endswith("_ring"):
+            return pages.ring(known, panel_id.removesuffix("_ring"))
+        shown = pages.chosen_hosts(known, view)
         if panel_id == "containers":
-            return pages.containers(known, self._errors, view.get("only", ""))
+            return pages.containers(
+                shown, self._errors, view.get("only", ""), view.get(pages.PROJECT, pages.ALL)
+            )
         if panel_id == "projects":
-            return pages.projects(known, self._errors)
+            return pages.projects(shown, self._errors, await self._attached(), view)
         found = self._find(view.get("host", ""), view.get("path", ""))
         if found is None:
             return pages.message("There is no such project here. Go back to Docker and read again.")
@@ -812,7 +881,8 @@ class DockerPlugin(Plugin):
             return pages.reading()
         service = view.get("service", "")
         if panel_id == "project":
-            return pages.summary(host, project, project_view, state)
+            attached = pages.project_key(host, project) in await self._attached()
+            return pages.summary(host, project, project_view, state, attached)
         if panel_id == "services":
             return pages.services(host, project, project_view)
         if panel_id == "drift":
@@ -855,19 +925,24 @@ class DockerPlugin(Plugin):
             return ActionResult(ok=False, message=_text(exc), persistent=True)
 
     async def _panel_action(self, action: str, params: dict[str, str]) -> ActionResult:
+        if action == "host_settings":
+            return await self._save_host_settings(params.get("host", ""), params)
         if action == "read":
             job = await self.ctx.start_job("read", self._hosts(), {})
             return ActionResult(message="Reading Docker…", job_id=job)
         if action in _CONTAINER_ACTIONS:
             return await self._press_containers(action, params.get("selected", ""))
-        if action == "add_path":
-            return await self._add_path(params.get("host", ""), params.get("path", "").strip())
         found = self._find(params.get("host", ""), params.get("path", ""))
         if found is None:
             return ActionResult(ok=False, message="There is no such project. Reload the page.")
         host, project = found
+        if action == "options":
+            return await self._save_options(host, project, params.get("up", ""))
         if action in ("up", "down", "restart", "pull"):
-            job = await self.ctx.start_job(action, [host], {"project": project.path})
+            inputs: dict[str, Any] = {"project": project.path}
+            if action == "up":
+                inputs["detach"] = pages.project_key(host, project) not in await self._attached()
+            job = await self.ctx.start_job(action, [host], inputs)
             verb = {"up": "Starting", "down": "Stopping", "restart": "Restarting"}
             return ActionResult(
                 message=f"{verb.get(action, 'Updating')} {project.title}…", job_id=job
@@ -924,21 +999,20 @@ class DockerPlugin(Plugin):
         message = f"{verb.get(action, 'Removing')} {count} container(s)…"
         return ActionResult(message=message, job_id=jobs[0] if len(jobs) == 1 else None)
 
-    async def _add_path(self, host_id: str, path: str) -> ActionResult:
-        host = self._host(host_id)
-        if host is None:
-            return ActionResult(ok=False, message="No such host. Reload the page.")
-        if not COMPOSE_FILE.match(path) or "/../" in path:
-            return ActionResult(
-                ok=False, message="Give the full path of a compose file, ending in .yaml or .yml."
-            )
-        added = await self._added()
-        paths = added.get(host.id, [])
-        if path not in paths:
-            added[host.id] = [*paths, path][-100:]
-            await self.ctx.store.set("paths", added)
-        job = await self.ctx.start_job("read", [host], {})
-        return ActionResult(message=f"Added {path}. Reading {host.name}…", job_id=job)
+    async def _attached(self) -> set[str]:
+        """The projects that start in the foreground, by pages.project_key()."""
+        entry = await self.ctx.store.get("attached")
+        return {str(k) for k in entry.value} if entry and isinstance(entry.value, list) else set()
+
+    async def _save_options(self, host: Host, project: Project, up: str) -> ActionResult:
+        if up not in pages.UP:
+            return ActionResult(ok=False, message="Choose how it starts. Reload the page.")
+        key = pages.project_key(host, project)
+        attached = await self._attached()
+        attached = attached | {key} if up == "attached" else attached - {key}
+        await self.ctx.store.set("attached", sorted(attached))
+        how = "docker compose up" if up == "attached" else "docker compose up -d"
+        return ActionResult(message=f"{project.title} starts with {how}.")
 
     async def _apply_layout(self, host: Host, project: Project, shown: str) -> ActionResult:
         def change(compose: Compose) -> str:
