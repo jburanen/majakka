@@ -4,7 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import re
+<<<<<<< HEAD
 from collections.abc import AsyncIterator, Sequence
+=======
+from collections import Counter
+from collections.abc import AsyncIterator
+>>>>>>> 3fba130 (feat(core,npm): Refresh next to the page title, token only in memory (0.1.89))
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -16,8 +21,11 @@ from majakka.core.plugins import (
     ActionResult,
     ActionSpec,
     Button,
+<<<<<<< HEAD
     Buttons,
     Capability,
+=======
+>>>>>>> 3fba130 (feat(core,npm): Refresh next to the page title, token only in memory (0.1.89))
     Cell,
     CertificateError,
     FieldType,
@@ -52,6 +60,7 @@ TOKEN_MARGIN = timedelta(minutes=10)
 MAX_IDS = 500
 # Separator between proxy host ID and Majakka host name in table row keys.
 _ON = " on "
+NO_DATA = "No data yet. Use Refresh, next to the title of the page of Nginx Proxy Manager."
 
 # Icon: two boxes (client · server) joined by a right arrow, representing a reverse proxy.
 _ICON = '<path d="M2 8h7v8H2zM15 8h7v8h-7M9 12h6M13 10l2 2-2 2"/>'
@@ -69,16 +78,25 @@ class NpmPlugin(Plugin):
         short_name="npm",
         long_name="Nginx Proxy Manager",
         icon=_ICON,
+<<<<<<< HEAD
         version="0.2.0",
+=======
+        version="0.1.1",
+>>>>>>> 3fba130 (feat(core,npm): Refresh next to the page title, token only in memory (0.1.89))
         author="Majakka contributors",
         capabilities=[Capability.PROXY],
         homepage="https://nginxproxymanager.com",
         source_url="https://github.com/jburanen/majakka/tree/main/src/majakka/plugins/npm",
         description="View and manage the proxy hosts and SSL certificates of Nginx Proxy Manager.",
         tier=PluginTier.CORE,
+<<<<<<< HEAD
         api_version="9.7",
+=======
+        api_version="7.21",
+>>>>>>> 3fba130 (feat(core,npm): Refresh next to the page title, token only in memory (0.1.89))
         uses_hosts=True,
-        refresh=RefreshSpec(action="check"),
+        # Not along with the hosts: that is only for those with a service account.
+        refresh=RefreshSpec(action="check", schedule="*/15 * * * *", button=True),
         sidebar=True,
         os_types=[
             OSTypeSpec(
@@ -178,12 +196,10 @@ class NpmPlugin(Plugin):
             PanelSpec(
                 id="overview",
                 title="Nginx Proxy Manager",
-                description="Total proxy hosts, how many are enabled, SSL certificate status, "
-                "and a button to refresh.",
+                description="Total proxy hosts, how many are enabled, and SSL certificate status.",
                 width=4,
                 height=3,
                 refresh_seconds=30,
-                actions=["check"],
                 kind="glance",
             ),
             PanelSpec(
@@ -196,7 +212,7 @@ class NpmPlugin(Plugin):
                 width=8,
                 height=6,
                 refresh_seconds=30,
-                actions=["check", "enable", "disable"],
+                actions=["enable", "disable"],
                 kind="table",
             ),
         ],
@@ -206,11 +222,17 @@ class NpmPlugin(Plugin):
         super().__init__(ctx)
         self._states: dict[str, HostState] = {}  # Majakka host id → last state
         self._errors: dict[str, str] = {}  # host id → why the last read failed
+        # Host id → the sign-in that a token is for, the token, and when it ends. Only in memory:
+        # a token is a secret, which the cache is not for.
+        self._tokens: dict[str, tuple[tuple[str, int, str], str, datetime]] = {}
+        self._reading: Counter[str] = Counter()  # host id → actions that run now
 
     # ------------------------------------------------------------------ lifecycle
     async def setup(self) -> None:
         for key in await self.ctx.cache.keys():
             kind, _, host_id = key.partition(":")
+            if kind == "token":  # versions before 0.1.1 kept them here
+                await self.ctx.cache.delete(key)
             if kind != "state":
                 continue
             entry = await self.ctx.cache.get(key)
@@ -253,22 +275,14 @@ class NpmPlugin(Plugin):
 
     # ------------------------------------------------------------------ connecting
     async def _get_token(self, host: Host) -> str:
-        """Return a valid bearer token, using the cache when possible."""
-        entry = await self.ctx.cache.get(f"token:{host.id}")
-        if entry:
-            try:
-                expires_str = entry.value["expires"]
-                expires = datetime.fromisoformat(expires_str)
-                if expires.tzinfo is None:
-                    expires = expires.replace(tzinfo=UTC)
-                if expires > datetime.now(UTC) + TOKEN_MARGIN:
-                    return str(entry.value["token"])
-            except (ValueError, KeyError, TypeError):
-                pass
-
+        """A valid bearer token: the last one while it lasts, for the same address and account."""
         email = str(host.settings.get("email", ""))
         if not email:
             raise ApiError("No email address is set for this host.")
+        account = (host.connection.address, _port(host), email)
+        known = self._tokens.get(host.id)
+        if known and known[0] == account and known[2] > datetime.now(UTC) + TOKEN_MARGIN:
+            return known[1]
         password_ref = host.secret_refs.get("password")
         if not password_ref:
             raise ApiError("No password is set for this host.")
@@ -277,7 +291,11 @@ class NpmPlugin(Plugin):
         async with self.ctx.transports.open_api(host, port=_port(host)) as http:
             token_data = await Api(http).authenticate(email, password)
 
-        await self.ctx.cache.set(f"token:{host.id}", token_data)
+        try:
+            expires = _utc(datetime.fromisoformat(token_data["expires"]))
+        except ValueError:
+            expires = datetime.now(UTC)  # unknown: use it only now
+        self._tokens[host.id] = (account, token_data["token"], expires)
         return token_data["token"]
 
     @asynccontextmanager
@@ -289,7 +307,11 @@ class NpmPlugin(Plugin):
             port=_port(host),
             headers={"Authorization": f"Bearer {token}"},
         ) as http:
-            yield Api(http)
+            try:
+                yield Api(http)
+            except AuthError:
+                self._tokens.pop(host.id, None)  # sign in again the next time
+                raise
 
     # ------------------------------------------------------------------ reading
     async def _read_state(self, api: Api, host: Host) -> HostState:
@@ -322,6 +344,7 @@ class NpmPlugin(Plugin):
             return ActionResult(
                 ok=False, message="This host does not have the OS type Nginx Proxy Manager."
             )
+        self._reading[host.id] += 1
         try:
             if action == "check":
                 return await self._check(host)
@@ -339,6 +362,8 @@ class NpmPlugin(Plugin):
             msg = f"Something went wrong ({type(exc).__name__})."
             self._errors[host.id] = msg
             return ActionResult(ok=False, message=msg)
+        finally:
+            self._reading[host.id] -= 1
         raise ValueError(f"Unknown action: {action}")
 
     async def _check(self, host: Host) -> ActionResult:
@@ -421,8 +446,12 @@ class NpmPlugin(Plugin):
                 ]
             )
         if panel_id == "overview":
-            return self._overview(hosts)
-        return self._proxy_hosts_panel(hosts)
+            content = self._overview(hosts)
+        else:
+            content = self._proxy_hosts_panel(hosts)
+        if any(self._reading[h.id] for h in hosts):  # follow a refresh until it is done
+            content.reload_seconds = 2
+        return content
 
     def _overview(self, hosts: list[Host]) -> PanelContent:
         all_proxies: list[ProxyHost] = []
@@ -463,7 +492,7 @@ class NpmPlugin(Plugin):
 
         blocks: list[Any] = []
         if not all_proxies:
-            blocks.append(Text(text="No data yet. Use Check to read the proxy hosts."))
+            blocks.append(Text(text=NO_DATA))
         else:
             blocks.append(Stats(items=stats))
 
@@ -474,7 +503,6 @@ class NpmPlugin(Plugin):
                 prefix = f"{label}: " if label else ""
                 blocks.append(Text(text=f"{prefix}{err}", status=HealthStatus.CRITICAL))
 
-        blocks.append(Buttons(items=[Button(action="check", label="Check", icon="refresh")]))
         return PanelContent(blocks=blocks)
 
     def _proxy_hosts_panel(self, hosts: list[Host]) -> PanelContent:
@@ -515,12 +543,7 @@ class NpmPlugin(Plugin):
                     disabled_keys.append(key)
 
         if not rows:
-            return PanelContent(
-                blocks=[
-                    Text(text="No data yet. Use Check to read the proxy hosts."),
-                    Buttons(items=[Button(action="check", label="Check", icon="refresh")]),
-                ]
-            )
+            return PanelContent(blocks=[Text(text=NO_DATA)])
 
         picks = (
             [Pick(name="disabled", label="All disabled", keys=disabled_keys)]
@@ -557,10 +580,6 @@ class NpmPlugin(Plugin):
         self, panel_id: str, action: str, params: dict[str, str]
     ) -> ActionResult:
         hosts = self._hosts()
-
-        if action == "check":
-            job = await self.ctx.start_job("check", hosts, {})
-            return ActionResult(message="Checking proxy hosts…", job_id=job)
 
         if action in ("enable", "disable"):
             try:
