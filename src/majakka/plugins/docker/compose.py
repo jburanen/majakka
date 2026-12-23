@@ -1,0 +1,444 @@
+"""A compose file, read and changed with ruamel.yaml so that what is not changed stays as it was:
+comments, the order of keys, quotes and indentation.
+
+Every change is one method of :class:`Compose`. Each checks what it is given, and raises
+:class:`ComposeError` with a message for the user.
+"""
+
+from __future__ import annotations
+
+import io
+import re
+from collections.abc import Iterator
+from dataclasses import dataclass, field
+from typing import Any
+
+from ruamel.yaml import YAML
+from ruamel.yaml.comments import CommentedMap, CommentedSeq
+from ruamel.yaml.error import YAMLError
+from ruamel.yaml.scalarstring import DoubleQuotedScalarString
+from ruamel.yaml.util import load_yaml_guess_indent
+
+MAX_SIZE = 512 * 1024  # bytes: larger files are not compose files we can show
+# The compose specification: lower case letters, digits, dashes and underscores.
+PROJECT_NAME = re.compile(r"^[a-z0-9][a-z0-9_-]{0,62}$")
+SERVICE_NAME = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,62}$")
+ENV_KEY = re.compile(r"^[A-Za-z_][A-Za-z0-9_.]{0,127}$")
+# [[address:]published[-range]:]target[-range][/protocol]
+PORT = re.compile(
+    r"^(?:(?:(?P<ip>\[[0-9a-fA-F:.]+\]|[0-9.]+):)?(?P<published>\d{1,5}(?:-\d{1,5})?)?:)?"
+    r"(?P<target>\d{1,5}(?:-\d{1,5})?)(?:/(?P<protocol>tcp|udp|sctp))?$"
+)
+# source:target[:mode], or only a target. Paths and names, no spaces at the ends.
+VOLUME = re.compile(r"^(?:(?P<source>[^:\s][^:]*):)?(?P<target>/[^:]*)(?::(?P<mode>[a-z,]+))?$")
+RESTART = {
+    "": "Not set (no)",
+    "no": "Never (no)",
+    "always": "Always",
+    "unless-stopped": "Unless stopped",
+    "on-failure": "On failure",
+}
+# A tag or digest at the end of an image reference, after the last "/".
+# A tag may be a variable, or have one in it: ${APP_TAG:-1.2}, $APP_TAG or v${MAJOR}.
+_TAG_PART = r"(?:[\w.-]|\$\{[^}]{1,200}\}|\$\w+)"
+_TAG = re.compile(
+    rf"^(?P<repo>.+?)(?::(?P<tag>(?=[\w$]){_TAG_PART}{{1,128}}))?(?:@(?P<digest>\S+))?$"
+)
+IMAGE = re.compile(r"^[a-z0-9][a-z0-9._/:@-]{0,254}$", re.IGNORECASE)
+
+
+class ComposeError(ValueError):
+    """The file is not one we can work with, or a change is not valid. Says why, for the user."""
+
+
+def _yaml() -> YAML:
+    y = YAML(typ="rt")
+    y.preserve_quotes = True
+    y.width = 4096  # never fold long lines that were not folded
+    return y
+
+
+def split_image(image: str) -> tuple[str, str, str]:
+    """An image reference as (repository, tag, digest). An empty tag means latest."""
+    head, slash, last = image.rpartition("/")
+    match = _TAG.match(last)
+    if not match:
+        return image, "", ""
+    repo = f"{head}{slash}{match['repo']}"
+    return repo, match["tag"] or "", match["digest"] or ""
+
+
+def join_image(repo: str, tag: str) -> str:
+    return f"{repo}:{tag}" if tag else repo
+
+
+def check_image(image: str) -> str:
+    image = image.strip()
+    if not IMAGE.match(image) or "//" in image or image.endswith((":", "/", "@")):
+        raise ComposeError(f"Not an image reference: {image[:80]!r}.")
+    return image
+
+
+def check_project_name(name: str) -> str:
+    name = name.strip()
+    if not PROJECT_NAME.match(name):
+        raise ComposeError(
+            "A project name has lower case letters, digits, dashes and underscores, and starts "
+            "with a letter or digit."
+        )
+    return name
+
+
+def check_port(spec: str) -> str:
+    spec = spec.strip()
+    match = PORT.match(spec)
+    if not match:
+        raise ComposeError(
+            f"Not a port: {spec[:40]!r}. Use target, published:target or address:published:target, "
+            "such as 8080:80 or 127.0.0.1:8080:80/tcp."
+        )
+    for part in (match["published"], match["target"]):
+        for number in (part or "").split("-"):
+            if number and not 1 <= int(number) <= 65535:
+                raise ComposeError(f"A port is between 1 and 65535, not {number}.")
+    return spec
+
+
+def check_volume(spec: str) -> str:
+    spec = spec.strip()
+    if not VOLUME.match(spec) or any(c in spec for c in "\n\r\t"):
+        raise ComposeError(
+            f"Not a mount: {spec[:80]!r}. Use source:/path/in/container[:ro], where the source is "
+            "a path on the host or the name of a volume."
+        )
+    return spec
+
+
+def check_env(key: str, value: str) -> tuple[str, str]:
+    key = key.strip()
+    if not ENV_KEY.match(key):
+        raise ComposeError(
+            "A variable has letters, digits and underscores, and does not start with a digit."
+        )
+    if "\n" in value or "\r" in value:
+        raise ComposeError("The value of a variable is one line.")
+    return key, value
+
+
+def _text(value: Any) -> str:
+    """A value from the file as text, for people."""
+    if value is None:
+        return ""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    return str(value)
+
+
+def _plain(value: Any) -> Any:
+    """A value from ruamel as plain Python, for comparing and for JSON."""
+    if isinstance(value, dict):
+        return {str(k): _plain(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_plain(v) for v in value]
+    if isinstance(value, str):
+        return str(value)
+    return value
+
+
+def port_text(port: Any) -> str:
+    """A port in the short syntax, also one in the long syntax."""
+    if isinstance(port, dict):
+        target = _text(port.get("target"))
+        published = _text(port.get("published"))
+        ip = _text(port.get("host_ip"))
+        text = ":".join(x for x in (ip, published, target) if x)
+        protocol = _text(port.get("protocol"))
+        return f"{text}/{protocol}" if protocol and protocol != "tcp" else text
+    return _text(port)
+
+
+def volume_text(volume: Any) -> str:
+    if isinstance(volume, dict):
+        source, target = _text(volume.get("source")), _text(volume.get("target"))
+        text = f"{source}:{target}" if source else target
+        return f"{text}:ro" if volume.get("read_only") else text
+    return _text(volume)
+
+
+def env_items(environment: Any) -> list[tuple[str, str | None]]:
+    """The variables of a service, in either syntax. None: taken from where compose runs."""
+    if isinstance(environment, dict):
+        return [(str(k), None if v is None else _text(v)) for k, v in environment.items()]
+    items: list[tuple[str, str | None]] = []
+    for entry in environment or []:
+        key, eq, value = _text(entry).partition("=")
+        items.append((key, value if eq else None))
+    return items
+
+
+def names(value: Any) -> list[str]:
+    """depends_on, networks, env_file: a list, or a mapping whose keys are the names."""
+    if isinstance(value, dict):
+        return [str(k) for k in value]
+    if isinstance(value, list):
+        return [_text(v.get("path") if isinstance(v, dict) else v) for v in value]
+    return [_text(value)] if value else []
+
+
+@dataclass(slots=True)
+class Service:
+    """What a page shows about a service."""
+
+    name: str
+    image: str = ""
+    build: bool = False
+    container_name: str = ""
+    restart: str = ""
+    ports: list[str] = field(default_factory=list)
+    volumes: list[str] = field(default_factory=list)
+    environment: list[tuple[str, str | None]] = field(default_factory=list)
+    env_files: list[str] = field(default_factory=list)
+    depends_on: list[str] = field(default_factory=list)
+    networks: list[str] = field(default_factory=list)
+    network_mode: str = ""
+    command: str = ""
+
+
+class Compose:
+    """One compose file, in memory."""
+
+    def __init__(self, text: str) -> None:
+        if len(text.encode()) > MAX_SIZE:
+            raise ComposeError(f"The file is larger than {MAX_SIZE // 1024} KiB.")
+        try:
+            data, indent, offset = load_yaml_guess_indent(text, yaml=_yaml())
+        except YAMLError as exc:
+            raise ComposeError(f"The file is not valid YAML: {str(exc)[:300]}") from None
+        if not isinstance(data, CommentedMap):
+            raise ComposeError("The file has no services: it is not a compose file.")
+        services = data.get("services")
+        if not isinstance(services, CommentedMap) or not services:
+            raise ComposeError("The file has no services: it is not a compose file.")
+        self.data: CommentedMap = data
+        # How the file indents, so that a change does not change the other lines. ruamel guesses
+        # how lists are indented, and the first indented line says it for mappings.
+        found = re.search(r"^[^\s#][^\n]*:[ \t]*\n(?:[ \t]*(?:#[^\n]*)?\n)*( +)[^\s#-]", text, re.M)
+        mapping = len(found[1]) if found else 2
+        offset = offset or 0
+        self._indent = (mapping, max(indent or 2, offset + 2), offset)
+
+    # ------------------------------------------------------------------ reading
+    @property
+    def name_in_file(self) -> str:
+        return _text(self.data.get("name")).strip()
+
+    @property
+    def project_name(self) -> str:
+        """The top-level ``name``, or else the first service, as Majakka names a project."""
+        return self.name_in_file or self.service_names[0]
+
+    @property
+    def services(self) -> CommentedMap:
+        return self.data["services"]  # type: ignore[no-any-return]
+
+    @property
+    def service_names(self) -> list[str]:
+        return [str(s) for s in self.services]
+
+    def service(self, name: str) -> Service:
+        raw = self._raw(name)
+        image = _text(raw.get("image"))
+        command = raw.get("command")
+        return Service(
+            name=name,
+            image=image,
+            build="build" in raw,
+            container_name=_text(raw.get("container_name")),
+            restart=_text(raw.get("restart")),
+            ports=[port_text(p) for p in raw.get("ports") or []],
+            volumes=[volume_text(v) for v in raw.get("volumes") or []],
+            environment=env_items(raw.get("environment")),
+            env_files=names(raw.get("env_file")),
+            depends_on=names(raw.get("depends_on")),
+            networks=names(raw.get("networks")),
+            network_mode=_text(raw.get("network_mode")),
+            command=" ".join(map(_text, command)) if isinstance(command, list) else _text(command),
+        )
+
+    def all_services(self) -> Iterator[Service]:
+        for name in self.service_names:
+            yield self.service(name)
+
+    def top(self, key: str) -> list[str]:
+        """The names under a top-level key, such as volumes or networks."""
+        return names(self.data.get(key))
+
+    def networks_used(self) -> list[str]:
+        """The networks that the services are on: those they name, and "default" for a service
+        that names none, as compose then puts it on the default network of the project."""
+        used: dict[str, None] = {}
+        for s in self.all_services():
+            if s.network_mode:
+                continue
+            for n in s.networks or ["default"]:
+                used[n] = None
+        return list(used)
+
+    def env_files(self) -> list[str]:
+        """Every env_file of every service, once, in the order they come."""
+        return list(dict.fromkeys(f for s in self.all_services() for f in s.env_files if f))
+
+    def plain(self) -> dict[str, Any]:
+        return _plain(self.data)  # type: ignore[no-any-return]
+
+    def _raw(self, name: str) -> CommentedMap:
+        raw = self.services.get(name)
+        if raw is None:
+            raise ComposeError(f"There is no service {name[:80]!r} in the file.")
+        if not isinstance(raw, CommentedMap):
+            # A service with nothing in it: give it a mapping so it can be changed.
+            raw = CommentedMap()
+            self.services[name] = raw
+        return raw
+
+    # ------------------------------------------------------------------ writing
+    def dump(self) -> str:
+        y = _yaml()
+        mapping, sequence, offset = self._indent
+        y.indent(mapping=mapping, sequence=sequence, offset=offset)
+        out = io.StringIO()
+        y.dump(self.data, out)
+        return out.getvalue()
+
+    def set_name(self, name: str) -> None:
+        name = check_project_name(name)
+        if "name" in self.data:
+            self.data["name"] = name
+        else:
+            self.data.insert(0, "name", name)
+
+    def set_image(self, service: str, image: str) -> None:
+        raw = self._raw(service)
+        image = check_image(image)
+        if "image" in raw:
+            raw["image"] = image
+        else:
+            raw.insert(0, "image", image)
+
+    def set_value(self, service: str, key: str, value: str) -> None:
+        """A simple setting, such as restart or container_name. Empty removes it."""
+        if key not in ("restart", "container_name"):
+            raise ComposeError(f"{key} cannot be set here.")
+        raw = self._raw(service)
+        value = value.strip()
+        if key == "restart" and value not in RESTART:
+            raise ComposeError(f"Not a restart policy: {value[:40]!r}.")
+        if key == "container_name" and value and not SERVICE_NAME.match(value):
+            raise ComposeError("A container name has letters, digits, dots, dashes, underscores.")
+        if not value:
+            raw.pop(key, None)
+            return
+        given: Any = scalar(value)  # "no" needs quotes: unquoted, it would mean false
+        if key in raw:
+            raw[key] = given
+        else:
+            raw.insert(_after(raw, "image", "build", "container_name"), key, given)
+
+    def _list(self, service: str, key: str) -> CommentedSeq:
+        raw = self._raw(service)
+        found = raw.get(key)
+        if isinstance(found, CommentedSeq):
+            return found
+        if found is not None:
+            raise ComposeError(f"The {key} of {service} are not a list.")
+        seq = CommentedSeq()
+        raw[key] = seq
+        return seq
+
+    def add_port(self, service: str, spec: str) -> None:
+        spec = check_port(spec)
+        ports = self._list(service, "ports")
+        if spec in (port_text(p) for p in ports):
+            raise ComposeError(f"{service} already has the port {spec}.")
+        # Quoted: unquoted, YAML 1.1 reads 22:22 as a number in base 60.
+        ports.append(DoubleQuotedScalarString(spec))
+
+    def remove_port(self, service: str, spec: str) -> None:
+        self._remove(service, "ports", spec, port_text)
+
+    def add_volume(self, service: str, spec: str) -> None:
+        spec = check_volume(spec)
+        volumes = self._list(service, "volumes")
+        if spec in (volume_text(v) for v in volumes):
+            raise ComposeError(f"{service} already has the mount {spec}.")
+        volumes.append(spec)
+
+    def remove_volume(self, service: str, spec: str) -> None:
+        self._remove(service, "volumes", spec, volume_text)
+
+    def _remove(self, service: str, key: str, spec: str, as_text: Any) -> None:
+        raw = self._raw(service)
+        items = raw.get(key)
+        if isinstance(items, CommentedSeq):
+            for i, item in enumerate(items):
+                if as_text(item) == spec:
+                    del items[i]
+                    if not items:
+                        del raw[key]
+                    return
+        raise ComposeError(f"{service} has no {key[:-1]} {spec[:80]!r}. Reload the page.")
+
+    def set_env(self, service: str, key: str, value: str) -> None:
+        key, value = check_env(key, value)
+        raw = self._raw(service)
+        env = raw.get("environment")
+        if env is None:
+            env = CommentedMap()
+            raw["environment"] = env
+        if isinstance(env, CommentedMap):
+            env[key] = scalar(value)
+            return
+        if not isinstance(env, CommentedSeq):
+            raise ComposeError(f"The environment of {service} is neither a list nor a mapping.")
+        entry = f"{key}={value}"
+        for i, item in enumerate(env):
+            if _text(item).partition("=")[0] == key:
+                env[i] = entry
+                return
+        env.append(entry)
+
+    def remove_env(self, service: str, key: str) -> None:
+        raw = self._raw(service)
+        env = raw.get("environment")
+        if isinstance(env, CommentedMap) and key in env:
+            del env[key]
+        elif isinstance(env, CommentedSeq) and (
+            found := [i for i, x in enumerate(env) if _text(x).partition("=")[0] == key]
+        ):
+            del env[found[0]]
+        else:
+            raise ComposeError(f"{service} has no variable {key[:80]!r}. Reload the page.")
+        if not env:
+            del raw["environment"]
+
+
+def merges(mapping: CommentedMap) -> bool:
+    return bool(getattr(mapping, "merge", None))
+
+
+def _after(mapping: CommentedMap, *keys: str) -> int:
+    """Where to insert a key: after the last of these keys that is there, or at the start."""
+    places = [i for i, k in enumerate(mapping) if k in keys]
+    return max(places) + 1 if places else 0
+
+
+def scalar(value: str) -> Any:
+    """A value that YAML 1.1, as compose reads it, could take for something else gets quotes:
+    a number, a date, yes, no, on, off, null, or one with characters that mean something."""
+    if _SAFE.fullmatch(value) and value.lower() not in _WORDS:
+        return value
+    return DoubleQuotedScalarString(value)
+
+
+_SAFE = re.compile(r"[A-Za-z_/][A-Za-z0-9_./@+-]*")
+_WORDS = {"y", "n", "yes", "no", "on", "off", "true", "false", "null", "nan", "inf"}

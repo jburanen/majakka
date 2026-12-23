@@ -12,7 +12,7 @@ from collections import Counter
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from pydantic import AfterValidator, BaseModel, Field
 from sqlalchemy import func, select
@@ -223,6 +223,10 @@ class PanelSize(BaseModel):
     chosen: bool = False
 
 
+# What a user changes of how a panel looks in one place, with a button of the panel.
+LOOK = ("legend", "hide_tools")
+
+
 class Placement(PanelSize):
     """One panel on a user's dashboard, or on the page of a plugin. List order is screen order.
     A panel can be there more than once if its PanelSpec says so."""
@@ -232,6 +236,11 @@ class Placement(PanelSize):
     new_row: bool = False  # starts a row, also if it would fit on the one before
     # The values of PanelSpec.settings, as text.
     settings: dict[str, Annotated[str, Field(max_length=500)]] = Field(default_factory=dict)
+    # Of the rings in it: "beside", a legend to the right; "on_ring", no legend, and names and
+    # numbers on the parts. Of this place only: the same panel elsewhere keeps its own.
+    legend: Literal["beside", "on_ring"] = "beside"
+    # Hide the row above its tables: their search, filters and buttons. Of this place only too.
+    hide_tools: bool = False
     # Only of a Links panel. The browser sends the id back, but never the links.
     id: str = Field(default="", pattern=r"^[0-9a-f]{0,32}$")
     links: list[Link] = Field(default_factory=list)
@@ -569,6 +578,26 @@ class DashboardService:
                 raise ValueError("The panels were changed meanwhile.")
             layout[place].width, layout[place].height = size.width, size.height
             layout[place].chosen = size.chosen
+            await self._store(principal, layout, page)
+
+    async def set_look(
+        self,
+        principal: Principal,
+        place: int,
+        panel: str,
+        look: dict[str, str],
+        page: str = DASHBOARD,
+    ) -> None:
+        """How the panel at ``place``, from 0, looks there: the values of LOOK, as text.
+        Not logged, see resize()."""
+        self._check_page(page)
+        if not look or set(look) - set(LOOK):
+            raise ValueError(f"Only {', '.join(LOOK)} can be changed here.")
+        async with self._changing:
+            layout = await self.layout(principal, page)
+            if not 0 <= place < len(layout) or layout[place].panel != panel:
+                raise ValueError("The panels were changed meanwhile.")
+            layout[place] = Placement.model_validate(layout[place].model_dump() | look)
             await self._store(principal, layout, page)
 
     async def reorder(

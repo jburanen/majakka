@@ -226,6 +226,18 @@
 
     for (const el of toasts.querySelectorAll(".toast")) activate(el, "persistent" in el.dataset);
 
+    // A spinner on Jobs in the sidebar while jobs are queued or running.
+    const POLL_BUSY = 3000;
+    const spinner = document.getElementById("jobs-busy");
+    let busy = 0;
+    const showJobs = (n) => {
+      if (!spinner) return;
+      spinner.hidden = !n;
+      const what = n === 1 ? "1 job is running" : `${n} jobs are running`;
+      spinner.title = what;
+      spinner.setAttribute("aria-label", n ? what : "");
+    };
+
     let timer;
     const poll = async () => {
       clearTimeout(timer);
@@ -233,6 +245,8 @@
       try {
         const response = await fetch(`/toasts?after=${seen()}`);
         if (response.redirected) return; // signed out
+        busy = Number(response.headers.get("X-Majakka-Jobs") ?? 0);
+        showJobs(busy);
         if (response.ok) {
           const found = await response.json();
           found.forEach(toast);
@@ -245,7 +259,8 @@
       } catch {
         // Majakka may be restarting: try again later.
       }
-      timer = setTimeout(poll, POLL_EVERY);
+      // Sooner while jobs run, so that the spinner stops soon after they end.
+      timer = setTimeout(poll, busy ? POLL_BUSY : POLL_EVERY);
     };
     document.addEventListener("visibilitychange", poll);
     poll();
@@ -292,7 +307,7 @@
     }
   };
   localTimes(document);
-  window.majakka = { ...window.majakka, localTimes }; // for contents that are loaded later
+  window.majakka = { ...window.majakka, localTimes, localTime, ago }; // for contents that are loaded later
 
   // Put the children of `list` in another order: drag one by its grip, or move it with the arrow keys.
   window.majakka.sortable = (list, grips, moved = () => {}) => {

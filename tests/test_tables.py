@@ -15,7 +15,7 @@ from pydantic import ValidationError
 
 from conftest import ADMIN_PASSWORD, READER_PASSWORD, csrf_from, login
 from majakka.core.models import HealthStatus
-from majakka.core.plugins import Cell, Table
+from majakka.core.plugins import Button, Cell, FieldType, Form, InputField, Table
 from majakka.web import WEB_DIR
 from majakka.web.tables import MAX_PLACE, column_groups, column_looks, table_columns, table_page
 
@@ -85,6 +85,67 @@ def test_sort_by_any_column() -> None:
     assert order([2, 1, 2, 1], "+It") == "bdac" and order([2, 1, 2, 1], "-It") == "acbd"
     for wrong in ("", "It", "+", "+Nope", "*It"):
         assert order([2, 1, 4, 3], wrong) == "abcd"
+
+
+def test_a_table_can_be_sorted_by_a_column_at_first() -> None:
+    table = Table(columns=["Name", "It"], rows=[["a", 2], ["b", 1], ["c", 3]], sort="-It")
+    assert [r[0] for _, r in table_page(table, 0, {}).rows] == ["c", "a", "b"]
+    assert table_page(table, 0, {}).sort == "-It"
+    chosen = table_page(table, 0, {"sort.0": "+Name"})  # what users choose comes first
+    assert [r[0] for _, r in chosen.rows] == ["a", "b", "c"]
+    assert [r[0] for _, r in table_page(table, 0, {}, saved_sort="+It").rows] == ["b", "a", "c"]
+    for wrong in ("It", "+Nope", "*It"):
+        with pytest.raises(ValidationError, match="sort"):
+            Table(columns=["Name", "It"], rows=[], sort=wrong)
+
+
+def test_the_filters_of_a_table_are_on_or_off_or_a_menu() -> None:
+    on = InputField(name="running", label="Running", type=FieldType.BOOL, default=True)
+    menu = InputField(name="only", label="Show", type=FieldType.SELECT, choices={"": "A"})
+    assert Table(columns=["A"], rows=[], filters=[on, menu]).filters == [on, menu]
+    with pytest.raises(ValidationError, match="BOOL or SELECT"):
+        Table(columns=["A"], rows=[], filters=[InputField(name="q", label="Q")])
+
+
+def test_a_form_has_more_buttons_or_is_sent_at_once() -> None:
+    name = InputField(name="name", label="Name")
+    update = Button(action="rename", label="Update", primary=True)
+    restart = Button(action="rename", label="Update and Restart", outline=True)
+    assert Form(fields=[name], button=update, more=[restart]).more == [restart]
+    assert Form(fields=[name], button=update, instant=True).instant
+    with pytest.raises(ValidationError, match="no more buttons"):
+        Form(fields=[name], button=update, more=[restart], instant=True)
+    with pytest.raises(ValidationError, match="same name"):
+        clash = Button(action="rename", label="Again", params={"name": "x"})
+        Form(fields=[name], button=update, more=[clash])
+    with pytest.raises(ValidationError, match="outlined"):
+        Button(action="a", label="A", outline=True, primary=True)
+
+
+def test_a_second_line_can_open() -> None:
+    assert Cell(text="web", below="A long finding", below_wraps=True).below_wraps
+    for bad in ({"below_wraps": True}, {"below": "a", "below_more": "b", "below_wraps": True}):
+        with pytest.raises(ValidationError, match="below_wraps"):
+            Cell(text="web", **bad)
+
+
+def test_a_diff_lines_up_both_texts() -> None:
+    from majakka.web.diff import diff_rows
+
+    before = "\n".join(f"l{i}" for i in range(20))
+    after = before.replace("l3", "L3").replace("l15\n", "") + "\nnew"
+    rows = diff_rows(before, after, None)
+    kinds = [r.kind for r in rows]
+    assert kinds.count("same") == 18 and "gap" not in kinds  # whole texts
+    changed = next(r for r in rows if r.kind == "changed")
+    assert (changed.left_no, changed.left, changed.right_no, changed.right) == (4, "l3", 4, "L3")
+    removed = next(r for r in rows if r.kind == "removed")
+    assert (removed.left_no, removed.left, removed.right_no) == (16, "l15", None)
+    assert rows[-1].kind == "added" and rows[-1].right == "new"
+    # With context, unchanged runs between changes are folded into one row.
+    folded = diff_rows(before, after, 3)
+    gap = next(r for r in folded if r.kind == "gap")
+    assert gap.hidden == 5 and len(folded) < len(rows)
 
 
 def test_sorting_comes_before_the_pages(client: TestClient) -> None:

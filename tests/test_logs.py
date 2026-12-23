@@ -442,3 +442,33 @@ def test_jobs_have_their_own_retention(client: TestClient) -> None:
     entry = _entries(c, area="settings")[0]
     assert entry["subject"] == "Jobs retention (days)" and entry["detail"]["jobs_deleted"] == 1
     assert "Jobs: enter a number of days" in _save_days(c, job_days="99999").text
+
+
+def test_jobs_cut_off_by_a_restart_are_failed(client: TestClient) -> None:
+    from majakka.core.db import JobRecord
+    from majakka.core.jobs import INTERRUPTED
+
+    c = client
+    steps = [{"status": "succeeded"}, {"status": "running"}, {"status": "queued"}]
+
+    async def add() -> None:
+        async with _rt(c).db.session() as s:
+            for job_id, status in (("q", "queued"), ("r", "running"), ("done", "succeeded")):
+                s.add(JobRecord(id=job_id, kind="plugin.run", status=status, params={"title": "T"}))
+            (await s.get(JobRecord, "r")).results = {"steps": steps}  # type: ignore[union-attr]
+            await s.commit()
+
+    async def restart() -> tuple[int, dict[str, JobRecord]]:
+        count = await _rt(c).jobs.fail_interrupted()
+        async with _rt(c).db.session() as s:
+            return count, {j: await s.get(JobRecord, j) for j in ("q", "r", "done")}
+
+    c.portal.call(add)  # type: ignore[union-attr]
+    count, jobs = c.portal.call(restart)  # type: ignore[union-attr]
+    assert count == 2
+    for job_id in ("q", "r"):
+        job = jobs[job_id]
+        assert job.status == "failed" and job.error == INTERRUPTED and job.finished_at
+    assert [st["status"] for st in jobs["r"].results["steps"]] == ["succeeded", "failed", "skipped"]
+    assert jobs["done"].status == "succeeded" and jobs["done"].error is None
+    assert INTERRUPTED in c.get("/jobs/q").text

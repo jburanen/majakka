@@ -99,3 +99,15 @@ def test_background_requests_leave_the_session_alone(client: TestClient) -> None
     assert "set-cookie" not in client.get("/toasts").headers
     assert "set-cookie" not in client.get("/dashboard/panels/_core/jobs").headers
     assert "set-cookie" in client.get("/").headers
+
+
+def test_the_sidebar_learns_how_many_jobs_run(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Jobs in the sidebar has a spinner, hidden until majakka.js learns that jobs run.
+    page = client.get("/hosts").text
+    assert '<span class="nav-busy" id="jobs-busy" role="status" hidden>' in page
+    assert client.get("/toasts").headers["X-Majakka-Jobs"] == "0"
+    engine = client.app.state.runtime.jobs  # type: ignore[attr-defined]
+    monkeypatch.setattr(engine, "busy", lambda: 2)
+    assert client.get("/toasts").headers["X-Majakka-Jobs"] == "2"

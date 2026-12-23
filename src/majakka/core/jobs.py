@@ -19,6 +19,8 @@ from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Any
 
+from sqlalchemy import select
+
 from majakka.core.db import Database, JobRecord
 from majakka.core.events import EventBus
 from majakka.core.host_use import HostUse
@@ -42,6 +44,7 @@ NO_PROVIDER = (
 WORKFLOW_RUN = "workflow.run"  # JobRecord.kind of workflows
 PLUGIN_RUN = "plugin.run"  # JobRecord.kind of actions that plugins started
 MAX_OUTPUT = 20_000  # characters kept per action and host
+INTERRUPTED = "Majakka restarted while it ran"
 Outcome = dict[str, Any]
 
 
@@ -51,6 +54,9 @@ class JobStatus(StrEnum):
     SUCCEEDED = "succeeded"
     PARTIAL = "partial"
     FAILED = "failed"
+
+
+ACTIVE = (JobStatus.QUEUED, JobStatus.RUNNING)
 
 
 class JobKind(StrEnum):
@@ -190,6 +196,28 @@ class JobEngine:
             )
             await s.commit()
         return job_id
+
+    async def fail_interrupted(self) -> int:
+        """At start: no job is running yet, so those that say so were cut off when Majakka
+        stopped. Mark them failed, and their unfinished steps too. Returns how many."""
+        now = datetime.now(UTC)
+        async with self._db.session() as s:
+            query = select(JobRecord).where(JobRecord.status.in_(ACTIVE))
+            jobs = (await s.execute(query)).scalars().all()
+            for job in jobs:
+                job.status = JobStatus.FAILED
+                job.error = INTERRUPTED
+                job.finished_at = now
+                if steps := (job.results or {}).get("steps"):
+                    job.results = {**job.results, "steps": [_cut_off(st) for st in steps]}
+            await s.commit()
+        if jobs:
+            log.warning("jobs.interrupted", jobs=len(jobs))
+        return len(jobs)
+
+    def busy(self) -> int:
+        """How many jobs are queued or running now."""
+        return len(self._tasks)
 
     def _start(self, run: Coroutine[Any, Any, None]) -> None:
         # The task inherits the log context: its entries name the same user.
@@ -371,6 +399,15 @@ class JobEngine:
 
 class _NotPossible(Exception):
     """A step cannot run. The message is for the user."""
+
+
+def _cut_off(step: dict[str, Any]) -> dict[str, Any]:
+    """A step of a job that Majakka stopped: the running one failed, later ones never ran."""
+    if step.get("status") == JobStatus.RUNNING:
+        return {**step, "status": JobStatus.FAILED}
+    if step.get("status") == JobStatus.QUEUED:
+        return {**step, "status": "skipped"}
+    return step
 
 
 def _status(oks: list[bool]) -> JobStatus:

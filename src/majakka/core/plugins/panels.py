@@ -131,11 +131,16 @@ class Text(_Strict):
     heading: str = ""
     status: HealthStatus | None = None  # adds a matching icon
     hint: bool = False  # smaller and gray, like the help of a field
+    # In a fixed-width font, with its lines and spaces as they are, such as a file. It scrolls
+    # sideways if a line is too long.
+    code: bool = False
 
     @model_validator(mode="after")
     def _plain_hint(self) -> Text:
         if self.hint and self.status:
             raise ValueError("a hint has no status")
+        if self.code and (self.hint or self.status):
+            raise ValueError("code has no status and is no hint")
         return self
 
 
@@ -145,13 +150,6 @@ class Stat(_Strict):
     note: str = ""
     status: HealthStatus | None = None
     href: Href | None = None
-
-
-class Stats(_Strict):
-    """Headline numbers, side by side."""
-
-    type: Literal["stats"] = "stats"
-    items: list[Stat] = Field(min_length=1)
 
 
 CellSymbol = Literal["console", "disc"]
@@ -185,7 +183,8 @@ class Cell(_Strict):
     meter: float | None = Field(default=None, ge=0, le=1)
     # A click on the text, or on the rest of its row if it has no other filter, sets this name in
     # ``view`` to ``value``, as with Filters. ``chosen``: that is the value now, so the row stands
-    # out. With a status, the text is in its colour.
+    # out. With a status, the text is in its colour; with ``muted``, grey and not underlined, for
+    # a row that is a filter more than the text is.
     filter: Id | None = None
     value: str = ""
     chosen: bool = False
@@ -196,13 +195,32 @@ class Cell(_Strict):
     # column sorts by the text first.
     to: str = Field(default="", max_length=200)
     to_href: Href | None = None
+    # An info icon (a circle with an i) right after the text, with this as its tooltip, such as
+    # advice about the value: "The name comes from the first service".
+    info: str = Field(default="", max_length=200)
+    # Small grey text on a second line, at the bottom of the row, such as what is in a project:
+    # "Running services: web, db". It may run on below the cells to its right, so the other
+    # cells of its row keep to the first line. Give the table ``lines=2``. Searched with the text.
+    below: str = Field(default="", max_length=300)
+    # More of that line, after a bar, in the theme colour: what needs attention, such as
+    # "Stopped or exited services: db".
+    below_more: str = Field(default="", max_length=300)
+    # The second line shows all of it, wrapped to the width of its own cell, for a longer text
+    # such as a finding: give the cell room, a wide column. Not with below_more.
+    below_wraps: bool = False
 
     @model_validator(mode="after")
     def _consistent(self) -> Cell:
-        if (self.hint or self.to) and (
+        if (self.hint or self.to or self.info or self.below) and (
             self.dot or self.icon or self.symbol or self.meter is not None
         ):
-            raise ValueError("a hint or a to is for a cell with a text")
+            raise ValueError("a hint, a to, an info or a below is for a cell with a text")
+        if self.below_wraps and (not self.below or self.below_more):
+            raise ValueError("below_wraps is for a second line without below_more")
+        if self.below_more and not self.below:
+            raise ValueError("below_more follows below")
+        if self.below and self.to:
+            raise ValueError("a cell has a to or a below: both are on its second line")
         if self.to_href and not self.to:
             raise ValueError("to_href is the link of to")
         if (self.dot or self.icon) and (
@@ -253,6 +271,7 @@ class Links(_Strict):
 
 ButtonIcon = Literal[
     "add",
+    "bug",
     "delete",
     "disc",
     "download",
@@ -286,6 +305,8 @@ class Button(_Strict):
     # In the theme colour, for the one thing to do next, such as going to a setup. Not with danger
     # or on: they have colours of their own.
     primary: bool = False
+    # Outlined in the theme colour: the second choice next to a primary one.
+    outline: bool = False
     # How what is on is doing: green if this is empty or OK, orange with a "!" for WARNING and
     # CRITICAL, and white for UNKNOWN. ``note`` says more, before the label in the tooltip.
     status: HealthStatus | None = None
@@ -297,7 +318,18 @@ class Button(_Strict):
             raise ValueError("the status of a button is for one that is on")
         if self.note and not self.icon:
             raise ValueError("the note of a button is for the tooltip of its icon")
+        if self.outline and (self.primary or self.danger or self.on is not None):
+            raise ValueError("an outlined button is not primary, danger or on")
         return self
+
+
+class Stats(_Strict):
+    """Headline numbers, side by side, and buttons to their right, such as those that change
+    what the numbers count. Only read-write users see the buttons."""
+
+    type: Literal["stats"] = "stats"
+    items: list[Stat] = Field(min_length=1)
+    buttons: list[Button] = Field(default_factory=list, max_length=8)
 
 
 class Pick(_Strict):
@@ -323,7 +355,7 @@ class Table(_Strict):
     # the rest of the panel. For short things, such as a status or a number.
     fixed: list[str] = Field(default_factory=list)
     # Columns that belong together, by the title of the group, such as {"Version change":
-    # ["Major", "Minor"]}. Each group has a band of its own colour, and its title centred above its
+    # ["Major", "Minor"]}. Each group has a line on each side, and its title centred above its
     # columns. Put the columns of a group next to each other.
     groups: dict[str, list[str]] = Field(default_factory=dict)
     # A Button in a row is about that row. Users without read-write access do not see it.
@@ -351,6 +383,14 @@ class Table(_Strict):
     # Every row this many lines of text tall, also those with less in them, so that rows with
     # two lines, such as cells with ``to``, do not make the table uneven.
     lines: Literal[1, 2] = 1
+    # How it is sorted until a user sorts it: the title of a column after "+" (up) or "-" (down),
+    # such as "+State". Empty: in the order of ``rows``.
+    sort: str = Field(default="", max_length=81)
+    # What the table shows, chosen after its search and tools: fields of the type BOOL, buttons
+    # that are on or off as with Filters(buttons=True), or SELECT, a menu with its label as its
+    # name for screen readers. ``default`` is how they are now. Leave out the rows that they
+    # hide: panel_view() gets a BOOL as "true" or "false", and a SELECT as its chosen key.
+    filters: list[InputField] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def _rows_match(self) -> Table:
@@ -361,6 +401,12 @@ class Table(_Strict):
             raise ValueError(f"hidden has titles that are not in columns: {sorted(unknown)}")
         if unknown := set(self.fixed) - titles:
             raise ValueError(f"fixed has titles that are not in columns: {sorted(unknown)}")
+        if self.filters:
+            _check_inputs(self.filters)
+            if any(f.type not in (FieldType.BOOL, FieldType.SELECT) for f in self.filters):
+                raise ValueError("the filters of a table are of the type BOOL or SELECT")
+        if self.sort and (self.sort[:1] not in "+-" or self.sort[1:] not in titles):
+            raise ValueError("sort is + or - and the title of a column")
         if self.hidden and titles == set(self.hidden):
             raise ValueError("a table needs at least one column that is not hidden")
         grouped = [c for columns in self.groups.values() for c in columns]
@@ -542,17 +588,46 @@ class Form(_Strict):
     type: Literal["form"] = "form"
     fields: list[InputField] = Field(min_length=1)
     button: Button
+    # More buttons after it, which send the same fields, each with its own action and params.
+    more: list[Button] = Field(default_factory=list, max_length=3)
+    # Sent as soon as a field changes, without a button to press: for a choice that is saved
+    # at once. ``button`` is not shown, but says what to do. Not with ``more``.
+    instant: bool = False
 
     @model_validator(mode="after")
     def _consistent(self) -> Form:
         _check_inputs(self.fields, form=True)
-        if {f.name for f in self.fields} & self.button.params.keys():
-            raise ValueError("a field and a parameter have the same name")
+        for button in [self.button, *self.more]:
+            if {f.name for f in self.fields} & button.params.keys():
+                raise ValueError("a field and a parameter have the same name")
+        if self.instant and self.more:
+            raise ValueError("a form that is sent at once has no more buttons")
         return self
 
 
+class Divider(_Strict):
+    """A line across the panel between the parts of it, such as between a status and a form,
+    which then need no panels of their own."""
+
+    type: Literal["divider"] = "divider"
+
+
+class Diff(_Strict):
+    """Two versions of a text side by side, in a fixed-width font, as a diff shows them: removed
+    lines in red on the left, added ones in green on the right, and changed ones in both."""
+
+    type: Literal["diff"] = "diff"
+    before: str = Field(max_length=1_000_000)
+    after: str = Field(max_length=1_000_000)
+    before_title: str = "Before"
+    after_title: str = "After"
+    # Lines that stay the same kept around each change, and longer runs of them folded into one
+    # row that says how many. None: the whole of both texts.
+    context: int | None = Field(default=None, ge=0, le=50)
+
+
 Block = Annotated[
-    Text | Stats | Table | Chart | Diagram | Buttons | Filters | Form,
+    Text | Stats | Table | Chart | Diagram | Buttons | Filters | Form | Divider | Diff,
     Field(discriminator="type"),
 ]
 
@@ -562,6 +637,8 @@ class PanelContent(_Strict):
     # In place of PanelSpec.title, for one that depends on what is shown. If a user gave the
     # panel a title of their own, that one stays.
     title: str = Field(default="", max_length=200)
+    # Small grey text after the title, such as the path of the file that it shows.
+    subtitle: str = Field(default="", max_length=300)
     # Load the panel again after this many seconds, also while someone uses it. For something
     # that is going on now and ends soon: leave it out once that is done.
     reload_seconds: int | None = Field(default=None, ge=1, le=60)

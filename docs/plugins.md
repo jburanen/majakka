@@ -170,6 +170,7 @@ in the colour of the text, like its own icons. Allowed are the shapes `path`, `c
 | `ctx.events` | `subscribe(prefix, handler)`, `await publish(Event(...))` |
 | `ctx.toast` | `toast(message, level=ToastLevel.INFO, persistent=False)` shows a short message in the web UI, see [Toasts](#toasts) |
 | `ctx.logger` | structlog logger bound to the plugin id |
+| `ctx.time_zone()` | Majakka's time zone, such as `"Europe/Helsinki"`. For a schedule of the plugin's own, check the crontab expression that a user gives with `check_cron(value)`, which raises `ValueError` with a message for the user, and find when it next runs with `next_run(cron, ctx.time_zone(), after)`. Since plugin API 7.17 |
 
 ## Using hosts
 
@@ -577,14 +578,16 @@ those that go in a column beside it.
 
 | Block | Shows |
 |---|---|
-| `Text` | A paragraph, with an optional heading and status icon. With `hint=True` it is smaller and gray |
-| `Stats` | Headline numbers side by side, with optional notes, status and links |
+| `Text` | A paragraph, with an optional heading and status icon. With `hint=True` it is smaller and gray. With `code=True` (since plugin API 7.17) it is in a fixed-width font with its lines and spaces kept, such as a file, and scrolls sideways if a line is too long |
+| `Stats` | Headline numbers side by side, with optional notes, status and links. Since plugin API 7.17, `buttons=[...]` puts buttons to their right, in two rows |
 | `Table` | Rows of text, numbers, dates, or `Cell`s with a status icon or link, and a `note` after it that is not part of the link. With `dot=True` only a coloured dot, and the text as its tooltip (`color=` gives it a colour that means more than the status, as in `Chart.colors`), with `muted=True` grey text for a value that is not its own, such as an inherited one, and with `tooltip=` text on hover, or with `icon=True` only the status icon. With `os_logo=host.id`, the logo of the OS of that host is before the text. With `filter`, the text is a filter, see below. A `Button` in a row is about that row |
-| `Chart` | `line`, `area` or `bar` graph (bars can be stacked), up to 8 series. Or a `ring`: one series, any number of parts |
-| `Diagram` | Boxes joined by arrows, laid out left to right |
-| `Buttons` | Buttons that call `panel_action()`, with an optional question first. `icon` shows an icon in place of the label, `last` adds a time to the tooltip. With `icon="power"` and `on=True` or `False` it is a green or gray power button. `disabled=True` shows one that cannot be pressed: say why in its label. `status` makes one that is on orange with a "!" if it is a warning, and `note` says more in its tooltip |
+| `Chart` | `line`, `area` or `bar` graph (bars can be stacked), up to 8 series. Or a `ring`: one series, any number of parts. |
+| `Diff` | Two versions of a text side by side in a fixed-width font, as a diff shows them: removed lines in red on the left, added ones in green on the right. Whole, or with `context=3` only the lines around each change. Since plugin API 7.17 |
+| `Divider` | A line across the panel between its parts, such as a status and a form, which then need no panels of their own. Since plugin API 7.17 |
+| `Diagram` | Boxes joined by arrows, laid out left to right. Each column of boxes is as wide as its longest label, up to about 50 characters |
+| `Buttons` | Buttons that call `panel_action()`, with an optional question first. `icon` shows an icon in place of the label, `last` adds a time to the tooltip; `icon="bug"` (since plugin API 7.17) is for a scan for vulnerabilities. With `icon="power"` and `on=True` or `False` it is a green or gray power button. `disabled=True` shows one that cannot be pressed: say why in its label. `status` makes one that is on orange with a "!" if it is a warning, and `note` says more in its tooltip |
 | `Filters` | Fields that choose what the panel shows, see below. With `buttons=True`, `BOOL` fields are buttons that are on or off |
-| `Form` | Fields with a button. `panel_action()` gets the values in `params`, as text (`"true"` or `"false"` for `BOOL`). `BOOL` fields at the end are next to the button |
+| `Form` | Fields with a button. `panel_action()` gets the values in `params`, as text (`"true"` or `"false"` for `BOOL`). `BOOL` fields at the end are next to the button. Since plugin API 7.17: `more=[...]` adds up to three buttons that send the same fields, and `instant=True` sends the form as soon as a field changes, with no button shown, for a choice that is saved at once. A `Button` with `outline=True` is outlined in the theme colour, the second choice next to a `primary` one |
 
 **Columns:** users can choose the columns of every table, and drag them into another order. You define the defaults: set
 `hidden=["Description"]` to the titles of those that most users don't need, and they stay
@@ -625,13 +628,29 @@ the text. `Cell(text="1.2.0", to="1.3.0", to_href=changelog)` shows what replace
 the text on a second line, after an arrow, such as the version an update installs. Give such a table `lines=2`, so
 that every row is two lines tall, also those without a second line. Since plugin API 7.16.
 
+**Advice about a cell:** `Cell(text="web", info="The name comes from the first service.")` puts an info icon, a
+circle with an i, right after the text, with that as its tooltip. `Cell(text="web", below="Running services: web, db")` puts
+small grey text on a second line, at the bottom of the row, which may run on below the cells to its right: the other
+cells of the row keep to the first line. `below_more="Stopped or exited services: db"` adds more of that line, after a
+bar, in the theme colour, for what needs attention. Give the table `lines=2`. With `below_wraps=True` the second line
+stays in its own cell instead and shows all of it, wrapped to the cell's width, for a longer text such as a finding:
+give that cell a wide column. Since plugin API 7.17.
+
+**Sorted at first:** `Table(sort="+State")` sorts the table by that column, up (`+`) or down (`-`), until a user sorts
+it, in place of the order of `rows`. Since plugin API 7.17.
+
+**Filters next to the tools:** `Table(filters=[InputField(name="running", label="Running", type=FieldType.BOOL,
+default=True)])` puts buttons that are on or off after the tools of the table, as `Filters(buttons=True)` does above
+it. A field of the type `SELECT` is a menu there instead, without a label beside it, so make its choices say what
+they show ("All containers (12)"). `panel_view()` gets a button as `"true"` or `"false"` and a menu as its chosen key,
+and leaves out the rows they hide. Since plugin API 7.17.
+
 **Sizes:** a column of sizes has no unit in its title: "Size", not "Size (MB)". Each cell is a whole number with its
 unit, such as `"22 MB"` or `"732 GB"`, and something that has a size is never 0: show at least 1. Keep one unit in a
 column, as the table sorts by the number in the text.
 
-**Groups of columns:** `groups={"Version change": ["Major", "Minor", "Patch"]}` shows columns that belong together in
-a band of colour, with the title of the group centred above them, and a line on each side. Groups side by side have two
-colours. Put the columns of a group next to each other: users can still hide and move them. A column is in one group at
+**Groups of columns:** `groups={"Version change": ["Major", "Minor", "Patch"]}` shows columns that belong together with
+the title of the group centred above them, and a line on each side. Put the columns of a group next to each other: users can still hide and move them. A column is in one group at
 most. By Host of apt has two, to keep what is about security apart from how far the versions go.
 
 **Selecting certain rows at once:** `picks=[Pick(name="security", label="Select all security updates", keys=[...],
@@ -679,7 +698,8 @@ as long as it has the same settings. A shared ring only reacts to clicks if ther
 **Rows as filters:** with `Cell(text=host.name, filter="host", value=host.id, chosen=host.id == now)`, a click on the
 text, or anywhere else in its row except on another button or link, puts the value in `view["host"]`. A click elsewhere in
 the row only does that if the row has no other filter. The row of the chosen one stands out. With a `status`, the text
-is in its colour, such as orange for `HealthStatus.WARNING`. If the address of the page has that name
+is in its colour, such as orange for `HealthStatus.WARNING`, and with `muted=True` it is grey and not underlined (since
+plugin API 7.17), for a row that is the filter more than its text is. If the address of the page has that name
 after its `?`, it changes too.
 
 **A symbol in a cell:** `Cell(text="debian-13.iso", symbol="disc", status=HealthStatus.OK)` shows only that symbol, in
@@ -702,7 +722,8 @@ for that choice of an earlier `SELECT` field. `placeholders={"type": {"A": "192.
 example in a text field with the choice. `narrow=True` makes a `SELECT` field only as wide as its choices.
 
 **A title that says what is shown:** `PanelContent(title=f"Zones on {host.name}")` replaces `PanelSpec.title`, unless
-the user gave the panel a title of their own.
+the user gave the panel a title of their own. `PanelContent(subtitle=...)` puts small grey text after the title, such
+as the path of the file that the panel shows. Since plugin API 7.17.
 
 **Settings, and panels that can be added more than once:** `settings` are fields that users fill
 in when they customize their dashboard, next to a title of their own. `panel_view()` gets them in

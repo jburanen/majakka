@@ -681,7 +681,10 @@ def test_refresh_is_next_to_the_search_with_its_time(
     page = _panel(client, "domains")
     tools = page.split('<div class="table-tools">', 1)[1].split("</div>", 1)[0]
     assert 'data-action="read"' in tools
-    assert "Refreshed <time" in tools and "data-local-time data-ago>at " in tools
+    # The button and when, for the script to show beside the title: not in the tools.
+    assert "Refreshed" not in tools and "<span hidden data-title-tool><button" in tools
+    holder = tools.split("<span hidden data-title-tool>", 1)[1].split("</span>", 1)[0]
+    assert 'data-action="read"' in holder and "<time datetime=" in holder
 
 
 def test_account_panel_has_a_setup_button(client: TestClient, namecheap: Namecheap) -> None:

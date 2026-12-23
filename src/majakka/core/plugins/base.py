@@ -36,7 +36,7 @@ if TYPE_CHECKING:
 # Bump the major number on any breaking change to the plugin-facing API
 # (this package except manager.py, core/models.py, and PluginContext),
 # and the minor number when something is added.
-PLUGIN_API_VERSION = "7.16"
+PLUGIN_API_VERSION = "7.17"
 
 
 class PluginTier(StrEnum):
@@ -294,6 +294,9 @@ class PluginContext:
     # Report the data points in the manifest's enriches for a host: all of them each time, as
     # those left out are no longer known. Raises ValueError for one that is not there.
     enrich: Enricher = _no_data
+    # The time zone of Majakka, from its settings, such as "Europe/Helsinki": read crontab
+    # expressions in it, with next_run(cron, ctx.time_zone(), after).
+    time_zone: Callable[[], str] = lambda: "UTC"
 
 
 class Plugin:

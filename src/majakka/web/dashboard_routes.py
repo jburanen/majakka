@@ -21,6 +21,7 @@ from majakka.core.dashboard import (
     HOSTS,
     JOBS,
     LINKS_PANEL,
+    LOOK,
     MAJAKKA,
     AvailablePanel,
     PanelError,
@@ -33,6 +34,7 @@ from majakka.core.plugins import ActionResult
 from majakka.core.runtime import Runtime
 from majakka.web import column_choices, render, templates
 from majakka.web.diagram import layout as diagram_layout
+from majakka.web.diff import diff_rows
 from majakka.web.security import Forbidden, flash, require_page, verify_csrf
 from majakka.web.tables import column_groups, column_looks, table_page
 from majakka.web.toast_routes import toast_json
@@ -45,6 +47,7 @@ _placements = TypeAdapter(list[Placement])
 _keys = TypeAdapter(Annotated[list[str], Field(max_length=1000)])
 _places = TypeAdapter(Annotated[list[int], Field(max_length=1000)])
 templates.env.globals["diagram_layout"] = diagram_layout
+templates.env.globals["diff_rows"] = diff_rows
 templates.env.globals["table_page"] = table_page
 templates.env.globals["column_looks"] = column_looks
 templates.env.globals["column_groups"] = column_groups
@@ -227,6 +230,27 @@ async def resize(request: Request, principal: Reader) -> Response:
     page, panel = _page(request, principal, form), str(form.get("panel", ""))
     try:
         await _rt(request).dashboard.resize(principal, place, panel, size, page)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    return Response(status_code=204)
+
+
+@router.post("/dashboard/look")
+async def set_look(request: Request, principal: Reader) -> Response:
+    """How the panel at ``place`` looks there: any of LOOK, such as ``legend``, "beside" or
+    "on_ring", or ``hide_tools``, "true" or "false"."""
+    await verify_csrf(request)
+    form = await request.form()
+    try:
+        place = TypeAdapter(int).validate_python(form.get("place"))
+    except ValidationError as exc:
+        raise HTTPException(400, "the place is not valid") from exc
+    page, panel = _page(request, principal, form), str(form.get("panel", ""))
+    look = {k: str(v) for k, v in form.items() if k in LOOK}
+    try:
+        await _rt(request).dashboard.set_look(principal, place, panel, look, page)
+    except ValidationError as exc:
+        raise HTTPException(400, "the look is not valid") from exc
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from exc
     return Response(status_code=204)

@@ -59,6 +59,7 @@ def _centered(cell: Any) -> bool:
                 and not cell.note
                 and not cell.hint
                 and not cell.to
+                and not cell.below
                 and not cell.os_logo
                 and cell.text.isdecimal()
             )
@@ -114,7 +115,8 @@ def _text(cell: Any) -> str:
     if isinstance(cell, Links):
         return " ".join(f"{link.pill} {link.text}" for link in cell.links)
     if isinstance(cell, Cell):
-        return " ".join(filter(None, (cell.text, cell.note, cell.to, cell.hint)))
+        parts = (cell.text, cell.note, cell.to, cell.hint, cell.below, cell.below_more)
+        return " ".join(filter(None, parts))
     return str(cell)
 
 
@@ -213,7 +215,7 @@ def table_page(
     keys = table.keys if table.keys is not None else [None] * len(table.rows)
     rows = list(zip(keys, table.rows, strict=True))
     # Before the search, so that the arrow stays where it is while someone types.
-    chosen = view.get(f"sort.{number}") or saved_sort
+    chosen = view.get(f"sort.{number}") or saved_sort or table.sort
     rows, sort = _sorted(table, rows, chosen)
     if not sort:
         rows, sort = _sorted(table, rows, _usual_sort(table, rows, unseen))

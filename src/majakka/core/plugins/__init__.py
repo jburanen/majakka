@@ -29,6 +29,8 @@ from majakka.core.plugins.panels import (
     Chart,
     ChartColor,
     Diagram,
+    Diff,
+    Divider,
     Edge,
     Filters,
     Form,
@@ -47,6 +49,7 @@ from majakka.core.plugins.panels import (
     chosen_keys,
 )
 from majakka.core.plugins.ping import PingReply
+from majakka.core.schedule import check_cron, next_run
 from majakka.core.transport.https import CertificateError
 
 __all__ = [
@@ -66,6 +69,8 @@ __all__ = [
     "ChartColor",
     "DataPoint",
     "Diagram",
+    "Diff",
+    "Divider",
     "Edge",
     "FieldType",
     "Filters",
@@ -96,5 +101,7 @@ __all__ = [
     "Stats",
     "Table",
     "Text",
+    "check_cron",
     "chosen_keys",
+    "next_run",
 ]

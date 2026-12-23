@@ -17,6 +17,7 @@ dependencies = [
     "pydantic>=2.9",
     "pydantic-settings>=2.6",
     "pyyaml>=6.0",
+    "ruamel.yaml>=0.18",         # compose files: changes that keep comments and layout
     "sqlalchemy[asyncio]>=2.0",
     "aiosqlite>=0.20",
     "alembic>=1.14",             # database migrations, applied at startup
@@ -70,6 +71,7 @@ msft_dhcp = "majakka.plugins.msft_dhcp:MsftDhcpPlugin"
 msft_wu = "majakka.plugins.msft_wu:MsftWuPlugin"
 npm = "majakka.plugins.npm:NpmPlugin"
 namecheap = "majakka.plugins.namecheap:NamecheapPlugin"
+docker = "majakka.plugins.docker:DockerPlugin"
 
 [tool.hatch.version]
 path = "src/majakka/__init__.py"

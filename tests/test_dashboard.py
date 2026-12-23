@@ -866,6 +866,21 @@ def test_diagram_columns_follow_the_arrows_even_in_a_loop() -> None:
     assert len(spots) == 4
 
 
+def test_diagram_boxes_are_as_wide_as_their_labels() -> None:
+    long = "authentik-postgresql · postgres:16-alpine"
+    drawing = diagram_layout(
+        Diagram(
+            title="d",
+            nodes=[Node(id="a", label=long), Node(id="b", label="b"), Node(id="c", label="c")],
+            edges=[Edge(source="a", target="b"), Edge(source="b", target="c")],
+        )
+    )
+    box = {b.node.id: b for b in drawing.boxes}
+    assert box["a"].w >= len(long) * 8 and box["b"].w == box["c"].w == 150
+    assert box["b"].x == box["a"].x + box["a"].w + 56  # the next column starts after it
+    assert drawing.width == box["c"].x + box["c"].w + 4
+
+
 # ------------------------------------------------------------------ Hosts page
 def test_panels_on_the_hosts_page(client: TestClient) -> None:
     usual = [

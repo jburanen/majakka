@@ -6,6 +6,7 @@
   --panel: #16212c;
   --sidebar: #121c26;
   --hover: #1d2a37;
+  --hover-fill: #2b3b4c; /* a button under the pointer: stronger than --hover, the rows' */
   --line: #263442;
   --fg: #e6edf3;
   --muted: #8b98a5;
@@ -97,10 +98,16 @@ h3 { font-size: 1rem; }
 .sidebar .nav-item { display: flex; align-items: center; gap: .75rem; width: 100%; padding: .5rem .6rem; margin: .125rem 0;
   border-radius: 6px; background: none; color: var(--fg); text-align: left; text-decoration: none; white-space: nowrap; }
 .icon-button.quiet { flex: none; padding: .35rem; background: none; color: var(--muted); }
-.icon-button.quiet:hover { background: var(--hover); color: var(--fg); }
+.icon-button.quiet:hover { background: var(--hover-fill); color: var(--fg); }
 .nav-collapsed #nav-toggle { background: var(--hover); color: var(--accent); }
 .nav-item .label[data-short] { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .sidebar .nav-item:hover { background: var(--hover); }
+/* Jobs, while jobs run: a spinner after the label, or over the icon when the sidebar is narrow. */
+.nav-busy { display: inline-flex; margin-left: auto; color: var(--info); }
+.nav-busy[hidden] { display: none; }
+.nav-busy .icon { width: 1rem; height: 1rem; animation: spin 1s linear infinite; }
+.sidebar .nav-item:has(> .nav-busy) { position: relative; }
+.nav-collapsed .sidebar:not(:hover) .nav-busy { position: absolute; left: 1.55rem; top: .15rem; margin: 0; }
 .sidebar .nav-item[aria-current] { background: var(--hover); color: var(--accent); font-weight: 600; }
 .nav-section h2 { display: flex; align-items: center; justify-content: space-between; }
 .nav-tools { display: flex; gap: .15rem; }
@@ -254,13 +261,29 @@ tbody tr:has(.choose[aria-pressed=true]) { background: var(--hover); box-shadow:
 .panel-title { flex: 1; min-width: 0; }
 .panel-title h2, .panel-title small { display: block; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .panel-title h2 { font-size: 1rem; }
+/* When a table in the panel was refreshed, on the line of the title. */
+.panel-title:has(> .refreshed, > .title-refresh) { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: .5rem; }
+.panel-title:has(> .refreshed, > .title-refresh) h2 { flex: 0 1 auto; min-width: 0; }
+.panel-title:has(> .refreshed, > .title-refresh) small { flex-basis: 100%; }
+.panel-title > .refreshed { flex: none; margin-left: 1rem; color: var(--muted); font-size: .8rem; white-space: nowrap; cursor: default; }
+/* The button that refreshes a table: only its arrows, in the colour of hints, bright on hover. */
+.panel-title > .title-refresh { flex: none; align-self: center; margin: 0 0 0 -.2rem; padding: .1rem; border: 0; background: none; box-shadow: none; color: var(--muted); line-height: 0; }
+.panel-title > .title-refresh:hover:enabled, .panel-title > .title-refresh:focus-visible { background: none; color: var(--fg); }
+.panel-title > .title-refresh:disabled { opacity: .4; }
+.panel-title > .title-refresh svg { width: 16px; height: 16px; }
 .panel-title small { color: var(--muted); font-size: .8rem; }
 /* The space at the top is inside, so that the outline of a focused field is not cut off. */
 .panel-body { flex: 1; overflow: auto; padding: .4rem 1.1rem .8rem; transition: opacity .15s; }
 .panel.loading .panel-body { opacity: .6; }
 .panel-settings, .panel-remove { display: none; }
-.panel-move, .panel-add, .panel-edit, .panel-settings, .panel-remove, .panel-resize { padding: .15rem; background: none; color: var(--muted); line-height: 0; }
-.panel-add:hover:enabled, .panel-edit:hover, .panel-settings:hover, .panel-remove:hover, .panel-move:hover, .panel-resize:hover { color: var(--fg); }
+.panel-legend svg:last-child, .panel[data-legend=on_ring] .panel-legend svg:first-child { display: none; }
+.panel[data-legend=on_ring] .panel-legend svg:last-child { display: block; }
+.panel-search svg:last-child, .panel[data-hide-tools] .panel-search svg:first-child { display: none; }
+.panel[data-hide-tools] .panel-search svg:last-child { display: block; }
+.panel[data-hide-tools] .panel-body .table-tools { display: none; }
+.panel-search { flex: none; }
+.panel-search, .panel-legend, .panel-move, .panel-add, .panel-edit, .panel-settings, .panel-remove, .panel-resize { padding: .15rem; background: none; color: var(--muted); line-height: 0; }
+.panel-search:hover, .panel-legend:hover, .panel-add:hover:enabled, .panel-edit:hover, .panel-settings:hover, .panel-remove:hover, .panel-move:hover, .panel-resize:hover { color: var(--fg); }
 .panel-add { flex: none; }
 .panel-add:enabled .icon + .icon, .panel-add:disabled .icon:first-child { display: none; }
 .editing .panel-settings, .editing .panel-remove { display: block; }
@@ -342,10 +365,15 @@ tbody tr:has(.choose[aria-pressed=true]) { background: var(--hover); box-shadow:
 .stat > span a { color: inherit; }
 .stat strong { font-size: 1.75rem; font-weight: 600; line-height: 1.25; }
 .panel-buttons { display: flex; flex-wrap: wrap; gap: .5rem; }
+/* Stats(buttons=...): the numbers, and the buttons to their right, level with the numbers. */
+.stats-with-buttons { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem 1.5rem; }
+.stats-with-buttons > .stats { flex: 0 1 auto; grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: max-content; }
+/* Its buttons in two rows, to leave room for the numbers. */
+.stats-with-buttons > .panel-buttons { display: grid; grid-template-columns: repeat(var(--per-row), auto); gap: .4rem; justify-content: start; }
 .toggles { display: flex; flex-wrap: wrap; gap: .5rem; }
 .toggle { position: relative; margin: 0; padding: .3rem .75rem; border: 1px solid var(--line); border-radius: 6px; color: var(--muted); cursor: pointer; }
 .toggle input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
-.toggle:hover { background: var(--hover); }
+.toggle:hover { background: var(--hover-fill); }
 .toggle:has(:checked) { background: var(--hover); border-color: var(--accent); color: var(--fg); }
 .toggle:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
 .panel-fields { display: flex; flex-wrap: wrap; align-items: flex-start; gap: .5rem 1rem; }
@@ -365,6 +393,7 @@ form.panel-fields:not(:has(> .field ~ .field .help)) > .field:first-child .help 
 .table-tools { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .75rem; margin-bottom: .5rem; }
 .table-tools input[type=search] { flex: 0 1 18rem; width: auto; }
 .table-tools .field { margin: 0; }
+.table-tools > select { flex: none; width: auto; max-width: 100%; }
 .table-tools .field label { display: flex; align-items: center; gap: .5rem; color: var(--muted); white-space: nowrap; }
 .table-tools .field input[type=text] { width: 14rem; }
 .tick { width: 2rem; }
@@ -409,11 +438,32 @@ button:disabled { opacity: .55; }
 .ring .off { opacity: .25; }
 .ring [data-segment] { cursor: pointer; }
 .ring .total { fill: var(--fg); font-size: 28px; font-weight: 600; }
+/* Chart.legend "on_ring": names and numbers on the parts, light on their colours. */
+.ring.on-ring { justify-content: center; }
+.ring .labels text { fill: #fff; font-size: 11px; stroke: rgb(0 0 0 / .45); stroke-width: 2.5px; stroke-linejoin: round; paint-order: stroke; pointer-events: none; transition: opacity .15s; }
+.ring .labels .count { font-weight: 700; }
+.ring .labels .off { opacity: .35; }
 .ring .legend { display: grid; grid-auto-flow: column; align-items: stretch; gap: .1rem .5rem; min-width: 0; margin: 0; }
 .ring .legend > * { display: flex; align-items: center; gap: .5rem; padding: .2rem .4rem; background: none; border-radius: 6px; color: var(--fg); text-align: left; }
 .ring .legend .count { margin-left: auto; color: var(--muted); font-variant-numeric: tabular-nums; }
 .ring button:hover, .ring button[aria-pressed=true] { background: var(--hover); }
 .ring button[aria-pressed=true] { box-shadow: inset 0 0 0 1px var(--muted); }
+hr.divider { border: 0; border-top: 1px solid var(--line); margin-left: 0; margin-right: 0; }
+/* Diff: two versions side by side. Red on the left for what goes, green on the right for what
+   comes. */
+table.diff { width: 100%; border-collapse: collapse; table-layout: fixed;
+  font: .82rem/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+table.diff th { text-align: left; font-family: system-ui, sans-serif; font-weight: 600; color: var(--muted); padding: .3rem .5rem; }
+table.diff td { padding: 0 .5rem; white-space: pre; overflow-x: hidden; text-overflow: ellipsis; vertical-align: top; border: 0; }
+table.diff td.no { width: 3rem; text-align: right; color: var(--muted); user-select: none; }
+table.diff td.left { border-right: 1px solid var(--line); }
+table.diff tbody tr:hover { background: none; }
+table.diff tr.removed td.left, table.diff tr.changed td.left { background: color-mix(in srgb, var(--error) 22%, transparent); }
+table.diff tr.added td.right, table.diff tr.changed td.right { background: color-mix(in srgb, var(--ok) 22%, transparent); }
+table.diff tr.gap td { padding: .15rem .5rem; color: var(--muted); background: var(--hover); font-family: system-ui, sans-serif; font-size: .8rem; }
+pre.code { margin: 0; padding: .6rem .75rem; overflow: auto; background: var(--bg); border: 1px solid var(--line);
+  border-radius: 6px; font: .85rem/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; tab-size: 2;
+  white-space: pre; }
 .diagram svg { display: block; }
 .diagram .edge { fill: none; stroke: var(--muted); stroke-width: 1.5; }
 .diagram .arrow { fill: var(--muted); }
@@ -536,16 +586,21 @@ legend { color: var(--muted); padding: 0 .4rem; }
 button, .button { display: inline-block; background: var(--accent); color: var(--on-accent); border: 0; border-radius: 6px;
   padding: .5rem 1rem; font: inherit; cursor: pointer; text-decoration: none; }
 button.secondary, .button.secondary { background: transparent; color: var(--fg); border: 1px solid var(--line); }
+button.outline { background: transparent; color: var(--accent); border: 1px solid var(--accent); }
 .icon-button { display: inline-flex; padding: .45rem; }
 button.with-icon, .button.with-icon { display: inline-flex; align-items: center; gap: .4rem; }
 .os { display: inline-flex; align-items: center; gap: .5rem; }
 .os-logo { width: 1.125rem; height: 1.125rem; flex: none; fill: currentColor; }
-.icon-button:hover:enabled, a.icon-button.secondary:hover { filter: brightness(1.15); }
-button.icon-button.secondary:hover:enabled, a.icon-button.secondary:hover { background: var(--hover); }
+/* Standard: every button fills on hover, so it is clear what a click hits. Filled ones get
+   lighter; those without a fill of their own get one: --hover-fill, or the theme colour faintly
+   for an outlined one. Disabled buttons do not change. */
+button:hover:enabled, .button:hover { filter: brightness(1.12); }
+button.secondary:hover:enabled, .button.secondary:hover, a.icon-button.secondary:hover,
+button.power:hover:enabled, .icon-button.quiet:hover, .toggle:hover { background: var(--hover-fill); filter: none; }
+button.outline:hover:enabled { background: color-mix(in srgb, var(--accent) 22%, transparent); filter: none; }
 td .icon-button { padding: .25rem; }
 .power { display: inline-flex; }
 button.power { background: none; }
-button.power:hover:enabled { background: var(--hover); }
 .power.on { color: var(--ok); }
 .power.off { color: var(--muted); }
 button.power:disabled, .power.unavailable { opacity: .35; cursor: default; }
@@ -558,6 +613,7 @@ button.power:disabled, .power.unavailable { opacity: .35; cursor: default; }
 button.link { background: none; color: var(--accent); padding: 0; text-decoration: underline; }
 button.choose { text-align: left; overflow-wrap: anywhere; }
 button.choose[aria-pressed=true] { color: var(--fg); font-weight: 600; text-decoration: none; }
+button.choose.muted:not([aria-pressed=true]) { color: var(--muted); text-decoration: none; }
 button.choose.warning, button.choose.critical { color: var(--warn); font-weight: 600; }
 /* On or off, see Pick in core/plugins/panels.py. */
 button.row-pick { --pick: var(--accent); border: 1px solid var(--pick); background: none; color: var(--pick); }
@@ -581,6 +637,15 @@ th, td { text-align: left; padding: .4rem .4rem; }
 .lines-2 tbody td { height: calc(2.9em + .8rem); }
 .cell-to { display: flex; align-items: center; gap: .2rem; white-space: nowrap; }
 .cell-to .icon { flex: none; width: 1em; height: 1em; color: var(--muted); stroke-width: 2.4; }
+/* Cell.below: the second line of a row, which may run on below the cells to its right. */
+tr:has(.cell-below) > td { vertical-align: top; }
+td:has(.cell-below) { position: relative; }
+.cell-below { position: absolute; left: .4rem; bottom: .4rem; max-width: 60vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: .8rem; }
+.cell-below-more { color: var(--accent); }
+/* Cell(below_wraps=True): all of the second line, wrapped to the width of its cell. */
+.cell-wraps { margin-top: .2rem; white-space: normal; overflow-wrap: anywhere; color: var(--muted); font-size: .85rem; }
+.cell-info { display: inline-flex; vertical-align: -.15em; margin-left: .3rem; color: var(--muted); cursor: help; }
+.cell-info .icon { width: 1em; height: 1em; stroke-width: 2.4; }
 .cell-hint { margin-left: .35rem; color: var(--muted); font-size: .8rem; white-space: nowrap; }
 tr { border-bottom: 1px solid var(--line); }
 /* Columns that take no more width than their title and text need. */
@@ -595,12 +660,9 @@ table.only-fixed { width: auto; }
 .center { width: 1px; text-align: center; white-space: nowrap; }
 /* The button to choose the columns, and what it hides: see _tables.html. */
 th.choose { width: 1px; padding: 0 .25rem; text-align: right; }
-/* Table.groups: a band of colour for the columns of a group, two colours so that groups side by
-   side differ, a line where one starts, and its title above its first column. An image over the
-   background, which the column titles need to cover the rows below them. */
-.group-a { --band: color-mix(in srgb, var(--accent) 7%, transparent); }
-.group-b { --band: color-mix(in srgb, var(--info) 8%, transparent); }
-.group { background-image: linear-gradient(var(--band), var(--band)); }
+/* Table.groups: a line where a group starts and where it ends, and its title above its first
+   column. No background: the lines are enough. Groups side by side alternate between a and b, so
+   that the line between them is drawn. */
 .group-a:not(.group-a + .group-a), .group-b:not(.group-b + .group-b), .group + :not(.group) {
   border-left: 1px solid var(--line); }
 thead tr:has(> th[data-group]) > th { padding-top: 1.3rem; vertical-align: bottom; }

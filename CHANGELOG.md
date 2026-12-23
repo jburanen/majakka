@@ -10,6 +10,101 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.1.82] - 2026-12-23
+
+### Changed
+- [modular:docker] In Containers, Ports is now Exposed ports: only the ports of the host that a container publishes,
+  each once and by protocol, such as "TCP 80, 443 · UDP 53", in place of all that Docker says, which is on hover.
+
+## [0.1.81] - 2026-12-23
+
+### Added
+- [core] Every panel with a table has a magnifier in its title bar, next to the button that adds it to the dashboard,
+  that hides or shows the row above its tables: the search, filters and buttons. As with the names of rings, each
+  place of a panel keeps its own choice.
+
+## [0.1.80] - 2026-12-23
+
+### Added
+- [modular:docker] `docker.update`: on one host, pull new images for every running compose project and recreate its
+  containers whose image changed, and pull those of running containers outside projects (which use them once created
+  again). A button in each row of Hosts starts it, after asking, and one beside it scans the host's images for CVEs.
+
+### Changed
+- [modular:docker] Hosts and Containers count CVEs as Compose projects does: a group, CVEs, of w/Fix and No fix, with
+  how severe they are in the tooltips. Containers no longer has a dot in the colour of the worst CVE. In Hosts, the
+  Docker and compose versions are on a second line, below the name, in place of a column of their own.
+
+## [0.1.79] - 2026-12-23
+
+### Changed
+- [modular:docker] In Compose projects, the CVE column is now a group, CVEs, of two: w/Fix counts the CVEs that a newer
+  version of a package fixes, and No fix those that no version fixes yet. Each CVE counts once, as fixed if any of its
+  packages has a fix.
+
+## [0.1.78] - 2026-12-23
+
+### Added
+- [core] Every panel with a ring, on the dashboard and on the pages of plugins, has a button next to the move and
+  resize handles that puts the names and numbers of its parts in a legend beside the ring, as before, or on the ring
+  itself. On the ring, it fills the panel, which can then be smaller. A part too small for its name and number shows
+  only the number, and one too small for that nothing, but its tooltip still tells. Each place of a panel keeps its
+  own choice: the same panel on the dashboard and on the page of its plugin can differ.
+
+## [0.1.77] - 2026-12-23
+
+### Added
+- [modular:docker] A Hosts panel on the Docker page: every Docker host with its state, how many projects and
+  containers run, its CVEs and its Docker and compose versions. Click a row to see only that host in the other
+  tables, and again to see all. A menu shows all hosts or only those needing attention.
+
+## [0.1.76] - 2026-12-23
+
+### Fixed
+- [core] When Majakka starts, jobs left queued or running are marked failed, with "Majakka restarted while it ran":
+  no job runs across a restart, so they no longer show as running for ever. Their running step fails and later
+  steps are skipped.
+
+## [0.1.75] - 2026-12-22
+
+### Added
+- [modular:docker] 0.1.0: a new core plugin, Docker, for containers and compose projects on Linux hosts, over SSH,
+  with the Docker logo as its icon. Rings show, by host, the projects and containers that run, and the running
+  containers outside projects, and filter the tables by host. It lists every container, with a warning on those that
+  run an older image than their image's name now has, to start, stop, restart (with docker compose if it is in a
+  project), remove or see the log of, and every compose project: those that Docker knows, and those in the folders
+  that each host has in its settings (one level deep, and without hidden folders unless chosen), with the services
+  that run, and a power button that starts each with `docker compose up -d`. Restart is `down`, then `up -d`, so that
+  a project runs as its file now says. A project is named by the `name:` in its file, or else after its first service,
+  and renaming it writes the file. The page of a project shows the compose file, as it is or with its variables
+  resolved, with secrets hidden. It shows its services and what they depend on, what runs next to what the file says,
+  setting by setting, best practice, and the variables of its `.env` and env files. The page of a service sets its
+  image and tag (chosen from the registry for Docker Hub, GitHub and Quay), restart policy, container name, ports,
+  mounts and variables. Files are changed through forms, never edited as text: one change at a time, with comments and
+  layout kept, checked by compose before it is written, and with a copy of the old file. A standard layout for a
+  compose file is shown line by line, and applied only on request. Up, down, restart, pull, start, stop, remove and
+  prune are actions for workflows. It finds CVEs in the images of containers, with their dependencies, by running
+  Trivy in a container on each host that allows it in its settings, on a schedule of its own (at first Sundays at
+  01:00) or on request: a dot in the colour of the worst CVE of each container, rings of the CVEs per project and
+  per container, how many each project has, the high and critical ones of a project, and on its page a panel with
+  its packages with CVEs, in place of Variables at first. A project's images can also be scanned alone, from its row or its page.
+- [core] Plugin API 7.17: `Cell(info=...)`, an info icon (a circle with an i) after the text, with that as its
+  tooltip; `Cell(below=...)`, small grey text on the second line of a row, which may run on below the cells to its
+  right, with `below_more=...` after a bar in the theme colour, or `below_wraps=True` to show all of it, wrapped;
+  `Table(sort=...)`, the column that a table is sorted by until a user sorts it; `Table(filters=...)`, buttons that
+  are on or off, or menus, after its tools; `Cell(muted=True)` for a filter cell; `Text(code=True)`, text in a
+  fixed-width font, such as a file; `Form(more=...)`, more buttons that send its fields, and `Form(instant=True)`,
+  sent as soon as a field changes; `Button(outline=True)`, outlined in the theme colour; `Divider`, a line between the
+  parts of a panel; `Stats(buttons=...)`, buttons to the right of the numbers; `Diff`, two versions of a text side by
+  side as a diff shows them; `PanelContent(subtitle=...)`, small grey text after the title; and `ctx.time_zone()`,
+  `check_cron` and `next_run`, for schedules of a plugin's own in Majakka's time zone; and a `bug` icon for buttons.
+- [core] Jobs in the sidebar shows a spinning circle while jobs are queued or running.
+- [core] Every button fills on hover: filled ones get lighter, and those without a fill get one, so it is clear
+  what a click hits.
+- [core] Diagrams: each column of boxes is as wide as its longest label, so labels are whole, and boxes have no
+  tooltip. Tables with filters keep their search, tools and columns when the filters hide every row.
+- [core] Dependency: ruamel.yaml, to change YAML files without losing their comments and layout.
+
 ## [0.1.74] - 2026-12-22
 
 ### Added

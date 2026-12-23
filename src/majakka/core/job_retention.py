@@ -13,7 +13,7 @@ from datetime import UTC, datetime, timedelta
 from sqlalchemy import CursorResult, delete, func, select
 
 from majakka.core.db import Database, JobRecord
-from majakka.core.jobs import JobStatus
+from majakka.core.jobs import ACTIVE
 from majakka.core.logbook import MAX_RETENTION_DAYS, PURGE_INTERVAL, AuditLog, LogStats, table_size
 from majakka.log import get_logger
 
@@ -21,7 +21,6 @@ log = get_logger(__name__)
 
 RETENTION_KEY = "jobs_retention_days"
 DEFAULT_JOB_DAYS = 0  # forever: nothing was ever deleted before this setting
-ACTIVE = (JobStatus.QUEUED, JobStatus.RUNNING)
 
 
 class JobRetention:

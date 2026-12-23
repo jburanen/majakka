@@ -158,6 +158,7 @@ class Runtime:
                 save_setting_secret=lambda name, value: options.save_secret(plugin_id, name, value),
                 ping=plugin_pings.ping,
                 enrich=partial(_enrich, plugin_id),
+                time_zone=lambda: system.time_zone,  # made further on
             )
 
         plugins = PluginManager(
@@ -260,6 +261,7 @@ class Runtime:
         await self.plugin_options.load()
         await self.plugin_icons.load()
         await purge(self.db)
+        await self.jobs.fail_interrupted()
         await self.plugin_switch.load()
         await self.plugins.load_all()
         await self.access.load()
