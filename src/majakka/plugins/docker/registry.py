@@ -53,6 +53,41 @@ def newest_first(tags: list[str]) -> list[str]:
     return [*numbered, *(t for t in tags if not _VERSION.match(t))]
 
 
+_LINE = re.compile(r"^(v?)(\d+(?:\.\d+)*)(.*)$")
+
+
+def _line(tag: str) -> tuple[str, list[int], str, list[int]] | None:
+    """ "v", the numbers, what is after them with its numbers as #, and those numbers."""
+    found = _LINE.match(tag)
+    if not found:
+        return None
+    rest = found[3]
+    numbers = [int(n) for n in found[2].split(".")]
+    return found[1], numbers, _NUMBERS.sub("#", rest), [int(n) for n in _NUMBERS.findall(rest)]
+
+
+def newest_in_line(tag: str, tags: list[str]) -> str | None:
+    """The newest tag in the same line of versions as ``tag``, if it is newer: as many numbers,
+    the same first one, and the same suffix but for its numbers, such as 1.27.4-alpine3.20 for
+    1.27.1-alpine3.19. None for a tag such as latest, or one with only a major version, as 16:
+    that tag itself moves on."""
+    mine = _line(tag)
+    if mine is None or len(mine[1]) < 2:
+        return None
+    best: tuple[list[int], list[int], str] | None = None
+    for other in tags:
+        theirs = _line(other)
+        if theirs is None or (theirs[0], theirs[2]) != (mine[0], mine[2]):
+            continue
+        if len(theirs[1]) != len(mine[1]) or theirs[1][0] != mine[1][0]:
+            continue
+        if (theirs[1], theirs[3]) <= (mine[1], mine[3]):
+            continue
+        if best is None or (theirs[1], theirs[3]) > (best[0], best[1]):
+            best = (theirs[1], theirs[3], other)
+    return best[2] if best else None
+
+
 async def tags(open_web_api: Callable[..., Any], image: str) -> list[str]:
     """The tags, newest first, at most MAX_TAGS. Raises ConnectionError if the registry cannot
     be asked, and ValueError if it has no such image."""

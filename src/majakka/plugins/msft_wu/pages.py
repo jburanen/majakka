@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Iterable, Sequence
 from datetime import UTC, datetime
+from typing import Any
 from urllib.parse import quote
 
 from majakka.core.models import HealthStatus, Host, PendingUpdate, UpdateSeverity
@@ -26,6 +27,7 @@ from majakka.core.plugins import (
     Table,
     Text,
     chosen_keys,
+    utc_text,
 )
 
 from .cves import Cves, cves_of
@@ -252,7 +254,7 @@ def _host_row(
         _restart(s),
         _auto(s, now_utc),
         s.source or None,
-        Cell(text=s.installed_at.strftime("%Y-%m-%d")) if s.installed_at else None,
+        Cell(text=utc_text(s.installed_at)) if s.installed_at else None,  # in local time
         len(s.hotfixes),
         check,
     ]
@@ -292,9 +294,10 @@ def _chosen(
 
 
 def overview(
-    known: Known, view: dict[str, str], working: list[Text], names: dict[str, Host]
+    known: Known, view: dict[str, str], busy: dict[str, str], names: dict[str, Host]
 ) -> PanelContent:
     """Every host, or those with an update that fits what was chosen in the rings.
+    ``busy``: what runs on hosts now, by id, a spinner in their Status.
     ``names``: the labels() of all hosts of the plugin."""
     chosen = _chosen(known, view, columns=False)  # all of them stay, to choose another
     shown = None if chosen is None else {h.id for h, _ in chosen}
@@ -307,13 +310,20 @@ def overview(
             *("Restart", "Auto install", "Source", "Last installed", "Installed", ""),
         ],
         keys=[label[h.id] for h, _ in rows],
-        rows=[_host_row(h, s, now, datetime.now(UTC)) for h, s in rows],
+        rows=[_busy(_host_row(h, s, now, datetime.now(UTC)), busy.get(h.id)) for h, s in rows],
         hidden=["Source", "Installed"],
         empty="No host has such updates.",
         search=True,
         page_size=PAGE,
     )
-    return PanelContent(blocks=[*working, table])
+    return PanelContent(blocks=[table])
+
+
+def _busy(row: list[Any], what: str | None) -> list[Any]:
+    """The row of a host, with a spinner in its Status if something runs on it."""
+    if what:
+        row[1] = Cell(text=what[:1].upper() + what[1:], symbol="spinner")
+    return row
 
 
 # ------------------------------------------------------------------ updates

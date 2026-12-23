@@ -120,3 +120,19 @@ async def test_refresh_runs_when_due_and_after_a_change() -> None:
 def test_duration() -> None:
     seconds = (59, 3599, 3600, 90000)
     assert [duration(s) for s in seconds] == ["0m", "59m", "1h 0m", "1d 1h"]
+
+
+def test_theme(client: TestClient) -> None:
+    page = client.get("/").text
+    assert 'data-theme="dark"' in page and "--accent: #f5b841; --on-accent: #1b1300;" in page
+    csrf = csrf_from(client, "/settings/general")
+    data = {"csrf": csrf, "host_refresh": "0 1 * * *", "time_zone": "UTC"}
+    client.post(
+        "/settings/general", data={**data, "mode": "light", "accent": "own", "accent_own": "4C8"}
+    )
+    system = client.app.state.runtime.system  # type: ignore[attr-defined]
+    assert (system.mode, system.accent) == ("light", "#44cc88")
+    page = client.get("/settings/general").text
+    assert 'data-theme="light"' in page and 'value="#44cc88"' in page
+    r = client.post("/settings/general", data={**data, "accent": "own", "accent_own": "blue"})
+    assert "Enter the theme colour as hex" in r.text

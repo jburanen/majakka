@@ -10,6 +10,43 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.1.87] - 2026-12-23
+
+- **[core]** Widgets: numbers in the title bar of a page, left of its buttons, as in a glance: a dim title and a
+  bright integer below it. Add, remove and drag them while customizing the page, as panels. The dashboard has Hosts,
+  Active jobs, Failed jobs and Plugins at first, in place of the Overview panel, which can still be added. Plugins offer their own with `PluginManifest.widgets` and
+  `widget_value()` (plugin API 7.19).
+- **[core]** Settings › General: choose dark or light, and the theme colour, for all users. Six colours to click, or
+  any other as hex. On light pages the colour is shown a little darker, so that text in it can be read. Dark and amber
+  stay the default.
+- **[core]** Icons of your own: paste an SVG into any icon field, or upload one with the arrow beside it. Majakka
+  checks it (no scripts, no links to other files), keeps it for all users as `my-<name>`, and offers it in the
+  suggestions. An icon in one colour is drawn in the colour of the text, like those of Material Design Icons.
+- **[core]** Hosts: an optional physical location under General, as free text. Majakka recognises `City, ST`,
+  latitude and longitude, airport codes and plus codes, for later use, and says which one it found. In the API and
+  to plugins as `Host.location` (plugin API 7.19).
+- **[core]** Sidebar: when it is taller than the window, only Plugins scrolls, with a shade and an arrow where there
+  is more. The section is called Plugins, not Plugin pages. The footer shows the commit Majakka was built from next to
+  its version, as a link to it on GitHub, and Logs is there too, with the other small links, with `+` if there were changes not committed yet. `scripts/deploy-dev.sh`
+  and the Dockerfile pass it in (`COMMIT` build argument, `MAJAKKA_COMMIT`).
+- **[core]** The sidebar shows the turning blue circle on a plugin while one of its actions runs in a job, as it does
+  on Jobs.
+- **[core]** Every time on a page is in the browser's time zone, also those in text and tooltips that plugins write.
+  Plugin API 7.19: `utc_text()` writes a time so, and the cell symbol `spinner` shows that something is being done.
+- **[modular:apt]**, **[modular:msft_wu]** By Host: a host that an action works on has the turning blue circle and
+  what is being done in its state column, in place of a line "In progress" above the table. Windows Update shows
+  when an update was installed in local time, not as a date in UTC.
+- **[modular:docker]** Fixable CVEs (w/Fix, and the ring Fixable CVEs per Project) are now those you can fix
+  yourself: a scan also looks at the newest image you could move to, the newest tag in the same line of versions or
+  else the same tag as it is in its registry now, and a CVE is fixable only if that image no longer has it. Of an
+  image built on the host, those with a fixed package. The rest is No fix, also a fix that no published image has
+  yet. The tooltips and the page of a project say what to do for each image: move to a tag, pull again, or rebuild.
+  The column of package versions on the page of a project is now "Package fixed in".
+- **[modular:docker]** The last and next CVE scan of a host are in the browser's time zone, not Majakka's.
+- **[modular:apt]** The time a preview of an upgrade was made is in the browser's time zone, not UTC.
+- **[modular:msft_dhcp]**, **[modular:msft_dns]** When a server last answered a ping is in the browser's time zone,
+  with the time of day.
+
 ## [0.1.86] - 2026-12-23
 
 ### Added

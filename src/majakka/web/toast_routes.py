@@ -33,6 +33,7 @@ def toast_json(rt: Runtime, toast: Toast) -> dict[str, Any]:
 
 
 JOBS_HEADER = "X-Majakka-Jobs"  # how many jobs are queued or running, for the sidebar
+PLUGINS_HEADER = "X-Majakka-Plugins"  # the plugins running an action now, for the sidebar
 
 
 @router.get("/toasts")
@@ -41,6 +42,7 @@ async def toasts(
 ) -> list[dict[str, Any]]:
     rt = _rt(request)
     response.headers[JOBS_HEADER] = str(rt.jobs.busy())
+    response.headers[PLUGINS_HEADER] = ",".join(rt.jobs.working())
     return [toast_json(rt, t) for t in rt.toasts.pending(principal, after)]
 
 

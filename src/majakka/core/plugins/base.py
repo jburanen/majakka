@@ -22,7 +22,14 @@ from majakka.core.plugins.data import DataPoint, Enricher, _no_data
 from majakka.core.plugins.fields import FieldType, InputField, check_fields
 from majakka.core.plugins.icons import Icon
 from majakka.core.plugins.os_types import OSTypeSpec
-from majakka.core.plugins.panels import ActionResult, PageSpec, PanelContent, PanelSpec
+from majakka.core.plugins.panels import (
+    ActionResult,
+    PageSpec,
+    PanelContent,
+    PanelSpec,
+    WidgetSpec,
+    WidgetValue,
+)
 from majakka.core.plugins.ping import PingReply
 from majakka.core.schedule import check_cron
 
@@ -36,7 +43,7 @@ if TYPE_CHECKING:
 # Bump the major number on any breaking change to the plugin-facing API
 # (this package except manager.py, core/models.py, and PluginContext),
 # and the minor number when something is added.
-PLUGIN_API_VERSION = "7.18"
+PLUGIN_API_VERSION = "7.19"
 
 
 class PluginTier(StrEnum):
@@ -89,6 +96,8 @@ class PluginManifest(BaseModel):
     settings: list[InputField] = Field(default_factory=list)
     # Dashboard panels this plugin offers; leave empty for none.
     panels: list[PanelSpec] = Field(default_factory=list)
+    # Numbers for the title bar of pages, see WidgetSpec; leave empty for none.
+    widgets: list[WidgetSpec] = Field(default_factory=list)
     # More pages of the plugin, next to the one in the sidebar and those of its hosts.
     pages: list[PageSpec] = Field(default_factory=list)
     # Everything the plugin can do, also what its panel buttons do.
@@ -122,6 +131,8 @@ class PluginManifest(BaseModel):
             raise ValueError("settings cannot use 'when'")
         if len({p.id for p in self.panels}) != len(self.panels):
             raise ValueError("panel ids must be unique within a plugin")
+        if len({w.id for w in self.widgets}) != len(self.widgets):
+            raise ValueError("widget ids must be unique within a plugin")
         if len({k.id for k in self.os_types}) != len(self.os_types):
             raise ValueError("OS type ids must be unique within a plugin")
         if self.enriches and not self.uses_hosts:
@@ -327,6 +338,11 @@ class Plugin:
         Called each time a user's dashboard loads the panel, so return quickly:
         show data the plugin already has rather than contacting hosts.
         """
+        raise NotImplementedError
+
+    async def widget_value(self, widget_id: str) -> WidgetValue:
+        """The number of one of the widgets declared in the manifest. Called when a page with it
+        loads, and every WidgetSpec.refresh_seconds: return quickly, from what the plugin has."""
         raise NotImplementedError
 
     async def panel_view(self, panel_id: str, view: dict[str, str]) -> PanelContent:

@@ -139,6 +139,7 @@ class HostRecord(Base):
     ping: Mapped[bool] = mapped_column(Boolean)
     tags: Mapped[list[str]] = mapped_column(JSON, default=list)
     plugins: Mapped[list[str]] = mapped_column(JSON, default=list)
+    location: Mapped[str] = mapped_column(String(200), default="", server_default="")
     settings: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
     # Field name -> secret reference name. Never a secret.
     secret_refs: Mapped[dict[str, str]] = mapped_column(JSON, default=dict)
@@ -210,6 +211,8 @@ class LayoutRecord(Base):
     panels: Mapped[list[dict[str, Any]]] = mapped_column(JSON)  # see Placement
     # Keys of the usual panels that the user removed, to tell them from those that are new.
     removed: Mapped[list[str]] = mapped_column(JSON, default=list)
+    # Keys of the widgets in its title bar, in order. None: the usual ones.
+    widgets: Mapped[list[str] | None] = mapped_column(JSON, nullable=True, default=None)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=_now, onupdate=_now
     )

@@ -6,7 +6,6 @@ the form."""
 from __future__ import annotations
 
 import json
-from dataclasses import asdict
 from typing import Annotated, Any
 from urllib.parse import parse_qsl, quote, urlencode
 
@@ -28,7 +27,7 @@ from majakka.core.dashboard import (
     PanelSize,
     Placement,
 )
-from majakka.core.links import ICON_SOURCES, MAX_LINKS, Link, icon_tag
+from majakka.core.links import MAX_LINKS, Link, icon_sources, icon_tag
 from majakka.core.models import ToastLevel
 from majakka.core.plugins import ActionResult
 from majakka.core.runtime import Runtime
@@ -44,6 +43,9 @@ router = APIRouter(include_in_schema=False)
 Reader = Annotated[Principal, Depends(require_page(Role.READ_ONLY))]
 
 _placements = TypeAdapter(list[Placement])
+_widget_keys = TypeAdapter(
+    Annotated[list[Annotated[str, Field(max_length=140)]], Field(max_length=50)]
+)
 _keys = TypeAdapter(Annotated[list[str], Field(max_length=1000)])
 _places = TypeAdapter(Annotated[list[int], Field(max_length=1000)])
 templates.env.globals["diagram_layout"] = diagram_layout
@@ -88,6 +90,8 @@ async def layout_context(
         "is_dashboard": page == DASHBOARD,
         "customizable": service.can_change(page),
         "on_dashboard": {p.panel for p in await service.layout(principal)},
+        "widgets": await service.widgets(principal, page),
+        "widgets_available": service.widgets_available(principal),
     }
 
 
@@ -118,6 +122,20 @@ def _address(page: str, form: FormData) -> str:
 async def dashboard(request: Request, principal: Reader) -> Response:
     context = await layout_context(request, principal, DASHBOARD, "/")
     return await render(request, "index.html", **context)
+
+
+@router.get("/dashboard/widgets/{source}/{widget}")
+async def widget_value(request: Request, source: str, widget: str, principal: Reader) -> Response:
+    """The number of a widget in the title bar of a page, as JSON: value and href."""
+    service = _rt(request).dashboard
+    found = service.widgets_available(principal).get(f"{source}/{widget}")
+    if found is None:
+        raise HTTPException(404, "widget not found")
+    try:
+        got = await service.widget_value(found)
+    except PanelError as exc:
+        return JSONResponse({"error": str(exc)[:300]}, status_code=502)
+    return JSONResponse({"value": got.value, "href": got.href})
 
 
 @router.get("/dashboard/panels/{source}/{panel}", response_class=HTMLResponse)
@@ -264,7 +282,9 @@ async def save_layout(request: Request, principal: Reader) -> Response:
     what = "dashboard" if page == DASHBOARD else "page"
     try:
         placements = _placements.validate_python(json.loads(str(form.get("layout", ""))))
-        await _rt(request).dashboard.save_layout(principal, placements, page)
+        given = str(form.get("widgets", ""))
+        widgets = _widget_keys.validate_python(json.loads(given)) if given else None
+        await _rt(request).dashboard.save_layout(principal, placements, page, widgets)
         flash(request, f"{what.capitalize()} saved.", "success")
         # The pencil of a Links panel, while customizing: a new panel has to be saved first.
         edit = str(form.get("edit", ""))
@@ -320,7 +340,7 @@ async def _links_form(
         usual_subtitle=MAJAKKA,
         rows=rows or [{"url": "", "text": "", "note": "", "icon": ""}],
         errors=errors,
-        sources={prefix: asdict(source) for prefix, source in ICON_SOURCES.items()},
+        sources=icon_sources(),
     )
 
 

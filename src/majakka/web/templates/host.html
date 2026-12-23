@@ -64,6 +64,10 @@
         </select></div>
       <div class="field"><label for="f-tags">Tags</label>
         <input id="f-tags" type="text" name="tags" value="{{ v.tags }}" placeholder="lab, web"></div>
+      <div class="field"><label for="f-location">Physical location</label>
+        <input id="f-location" type="text" name="location" value="{{ v.location }}" maxlength="200" placeholder="Springfield, IL" autocomplete="off" aria-describedby="h-location">
+        <p class="help" id="h-location">Optional, any text. Recognised: <code>City, ST</code>, latitude and longitude (<code>39.78, -89.65</code>), an airport code (<code>SPI</code>) or a plus code (<code>86GG+XX</code>).
+          {%- set place = read_location(v.location) %}{% if place %} This one: <strong>{{ place.label | lower }}</strong>.{% endif %}</p></div>
       <div class="field" role="radiogroup" aria-labelledby="l-ping"><span class="label" id="l-ping">Ping every minute <span class="req">*</span></span>
         <div class="inline">
           <label><input type="radio" name="ping" value="yes" required {% if v.ping == 'yes' %}checked{% endif %}> Yes</label>

@@ -131,13 +131,13 @@ class MsftWuPlugin(Plugin):
         # A window in perspective with two round arrows, like the icon of Windows Update.
         icon='<path d="M3.5 6.5L20.5 3.5v17L3.5 17.5z"/><path d="M9 12a3.5 3.5 0 0 1 6.5-1.8'
         'M15.8 7.9l-.3 2.3-2.3-.4M16 12a3.5 3.5 0 0 1-6.5 1.8M9.2 16.1l.3-2.3 2.3.4"/>',
-        version="0.1.1",
+        version="0.1.2",
         author="Majakka contributors",
         source_url="https://github.com/jburanen/majakka/tree/main/src/majakka/plugins/msft_wu",
         description="Find and install the updates of Windows servers and desktops with Windows "
         "Update, over WinRM.",
         tier=PluginTier.CORE,
-        api_version="7.11",
+        api_version="7.19",
         uses_hosts=True,
         default_tag="msft-wu",
         refresh=RefreshSpec(action="list"),  # asks no server: that is up to the user
@@ -510,7 +510,8 @@ class MsftWuPlugin(Plugin):
             return pages.no_hosts(", ".join(sorted(tags)))
         known = [(h, self._state(h)) for h in hosts]
         if panel_id == "pending":
-            return pages.overview(known, view, self._in_progress(hosts), names)
+            busy = {h.id: self._working[h.id] for h in hosts if h.id in self._working}
+            return pages.overview(known, view, busy, names)
         if panel_id in _RING_OF:
             return pages.ring(known, _RING_OF[panel_id])
         return pages.updates(known, view, self._in_progress(hosts), self._scores())

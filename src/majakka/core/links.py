@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
-from typing import Annotated
+from dataclasses import asdict, dataclass
+from typing import Annotated, Any
 from urllib.parse import urlsplit
 
 from pydantic import AfterValidator, BaseModel, Field
@@ -69,7 +69,28 @@ ICON_SOURCES = {
         icon=f"{_CDN}/gh/selfhst/icons@main/{{extension}}/{{name}}.{{extension}}",
     ),
 }
-_ICON = re.compile(r"(mdi|si|sh)-([a-z0-9-]+)(?:\.(svg|png|webp))?")
+_ICON = re.compile(r"(mdi|si|sh|my)-([a-z0-9-]+)(?:\.(svg|png|webp))?")
+MY_ICONS = "/icons/my"  # the SVGs that users pasted or uploaded: see my_icons.py
+# What there is of those: name -> (version, mono). Kept up to date by MyIcons.
+_mine: dict[str, tuple[str, bool]] = {}
+
+
+def set_my_icons(found: dict[str, tuple[str, bool]]) -> None:
+    global _mine
+    _mine = dict(found)
+
+
+def icon_sources() -> dict[str, Any]:
+    """The prefixes for icons.js, with the icons of users under "my"."""
+    mine = {n: {"url": _my_url(n, v), "mono": mono} for n, (v, mono) in _mine.items()}
+    return {
+        **{prefix: asdict(source) for prefix, source in ICON_SOURCES.items()},
+        "my": {"title": "Your own SVG icons", "site": "", "names": "", "icon": "", "known": mine},
+    }
+
+
+def _my_url(name: str, version: str) -> str:
+    return f"{MY_ICONS}/{name}.svg?v={version}"
 
 
 def link_icon(tag: str) -> LinkIcon | None:
@@ -78,6 +99,9 @@ def link_icon(tag: str) -> LinkIcon | None:
     found = _ICON.fullmatch(tag)
     if not found or (found[3] and found[1] != "sh"):
         return None
+    if found[1] == "my":
+        mine = _mine.get(found[2])
+        return LinkIcon(_my_url(found[2], mine[0]), mono=mine[1]) if mine else None
     source = ICON_SOURCES[found[1]]
     url = source.icon.format(name=found[2], extension=found[3] or "png")
     return LinkIcon(url, mono=source.mono)
@@ -87,7 +111,9 @@ def icon_tag(value: str) -> str:
     """The name of an icon as it is kept, or empty. Raises ValueError."""
     value = value.strip().lower()
     if value and not link_icon(value):
-        raise ValueError("an icon is a name such as mdi-router, si-github or sh-proxmox.svg")
+        raise ValueError(
+            "an icon is a name such as mdi-router, si-github, sh-proxmox.svg or one of your own"
+        )
     return value
 
 

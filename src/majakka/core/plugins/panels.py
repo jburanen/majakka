@@ -9,7 +9,7 @@ here and a branch in ``web/templates/_panel_content.html``.
 from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Annotated, Literal
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, FiniteFloat, model_validator
@@ -144,6 +144,27 @@ class Text(_Strict):
         return self
 
 
+class WidgetSpec(_Strict):
+    """A number in the title bar of a page: a short title, and an integer below it, as in a
+    glance. Declared in ``PluginManifest.widgets`` (since plugin API 7.19). Users choose which
+    widgets a page has, and their order, when they customize it."""
+
+    id: Id
+    # Short, one or two words: "Hosts", "Failed jobs". It is shown small, above the number.
+    title: str = Field(min_length=1, max_length=24)
+    description: str = ""  # in the list to add one from: what it counts
+    refresh_seconds: int = Field(default=30, ge=5)
+    # On the main page of the plugin at first. Users can add any widget to any page.
+    usual: bool = False
+
+
+class WidgetValue(_Strict):
+    """What widget_value() returns: the number, and where a click on its title goes."""
+
+    value: int
+    href: Href | None = None
+
+
 class Stat(_Strict):
     label: str
     value: str | int | float
@@ -152,7 +173,7 @@ class Stat(_Strict):
     href: Href | None = None
 
 
-CellSymbol = Literal["console", "disc"]
+CellSymbol = Literal["console", "disc", "spinner"]  # spinner: something runs (since API 7.19)
 # Colours that say something, in the colours of the theme: see Chart.colors and Cell.color.
 ChartColor = Literal["red", "orange", "yellow", "green", "blue", "grey"]
 
@@ -505,6 +526,15 @@ class Chart(_Strict):
 
 
 OTHERS = "!"  # starts the value for the part with the others, before the keys that are not in it
+
+
+def utc_text(at: datetime) -> str:
+    """A time for text that a plugin writes, such as in a Text or a tooltip: "2026-12-23
+    17:14:01 UTC". The browser shows every time in this form in its own time zone, so write
+    times only so, never in Majakka's time zone or another (since plugin API 7.19). A datetime
+    in a table cell needs nothing: it is shown so already."""
+    aware = at if at.tzinfo else at.replace(tzinfo=UTC)
+    return aware.astimezone(UTC).strftime("%Y-%m-%d %H:%M:%S UTC")
 
 
 def chosen_keys(value: str, keys: Iterable[str]) -> set[str] | None:

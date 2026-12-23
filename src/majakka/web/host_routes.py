@@ -105,7 +105,8 @@ async def _save(request: Request, host: Host | None) -> Response:
     form = await request.form()
     rt = _rt(request)
     values: dict[str, Any] = {
-        k: str(form.get(k, "")).strip() for k in ("name", "address", "os_type", "ping", "tags")
+        k: str(form.get(k, "")).strip()
+        for k in ("name", "address", "os_type", "ping", "tags", "location")
     }
     values["plugins"] = [str(p) for p in form.getlist("plugins")]
     os_type = rt.inventory.os_types.get(values["os_type"])
@@ -165,7 +166,14 @@ async def _save(request: Request, host: Host | None) -> Response:
 
 @router.get("/hosts/new", response_class=HTMLResponse)
 async def new_host(request: Request, _: Writer) -> Response:
-    values = {"name": "", "address": "", "os_type": LINUX.id, "ping": "yes", "tags": ""}
+    values = {
+        "name": "",
+        "address": "",
+        "os_type": LINUX.id,
+        "ping": "yes",
+        "tags": "",
+        "location": "",
+    }
     return await _form(request, {**values, "plugins": [], "settings": {}, "later": False}, None)
 
 
@@ -183,6 +191,7 @@ async def edit_host(request: Request, host_id: str, _: Writer) -> Response:
         "os_type": host.os_type,
         "ping": "yes" if host.ping else "no",
         "tags": ", ".join(host.tags),
+        "location": host.location,
         "plugins": host.plugins,
         "settings": host.settings,
         "later": _rt(request).inventory.needs_credentials(host),

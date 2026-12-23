@@ -2,6 +2,7 @@
    Needs what layout_context() returns. #}
 {% from "_icons.html" import icon, plugin_shape with context %}
 {% from "_panel_shell.html" import shell with context %}
+{% from "_widget.html" import widget %}
 {% macro draw(p, placed=none) %}
 {%- set by = p.source_name if is_dashboard else '' %}
 {%- set add = ('added' if p.key in on_dashboard and not p.multiple else 'add') if p.for_dashboard and not is_dashboard else none %}
@@ -10,16 +11,29 @@
 <noscript><p class="flash warn">The panels on this page need JavaScript. The rest of Majakka works without it.</p></noscript>
 {% if customizable %}
 <section class="card" id="picker" hidden>
-  <h2>Add a panel</h2>
-  <p class="help">Drag a panel by its title to move it, and by its corner to resize it. Some panels have settings, and can be added more than once. Nothing changes until you save.</p>
-  {# The plugins that the panels come from, Majakka itself too: buttons that show only theirs. #}
-  {% set sources = {} %}{% for p in available.values() %}{% set _ = sources.setdefault(p.key.split('/')[0], p) %}{% endfor %}
+  {# The plugins that the widgets and panels come from, Majakka itself too: buttons that show only theirs. #}
+  {% set sources = {} %}{% for p in (widgets_available.values() | list) + (available.values() | list) %}{% set _ = sources.setdefault(p.key.split('/')[0], p) %}{% endfor %}
   <div class="picker-tools">
-    <input type="search" id="panel-search" placeholder="Search panels" aria-label="Search panels" autocomplete="off" spellcheck="false">
-    {% if sources | length > 1 %}<div class="picker-sources" role="group" aria-label="Show only the panels of">
+    <input type="search" id="panel-search" placeholder="Search widgets and panels" aria-label="Search widgets and panels" autocomplete="off" spellcheck="false">
+    {% if sources | length > 1 %}<div class="picker-sources" role="group" aria-label="Show only the widgets and panels of">
       {%- for id, p in sources.items() %}<button type="button" class="source" data-source="{{ id }}" aria-pressed="false" title="{{ p.source_name }}" aria-label="{{ p.source_name }}">{% if p.icon %}{{ plugin_shape(id, p.icon) }}{% else %}{{ icon('lighthouse') }}{% endif %}</button>{% endfor %}
     </div>{% endif %}
   </div>
+  <h2 class="picker-next">Add a widget</h2>
+  <p class="help">Numbers for the title bar, next to the buttons. Click one to add it, and drag them there to change their order.</p>
+  <div class="widget-picks">
+    {% for w in widgets_available.values() %}
+    {% set about = (w.spec.description ~ ' ' if w.spec.description else '') ~ '(' ~ w.source_name ~ ')' %}
+    <button type="button" class="widget widget-pick" data-add-widget="{{ w.key }}" data-source="{{ w.source }}" data-words="{{ w.spec.title }} {{ w.source_name }} {{ w.spec.description }}" data-widget="{{ w.key }}" data-refresh="{{ w.spec.refresh_seconds }}"
+            title="Add {{ w.spec.title }}: {{ about }}" data-add-title="Add {{ w.spec.title }}: {{ about }}" data-added-title="{{ w.spec.title }} is in the title bar">
+      <span class="widget-title">{{ w.spec.title }}</span><strong class="widget-value">&ndash;</strong>
+    </button>
+    <template data-widget-template="{{ w.key }}">{{ widget(w) }}</template>
+    {% endfor %}
+  </div>
+  <p class="muted" id="no-widget-picks" hidden>No matching widgets.</p>
+  <h2 class="picker-next">Add a panel</h2>
+  <p class="help">Drag a panel by its title to move it, and by its corner to resize it. Some panels have settings, and can be added more than once. Nothing changes until you save.</p>
   <div class="picker">
     {% for p in available.values() %}
     <button type="button" class="pick" data-add="{{ p.key }}"{% if p.multiple %} data-multiple{% endif %} data-source="{{ p.key.split('/')[0] }}">

@@ -40,6 +40,9 @@ class Host(BaseModel):
     # Ids of plugins chosen on the host. Others use it because it has their tag.
     plugins: list[str] = Field(default_factory=list)
     groups: list[str] = Field(default_factory=list)
+    # Where it is, as entered: free text, such as "Springfield, IL", "37.77, -122.42", an airport
+    # code or a plus code (since plugin API 7.19). Empty if not given.
+    location: str = ""
     # The values of the OS type's fields. Secret fields are in secret_refs instead:
     # field name -> the name to pass to ctx.secrets.get().
     settings: dict[str, Any] = Field(default_factory=dict)

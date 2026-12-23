@@ -449,3 +449,14 @@ def test_unavailable_is_not_down(monkeypatch: pytest.MonkeyPatch) -> None:
     )
     with pytest.raises(ping_module.PingUnavailableError):
         asyncio.run(REAL_PING("127.0.0.1"))
+
+
+def test_a_host_has_a_location(client: TestClient) -> None:
+    r = _post(client, "/hosts/new", {**FORM, "name": "placed", "location": " Springfield,  IL "})
+    assert r.status_code in (200, 303)
+    host = client.app.state.runtime.inventory.get("placed")  # type: ignore[attr-defined]
+    assert host.location == "Springfield, IL"
+    page = client.get("/hosts/placed/edit").text
+    assert 'value="Springfield, IL"' in page and "<strong>city and state</strong>" in page
+    long = _post(client, "/hosts/placed/edit", {**FORM, "name": "placed", "location": "x" * 201})
+    assert long.status_code == 400

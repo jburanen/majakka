@@ -400,6 +400,8 @@ class FakeDocker:
         self.ran.append(command)
         if "echo @@version" in command:
             return CommandResult(0, READ, "")
+        if "aquasec/trivy" in command and "--image-src remote" in command:
+            return CommandResult(0, NEWER_REPORT, "")  # the newer image: only zlib is left
         if "aquasec/trivy" in command:
             image = shlex.split(command)[-1]
             if image == "alpine":
@@ -941,6 +943,34 @@ def test_exposed_ports_are_the_published_ones_by_protocol() -> None:
     assert isinstance(pages._exposed("5432/tcp"), Cell)  # nothing published: empty
 
 
+NEWER_REPORT = json.dumps(
+    {
+        "Results": [
+            {
+                "Type": "debian",
+                "Vulnerabilities": [
+                    {
+                        "VulnerabilityID": "CVE-2024-0002",
+                        "PkgName": "zlib",
+                        "InstalledVersion": "1.2.13",
+                        "Severity": "LOW",
+                    }
+                ],
+            }
+        ]
+    }
+)
+
+
+def test_the_newest_tag_in_the_same_line() -> None:
+    tags = ["latest", "1.28.0", "1.27.4-alpine3.20", "1.27.4", "1.27.5-rc1", "2.0.0", "16", "16.4"]
+    assert registry.newest_in_line("1.27.1-alpine3.19", tags) == "1.27.4-alpine3.20"
+    assert registry.newest_in_line("1.27.1", tags) == "1.28.0"  # not 2.0.0, nor the rc
+    assert registry.newest_in_line("1.28.0", tags) is None  # it is the newest
+    assert registry.newest_in_line("latest", tags) is None  # it moves on itself
+    assert registry.newest_in_line("16", tags) is None
+
+
 def test_trivy_reports_are_read() -> None:
     scan = parse_scan("nginx:1.25", TRIVY_REPORT, datetime(2026, 12, 20, tzinfo=UTC))
     assert [(v.id, v.package, v.severity) for v in scan.found] == [
@@ -977,18 +1007,26 @@ def test_settings_allow_and_schedule_scans() -> None:
 def test_scans_find_cves_in_containers_and_projects(client: TestClient, docker: FakeDocker) -> None:
     plugin = _plugin(client)
     t1 = _t1(client)
+    now = datetime.now(UTC)
+    plugin._tags["docker.io/library/nginx"] = (["1.27", "1.25", "latest"], now)
+    plugin._tags["docker.io/library/postgres"] = (["latest", "16"], now)
     # Not scanned yet: the column is empty, and the rings say so.
     assert "Not scanned yet" in _panel(client, "cves_by_project")
     result = client.portal.call(plugin.run_action, "scan", t1, {})
     assert result.ok, result.message
     # Three images: the older one by its id. alpine could not be scanned.
-    scanned = [c for c in docker.ran if "aquasec/trivy" in c]
+    scanned = [c for c in docker.ran if "aquasec/trivy" in c and "--image-src remote" not in c]
     assert len(scanned) == 3 and any(OLD in c for c in scanned)
+    # And the image to move to, the newest of the same line, once, from its registry.
+    newer = [c for c in docker.ran if "--image-src remote" in c]
+    # postgres has no tag: latest, as it is now.
+    assert [shlex.split(c)[-1] for c in newer] == ["nginx:1.27", "postgres:latest"]
     assert "3 CVE(s), 2 high or critical" in result.message and "alpine" in result.message
     containers = _panel(client, "containers")
-    # CVEs with a fix (openssl, requests) and without (zlib); how severe in the tooltips.
-    assert 'title="1 critical and 1 high CVEs">2<' in containers
-    assert 'title="1 low CVEs">1<' in containers
+    # CVEs that nginx:1.27 no longer has (openssl, requests) and the one it has too (zlib); how
+    # severe, and what to do, in the tooltips.
+    assert 'title="1 critical and 1 high CVEs. To fix them: move to nginx:1.27.">2<' in containers
+    assert 'title="1 low CVEs. No newer image fixes these yet.">1<' in containers
     # Sev: a dot in the colour of the worst, first in the group.
     assert 'title="Worst: critical"' in containers
     assert re.search(r'data-group="CVEs" data-column="Sev".*?data-column="w/Fix"', containers)
@@ -1022,6 +1060,7 @@ def test_scans_find_cves_in_containers_and_projects(client: TestClient, docker: 
     assert "https://app.opencve.io/cve/CVE-2024-0001" in cves
     assert "https://github.com/advisories/GHSA-aaaa-bbbb-cccc" in cves
     assert "3.0.13-1" in cves and "no fix yet" in cves and "pip · in" in cves
+    assert "nginx:1.25: move to nginx:1.27 to fix 2 of its 3 CVEs." in cves
     # A button beside the search scans again; Best practice is only about the file now.
     assert cves.index('title="Scan its images for CVEs now, with Trivy"') < cves.index("openssl")
     assert "openssl" not in _panel(client, "lint", **WHERE)
@@ -1031,7 +1070,9 @@ def test_scans_find_cves_in_containers_and_projects(client: TestClient, docker: 
     assert re.search(
         r'data-group="CVEs" data-column="w/Fix".*?data-group="CVEs" data-column="No fix"', projects
     )
-    assert re.search(r'title="1 critical and 1 high CVEs">2<.*?title="1 low CVEs">1<', projects)
+    assert re.search(
+        r'title="1 critical and 1 high CVEs\. To.*?">2<.*?title="1 low CVEs\. No.*?">1<', projects
+    )
     assert 'title="Scan its images for CVEs now, with Trivy"' in projects
     assert 'title="Worst: critical"' in projects
     hosts = _panel(client, "hosts")  # Sev there too, but hidden at first
@@ -1058,7 +1099,9 @@ def test_update_pulls_and_recreates_what_runs_on_a_host(
 def test_scans_can_be_turned_off_and_started_now(client: TestClient, docker: FakeDocker) -> None:
     settings = _panel(client, "host_settings", host="t1")
     assert "Scan images for CVEs" in settings and "0 1 * * 0" in settings
-    assert "Scan for CVEs now" in settings and "Next: Sun" in settings
+    assert "Scan for CVEs now" in settings and re.search(
+        r"Next: 20\d\d-\d\d-\d\d \d\d:\d\d:00 UTC", settings
+    )
     started = _press(client, "host_settings", "scan", host="t1")
     assert started["ok"] and "Scanning" in started["toast"]["message"]
     _settle(client)
@@ -1086,9 +1129,13 @@ def test_scans_start_on_their_schedule(client: TestClient, docker: FakeDocker) -
 def test_a_project_can_be_scanned_alone(client: TestClient, docker: FakeDocker) -> None:
     plugin = _plugin(client)
     t1 = _t1(client)
+    plugin._tags["docker.io/library/nginx"] = (["1.25"], datetime.now(UTC))  # no newer one
+    plugin._tags["docker.io/library/postgres"] = (["latest"], datetime.now(UTC))
     result = client.portal.call(plugin.run_action, "scan", t1, {"project": WHERE["path"]})
     assert result.ok, result.message
-    scanned = [c for c in docker.ran if "aquasec/trivy" in c]
+    newer = [shlex.split(c)[-1] for c in docker.ran if "--image-src remote" in c]
+    assert newer == ["nginx:1.25", "postgres:latest"]  # the same tags, as they are now
+    scanned = [c for c in docker.ran if "aquasec/trivy" in c and "--image-src remote" not in c]
     assert len(scanned) == 2 and not any("alpine" in c for c in scanned)  # scratch is in none
     scan = plugin._scans["t1"]
     assert scan.at is None  # the schedule of the host still counts from the last full scan

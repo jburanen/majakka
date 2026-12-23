@@ -1,6 +1,6 @@
 {% from "_icons.html" import icon, icon_button, plugin_icon with context -%}
 <!DOCTYPE html>
-<html lang="en" data-theme="dark"{% if nav_collapsed %} class="nav-collapsed"{% endif %}>
+<html lang="en" data-theme="{{ brand.theme }}" style="{{ brand.theme_style }}"{% if nav_collapsed %} class="nav-collapsed"{% endif %}>
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -29,18 +29,21 @@
             {%- call icon_button('check', 'Save the sidebar', look='link', type='button') %} data-nav-do="save"{% endcall %}
             {%- call icon_button('undo', 'Back to the defaults', look='link', type='button') %} data-nav-do="reset"{% endcall %}
             {%- call icon_button('x', 'Cancel', look='link', type='button') %} data-nav-do="cancel"{% endcall %}</span>{% endif %}</h2>
+        {% set scrolls = section.key == 'plugins' %}{% if scrolls %}<div class="nav-scroll">{% endif %}
         {% for item in section.entries %}
         {% set movable = section.key and item.href != '/' %}
         {% if movable %}<div class="nav-row{% if item.hidden %} off{% endif %}" data-move>{% endif %}
         <a class="nav-item" href="{{ item.href }}" title="{{ item.label }}"
            {%- if item == nav_active %} aria-current="page"{% endif %}>
           {{ plugin_icon(item.plugin) if item.plugin else icon(item.icon) }}<span class="label"{% if item.short %} data-short="{{ item.short }}"{% endif %}>{{ item.label }}</span>
-          {%- if item.href == '/jobs' %}<span class="nav-busy" id="jobs-busy" role="status" hidden>{{ icon('spinner') }}</span>{% endif %}</a>
+          {%- if item.href == '/jobs' %}<span class="nav-busy" id="jobs-busy" role="status" hidden>{{ icon('spinner') }}</span>
+          {%- elif item.plugin %}<span class="nav-busy" data-busy-plugin="{{ item.plugin.id }}" role="status" hidden>{{ icon('spinner') }}</span>{% endif %}</a>
         {% if movable %}
         {%- if not item.plugin or principal.can_write() %}{% set whom = ' for all users' if item.plugin else '' %}
         {%- set hide, show = 'Hide ' ~ item.label ~ whom, 'Show ' ~ item.label ~ whom %}{% set now = show if item.hidden else hide %}
         <button type="button" class="icon-button quiet nav-eye" data-hide="{{ hide }}" data-show="{{ show }}" title="{{ now }}" aria-label="{{ now }}">{{ icon('shown') }}{{ icon('hidden') }}</button>{% endif %}</div>{% endif %}
         {% endfor %}
+        {% if scrolls %}</div>{% endif %}
       </div>
       {% endfor %}
     </nav>
@@ -53,12 +56,19 @@
           {{ icon_button('logout', 'Sign out', look='quiet') }}
         </form>
       </div>
+      {%- for item in footer_nav %}
+      <a class="about" href="{{ item.href }}" title="{{ item.label }}"{% if item == nav_active %} aria-current="page"{% endif %}>
+        {{ icon(item.icon) }}<span class="label">{{ item.label }}</span></a>{% endfor %}
       <a class="about" href="/docs" target="_blank" rel="noopener" title="API docs">
         {{ icon('code') }}<span class="label">API docs</span></a>
       <a class="about" href="{{ repo_url }}/blob/main/docs/plugins.md" target="_blank" rel="noopener" title="Plugin authoring docs">
         {{ icon('book') }}<span class="label">Plugin authoring</span></a>
+      <div class="about-version">
       <a class="about" href="{{ repo_url }}" target="_blank" rel="noopener" title="Majakka v{{ version }} on GitHub">
         {{ icon('github') }}<span class="label">v{{ version }}</span></a>
+      {%- if commit %}{% set what = 'Commit ' ~ commit.sha ~ (', with changes not committed yet' if commit.dirty else '') ~ ', on GitHub' %}
+      <a class="label commit" href="{{ repo_url }}/commit/{{ commit.sha }}" target="_blank" rel="noopener" title="{{ what }}" aria-label="{{ what }}">{{ commit.short }}{% if commit.dirty %}+{% endif %}</a>{% endif %}
+      </div>
     </div>
   </aside>
   {% else %}

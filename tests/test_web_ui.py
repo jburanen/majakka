@@ -64,7 +64,7 @@ def _arrange(client: TestClient, order: Any, **shown: Any) -> int:
     return client.post("/sidebar", data=data).status_code
 
 
-SYSTEM = ["/plugins", "/logs", "/settings"]
+SYSTEM = ["/plugins", "/settings"]  # Logs is in the footer
 
 
 def test_each_user_has_their_own_order_of_the_sidebar(setup_client: TestClient) -> None:
@@ -81,7 +81,7 @@ def test_each_user_has_their_own_order_of_the_sidebar(setup_client: TestClient) 
         "/plugins/msft_wu",
     ]
     usual = ["/", "/hosts", "/workflows", "/jobs", *own]
-    assert _sidebar(client) == [*usual, "/plugins", "/logs"]
+    assert _sidebar(client) == [*usual, "/plugins"]
     # Entries stay in their section, and the dashboard and System stay as they are. One
     # that is not named goes to the end.
     order = {
@@ -90,7 +90,7 @@ def test_each_user_has_their_own_order_of_the_sidebar(setup_client: TestClient) 
         "system": ["/logs"],
     }
     assert _arrange(client, order) == 204
-    mine = ["/", "/jobs", "/hosts", "/workflows", *own, "/plugins", "/logs"]
+    mine = ["/", "/jobs", "/hosts", "/workflows", *own, "/plugins"]
     assert _sidebar(client) == mine
     client.cookies.clear()
     login(client, "admin", ADMIN_PASSWORD)

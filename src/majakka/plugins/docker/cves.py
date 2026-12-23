@@ -49,11 +49,48 @@ class Vulnerability(BaseModel):
     kind: str = ""  # what has the package: "debian", "python-pkg", "gobinary", ...
 
 
+class FixCheck(BaseModel):
+    """Which of an image's CVEs the user can get rid of: those that are not in the newest image
+    they can move to. That is the newest tag in the same line of versions, such as 1.27.4 for
+    1.27.1 (1.x, with the same suffix, such as -alpine), or else the same tag as it is in the
+    registry now. A CVE that is in that image too has no fix yet that the user can have: its
+    maintainers have not published one in an image."""
+
+    target: str = ""  # the image looked at, such as nginx:1.27.4
+    newer_tag: bool = False  # another tag than the one in use: change it in the compose file
+    left: list[str] = []  # the CVEs that are in it too
+    # Built on the host from a Dockerfile, so not in a registry: the user rebuilds it, and gets
+    # the fixed versions of packages.
+    built: bool = False
+    error: str = ""  # why the newer image could not be looked at
+
+
 class ImageScan(BaseModel):
     image: str  # as containers name it
     at: datetime
     found: list[Vulnerability] = []
     error: str = ""
+    fix: FixCheck | None = None  # None: scanned before Majakka looked at newer images
+
+    def fixable(self) -> set[str]:
+        """The CVEs that the user can get rid of: see FixCheck. None if that is not known."""
+        if self.error or self.fix is None or self.fix.error:
+            return set()
+        if self.fix.built:
+            return {v.id for v in self.found if v.fixed}
+        left = set(self.fix.left)
+        return {v.id for v in self.found if v.id not in left}
+
+    @property
+    def how(self) -> str:
+        """What the user does to fix those, such as "move to nginx:1.27.4". Empty if none."""
+        if not self.fixable() or self.fix is None:
+            return ""
+        if self.fix.built:
+            return f"rebuild {self.image}"
+        return (
+            f"move to {self.fix.target}" if self.fix.newer_tag else f"pull {self.fix.target} again"
+        )
 
     @property
     def worst(self) -> Severity | None:
@@ -71,11 +108,13 @@ class HostScan(BaseModel):
     images: dict[str, ImageScan] = {}
 
 
-def scan_command(image: str) -> str:
+def scan_command(image: str, remote: bool = False) -> str:
+    """``remote``: the image as it is in its registry now, which is not pulled into Docker."""
+    source = "--image-src remote " if remote else ""
     return (
         "docker run --rm -v /var/run/docker.sock:/var/run/docker.sock:ro "
         f"-v {VOLUME}:/root/.cache/ {TRIVY} image --quiet --format json --scanners vuln "
-        f"--timeout {SCAN_TIMEOUT // 60}m {shlex.quote(image)}"
+        f"{source}--timeout {SCAN_TIMEOUT // 60}m {shlex.quote(image)}"
     )
 
 

@@ -5,6 +5,8 @@
   if (!root) return;
   // The prefixes, see ICON_SOURCES in core/links.py: {title, names, icon, mono}.
   const sources = JSON.parse(root.dataset.iconSources);
+  // Icons that users pasted or uploaded: name -> {url, mono}. See core/my_icons.py.
+  const mine = sources.my?.known ?? {};
   const MOST = 40; // suggestions
   const parse = (tag) => {
     const found = tag.match(/^([a-z]+)-([a-z0-9-]+)(?:\.(svg|png|webp))?$/);
@@ -14,13 +16,14 @@
   // As _link_icon.html draws it. onerror: there is no such icon, or no internet.
   const draw = (tag, onerror) => {
     const { source, name, extension } = parse(tag);
-    const url = source.icon.replaceAll("{name}", name).replaceAll("{extension}", extension ?? "png");
+    const own = source === sources.my ? mine[name] : null;
+    const url = own ? own.url : source.icon.replaceAll("{name}", name).replaceAll("{extension}", extension ?? "png");
     const image = new Image();
     image.className = "link-icon";
     image.alt = "";
     if (onerror) image.onerror = onerror;
     image.src = url;
-    if (!source.mono) return image;
+    if (!(own ? own.mono : source.mono)) return image;
     const shape = document.createElement("span");
     shape.className = "link-icon mono";
     shape.style.setProperty("--icon", `url("${url}")`);
@@ -40,6 +43,7 @@
     note.textContent = "";
     if (!tag) place.replaceChildren();
     else if (!parse(tag)) complain("Not an icon name");
+    else if (tag.startsWith("my-") && !mine[tag.slice(3)]) complain("Not found");
     else place.replaceChildren(draw(tag, () => clean(input) === tag && complain("Not found")));
   };
 
@@ -55,6 +59,7 @@
   };
   const lists = {};
   const namesOf = (prefix) =>
+    prefix === "my" ? Promise.resolve(Object.keys(mine).map((name) => ({ name, words: "" }))) :
     (lists[prefix] ??= fetch(sources[prefix].names)
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
       .then((all) => readers[prefix](all).map((i) => ({ ...i, words: i.words.join(" ").toLowerCase() })))
@@ -138,7 +143,7 @@
       show(input, shown.map(([p, s], n) => option(n, `${p}-${word}`, s.title)));
       return;
     }
-    if (!lists[prefix]) show(input, say("Loading the names..."));
+    if (!lists[prefix] && prefix !== "my") show(input, say("Loading the names..."));
     let names;
     try {
       names = await namesOf(prefix);
@@ -205,4 +210,46 @@
     if (chosen) pick(chosen.dataset.value);
   });
   root.querySelectorAll("[name=icon], [data-icon]").forEach((input) => input.value && preview(input));
+
+  // An SVG of one's own, pasted into the field or uploaded: Majakka keeps it as my-<name>.
+  const csrf = root.querySelector("[name=csrf]")?.value ?? "";
+  const keep = async (input, form) => {
+    const note = input.closest(".field").querySelector(".icon-note");
+    form.set("csrf", csrf);
+    note.textContent = "Saving the icon...";
+    try {
+      const response = await fetch("/icons/my", { method: "POST", body: form });
+      const answer = response.headers.get("content-type")?.includes("json") ? await response.json() : {};
+      if (!response.ok) throw new Error(answer.detail ?? `HTTP ${response.status}`);
+      mine[answer.tag.slice(3)] = { url: answer.url, mono: answer.mono };
+      input.value = answer.tag;
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+      close();
+      preview(input);
+    } catch (error) {
+      note.textContent = error.message;
+    }
+  };
+  const isSvg = (text) => /^\s*(<\?xml[^>]*>\s*)?(<!--[\s\S]*?-->\s*)*<svg[\s>]/i.test(text);
+  root.addEventListener("paste", (e) => {
+    if (!isIcon(e.target)) return;
+    const text = e.clipboardData?.getData("text/plain") ?? "";
+    if (!isSvg(text)) return;
+    e.preventDefault();
+    const form = new FormData();
+    form.set("svg", text);
+    keep(e.target, form);
+  });
+  root.addEventListener("click", (e) => {
+    const button = e.target.closest(".icon-upload");
+    if (button) button.closest(".field").querySelector(".icon-file").click();
+  });
+  root.addEventListener("change", (e) => {
+    if (!e.target.matches(".icon-file") || !e.target.files.length) return;
+    const field = e.target.closest(".field");
+    const form = new FormData();
+    form.set("file", e.target.files[0]);
+    e.target.value = "";
+    keep(field.querySelector("[name=icon], [data-icon]"), form);
+  });
 })();

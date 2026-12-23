@@ -702,8 +702,14 @@ is in its colour, such as orange for `HealthStatus.WARNING`, and with `muted=Tru
 plugin API 7.17), for a row that is the filter more than its text is. If the address of the page has that name
 after its `?`, it changes too.
 
+**Times:** a `datetime` in a table cell is shown in the time zone of the browser. In text that a plugin writes, such as
+a `Text`, a note or a tooltip, write a time with `utc_text(at)` (since plugin API 7.19): "2026-12-23 17:14:01 UTC". The
+browser shows every time in that form in its own time zone. Never write a time in Majakka's time zone or the server's.
+
 **A symbol in a cell:** `Cell(text="debian-13.iso", symbol="disc", status=HealthStatus.OK)` shows only that symbol, in
-the colour of the status, or grey without one, with the text as its tooltip. The symbols: `console` and `disc`. With an
+the colour of the status, or grey without one, with the text as its tooltip. The symbols: `console` and `disc`, and
+since plugin API 7.19 `spinner`: a turning blue circle for something that is being done now, such as in the state
+column of a host that an action is working on (`Cell(text="Installing updates", symbol="spinner")`). With an
 `href`, the symbol is the link, in the colour of links if it has no status.
 
 **A link that opens a window:** with `window=True`, a link to another site opens in a window of its own, and not in a
@@ -773,6 +779,45 @@ change: see `core/plugins/panels.py`.
 - `params` comes from the browser, so check it before use.
 - `panel_action()` has a 30 second limit. Start longer work in the background.
 - If a panel fails, only that panel shows an error.
+
+## Widgets
+
+A widget is a number in the title bar of a page, to the left of its buttons: a short title, and an integer below it,
+as in a glance. Users choose which widgets a page has when they customize it, from those of every plugin, and drag
+them to change their order. Since plugin API 7.19.
+
+```python
+from majakka.core.plugins import WidgetSpec, WidgetValue
+
+manifest = PluginManifest(
+    ...,
+    widgets=[
+        WidgetSpec(
+            id="outdated",
+            title="Outdated",
+            description="Hosts with updates to install.",
+            usual=True,
+        ),
+    ],
+)
+
+
+class MyPlugin(Plugin):
+    async def widget_value(self, widget_id: str) -> WidgetValue:
+        if widget_id == "outdated":
+            return WidgetValue(value=len(self._outdated), href="/plugins/my-plugin")
+        raise ValueError(widget_id)
+```
+
+- **The title is short:** one or two words, up to 24 characters, such as "Hosts" or "Failed jobs". It is shown small,
+  above the number. Say more in `description`, which users see when they choose widgets.
+- **The value is an integer**, a count of something: not text, a percentage or a time. Use a panel for those.
+- **`href`** is where a click on the title goes, such as the page with the things counted.
+- **Return quickly:** `widget_value()` is called when a page with the widget loads, and again every
+  `refresh_seconds` (30 by default). Count what the plugin already has; never contact hosts there. After 5 seconds
+  the widget shows "?".
+- **`usual=True`:** the widget is on the main page of the plugin at first. The dashboard has Majakka's own at first:
+  Hosts, Active jobs, Failed jobs and Plugins.
 
 ## Toasts
 

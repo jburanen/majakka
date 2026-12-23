@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from dataclasses import asdict
 from typing import Annotated
 from urllib.parse import quote
 
@@ -14,7 +13,7 @@ from majakka.core.auth.models import Principal, Role
 from majakka.core.dashboard import ACTIVE, HOSTS, JOBS
 from majakka.core.db import JobRecord, TableColumnsRecord
 from majakka.core.host_keys import KeySource
-from majakka.core.links import ICON_SOURCES
+from majakka.core.links import icon_sources
 from majakka.core.models import Host
 from majakka.core.plugin_size import plugin_sizes
 from majakka.core.plugins import DATA_POINTS, FieldType, InputField, PluginManifest, PluginTier
@@ -279,7 +278,7 @@ async def _settings_page(
         back=_plugin_page(request, plugin_id),
         categories=list(categories.items()),
         icon_name=given.get("icon", rt.plugin_icons.name(plugin_id)),
-        sources={prefix: asdict(source) for prefix, source in ICON_SOURCES.items()},
+        sources=icon_sources(),
         core=found.tier is PluginTier.CORE,
         loaded=loaded is not None,
         # What was entered, to correct it, or else what is saved.

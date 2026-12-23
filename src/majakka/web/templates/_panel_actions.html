@@ -1,11 +1,14 @@
-{# The buttons to customize the panels of a page, for its page-head. See _panels.html. #}
+{# The widgets of a page, and the buttons to customize its panels and widgets, for its page-head.
+   See _panels.html. #}
 {% from "_icons.html" import icon_button, icon_link %}
+{% from "_widget.html" import widget %}
 {% macro about() %}
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <input type="hidden" name="page" value="{{ panel_page }}">
       <input type="hidden" name="host" value="{{ panel_host }}">
       <input type="hidden" name="query" value="{{ panel_query }}">
 {% endmacro %}
+{% if widgets or customizable %}<div class="widgets" id="widgets" role="group" aria-label="Widgets">{% for w in widgets %}{{ widget(w) }}{% endfor %}</div>{% endif %}
 {% if customizable %}
   {% call icon_button('pencil', 'Customize', type='button') %} id="customize"{% endcall %}
   <div class="actions" id="edit-actions" hidden>
@@ -15,6 +18,7 @@
     {{ icon_link('x', 'Cancel', panel_page_url) }}
     <form method="post" action="/dashboard/layout" id="layout-form">{{ about() }}
       <input type="hidden" name="layout" value="[]">
+      <input type="hidden" name="widgets" value="">
       <input type="hidden" name="edit" value="">
       {{ icon_button('check', 'Save', look='') }}
     </form>

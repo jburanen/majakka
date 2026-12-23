@@ -46,7 +46,10 @@ from majakka.core.plugins.panels import (
     Stats,
     Table,
     Text,
+    WidgetSpec,
+    WidgetValue,
     chosen_keys,
+    utc_text,
 )
 from majakka.core.plugins.ping import PingReply
 from majakka.core.schedule import check_cron, next_run
@@ -101,7 +104,10 @@ __all__ = [
     "Stats",
     "Table",
     "Text",
+    "WidgetSpec",
+    "WidgetValue",
     "check_cron",
     "chosen_keys",
     "next_run",
+    "utc_text",
 ]

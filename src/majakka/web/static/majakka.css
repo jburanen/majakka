@@ -31,6 +31,27 @@
   --series-7: #9887ef;
   --series-8: #eb6263;
 }
+/* The theme colour (--accent, --on-accent) is set on <html> from the general settings. */
+[data-theme="light"] {
+  color-scheme: light;
+  --bg: #f6f8fa;
+  --panel: #ffffff;
+  --sidebar: #eef1f4;
+  --hover: #eaeef2;
+  --hover-fill: #d8dee4;
+  --line: #d0d7de;
+  --fg: #1f2328;
+  --muted: #59636e;
+  --warn: #bc4c00;
+  --warn-bg: #fff1e5;
+  --error: #cf222e;
+  --danger: #cf222e;
+  --on-danger: #fff;
+  --caution: #9a6700;
+  --ok: #1a7f37;
+  --info: #0969da;
+  --shadow: #1f232833;
+}
 :root {
   --rail: 3.5rem;
   --nav-width: 14.5rem;
@@ -92,7 +113,22 @@ h3 { font-size: 1rem; }
 .brand a .icon { width: 2.44rem; height: 2.44rem; stroke-width: 1.3; }
 .brand .label, .brand small { overflow: hidden; text-overflow: ellipsis; }
 .brand small { display: block; color: var(--muted); font-size: .8rem; font-weight: 400; }
-.sidebar nav { flex: 1; padding: 0 .5rem; }
+.sidebar nav { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 0 .5rem; }
+.sidebar nav > .nav-section { flex: none; }
+/* Plugin pages scroll on their own, so that the rest of the sidebar stays in view. */
+.sidebar nav > .nav-section[data-nav=plugins] { flex: 0 1 auto; min-height: 7rem; display: flex; flex-direction: column; }
+.nav-scroll { min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; }
+.nav-scroll::-webkit-scrollbar { display: none; } /* the shades and arrows say that it scrolls */
+.nav-scroll::before, .nav-scroll::after { content: ""; position: sticky; z-index: 1; display: block; height: 2rem;
+  pointer-events: none; opacity: 0; transition: opacity .15s;
+  background: var(--arrow) center / 1.15rem no-repeat, var(--fade); }
+.nav-scroll::before { top: 0; margin-bottom: -2rem; --fade: linear-gradient(var(--sidebar) 55%, transparent);
+  --arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23e6edf3' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 15l7-7 7 7'/%3E%3C/svg%3E"); }
+.nav-scroll::after { bottom: 0; margin-top: -2rem; --fade: linear-gradient(transparent, var(--sidebar) 45%);
+  --arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23e6edf3' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 9l7 7 7-7'/%3E%3C/svg%3E"); }
+[data-theme="light"] .nav-scroll::before { --arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%231f2328' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 15l7-7 7 7'/%3E%3C/svg%3E"); }
+[data-theme="light"] .nav-scroll::after { --arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%231f2328' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 9l7 7 7-7'/%3E%3C/svg%3E"); }
+.nav-scroll.more-above::before, .nav-scroll.more-below::after { opacity: 1; }
 .nav-section h2 { margin: 1rem 0 .25rem; padding: 0 .6rem; color: var(--muted); font-size: .75rem; font-weight: 600; }
 .nav-section:first-child h2 { margin-top: .25rem; }
 .sidebar .nav-item { display: flex; align-items: center; gap: .75rem; width: 100%; padding: .5rem .6rem; margin: .125rem 0;
@@ -128,7 +164,14 @@ h3 { font-size: 1rem; }
 .arranging [data-move].dragging { cursor: grabbing; background: var(--hover); outline: 1px solid var(--accent); }
 .about { display: flex; align-items: center; gap: .75rem; width: fit-content; margin: .5rem 0 .25rem; padding: 0 .6rem;
   color: var(--muted); font-size: .8rem; text-decoration: none; }
-.about:hover { color: var(--fg); }
+.about:hover, .about[aria-current] { color: var(--fg); }
+/* The version, and the commit beside it in the same text, on the same baseline. The icon is out of the way of the
+   baseline, so that the label's text is what lines up. */
+.about-version { display: flex; align-items: baseline; gap: .5rem; margin: .5rem 0 .25rem; }
+.about-version .about { align-items: baseline; margin: 0; }
+.about-version .about .icon { align-self: center; }
+.about-version .commit { color: var(--muted); font: inherit; font-size: .8rem; text-decoration: none; }
+.about-version .commit:hover { color: var(--fg); text-decoration: underline; }
 .about:hover .label { text-decoration: underline; }
 .sidebar :focus-visible { outline-offset: -2px; }
 .sidebar-foot { padding: .5rem; border-top: 1px solid var(--line); }
@@ -326,6 +369,8 @@ tbody tr:has(.choose[aria-pressed=true]) { background: var(--hover); box-shadow:
 .panel-source .link-icon { width: 1.25rem; height: 1.25rem; }
 .icon-field { position: relative; padding-left: 2.1rem; } /* room for the icon */
 .icon-preview { position: absolute; left: 0; bottom: .75rem; line-height: 0; }
+.icon-field .icon-upload { position: absolute; right: .3rem; bottom: .5rem; }
+.icon-field:has(.icon-upload) input[type=text] { padding-right: 2.2rem; }
 .icon-note { position: absolute; right: 0; top: 0; color: var(--warn); font-size: .85rem; }
 .own-icon { display: inline-block; width: 20px; height: 20px; }
 .own-icon .link-icon { display: block; width: 100%; height: 100%; }
@@ -357,6 +402,29 @@ tbody tr:has(.choose[aria-pressed=true]) { background: var(--hover); box-shadow:
 .pick .added { display: none; align-items: center; gap: .35rem; color: var(--muted); font-size: .9rem; }
 .pick .added .icon { width: 1rem; height: 1rem; color: var(--ok); }
 .pick:disabled .added { display: flex; }
+.picker-next { margin-top: 1.5rem; }
+
+/* Widgets: numbers in the title bar of a page, as in a glance, left of its buttons. */
+.widgets { display: flex; align-items: center; gap: 1.5rem; margin-left: auto; }
+.widget { position: relative; display: flex; flex-direction: column; align-items: flex-start; min-width: 3rem; line-height: 1.2; }
+.widget-title { color: var(--muted); font-size: .8rem; white-space: nowrap; text-decoration: none; }
+.widget-title[href]:hover { color: var(--fg); text-decoration: underline; }
+.widget-value { color: var(--fg); font-size: 1.3rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+.widget.failed .widget-value { color: var(--muted); }
+.widgets .widget-remove { display: none; position: absolute; top: -.5rem; right: -.85rem; padding: .1rem; }
+.widget-remove .icon { width: .9rem; height: .9rem; }
+.widgets.editing { min-height: 2.5rem; padding: .25rem .6rem; border: 1px dashed var(--line); border-radius: 6px; }
+.widgets.editing:empty::before { content: "No widgets: add them below."; color: var(--muted); font-size: .85rem; }
+.widgets.editing .widget { cursor: grab; padding-right: .6rem; }
+.widgets.editing .widget-title { pointer-events: none; }
+.widgets.editing .widget-remove { display: inline-flex; }
+.widget.dragging { opacity: .5; }
+/* While customizing: the widgets to add, as they look, with their numbers. */
+.widget-picks { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .75rem; }
+.widget-pick { padding: .4rem .75rem; background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 6px; text-align: left; cursor: pointer; }
+.widget-pick:hover:enabled { background: var(--hover-fill); border-color: var(--muted); }
+.widget-pick:disabled { opacity: .4; cursor: default; }
+.widget-pick[hidden] { display: none; }
 
 /* ---- panel contents ---- */
 .block { margin: 0 0 1rem; }
@@ -506,6 +574,8 @@ pre.code { margin: 0; padding: .6rem .75rem; overflow: auto; background: var(--b
   padding: .65rem 0; border-top: 1px solid var(--line); }
 .setting label { margin: 0; font-weight: 600; }
 .setting .help { margin: 0; font-size: .85rem; }
+.setting .label { font-weight: 600; }
+.setting .choices label, .setting .swatch { font-weight: normal; }
 .setting .presets { display: flex; flex-wrap: wrap; gap: .25rem 1rem; margin: .35rem 0 0; font-size: .85rem; }
 .setting .icon-field { margin: 0; }
 .setting .icon-field .icon-note { top: 100%; }
@@ -743,3 +813,16 @@ label:has(input[type=checkbox], input[type=radio]), input[type=checkbox], input[
 .compact form + h2 { margin-top: 1.25rem; }
 .actions .end { margin-left: auto; }
 pre { background: var(--bg); padding: .5rem; border-radius: 6px; overflow-x: auto; }
+
+/* Settings: choosing dark or light, and the theme colour. */
+.choices { display: flex; flex-wrap: wrap; gap: 1rem; align-items: center; }
+.choices label { display: inline-flex; align-items: center; gap: .35rem; cursor: pointer; }
+.swatches { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
+.swatch { display: inline-flex; align-items: center; gap: .5rem; cursor: pointer; }
+.swatch input[type=radio] { position: absolute; opacity: 0; pointer-events: none; }
+.swatch > span { display: block; width: 1.75rem; height: 1.75rem; border-radius: 50%; border: 2px solid var(--line); }
+.swatch.own > span:not([style]) { background: conic-gradient(#f5b841, #f472b6, #a78bfa, #4c8dff, #2ec4b6, #4ade80, #f5b841); }
+.swatch:hover > span { border-color: var(--muted); }
+.swatch input:checked + span { border-color: var(--fg); box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--fg); }
+.swatch input:focus-visible + span { outline: 2px solid var(--info); outline-offset: 3px; }
+.swatch.own input[type=text] { width: 6.5rem; font-family: ui-monospace, monospace; }
