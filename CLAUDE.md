@@ -83,8 +83,9 @@ Plugin routers get the same check automatically. Every HTML form posts a
 Deploy and test on the dev host with `scripts/deploy-dev.sh [up|test|build|logs|ps|down]`.
 `build` builds the image and runs the SAML tests inside it (they need native xmlsec).
 The script reads its SSH host from the untracked `deploy/dev-host.env`,
-which should reference an `~/.ssh/config` alias. Never write the host's name
-or address in tracked files, commit messages, or PR descriptions.
+which should reference an `~/.ssh/config` alias (with `ProxyJump` if there is a jump host).
+On a dev host reachable only through a shell, run it there in a clone with `--local`: no sync,
+no SSH. Never write the host's name or address in tracked files, commit messages, or PR descriptions.
 
 ## Commands
 

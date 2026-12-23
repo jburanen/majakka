@@ -5,21 +5,46 @@
 # deploy/dev-host.env. Configuration (.env, config/*.yaml, secrets/) is
 # provisioned ON the dev host once and is never synced from here.
 #
-# Usage: scripts/deploy-dev.sh [up|down|logs|ps|test|build|bootstrap|apt]
+# Usage: scripts/deploy-dev.sh [--local] [up|down|logs|ps|test|build|bootstrap|apt]
 #   test   lint, types and tests in a throwaway Python container
 #   build  build the Docker image, then run the tests that need its native
 #          libraries (SAML/xmlsec) inside it
 #   bootstrap  create service accounts on throwaway Linux containers
 #   apt    try the apt plugin with the real apt of throwaway Debian and Ubuntu containers
+#
+#   --local  run ON the dev host, in this checkout: nothing is synced and no SSH is
+#            used. For a dev host you reach only through a shell (for example via a
+#            jump host): git pull there, then run the same actions. The checkout is
+#            the deploy directory, so .env, docker-compose.yml, config/ and secrets/
+#            live in it (git ignores them). deploy/dev-host.env is optional and only
+#            read for DEV_COMPOSE_PROJECT.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ENV_FILE="$ROOT/deploy/dev-host.env"
-[[ -f "$ENV_FILE" ]] || { echo "missing $ENV_FILE (copy from dev-host.env.example)" >&2; exit 1; }
-# shellcheck disable=SC1090
-source "$ENV_FILE"
-: "${DEV_SSH_HOST:?}" "${DEV_DEPLOY_DIR:?}" "${DEV_COMPOSE_PROJECT:=majakka}" "${DEV_SSH_BIN:=ssh}"
-ssh() { "$DEV_SSH_BIN" "$@"; }
+
+LOCAL=0
+ARGS=()
+for arg in "$@"; do
+  if [[ "$arg" == --local ]]; then LOCAL=1; else ARGS+=("$arg"); fi
+done
+set -- "${ARGS[@]+"${ARGS[@]}"}"
+
+if (( LOCAL )); then
+  # shellcheck disable=SC1090
+  if [[ -f "$ENV_FILE" ]]; then source "$ENV_FILE"; fi
+  DEV_SSH_HOST=localhost DEV_DEPLOY_DIR="$ROOT"
+  : "${DEV_COMPOSE_PROJECT:=majakka}"
+  command -v docker >/dev/null || { echo "--local needs docker on this machine" >&2; exit 1; }
+  # Same commands as over SSH, run here: drop the host and hand the rest to bash.
+  ssh() { shift; bash -c "$*"; }
+else
+  [[ -f "$ENV_FILE" ]] || { echo "missing $ENV_FILE (copy from dev-host.env.example, or use --local on the dev host)" >&2; exit 1; }
+  # shellcheck disable=SC1090
+  source "$ENV_FILE"
+  : "${DEV_SSH_HOST:?}" "${DEV_DEPLOY_DIR:?}" "${DEV_COMPOSE_PROJECT:=majakka}" "${DEV_SSH_BIN:=ssh}"
+  ssh() { "$DEV_SSH_BIN" "$@"; }
+fi
 
 ACTION="${1:-up}"
 REMOTE="cd '$DEV_DEPLOY_DIR' && docker compose -p '$DEV_COMPOSE_PROJECT'"
@@ -33,6 +58,8 @@ sync_tree() {
     | tar --null -C "$ROOT" -czf - -T - \
     | ssh "$DEV_SSH_HOST" "tar -xzf - -C '$DEV_DEPLOY_DIR'"
 }
+# With --local the checkout already is the deploy directory.
+if (( LOCAL )); then sync_tree() { :; }; fi
 
 # The commit to show in the sidebar, with -dirty if files differ from it.
 commit() {
@@ -88,5 +115,5 @@ IN_CONTAINER
   down) ssh "$DEV_SSH_HOST" "$REMOTE down" ;;
   logs) ssh "$DEV_SSH_HOST" "$REMOTE logs --tail=200 -f" ;;
   ps)   ssh "$DEV_SSH_HOST" "$REMOTE ps" ;;
-  *) echo "usage: $0 [up|down|logs|ps|test|build|bootstrap|apt]" >&2; exit 2 ;;
+  *) echo "usage: $0 [--local] [up|down|logs|ps|test|build|bootstrap|apt]" >&2; exit 2 ;;
 esac
