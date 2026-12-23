@@ -406,14 +406,25 @@ def exposed_ports(ports: str) -> dict[str, list[str]]:
     return found
 
 
-def _exposed(ports: str) -> Cell:
-    """ "TCP 80, 443 · UDP 53", with all that Docker says as the tooltip."""
+def _exposed(ports: str) -> Links | Cell:
+    """ "9301/tcp 1812/udp": a TCP and a UDP port at most are all shown. With more, only the first,
+    and "N more" for the others. All of them on hover."""
     found = exposed_ports(ports)
-    text = " · ".join(
-        f"{protocol.upper()} {', '.join(found[protocol])}"
+    if not found:
+        return Cell(text="", muted=True)
+    items = [
+        f"{port}/{protocol}"
         for protocol in sorted(found, key=lambda p: (p != "tcp", p != "udp", p))
+        for port in found[protocol]
+    ]
+    few = all(len(numbers) == 1 for numbers in found.values()) and len(items) <= 2
+    first = items[0].split("/")[0].split("-")[0]
+    return Links(
+        links=[Link(text=item) for item in items],
+        shown=len(items) if few else 1,  # on one line, above the image
+        tooltip=", ".join(items)[:300],
+        sort=float(first) if first.isdigit() else None,
     )
-    return Cell(text=text, tooltip=ports[:200]) if text else Cell(text="", muted=True)
 
 
 def containers(

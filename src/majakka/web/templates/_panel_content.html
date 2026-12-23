@@ -11,7 +11,7 @@
 {% macro links(all) %}{% for x in all %}<span class="scored">{% if x.pill %}<span class="pill{% if x.status %} {{ x.status.value }}{% endif %}"{% if x.note %} title="{{ x.note }}"{% endif %}>{{ x.pill }}</span>{% endif %}{{ linked(x.href, x.text) }}</span>{% endfor %}{% endmacro %}
 {% macro cell(c) -%}
   {%- if c is none %}-
-  {%- elif c.links is defined %}{% if not c.links %}-{% else %}{# Up to two lines: dashboard.js folds what does not fit. #}<div class="scored-list" data-clamp>{{ links(c.links) }}<button type="button" class="link links-toggle" aria-expanded="false" hidden></button></div>{% endif %}
+  {%- elif c.links is defined %}{% if not c.links %}-{% else %}{# Up to two lines: dashboard.js folds what does not fit. #}<div class="scored-list" data-clamp{% if c.shown %} data-shown="{{ c.shown }}"{% endif %}{% if c.tooltip %} title="{{ c.tooltip }}"{% endif %}>{{ links(c.links) }}<button type="button" class="link links-toggle" aria-expanded="false" hidden></button></div>{% endif %}
   {%- elif c.action is defined %}{% if can_write %}{{ button(c) }}{% elif c.on is not none %}{{ state(c) }}{% endif %}
   {%- elif c is string or c is number %}{{ c }}
   {%- elif c.strftime is defined %}<span class="nowrap">{{ c | local_time }}</span>
@@ -65,16 +65,17 @@
 {% set looks = column_looks(b) %}{% set groups = column_groups(b) %}
 {% set select = can_write and b.select %}
 <div class="block"{% if select %} data-table="{{ number }}"{% endif %}>
-  {% if b.search or select or b.tools or b.note or b.filters %}
+  {% if b.search or select or b.tools or b.filters %}
   <div class="table-tools">
     {% if b.search %}<input type="search" data-filter="search.{{ number }}" value="{{ t.search }}" placeholder="Search" aria-label="Search this table" autocomplete="off" spellcheck="false">{% endif %}
     {{ table_tools(b) }}
-    {% if b.note %}<small class="muted">{{ b.note }}</small>{% endif %}
     {% if select %}{% for f in b.fields %}{{ input(f, 'field') }}{% endfor %}{% for x in b.select %}{{ button(x, number) }}{% endfor %}
     {% for p in b.picks %}<button type="button" class="row-pick{% if p.status %} {{ p.status.value }}{% endif %}" data-pick="{{ p.name }}" data-keys="{{ p.keys | list | tojson | forceescape }}" aria-pressed="{{ 'true' if t.pick == p.name else 'false' }}">{{ p.label }}</button>{% endfor %}
     <span class="muted" data-count></span><button type="button" class="link" data-clear hidden>Clear selection</button>{% endif %}
   </div>
   {% endif %}
+  {# Table.note, on a line of its own below the search: also there when that is hidden. #}
+  {% if b.note %}<p class="table-note">{{ b.note }}</p>{% endif %}
   {% if t.rows or b.filters %}
   <div class="table-wrap{% if b.lines == 2 %} lines-2{% endif %}">{{ table_head(panel_key ~ '/' ~ number, b.columns, b.hidden, ticks=select, looks=looks, sort=t.sort, groups=groups, star=b.favorites) }}
     <tbody>{% if not t.rows %}<tr class="empty"><td colspan="99" class="muted">{{ 'Nothing matches.' if b.rows else b.empty }}</td></tr>{% endif %}{% for key, r in t.rows %}<tr{% if key in t.favorites %} data-favorite{% endif %}>{% if b.favorites %}<td class="star">{{ star(key, key in t.favorites) }}</td>{% endif %}{% if select %}<td class="tick"><input type="checkbox" data-key="{{ key }}" aria-label="Select {{ key }}"></td>{% endif %}{% for c in r %}<td{% if looks[loop.index0] %} class="{{ looks[loop.index0] }}"{% endif %}>{{ cell(c) }}</td>{% endfor %}</tr>{% endfor %}</tbody>

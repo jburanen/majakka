@@ -10,6 +10,18 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.1.83] - 2026-12-23
+
+### Added
+- [core] Plugin API 7.18: in a `Links` cell, a `Link` without `href` is plain text; `Links(shown=...)` shows that many
+  and then "N more", in place of as many as fit on two lines; and `Links(tooltip=...)` is shown on hover.
+
+### Changed
+- [modular:docker] Exposed ports are as narrow as they can be: "9301/tcp 1812/udp" for a TCP and a UDP port at most,
+  and with more, the first and "N more"; all of them on hover.
+- [core] The note of a table, such as which project it shows, is on a line of its own below the search, and stays when
+  the search bar is hidden.
+
 ## [0.1.82] - 2026-12-23
 
 ### Changed

@@ -715,7 +715,9 @@ full before the text, in the colour of the status.
 
 **Links in a cell:** `Links(links=[Link(text="CVE-2026-1", href="https://...", pill="9.8", status=...)], sort=9.8)` is a cell
 with any number of links, each with a pill before it if you want. The first three are shown, and the others after a click.
-`sort` is the number that the column is sorted by.
+`sort` is the number that the column is sorted by. Since plugin API 7.18, a `Link` without `href` is plain text, such
+as a port; `shown=1` shows that many and then "N more", in place of as many as fit on two lines; and `tooltip` is shown
+on hover, such as all of them.
 
 **Forms that follow a choice:** in a `Form`, fields can use `when` as in an OS type: they are only there, and only sent,
 for that choice of an earlier `SELECT` field. `placeholders={"type": {"A": "192.0.2.10", "TXT": "Any text"}}` changes the

@@ -36,7 +36,7 @@ if TYPE_CHECKING:
 # Bump the major number on any breaking change to the plugin-facing API
 # (this package except manager.py, core/models.py, and PluginContext),
 # and the minor number when something is added.
-PLUGIN_API_VERSION = "7.17"
+PLUGIN_API_VERSION = "7.18"
 
 
 class PluginTier(StrEnum):
