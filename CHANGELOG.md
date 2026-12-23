@@ -10,6 +10,13 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.1.76] - 2026-12-23
+
+### Fixed
+- [core] When Majakka starts, jobs left queued or running are marked failed, with "Majakka restarted while it ran":
+  no job runs across a restart, so they no longer show as running for ever. Their running step fails and later
+  steps are skipped.
+
 ## [0.1.75] - 2026-12-22
 
 ### Added

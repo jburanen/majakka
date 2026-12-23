@@ -261,6 +261,7 @@ class Runtime:
         await self.plugin_options.load()
         await self.plugin_icons.load()
         await purge(self.db)
+        await self.jobs.fail_interrupted()
         await self.plugin_switch.load()
         await self.plugins.load_all()
         await self.access.load()
