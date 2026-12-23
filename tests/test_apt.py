@@ -18,7 +18,7 @@ from httpx import Response
 
 from conftest import csrf_from
 from majakka.core.access import Known
-from majakka.core.models import Host, PatchOptions, PendingUpdate
+from majakka.core.models import HealthStatus, Host, PatchOptions, PendingUpdate
 from majakka.core.os_logos import logo_for
 from majakka.core.plugins import DataPoint, Link, Links, Plugin, Table
 from majakka.core.transport.base import CommandResult
@@ -1162,3 +1162,12 @@ def test_versions_link_to_their_changelogs(client: TestClient, host: FakeHost) -
     del host.answers["--print-uris"]
     _read(client)
     assert address in _panel(client, "updates")
+
+
+def test_a_busy_host_keeps_the_status_column_centered() -> None:
+    from majakka.core.plugins import Cell, Table
+    from majakka.web.tables import column_looks
+
+    dot = Cell(text="Up to date", dot=True, status=HealthStatus.OK)
+    table = Table(columns=["Status"], rows=[[dot], [pages.busy_cell("installing")]])
+    assert column_looks(table) == ["center"]
