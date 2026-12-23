@@ -123,7 +123,6 @@ def test_duration() -> None:
 
 
 def test_theme(client: TestClient) -> None:
-
     page = client.get("/").text
     assert 'data-theme="dark"' in page and "--accent: #f5b841; --on-accent: #1b1300;" in page
     csrf = csrf_from(client, "/settings/personalization")
