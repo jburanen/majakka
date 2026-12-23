@@ -10,6 +10,22 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.1.88] - 2026-12-23
+
+- **[modular:docker]** 0.1.10: in Containers, the tag of each image is in the theme colour, and for a tag that is a
+  version, such as 2026.11, the newest version in the registry if it is newer: "2026.11 and 2026.12.1 is the latest
+  version available". Exposed ports shows all of a container's ports while the table fits in its panel, and only
+  then the first and "N more".
+- **[core]** Plugin API 7.20: `Cell.below_marked`, more of a cell's second line right after it, in the theme colour,
+  and `Cell.below_after`, grey again after that;
+  `Links.fit`, all links on one line while the table fits in its panel, and else only `shown` and "N more".
+
+- **[core]** Settings › Basics › Personalization, which read-only users can open too:
+  - Dark or light and the theme colour are now each user's own, moved here from General. Read-write users can make
+    their choice the default for all users who have not chosen their own.
+  - Upload or paste SVG icons, and see all that anyone uploaded, with the name to enter on hover. Read-write users can
+    delete one: wherever it was used, for a plugin or in a Links panel, the usual icon comes back.
+
 ## [0.1.87] - 2026-12-23
 
 - **[core]** When customizing a page, each panel to add has an icon before its title for what it shows: a ring, a

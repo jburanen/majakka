@@ -263,6 +263,7 @@ class Runtime:
         await self.plugin_refresh.load()
         await self.plugin_options.load()
         await self.my_icons.load()  # before the icons of plugins, which may be some of them
+        self.my_icons.users = [self.plugin_icons.forget, self.dashboard.forget_icon]
         await self.plugin_icons.load()
         await purge(self.db)
         await self.jobs.fail_interrupted()

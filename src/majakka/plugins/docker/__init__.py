@@ -156,12 +156,12 @@ class DockerPlugin(Plugin):
         short_name="docker",
         long_name="Docker",
         icon=ICON,
-        version="0.1.9",
+        version="0.1.10",
         author="Majakka contributors",
         source_url="https://github.com/jburanen/majakka/tree/main/src/majakka/plugins/docker",
         description="Control containers, and manage compose projects and their files, over SSH.",
         tier=PluginTier.CORE,
-        api_version="7.19",
+        api_version="7.20",
         uses_hosts=True,
         default_tag="docker",
         refresh=RefreshSpec(action="read"),
@@ -867,6 +867,12 @@ class DockerPlugin(Plugin):
         return (host, project) if host and project else None
 
     # ------------------------------------------------------------------ tags
+    def _newest(self, image: str) -> str | None:
+        """The newest version of an image in its registry, if newer than its tag. None while
+        the tags are looked up, for one without a version, and in registries that list none."""
+        _repo, tag, _digest = split_image(image)
+        return registry.newest_version(tag, self._tags_of(image) or []) if tag else None
+
     def _tags_of(self, image: str) -> list[str] | None:
         """The tags of an image from its registry, or None while they are looked up."""
         if not image or not registry.listed(image):
@@ -1235,6 +1241,7 @@ class DockerPlugin(Plugin):
                 view.get(pages.PROJECT) or pages.ALL,
                 self._scans,
                 view.get(pages.CONTAINER, ""),
+                self._newest,
             )
         if panel_id == "projects":
             scoped = pages.scope(known, view, pages.PROJECT)

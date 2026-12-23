@@ -5,10 +5,11 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from majakka.config import Settings
-from majakka.core.db import Database
+from majakka.core.db import Database, PreferenceRecord
 from majakka.core.logbook import AuditLog
 from majakka.core.schedule import (
     DEFAULT_CRON,
@@ -49,6 +50,29 @@ MAX_SESSION_HOURS = 720  # 30 days
 _OLD_LEVELS = {"WARN": "WARNING", "CRITICAL": "ERROR", "FATAL": "ERROR"}
 
 
+@dataclass(frozen=True)
+class Look:
+    """Dark or light, and the theme colour: of one user, or the default for all."""
+
+    mode: str = DEFAULT_MODE
+    accent: str = DEFAULT_ACCENT
+
+    @property
+    def theme(self) -> str:
+        """For <html data-theme>."""
+        return self.mode
+
+    @property
+    def style(self) -> str:
+        """For <html style>: the theme colour, and a text colour to write on it. On light pages
+        it is darker, so that text in it can be read."""
+        shown = self.accent if self.mode == "dark" else _darker(self.accent, 0.72)
+        return f"--accent: {shown}; --on-accent: {_on(shown)};"
+
+
+LOOK = "look"  # in PreferenceRecord.values: {"mode": ..., "accent": ...}
+
+
 class SystemSettings:
     def __init__(self, db: Database, audit: AuditLog, configured: Settings) -> None:
         self._db = db
@@ -73,16 +97,46 @@ class SystemSettings:
         return self.own_subtitle or DEFAULT_SUBTITLE
 
     @property
-    def theme(self) -> str:
-        """For <html data-theme>."""
-        return self.mode
+    def default_look(self) -> Look:
+        """For users who chose none, and pages before signing in."""
+        return Look(self.mode, self.accent)
 
-    @property
-    def theme_style(self) -> str:
-        """For <html style>: the theme colour, and a text colour to write on it. On light pages
-        it is darker, so that text in it can be read."""
-        shown = self.accent if self.mode == "dark" else _darker(self.accent, 0.72)
-        return f"--accent: {shown}; --on-accent: {_on(shown)};"
+    async def look(self, owner: str) -> Look:
+        """What the user chose, or the default for all."""
+        async with self._db.session() as s:
+            rec = await s.get(PreferenceRecord, owner)
+        own = (rec.values if rec else {}).get(LOOK)
+        if not isinstance(own, dict):
+            return self.default_look
+        try:
+            return Look(check_mode(str(own.get("mode"))), check_accent(str(own.get("accent"))))
+        except ValueError:
+            return self.default_look
+
+    async def save_look(self, owner: str, mode: str, accent: str) -> Look:
+        """For this user only. Raises ValueError with a message for the user."""
+        look = Look(check_mode(mode), check_accent(accent))
+        async with self._db.session() as s, s.begin():
+            rec = await s.get(PreferenceRecord, owner)
+            values = {
+                **(rec.values if rec else {}),
+                LOOK: {"mode": look.mode, "accent": look.accent},
+            }
+            await s.merge(PreferenceRecord(owner=owner, values=values))
+        return look
+
+    async def save_default_look(self, look: Look, actor: str) -> None:
+        """For all users who chose none themselves."""
+        old = self.default_look
+        await self._db.set_setting(MODE_KEY, look.mode)
+        await self._db.set_setting(ACCENT_KEY, look.accent)
+        self.mode, self.accent = look.mode, look.accent
+        for name, before, after in (
+            ("Dark or light", old.mode, look.mode),
+            ("Theme colour", old.accent, look.accent),
+        ):
+            if after != before:
+                await self._audit.record("settings.edit", name, old=before, new=after, actor=actor)
 
     @property
     def session_seconds(self) -> int:
@@ -134,8 +188,6 @@ class SystemSettings:
         subtitle: str = "",
         host_refresh: str = "",
         time_zone: str = "",
-        mode: str = "",
-        accent: str = "",
     ) -> None:
         """Takes effect at once, for existing sessions too. What is empty gets its default."""
         title, subtitle = _line("title", title), _line("subtitle", subtitle)
@@ -145,8 +197,6 @@ class SystemSettings:
             raise ValueError("Choose a log level from the list.")
         host_refresh = check_cron(host_refresh if host_refresh.strip() else DEFAULT_CRON)
         time_zone = check_zone(time_zone or DEFAULT_ZONE)
-        mode = check_mode(mode or DEFAULT_MODE)
-        accent = check_accent(accent or DEFAULT_ACCENT)
         old_hours, old_level = self.session_hours, self.log_level
         await self._db.set_setting(SESSION_KEY, session_hours)
         await self._db.set_setting(LOG_KEY, log_level)
@@ -154,10 +204,6 @@ class SystemSettings:
         await self._db.set_setting(SUBTITLE_KEY, subtitle)
         await self._db.set_setting(REFRESH_KEY, host_refresh)
         await self._db.set_setting(ZONE_KEY, time_zone)
-        await self._db.set_setting(MODE_KEY, mode)
-        await self._db.set_setting(ACCENT_KEY, accent)
-        old_mode, old_accent = self.mode, self.accent
-        self.mode, self.accent = mode, accent
         old_refresh, old_zone = self.host_refresh, self.time_zone
         self.host_refresh, self.time_zone = host_refresh, time_zone
         if (host_refresh, time_zone) != (old_refresh, old_zone):
@@ -177,8 +223,6 @@ class SystemSettings:
             ("Subtitle", old_subtitle, self.subtitle),
             ("Host refresh", old_refresh, host_refresh),
             ("Time zone", old_zone, time_zone),
-            ("Dark or light", old_mode, mode),
-            ("Theme colour", old_accent, accent),
         ):
             if new != old:
                 await self._audit.record("settings.edit", name, old=old, new=new)

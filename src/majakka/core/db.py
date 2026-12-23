@@ -242,6 +242,15 @@ class SidebarRecord(Base):
     entries: Mapped[dict[str, list[str]]] = mapped_column(JSON)  # section or "hidden" -> addresses
 
 
+class PreferenceRecord(Base):
+    """What one user chose for themselves only, such as dark or light. See core/system.py."""
+
+    __tablename__ = "preferences"
+
+    owner: Mapped[str] = mapped_column(String(320), primary_key=True)  # as in LayoutRecord
+    values: Mapped[dict[str, Any]] = mapped_column(JSON)  # name -> value
+
+
 class PluginEntry(Base):
     """One value that a plugin keeps."""
 

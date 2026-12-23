@@ -7,6 +7,7 @@ from __future__ import annotations
 import hashlib
 import re
 import xml.etree.ElementTree as ET
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
 from majakka.core import links
@@ -89,6 +90,9 @@ class MyIcons:
         self._db = db
         self._audit = audit
         self._icons: dict[str, MyIcon] = {}
+        # What uses icons: each takes the tag of one that is deleted off, and says how often it
+        # was used. Wired up in the runtime.
+        self.users: list[Callable[[str], Awaitable[int]]] = []
 
     async def load(self) -> None:
         saved = await self._db.get_setting(SETTING, {})
@@ -100,6 +104,26 @@ class MyIcons:
 
     def get(self, name: str) -> MyIcon | None:
         return self._icons.get(name)
+
+    def all(self) -> dict[str, MyIcon]:
+        return dict(self._icons)
+
+    async def remove(self, name: str, actor: str) -> int:
+        """Delete an icon. Where it was used, the usual icon is shown again. How many places
+        used it. Raises KeyError if there is no such icon."""
+        if name not in self._icons:
+            raise KeyError(name)
+        tag = f"my-{name}"
+        used = 0
+        for forget in self.users:  # while the icon is still known, so the layouts still load
+            used += await forget(tag)
+        self._icons = {k: i for k, i in self._icons.items() if k != name}
+        await self._db.set_setting(
+            SETTING, {k: {"svg": i.svg, "mono": i.mono} for k, i in self._icons.items()}
+        )
+        self._publish()
+        await self._audit.record("icon.remove", tag, actor=actor, used=used)
+        return used
 
     async def add(self, svg: str, hint: str, actor: str) -> str:
         """The tag of the icon, such as my-router: the one there is if it has the same SVG.

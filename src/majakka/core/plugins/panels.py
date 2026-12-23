@@ -231,6 +231,11 @@ class Cell(_Strict):
     # "Running services: web, db". It may run on below the cells to its right, so the other
     # cells of its row keep to the first line. Give the table ``lines=2``. Searched with the text.
     below: str = Field(default="", max_length=300)
+    # More of that line, right after it, in the theme colour, such as the tag of an image after
+    # its repository: below="docker.io/library/nginx:", below_marked="1.27" (since API 7.20).
+    below_marked: str = Field(default="", max_length=300)
+    # And grey again after that: " and 1.29 is the latest version available" (since API 7.20).
+    below_after: str = Field(default="", max_length=300)
     # More of that line, after a bar, in the theme colour: what needs attention, such as
     # "Stopped or exited services: db".
     below_more: str = Field(default="", max_length=300)
@@ -246,8 +251,10 @@ class Cell(_Strict):
             raise ValueError("a hint, a to, an info or a below is for a cell with a text")
         if self.below_wraps and (not self.below or self.below_more):
             raise ValueError("below_wraps is for a second line without below_more")
-        if self.below_more and not self.below:
-            raise ValueError("below_more follows below")
+        if (self.below_more or self.below_marked or self.below_after) and not self.below:
+            raise ValueError("below_more, below_marked and below_after follow below")
+        if self.below_wraps and self.below_marked:
+            raise ValueError("below_wraps is for a second line without below_marked")
         if self.below and self.to:
             raise ValueError("a cell has a to or a below: both are on its second line")
         if self.to_href and not self.to:
@@ -300,6 +307,9 @@ class Links(_Strict):
     # as fit on two lines. ``tooltip``: shown on hover, such as all of them.
     shown: int | None = Field(default=None, ge=1)
     tooltip: str = Field(default="", max_length=300)
+    # Since 7.20: all of them on one line while the table has room for that; if it would be
+    # wider than its panel, only ``shown`` (or the first) and "N more", longest lists first.
+    fit: bool = False
 
 
 ButtonIcon = Literal[

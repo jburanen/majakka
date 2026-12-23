@@ -26,23 +26,6 @@
       {% for z in time_zones %}<option value="{{ z }}" {% if z == time_zone %}selected{% endif %}>{{ z }}</option>{% endfor %}
     </select>
   </div>
-  <div class="setting">
-    <div><span class="label" id="l-mode">Dark or light</span>
-      <p class="help">For all users.</p></div>
-    <div class="choices" role="radiogroup" aria-labelledby="l-mode">
-      {% for value, label in modes.items() %}<label><input type="radio" name="mode" value="{{ value }}"{% if value == mode %} checked{% endif %}> {{ label }}</label>{% endfor %}
-    </div>
-  </div>
-  <div class="setting">
-    <div><span class="label" id="l-accent">Theme colour</span>
-      <p class="help" id="h-accent">For buttons, links and names, for all users. Click one, or enter any other as hex, such as <code>#e07a5f</code>. On light pages it is shown a little darker, so that text in it can be read.</p></div>
-    {% set own = accent not in accents %}
-    <div class="swatches" role="radiogroup" aria-labelledby="l-accent" aria-describedby="h-accent">
-      {% for value, label in accents.items() %}<label class="swatch" title="{{ label }} ({{ value }})"><input type="radio" name="accent" value="{{ value }}"{% if value == accent %} checked{% endif %} aria-label="{{ label }}"><span style="background: {{ value }}"></span></label>{% endfor %}
-      <label class="swatch own" title="Another colour, as hex"><input type="radio" name="accent" value="own"{% if own %} checked{% endif %} aria-label="Another colour"><span{% if own %} style="background: {{ accent }}"{% endif %}></span>
-        <input type="text" name="accent_own" value="{{ accent if own else '' }}" maxlength="7" placeholder="#rrggbb" autocomplete="off" spellcheck="false" aria-label="Theme colour as hex"></label>
-    </div>
-  </div>
   <p class="actions"><button type="submit">Save</button></p>
 </form>
 {% endblock %}
