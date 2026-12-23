@@ -1,10 +1,18 @@
 {% extends "base.html" %}
 {% from "_crumbs.html" import crumbs with context %}
-{% from "_icons.html" import icon_link %}
+{% from "_icons.html" import icon_button, icon_link %}
 {% block title %}{% if host %}Host {{ host.name }} · {% elif page %}{{ page.title }}{{ ' ' ~ about if about }} · {% endif %}{{ m.long_name }} · Majakka{% endblock %}
 {% block head %}<script src="/static/dashboard.js?v={{ asset_version }}" defer></script>{% endblock %}
 {% block content %}
-<div class="page-head">{% if host or page %}{{ crumbs('Host' if host else page.title, '/plugins/' ~ m.id, m.long_name, name=host.name if host else about) }}{% else %}<h1>{{ m.long_name }}</h1>{% endif %}
+{% set refreshes = m.refresh and m.refresh.button and principal.can_write(m.id) %}
+<div class="page-head{% if refreshes %} stays{% endif %}">{% if refreshes %}<div class="titled">{% endif %}{% if host or page %}{{ crumbs('Host' if host else page.title, '/plugins/' ~ m.id, m.long_name, name=host.name if host else about) }}{% else %}<h1>{{ m.long_name }}</h1>{% endif %}
+  {% if refreshes %}<form method="post" action="/plugins/{{ m.id }}/refresh">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="page" value="{{ panel_page }}">
+    <input type="hidden" name="host" value="{{ panel_host }}">
+    <input type="hidden" name="query" value="{{ panel_query }}">
+    {{ icon_button('refresh', 'Refresh everything from ' ~ m.long_name) }}
+  </form></div>{% endif %}
   <div class="actions">
     {% include "_panel_actions.html" %}
     {% if not host and not page %}{{ icon_link('settings', 'Settings', '/plugins/' ~ m.id ~ '/settings?from=/plugins/' ~ m.id) }}{% endif %}

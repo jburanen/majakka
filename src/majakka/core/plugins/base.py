@@ -43,7 +43,7 @@ if TYPE_CHECKING:
 # Bump the major number on any breaking change to the plugin-facing API
 # (this package except manager.py, core/models.py, and PluginContext),
 # and the minor number when something is added.
-PLUGIN_API_VERSION = "7.20"
+PLUGIN_API_VERSION = "7.21"
 
 
 class PluginTier(StrEnum):
@@ -62,6 +62,9 @@ class RefreshSpec(BaseModel):
     # Until the user sets another: "" runs along with the regular refresh of the hosts, and
     # a crontab expression, such as "0 */6 * * *", on its own.
     schedule: str = ""
+    # A Refresh button next to the title of every page of the plugin, which runs the action on all
+    # of its hosts. Only read-write users see it. Leave such buttons out of the panels then.
+    button: bool = False
 
     @field_validator("schedule")
     @classmethod
@@ -150,6 +153,8 @@ class PluginManifest(BaseModel):
                 raise ValueError("refresh needs one of the actions, with uses_hosts")
             if any(f.required and f.default is None for f in spec.inputs):
                 raise ValueError("the action for refresh cannot have inputs that are required")
+            if self.refresh.button and not self.sidebar:
+                raise ValueError("the button of refresh needs sidebar: it is on those pages")
         undeclared = {a for p in self.panels for a in p.actions} - actions
         if undeclared:
             raise ValueError(f"panel actions missing from actions: {sorted(undeclared)}")

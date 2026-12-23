@@ -203,6 +203,28 @@ async def panel_action(
     return JSONResponse(answer | {"view": result.view, "href": result.href})
 
 
+@router.post("/plugins/{plugin_id}/refresh")
+async def refresh_plugin(request: Request, plugin_id: str, principal: Reader) -> Response:
+    """The Refresh button next to the title of a plugin's pages, see RefreshSpec.button."""
+    await verify_csrf(request)
+    rt = _rt(request)
+    manifest = rt.plugin_refresh.users().get(plugin_id)
+    if manifest is None or not manifest.refresh or not manifest.refresh.button:
+        raise HTTPException(404, "plugin not found, or it has no such button")
+    if not principal.can_write(plugin_id):
+        raise Forbidden
+    form = await request.form()
+    page = _page(request, principal, form)
+    if page.partition("/")[0] != plugin_id:
+        raise HTTPException(404, "page not found")
+    try:
+        await rt.plugin_refresh.now(plugin_id)
+        flash(request, f"Refreshing {manifest.long_name}. The panels follow by themselves.", "info")
+    except ValueError as exc:
+        flash(request, str(exc), "error")
+    return RedirectResponse(_address(page, form), 303)
+
+
 @router.post("/dashboard/add")
 async def add_to_dashboard(request: Request, principal: Reader) -> Response:
     """Add a panel, from the page of its plugin."""

@@ -15,7 +15,7 @@ and enables or disables proxy hosts. It uses the NPM REST API.
 ## How it connects
 
 Majakka signs in with the email and password every time the token expires (usually once a day).
-The token is cached. The password is stored encrypted in the host vault.
+The token is only kept in memory, so it also signs in after a restart of Majakka. The password is stored encrypted in the host vault.
 
 The admin interface of Nginx Proxy Manager is typically on port 81. Because Majakka
 communicates with it over HTTPS, the certificate must be trusted by the system. If NPM uses a
@@ -26,10 +26,12 @@ itself behind a Let's Encrypt proxy.
 
 | Panel | What it does |
 |---|---|
-| Nginx Proxy Manager | Total proxy hosts, how many are enabled, SSL certificate status (expired or expiring within 30 days), and a button to refresh. One status line per host that could not be read |
+| Nginx Proxy Manager | Total proxy hosts, how many are enabled, and SSL certificate status (expired or expiring within 30 days). One status line per host that could not be read |
 | Proxy hosts | All proxy hosts across the chosen NPM instances: status dot (green = enabled, grey = disabled), domain name(s), forward target, SSL certificate, and which Majakka host it belongs to. Select rows to enable or disable them. The pick **All disabled** selects all disabled proxy hosts at once |
 
-Both panels are refreshed every 30 seconds while the dashboard is open.
+**Refresh**, next to the title of the page, reads all Nginx Proxy Manager hosts again. It stays in view when you
+scroll. Only read-write users see it. The panels follow by themselves. Majakka also reads the hosts every 15 minutes; change that on the
+settings page of the plugin.
 
 ## Actions
 
@@ -43,5 +45,4 @@ They run as jobs. All can be used as steps in workflows.
 
 ## What it keeps
 
-The last read state (proxy hosts and certificates) and the bearer token are in the plugin's
-cache. The admin password is in the host vault, and is deleted with the host.
+The last read state (proxy hosts and certificates) is in the plugin's cache. The admin password is in the host vault, and is deleted with the host.

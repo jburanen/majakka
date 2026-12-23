@@ -10,6 +10,15 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.1.89] - 2026-12-23
+
+- **[core]** Plugin API 7.21: `RefreshSpec.button`, a Refresh button next to the title of every page of a plugin, which
+  reads all of its hosts again and stays in view on scrolling.
+- **[modular:npm]** 0.1.1: Refresh is next to the title of the page, and no longer in the panels.
+- **[modular:npm]** Fixed: the token of Nginx Proxy Manager was kept in the database. It is now only in memory, and
+  saved ones are deleted at the next start.
+- **[modular:npm]** Fixed: hosts were never read by themselves. They are now, every 15 minutes unless you change it.
+
 ## [0.1.88] - 2026-12-23
 
 - **[modular:docker]** 0.1.10: in Containers, the tag of each image is in the theme colour, and for a tag that is a

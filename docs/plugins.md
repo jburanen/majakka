@@ -269,7 +269,12 @@ refresh = RefreshSpec(action="list", schedule="0 */6 * * *")  # or by default on
 The action needs `uses_hosts=True` and no required inputs, and should only read. Keep what it
 finds in `self.ctx.cache`. Users can change the schedule on the settings page of the plugin,
 in either direction. Along with the host refresh, only hosts that Majakka could just sign in to
-are read.
+are read: a plugin whose OS types have no service account, such as one for an API, needs a `schedule`.
+
+With `RefreshSpec(action="list", button=True)` (since plugin API 7.21), every page of the plugin has a **Refresh**
+button right after its title, which runs the action on all of its hosts. It stays in view on scrolling. Read-only users do not
+see it. It needs `sidebar=True`. Leave such buttons out of the panels then, and return
+`PanelContent(reload_seconds=2)` while the action runs, so that the panels follow.
 
 ## Actions
 

@@ -113,6 +113,17 @@ class PluginRefresh:
             if plugin_id in self._host_use.plugins_for(host):
                 await self._start(plugin_id, [host])
 
+    async def now(self, plugin_id: str) -> str:
+        """A user pressed Refresh on a page of the plugin: read all of its hosts, and return the id
+        of the job. Raises ValueError with a message for the user."""
+        manifest = self.users()[plugin_id]
+        assert manifest.refresh is not None
+        hosts = self._host_use.hosts_for(plugin_id)
+        ready = [h for h in hosts if not self._inventory.needs_credentials(h)]
+        if not ready:
+            raise ValueError(f"{manifest.long_name} has no hosts that it can read yet.")
+        return await self._jobs.start_action(plugin_id, manifest.refresh.action, ready)
+
     async def due(self, since: datetime, until: datetime) -> None:
         """Start those whose own schedule has a run after ``since``, up to ``until``."""
         for plugin_id in self.users():

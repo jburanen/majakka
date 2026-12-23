@@ -128,6 +128,8 @@ def test_refresh_needs_an_action_that_can_run_by_itself() -> None:
         lambda: manifest(read),  # an action without hosts
         lambda: manifest(read, uses_hosts=True, inputs=[needed]),
         lambda: RefreshSpec(action="read", schedule="* * * * *"),
+        # A button on the pages of a plugin that has none.
+        lambda: manifest(RefreshSpec(action="read", button=True), uses_hosts=True),
     ):
         with pytest.raises(ValidationError):
             wrong()
