@@ -17,7 +17,16 @@
       "Bash(git push --force:*)",
       "Bash(git push -f:*)",
       "Bash(git add -f:*)",
-      "Bash(git add --force:*)"
+      "Bash(git add --force:*)",
+      "Read(./deploy/dev-host.env)",
+      "Read(./.git-blocklist)",
+      "Read(./config/majakka.yaml)",
+      "Read(./config/inventory.yaml)",
+      "Edit(./deploy/dev-host.env)",
+      "Edit(./.git-blocklist)",
+      "Bash(git commit --no-verify:*)",
+      "Bash(git commit -n:*)",
+      "Bash(git push --force-with-lease:*)"
     ]
   },
   "hooks": {

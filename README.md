@@ -182,6 +182,8 @@ pytest
 
 ## Contributors
 
+See [CONTRIBUTING.md](CONTRIBUTING.md) for how to help.
+
 - [@jburanen](https://github.com/jburanen): creator and maintainer
 - [Claude](https://claude.com/claude-code) (Anthropic): AI pair programmer, via Claude Code
 

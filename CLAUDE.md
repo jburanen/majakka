@@ -104,5 +104,9 @@ Several people work on Majakka at once.
   touched. CI runs all of them, and pytest, on every push and pull request.
 - Before merging, check that `gh pr checks` is green, and fetch main: if someone else has
   merged, take the next free `__version__`, and keep their CHANGELOG section below yours.
+- `.github/CODEOWNERS` lists the files that steer CI, the hooks and every contributor's Claude
+  (this file, `.claude/`, `scripts/claude_hooks/`, the secret guards) and the plugin API. A pull
+  request that changes them needs the maintainer's review: never weaken a guard to get a commit
+  through. Human contributors read the same rules in `CONTRIBUTING.md`; keep the two in step.
 - The hooks in `.claude/settings.json` run ruff on each Python file you edit, and say at the
   start of a session if this clone lacks the pre-commit hooks or ruff. Pass that on to the user.

@@ -5,12 +5,15 @@
 # The pre-commit hook `majakka-private-strings` fails the commit if any staged
 # file contains one of these.
 
+# Never list the placeholders the repo uses (example.lan, 192.0.2.x, CHANGEME): they
+# appear everywhere on purpose, and blocking them would block every commit.
+
 # Dev / lab hostnames
 devhost01
-devhost01.example.lan
+devhost01.mylab.internal
 
 # Internal DNS domain
-example.lan
+mylab.internal
 
 # Lab subnets (regex)
 re:\b10\.99\.\d{1,3}\.\d{1,3}\b
