@@ -46,6 +46,22 @@ commits for secrets or private names before CI does.
 Before merging, fetch `main`: if someone else merged first, take the next free version and
 keep their CHANGELOG section below yours.
 
+## Test on your dev host
+
+CI runs lint, types and the test suite on every push. Use your own dev host for what CI
+cannot cover: the SAML tests in the built image, real apt and a running stack.
+`scripts/deploy-dev.sh` does this. Your dev host's name and address go only in
+`~/.ssh/config` and the untracked `deploy/dev-host.env`, never in a tracked file.
+
+- **Reachable over SSH**, directly or through a jump host with `ProxyJump`: run
+  `scripts/deploy-dev.sh test|build|up` from your clone. It syncs your working tree, so you
+  can test before you commit.
+- **Reachable only through a shell on a jump host:** clone the repository on the dev host,
+  `git pull` the branch you want to test, and run `scripts/deploy-dev.sh --local test|build|up`
+  there.
+
+See [docs/development.md](docs/development.md#dev-host-behind-a-jump-host) for the setup.
+
 ## Plugins
 
 Plugins import only from `majakka.core.plugins` and `majakka.core.models`. See

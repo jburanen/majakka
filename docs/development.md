@@ -86,6 +86,55 @@ untracked files.
 `deploy-dev.sh` ships only the files git would track (`git ls-files -co
 --exclude-standard`), so ignored local secrets never leave your machine.
 
+### Dev host behind a jump host
+
+Each contributor uses their own dev host. If you can reach yours only through a
+jump host, pick one of these.
+
+**ProxyJump (preferred).** If the jump host lets SSH through, put the jump in
+`~/.ssh/config` and nothing else changes. `deploy-dev.sh` still syncs your
+working tree, so you can test changes before you commit them:
+
+```
+Host lab-jump
+    HostName jump.example.lan
+    User CHANGEME
+
+Host majakka-dev
+    HostName 192.0.2.10
+    User CHANGEME
+    ProxyJump lab-jump
+```
+
+Every action opens a few SSH connections, each through the jump. On Linux and
+macOS, `ControlMaster auto`, `ControlPath ~/.ssh/cm-%r@%h:%p` and
+`ControlPersist 10m` on `majakka-dev` reuse one connection. Windows OpenSSH
+does not support them.
+
+**`--local` on the dev host.** If the jump host only gives you a shell, work
+from a clone on the dev host itself. The dev host needs Docker and outbound
+access to GitHub.
+
+1. Clone the repository on the dev host. The clone is the deploy directory:
+   create `.env`, `docker-compose.yml`, `config/` and `secrets/` in it from
+   the examples, once. Git ignores them, so pulls never touch them.
+2. Bring in the commits to test, then run the same actions with `--local`:
+   ```sh
+   git fetch && git switch <branch> && git pull --ff-only   # or main
+   scripts/deploy-dev.sh --local test    # lint, types and pytest
+   scripts/deploy-dev.sh --local build   # image, plus the SAML tests
+   scripts/deploy-dev.sh --local up      # build and start the stack
+   ```
+
+With `--local`, nothing is synced and no SSH is used: the actions run in the
+clone. `deploy/dev-host.env` is optional there, and only `DEV_COMPOSE_PROJECT`
+is read from it. You can only test what you have pushed, so push work in
+progress to your feature branch first. Never commit the files you created on
+the dev host.
+
+Either way, a redeploy stops any job that is running, so check the Jobs page
+before you run `up`.
+
 ### Factory reset
 
 To start over at the first-run wizard, run this on the Docker host, in the
