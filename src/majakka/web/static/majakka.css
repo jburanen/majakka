@@ -198,6 +198,10 @@ a.symbol:hover .icon { opacity: .75; }
 /* Links with a score, such as CVEs: side by side, on up to two lines. If more would be needed,
    dashboard.js hides those after the first line, and the toggle on the second shows them. */
 .scored-list { display: flex; flex-wrap: wrap; align-items: center; gap: .2rem .8rem; }
+/* Links.shown: those shown and "N more" stay on one line, until they are all shown. */
+.scored-list[data-shown]:not([data-open="true"]) { flex-wrap: nowrap; column-gap: .6rem; }
+/* Open, they wrap as text does, with "Show less" after the last. */
+.scored-list[data-shown][data-open="true"] { column-gap: .6rem; }
 .links-toggle { flex-basis: 100%; text-align: left; color: var(--muted); font-size: .85rem; }
 .dot.bad, .dot.critical { background: var(--error); }
 .dot.warning { background: var(--caution); }
@@ -278,10 +282,13 @@ tbody tr:has(.choose[aria-pressed=true]) { background: var(--hover); box-shadow:
 .panel-settings, .panel-remove { display: none; }
 .panel-legend svg:last-child, .panel[data-legend=on_ring] .panel-legend svg:first-child { display: none; }
 .panel[data-legend=on_ring] .panel-legend svg:last-child { display: block; }
-.panel-search svg:last-child, .panel[data-hide-tools] .panel-search svg:first-child { display: none; }
-.panel[data-hide-tools] .panel-search svg:last-child { display: block; }
 .panel[data-hide-tools] .panel-body .table-tools { display: none; }
+.table-note { margin: -.2rem 0 .5rem; color: var(--muted); font-size: .8rem; }
+/* Bright while the search bar is shown, dim while it is hidden; brighter on hover either way. */
 .panel-search { flex: none; }
+.panel .panel-search { color: var(--fg); }
+.panel[data-hide-tools] .panel-search { color: var(--muted); opacity: .6; }
+.panel[data-hide-tools] .panel-search:hover { opacity: 1; }
 .panel-search, .panel-legend, .panel-move, .panel-add, .panel-edit, .panel-settings, .panel-remove, .panel-resize { padding: .15rem; background: none; color: var(--muted); line-height: 0; }
 .panel-search:hover, .panel-legend:hover, .panel-add:hover:enabled, .panel-edit:hover, .panel-settings:hover, .panel-remove:hover, .panel-move:hover, .panel-resize:hover { color: var(--fg); }
 .panel-add { flex: none; }
@@ -639,6 +646,9 @@ th, td { text-align: left; padding: .4rem .4rem; }
 .cell-to .icon { flex: none; width: 1em; height: 1em; color: var(--muted); stroke-width: 2.4; }
 /* Cell.below: the second line of a row, which may run on below the cells to its right. */
 tr:has(.cell-below) > td { vertical-align: top; }
+/* Every cell of such a row keeps the room of that line free, so that one that grows, such as
+   Links opened, makes the row taller and pushes the line down, and never covers it. */
+tr:has(.cell-below) > td { padding-bottom: calc(1.45em + .4rem); }
 td:has(.cell-below) { position: relative; }
 .cell-below { position: absolute; left: .4rem; bottom: .4rem; max-width: 60vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: .8rem; }
 .cell-below-more { color: var(--accent); }

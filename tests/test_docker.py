@@ -17,7 +17,7 @@ from httpx import Response
 
 from conftest import csrf_from
 from majakka.core.models import HealthStatus, Host
-from majakka.core.plugins import Cell
+from majakka.core.plugins import Cell, Links
 from majakka.core.transport.base import CommandResult
 from majakka.plugins.docker import DockerPlugin, pages, registry
 from majakka.plugins.docker.compose import Compose, ComposeError, split_image
@@ -903,8 +903,15 @@ def test_exposed_ports_are_the_published_ones_by_protocol() -> None:
     assert pages.exposed_ports(ports) == {"tcp": ["80", "5000-5002", "8080", "8443"], "udp": ["53"]}
     assert pages.exposed_ports("5432/tcp") == {}  # only to other containers
     assert pages.exposed_ports("") == {}
-    cell = pages._exposed(ports)
-    assert cell.text == "TCP 80, 5000-5002, 8080, 8443 · UDP 53" and cell.tooltip == ports
+    many = pages._exposed(ports)
+    assert isinstance(many, Links)  # the first, "4 more", and all on hover
+    assert [link.text for link in many.links][:2] == ["80/tcp", "5000-5002/tcp"]
+    assert many.shown == 1 and many.sort == 80
+    assert many.tooltip == "80/tcp, 5000-5002/tcp, 8080/tcp, 8443/tcp, 53/udp"
+    two = pages._exposed("0.0.0.0:9301->9301/tcp, 0.0.0.0:1812->1812/udp")
+    assert isinstance(two, Links) and two.shown == 2  # a TCP and a UDP port: both, on one line
+    assert [link.text for link in two.links] == ["9301/tcp", "1812/udp"]
+    assert isinstance(pages._exposed("5432/tcp"), Cell)  # nothing published: empty
 
 
 def test_trivy_reports_are_read() -> None:

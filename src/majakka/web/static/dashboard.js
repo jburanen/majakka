@@ -135,6 +135,15 @@
         toggle.setAttribute("aria-expanded", "true");
         continue;
       }
+      // Links.shown: a number of them, and not as many as fit.
+      if (box.dataset.shown) {
+        const shown = Number(box.dataset.shown);
+        if (items.length <= shown) continue;
+        for (const item of items.slice(shown)) item.hidden = true;
+        [toggle.hidden, toggle.textContent] = [false, `${items.length - shown} more`];
+        toggle.setAttribute("aria-expanded", "false");
+        continue;
+      }
       const tops = [...new Set(items.map((item) => item.offsetTop))];
       if (tops.length <= 2 || !box.offsetParent) continue; // fits, or not shown now
       const first = items.filter((item) => item.offsetTop === tops[0]).length;

@@ -25,7 +25,7 @@
     {% if home %}<a class="panel-source" href="{{ home }}" title="{{ p.source_name }}">{% else %}<span class="panel-source" title="{{ p.source_name }}">{% endif %}{% if own_icon %}{{ link_icon(own_icon) }}{% elif p.icon %}{{ plugin_shape(plugin_id, p.icon) }}{% else %}{{ icon('lighthouse') }}{% endif %}{% if home %}</a>{% else %}</span>{% endif %}
     <div class="panel-title">{% if home %}<h2><a href="{{ home }}">{{ title }}</a></h2>{% if by %}<small><a href="{{ home }}">{{ by }}</a></small>{% endif %}{% else %}<h2>{{ title }}</h2>{% if by %}<small>{{ by }}</small>{% endif %}{% endif %}</div>
     {# Shown by the script on a panel with a table: its search and the rest of that row, or not. #}
-    {% if not fixed %}<button type="button" class="panel-search" hidden>{{ icon('search_off') }}{{ icon('search') }}</button>{% endif %}
+    {% if not fixed %}<button type="button" class="panel-search" hidden>{{ icon('search') }}</button>{% endif %}
     {% if add %}<button type="button" class="panel-add"{% if p.multiple %} data-multiple{% endif %}{% if add == 'added' %} disabled title="On your dashboard" aria-label="On your dashboard"{% else %} title="Add to dashboard" aria-label="Add to dashboard"{% endif %}>{{ icon('to_dashboard') }}{{ icon('check') }}</button>{% endif %}
     <button type="button" class="panel-remove" aria-label="Remove this panel" title="Remove">{{ icon('x') }}</button>
   </header>

@@ -249,7 +249,7 @@ class Cell(_Strict):
 
 class Link(_Strict):
     text: str = Field(min_length=1)
-    href: Href
+    href: Href | None = None  # none: plain text, such as a port (since plugin API 7.18)
     pill: str = Field(default="", max_length=12)  # something short before it, such as a score
     status: HealthStatus | None = None  # the colour of the pill
     note: str = ""  # the tooltip of the pill
@@ -267,6 +267,10 @@ class Links(_Strict):
 
     links: list[Link]
     sort: float | None = None  # sort the column by this number, and not by the texts
+    # Since plugin API 7.18. ``shown``: how many are shown before "N more", in place of as many
+    # as fit on two lines. ``tooltip``: shown on hover, such as all of them.
+    shown: int | None = Field(default=None, ge=1)
+    tooltip: str = Field(default="", max_length=300)
 
 
 ButtonIcon = Literal[
