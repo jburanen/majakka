@@ -24,6 +24,7 @@ from majakka.core.job_retention import JobRetention
 from majakka.core.jobs import JobEngine
 from majakka.core.logbook import ActivityLog, AuditLog
 from majakka.core.models import Host
+from majakka.core.my_icons import MyIcons
 from majakka.core.ping import PingMonitor, PluginPings
 from majakka.core.plugin_cache import DatabaseCache, DatabaseStore, purge
 from majakka.core.plugin_icons import PluginIcons
@@ -83,6 +84,7 @@ class Runtime:
     plugin_icons: PluginIcons
     host_data: HostData
     jobs_kept: JobRetention
+    my_icons: MyIcons
 
     @classmethod
     def build(cls, settings: Settings) -> Runtime:
@@ -248,6 +250,7 @@ class Runtime:
             PluginIcons(db, audit, plugins),
             host_data,
             jobs_kept,
+            MyIcons(db, audit),
         )
 
     async def start(self) -> None:
@@ -259,6 +262,7 @@ class Runtime:
         await self.host_use.load()
         await self.plugin_refresh.load()
         await self.plugin_options.load()
+        await self.my_icons.load()  # before the icons of plugins, which may be some of them
         await self.plugin_icons.load()
         await purge(self.db)
         await self.jobs.fail_interrupted()

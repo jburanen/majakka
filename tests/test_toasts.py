@@ -111,3 +111,14 @@ def test_the_sidebar_learns_how_many_jobs_run(
     engine = client.app.state.runtime.jobs  # type: ignore[attr-defined]
     monkeypatch.setattr(engine, "busy", lambda: 2)
     assert client.get("/toasts").headers["X-Majakka-Jobs"] == "2"
+
+
+def test_the_sidebar_learns_which_plugins_run(client: TestClient) -> None:
+    # Each plugin in the sidebar has a spinner too, shown while one of its actions runs.
+    page = client.get("/hosts").text
+    assert 'data-busy-plugin="apt" role="status" hidden>' in page
+    assert client.get("/toasts").headers["X-Majakka-Plugins"] == ""
+    engine = client.app.state.runtime.jobs  # type: ignore[attr-defined]
+    with engine._work("docker"), engine._work("apt"), engine._work("apt"):
+        assert client.get("/toasts").headers["X-Majakka-Plugins"] == "apt,docker"
+    assert client.get("/toasts").headers["X-Majakka-Plugins"] == ""

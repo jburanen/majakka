@@ -317,6 +317,7 @@ class NamecheapPlugin(Plugin):
                 refresh_seconds=30,
                 actions=["read"],
                 shares=[pages.DUE],
+                kind="table",
             ),
             _panel(
                 "expiring",
@@ -373,6 +374,7 @@ class NamecheapPlugin(Plugin):
                 fit="window",
                 refresh_seconds=15,
                 actions=["read", "open", "remove_many"],
+                kind="table",
             ),
             _panel(
                 "add_record",
@@ -384,6 +386,7 @@ class NamecheapPlugin(Plugin):
                 height=5,
                 fit="height",
                 actions=["add"],
+                kind="form",
             ),
             _panel(
                 "mail",

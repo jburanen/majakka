@@ -13,7 +13,7 @@ from majakka.core.logbook import MAX_RETENTION_DAYS
 from majakka.core.proxies import ProxyMode
 from majakka.core.runtime import Runtime
 from majakka.core.schedule import DEFAULT_CRON, MIN_MINUTES, time_zones
-from majakka.core.system import DEFAULT_SUBTITLE, DEFAULT_TITLE, MAX_TITLE
+from majakka.core.system import ACCENTS, DEFAULT_SUBTITLE, DEFAULT_TITLE, MAX_TITLE, MODES
 from majakka.log import LEVELS
 from majakka.web import render
 from majakka.web.nav import settings_for
@@ -66,6 +66,8 @@ async def _save_system(rt: Runtime, **changes: Any) -> None:
         "subtitle": system.own_subtitle,
         "host_refresh": system.host_refresh,
         "time_zone": system.time_zone,
+        "mode": system.mode,
+        "accent": system.accent,
     }
     await system.save(**(now | changes))
 
@@ -84,10 +86,12 @@ async def _general(request: Request, values: dict[str, str], error: str = "") ->
         min_minutes=MIN_MINUTES,
         next_refresh=_rt(request).system.next_host_refresh(),
         time_zones=time_zones(),
+        modes=MODES,
+        accents=ACCENTS,
     )
 
 
-GENERAL = ("title", "subtitle", "host_refresh", "time_zone")
+GENERAL = ("title", "subtitle", "host_refresh", "time_zone", "mode", "accent")
 
 
 @router.get("/settings/general", response_class=HTMLResponse)
@@ -100,6 +104,8 @@ async def general(request: Request, _: Writer) -> Response:
             "subtitle": system.own_subtitle,
             "host_refresh": system.host_refresh,
             "time_zone": system.time_zone,
+            "mode": system.mode,
+            "accent": system.accent,
         },
     )
 
@@ -109,6 +115,8 @@ async def save_general(request: Request, _: Writer) -> Response:
     await verify_csrf(request)
     form = await request.form()
     values = {name: str(form.get(name, "")) for name in GENERAL}
+    if values["accent"] == "own":  # the hex field, not one of the colours to click
+        values["accent"] = str(form.get("accent_own", ""))
     try:
         await _save_system(_rt(request), **values)
     except ValueError as exc:

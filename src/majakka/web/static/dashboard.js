@@ -1348,6 +1348,43 @@
     } else button.disabled = false;
   });
 
+  // ---------------------------------------------------------------- widgets
+  // Numbers in the title bar: each loads its own, and again every WidgetSpec.refresh_seconds.
+  const strip = document.getElementById("widgets");
+  const widgetTimers = new Map();
+  const loadWidget = async (widget) => {
+    clearTimeout(widgetTimers.get(widget));
+    if (!widget.isConnected) return;
+    if (!document.hidden) {
+      const value = widget.querySelector(".widget-value");
+      const title = widget.querySelector(".widget-title");
+      try {
+        const response = await fetch(`/dashboard/widgets/${widget.dataset.widget}`);
+        if (response.redirected) return; // signed out
+        const got = await response.json();
+        widget.classList.toggle("failed", !response.ok);
+        if (response.ok) {
+          value.textContent = got.value.toLocaleString();
+          value.removeAttribute("title");
+          if (got.href) title.href = got.href;
+          else title.removeAttribute("href");
+        } else {
+          value.textContent = "?";
+          value.title = `This number could not be read: ${got.error ?? response.status}`;
+        }
+      } catch {
+        // Majakka may be restarting: next time.
+      }
+    }
+    widgetTimers.set(widget, setTimeout(loadWidget, Number(widget.dataset.refresh) * 1000, widget));
+  };
+  const widgets = () => [...(strip?.querySelectorAll(".widget") ?? [])];
+  widgets().forEach(loadWidget);
+  // Back from another tab: what was skipped meanwhile.
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) widgets().forEach(loadWidget);
+  });
+
   if (!layoutForm) {
     watchSizes();
     fit();
@@ -1376,6 +1413,13 @@
       b.hidden = !wanted.every((w) => words.get(b).includes(w)) || (chosen.size > 0 && !chosen.has(b.dataset.source));
     }
     document.getElementById("no-picks").hidden = picks.some((b) => !b.hidden);
+    // The widgets too, by their title, plugin and description.
+    const widgetPicks = [...document.querySelectorAll("[data-add-widget]")];
+    for (const b of widgetPicks) {
+      const text = b.dataset.words.toLowerCase();
+      b.hidden = !wanted.every((w) => text.includes(w)) || (chosen.size > 0 && !chosen.has(b.dataset.source));
+    }
+    document.getElementById("no-widget-picks").hidden = !widgetPicks.length || widgetPicks.some((b) => !b.hidden);
   };
   search.addEventListener("input", filterPicks);
   for (const s of sources) {
@@ -1384,9 +1428,85 @@
       filterPicks();
     });
   }
+  // Widgets: add them from the list, remove them with their x, and drag them, or move them with
+  // the arrow keys, to change the order. Saved with the panels.
+  const widgetPicks = [...document.querySelectorAll("[data-add-widget]")];
+  const syncWidgets = () => {
+    const there = new Set(widgets().map((w) => w.dataset.widget));
+    for (const b of widgetPicks) {
+      b.disabled = there.has(b.dataset.addWidget);
+      b.title = b.disabled ? b.dataset.addedTitle : b.dataset.addTitle;
+    }
+  };
+  for (const b of widgetPicks) {
+    b.addEventListener("click", () => {
+      const template = [...document.querySelectorAll("[data-widget-template]")]
+        .find((t) => t.dataset.widgetTemplate === b.dataset.addWidget);
+      const widget = template.content.firstElementChild.cloneNode(true);
+      widget.tabIndex = 0;
+      strip.append(widget);
+      loadWidget(widget);
+      syncWidgets();
+    });
+  }
+  strip?.addEventListener("click", (e) => {
+    if (!editing) return;
+    e.preventDefault(); // the title is a link, but not now
+    const remove = e.target.closest(".widget-remove");
+    if (!remove) return;
+    const widget = remove.closest(".widget");
+    clearTimeout(widgetTimers.get(widget));
+    widget.remove();
+    syncWidgets();
+  });
+  strip?.addEventListener("pointerdown", (e) => {
+    const widget = e.target.closest(".widget");
+    if (!editing || !widget || e.button !== 0 || e.target.closest(".widget-remove")) return;
+    e.preventDefault();
+    widget.focus();
+    widget.classList.add("dragging");
+    const move = (m) => {
+      const next = widgets().find((other) => {
+        const box = other.getBoundingClientRect();
+        return other !== widget && m.clientX < box.left + box.width / 2;
+      });
+      if (next ? next.previousElementSibling === widget : strip.lastElementChild === widget) return;
+      if (next) next.before(widget);
+      else strip.append(widget);
+    };
+    const end = () => {
+      widget.classList.remove("dragging");
+      document.removeEventListener("pointermove", move);
+      document.removeEventListener("pointerup", end);
+      document.removeEventListener("pointercancel", end);
+    };
+    document.addEventListener("pointermove", move);
+    document.addEventListener("pointerup", end);
+    document.addEventListener("pointercancel", end);
+  });
+  strip?.addEventListener("keydown", (e) => {
+    const widget = e.target.closest(".widget");
+    if (!editing || !widget || e.target !== widget) return;
+    if (e.key === "Delete" || e.key === "Backspace") {
+      e.preventDefault();
+      widget.querySelector(".widget-remove").click();
+      return;
+    }
+    const step = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+    if (!step) return;
+    e.preventDefault();
+    const other = step < 0 ? widget.previousElementSibling : widget.nextElementSibling;
+    if (other) step < 0 ? other.before(widget) : other.after(widget);
+    widget.focus();
+  });
+
   const startEditing = () => {
     saveNow();
     editing = true;
+    strip?.classList.add("editing");
+    for (const w of widgets()) w.tabIndex = 0;
+    syncWidgets();
+    widgetPicks.forEach(loadWidget); // they show their numbers, as they would be
     grid.classList.add("editing");
     document.getElementById("customize").hidden = true;
     document.getElementById("edit-actions").hidden = false;
@@ -1437,6 +1557,7 @@
     });
   }
   layoutForm.addEventListener("submit", () => {
+    if (strip) layoutForm.elements.widgets.value = JSON.stringify(widgets().map((w) => w.dataset.widget));
     layoutForm.elements.layout.value = JSON.stringify(panels().map((p) => ({
       panel: p.dataset.panel,
       width: Number(p.dataset.width),

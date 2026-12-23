@@ -50,6 +50,8 @@ from majakka.core.plugins.panels import (
     Stats,
     Table,
     Text,
+    WidgetSpec,
+    WidgetValue,
     chosen_keys,
 )
 from majakka.log import get_logger
@@ -81,6 +83,8 @@ CORE_PANELS = (
         width=12,
         height=2.5,  # the number and the line below it
         refresh_seconds=30,
+        usual=False,
+        kind="glance",  # the widgets in the title bar show the same at first
     ),
     PanelSpec(
         id="jobs",
@@ -90,6 +94,7 @@ CORE_PANELS = (
         width=8,
         height=5,
         refresh_seconds=15,
+        kind="table",
     ),
     PanelSpec(
         id="hosts",
@@ -101,6 +106,19 @@ CORE_PANELS = (
         actions=["refresh"],
     ),
 )
+# Numbers in the title bar of the dashboard, at first. See WidgetSpec.
+CORE_WIDGETS = (
+    WidgetSpec(id="hosts", title="Hosts", description="How many hosts there are."),
+    WidgetSpec(id="active_jobs", title="Active jobs", description="Jobs queued or running."),
+    WidgetSpec(
+        id="failed_jobs",
+        title="Failed jobs",
+        description="Jobs that failed, or partly failed, in the last 24 hours.",
+    ),
+    WidgetSpec(id="plugins", title="Plugins", description="How many plugins are loaded."),
+)
+MAX_WIDGETS = 12
+WIDGET_TIMEOUT = 5.0
 # Its contents are in the layout, so it is drawn with the page, see _panel_shell.html.
 LINKS_PANEL = PanelSpec(
     id="links",
@@ -109,6 +127,7 @@ LINKS_PANEL = PanelSpec(
     min_width=180,
     width=3,
     height=3,
+    kind="links",
 )
 LINKS = f"{CORE}/{LINKS_PANEL.id}"
 # On the Hosts page, above the table. They can be added to the dashboard.
@@ -121,6 +140,7 @@ HOST_PANELS = (
         width=8 / 3,  # with the four rings, one row
         height=2,
         refresh_seconds=30,
+        kind="glance",
     ),
     PanelSpec(
         id="systems",
@@ -130,6 +150,7 @@ HOST_PANELS = (
         width=7 / 3,
         height=2.5,
         refresh_seconds=60,
+        kind="ring",
     ),
     PanelSpec(
         id="plugin_use",
@@ -140,6 +161,7 @@ HOST_PANELS = (
         width=7 / 3,
         height=2.5,
         refresh_seconds=60,
+        kind="ring",
     ),
     PanelSpec(
         id="patches",
@@ -150,6 +172,7 @@ HOST_PANELS = (
         width=7 / 3,
         height=2.5,
         refresh_seconds=60,
+        kind="ring",
     ),
     PanelSpec(
         id="important_cves",
@@ -160,6 +183,7 @@ HOST_PANELS = (
         width=7 / 3,
         height=2.5,
         refresh_seconds=60,
+        kind="ring",
     ),
 )
 # On the Jobs page. A click on a part of a ring filters the table and the other rings.
@@ -186,6 +210,7 @@ JOB_PANELS = (
             refresh_seconds=30,
             shares=list(JOB_FILTERS),
             dashboard=False,
+            kind="ring",
         )
         for panel_id, title, text in JOB_RINGS.values()
     ),
@@ -200,6 +225,7 @@ JOB_PANELS = (
         refresh_seconds=10,
         shares=list(JOB_FILTERS),
         dashboard=False,
+        kind="table",
     ),
 )
 OUTCOME_COLORS: dict[str, ChartColor] = {
@@ -289,6 +315,32 @@ class AvailablePanel:
         return f"{self.source}/hosts" if self.spec.per_host else self.source
 
 
+@dataclass(frozen=True)
+class AvailableWidget:
+    source: str  # plugin id, or CORE
+    source_name: str
+    spec: WidgetSpec
+    icon: str = ""  # of the plugin; core has its own
+
+    @property
+    def key(self) -> str:
+        return f"{self.source}/{self.spec.id}"
+
+
+def kind_of(content: PanelContent) -> str:
+    """What the content mostly shows, from its first block that is not buttons, filters or a
+    line. Empty for text, which may only be a message, such as that nothing was read yet."""
+    for block in content.blocks:
+        if block.type in ("buttons", "filters", "divider"):
+            continue
+        if block.type == "chart":
+            return "ring" if block.kind == "ring" else "chart"
+        return {"stats": "glance", "table": "table", "form": "form", "diagram": "diagram"}.get(
+            block.type, "diff" if block.type == "diff" else ""
+        )
+    return ""
+
+
 class PanelError(Exception):
     """A plugin's panel code failed, timed out, or returned the wrong thing."""
 
@@ -350,6 +402,7 @@ class DashboardService:
         self._activity = activity
         self._host_use = host_use
         self._changing = asyncio.Lock()  # a layout is read, changed and saved as a whole
+        self._kinds: dict[str, str] = {}  # of panels without PanelSpec.kind, as last shown
 
     # ------------------------------------------------------------------ panels
     def available(self, principal: Principal, page: str = DASHBOARD) -> dict[str, AvailablePanel]:
@@ -388,10 +441,20 @@ class DashboardService:
             return await plugin.panel_view(panel.spec.id, defaults | (view or {}))
 
         content = await self._guard(panel, load, PanelContent, PANEL_TIMEOUT)
+        shown = kind_of(content)
+        if shown and panel.spec.kind is None:
+            self._kinds[panel.key] = shown
+        elif shown and shown != panel.spec.kind:
+            log.warning("panel.other_kind", panel=panel.key, kind=panel.spec.kind, shows=shown)
         for b in content.buttons():
             if b.action not in panel.spec.actions:
                 raise PanelError(f"action {b.action!r} is not in PanelSpec.actions")
         return content
+
+    def kinds(self, available: dict[str, AvailablePanel]) -> dict[str, str]:
+        """What each panel shows, for its icon: as its PanelSpec says, or as it was last shown."""
+        found = {k: p.spec.kind or self._kinds.get(k, "") for k, p in available.items()}
+        return {k: kind for k, kind in found.items() if kind}
 
     async def run_action(
         self, panel: AvailablePanel, action: str, params: dict[str, str]
@@ -434,6 +497,75 @@ class DashboardService:
         if not isinstance(result, expected):
             raise PanelError(f"returned {type(result).__name__}, not {expected.__name__}")
         return result
+
+    # ------------------------------------------------------------------ widgets
+    def widgets_available(self, principal: Principal) -> dict[str, AvailableWidget]:
+        """Every widget this user can add to the title bar of a page."""
+        found = [AvailableWidget(CORE, MAJAKKA, w) for w in CORE_WIDGETS]
+        for plugin_id, loaded in self._plugins.plugins.items():
+            if principal.can_read(plugin_id):
+                m = loaded.instance.manifest
+                found += [AvailableWidget(plugin_id, m.long_name, w, m.icon) for w in m.widgets]
+        return {w.key: w for w in found}
+
+    @staticmethod
+    def _usual_widgets(page: str, available: dict[str, AvailableWidget]) -> list[str]:
+        if page == DASHBOARD:
+            return [k for k, w in available.items() if w.source == CORE]
+        return [k for k, w in available.items() if w.source == page and w.spec.usual]
+
+    async def widgets(self, principal: Principal, page: str = DASHBOARD) -> list[AvailableWidget]:
+        """The widgets in the title bar of a page, in order."""
+        available = self.widgets_available(principal)
+        saved = await self._saved(principal, page) if self.can_change(page) else None
+        keys = saved.widgets if saved and saved.widgets is not None else None
+        if keys is None:
+            keys = self._usual_widgets(page, available)
+        return [available[k] for k in keys if k in available]
+
+    async def widget_value(self, widget: AvailableWidget) -> WidgetValue:
+        async def load() -> Any:
+            if widget.source == CORE:
+                return await self._core_widget(widget.spec.id)
+            plugin = self._plugins.plugins[widget.source].instance
+            return await plugin.widget_value(widget.spec.id)
+
+        try:
+            async with asyncio.timeout(WIDGET_TIMEOUT):
+                result = await load()
+        except Exception as exc:
+            log.error("widget.failed", widget=widget.key, error=repr(exc))
+            raise PanelError(repr(exc)) from exc
+        if not isinstance(result, WidgetValue):
+            raise PanelError(f"returned {type(result).__name__}, not WidgetValue")
+        return result
+
+    async def _core_widget(self, widget_id: str) -> WidgetValue:
+        if widget_id == "hosts":
+            return WidgetValue(value=len(self._inventory.all()), href="/hosts")
+        if widget_id == "active_jobs":
+            return WidgetValue(
+                value=await self._count_jobs(JobRecord.status.in_(ACTIVE)), href="/jobs"
+            )
+        if widget_id == "failed_jobs":
+            day_ago = datetime.now(UTC) - timedelta(hours=24)
+            failed = await self._count_jobs(
+                JobRecord.status.in_(UNSUCCESSFUL), JobRecord.created_at >= day_ago
+            )
+            return WidgetValue(value=failed, href="/jobs")
+        if widget_id == "plugins":
+            return WidgetValue(value=len(self._plugins.plugins), href="/plugins")
+        raise PanelError(f"no such widget: {widget_id}")
+
+    def _check_widgets(self, principal: Principal, keys: list[str]) -> list[str]:
+        available = self.widgets_available(principal)
+        if len(keys) > MAX_WIDGETS:
+            raise ValueError(f"There can be up to {MAX_WIDGETS} widgets.")
+        if unknown := [k for k in keys if k not in available]:
+            raise ValueError(f"These widgets are not available: {', '.join(unknown)}")
+        if len(set(keys)) != len(keys):
+            raise ValueError("Each widget can be in the title bar once.")
+        return keys
 
     # ------------------------------------------------------------------ layouts
     @staticmethod
@@ -489,9 +621,16 @@ class DashboardService:
         await self._audit.record("dashboard.edit", **detail)
 
     async def save_layout(
-        self, principal: Principal, placements: list[Placement], page: str = DASHBOARD
+        self,
+        principal: Principal,
+        placements: list[Placement],
+        page: str = DASHBOARD,
+        widgets: list[str] | None = None,
     ) -> None:
+        """``widgets``: the keys of those in the title bar, in order. None: as they are."""
         self._check_page(page)
+        if widgets is not None:
+            widgets = self._check_widgets(principal, widgets)
         available = self.available(principal, page)
         if len(placements) > MAX_PANELS:
             raise ValueError(f"There can be up to {MAX_PANELS} panels.")
@@ -515,7 +654,7 @@ class DashboardService:
                 was = known.pop(p.id, None)
                 p.links = was.links if was else []
                 p.subtitle, p.icon = (was.subtitle, was.icon) if was else ("", "")
-            await self._store(principal, placements, page)
+            await self._store(principal, placements, page, widgets)
         await self._log(page, panels=len(placements))
 
     async def links_panel(self, principal: Principal, panel_id: str) -> Placement | None:
@@ -624,8 +763,13 @@ class DashboardService:
             await self._store(principal, moved, page)
 
     async def _store(
-        self, principal: Principal, placements: list[Placement], page: str = DASHBOARD
+        self,
+        principal: Principal,
+        placements: list[Placement],
+        page: str = DASHBOARD,
+        widgets: list[str] | None = None,
     ) -> None:
+        """``widgets``: None keeps those there are."""
         ids: set[str] = set()
         for p in placements:
             if p.panel != LINKS:
@@ -640,7 +784,15 @@ class DashboardService:
         panels = [*(p.model_dump() for p in placements), *hidden][:MAX_PANELS]
         there = {p.panel for p in placements}
         removed = [p.panel for p in self._default(page, available) if p.panel not in there]
-        rec = LayoutRecord(owner=principal.key, page=page, panels=panels, removed=removed)
+        if widgets is None and saved is not None:
+            widgets = saved.widgets
+        elif widgets is not None and saved is not None and saved.widgets:
+            # Those of a plugin that is off right now come back with it.
+            known = self.widgets_available(principal)
+            widgets = [*widgets, *(k for k in saved.widgets if k not in known)][:MAX_WIDGETS]
+        rec = LayoutRecord(
+            owner=principal.key, page=page, panels=panels, removed=removed, widgets=widgets
+        )
         async with self._db.session() as s:
             await s.merge(rec)
             await s.commit()

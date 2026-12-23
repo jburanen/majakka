@@ -1490,8 +1490,22 @@ def high_and_critical(state: HostState, project: Project, scan: HostScan | None)
 
 
 def _fixable(found: Sequence[ImageScan]) -> set[str]:
-    """The CVEs that a newer version of a package fixes, as in the column w/Fix."""
-    return {v.id for s in found for v in s.found if v.fixed}
+    """The CVEs that the user can get rid of, as in the column w/Fix: those that are not in the
+    newest image they can move to, or of an image built here, those with a fixed package."""
+    return {i for s in found for i in s.fixable()}
+
+
+def _fix_notes(scans: Sequence[ImageScan]) -> tuple[str, str]:
+    """For the tooltips of w/Fix and No fix: what to do for those, and why the others are not
+    known to have a fix."""
+    hows = sorted({s.how for s in scans if s.how})
+    unknown = []
+    if any(s.fix is None and s.found and not s.error for s in scans):
+        unknown.append("scan again to see which a newer image fixes")
+    unknown += sorted({f"{s.image}: {s.fix.error}" for s in scans if s.fix and s.fix.error})
+    to_fix = f" To fix them: {'; '.join(hows)}." if hows else ""
+    why = f" Not known for all: {'; '.join(unknown)}." if unknown else ""
+    return to_fix, why
 
 
 def cve_ring(known: Known, scans: Scans, by: str, fixable: bool = False) -> PanelContent:
@@ -1516,7 +1530,7 @@ def cve_ring(known: Known, scans: Scans, by: str, fixable: bool = False) -> Pane
                 if ids:
                     parts.append((c.name, f"{c.name}{ON}{host.id}", len(ids)))
     if not parts:
-        none = "No CVEs with a fix found." if fixable else "No CVEs found."
+        none = "No CVEs that a newer image fixes." if fixable else "No CVEs found."
         text = none if scans else "Not scanned yet."
         return PanelContent(blocks=[Text(text=text, hint=True)])
     parts.sort(key=lambda p: (-p[2], p[0].lower()))
@@ -1571,9 +1585,9 @@ SEV, WITH_FIX, NO_FIX = "Sev", "w/Fix", "No fix"  # the columns of the group CVE
 
 def fix_cells(scans: Sequence[ImageScan]) -> tuple[Cell, Cell, Cell]:
     """The columns of the group CVEs for these images: Sev, a dot in the colour of the worst CVE;
-    and how many CVEs they have, each once: those that a newer version of a package fixes
-    (w/Fix), and the others (No fix). A CVE with a fix for one of its packages counts as fixed.
-    How severe they are is in the tooltips. All empty if none was scanned."""
+    and how many CVEs they have, each once: those that the user can get rid of by moving to a
+    newer image, or rebuilding one built here (w/Fix), and the others (No fix): see FixCheck.
+    How severe they are, and what to do, is in the tooltips. All empty if none was scanned."""
     done = [s for s in scans if not s.error]
     if not done:
         errors = "; ".join(s.error for s in scans)
@@ -1584,14 +1598,16 @@ def fix_cells(scans: Sequence[ImageScan]) -> tuple[Cell, Cell, Cell]:
         unknown = Cell(text="?", muted=True, tooltip=why)
         return Cell(text=why, status=UNKNOWN, dot=True, color="grey"), unknown, unknown
     found = [v for s in done for v in s.found]
-    with_fix = {v.id for v in found if v.fixed}
+    with_fix = _fixable(done)
+    to_fix, why = _fix_notes(done)
     cells = []
-    for part in (
-        [v for v in found if v.id in with_fix],
-        [v for v in found if v.id not in with_fix],
+    for part, more in (
+        ([v for v in found if v.id in with_fix], to_fix),
+        ([v for v in found if v.id not in with_fix], " No newer image fixes these yet." + why),
     ):
         n = len({v.id for v in part})
-        cells.append(Cell(text=str(n), muted=not n, tooltip=f"{_counted(part)} CVEs" if n else ""))
+        tip = f"{_counted(part)} CVEs.{more}"[:300] if n else ""
+        cells.append(Cell(text=str(n), muted=not n, tooltip=tip))
     worst = max((v.severity for v in found), default=None)
     if worst is None:
         sev = Cell(text="No known CVEs", status=OK, dot=True)
@@ -1599,6 +1615,22 @@ def fix_cells(scans: Sequence[ImageScan]) -> tuple[Cell, Cell, Cell]:
         status, color = _SEVERITY[worst]
         sev = Cell(text=f"Worst: {worst.name.lower()}", status=status, dot=True, color=color)
     return sev, cells[0], cells[1]
+
+
+def _fix_line(s: ImageScan) -> str:
+    """What the user can do about the CVEs of one image."""
+    if s.error or not s.found:
+        return ""
+    total, fixable = len(s.ids()), len(s.fixable())
+    if s.fix is None:
+        return f"{s.image}: scan again to see which of its CVEs a newer image fixes."
+    if s.fix.error:
+        return f"{s.image}: a newer image could not be looked at: {s.fix.error}"
+    if fixable:
+        return f"{s.image}: {s.how} to fix {fixable} of its {total} CVEs."
+    if s.fix.built:
+        return f"{s.image} is built here: none of its CVEs has a fixed package yet."
+    return f"{s.image}: {s.fix.target} has the same CVEs: no newer image fixes them yet."
 
 
 def cve_table(
@@ -1661,11 +1693,12 @@ def cve_table(
             hint=True,
         ),
         *[Text(text=f"{s.image} could not be scanned: {s.error}", status=WARNING) for s in errors],
+        *[Text(text=_fix_line(s), hint=not s.fixable()) for s in found if _fix_line(s)],
     ]
     if rows:
         blocks.append(
             Table(
-                columns=["Package", "Version", "Fixed in", "CVEs"],
+                columns=["Package", "Version", "Package fixed in", "CVEs"],
                 fixed=["Version"],
                 lines=2,
                 rows=rows,

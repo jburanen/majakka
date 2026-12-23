@@ -34,10 +34,18 @@ sync_tree() {
     | ssh "$DEV_SSH_HOST" "tar -xzf - -C '$DEV_DEPLOY_DIR'"
 }
 
+# The commit to show in the sidebar, with -dirty if files differ from it.
+commit() {
+  local sha
+  sha=$(git -C "$ROOT" rev-parse HEAD 2>/dev/null) || return 0
+  if [[ -n $(git -C "$ROOT" status --porcelain --untracked-files=no 2>/dev/null) ]]; then sha+="-dirty"; fi
+  printf '%s' "$sha"
+}
+
 case "$ACTION" in
   up)
     sync_tree
-    ssh "$DEV_SSH_HOST" "$REMOTE up -d --build --remove-orphans && $REMOTE ps"
+    ssh "$DEV_SSH_HOST" "$REMOTE build --build-arg COMMIT='$(commit)' && $REMOTE up -d --remove-orphans && $REMOTE ps"
     ;;
   test)
     sync_tree
@@ -49,7 +57,7 @@ case "$ACTION" in
     ;;
   build)
     sync_tree
-    ssh "$DEV_SSH_HOST" "cd '$DEV_DEPLOY_DIR' && docker build -q -t majakka:dev . \
+    ssh "$DEV_SSH_HOST" "cd '$DEV_DEPLOY_DIR' && docker build -q --build-arg COMMIT='$(commit)' -t majakka:dev . \
       && docker run --rm --user root -v \"\$PWD/tests\":/src/tests:ro --entrypoint sh majakka:dev \
         -c 'pip install -q --root-user-action=ignore pytest pytest-asyncio \
           && cp -r /src/tests /tmp/tests && cd /tmp && python -m pytest -q -p no:cacheprovider tests/test_saml.py'"

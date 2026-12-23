@@ -27,6 +27,7 @@ from majakka.core.plugins import (
     Table,
     Text,
     chosen_keys,
+    utc_text,
 )
 
 from .cves import Cves
@@ -343,14 +344,20 @@ def _chosen(
     return found
 
 
+def busy_cell(what: str) -> Cell:
+    """In the Status column of a host that something runs on: a spinner, and what as its tooltip."""
+    return Cell(text=what[:1].upper() + what[1:], symbol="spinner")
+
+
 def overview(
     known: Known,
     view: dict[str, str],
-    working: list[Text],
+    busy: dict[str, str],
     names: dict[str, Host],
     cves: Cves | None,
 ) -> PanelContent:
     """Every host, or those with an update that fits what was chosen in the rings.
+    ``busy``: what runs on hosts now, by id, a spinner in their Status.
     ``names``: the labels() of all hosts of the plugin."""
     chosen = _chosen(known, view, cves, columns=False)  # all of them stay, to choose another
     shown = None if chosen is None else {h.id for h, _ in chosen}
@@ -370,7 +377,7 @@ def overview(
             "Version change": list(SIZES.values()),
         },
         keys=[label[h.id] for h, _ in rows],
-        rows=[_host_row(h, s, cves, now) for h, s in rows],
+        rows=[_busy(_host_row(h, s, cves, now), busy.get(h.id)) for h, s in rows],
         empty="No host has such updates.",
         search=True,
         page_size=PAGE,
@@ -385,7 +392,16 @@ def overview(
         ],
         select=[Button(action="search", label="Find on selected hosts")],
     )
-    return PanelContent(blocks=[*working, table])
+    return PanelContent(blocks=[table])
+
+
+def _busy(
+    row: list[Cell | Button | str | int | None], what: str | None
+) -> list[Cell | Button | str | int | None]:
+    """The row of a host, with a spinner in its Status if something runs on it."""
+    if what:
+        row[1] = busy_cell(what)
+    return row
 
 
 # ------------------------------------------------------------------ updates
@@ -834,6 +850,6 @@ def upgrade_preview(preview: Preview, working: list[Text]) -> PanelContent:
             danger=bool(preview.removed),
         )
         buttons.insert(0, confirm)
-    taken = preview.at.strftime("%H:%M:%S UTC")
+    taken = utc_text(preview.at)
     blocks += [Buttons(items=buttons), Text(text=f"Simulated at {taken}.", hint=True)]
     return PanelContent(blocks=blocks)

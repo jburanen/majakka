@@ -18,6 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_vali
 from sqlalchemy import select
 
 from majakka.core.db import Database, HostRecord
+from majakka.core.location import check_location
 from majakka.core.logbook import AuditLog
 from majakka.core.models import Host
 from majakka.core.os_types import (
@@ -73,6 +74,7 @@ class HostSpec(BaseModel):
     ping: bool
     tags: list[Label] = Field(default_factory=list)
     plugins: list[str] = Field(default_factory=list)  # ids of plugins that are to use it
+    location: str = ""  # free text, see location.py
     # The settings of the OS type, secrets included. A saved secret may be left out.
     settings: dict[str, str | int | bool | None] = Field(default_factory=dict)
     # Allow missing credentials: Majakka creates an account afterwards.
@@ -84,6 +86,11 @@ class HostSpec(BaseModel):
         if not _ADDRESS_RE.fullmatch(value):
             raise ValueError("enter a hostname or IP address")
         return value
+
+    @field_validator("location")
+    @classmethod
+    def _location(cls, value: str) -> str:
+        return check_location(value)
 
     @field_validator("tags", "plugins")
     @classmethod
@@ -149,6 +156,7 @@ class InventoryService:
             ping=r.ping,
             tags=r.tags,
             plugins=r.plugins,
+            location=r.location or "",
             settings=r.settings,
             secret_refs=r.secret_refs,
             source=OWN_SOURCE,
@@ -209,7 +217,7 @@ class InventoryService:
                 rec.secret_refs = self._store(host_id, checked, saved)
                 await s.commit()
             self._forget(set(old_refs.values()) - set(rec.secret_refs.values()))
-            if set(changed) - {"name", "ping", "tags", "plugins"}:
+            if set(changed) - {"name", "ping", "tags", "plugins", "location"}:
                 self.on_login_change(host_id)
             before = self._own[host_id]
             await self._load_own()
@@ -238,6 +246,7 @@ class InventoryService:
             ping=t.ping,
             tags=t.tags,
             plugins=t.plugins,
+            location=t.location,
             settings=settings,
         )
         return await self.update(host_id, spec)

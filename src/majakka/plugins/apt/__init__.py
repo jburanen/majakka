@@ -154,12 +154,12 @@ class AptPlugin(Plugin):
         short_name="apt",
         long_name="Apt Packages",
         icon='<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9"/>',
-        version="0.3.22",
+        version="0.3.23",
         author="Majakka contributors",
         source_url="https://github.com/jburanen/majakka/tree/main/src/majakka/plugins/apt",
         description="Find, install, update and remove packages with apt over SSH.",
         tier=PluginTier.CORE,
-        api_version="7.16",
+        api_version="7.19",
         uses_hosts=True,
         default_tag="apt",
         refresh=RefreshSpec(action="list"),  # no apt-get update: that is up to the user
@@ -249,18 +249,21 @@ class AptPlugin(Plugin):
                 "A ring of the updates that are labeled as security or resolve a CVE, by the CVSS "
                 "score of the worst one.",
                 shares=RINGS,
+                kind="ring",
             ),
             _overview(
                 "sizes",
                 "Updates by Type",
                 "A ring of all pending updates, by how much the version changes.",
                 shares=RINGS,
+                kind="ring",
             ),
             _overview(
                 "hosts",
                 "Updates by Host",
                 "A ring of all pending updates, by the host that needs them.",
                 shares=RINGS,
+                kind="ring",
             ),
             _overview(
                 "systems",
@@ -268,6 +271,7 @@ class AptPlugin(Plugin):
                 "A ring of all pending updates, by operating system and version.",
                 width=3,
                 shares=RINGS,
+                kind="ring",
             ),
             _overview(
                 "pending",
@@ -280,6 +284,7 @@ class AptPlugin(Plugin):
                 fit="height",  # on the page: tall enough for its rows, without a scroll bar
                 shares=TABLES,
                 actions=["check", "search", "preview"],
+                kind="table",
             ),
             _panel(
                 "updates",
@@ -290,6 +295,7 @@ class AptPlugin(Plugin):
                 *("apply", "autoremove"),
                 width=_TABLE_WIDTH,
                 shares=TABLES,
+                kind="table",
             ),
             _panel(
                 "install",
@@ -649,7 +655,8 @@ class AptPlugin(Plugin):
         if panel_id == "pending" or panel_id in _RING_OF:
             states = [(h, self._state(h)) for h in hosts]
             if panel_id == "pending":
-                return pages.overview(states, view, self._in_progress(hosts), names, cves)
+                busy = {h.id: self._working[h.id] for h in hosts if h.id in self._working}
+                return pages.overview(states, view, busy, names, cves)
             return pages.ring(states, _RING_OF[panel_id], cves)
         known = [(h, self._state(h)) for h in hosts]
         return pages.updates(known, view, self._in_progress(hosts), cves)

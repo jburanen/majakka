@@ -174,6 +174,10 @@ class JobEngine:
         """An action of the plugin is running in a job now."""
         return self._working[plugin_id] > 0
 
+    def working(self) -> list[str]:
+        """The ids of the plugins with an action running in a job now, sorted."""
+        return sorted(p for p, n in self._working.items() if n > 0)
+
     @contextlib.contextmanager
     def _work(self, plugin_id: str) -> Iterator[None]:
         self._working[plugin_id] += 1

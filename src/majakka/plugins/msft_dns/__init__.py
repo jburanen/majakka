@@ -117,13 +117,13 @@ class MsftDnsPlugin(Plugin):
         icon='<circle cx="12" cy="6.5" r="5"/><path d="M7 6.5h10M12 1.5c2.6 2.8 2.6 7.2 0 10'
         'c-2.6-2.8-2.6-7.2 0-10z"/><path d="M6.5 14h11v4h-11zM12 14v4M2 18h20v4.5H2zM8.7 18v4.5'
         'M15.3 18v4.5"/>',
-        version="0.1.10",
+        version="0.1.11",
         author="Majakka contributors",
         source_url="https://github.com/jburanen/majakka/tree/main/src/majakka/plugins/msft_dns",
         description="View, add, change and remove the zones and entries of Windows DNS servers, "
         "and see which A entries answer to ping.",
         tier=PluginTier.CORE,
-        api_version="7.14",
+        api_version="7.19",
         uses_hosts=True,
         default_tag="msft-dns",
         refresh=RefreshSpec(action="list"),
@@ -280,6 +280,7 @@ class MsftDnsPlugin(Plugin):
                 ],
                 multiple=True,
                 actions=["ping_on", "ping_off"],
+                kind="table",
             ),
             PanelSpec(
                 id="servers",
@@ -304,6 +305,7 @@ class MsftDnsPlugin(Plugin):
                 dashboard=False,
                 shares=["host"],
                 actions=["add_zone"],
+                kind="form",
             ),
             # The zone page: the entries on the left, and the other panels in a column beside them.
             PanelSpec(
@@ -318,6 +320,7 @@ class MsftDnsPlugin(Plugin):
                 refresh_seconds=15,
                 shares=["host"],
                 actions=["open", "remove_entries", "ping_on", "ping_off"],
+                kind="table",
             ),
             PanelSpec(
                 id="zone_servers",
@@ -343,6 +346,7 @@ class MsftDnsPlugin(Plugin):
                 fit="height",
                 shares=["host"],
                 actions=["add_entry"],
+                kind="form",
             ),
             PanelSpec(
                 id="delete_zone",

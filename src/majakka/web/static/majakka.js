@@ -56,12 +56,30 @@
     fit.observe(label);
   }
 
+  // Plugin pages scroll on their own when the sidebar is taller than the window. A shade with an
+  // arrow at the top or bottom says that there is more that way.
+  const scroller = sidebar.querySelector(".nav-scroll");
+  if (scroller) {
+    const mark = () => {
+      const { scrollTop, scrollHeight, clientHeight } = scroller;
+      scroller.classList.toggle("more-above", scrollTop > 1);
+      scroller.classList.toggle("more-below", scrollTop + clientHeight < scrollHeight - 1);
+    };
+    scroller.addEventListener("scroll", mark, { passive: true });
+    new ResizeObserver(mark).observe(scroller);
+    new MutationObserver(mark).observe(scroller, { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] });
+    // The page that is open stays in view.
+    scroller.querySelector("[aria-current]")?.scrollIntoView({ block: "nearest" });
+    mark();
+  }
+
   // The order of the sidebar, within each section: drag the entries, or move them with the arrow keys.
   // The eye of an entry hides it or shows it again.
   const tools = document.getElementById("nav-tools");
   if (tools) {
     const sections = [...sidebar.querySelectorAll("[data-nav]")];
     const entries = (section) => [...section.querySelectorAll("[data-move]")];
+    const box = (section) => section.querySelector(".nav-scroll") ?? section; // what holds the entries
     const all = () => sections.flatMap(entries);
     const arranging = () => sidebar.classList.contains("arranging");
     const link = (item) => item.querySelector("a");
@@ -100,7 +118,7 @@
         edit(true);
       },
       cancel: () => {
-        for (const [section, items] of before) section.append(...items);
+        for (const [section, items] of before) box(section).append(...items);
         for (const [item, on] of shownBefore) show(item, on);
         edit(false);
       },
@@ -137,7 +155,7 @@
         });
         if (next) {
           if (next.previousElementSibling !== item) next.before(item);
-        } else if (section.lastElementChild !== item) section.append(item);
+        } else if (box(section).lastElementChild !== item) box(section).append(item);
       };
       const end = () => {
         item.classList.remove("dragging");
@@ -226,6 +244,17 @@
 
     for (const el of toasts.querySelectorAll(".toast")) activate(el, "persistent" in el.dataset);
 
+    // Settings: entering a theme colour as hex chooses "another colour", and shows it.
+    document.addEventListener("input", (e) => {
+      if (e.target.name !== "accent_own") return;
+      const own = e.target.closest(".swatch");
+      own.querySelector("input[type=radio]").checked = true;
+      const hex = e.target.value.trim().replace(/^#?/, "#");
+      const dot = own.querySelector("span");
+      if (/^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(hex)) dot.style.background = hex;
+      else dot.removeAttribute("style");
+    });
+
     // A spinner on Jobs in the sidebar while jobs are queued or running.
     const POLL_BUSY = 3000;
     const spinner = document.getElementById("jobs-busy");
@@ -238,6 +267,16 @@
       spinner.setAttribute("aria-label", n ? what : "");
     };
 
+    // And on each plugin in the sidebar while one of its actions runs in a job.
+    const showPlugins = (ids) => {
+      for (const el of document.querySelectorAll("[data-busy-plugin]")) {
+        const on = ids.includes(el.dataset.busyPlugin);
+        el.hidden = !on;
+        el.title = on ? "An action of this plugin is running" : "";
+        el.setAttribute("aria-label", el.title);
+      }
+    };
+
     let timer;
     const poll = async () => {
       clearTimeout(timer);
@@ -247,6 +286,7 @@
         if (response.redirected) return; // signed out
         busy = Number(response.headers.get("X-Majakka-Jobs") ?? 0);
         showJobs(busy);
+        showPlugins((response.headers.get("X-Majakka-Plugins") ?? "").split(",").filter(Boolean));
         if (response.ok) {
           const found = await response.json();
           found.forEach(toast);
@@ -297,12 +337,22 @@
       if (Number.isNaN(at.getTime())) continue;
       el.textContent = "ago" in el.dataset ? `${ago(at)}, at ${localTime(at)}` : localTime(at);
     }
-    for (const el of root.querySelectorAll("[data-local-title]")) {
+    // Any other time in UTC, as plugins write them (utc_text): in text and in tooltips. Not in
+    // what a host wrote, such as the output of a job or a file, which stays as it is.
+    const inUtc = /(\d{4}-\d\d-\d\d) (\d\d:\d\d)(:\d\d)? UTC/g;
+    const local = (text) => text.replace(inUtc, (_, date, time, seconds) =>
+      localTime(new Date(`${date}T${time}${seconds ?? ":00"}Z`)));
+    const raw = "pre, code, textarea, script, style, .output";
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+      acceptNode: (node) => (node.nodeValue.includes(" UTC") && !node.parentElement?.closest(raw)
+        ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT),
+    });
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) node.nodeValue = local(node.nodeValue);
+    for (const el of root.querySelectorAll("[title], [aria-label]")) {
+      if (el.closest(raw)) continue;
       for (const name of ["title", "aria-label"]) {
         const text = el.getAttribute(name);
-        if (!text) continue;
-        el.setAttribute(name, text.replace(/(\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d) UTC/g,
-          (_, date, time) => localTime(new Date(`${date}T${time}Z`))));
+        if (text?.includes(" UTC")) el.setAttribute(name, local(text));
       }
     }
   };

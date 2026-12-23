@@ -20,9 +20,10 @@ from majakka.core.plugins import (
     PanelContent,
     Table,
     Text,
+    utc_text,
 )
 
-from .checks import Check, short_date
+from .checks import Check
 from .server import (
     MAX_TTL,
     MAX_VALUE,
@@ -360,7 +361,7 @@ def _entry_power(
         status, note = OK, f"answers in {reply.latency_ms} ms"
     else:
         status, note = WARNING, f"does not answer ({reply.message})"
-        last = short_date(check.last.astimezone().date()) if check.last else "never"
+        last = utc_text(check.last) if check.last else "never"
     look = {"status": status, "note": f"{address}: {note}".removesuffix(".")}
     return _power(True, what, params).model_copy(update=look), last
 

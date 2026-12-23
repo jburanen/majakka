@@ -23,7 +23,6 @@ from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Any
-from zoneinfo import ZoneInfo
 
 from majakka.core.models import Host
 from majakka.core.plugins import (
@@ -40,11 +39,21 @@ from majakka.core.plugins import (
     PluginTier,
     RefreshSpec,
     next_run,
+    utc_text,
 )
 
 from . import pages, registry
-from .compose import Compose, ComposeError, check_project_name, join_image
-from .cves import SCAN_TIMEOUT, HostScan, ImageScan, Severity, failed, parse_scan, scan_command
+from .compose import Compose, ComposeError, check_project_name, join_image, split_image
+from .cves import (
+    SCAN_TIMEOUT,
+    FixCheck,
+    HostScan,
+    ImageScan,
+    Severity,
+    failed,
+    parse_scan,
+    scan_command,
+)
 from .envfile import EnvFile
 from .lint import findings, standardize
 from .state import (
@@ -147,12 +156,12 @@ class DockerPlugin(Plugin):
         short_name="docker",
         long_name="Docker",
         icon=ICON,
-        version="0.1.8",
+        version="0.1.9",
         author="Majakka contributors",
         source_url="https://github.com/jburanen/majakka/tree/main/src/majakka/plugins/docker",
         description="Control containers, and manage compose projects and their files, over SSH.",
         tier=PluginTier.CORE,
-        api_version="7.18",
+        api_version="7.19",
         uses_hosts=True,
         default_tag="docker",
         refresh=RefreshSpec(action="read"),
@@ -299,6 +308,7 @@ class DockerPlugin(Plugin):
                 height=5,
                 dashboard=True,
                 shares=pages.FILTERS,
+                kind="table",
             ),
             *(
                 PanelSpec(
@@ -314,6 +324,7 @@ class DockerPlugin(Plugin):
                     # Only Running Projects is on the page at first, beside the projects, with
                     # CVEs per Project below it.
                     usual=by == "projects",
+                    kind="ring",
                 )
                 for by, title, what in (
                     ("projects", "Running Projects", "compose projects that run"),
@@ -329,14 +340,16 @@ class DockerPlugin(Plugin):
             PanelSpec(
                 id="fixable_by_project",
                 title="Fixable CVEs per Project",
-                description="A ring of the CVEs in the images of each compose project that a "
-                "newer version of a package fixes, as in the column w/Fix. Click a project to "
-                "see only its containers, and again to see all.",
+                description="A ring of the CVEs in the images of each compose project that you "
+                "can fix: a newer image of the same version line no longer has them, or the "
+                "image is built here and has fixed packages. As in the column w/Fix. Click a "
+                "project to see only its containers, and again to see all.",
                 min_width=260,
                 width=2.6667,
                 height=2.5,
                 refresh_seconds=60,
                 shares=pages.FILTERS,
+                kind="ring",
             ),
             PanelSpec(
                 id="cves_by_project",
@@ -348,7 +361,8 @@ class DockerPlugin(Plugin):
                 height=2.5,
                 refresh_seconds=60,
                 shares=pages.FILTERS,
-                usual=False,  # Fixable CVEs per Project is there at first
+                usual=False,
+                kind="ring",  # Fixable CVEs per Project is there at first
             ),
             PanelSpec(
                 id="cves_by_container",
@@ -361,6 +375,7 @@ class DockerPlugin(Plugin):
                 refresh_seconds=60,
                 shares=pages.FILTERS,
                 usual=False,
+                kind="ring",
             ),
             _panel(
                 "containers",
@@ -372,6 +387,7 @@ class DockerPlugin(Plugin):
                 height=3.5,
                 dashboard=True,
                 shares=pages.FILTERS,
+                kind="table",
             ),
             _panel(
                 "hosts",
@@ -385,6 +401,7 @@ class DockerPlugin(Plugin):
                 height=3.5,
                 dashboard=True,
                 shares=pages.FILTERS,
+                kind="table",
             ),
             # The page of a project, in this order, which places them: Project settings with
             # CVEs below it on the left, the Compose file beside both, then Services and Best
@@ -416,6 +433,7 @@ class DockerPlugin(Plugin):
                 refresh_seconds=60,
                 width=4,
                 height=6,
+                kind="table",
             ),
             _panel(
                 "services",
@@ -637,8 +655,7 @@ class DockerPlugin(Plugin):
     # ------------------------------------------------------------------ CVEs
     def _when(self, at: datetime) -> str:
         """A time as users read it: in Majakka's time zone."""
-        local = at.astimezone(ZoneInfo(self.ctx.time_zone()))
-        return f"{local:%a %Y-%m-%d %H:%M} ({self.ctx.time_zone()})"
+        return utc_text(at)  # the browser shows it in its own time zone
 
     def _next_scan(self, host: Host, settings: HostSettings) -> datetime | None:
         if not settings.scan:
@@ -692,17 +709,17 @@ class DockerPlugin(Plugin):
                     ok=False, message="No containers to scan: start the project first."
                 )
             found: dict[str, ImageScan] = {}
+            names = {c.scanned_as: c.image for c in of}  # the image by its name, not its id
+            newer: dict[str, ImageScan] = {}  # the images to move to, by name
             # A connection of its own, without the lock: a scan takes long, and only reads.
             async with await self.ctx.transports.open(host) as t:
                 for image in images:
-                    result = await self._run(t, host, scan_command(image), SCAN_TIMEOUT + 60)
-                    now = datetime.now(UTC)
-                    try:
-                        if not result.ok:
-                            raise ValueError("failed")
-                        found[image] = parse_scan(image, result.stdout, now)
-                    except ValueError:
-                        found[image] = failed(image, f"{result.stdout}\n{result.stderr}", now)
+                    found[image] = await self._scan_one(t, host, image)
+                    if found[image].found and not found[image].error:
+                        built = self._built(state, names[image])
+                        found[image].fix = await self._fix_check(
+                            t, host, names[image], built, newer
+                        )
         finally:
             self._scanning.discard(host.id)
         if project is None:  # images that no container uses any more are left out
@@ -730,6 +747,58 @@ class DockerPlugin(Plugin):
         if broken:
             message += " Not scanned: " + ", ".join(s.image for s in broken)[:300] + "."
         return ActionResult(message=message)
+
+    async def _scan_one(self, t: Any, host: Host, image: str, remote: bool = False) -> ImageScan:
+        result = await self._run(t, host, scan_command(image, remote), SCAN_TIMEOUT + 60)
+        now = datetime.now(UTC)
+        try:
+            if not result.ok:
+                raise ValueError("failed")
+            return parse_scan(image, result.stdout, now)
+        except ValueError:
+            return failed(image, f"{result.stdout}\n{result.stderr}", now)
+
+    async def _fix_check(
+        self, t: Any, host: Host, name: str, built: bool, newer: dict[str, ImageScan]
+    ) -> FixCheck:
+        """Which CVEs of the image the user can get rid of, see FixCheck. ``newer``: the images
+        already looked at in this scan, by name."""
+        if built:
+            return FixCheck(built=True)
+        repo, tag, digest = split_image(name)
+        if digest and not tag:
+            return FixCheck(error="It is pinned to a digest: there is no newer image of it.")
+        tag = tag or "latest"
+        tags = await self._tags_now(name) if registry.listed(name) else []
+        moved = registry.newest_in_line(tag, tags)
+        target = f"{repo}:{moved or tag}"
+        if target not in newer:
+            newer[target] = await self._scan_one(t, host, target, remote=True)
+        there = newer[target]
+        if there.error:
+            return FixCheck(target=target, newer_tag=bool(moved), error=there.error)
+        return FixCheck(target=target, newer_tag=bool(moved), left=sorted(there.ids()))
+
+    @staticmethod
+    def _built(state: HostState, name: str) -> bool:
+        """Built on the host for a compose project, from a Dockerfile: no service of the project
+        has the image as its image."""
+        projects = {p.run_name: p for p in state.projects}
+        for c in state.containers:
+            project = projects.get(c.project)
+            if c.image == name and project is not None and not project.error:
+                return name not in project.images
+        return False
+
+    async def _tags_now(self, image: str) -> list[str]:
+        """The tags of the image, after waiting for the registry if they are not known yet."""
+        tags = self._tags_of(image)
+        if tags is None:
+            looking = self._looking.get("/".join(registry.where(image)))
+            if looking is not None:
+                await asyncio.shield(looking)
+            tags = self._tags_of(image) or []
+        return tags
 
     # ------------------------------------------------------------------ reading
     async def _read(self, host: Host) -> HostState:

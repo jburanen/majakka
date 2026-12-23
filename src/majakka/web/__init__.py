@@ -14,10 +14,13 @@ from markupsafe import Markup
 from sqlalchemy import select
 
 from majakka import __version__
+from majakka.build import build_commit
 from majakka.core.auth.models import Principal, Role
 from majakka.core.db import Database, SidebarRecord, TableColumnsRecord
 from majakka.core.jobs import job_title
+from majakka.core.location import read_location
 from majakka.web.nav import (
+    FOOTER,
     active_item,
     back_to,
     nav_for,
@@ -32,6 +35,20 @@ WEB_DIR = Path(__file__).parent
 templates = Jinja2Templates(directory=WEB_DIR / "templates")
 templates.env.globals["Role"] = Role
 templates.env.globals["job_title"] = job_title
+templates.env.globals["read_location"] = read_location
+templates.env.globals["footer_nav"] = FOOTER
+templates.env.globals["kind_names"] = {
+    "ring": "Ring",
+    "chart": "Chart",
+    "table": "Table",
+    "glance": "Glance",
+    "form": "Form",
+    "text": "Text",
+    "diagram": "Diagram",
+    "diff": "Comparison",
+    "links": "Links",
+}
+templates.env.globals["commit"] = build_commit()
 templates.env.globals["source_site"] = source_site
 templates.env.globals["table_columns"] = table_columns
 templates.env.globals["repo_url"] = "https://github.com/jburanen/majakka"

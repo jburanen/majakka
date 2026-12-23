@@ -399,7 +399,7 @@ def test_when_it_last_answered(
     _plugin(ready)._checks._last[UP] = then
     _ping(ready)
     row = _row(_entries(ready), "web", "A")
-    assert _power(row)[0] == "failing" and ">26/3/9<" in row
+    assert _power(row)[0] == "failing" and ">2026-03-09 12:00:00 UTC<" in row  # in local time
 
     # It is kept, also after a restart, and the caches being emptied.
     async def stored() -> Any:

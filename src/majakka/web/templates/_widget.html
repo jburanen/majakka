@@ -1,0 +1,9 @@
+{# One widget in the title bar of a page: a short title, and a number below it. See WidgetSpec.
+   dashboard.js loads the number, and the address that its title links to. #}
+{% from "_icons.html" import icon %}
+{% macro widget(w) -%}
+<div class="widget" data-widget="{{ w.key }}" data-refresh="{{ w.spec.refresh_seconds }}" title="{{ w.spec.description or w.spec.title }}">
+  <a class="widget-title">{{ w.spec.title }}</a><strong class="widget-value" aria-live="polite">&ndash;</strong>
+  <button type="button" class="icon-button quiet widget-remove" title="Remove {{ w.spec.title }}" aria-label="Remove {{ w.spec.title }}">{{ icon('x') }}</button>
+</div>
+{%- endmacro %}

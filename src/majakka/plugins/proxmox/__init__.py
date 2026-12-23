@@ -246,6 +246,7 @@ class ProxmoxPlugin(Plugin):
                 shares=["vms", "host"],
                 width=3,
                 height=2,
+                kind="ring",
             ),
             _panel(
                 "containers",
@@ -255,6 +256,7 @@ class ProxmoxPlugin(Plugin):
                 shares=["containers", "host"],
                 width=3,
                 height=2,
+                kind="ring",
             ),
             _panel(
                 "nodes",
@@ -266,6 +268,7 @@ class ProxmoxPlugin(Plugin):
                 width=6,
                 height=2,
                 actions=["list", "connect"],
+                kind="table",
             ),
             _panel(
                 "guests",
@@ -277,6 +280,7 @@ class ProxmoxPlugin(Plugin):
                 width=12,
                 height=6,
                 actions=[*POWER, "iso", "images"],
+                kind="table",
             ),
             _panel(
                 "iso",

@@ -48,7 +48,7 @@ from majakka.web.tables import table_page
 EVIL = "<script>alert(1)</script>"
 
 # The dashboard of a user who never changed it.
-DEFAULT = ["_core/overview", "_core/jobs", "_core/hosts", "_core/important_cves"]
+DEFAULT = ["_core/jobs", "_core/hosts", "_core/important_cves"]
 
 
 ICON = "<path d='M4 4h16'/>"
@@ -255,28 +255,28 @@ def test_resize_one_panel_of_the_dashboard(client: TestClient, demo: DemoPlugin)
         return client.post("/dashboard/size", data=data).status_code
 
     jobs = {"panel": "_core/jobs", "width": 5, "height": 7}
-    assert resize(place=1, **jobs) == 204  # also if it was still the default layout
+    assert resize(place=0, **jobs) == 204  # also if it was still the default layout
     assert 'data-width="5" data-height="7"' in client.get("/").text
     assert _shown(client) == DEFAULT
     # Another tab has moved it, or it is gone.
-    assert resize(place=0, **jobs) == resize(place=9, **jobs) == resize(place=-1, **jobs) == 409
-    assert resize(place=1, **(jobs | {"width": 5.5, "height": 7.5})) == 204  # halves
+    assert resize(place=1, **jobs) == resize(place=9, **jobs) == resize(place=-1, **jobs) == 409
+    assert resize(place=0, **(jobs | {"width": 5.5, "height": 7.5})) == 204  # halves
     assert 'data-width="5.5" data-height="7.5"' in client.get("/").text
     assert "--w: 33; --h: 45" in client.get("/").text  # in sixths
-    assert resize(place=1, **(jobs | {"width": 16 / 3, "height": 7 + 2 / 3})) == 204  # thirds
+    assert resize(place=0, **(jobs | {"width": 16 / 3, "height": 7 + 2 / 3})) == 204  # thirds
     assert 'data-width="5.33333" data-height="7.66667"' in client.get("/").text
     assert "--w: 32; --h: 46" in client.get("/").text
-    assert resize(place=1, **(jobs | {"width": "5.33333"})) == 204  # as the page has it
-    assert resize(place=1, **(jobs | {"width": 5.25})) == 400
+    assert resize(place=0, **(jobs | {"width": "5.33333"})) == 204  # as the page has it
+    assert resize(place=0, **(jobs | {"width": 5.25})) == 400
     # Chosen by the user, even if it is the usual size: PanelSpec.fit does not apply then.
     assert 'data-chosen data-panel="_core/jobs"' not in client.get("/").text
-    assert resize(place=1, **jobs, chosen="true") == 204
+    assert resize(place=0, **jobs, chosen="true") == 204
     assert 'data-chosen data-panel="_core/jobs"' in client.get("/").text
-    assert resize(place=1, **jobs, chosen="false") == 204
+    assert resize(place=0, **jobs, chosen="false") == 204
     assert 'data-chosen data-panel="_core/jobs"' not in client.get("/").text
-    assert resize(place=1, **jobs, chosen="maybe") == 400
+    assert resize(place=0, **jobs, chosen="maybe") == 400
     for bad in ({"width": 13}, {"height": 0}, {"height": ""}, {"width": 5.25}, {"width": "nan"}):
-        assert resize(place=1, **(jobs | bad)) == 400
+        assert resize(place=0, **(jobs | bad)) == 400
     assert resize(**jobs) == 400
     assert client.post("/dashboard/size", data={"place": 1, **jobs}).status_code == 400  # no csrf
     # A panel of a plugin that is off now stays.
@@ -293,18 +293,18 @@ def test_move_the_panels_of_the_dashboard(client: TestClient, demo: DemoPlugin) 
         data["csrf"] = csrf_from(client, "/")
         return client.post("/dashboard/order", data=data).status_code
 
-    overview, jobs, hosts, cves = DEFAULT
-    assert move([2, 0, 1, 3], [hosts, overview, jobs, cves]) == 204  # also the default layout
-    assert _shown(client) == [hosts, overview, jobs, cves]
+    jobs, hosts, cves = DEFAULT
+    assert move([1, 0, 2], [hosts, jobs, cves]) == 204  # also the default layout
+    assert _shown(client) == [hosts, jobs, cves]
     # Another tab has moved them, or the request is wrong.
-    assert move([2, 0, 1, 3], [hosts, overview, jobs, cves]) == 409
-    assert move([0, 1], [hosts, overview]) == move([0, 0, 1], [hosts, hosts, overview]) == 409
-    assert move([0, 1, -1, 3], [hosts, overview, jobs, cves]) == 409
+    assert move([1, 0, 2], [hosts, jobs, cves]) == 409
+    assert move([0, 1], [hosts, jobs]) == move([0, 0, 1], [hosts, hosts, jobs]) == 409
+    assert move([0, 1, -1], [hosts, jobs, cves]) == 409
     assert move(["x"], [hosts]) == move([0], "x") == 400
     assert client.post("/dashboard/order", data={"places": "[]", "panels": "[]"}).status_code == 400
-    assert _shown(client) == [hosts, overview, jobs, cves]
-    data = {"csrf": csrf_from(client, "/"), "places": "[0, 1, 2, 3]", "new_rows": "[2]"}
-    data["panels"] = json.dumps([hosts, overview, jobs, cves])
+    assert _shown(client) == [hosts, jobs, cves]
+    data = {"csrf": csrf_from(client, "/"), "places": "[0, 1, 2]", "new_rows": "[1]"}
+    data["panels"] = json.dumps([hosts, jobs, cves])
     assert client.post("/dashboard/order", data=data).status_code == 204
     grid = client.get("/").text.split('id="dashboard"')[1]
     assert re.findall(r'data-new-row data-panel="([^"]+)"', grid) == [jobs]
@@ -1002,3 +1002,44 @@ def test_the_picker_filters_by_plugin(client: TestClient) -> None:
     names = dict(sources)
     assert names["_core"] == "Majakka Core" and "apt" in names  # the name is the tooltip
     assert re.search(r'data-add="apt/pending"[^>]* data-source="apt"', page)
+
+
+def _widgets(client: TestClient) -> list[str]:
+    head = client.get("/").text.split('id="widgets"')[1].split("</div>\n")[0]
+    return re.findall(r'data-widget="([^"]+)"', head)
+
+
+def test_widgets_in_the_title_bar(client: TestClient) -> None:
+    usual = ["_core/hosts", "_core/active_jobs", "_core/failed_jobs", "_core/plugins"]
+    assert _widgets(client) == usual
+    hosts = client.get("/dashboard/widgets/_core/hosts").json()
+    assert isinstance(hosts["value"], int) and hosts["href"] == "/hosts"
+    assert client.get("/dashboard/widgets/_core/nothing").status_code == 404
+    # Saved with the panels: in another order, and without one.
+    data = {"csrf": csrf_from(client, "/"), "layout": json.dumps([])}
+    order = ["_core/plugins", "_core/hosts"]
+    client.post("/dashboard/layout", data={**data, "widgets": json.dumps(order)})
+    assert _widgets(client) == order
+    # Saving only the panels keeps them; twice the same, or an unknown one, is refused.
+    client.post("/dashboard/layout", data=data)
+    assert _widgets(client) == order
+    twice = client.post(
+        "/dashboard/layout", data={**data, "widgets": '["_core/hosts", "_core/hosts"]'}
+    )
+    assert "could not be saved" in twice.text
+    unknown = client.post("/dashboard/layout", data={**data, "widgets": '["x/y"]'})
+    assert "not available" in unknown.text
+    client.post("/dashboard/reset", data={"csrf": csrf_from(client, "/")})
+    assert _widgets(client) == usual
+
+
+def test_panels_to_add_show_their_kind(client: TestClient) -> None:
+    from majakka.core.dashboard import kind_of
+    from majakka.core.plugins import Chart, PanelContent, Series, Stat, Stats, Text
+
+    r = client.get("/?edit=1")
+    assert 'aria-label="Glance"' in r.text  # Overview, not on the page but to add
+    ring = Chart(title="t", kind="ring", labels=["a"], series=[Series(name="n", values=[1])])
+    assert kind_of(PanelContent(blocks=[ring])) == "ring"
+    assert kind_of(PanelContent(blocks=[Stats(items=[Stat(label="a", value="1")])])) == "glance"
+    assert kind_of(PanelContent(blocks=[Text(text="Nothing read yet.")])) == ""
