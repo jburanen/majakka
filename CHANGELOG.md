@@ -10,6 +10,54 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.1.82] - 2026-12-23
+
+### Changed
+- [modular:docker] In Containers, Ports is now Exposed ports: only the ports of the host that a container publishes,
+  each once and by protocol, such as "TCP 80, 443 · UDP 53", in place of all that Docker says, which is on hover.
+
+## [0.1.81] - 2026-12-23
+
+### Added
+- [core] Every panel with a table has a magnifier in its title bar, next to the button that adds it to the dashboard,
+  that hides or shows the row above its tables: the search, filters and buttons. As with the names of rings, each
+  place of a panel keeps its own choice.
+
+## [0.1.80] - 2026-12-23
+
+### Added
+- [modular:docker] `docker.update`: on one host, pull new images for every running compose project and recreate its
+  containers whose image changed, and pull those of running containers outside projects (which use them once created
+  again). A button in each row of Hosts starts it, after asking, and one beside it scans the host's images for CVEs.
+
+### Changed
+- [modular:docker] Hosts and Containers count CVEs as Compose projects does: a group, CVEs, of w/Fix and No fix, with
+  how severe they are in the tooltips. Containers no longer has a dot in the colour of the worst CVE. In Hosts, the
+  Docker and compose versions are on a second line, below the name, in place of a column of their own.
+
+## [0.1.79] - 2026-12-23
+
+### Changed
+- [modular:docker] In Compose projects, the CVE column is now a group, CVEs, of two: w/Fix counts the CVEs that a newer
+  version of a package fixes, and No fix those that no version fixes yet. Each CVE counts once, as fixed if any of its
+  packages has a fix.
+
+## [0.1.78] - 2026-12-23
+
+### Added
+- [core] Every panel with a ring, on the dashboard and on the pages of plugins, has a button next to the move and
+  resize handles that puts the names and numbers of its parts in a legend beside the ring, as before, or on the ring
+  itself. On the ring, it fills the panel, which can then be smaller. A part too small for its name and number shows
+  only the number, and one too small for that nothing, but its tooltip still tells. Each place of a panel keeps its
+  own choice: the same panel on the dashboard and on the page of its plugin can differ.
+
+## [0.1.77] - 2026-12-23
+
+### Added
+- [modular:docker] A Hosts panel on the Docker page: every Docker host with its state, how many projects and
+  containers run, its CVEs and its Docker and compose versions. Click a row to see only that host in the other
+  tables, and again to see all. A menu shows all hosts or only those needing attention.
+
 ## [0.1.76] - 2026-12-23
 
 ### Fixed

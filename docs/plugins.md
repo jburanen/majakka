@@ -581,7 +581,7 @@ those that go in a column beside it.
 | `Text` | A paragraph, with an optional heading and status icon. With `hint=True` it is smaller and gray. With `code=True` (since plugin API 7.17) it is in a fixed-width font with its lines and spaces kept, such as a file, and scrolls sideways if a line is too long |
 | `Stats` | Headline numbers side by side, with optional notes, status and links. Since plugin API 7.17, `buttons=[...]` puts buttons to their right, in two rows |
 | `Table` | Rows of text, numbers, dates, or `Cell`s with a status icon or link, and a `note` after it that is not part of the link. With `dot=True` only a coloured dot, and the text as its tooltip (`color=` gives it a colour that means more than the status, as in `Chart.colors`), with `muted=True` grey text for a value that is not its own, such as an inherited one, and with `tooltip=` text on hover, or with `icon=True` only the status icon. With `os_logo=host.id`, the logo of the OS of that host is before the text. With `filter`, the text is a filter, see below. A `Button` in a row is about that row |
-| `Chart` | `line`, `area` or `bar` graph (bars can be stacked), up to 8 series. Or a `ring`: one series, any number of parts |
+| `Chart` | `line`, `area` or `bar` graph (bars can be stacked), up to 8 series. Or a `ring`: one series, any number of parts. |
 | `Diff` | Two versions of a text side by side in a fixed-width font, as a diff shows them: removed lines in red on the left, added ones in green on the right. Whole, or with `context=3` only the lines around each change. Since plugin API 7.17 |
 | `Divider` | A line across the panel between its parts, such as a status and a form, which then need no panels of their own. Since plugin API 7.17 |
 | `Diagram` | Boxes joined by arrows, laid out left to right. Each column of boxes is as wide as its longest label, up to about 50 characters |
@@ -649,9 +649,8 @@ and leaves out the rows they hide. Since plugin API 7.17.
 unit, such as `"22 MB"` or `"732 GB"`, and something that has a size is never 0: show at least 1. Keep one unit in a
 column, as the table sorts by the number in the text.
 
-**Groups of columns:** `groups={"Version change": ["Major", "Minor", "Patch"]}` shows columns that belong together in
-a band of colour, with the title of the group centred above them, and a line on each side. Groups side by side have two
-colours. Put the columns of a group next to each other: users can still hide and move them. A column is in one group at
+**Groups of columns:** `groups={"Version change": ["Major", "Minor", "Patch"]}` shows columns that belong together with
+the title of the group centred above them, and a line on each side. Put the columns of a group next to each other: users can still hide and move them. A column is in one group at
 most. By Host of apt has two, to keep what is about security apart from how far the versions go.
 
 **Selecting certain rows at once:** `picks=[Pick(name="security", label="Select all security updates", keys=[...],

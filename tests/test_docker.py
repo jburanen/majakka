@@ -605,6 +605,67 @@ def test_rings_of_what_runs_by_host_filter_the_tables(
     assert "web-web-1" in _panel(client, "containers", on="t1", only="")
 
 
+def test_each_place_of_a_ring_keeps_its_own_legend(client: TestClient, docker: FakeDocker) -> None:
+    key = "docker/projects_ring"
+    csrf = csrf_from(client, "/")
+    assert client.post("/dashboard/add", data={"csrf": csrf, "panel": key}).status_code == 200
+
+    def places(address: str) -> list[str]:
+        """Each panel of a page, and whether its rings have their names on them. Not those in
+        the list of panels to add."""
+        text = re.sub(r"<template.*?</template>", "", client.get(address).text, flags=re.S)
+        found = re.findall(r'<section class="panel"([^>]*)data-panel="([^"]+)"', text)
+        return [
+            f"{panel}{' on' if 'data-legend="on_ring"' in attrs else ''}" for attrs, panel in found
+        ]
+
+    def legend(page: str, place: int, value: str) -> int:
+        data = {"csrf": csrf, "page": page, "place": place, "panel": key, "legend": value}
+        return client.post("/dashboard/look", data=data).status_code
+
+    on_page = places("/plugins/docker").index(key)
+    on_dashboard = places("/").index(key)
+    assert legend("docker", on_page, "on_ring") == 204
+    assert f"{key} on" in places("/plugins/docker") and key in places("/")  # not on the dashboard
+    assert legend("docker", on_page, "beside") == 204 and key in places("/plugins/docker")
+    assert legend("_dashboard", on_dashboard, "on_ring") == 204
+    assert f"{key} on" in places("/") and key in places("/plugins/docker")  # nor the other way
+    assert legend("docker", on_page, "sideways") == 400
+    assert legend("docker", on_page + 1, "on_ring") == 409  # moved meanwhile
+    # The search bar of a table, hidden in one place only, with the same route.
+    hosts = places("/plugins/docker").index("docker/hosts")
+
+    def hide(page: str, place: int, value: str, panel: str = "docker/hosts") -> int:
+        data = {"csrf": csrf, "page": page, "place": place, "panel": panel, "hide_tools": value}
+        return client.post("/dashboard/look", data=data).status_code
+
+    assert hide("docker", hosts, "true") == 204
+    assert 'data-hide-tools data-panel="docker/hosts"' in client.get("/plugins/docker").text
+    assert hide("docker", hosts, "false") == 204
+    assert "data-hide-tools" not in client.get("/plugins/docker").text
+    assert hide("docker", hosts, "maybe") == 400
+    data = {"csrf": csrf, "page": "docker", "place": hosts, "panel": "docker/hosts", "title": "x"}
+    assert client.post("/dashboard/look", data=data).status_code == 409  # not a look
+    # The button, hidden until the script finds a ring in the panel; never the title dialog.
+    page = client.get("/plugins/docker").text
+    assert 'class="panel-legend" hidden' in page and "Title and settings" not in page
+    assert 'class="panel-search" hidden' in page
+
+
+def test_the_hosts_table_filters_the_others_by_host(client: TestClient, docker: FakeDocker) -> None:
+    table = _panel(client, "hosts")
+    assert "t1.example.lan" in table and "Docker 27.3.1, Compose 2.29.7" in table  # below
+    assert 'data-column="Docker"' not in table and 'data-group="CVEs"' in table
+    assert 'data-action="scan"' in table and 'data-action="update"' in table
+    assert "1 of 2" in table and "2 of 3" in table  # projects and containers that run
+    assert "2 containers fail" in table and 'data-filter="show"' in table
+    # A click on the row sets the same name as the rings; on the chosen host, it shows all again.
+    assert 'data-choose="on" value="t1" aria-pressed="false"' in table
+    chosen = _panel(client, "hosts", on="t1")
+    assert "Only the host chosen" in chosen and 'value="all" aria-pressed="true"' in chosen
+    assert "t1.example.lan" in _panel(client, "hosts", show="problems")  # its containers fail
+
+
 def test_counts_of_a_project_and_the_info_of_a_cell() -> None:
     project = Project(path="/opt/web/compose.yaml")
     describe(project, WEB + "networks:\n  edge:\n")
@@ -834,6 +895,18 @@ TRIVY_REPORT = json.dumps(
 )
 
 
+def test_exposed_ports_are_the_published_ones_by_protocol() -> None:
+    ports = (
+        "0.0.0.0:8443->443/tcp, :::8443->443/tcp, 0.0.0.0:80->80/tcp, [::]:80->80/tcp, "
+        "127.0.0.1:5000-5002->5000-5002/tcp, 53/udp, 0.0.0.0:53->53/udp, 9000/tcp, 8080->80/tcp"
+    )
+    assert pages.exposed_ports(ports) == {"tcp": ["80", "5000-5002", "8080", "8443"], "udp": ["53"]}
+    assert pages.exposed_ports("5432/tcp") == {}  # only to other containers
+    assert pages.exposed_ports("") == {}
+    cell = pages._exposed(ports)
+    assert cell.text == "TCP 80, 5000-5002, 8080, 8443 · UDP 53" and cell.tooltip == ports
+
+
 def test_trivy_reports_are_read() -> None:
     scan = parse_scan("nginx:1.25", TRIVY_REPORT, datetime(2026, 12, 20, tzinfo=UTC))
     assert [(v.id, v.package, v.severity) for v in scan.found] == [
@@ -879,11 +952,13 @@ def test_scans_find_cves_in_containers_and_projects(client: TestClient, docker: 
     assert len(scanned) == 3 and any(OLD in c for c in scanned)
     assert "3 CVE(s), 2 high or critical" in result.message and "alpine" in result.message
     containers = _panel(client, "containers")
-    assert 'title="Worst: critical. 1 critical, 1 high and 1 low CVEs"' in containers
+    # CVEs with a fix (openssl, requests) and without (zlib); how severe in the tooltips.
+    assert 'title="1 critical and 1 high CVEs">2<' in containers
+    assert 'title="1 low CVEs">1<' in containers
     assert "Not scanned: FATAL" in containers
     # Two lines: the image is on the second, below the name; the CVE column left of Project.
     assert '<span class="cell-below" title="nginx:1.25">nginx:1.25</span>' in containers
-    assert re.search(r">CVE<.*?>Project<", containers, re.S)
+    assert re.search(r'data-group="CVEs" data-column="w/Fix".*?>Project<', containers, re.S)
     assert ">Image<" not in containers
     # The rings: the CVEs of each project, and of each container, each CVE once.
     chart = re.search(r'data-chart="([^"]+)"', _panel(client, "cves_by_project"))
@@ -911,9 +986,29 @@ def test_scans_find_cves_in_containers_and_projects(client: TestClient, docker: 
     assert "openssl" not in _panel(client, "lint", **WHERE)
     # The table of projects counts the CVEs of each, and has a button to scan its images.
     projects = _panel(client, "projects")
-    assert re.search(r">CVE<.*?>Project path<", projects, re.S)
-    assert re.search(r"<td[^>]*>3</td>", projects)
+    # In a group, CVEs: those with a fix (openssl, requests) and without one (zlib).
+    assert re.search(
+        r'data-group="CVEs" data-column="w/Fix".*?data-group="CVEs" data-column="No fix"', projects
+    )
+    assert re.search(r'title="1 critical and 1 high CVEs">2<.*?title="1 low CVEs">1<', projects)
     assert 'title="Scan its images for CVEs now, with Trivy"' in projects
+
+
+def test_update_pulls_and_recreates_what_runs_on_a_host(
+    client: TestClient, docker: FakeDocker
+) -> None:
+    started = _press(client, "hosts", "update", host="t1")
+    assert started["ok"] and "Updating what runs on t1.example.lan" in started["toast"]["message"]
+    _settle(client)
+    result = client.portal.call(_plugin(client).run_action, "update", _t1(client), {})
+    assert result.ok, result.message
+    pulled = [c for c in docker.ran if " pull" in c]
+    # The running project: pulled, and its changed containers recreated; the image of the
+    # running container outside projects only pulled.
+    assert any("docker compose" in c and "up -d" in c for c in pulled)
+    assert any(c.startswith("docker pull ") for c in pulled)
+    assert "1 project(s) updated" in result.message and "once created again" in result.message
+    assert not _press(client, "hosts", "update", host="gone")["ok"]
 
 
 def test_scans_can_be_turned_off_and_started_now(client: TestClient, docker: FakeDocker) -> None:

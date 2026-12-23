@@ -225,7 +225,6 @@
     const size = RING; // it is drawn in this size, and scaled below
     const thick = 20;
     const r = (size - thick) / 2;
-    const around = 2 * Math.PI * r;
     const ring = html("div", "ring", null, plot);
     const root = svg("svg", { width: SMALLEST_RING, height: SMALLEST_RING, viewBox: `0 0 ${size} ${size}`, role: "img" }, ring);
     const pressed = (part) => Boolean(chosen) && (part.rest
@@ -248,11 +247,51 @@
         value: [OTHERS, ...shown.map((p) => p.key)].join("\n"), segment: OTHERS, rest: rest.map((p) => p.key), color: "var(--muted)",
       }];
     };
+    const tip = html("div", "tip", null, plot);
+    tip.hidden = true;
+    // The parts as arcs of a circle, with a tooltip, and a filter if the chart is one. Returns
+    // where each one starts and ends, in radians clockwise from the top.
+    const wedges = (parts, root, middle, size) => {
+      const around = 2 * Math.PI * middle.r;
+      const visible = parts.filter((p) => p.n > 0).length;
+      const out = [];
+      let start = 0;
+      for (const part of parts) {
+        if (part.n <= 0) continue;
+        const length = (part.n / total) * around;
+        const drawn = visible > 1 ? Math.max(1, length - 2) : length; // 2px between the parts
+        const arc = svg("circle", {
+          ...middle, stroke: part.color, class: isOff(part) ? "off" : "", "pointer-events": "stroke",
+          "stroke-dasharray": `${drawn} ${around - drawn}`, "stroke-dashoffset": -start,
+          transform: `rotate(-90 ${size / 2} ${size / 2})`,
+        }, root);
+        out.push({ part, from: (start / around) * 2 * Math.PI, to: ((start + length) / around) * 2 * Math.PI });
+        start += length;
+        arc.addEventListener("pointermove", (e) => {
+          const box = plot.getBoundingClientRect();
+          tip.replaceChildren();
+          const row = html("div", "", null, tip);
+          html("strong", "", `${part.label}: ${number.format(part.n)}`, row);
+          html("span", "muted", `${Math.round((part.n / total) * 100)}%`, row);
+          tip.hidden = false;
+          tip.style.left = `${clamp(e.clientX - box.left + 12, 0, Math.max(0, width - tip.offsetWidth))}px`;
+          tip.style.top = `${e.clientY - box.top + 12}px`;
+        });
+        arc.addEventListener("pointerleave", () => (tip.hidden = true));
+        if (clickable) {
+          arc.dataset.segment = part.segment;
+          arc.addEventListener("click", () => choose(part));
+        }
+      }
+      return out;
+    };
+    if (panel.dataset.legend === "on_ring") {
+      drawLabelledRing(figure, plot, ring, root, width, chart, total, partsFor(COLORS + 1), wedges, isOff);
+      return;
+    }
     const middle = { cx: size / 2, cy: size / 2, r, "stroke-width": thick };
     if (!total) svg("circle", { ...middle, class: "track" }, root);
     const legend = html("div", "legend", null, ring);
-    const tip = html("div", "tip", null, plot);
-    tip.hidden = true;
     const list = (parts, columns) => {
       legend.replaceChildren();
       legend.style.gridTemplateRows = `repeat(${Math.ceil(parts.length / columns)}, auto)`;
@@ -293,35 +332,7 @@
     }
     const { parts, beside, high } = list(best.parts, best.columns);
     root.setAttribute("aria-label", `${nameOf(figure, chart)}: ${parts.map((p) => `${p.label} ${number.format(p.n)}`).join(", ")}`);
-    const visible = parts.filter((p) => p.n > 0).length;
-    let start = 0;
-    for (const part of parts) {
-      if (part.n > 0) {
-        const length = (part.n / total) * around;
-        const drawn = visible > 1 ? Math.max(1, length - 2) : length; // 2px between the parts
-        const arc = svg("circle", {
-          ...middle, stroke: part.color, class: isOff(part) ? "off" : "", "pointer-events": "stroke",
-          "stroke-dasharray": `${drawn} ${around - drawn}`, "stroke-dashoffset": -start,
-          transform: `rotate(-90 ${size / 2} ${size / 2})`,
-        }, root);
-        start += length;
-        arc.addEventListener("pointermove", (e) => {
-          const box = plot.getBoundingClientRect();
-          tip.replaceChildren();
-          const row = html("div", "", null, tip);
-          html("strong", "", `${part.label}: ${number.format(part.n)}`, row);
-          html("span", "muted", `${Math.round((part.n / total) * 100)}%`, row);
-          tip.hidden = false;
-          tip.style.left = `${clamp(e.clientX - box.left + 12, 0, Math.max(0, width - tip.offsetWidth))}px`;
-          tip.style.top = `${e.clientY - box.top + 12}px`;
-        });
-        arc.addEventListener("pointerleave", () => (tip.hidden = true));
-        if (clickable) {
-          arc.dataset.segment = part.segment;
-          arc.addEventListener("click", () => choose(part));
-        }
-      }
-    }
+    wedges(parts, root, middle, size);
     const text = { x: size / 2, "text-anchor": "middle" };
     svg("text", { ...text, y: size / 2 + (chart.unit ? 5 : 10), class: "total" }, root).textContent =
       (total >= 10000 ? compact : number).format(total);
@@ -336,6 +347,94 @@
       width: RING + least.beside, minWidth: SMALLEST_RING + least.beside,
       height: Math.max(RING, least.high), minHeight: Math.max(SMALLEST_RING, least.high), now: Math.max(now, high),
       folded: parts.length < chart.labels.length,
+    });
+  };
+
+  // Placement.legend "on_ring": no legend; the ring fills the panel, and each part has its name and
+  // number on it. Where both do not fit, only the number; where that does not fit either,
+  // nothing, and the part tells them in its tooltip, as always.
+  const BIGGEST_RING = 320; // pixels
+  const LABEL_LINE = 13; // pixels from one line of a label to the next
+  const drawLabelledRing = (figure, plot, ring, root, width, chart, total, parts, wedges, isOff) => {
+    ring.classList.add("on-ring");
+    const body = figure.closest(".panel-body");
+    const style = getComputedStyle(body);
+    const pad = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
+    const above = figure.offsetHeight - plot.offsetHeight; // a title of the chart
+    const high = body.clientHeight - pad - above;
+    const size = Math.floor(clamp(Math.min(width, high), SMALLEST_RING, BIGGEST_RING));
+    // Drawn in pixels, not scaled, so that the text keeps its size and can be measured.
+    root.setAttribute("viewBox", `0 0 ${size} ${size}`);
+    root.setAttribute("width", size);
+    root.setAttribute("height", size);
+    const outer = size / 2 - 1;
+    const thick = Math.round(size * 0.28);
+    const inner = outer - thick;
+    const c = size / 2;
+    const middle = { cx: c, cy: c, r: outer - thick / 2, "stroke-width": thick };
+    root.setAttribute("aria-label", `${nameOf(figure, chart)}: ${parts.map((p) => `${p.label} ${number.format(p.n)}`).join(", ")}`);
+    if (!total) svg("circle", { ...middle, class: "track" }, root);
+    const placed = wedges(parts, root, middle, size);
+    const labels = svg("g", { class: "labels", "aria-hidden": "true" }, root);
+    // Whether a box of w by h, centred at the middle of the band of a part, is inside the part.
+    const inside = (w, h, from, to) => {
+      const at = (from + to) / 2;
+      const x = c + middle.r * Math.sin(at);
+      const y = c - middle.r * Math.cos(at);
+      const whole = placed.length === 1;
+      for (const [dx, dy] of [[-1, -1], [0, -1], [1, -1], [1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0]]) {
+        const px = x + (dx * w) / 2 - c;
+        const py = y + (dy * h) / 2 - c;
+        const far = Math.hypot(px, py);
+        if (far < inner + 2 || far > outer - 2) return false;
+        if (whole) continue;
+        let angle = Math.atan2(px, -py); // clockwise from the top
+        if (angle < from - Math.PI) angle += 2 * Math.PI;
+        if (angle > to + Math.PI) angle -= 2 * Math.PI;
+        const margin = 3 / far; // 3 pixels from the gap between the parts
+        if (angle < from + margin || angle > to - margin) return false;
+      }
+      return { x, y };
+    };
+    for (const { part, from, to } of placed) {
+      const label = svg("text", { "text-anchor": "middle", class: isOff(part) ? "off" : "" }, labels);
+      const count = number.format(part.n);
+      // Name and number on one line, or on two, or only the number: [name, number] a line.
+      const tries = [[[`${part.label} `, count]], [[part.label, ""], ["", count]], [["", count]]];
+      const fits = tries.some((lines) => {
+        label.replaceChildren();
+        const rows = lines.map(([name, n], i) => {
+          const row = svg("tspan", { x: 0, dy: i ? LABEL_LINE : 0 }, label);
+          if (name) row.append(name);
+          if (n) svg("tspan", { class: "count" }, row).textContent = n;
+          return row;
+        });
+        const h = lines.length * LABEL_LINE;
+        const at = inside(label.getBBox().width, h, from, to);
+        if (!at) return false;
+        for (const row of rows) row.setAttribute("x", at.x);
+        label.setAttribute("y", at.y - h / 2 + LABEL_LINE - 3); // the first baseline
+        return true;
+      });
+      if (!fits) label.remove();
+    }
+    // The total in the hole, as large as fits; the unit below it only if it fits too.
+    const big = Math.max(10, Math.round(inner * 0.6));
+    const totalText = svg("text", { x: c, "text-anchor": "middle", class: "total" }, root);
+    totalText.textContent = (total >= 10000 ? compact : number).format(total);
+    totalText.style.fontSize = `${big}px`;
+    let baseline = c + big * 0.35;
+    if (chart.unit) {
+      const below = c + big * 0.2 + LABEL_LINE;
+      const unit = svg("text", { x: c, y: below, "text-anchor": "middle", class: "unit" }, root);
+      unit.textContent = chart.unit;
+      const room = 2 * Math.sqrt(Math.max(0, (inner - 3) ** 2 - (below - c) ** 2));
+      if (unit.getComputedTextLength() <= room) baseline = c + big * 0.2;
+      else unit.remove();
+    }
+    totalText.setAttribute("y", baseline);
+    drawn.set(figure, {
+      width: RING, minWidth: SMALLEST_RING, height: RING, minHeight: SMALLEST_RING, now: size, folded: false,
     });
   };
 
@@ -716,6 +815,25 @@
       const usual = heading.querySelector(":scope > small:not([data-subtitle])");
       if (usual) usual.hidden = Boolean(subtitle);
     }
+    // The button that refreshes a table, beside the title, after how long ago it did, with the
+    // time on hover. Those of the content before are replaced.
+    if (!heading) return;
+    heading.querySelectorAll(":scope > .refreshed, :scope > .title-refresh").forEach((el) => el.remove());
+    const holder = panel.querySelector(".panel-body [data-title-tool]");
+    const time = holder?.querySelector("time");
+    let after = heading.querySelector("h2");
+    if (time) {
+      const at = new Date(time.dateTime);
+      const refreshed = html("span", "refreshed", `Refreshed ${window.majakka.ago(at)}`);
+      refreshed.title = window.majakka.localTime(at);
+      after.after(refreshed);
+      after = refreshed;
+    }
+    const button = holder?.querySelector("button");
+    if (button) {
+      button.className = "title-refresh";
+      after.after(button);
+    }
   };
   const load = async (panel) => {
     const body = panel.querySelector(".panel-body");
@@ -759,6 +877,8 @@
       body.querySelectorAll("[data-clamp]").forEach((b, i) => { if (unfolded[i]) b.dataset.open = unfolded[i]; });
       foldLinks(body);
       drawCharts(panel);
+      showLegendButton(panel);
+      showSearchButton(panel);
       if (segment) body.querySelector(`button[data-segment="${CSS.escape(segment)}"]`)?.focus({ preventScroll: true });
       body.scrollTop = scroll;
     } catch {
@@ -944,6 +1064,49 @@
     document.addEventListener("pointercancel", end);
   };
   // While customizing, sizes and places are part of a layout that is not saved yet.
+  // The button that puts the names of a panel's rings in a legend or on the rings. Of this place
+  // only. While customizing, it is part of the layout that is not saved yet.
+  const showLegendButton = (panel) => {
+    const button = panel.querySelector(".panel-legend");
+    if (!button) return;
+    const on = panel.dataset.legend === "on_ring";
+    button.hidden = !panel.querySelector(".panel-body .ring");
+    button.title = on ? "Show names in a legend" : "Show names on the ring";
+    button.setAttribute("aria-label", button.title);
+  };
+  grid.addEventListener("click", (e) => {
+    const panel = e.target.closest(".panel-legend")?.closest(".panel");
+    if (!panel) return;
+    if (panel.dataset.legend === "on_ring") delete panel.dataset.legend;
+    else panel.dataset.legend = "on_ring";
+    drawCharts(panel);
+    showLegendButton(panel);
+    if (editing) return;
+    const legend = panel.dataset.legend ?? "beside";
+    send("/dashboard/look", { place: placed.indexOf(panel), panel: panel.dataset.panel, legend }, "names of the ring");
+  });
+  // The button that shows or hides the row above a panel's tables: search, filters and buttons.
+  // Of this place only, as the one above.
+  const showSearchButton = (panel) => {
+    const button = panel.querySelector(".panel-search");
+    if (!button) return;
+    const hidden = "hideTools" in panel.dataset;
+    button.hidden = !panel.querySelector(".panel-body .table-tools");
+    button.title = hidden ? "Show the search bar" : "Hide the search bar";
+    button.setAttribute("aria-label", button.title);
+    button.setAttribute("aria-pressed", String(!hidden));
+  };
+  grid.addEventListener("click", (e) => {
+    const panel = e.target.closest(".panel-search")?.closest(".panel");
+    if (!panel) return;
+    if ("hideTools" in panel.dataset) delete panel.dataset.hideTools;
+    else panel.dataset.hideTools = "";
+    showSearchButton(panel);
+    fit(); // a panel that fits its content changes height
+    if (editing) return;
+    const hide = String("hideTools" in panel.dataset);
+    send("/dashboard/look", { place: placed.indexOf(panel), panel: panel.dataset.panel, hide_tools: hide }, "search bar");
+  });
   const startsRow = (panel) => "newRow" in panel.dataset; // also if it would fit on the row before
   const setStartsRow = (panel, on) => {
     if (on) panel.dataset.newRow = "";
@@ -1270,6 +1433,8 @@
       new_row: startsRow(p),
       title: p.dataset.title,
       settings: settingsOf(p),
+      legend: p.dataset.legend ?? "beside",
+      hide_tools: "hideTools" in p.dataset,
       id: p.dataset.id ?? "",
     })));
   });

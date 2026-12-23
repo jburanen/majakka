@@ -240,6 +240,143 @@ def ring(known: Known, by: str) -> PanelContent:
     return PanelContent(blocks=[chart])
 
 
+PROBLEMS = "problems"  # in the Hosts table: only hosts that need attention
+
+
+def _host_status(state: HostState | None, error: str) -> Cell:
+    if error:
+        return Cell(text=f"Cannot be read: {error}", status=CRITICAL, dot=True)
+    if state is None:
+        return Cell(text="Not read yet", status=UNKNOWN, dot=True)
+    failing = [c for c in state.containers if _state_status(c) is CRITICAL]
+    if failing:
+        what = "container fails" if len(failing) == 1 else "containers fail"
+        return Cell(text=f"{len(failing)} {what}", status=CRITICAL, dot=True)
+    if not state.compose:
+        return Cell(text="No compose plugin", status=WARNING, dot=True)
+    return Cell(text="OK", status=OK, dot=True)
+
+
+def _of(running: int, total: int) -> Cell:
+    return Cell(text=f"{running} of {total}") if total else Cell(text="None", muted=True)
+
+
+def _host_scans(state: HostState, scan: HostScan | None) -> list[ImageScan]:
+    names = {c.scanned_as for c in state.containers}
+    return [scan.images[i] for i in sorted(names) if i in scan.images] if scan else []
+
+
+UPDATE = "Pull new images of what runs, and recreate the containers of its projects"
+
+
+def _host_buttons(host: Host, state: HostState | None) -> list[Button | str]:
+    if state is None:
+        return ["", ""]
+    return [
+        Button(
+            action="scan",
+            label="Scan the images of its containers for CVEs now, with Trivy",
+            icon="bug",
+            params={"host": host.id},
+        ),
+        Button(
+            action="update",
+            label=UPDATE,
+            icon="upgrade",
+            params={"host": host.id},
+            confirm=f"Pull new images on {host.name} for the running projects and containers, and "
+            "recreate the containers of those projects whose image changed? Containers outside "
+            "projects get the new image only when they are created again.",
+        ),
+    ]
+
+
+def hosts(
+    known: Known,
+    errors: dict[str, str],
+    view: dict[str, str],
+    scans: Scans,
+    when: Callable[[datetime], str],
+) -> PanelContent:
+    """Every Docker host. A click on a row shows only that host in the other tables, as the
+    rings do, and a second click all again."""
+    chosen = chosen_keys(view.get(HOST, ""), [h.id for h, _ in known])
+    show = view.get("show", "")
+    rows: list[Row] = []
+    keys: list[str] = []
+    counts = {"": 0, PROBLEMS: 0}
+    for host, state in known:
+        status = _host_status(state, errors.get(host.id, ""))
+        counts[""] += 1
+        counts[PROBLEMS] += status.status is not OK
+        if show == PROBLEMS and status.status is OK:
+            continue
+        picked = chosen is not None and host.id in chosen
+        if state is None:
+            middle: Row = [Cell(text="", muted=True)] * 4
+            versions, missing = "", ""
+        else:
+            middle = [
+                _of(
+                    sum(any(c.running for c in state.containers_of(p)) for p in state.projects),
+                    len(state.projects),
+                ),
+                _of(sum(c.running for c in state.containers), len(state.containers)),
+                *fix_cells(_host_scans(state, scans.get(host.id))),
+            ]
+            versions = f"Docker {state.version or '?'}"
+            if state.compose:
+                versions += f", Compose {state.compose}"
+            missing = "" if state.compose else "No compose plugin"
+        rows.append(
+            [
+                status,
+                Cell(
+                    text=host.name,
+                    href=host_href(host),
+                    os_logo=host.id,
+                    below=versions,
+                    below_more=missing,
+                ),
+                *middle,
+                Cell(
+                    text=when(state.read_at) if state else "-",
+                    muted=True,
+                    filter=HOST,
+                    value=ALL if picked and len(chosen or ()) == 1 else host.id,
+                    chosen=picked,
+                ),
+                *_host_buttons(host, state),
+            ]
+        )
+        keys.append(host.id)
+    names = {"": "All hosts", PROBLEMS: "Needing attention"}
+    table = Table(
+        columns=["", "Host", "Projects", "Containers", WITH_FIX, NO_FIX, "Read", "", ""],
+        fixed=["Projects", "Containers", WITH_FIX, NO_FIX, "Read"],
+        groups={"CVEs": [WITH_FIX, NO_FIX]},
+        sort="+Host",
+        rows=rows,
+        keys=keys,
+        lines=2,
+        search=True,
+        page_size=50,
+        empty="Every host is fine." if counts[""] else "No hosts.",
+        note="Only the host chosen: click its row again for all." if chosen is not None else "",
+        tools=[_refresh(known)],
+        filters=[
+            InputField(
+                name="show",
+                label="Show",
+                type=FieldType.SELECT,
+                choices={k: f"{v} ({counts[k]})" for k, v in names.items()},
+                default=show if show in names else "",
+            )
+        ],
+    )
+    return PanelContent(blocks=[table])
+
+
 STANDALONE = "standalone"  # containers not in a compose project
 UNHEALTHY = "unhealthy"  # running, but their health check fails
 
@@ -250,6 +387,33 @@ def _title_of(known: Known, key: str) -> str:
             if project_key(host, p) == key:
                 return p.title
     return "chosen"
+
+
+def exposed_ports(ports: str) -> dict[str, list[str]]:
+    """The ports of the host that a container publishes, by protocol, each once, from what
+    docker ps says: "0.0.0.0:8080->80/tcp, :::8080->80/tcp, 5432/tcp" gives {"tcp": ["8080"]}.
+    Ports that are only exposed to other containers, without "->", are not published."""
+    found: dict[str, list[str]] = {}
+    for part in ports.split(","):
+        mapping, _, protocol = part.strip().rpartition("/")
+        if "->" not in mapping:
+            continue
+        port = mapping.split("->", 1)[0].rpartition(":")[2]
+        if port and port not in found.setdefault(protocol or "tcp", []):
+            found[protocol or "tcp"].append(port)
+    for numbers in found.values():
+        numbers.sort(key=lambda p: int(p.split("-")[0]) if p.split("-")[0].isdigit() else 0)
+    return found
+
+
+def _exposed(ports: str) -> Cell:
+    """ "TCP 80, 443 · UDP 53", with all that Docker says as the tooltip."""
+    found = exposed_ports(ports)
+    text = " · ".join(
+        f"{protocol.upper()} {', '.join(found[protocol])}"
+        for protocol in sorted(found, key=lambda p: (p != "tcp", p != "udp", p))
+    )
+    return Cell(text=text, tooltip=ports[:200]) if text else Cell(text="", muted=True)
 
 
 def containers(
@@ -311,8 +475,10 @@ def containers(
                         below=c.image,
                         below_more="an older image" if c.outdated else "",
                     ),
-                    c.ports,
-                    cve_cell(scan.images.get(c.scanned_as) if scan else None),
+                    _exposed(c.ports),
+                    *fix_cells(
+                        [scan.images[c.scanned_as]] if scan and c.scanned_as in scan.images else []
+                    ),
                     Cell(text=project.title, href=project_href(host, project))
                     if project
                     else Cell(text=c.project or "-", muted=not c.project),
@@ -346,8 +512,12 @@ def containers(
     blocks: list[Block] = [*_problems(known, errors)]
     blocks.append(
         Table(
-            columns=["", "Container", "Ports", "CVE", "Project", "Host", "", "", ""],
-            fixed=["Container", "CVE", "Project", "Host"],
+            columns=[
+                *("", "Container", "Exposed ports", WITH_FIX, NO_FIX, "Project", "Host"),
+                *("", "", ""),
+            ],
+            fixed=["Container", WITH_FIX, NO_FIX, "Project", "Host"],
+            groups={"CVEs": [WITH_FIX, NO_FIX]},
             lines=2,
             rows=rows,
             keys=keys,
@@ -464,7 +634,7 @@ def projects(
                     len(p.services),
                     p.networks,
                     p.volumes,
-                    _cve_count(state, p, scans.get(host.id)),
+                    *fix_cells(_project_scans(state, p, scans.get(host.id))),
                     # A click on the row, but not on its links or buttons, shows only the
                     # containers of the project, and a second click all of them again.
                     Cell(
@@ -497,10 +667,11 @@ def projects(
     blocks: list[Block] = [
         Table(
             columns=[
-                *("Project", "State", "Svcs", "Nets", "Vols", "CVE", "Project path", "Host"),
-                *("", "", ""),
+                *("Project", "State", "Svcs", "Nets", "Vols", WITH_FIX, NO_FIX, "Project path"),
+                *("Host", "", "", ""),
             ],
-            fixed=["Project", "State", "Svcs", "Nets", "Vols", "CVE", "Host"],
+            fixed=["Project", "State", "Svcs", "Nets", "Vols", WITH_FIX, NO_FIX, "Host"],
+            groups={"CVEs": [WITH_FIX, NO_FIX]},
             sort="+Project",  # running first, then stopped, then partly running and failing
             rows=rows,
             keys=keys,
@@ -1229,24 +1400,6 @@ def _counted(found: Sequence[Vulnerability]) -> str:
     return ", ".join(parts[:-1]) + f" and {parts[-1]}" if len(parts) > 1 else "".join(parts)
 
 
-def cve_cell(scan: ImageScan | None) -> Cell:
-    """A dot in the colour of the worst CVE of an image; the numbers are its tooltip."""
-    if scan is None:
-        return Cell(text="", muted=True)
-    if scan.error:
-        return Cell(text=f"Not scanned: {scan.error}", status=UNKNOWN, dot=True, color="grey")
-    worst = scan.worst
-    if worst is None:
-        return Cell(text="No known CVEs", status=OK, dot=True)
-    status, color = _SEVERITY[worst]
-    return Cell(
-        text=f"Worst: {worst.name.lower()}. {_counted(scan.found)} CVEs",
-        status=status,
-        dot=True,
-        color=color,
-    )
-
-
 def _project_scans(state: HostState, project: Project, scan: HostScan | None) -> list[ImageScan]:
     if scan is None:
         return []
@@ -1330,10 +1483,28 @@ def scan_button(host: Host, project: Project, primary: bool = False) -> Button:
     )
 
 
-def _cve_count(state: HostState, project: Project, scan: HostScan | None) -> int | str:
-    """How many CVEs the images of a project have, each once. Empty if not scanned."""
-    found = _project_scans(state, project, scan)
-    return len({i for s in found for i in s.ids()}) if found else ""
+WITH_FIX, NO_FIX = "w/Fix", "No fix"  # the columns of the CVEs of a project
+
+
+def fix_cells(scans: Sequence[ImageScan]) -> tuple[Cell, Cell]:
+    """How many CVEs these images have, each once: those that a newer version of a package fixes,
+    and the others. A CVE with a fix for one of its packages counts as fixed. How severe they are
+    is in the tooltips. Both empty if none was scanned."""
+    done = [s for s in scans if not s.error]
+    if not done:
+        errors = "; ".join(s.error for s in scans)
+        empty = Cell(text="?" if errors else "", muted=True, tooltip=f"Not scanned: {errors}"[:200])
+        return empty, empty if errors else Cell(text="", muted=True)
+    found = [v for s in done for v in s.found]
+    with_fix = {v.id for v in found if v.fixed}
+    cells = []
+    for part in (
+        [v for v in found if v.id in with_fix],
+        [v for v in found if v.id not in with_fix],
+    ):
+        n = len({v.id for v in part})
+        cells.append(Cell(text=str(n), muted=not n, tooltip=f"{_counted(part)} CVEs" if n else ""))
+    return cells[0], cells[1]
 
 
 def cve_table(

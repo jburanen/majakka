@@ -135,6 +135,8 @@ def _panel(id: str, title: str, description: str, *actions: str, **more: Any) ->
     return PanelSpec(id=id, title=title, description=description, actions=list(actions), **spec)
 
 
+IMAGE_ID = re.compile(r"(sha256:)?[0-9a-f]{12,64}")  # an image without a name
+
 _PROJECT_ACTIONS = ("up", "down", "restart", "pull", "read_project", "rename")
 _CONTAINER_ACTIONS = ("start", "stop", "restart_container", "remove", "logs")
 
@@ -145,7 +147,7 @@ class DockerPlugin(Plugin):
         short_name="docker",
         long_name="Docker",
         icon=ICON,
-        version="0.1.0",
+        version="0.1.4",
         author="Majakka contributors",
         source_url="https://github.com/jburanen/majakka/tree/main/src/majakka/plugins/docker",
         description="Control containers, and manage compose projects and their files, over SSH.",
@@ -190,6 +192,14 @@ class DockerPlugin(Plugin):
                 "Pull the images of its services, and recreate the containers whose image changed.",
                 _PROJECT,
                 timeout=3600,
+            ),
+            _action(
+                "update",
+                "Update what runs on a host",
+                "Pull new images for the running compose projects and recreate their containers "
+                "whose image changed, and pull new images for the running containers outside "
+                "projects. Those get them only when they are created again.",
+                timeout=7200,
             ),
             _action(
                 "rename",
@@ -348,6 +358,19 @@ class DockerPlugin(Plugin):
                 height=7,
                 dashboard=True,
                 shares=[pages.HOST, pages.PROJECT, pages.CONTAINER],
+            ),
+            _panel(
+                "hosts",
+                "Hosts",
+                "Every Docker host: its state, projects and containers that run, CVEs and Docker "
+                "version. Click a host to see only it in the other tables, and again to see all.",
+                "read",
+                "scan",
+                "update",
+                width=12,
+                height=4,
+                dashboard=True,
+                shares=[pages.HOST],
             ),
             # The page of a project, in this order, which places them: Project settings with
             # CVEs below it on the left, the Compose file beside both, then Services and Best
@@ -906,6 +929,8 @@ class DockerPlugin(Plugin):
                 return await self._logs(host, inputs)
             if action == "scan":
                 return await self._scan(host, str(inputs.get("project") or ""))
+            if action == "update":
+                return await self._update(host)
             if action == "prune":
                 flag = " -a" if inputs.get("all") else ""
                 return await self._docker(
@@ -935,6 +960,59 @@ class DockerPlugin(Plugin):
                 ok=False, message=f"It did not work: {last[0][:300]}", output=output
             )
         return ActionResult(message=done, output=output)
+
+    async def _update(self, host: Host) -> ActionResult:
+        """Pull and recreate every running project, one after the other, and pull the images of
+        running containers outside projects. One that fails does not stop the others."""
+        state = await self._read(host)
+        projects = [
+            p
+            for p in state.projects
+            if not p.error and any(c.running for c in state.containers_of(p))
+        ]
+        # Not an image known only by its id, which cannot be pulled.
+        images = sorted(
+            {c.image for c in state.standalone if c.running and not IMAGE_ID.fullmatch(c.image)}
+        )
+        if not projects and not images:
+            return ActionResult(message=f"Nothing runs on {host.name}.")
+        output: list[str] = []
+        failed: list[str] = []
+        async with self._connect(host) as t:
+            for p in projects:
+                compose = f"docker compose {p.compose_args()}"
+                command = f"{compose} pull 2>&1 && {compose} up -d 2>&1"
+                result = await self._run(t, host, command, timeout=3600)
+                output.append(f"== {p.title}\n{result.stdout.strip()}")
+                if not result.ok:
+                    failed.append(p.title)
+            for image in images:
+                result = await self._run(t, host, f"docker pull {shlex.quote(image)} 2>&1", 1800)
+                output.append(f"== {image}\n{result.stdout.strip()}")
+                if not result.ok:
+                    failed.append(image)
+        for key in [k for k in self._views if k[0] == host.id]:
+            del self._views[key]  # what runs changed: the pages read it again
+        try:
+            await self._read(host)
+        except Exception as exc:  # noqa: BLE001 - what was done still counts
+            self.ctx.logger.info("docker.not_read", host=host.id, error=_text(exc))
+        done = [f"{len(projects)} project(s) updated"] if projects else []
+        if images:
+            done.append(
+                f"the images of {len(images)} container(s) outside projects pulled: they use "
+                "them once created again"
+            )
+        text = "; ".join(done)
+        if failed:
+            return ActionResult(
+                ok=False,
+                message=f"Some did not work: {', '.join(failed)}"[:300],
+                output="\n\n".join(output)[-MAX_OUTPUT:],
+            )
+        return ActionResult(
+            message=text[0].upper() + text[1:] + ".", output="\n\n".join(output)[-MAX_OUTPUT:]
+        )
 
     async def _project(self, host: Host, path: str) -> Project:
         if not COMPOSE_FILE.match(path):
@@ -1057,6 +1135,8 @@ class DockerPlugin(Plugin):
             return pages.cve_ring(known, self._scans, "containers")
         if panel_id.endswith("_ring"):
             return pages.ring(known, panel_id.removesuffix("_ring"))
+        if panel_id == "hosts":
+            return pages.hosts(known, self._errors, view, self._scans, self._when)
         shown = pages.chosen_hosts(known, view)
         if panel_id == "containers":
             return pages.containers(
@@ -1155,6 +1235,12 @@ class DockerPlugin(Plugin):
         if action == "read":
             job = await self.ctx.start_job("read", self._hosts(), {})
             return ActionResult(message="Reading Docker…", job_id=job)
+        if action == "update":
+            host_ = self._host(params.get("host", ""))
+            if host_ is None:
+                return ActionResult(ok=False, message="No such host. Reload the page.")
+            job = await self.ctx.start_job("update", [host_], {})
+            return ActionResult(message=f"Updating what runs on {host_.name}…", job_id=job)
         if action in _CONTAINER_ACTIONS:
             return await self._press_containers(action, params.get("selected", ""))
         found = self._find(params.get("host", ""), params.get("path", ""))

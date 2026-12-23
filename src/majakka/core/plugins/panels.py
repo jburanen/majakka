@@ -355,7 +355,7 @@ class Table(_Strict):
     # the rest of the panel. For short things, such as a status or a number.
     fixed: list[str] = Field(default_factory=list)
     # Columns that belong together, by the title of the group, such as {"Version change":
-    # ["Major", "Minor"]}. Each group has a band of its own colour, and its title centred above its
+    # ["Major", "Minor"]}. Each group has a line on each side, and its title centred above its
     # columns. Put the columns of a group next to each other.
     groups: dict[str, list[str]] = Field(default_factory=dict)
     # A Button in a row is about that row. Users without read-write access do not see it.

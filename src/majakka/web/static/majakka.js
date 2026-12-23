@@ -307,7 +307,7 @@
     }
   };
   localTimes(document);
-  window.majakka = { ...window.majakka, localTimes }; // for contents that are loaded later
+  window.majakka = { ...window.majakka, localTimes, localTime, ago }; // for contents that are loaded later
 
   // Put the children of `list` in another order: drag one by its grip, or move it with the arrow keys.
   window.majakka.sortable = (list, grips, moved = () => {}) => {
