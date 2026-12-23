@@ -32,9 +32,15 @@ def toast_json(rt: Runtime, toast: Toast) -> dict[str, Any]:
     }
 
 
+JOBS_HEADER = "X-Majakka-Jobs"  # how many jobs are queued or running, for the sidebar
+
+
 @router.get("/toasts")
-async def toasts(request: Request, principal: Reader, after: int = 0) -> list[dict[str, Any]]:
+async def toasts(
+    request: Request, response: Response, principal: Reader, after: int = 0
+) -> list[dict[str, Any]]:
     rt = _rt(request)
+    response.headers[JOBS_HEADER] = str(rt.jobs.busy())
     return [toast_json(rt, t) for t in rt.toasts.pending(principal, after)]
 
 

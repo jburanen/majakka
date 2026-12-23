@@ -429,7 +429,10 @@ def _running_services(project: Project, state: HostState) -> tuple[str, str]:
     return text, more if stopped else ""
 
 
-def projects(known: Known, errors: dict[str, str], view: dict[str, str]) -> PanelContent:
+def projects(
+    known: Known, errors: dict[str, str], view: dict[str, str], scans: Scans | None = None
+) -> PanelContent:
+    scans = scans or {}
     show_running = view.get("running", "true") != "false"  # at first, only those that run
     chosen = view.get(PROJECT, ALL)
     show_stopped = view.get("stopped", "false") == "true"
@@ -461,6 +464,7 @@ def projects(known: Known, errors: dict[str, str], view: dict[str, str]) -> Pane
                     len(p.services),
                     p.networks,
                     p.volumes,
+                    _cve_count(state, p, scans.get(host.id)),
                     # A click on the row, but not on its links or buttons, shows only the
                     # containers of the project, and a second click all of them again.
                     Cell(
@@ -486,16 +490,17 @@ def projects(known: Known, errors: dict[str, str], view: dict[str, str]) -> Pane
                         params=params,
                         confirm=f"Pull the images of {p.title} and recreate its containers?",
                     ),
+                    scan_button(host, p),
                 ]
             )
             keys.append(key)
     blocks: list[Block] = [
         Table(
             columns=[
-                *("Project", "State", "Svcs", "Nets", "Vols", "Project path", "Host"),
-                *("", ""),
+                *("Project", "State", "Svcs", "Nets", "Vols", "CVE", "Project path", "Host"),
+                *("", "", ""),
             ],
-            fixed=["Project", "State", "Svcs", "Nets", "Vols", "Host"],
+            fixed=["Project", "State", "Svcs", "Nets", "Vols", "CVE", "Host"],
             sort="+Project",  # running first, then stopped, then partly running and failing
             rows=rows,
             keys=keys,
@@ -578,9 +583,9 @@ def summary(
                     status=OK if running else None,
                 ),
                 Stat(
-                    label="High and critical CVEs",
+                    label="CVEs",
                     value="-" if cves is None else cves,
-                    note="not scanned" if cves is None else "",
+                    note="not scanned" if cves is None else "high or critical",
                     status=None if cves is None else CRITICAL if cves else OK,
                 ),
             ],
@@ -827,9 +832,7 @@ def lint(
     project: Project,
     view: ProjectView,
     found: list[Finding],
-    cves: Sequence[Block] = (),
 ) -> PanelContent:
-    """``cves``: the CVEs of the project, on top."""
     if view.compose is None:
         return message(view.error or "The compose file cannot be read.", CRITICAL)
     rows: list[Row] = [
@@ -845,7 +848,7 @@ def lint(
         ]
         for f in sorted(found, key=lambda f: list(Level).index(f.level))
     ]
-    blocks: list[Block] = [*cves, Divider()] if cves else []
+    blocks: list[Block] = []
     if rows:
         blocks.append(Table(columns=["", "Service and finding"], rows=rows))
     else:
@@ -1317,7 +1320,24 @@ def _vulnerability_link(v: Vulnerability) -> Link:
     )
 
 
+def scan_button(host: Host, project: Project, primary: bool = False) -> Button:
+    return Button(
+        action="scan",
+        label="Scan for CVEs now" if primary else "Scan its images for CVEs now, with Trivy",
+        icon=None if primary else "bug",
+        primary=primary,
+        params={"host": host.id, "path": project.path},
+    )
+
+
+def _cve_count(state: HostState, project: Project, scan: HostScan | None) -> int | str:
+    """How many CVEs the images of a project have, each once. Empty if not scanned."""
+    found = _project_scans(state, project, scan)
+    return len({i for s in found for i in s.ids()}) if found else ""
+
+
 def cve_table(
+    host: Host,
     state: HostState,
     project: Project,
     scan: HostScan | None,
@@ -1328,13 +1348,12 @@ def cve_table(
     """Each package with CVEs in the images of the project, the worst first, as the packages of
     apt are shown: the package, its version, the version that fixes them, and the CVEs."""
     found = _project_scans(state, project, scan)
+    now = Buttons(items=[scan_button(host, project, primary=True)])
     if not settings.scan:
-        return [
-            Text(text="CVEs: scanning is turned off in this host's Docker settings.", hint=True)
-        ]
+        return [Text(text="Scanning is turned off in this host's Docker settings.", hint=True)]
     if scan is None or not found:
         then = f" Next scan: {next_scan}." if next_scan else ""
-        return [Text(text=f"CVEs: not scanned yet.{then}", hint=True)]
+        return [Text(text=f"Not scanned yet.{then}", hint=True), now]
     services: dict[str, set[str]] = {}  # image -> the services that run it
     for c in state.containers_of(project):
         services.setdefault(c.scanned_as, set()).add(c.service or c.name)
@@ -1371,7 +1390,7 @@ def cve_table(
     at = min(s.at for s in found)
     blocks: list[Block] = [
         Text(
-            text=f"CVEs in the images of the project, with their dependencies: "
+            text=f"In the images of the project's containers, with their dependencies: "
             f"{_counted([v for s in found for v in s.found]) or 'none'}. Scanned "
             f"{when(at)}{f'; next scan: {next_scan}' if next_scan else ''}.",
             hint=True,
@@ -1388,6 +1407,9 @@ def cve_table(
                 keys=keys,
                 search=True,
                 page_size=10,
+                tools=[scan_button(host, project)],  # next to the search
             )
         )
+    else:
+        blocks.append(now)
     return blocks

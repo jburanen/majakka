@@ -899,14 +899,21 @@ def test_scans_find_cves_in_containers_and_projects(client: TestClient, docker: 
     # The project page: how many are high or critical, and the list atop Best practice.
     _open_project(client)
     summary = _panel(client, "project", **WHERE)
-    assert re.search(r"High and critical CVEs</span><strong>2</strong>", summary)
+    assert re.search(r"CVEs</span><strong>2</strong>.*?high or critical", summary, re.S)
     assert "--per-row: 3" in summary  # five buttons in two rows
-    lint = _panel(client, "lint", **WHERE)
-    assert lint.index("openssl") < lint.index("requests") < lint.index("zlib")  # worst first
-    assert "https://app.opencve.io/cve/CVE-2024-0001" in lint
-    assert "https://github.com/advisories/GHSA-aaaa-bbbb-cccc" in lint
-    assert "3.0.13-1" in lint and "no fix yet" in lint and "pip · in" in lint
-    assert lint.index("openssl") < lint.index("Suggest a standard layout")
+    cves = _panel(client, "cves", **WHERE)
+    assert cves.index("openssl") < cves.index("requests") < cves.index("zlib")  # worst first
+    assert "https://app.opencve.io/cve/CVE-2024-0001" in cves
+    assert "https://github.com/advisories/GHSA-aaaa-bbbb-cccc" in cves
+    assert "3.0.13-1" in cves and "no fix yet" in cves and "pip · in" in cves
+    # A button beside the search scans again; Best practice is only about the file now.
+    assert cves.index('title="Scan its images for CVEs now, with Trivy"') < cves.index("openssl")
+    assert "openssl" not in _panel(client, "lint", **WHERE)
+    # The table of projects counts the CVEs of each, and has a button to scan its images.
+    projects = _panel(client, "projects")
+    assert re.search(r">CVE<.*?>Project path<", projects, re.S)
+    assert re.search(r"<td[^>]*>3</td>", projects)
+    assert 'title="Scan its images for CVEs now, with Trivy"' in projects
 
 
 def test_scans_can_be_turned_off_and_started_now(client: TestClient, docker: FakeDocker) -> None:
@@ -924,7 +931,7 @@ def test_scans_can_be_turned_off_and_started_now(client: TestClient, docker: Fak
     result = client.portal.call(_plugin(client).run_action, "scan", _t1(client), {})
     assert not result.ok and "turned off" in result.message
     _open_project(client)
-    assert "scanning is turned off" in _panel(client, "lint", **WHERE)
+    assert "Scanning is turned off" in _panel(client, "cves", **WHERE)
 
 
 def test_scans_start_on_their_schedule(client: TestClient, docker: FakeDocker) -> None:
@@ -935,3 +942,31 @@ def test_scans_start_on_their_schedule(client: TestClient, docker: FakeDocker) -
     assert due is not None and due > plugin._started  # never scanned: at the next Sunday 01:00
     assert due.astimezone(UTC).weekday() == 6 and due.astimezone(UTC).hour == 1
     assert plugin._next_scan(t1, HostSettings(scan=False)) is None
+
+
+def test_a_project_can_be_scanned_alone(client: TestClient, docker: FakeDocker) -> None:
+    plugin = _plugin(client)
+    t1 = _t1(client)
+    result = client.portal.call(plugin.run_action, "scan", t1, {"project": WHERE["path"]})
+    assert result.ok, result.message
+    scanned = [c for c in docker.ran if "aquasec/trivy" in c]
+    assert len(scanned) == 2 and not any("alpine" in c for c in scanned)  # scratch is in none
+    scan = plugin._scans["t1"]
+    assert scan.at is None  # the schedule of the host still counts from the last full scan
+    assert set(scan.images) == {"nginx:1.25", OLD}
+    # A button on the project's row starts it as a job.
+    pressed = _press(client, "projects", "scan", **WHERE)
+    assert pressed["ok"] and "Scanning web for CVEs" in pressed["toast"]["message"]
+    _settle(client)
+    # Then all of the host: it keeps only what it found then, and sets the time.
+    assert client.portal.call(plugin.run_action, "scan", t1, {}).ok
+    assert plugin._scans["t1"].at is not None and "alpine" in plugin._scans["t1"].images
+
+
+def test_the_project_page_places_cves_and_best_practice() -> None:
+    panels = {p.id: p for p in DockerPlugin.manifest.panels if p.page == "project"}
+    assert panels["cves"].usual and not panels["variables"].usual
+    order = [p.id for p in DockerPlugin.manifest.panels if p.page == "project"]
+    # CVEs below Project settings, beside the Compose file; Best practice beside Services.
+    assert order[:5] == ["project", "file", "cves", "services", "lint"]
+    assert (panels["cves"].width, panels["lint"].width) == (4, 5)

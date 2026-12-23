@@ -239,6 +239,13 @@ class DockerPlugin(Plugin):
                 "Run Trivy in a container on the host to find CVEs in the images of its "
                 "containers, with their dependencies. Only on hosts whose Docker settings "
                 "allow it.",
+                InputField(
+                    name="project",
+                    label="Compose file",
+                    placeholder="/opt/stacks/web/compose.yaml",
+                    max_length=1000,
+                    help="Only the images of this compose project. Empty: all images on the host.",
+                ),
                 workflow=True,
                 timeout=SCAN_TIMEOUT * 4,
             ),
@@ -277,6 +284,7 @@ class DockerPlugin(Plugin):
                 "up",
                 "down",
                 "pull",
+                "scan",
                 width=8,
                 height=7.5,
                 dashboard=True,
@@ -342,8 +350,8 @@ class DockerPlugin(Plugin):
                 shares=[pages.HOST, pages.PROJECT, pages.CONTAINER],
             ),
             # The page of a project, in this order, which places them: Project settings with
-            # Best practice below it on the left, the Compose file beside both, then Services
-            # and Variables, and Running vs compose file across the page.
+            # CVEs below it on the left, the Compose file beside both, then Services and Best
+            # practice, and Running vs compose file across the page.
             _panel(
                 "project",
                 "Project settings",
@@ -362,11 +370,13 @@ class DockerPlugin(Plugin):
                 height=11.3333,
             ),
             _panel(
-                "lint",
-                "Best practice",
-                "What could be better in the compose file, and a standard layout to propose.",
-                "layout",
+                "cves",
+                "CVEs",
+                "The CVEs in the images of the project's containers and their dependencies, as "
+                "Trivy found them, and a button to scan them now.",
+                "scan",
                 page="project",
+                refresh_seconds=60,
                 width=4,
                 height=6,
             ),
@@ -379,6 +389,15 @@ class DockerPlugin(Plugin):
                 height=5,
             ),
             _panel(
+                "lint",
+                "Best practice",
+                "What could be better in the compose file, and a standard layout to propose.",
+                "layout",
+                page="project",
+                width=5,
+                height=5,
+            ),
+            _panel(
                 "variables",
                 "Variables",
                 "The .env file of the project, and the env files of its services.",
@@ -388,6 +407,7 @@ class DockerPlugin(Plugin):
                 refresh_seconds=None,  # changes only by what users do here
                 width=5,
                 height=5,
+                usual=False,  # not on the page at first
             ),
             _panel(
                 "drift",
@@ -587,7 +607,9 @@ class DockerPlugin(Plugin):
         if not settings.scan:
             return None
         scan = self._scans.get(host.id)
-        since = max(scan.at if scan else self._started, self._tried.get(host.id, self._started))
+        since = max(
+            scan.at if scan and scan.at else self._started, self._tried.get(host.id, self._started)
+        )
         try:
             return next_run(settings.schedule, self.ctx.time_zone(), since)
         except (ValueError, KeyError):  # a schedule or zone that no longer reads
@@ -612,18 +634,26 @@ class DockerPlugin(Plugin):
             except Exception as exc:  # noqa: BLE001 - try again at the next turn
                 self.ctx.logger.warning("docker.scan_schedule", error=_text(exc))
 
-    async def _scan(self, host: Host) -> ActionResult:
+    async def _scan(self, host: Host, path: str = "") -> ActionResult:
+        """All images on the host, or with ``path`` only those of that compose project."""
         if not (await self._settings_of(host)).scan:
             return ActionResult(
                 ok=False, message="Scanning for CVEs is turned off in this host's Docker settings."
             )
         if host.id in self._scanning:
             return ActionResult(ok=False, message="A scan of this host is already running.")
+        project = await self._project(host, path) if path else None
         self._scanning.add(host.id)
-        self._tried[host.id] = datetime.now(UTC)
+        if project is None:
+            self._tried[host.id] = datetime.now(UTC)
         try:
             state = self._state(host) or await self._read(host)
-            images = sorted({c.scanned_as for c in state.containers})
+            of = state.containers_of(project) if project else state.containers
+            images = sorted({c.scanned_as for c in of})
+            if not images:
+                return ActionResult(
+                    ok=False, message="No containers to scan: start the project first."
+                )
             found: dict[str, ImageScan] = {}
             # A connection of its own, without the lock: a scan takes long, and only reads.
             async with await self.ctx.transports.open(host) as t:
@@ -638,7 +668,11 @@ class DockerPlugin(Plugin):
                         found[image] = failed(image, f"{result.stdout}\n{result.stderr}", now)
         finally:
             self._scanning.discard(host.id)
-        scan = HostScan(at=datetime.now(UTC), images=found)
+        if project is None:  # images that no container uses any more are left out
+            scan = HostScan(at=datetime.now(UTC), images=found)
+        else:
+            before = self._scans.get(host.id) or HostScan()
+            scan = HostScan(at=before.at, images=before.images | found)
         self._scans[host.id] = scan
         try:
             await self.ctx.cache.set(f"scan:{host.id}", scan.model_dump(mode="json"))
@@ -871,7 +905,7 @@ class DockerPlugin(Plugin):
             if action == "logs":
                 return await self._logs(host, inputs)
             if action == "scan":
-                return await self._scan(host)
+                return await self._scan(host, str(inputs.get("project") or ""))
             if action == "prune":
                 flag = " -a" if inputs.get("all") else ""
                 return await self._docker(
@@ -1012,7 +1046,7 @@ class DockerPlugin(Plugin):
                 host,
                 settings,
                 self.ctx.time_zone(),
-                self._when(scan.at) if scan else "",
+                self._when(scan.at) if scan and scan.at else "",
                 ("scanning now" if host.id in self._scanning else self._when(next_scan))
                 if next_scan
                 else "",
@@ -1034,7 +1068,7 @@ class DockerPlugin(Plugin):
                 view.get(pages.CONTAINER, ""),
             )
         if panel_id == "projects":
-            return pages.projects(shown, self._errors, view)
+            return pages.projects(shown, self._errors, view, self._scans)
         found = self._find(view.get("host", ""), view.get("path", ""))
         if found is None:
             return pages.message("There is no such project here. Go back to Docker and read again.")
@@ -1058,9 +1092,12 @@ class DockerPlugin(Plugin):
             if project_view.compose is None:
                 return pages.lint(host, project, project_view, [])
             found_ = findings(project_view.compose, running_name=project.docker_name)
+            return pages.lint(host, project, project_view, found_)
+        if panel_id == "cves":
             settings = await self._settings_of(host)
             next_scan = self._next_scan(host, settings)
-            cve_blocks = pages.cve_table(
+            blocks = pages.cve_table(
+                host,
                 state,
                 project,
                 scan,
@@ -1068,7 +1105,7 @@ class DockerPlugin(Plugin):
                 self._when(next_scan) if next_scan else "",
                 self._when,
             )
-            return pages.lint(host, project, project_view, found_, cve_blocks)
+            return PanelContent(blocks=blocks)
         if panel_id == "variables":
             return pages.env(host, project, project_view, view.get("file", ""))
         if panel_id == "service":
@@ -1108,8 +1145,13 @@ class DockerPlugin(Plugin):
             host_ = self._host(params.get("host", ""))
             if host_ is None:
                 return ActionResult(ok=False, message="No such host. Reload the page.")
-            job = await self.ctx.start_job("scan", [host_], {})
-            return ActionResult(message=f"Scanning {host_.name} for CVEs…", job_id=job)
+            path = params.get("path", "")
+            if path and self._find(host_.id, path) is None:
+                return ActionResult(ok=False, message="There is no such project. Reload the page.")
+            job = await self.ctx.start_job("scan", [host_], {"project": path} if path else {})
+            found = self._find(host_.id, path) if path else None
+            what = found[1].title if found else host_.name
+            return ActionResult(message=f"Scanning {what} for CVEs…", job_id=job)
         if action == "read":
             job = await self.ctx.start_job("read", self._hosts(), {})
             return ActionResult(message="Reading Docker…", job_id=job)

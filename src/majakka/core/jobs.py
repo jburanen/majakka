@@ -191,6 +191,10 @@ class JobEngine:
             await s.commit()
         return job_id
 
+    def busy(self) -> int:
+        """How many jobs are queued or running now."""
+        return len(self._tasks)
+
     def _start(self, run: Coroutine[Any, Any, None]) -> None:
         # The task inherits the log context: its entries name the same user.
         task = asyncio.create_task(run)

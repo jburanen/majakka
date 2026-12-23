@@ -65,7 +65,9 @@ class ImageScan(BaseModel):
 
 
 class HostScan(BaseModel):
-    at: datetime  # when the last scan of the host ended
+    # When the last scan of all of the host's images ended. None if only some, of a project,
+    # were scanned: the schedule of the host still counts from the last scan of all.
+    at: datetime | None = None
     images: dict[str, ImageScan] = {}
 
 

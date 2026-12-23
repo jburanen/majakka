@@ -102,6 +102,12 @@ h3 { font-size: 1rem; }
 .nav-collapsed #nav-toggle { background: var(--hover); color: var(--accent); }
 .nav-item .label[data-short] { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .sidebar .nav-item:hover { background: var(--hover); }
+/* Jobs, while jobs run: a spinner after the label, or over the icon when the sidebar is narrow. */
+.nav-busy { display: inline-flex; margin-left: auto; color: var(--info); }
+.nav-busy[hidden] { display: none; }
+.nav-busy .icon { width: 1rem; height: 1rem; animation: spin 1s linear infinite; }
+.sidebar .nav-item:has(> .nav-busy) { position: relative; }
+.nav-collapsed .sidebar:not(:hover) .nav-busy { position: absolute; left: 1.55rem; top: .15rem; margin: 0; }
 .sidebar .nav-item[aria-current] { background: var(--hover); color: var(--accent); font-weight: 600; }
 .nav-section h2 { display: flex; align-items: center; justify-content: space-between; }
 .nav-tools { display: flex; gap: .15rem; }
@@ -345,7 +351,7 @@ tbody tr:has(.choose[aria-pressed=true]) { background: var(--hover); box-shadow:
 .panel-buttons { display: flex; flex-wrap: wrap; gap: .5rem; }
 /* Stats(buttons=...): the numbers, and the buttons to their right, level with the numbers. */
 .stats-with-buttons { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem 1.5rem; }
-.stats-with-buttons > .stats { flex: 0 1 auto; grid-template-columns: repeat(auto-fit, minmax(8.5rem, auto)); }
+.stats-with-buttons > .stats { flex: 0 1 auto; grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: max-content; }
 /* Its buttons in two rows, to leave room for the numbers. */
 .stats-with-buttons > .panel-buttons { display: grid; grid-template-columns: repeat(var(--per-row), auto); gap: .4rem; justify-content: start; }
 .toggles { display: flex; flex-wrap: wrap; gap: .5rem; }
