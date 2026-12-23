@@ -56,6 +56,7 @@ AUDIT_ACTIONS = {
     "provider.delete": "Delete a login method",
     "settings.edit": "Change a setting",
     "icon.add": "Add an SVG icon of their own",
+    "icon.remove": "Delete an SVG icon, wherever it is used",
     "setup.finish": "Finish first-run setup",
 }
 ACTIVITY_ACTIONS = {

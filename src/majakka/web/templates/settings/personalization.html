@@ -1,0 +1,70 @@
+{% extends "settings/_layout.html" %}
+{% from "_icons.html" import icon %}
+{% block section %}
+<form method="post" action="/settings/personalization">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <div class="setting">
+    <div><span class="label" id="l-mode">Dark or light</span>
+      <p class="help">For you only.</p></div>
+    <div class="choices" role="radiogroup" aria-labelledby="l-mode">
+      {% for value, label in modes.items() %}<label><input type="radio" name="mode" value="{{ value }}"{% if value == mode %} checked{% endif %}> {{ label }}</label>{% endfor %}
+    </div>
+  </div>
+  <div class="setting">
+    <div><span class="label" id="l-accent">Theme colour</span>
+      <p class="help" id="h-accent">For buttons, links and names, for you only. Click one, or enter any other as hex, such as <code>#e07a5f</code>. On light pages it is shown a little darker, so that text in it can be read.</p></div>
+    {% set own = accent not in accents %}
+    <div class="swatches" role="radiogroup" aria-labelledby="l-accent" aria-describedby="h-accent">
+      {% for value, label in accents.items() %}<label class="swatch" title="{{ label }} ({{ value }})"><input type="radio" name="accent" value="{{ value }}"{% if value == accent %} checked{% endif %} aria-label="{{ label }}"><span style="background: {{ value }}"></span></label>{% endfor %}
+      <label class="swatch own" title="Another colour, as hex"><input type="radio" name="accent" value="own"{% if own %} checked{% endif %} aria-label="Another colour"><span{% if own %} style="background: {{ accent }}"{% endif %}></span>
+        <input type="text" name="accent_own" value="{{ accent if own else '' }}" maxlength="7" placeholder="#rrggbb" autocomplete="off" spellcheck="false" aria-label="Theme colour as hex"></label>
+    </div>
+  </div>
+  <p class="actions"><button type="submit">Save</button>
+    {%- if principal.can_write() %}
+    <button type="submit" name="default" value="1" class="secondary" title="Users who have not chosen their own get these: now {{ default.mode }}, {{ default.accent }}">Make these the default for all users</button>
+    {%- endif %}</p>
+</form>
+
+<h3 id="icons">Icons</h3>
+<p class="help">SVG icons that anyone can choose wherever an icon is asked for, such as for links and plugins, by the name shown when you point at one.
+  {%- if principal.can_write() %} Deleting one that is in use brings back the usual icon wherever it was.{% endif %}</p>
+<form method="post" action="/settings/personalization/icons" enctype="multipart/form-data" class="icon-add">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <div class="setting">
+    <div><label for="f-icon-file">Upload</label>
+      <p class="help">An .svg file of up to 100 kB.</p></div>
+    <input id="f-icon-file" type="file" name="file" accept=".svg,image/svg+xml">
+  </div>
+  <div class="setting">
+    <div><label for="f-icon-svg">Or paste</label>
+      <p class="help">The text of an SVG, starting with <code>&lt;svg</code>.</p></div>
+    <textarea id="f-icon-svg" name="svg" rows="3" spellcheck="false" placeholder="<svg ...>"></textarea>
+  </div>
+  <div class="setting">
+    <div><label for="f-icon-name">Name</label>
+      <p class="help">Optional. Without one, the name of the file, or the title in the SVG.</p></div>
+    <input id="f-icon-name" type="text" name="name" maxlength="60" autocomplete="off" spellcheck="false">
+  </div>
+  <p class="actions"><button type="submit">Add icon</button></p>
+</form>
+{% if icons %}
+<ul class="my-icons" aria-label="Icons">
+  {%- for name, i in icons %}
+  <li title="my-{{ name }}">
+    <span class="link-icon my-icon{% if i.mono %} mono{% endif %}" role="img" aria-label="my-{{ name }}"
+      {%- if i.mono %} style="--icon: url('/icons/my/{{ name }}.svg?v={{ i.version }}')"{% endif %}>
+      {%- if not i.mono %}<img src="/icons/my/{{ name }}.svg?v={{ i.version }}" alt="">{% endif %}</span>
+    {%- if principal.can_write() %}
+    <form method="post" action="/settings/personalization/icons/{{ name }}/delete" data-confirm="Delete the icon my-{{ name }}? Wherever it is used, the usual icon is shown again.">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button type="submit" class="icon-button my-icon-delete" title="Delete my-{{ name }}" aria-label="Delete my-{{ name }}">{{ icon('delete') }}</button>
+    </form>
+    {%- endif %}
+  </li>
+  {%- endfor %}
+</ul>
+{% else %}
+<p class="muted">No icons uploaded yet.</p>
+{% endif %}
+{% endblock %}

@@ -5,19 +5,21 @@ from __future__ import annotations
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import JSONResponse, RedirectResponse, Response
 from starlette.datastructures import UploadFile  # what request.form() gives, not FastAPI's
 
 from majakka.core.auth.models import Principal, Role
 from majakka.core.links import MY_ICONS, link_icon
 from majakka.core.my_icons import MAX_SIZE
 from majakka.core.runtime import Runtime
-from majakka.web.security import require_page, verify_csrf
+from majakka.web.security import flash, require_page, verify_csrf
 
 router = APIRouter(include_in_schema=False)
 # Read-only users can add one too, for the links on their own dashboard. Icons are only added,
 # never changed, so that changes nothing that others see.
 Reader = Annotated[Principal, Depends(require_page(Role.READ_ONLY))]
+Writer = Annotated[Principal, Depends(require_page(Role.READ_WRITE))]
+PAGE = "/settings/personalization"
 # Shown in <img> and CSS masks, where an SVG runs nothing. Opened on its own, it runs nothing
 # either, nor loads anything.
 SVG_HEADERS = {
@@ -32,26 +34,58 @@ async def add_icon(request: Request, principal: Reader) -> JSONResponse:
     """``svg``: the text of a pasted SVG, or ``file``: an uploaded one. ``name``: what to
     call it, if not the name of the file. Answers the tag to enter, and how to draw it."""
     await verify_csrf(request)
-    rt: Runtime = request.app.state.runtime
-    form = await request.form(max_part_size=MAX_SIZE * 4)
-    upload, svg = form.get("file"), form.get("svg")
-    name = str(form.get("name") or "")
-    if isinstance(upload, UploadFile):
-        data = await upload.read(MAX_SIZE * 4 + 1)
-        try:
-            svg = data.decode("utf-8")
-        except UnicodeDecodeError as exc:
-            raise HTTPException(400, "That file is not an SVG.") from exc
-        name = name or upload.filename or ""
-    if not isinstance(svg, str):
-        raise HTTPException(400, "Paste or upload an SVG.")
     try:
-        tag = await rt.my_icons.add(svg, name or _title(svg), principal.username)
+        tag = await _add(request, principal)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
     icon = link_icon(tag)
     assert icon is not None
     return JSONResponse({"tag": tag, "url": icon.url, "mono": icon.mono})
+
+
+async def _add(request: Request, principal: Principal) -> str:
+    """Add the SVG that the form pastes or uploads. Raises ValueError with a message."""
+    rt: Runtime = request.app.state.runtime
+    form = await request.form(max_part_size=MAX_SIZE * 4)
+    upload, svg = form.get("file"), str(form.get("svg") or "")
+    name = str(form.get("name") or "").strip()
+    if isinstance(upload, UploadFile) and upload.filename:
+        data = await upload.read(MAX_SIZE * 4 + 1)
+        try:
+            svg = data.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise ValueError("That file is not an SVG.") from exc
+        name = name or upload.filename
+    if not svg.strip():
+        raise ValueError("Paste or upload an SVG.")
+    return await rt.my_icons.add(svg, name or _title(svg), principal.username)
+
+
+@router.post(PAGE + "/icons")
+async def add_icon_here(request: Request, principal: Reader) -> Response:
+    """The same as above, from the form on the Personalization page."""
+    await verify_csrf(request)
+    try:
+        tag = await _add(request, principal)
+    except ValueError as exc:
+        flash(request, str(exc), "error")
+    else:
+        flash(request, f"Icon {tag} added.", "success")
+    return RedirectResponse(f"{PAGE}#icons", 303)
+
+
+@router.post(PAGE + "/icons/{name}/delete")
+async def delete_icon(request: Request, name: str, principal: Writer) -> Response:
+    """Wherever it is used, the usual icon is shown again."""
+    await verify_csrf(request)
+    rt: Runtime = request.app.state.runtime
+    try:
+        used = await rt.my_icons.remove(name, principal.username)
+    except KeyError as exc:
+        raise HTTPException(404, "There is no such icon.") from exc
+    where = f" {used} place{'s' if used != 1 else ''} that used it show their usual icon again."
+    flash(request, f"Icon my-{name} deleted." + (where if used else ""), "success")
+    return RedirectResponse(f"{PAGE}#icons", 303)
 
 
 @router.get(MY_ICONS + "/{name}.svg")

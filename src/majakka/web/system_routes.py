@@ -1,4 +1,5 @@
-"""The general, domain accounts and reverse proxy sections of Settings. Read-write only."""
+"""The sections of Settings: general, personalization, logging, domain accounts and reverse
+proxy. Read-write only, but for personalization."""
 
 from __future__ import annotations
 
@@ -13,7 +14,16 @@ from majakka.core.logbook import MAX_RETENTION_DAYS
 from majakka.core.proxies import ProxyMode
 from majakka.core.runtime import Runtime
 from majakka.core.schedule import DEFAULT_CRON, MIN_MINUTES, time_zones
-from majakka.core.system import ACCENTS, DEFAULT_SUBTITLE, DEFAULT_TITLE, MAX_TITLE, MODES
+from majakka.core.system import (
+    ACCENTS,
+    DEFAULT_SUBTITLE,
+    DEFAULT_TITLE,
+    MAX_TITLE,
+    MODES,
+    Look,
+    check_accent,
+    check_mode,
+)
 from majakka.log import LEVELS
 from majakka.web import render
 from majakka.web.nav import settings_for
@@ -27,6 +37,7 @@ from majakka.web.security import (
 
 router = APIRouter(include_in_schema=False)
 Writer = Annotated[Principal, Depends(require_page(Role.READ_WRITE))]
+Reader = Annotated[Principal, Depends(require_page(Role.READ_ONLY))]
 
 
 def _rt(request: Request) -> Runtime:
@@ -44,7 +55,7 @@ async def _section(request: Request, template: str, error: str = "", **values: A
 
 
 @router.get("/settings")
-async def settings(principal: Writer) -> Response:
+async def settings(principal: Reader) -> Response:
     """The first section that this user can open."""
     return RedirectResponse(settings_for(principal)[0].entries[0].href, 303)
 
@@ -66,8 +77,6 @@ async def _save_system(rt: Runtime, **changes: Any) -> None:
         "subtitle": system.own_subtitle,
         "host_refresh": system.host_refresh,
         "time_zone": system.time_zone,
-        "mode": system.mode,
-        "accent": system.accent,
     }
     await system.save(**(now | changes))
 
@@ -86,12 +95,10 @@ async def _general(request: Request, values: dict[str, str], error: str = "") ->
         min_minutes=MIN_MINUTES,
         next_refresh=_rt(request).system.next_host_refresh(),
         time_zones=time_zones(),
-        modes=MODES,
-        accents=ACCENTS,
     )
 
 
-GENERAL = ("title", "subtitle", "host_refresh", "time_zone", "mode", "accent")
+GENERAL = ("title", "subtitle", "host_refresh", "time_zone")
 
 
 @router.get("/settings/general", response_class=HTMLResponse)
@@ -104,8 +111,6 @@ async def general(request: Request, _: Writer) -> Response:
             "subtitle": system.own_subtitle,
             "host_refresh": system.host_refresh,
             "time_zone": system.time_zone,
-            "mode": system.mode,
-            "accent": system.accent,
         },
     )
 
@@ -115,14 +120,56 @@ async def save_general(request: Request, _: Writer) -> Response:
     await verify_csrf(request)
     form = await request.form()
     values = {name: str(form.get(name, "")) for name in GENERAL}
-    if values["accent"] == "own":  # the hex field, not one of the colours to click
-        values["accent"] = str(form.get("accent_own", ""))
     try:
         await _save_system(_rt(request), **values)
     except ValueError as exc:
         return await _general(request, values, str(exc))
     flash(request, "Settings saved.", "success")
     return RedirectResponse("/settings/general", 303)
+
+
+# ------------------------------------------------------------------ personalization
+async def _personal(request: Request, look: Look, error: str = "") -> Response:
+    rt = _rt(request)
+    return await _section(
+        request,
+        "settings/personalization.html",
+        error,
+        mode=look.mode,
+        accent=look.accent,
+        modes=MODES,
+        accents=ACCENTS,
+        default=rt.system.default_look,
+        icons=sorted(rt.my_icons.all().items()),
+    )
+
+
+@router.get("/settings/personalization", response_class=HTMLResponse)
+async def personalization(request: Request, principal: Reader) -> Response:
+    return await _personal(request, await _rt(request).system.look(principal.key))
+
+
+@router.post("/settings/personalization")
+async def save_personalization(request: Request, principal: Reader) -> Response:
+    """Dark or light and the theme colour, for this user. With ``default``, for all users who
+    chose none themselves too: read-write users only."""
+    await verify_csrf(request)
+    form = await request.form()
+    mode, accent = str(form.get("mode", "")), str(form.get("accent", ""))
+    if accent == "own":  # the hex field, not one of the colours to click
+        accent = str(form.get("accent_own", ""))
+    system = _rt(request).system
+    try:
+        look = Look(check_mode(mode), check_accent(accent))
+    except ValueError as exc:
+        return await _personal(request, Look(mode, accent), str(exc))
+    await system.save_look(principal.key, look.mode, look.accent)
+    if form.get("default") and principal.can_write():
+        await system.save_default_look(look, principal.username)
+        flash(request, "Saved, and made the default for all users.", "success")
+    else:
+        flash(request, "Saved.", "success")
+    return RedirectResponse("/settings/personalization", 303)
 
 
 # ------------------------------------------------------------------ logging

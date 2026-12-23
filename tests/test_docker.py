@@ -935,10 +935,10 @@ def test_exposed_ports_are_the_published_ones_by_protocol() -> None:
     many = pages._exposed(ports)
     assert isinstance(many, Links)  # the first, "4 more", and all on hover
     assert [link.text for link in many.links][:2] == ["80/tcp", "5000-5002/tcp"]
-    assert many.shown == 1 and many.sort == 80
+    assert many.shown == 1 and many.fit and many.sort == 80
     assert many.tooltip == "80/tcp, 5000-5002/tcp, 8080/tcp, 8443/tcp, 53/udp"
     two = pages._exposed("0.0.0.0:9301->9301/tcp, 0.0.0.0:1812->1812/udp")
-    assert isinstance(two, Links) and two.shown == 2  # a TCP and a UDP port: both, on one line
+    assert isinstance(two, Links) and two.fit and two.shown == 1  # all, while there is room
     assert [link.text for link in two.links] == ["9301/tcp", "1812/udp"]
     assert isinstance(pages._exposed("5432/tcp"), Cell)  # nothing published: empty
 
@@ -1032,7 +1032,9 @@ def test_scans_find_cves_in_containers_and_projects(client: TestClient, docker: 
     assert re.search(r'data-group="CVEs" data-column="Sev".*?data-column="w/Fix"', containers)
     assert "Not scanned: FATAL" in containers
     # Two lines: the image is on the second, below the name; the CVE column left of Project.
-    assert '<span class="cell-below" title="nginx:1.25">nginx:1.25</span>' in containers
+    later = " and 1.27 is the latest version available"
+    line = f'title="nginx:1.25{later}">nginx:<span class="cell-below-more">1.25</span>{later}'
+    assert line in containers
     assert re.search(r'data-group="CVEs" data-column="w/Fix".*?>Project<', containers, re.S)
     assert ">Image<" not in containers
     # The rings: the CVEs of each project, and of each container, each CVE once.
@@ -1156,3 +1158,22 @@ def test_the_project_page_places_cves_and_best_practice() -> None:
     # CVEs below Project settings, beside the Compose file; Best practice beside Services.
     assert order[:5] == ["project", "file", "cves", "services", "lint"]
     assert (panels["cves"].width, panels["lint"].width) == (4, 5)
+
+
+def test_the_newest_version_of_an_image() -> None:
+    from majakka.plugins.docker.pages import image_line
+    from majakka.plugins.docker.registry import newest_version
+
+    tags = ["2026.12.1", "2026.12", "2026.11", "2027.1-rc1", "latest", "16-alpine", "17.2-alpine"]
+    assert newest_version("2026.11", tags) == "2026.12.1"
+    assert newest_version("2026.12.1", tags) is None
+    assert newest_version("16-alpine", tags) == "17.2-alpine"
+    assert newest_version("latest", tags) is None
+    line = image_line("ghcr.io/goauthentik/server:2026.11", lambda image: "2026.12.1")
+    assert line == (
+        "ghcr.io/goauthentik/server:",
+        "2026.11",
+        " and 2026.12.1 is the latest version available",
+    )
+    assert image_line("redis:alpine", lambda image: None) == ("redis:", "alpine", "")
+    assert image_line("nginx@sha256:" + "a" * 64, lambda image: None)[1] == ""

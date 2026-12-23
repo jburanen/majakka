@@ -38,6 +38,15 @@ class PluginIcons:
         except ValueError as exc:
             raise ValueError(f"Icon: {exc}.") from exc
 
+    async def forget(self, tag: str) -> int:
+        """Plugins that had an icon that is deleted get their own back. How many had it."""
+        kept = {i: n for i, n in self._saved.items() if n != tag}
+        gone = len(self._saved) - len(kept)
+        if gone:
+            self._saved = kept
+            await self._db.set_setting(SETTING, kept)
+        return gone
+
     async def save(self, plugin_id: str, name: str) -> None:
         """An empty name brings back the icon of the plugin. Raises ValueError."""
         found = self._plugins.found.get(plugin_id)

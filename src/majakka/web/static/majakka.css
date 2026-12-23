@@ -242,9 +242,9 @@ a.symbol:hover .icon { opacity: .75; }
    dashboard.js hides those after the first line, and the toggle on the second shows them. */
 .scored-list { display: flex; flex-wrap: wrap; align-items: center; gap: .2rem .8rem; }
 /* Links.shown: those shown and "N more" stay on one line, until they are all shown. */
-.scored-list[data-shown]:not([data-open="true"]) { flex-wrap: nowrap; column-gap: .6rem; }
+.scored-list:is([data-shown], [data-fit]):not([data-open="true"]) { flex-wrap: nowrap; column-gap: .6rem; }
 /* Open, they wrap as text does, with "Show less" after the last. */
-.scored-list[data-shown][data-open="true"] { column-gap: .6rem; }
+.scored-list:is([data-shown], [data-fit])[data-open="true"] { column-gap: .6rem; }
 .links-toggle { flex-basis: 100%; text-align: left; color: var(--muted); font-size: .85rem; }
 .dot.bad, .dot.critical { background: var(--error); }
 .dot.warning { background: var(--caution); }
@@ -829,3 +829,16 @@ pre { background: var(--bg); padding: .5rem; border-radius: 6px; overflow-x: aut
 .swatch input:checked + span { border-color: var(--fg); box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--fg); }
 .swatch input:focus-visible + span { outline: 2px solid var(--info); outline-offset: 3px; }
 .swatch.own input[type=text] { width: 6.5rem; font-family: ui-monospace, monospace; }
+
+/* Settings › Personalization: the icons that users uploaded. The name is the tooltip. */
+.my-icons { list-style: none; display: flex; flex-wrap: wrap; gap: .5rem; padding: 0; margin: 1rem 0 0; }
+.my-icons li { position: relative; display: flex; align-items: center; justify-content: center; width: 3.25rem; height: 3.25rem; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
+.my-icons .my-icon { width: 1.75rem; height: 1.75rem; }
+.my-icons .my-icon img { width: 100%; height: 100%; object-fit: contain; }
+.my-icons form { position: absolute; top: -.45rem; right: -.45rem; display: none; }
+.my-icons li:hover form, .my-icons li:focus-within form { display: block; }
+/* Red with its trash can as soon as the tile is pointed at, not only the button itself. */
+.my-icons .my-icon-delete, .my-icons .my-icon-delete:hover:enabled { padding: .15rem; border-radius: 50%; background: var(--error); border: 1px solid var(--error); color: #fff; }
+.my-icons .my-icon-delete .icon { width: .85rem; height: .85rem; }
+.my-icons .my-icon-delete:hover:enabled { filter: brightness(1.15); }
+.icon-add textarea { width: 100%; font-family: var(--mono, monospace); }

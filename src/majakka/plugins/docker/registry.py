@@ -88,6 +88,25 @@ def newest_in_line(tag: str, tags: list[str]) -> str | None:
     return best[2] if best else None
 
 
+def newest_version(tag: str, tags: list[str]) -> str | None:
+    """The newest version there is of an image, if it is newer than ``tag``: with the same "v"
+    and the same suffix but for its numbers, in any line, such as 2026.12.1 for 2026.11, or
+    17.2-alpine for 16-alpine. None for a tag such as latest, which is no version."""
+    mine = _line(tag)
+    if mine is None:
+        return None
+    best: tuple[list[int], list[int], str] | None = None
+    for other in tags:
+        theirs = _line(other)
+        if theirs is None or (theirs[0], theirs[2]) != (mine[0], mine[2]):
+            continue
+        if (theirs[1], theirs[3]) <= (mine[1], mine[3]):
+            continue
+        if best is None or (theirs[1], theirs[3]) > (best[0], best[1]):
+            best = (theirs[1], theirs[3], other)
+    return best[2] if best else None
+
+
 async def tags(open_web_api: Callable[..., Any], image: str) -> list[str]:
     """The tags, newest first, at most MAX_TAGS. Raises ConnectionError if the registry cannot
     be asked, and ValueError if it has no such image."""

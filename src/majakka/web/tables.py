@@ -116,7 +116,8 @@ def _text(cell: Any) -> str:
     if isinstance(cell, Links):
         return " ".join(f"{link.pill} {link.text}" for link in cell.links)
     if isinstance(cell, Cell):
-        parts = (cell.text, cell.note, cell.to, cell.hint, cell.below, cell.below_more)
+        below = cell.below + cell.below_marked + cell.below_after
+        parts = (cell.text, cell.note, cell.to, cell.hint, below, cell.below_more)
         return " ".join(filter(None, parts))
     return str(cell)
 

@@ -797,6 +797,28 @@ class DashboardService:
             await s.merge(rec)
             await s.commit()
 
+    async def forget_icon(self, tag: str) -> int:
+        """Take an icon that is deleted off the Links panels of all users, which then show their
+        usual icon. How many panels had it."""
+        changed = 0
+        async with self._changing, self._db.session() as s, s.begin():
+            for rec in (await s.scalars(select(LayoutRecord))).all():
+                panels, hit = [], False
+                for p in rec.panels:
+                    links = [
+                        {**link, "icon": ""} if link.get("icon") == tag else link
+                        for link in p.get("links") or []
+                    ]
+                    new = {**p, "links": links} if "links" in p else dict(p)
+                    if new.get("icon") == tag:
+                        new["icon"] = ""
+                    hit = hit or new != p
+                    changed += new != p
+                    panels.append(new)
+                if hit:
+                    rec.panels = panels
+        return changed
+
     async def reset_layout(self, principal: Principal, page: str = DASHBOARD) -> None:
         self._check_page(page)
         async with self._db.session() as s:

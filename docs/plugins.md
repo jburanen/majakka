@@ -633,7 +633,9 @@ that every row is two lines tall, also those without a second line. Since plugin
 circle with an i, right after the text, with that as its tooltip. `Cell(text="web", below="Running services: web, db")` puts
 small grey text on a second line, at the bottom of the row, which may run on below the cells to its right: the other
 cells of the row keep to the first line. `below_more="Stopped or exited services: db"` adds more of that line, after a
-bar, in the theme colour, for what needs attention. Give the table `lines=2`. With `below_wraps=True` the second line
+bar, in the theme colour, for what needs attention. `below_marked="1.27"` continues the line right after `below`,
+without a bar, in the theme colour, such as the tag after `below="docker.io/library/nginx:"`, and `below_after` goes
+on in grey after that (since 7.20). Give the table `lines=2`. With `below_wraps=True` the second line
 stays in its own cell instead and shows all of it, wrapped to the cell's width, for a longer text such as a finding:
 give that cell a wide column. Since plugin API 7.17.
 
@@ -724,7 +726,8 @@ full before the text, in the colour of the status.
 with any number of links, each with a pill before it if you want. The first three are shown, and the others after a click.
 `sort` is the number that the column is sorted by. Since plugin API 7.18, a `Link` without `href` is plain text, such
 as a port; `shown=1` shows that many and then "N more", in place of as many as fit on two lines; and `tooltip` is shown
-on hover, such as all of them.
+on hover, such as all of them. Since 7.20, `fit=True` shows them all on one line while the table fits in its panel; if
+it would be wider, only `shown` (or the first) and "N more", for the longest lists first.
 
 **Forms that follow a choice:** in a `Form`, fields can use `when` as in an OS type: they are only there, and only sent,
 for that choice of an earlier `SELECT` field. `placeholders={"type": {"A": "192.0.2.10", "TXT": "Any text"}}` changes the

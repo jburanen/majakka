@@ -41,6 +41,9 @@ def test_sidebar_follows_role(reader_client: TestClient) -> None:
     page = reader_client.get("/hosts")
     assert page.status_code == 200 and "t1.example.lan" in page.text
     assert 'href="/settings/auth"' not in page.text
+    settings = reader_client.get("/settings")
+    assert settings.url.path == "/settings/personalization"
+    assert 'href="/settings/general"' not in settings.text
     assert reader_client.get("/plugins").status_code == 200
     assert reader_client.post("/hosts/refresh").status_code == 403
 
@@ -81,7 +84,7 @@ def test_each_user_has_their_own_order_of_the_sidebar(setup_client: TestClient) 
         "/plugins/msft_wu",
     ]
     usual = ["/", "/hosts", "/workflows", "/jobs", *own]
-    assert _sidebar(client) == [*usual, "/plugins"]
+    assert _sidebar(client) == [*usual, "/plugins", "/settings"]  # readers: Personalization
     # Entries stay in their section, and the dashboard and System stay as they are. One
     # that is not named goes to the end.
     order = {
@@ -90,7 +93,7 @@ def test_each_user_has_their_own_order_of_the_sidebar(setup_client: TestClient) 
         "system": ["/logs"],
     }
     assert _arrange(client, order) == 204
-    mine = ["/", "/jobs", "/hosts", "/workflows", *own, "/plugins"]
+    mine = ["/", "/jobs", "/hosts", "/workflows", *own, "/plugins", "/settings"]
     assert _sidebar(client) == mine
     client.cookies.clear()
     login(client, "admin", ADMIN_PASSWORD)

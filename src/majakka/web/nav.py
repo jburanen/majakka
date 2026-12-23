@@ -55,7 +55,13 @@ class SettingsGroup:
 # The menu inside Settings, which base.html draws on every page of a section. A
 # new section is an entry here and a page at its address.
 SETTINGS_NAV = (
-    SettingsGroup("Basics", (SettingsItem("General", "/settings/general"),)),
+    SettingsGroup(
+        "Basics",
+        (
+            SettingsItem("General", "/settings/general"),
+            SettingsItem("Personalization", "/settings/personalization", Role.READ_ONLY),
+        ),
+    ),
     SettingsGroup("Logging", (SettingsItem("Logs and jobs", "/settings/logging"),)),
     SettingsGroup(
         "Security",
@@ -83,7 +89,7 @@ NAV = (
         "System",
         (
             NavItem("Plugins", "/plugins", "plugin"),
-            NavItem("Settings", "/settings", "settings", Role.READ_WRITE),
+            NavItem("Settings", "/settings", "settings"),  # readers: Personalization only
         ),
     ),
 )

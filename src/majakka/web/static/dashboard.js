@@ -124,7 +124,13 @@
 
   // ---------------------------------------------------------------- links with scores
   // Up to two lines of them. With more, only the first line, and a toggle on the second.
+  const fold = (box, items, toggle, shown) => {
+    for (const item of items.slice(shown)) item.hidden = true;
+    [toggle.hidden, toggle.textContent] = [false, `${items.length - shown} more`];
+    toggle.setAttribute("aria-expanded", "false");
+  };
   const foldLinks = (within) => {
+    const fitting = new Set(); // tables with Links.fit: all on one line, while there is room
     for (const box of within.querySelectorAll("[data-clamp]")) {
       const items = [...box.querySelectorAll(":scope > .scored")];
       const toggle = box.querySelector(":scope > .links-toggle");
@@ -133,6 +139,11 @@
       if (box.dataset.open === "true") {
         [toggle.hidden, toggle.textContent] = [false, "Show less"];
         toggle.setAttribute("aria-expanded", "true");
+        continue;
+      }
+      if ("fit" in box.dataset) {
+        const wrap = box.closest(".table-wrap");
+        if (wrap) fitting.add(wrap);
         continue;
       }
       // Links.shown: a number of them, and not as many as fit.
@@ -151,13 +162,28 @@
       [toggle.hidden, toggle.textContent] = [false, `${items.length - first} more`];
       toggle.setAttribute("aria-expanded", "false");
     }
+    // Wider than the panel: fold the longest lists first, until the table fits.
+    for (const wrap of fitting) {
+      if (!wrap.offsetParent) continue; // not shown now
+      const open = [...wrap.querySelectorAll("[data-clamp][data-fit]")].filter(
+        (b) => b.dataset.open !== "true",
+      );
+      const sized = open
+        .map((box) => [box, [...box.querySelectorAll(":scope > .scored")]])
+        .filter(([box, items]) => items.length > Number(box.dataset.shown || 1))
+        .sort((a, b) => b[0].scrollWidth - a[0].scrollWidth);
+      for (const [box, items] of sized) {
+        if (wrap.scrollWidth <= wrap.clientWidth + 1) break;
+        fold(box, items, box.querySelector(":scope > .links-toggle"), Number(box.dataset.shown || 1));
+      }
+    }
   };
   grid.addEventListener("click", (e) => {
     const toggle = e.target.closest(".links-toggle");
     if (!toggle) return;
     const box = toggle.parentElement;
     box.dataset.open = box.dataset.open === "true" ? "false" : "true";
-    foldLinks(box.parentElement);
+    foldLinks("fit" in box.dataset ? box.closest(".table-wrap") || box.parentElement : box.parentElement);
   });
   window.addEventListener("majakka:columns", () => panels().forEach(foldLinks));
 

@@ -468,8 +468,8 @@ def exposed_ports(ports: str) -> dict[str, list[str]]:
 
 
 def _exposed(ports: str) -> Links | Cell:
-    """ "9301/tcp 1812/udp": a TCP and a UDP port at most are all shown. With more, only the first,
-    and "N more" for the others. All of them on hover."""
+    """ "9301/tcp 1812/udp": all on one line while the table has room; if it would be wider
+    than its panel, only the first and "N more" for the others. All of them on hover."""
     found = exposed_ports(ports)
     if not found:
         return Cell(text="", muted=True)
@@ -478,14 +478,24 @@ def _exposed(ports: str) -> Links | Cell:
         for protocol in sorted(found, key=lambda p: (p != "tcp", p != "udp", p))
         for port in found[protocol]
     ]
-    few = all(len(numbers) == 1 for numbers in found.values()) and len(items) <= 2
     first = items[0].split("/")[0].split("-")[0]
     return Links(
         links=[Link(text=item) for item in items],
-        shown=len(items) if few else 1,  # on one line, above the image
+        shown=1,  # when there is no room for all
+        fit=True,
         tooltip=", ".join(items)[:300],
         sort=float(first) if first.isdigit() else None,
     )
+
+
+def image_line(image: str, newest: Callable[[str], str | None]) -> tuple[str, str, str]:
+    """The second line of a container, as Cell.below, below_marked and below_after: its image,
+    with the tag in the theme colour, and the newest version there is if that is newer."""
+    repo, tag, digest = split_image(image)
+    if not tag or digest:
+        return image, "", ""
+    later = newest(image)
+    return f"{repo}:", tag, f" and {later} is the latest version available" if later else ""
 
 
 def containers(
@@ -495,9 +505,10 @@ def containers(
     chosen: str = ALL,
     scans: Scans | None = None,
     picked: str = "",
+    newest: Callable[[str], str | None] = lambda image: None,
 ) -> PanelContent:
     """``chosen``: the project whose containers to show. ``picked``: the container chosen in
-    the ring of CVEs."""
+    the ring of CVEs. ``newest``: the newest version of an image there is, if newer."""
     scans = scans or {}
     projects = chosen_keys(
         "" if chosen == ALL else chosen,
@@ -544,7 +555,9 @@ def containers(
                         f"It runs {c.image_id[:19]}."
                         if c.outdated
                         else "",
-                        below=c.image,
+                        below=image_line(c.image, newest)[0],
+                        below_marked=image_line(c.image, newest)[1],
+                        below_after=image_line(c.image, newest)[2],
                         below_more="an older image" if c.outdated else "",
                     ),
                     _exposed(c.ports),

@@ -131,6 +131,7 @@ async def render(
         switch = rt.plugin_switch
         nav = nav_for(principal, switch.loaded(), order.entries if order else None, switch.hidden)
     settings_nav = settings_for(principal) if principal else []
+    look = await rt.system.look(principal.key) if principal else rt.system.default_look
     return templates.TemplateResponse(
         request,
         template,
@@ -138,6 +139,7 @@ async def render(
             "version": __version__,
             "plugin_icons": rt.plugin_icons.all(),
             "brand": rt.system,  # its title and subtitle
+            "look": look,  # dark or light, and the theme colour
             "principal": principal,
             "nav": nav,
             "column_choices": await column_choices(rt.db, principal) if principal else {},
