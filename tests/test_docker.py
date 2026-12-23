@@ -1,0 +1,524 @@
+"""The Docker plugin: compose files, env files, best practice, parsing, and its pages and jobs with
+a host that answers as Docker does."""
+
+from __future__ import annotations
+
+import base64
+import json
+import re
+import shlex
+from datetime import UTC, datetime
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+from httpx import Response
+
+from conftest import csrf_from
+from majakka.core.models import Host
+from majakka.core.transport.base import CommandResult
+from majakka.plugins.docker import DockerPlugin, registry
+from majakka.plugins.docker.compose import Compose, ComposeError, split_image
+from majakka.plugins.docker.envfile import EnvFile, masked
+from majakka.plugins.docker.lint import Level, findings, line_changes, standardize
+from majakka.plugins.docker.state import (
+    PS_FORMAT,
+    Project,
+    differences,
+    parse,
+    parse_project,
+    project_command,
+)
+
+NOW = datetime(2026, 12, 22, tzinfo=UTC)
+WEB = """# The web stack
+services:
+  web:
+    image: nginx:1.25   # pinned
+    ports:
+      - "8080:80"
+    environment:
+      TZ: Europe/Helsinki
+    depends_on:
+      - db
+  db:
+    image: postgres
+    volumes:
+      - data:/var/lib/postgresql/data
+    environment:
+      - POSTGRES_PASSWORD=hunter2
+volumes:
+  data:
+"""
+
+
+# ------------------------------------------------------------------ compose files
+def test_a_file_that_is_not_changed_stays_as_it_was() -> None:
+    for text in (WEB, "services:\n    a:\n        image: x\n        ports:\n        - 80:80\n"):
+        assert Compose(text).dump() == text
+
+
+def test_the_project_is_named_by_the_file_or_else_its_first_service() -> None:
+    assert Compose(WEB).project_name == "web"
+    assert Compose("name: shop\n" + WEB).project_name == "shop"
+
+
+def test_changes_keep_comments_and_indentation() -> None:
+    c = Compose(WEB)
+    c.set_name("stack")
+    c.set_image("web", "nginx:1.27")
+    c.add_port("web", "443:443")
+    c.remove_port("web", "8080:80")
+    c.add_volume("web", "./html:/usr/share/nginx/html:ro")
+    c.set_env("web", "FLAG", "yes")
+    c.set_env("db", "POSTGRES_PASSWORD", "${DB_PASSWORD}")
+    c.set_value("db", "restart", "no")
+    out = c.dump()
+    assert out.startswith("# The web stack\nname: stack\n")  # the header stays on top
+    assert "image: nginx:1.27   # pinned" in out
+    assert '      - "443:443"' in out and "8080:80" not in out
+    assert 'FLAG: "yes"' in out  # yes would be true for YAML 1.1
+    assert "- POSTGRES_PASSWORD=${DB_PASSWORD}" in out  # the list stays a list
+    assert '    image: postgres\n    restart: "no"\n' in out
+    assert Compose(out).service("web").volumes == ["./html:/usr/share/nginx/html:ro"]
+    c.remove_env("web", "FLAG")
+    c.remove_env("web", "TZ")
+    assert "environment" not in c.services["web"]
+
+
+@pytest.mark.parametrize(
+    ("method", "args"),
+    [
+        ("set_name", ("Not Valid",)),
+        ("add_port", ("web", "99999:80")),
+        ("add_port", ("web", "8080:80")),  # there already
+        ("add_port", ("web", "80;rm -rf /")),
+        ("add_volume", ("web", "relative/only")),
+        ("set_env", ("web", "1BAD", "x")),
+        ("set_env", ("web", "OK", "two\nlines")),
+        ("set_value", ("web", "restart", "sometimes")),
+        ("set_image", ("web", "nginx latest")),
+        ("remove_port", ("web", "1:1")),
+        ("set_image", ("nope", "nginx")),
+    ],
+)
+def test_changes_that_are_not_valid_are_refused(method: str, args: tuple[str, ...]) -> None:
+    with pytest.raises(ComposeError):
+        getattr(Compose(WEB), method)(*args)
+
+
+@pytest.mark.parametrize("text", ["", "- a\n", "services: []\n", "a: [\n", "services: {}\n"])
+def test_what_is_not_a_compose_file_is_refused(text: str) -> None:
+    with pytest.raises(ComposeError):
+        Compose(text)
+
+
+def test_images_split_into_repository_tag_and_digest() -> None:
+    assert split_image("nginx") == ("nginx", "", "")
+    assert split_image("registry.example.lan:5000/team/app:1.2") == (
+        "registry.example.lan:5000/team/app",
+        "1.2",
+        "",
+    )
+    assert split_image("nginx:1.25@sha256:abc") == ("nginx", "1.25", "sha256:abc")
+
+
+# ------------------------------------------------------------------ env files
+def test_env_files_change_one_line_and_keep_the_rest() -> None:
+    env = EnvFile('# settings\nTZ=UTC\nexport NAME="my app" # comment\n\nDB_PASSWORD=x\n')
+    assert [(v.key, v.value) for v in env.variables] == [
+        ("TZ", "UTC"),
+        ("NAME", "my app"),
+        ("DB_PASSWORD", "x"),
+    ]
+    env.set("TZ", "Europe/Helsinki")
+    env.set("NEW", "has spaces & $dollar")
+    env.remove("DB_PASSWORD")
+    assert env.dump() == (
+        '# settings\nTZ=Europe/Helsinki\nexport NAME="my app" # comment\n\n'
+        'NEW="has spaces & \\$dollar"\n'
+    )
+    with pytest.raises(ComposeError):
+        env.remove("DB_PASSWORD")
+    assert masked("DB_PASSWORD", "secret") == "••••••" and masked("TZ", "UTC") == "UTC"
+
+
+# ------------------------------------------------------------------ best practice
+def test_findings_say_what_could_be_better() -> None:
+    found = findings(Compose('version: "3"\n' + WEB))
+    texts = [(f.level, f.service, f.text.split(":")[0].split(" ")[0]) for f in found]
+    assert (Level.LAYOUT, "", "The") in texts  # version
+    assert any(f.service == "db" and "no fixed version" in f.text for f in found)
+    assert any(f.service == "db" and "POSTGRES_PASSWORD is written" in f.text for f in found)
+    assert any(f.service == "web" and "healthcheck" in f.text for f in found)
+    assert not any(f.service == "web" and "fixed version" in f.text for f in found)
+
+
+def test_the_standard_layout_changes_how_it_looks_not_what_it_does() -> None:
+    text = 'version: "3"\nx-base: &base\n  restart: always\n' + WEB.replace(
+        "  db:\n", "  db:\n    <<: *base\n"
+    ).replace('      - "8080:80"', "      - 8080:80")
+    new, changes = standardize(Compose(text), "web")
+    out = new.dump()
+    assert "version" not in out and out.count("name: web") == 1
+    assert '      - "8080:80"' in out
+    assert "POSTGRES_PASSWORD: hunter2" in out
+    assert "# pinned" in out and "<<: *base" in out
+    assert out.count("restart: always") == 1  # the merged key is not copied
+    assert "Remove the obsolete version." in changes
+    assert Compose(out).plain()["services"]["web"] == Compose(text).plain()["services"]["web"]
+    again, more = standardize(new, "web")
+    assert more == [] and again.dump() == out
+    assert ("-", 'version: "3"') in line_changes(text, out)
+
+
+# ------------------------------------------------------------------ reading a host
+def _ps(*rows: tuple[str, ...]) -> str:
+    assert all(len(r) == PS_FORMAT.count("\t") + 1 for r in rows)
+    return "\n".join("\t".join(r) for r in rows)
+
+
+CONTAINERS = _ps(
+    (
+        "a" * 64,
+        "web-web-1",
+        "nginx:1.25",
+        "running",
+        "Up 2 hours",
+        "0.0.0.0:8080->80/tcp, :::8080->80/tcp",
+        "web",
+        "web",
+        "/opt/web/compose.yaml",
+        "2026-12-22",
+    ),
+    ("b" * 64, "web-db-1", "postgres", "exited", "Exited (1) 1 hour ago", "", "web", "db", "", ""),
+    ("c" * 64, "scratch", "alpine", "running", "Up 5 minutes", "", "", "", "", ""),
+)
+PROJECTS = json.dumps(
+    [{"Name": "web", "Status": "running(1)", "ConfigFiles": "/opt/web/compose.yaml"}]
+)
+READ = (
+    f"@@version\n27.3.1\n@@compose\n2.29.7\n@@containers\n{CONTAINERS}\n@@projects\n{PROJECTS}\n"
+    "@@files\n/opt/web/compose.yaml\n/opt/idle/docker-compose.yml\n@@end\n"
+)
+
+
+def test_a_host_is_read_from_what_docker_prints() -> None:
+    state = parse(READ, "192.0.2.1", NOW)
+    assert (state.version, state.compose) == ("27.3.1", "2.29.7")
+    assert [c.name for c in state.standalone] == ["scratch"]
+    web = next(c for c in state.containers if c.name == "web-web-1")
+    assert (web.name, web.ports, web.running) == ("web-web-1", "8080->80/tcp", True)
+    assert [(p.path, p.docker_name) for p in state.projects] == [
+        ("/opt/idle/docker-compose.yml", ""),
+        ("/opt/web/compose.yaml", "web"),
+    ]
+    with pytest.raises(RuntimeError, match="not installed"):
+        parse("@@version\nsh: docker: not found\n@@end\n", "192.0.2.1", NOW)
+
+
+INSPECT = [
+    {
+        "Name": "/web-web-1",
+        "State": {"Status": "running"},
+        "Config": {
+            "Image": "nginx:1.25",
+            "Env": ["TZ=UTC", "PATH=/usr/bin"],
+            "Labels": {
+                "com.docker.compose.service": "web",
+                "com.docker.compose.config-hash": "old",
+            },
+        },
+        "HostConfig": {
+            "PortBindings": {"80/tcp": [{"HostIp": "", "HostPort": "8080"}]},
+            "RestartPolicy": {"Name": "no"},
+        },
+        "Mounts": [],
+    }
+]
+CONFIG = {
+    "services": {
+        "web": {
+            "image": "nginx:1.27",
+            "ports": [{"target": 80, "published": "8080", "protocol": "tcp"}],
+            "environment": {"TZ": "Europe/Helsinki"},
+        },
+        "db": {"image": "postgres", "environment": {"POSTGRES_PASSWORD": "hunter2"}},
+    }
+}
+
+
+def _project_output(text: str, dotenv: str | None = "TZ=UTC\n") -> str:
+    b64 = base64.b64encode(text.encode()).decode()
+    env = base64.b64encode(dotenv.encode()).decode() if dotenv is not None else ""
+    return (
+        f"@@compose\n{b64}\n@@dotenv\n{env}\n@@config\n{json.dumps(CONFIG)}\n"
+        f"@@hash\nweb new\ndb x\n@@inspect\n{json.dumps(INSPECT)}\n@@end\n"
+    )
+
+
+def test_running_and_compose_file_are_compared_setting_by_setting() -> None:
+    project = Project(
+        path="/opt/web/compose.yaml", files=["/opt/web/compose.yaml"], docker_name="web"
+    )
+    view = parse_project(_project_output(WEB), project, NOW)
+    assert view.compose is not None and view.dotenv is not None
+    rows = {(d.service, d.setting): d for d in differences(view)}
+    assert not rows[("web", "Image")].same
+    assert rows[("web", "Ports")].same
+    assert not rows[("web", "Configuration")].same
+    assert rows[("web", "Variable TZ")].running == "UTC"
+    assert rows[("db", "Container")].running == "none"
+    assert "label=com.docker.compose.project=web" in project_command(project)
+
+
+def test_registries_and_versions() -> None:
+    assert registry.where("nginx:1.25") == ("docker.io", "library/nginx")
+    assert registry.where("lscr.io/linuxserver/plex") == ("ghcr.io", "linuxserver/plex")
+    assert not registry.listed("registry.example.lan/app")
+    assert registry.newest_first(["latest", "1.9", "1.10.1", "v2.0", "alpine"]) == [
+        "v2.0",
+        "1.10.1",
+        "1.9",
+        "latest",
+        "alpine",
+    ]
+
+
+# ------------------------------------------------------------------ the plugin, with a fake host
+class FakeDocker:
+    """Answers the plugin's commands from a few files, and keeps what it ran."""
+
+    def __init__(self) -> None:
+        self.files: dict[str, str] = {"/opt/web/compose.yaml": WEB, "/opt/web/.env": "TZ=UTC\n"}
+        self.ran: list[str] = []
+        self.invalid = False
+
+    async def __aenter__(self) -> FakeDocker:
+        return self
+
+    async def __aexit__(self, *exc: object) -> None: ...
+
+    async def run(self, command: str, *, timeout: float = 300, sudo: bool = False) -> CommandResult:
+        self.ran.append(command)
+        if "echo @@version" in command:
+            return CommandResult(0, READ, "")
+        if command.startswith("for f in"):
+            paths = shlex.split(command.split(";")[0])[3:]
+            out = "".join(
+                f"@@file {p}\n{base64.b64encode(self.files[p].encode()).decode()}\n"
+                for p in paths
+                if p in self.files
+            )
+            return CommandResult(0, out + "@@end\n", "")
+        if "echo @@compose" in command:
+            return CommandResult(0, _project_output(self.files["/opt/web/compose.yaml"]), "")
+        if "|| exit 4" in command:
+            path = shlex.split(command)[2]
+            if path not in self.files:
+                return CommandResult(4, "", "")
+            return CommandResult(0, base64.b64encode(self.files[path].encode()).decode(), "")
+        if "mktemp" in command:
+            if self.invalid and "config -q" in command:
+                return CommandResult(3, "@@invalid\n", "services.web: bad")
+            data = re.search(r"printf %s (\S+) \|", command)
+            target = re.search(r'cat "\$tmp" > (.+)$', command)
+            assert data and target
+            self.files[shlex.split(target[1])[0]] = base64.b64decode(data[1]).decode()
+            return CommandResult(0, "", "")
+        return CommandResult(0, "done\n", "")
+
+
+@pytest.fixture
+def docker(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> FakeDocker:
+    fake = FakeDocker()
+    plugin = _plugin(client)
+
+    async def open_(_: Any) -> FakeDocker:
+        return fake
+
+    monkeypatch.setattr(plugin.ctx.transports, "open", open_)
+    runtime = client.app.state.runtime  # type: ignore[attr-defined]
+    client.portal.call(runtime.host_use.save_tag, "docker", "apt")  # type: ignore[union-attr]
+    (t1,) = plugin.ctx.hosts()
+    assert client.portal.call(plugin.run_action, "read", t1, {}).ok  # type: ignore[union-attr]
+    return fake
+
+
+def _plugin(client: TestClient) -> DockerPlugin:
+    plugin = client.app.state.runtime.plugins.get("docker")  # type: ignore[attr-defined]
+    assert isinstance(plugin, DockerPlugin)
+    return plugin
+
+
+def _t1(client: TestClient) -> Host:
+    return _plugin(client).ctx.hosts()[0]
+
+
+def _panel(client: TestClient, panel: str, **view: str) -> str:
+    r = client.get(f"/dashboard/panels/docker/{panel}", params=view)
+    assert r.status_code == 200 and "could not be loaded" not in r.text, r.text
+    return r.text
+
+
+def _press(client: TestClient, panel: str, action: str, **params: str) -> dict[str, Any]:
+    data = {"csrf": csrf_from(client, "/hosts"), "params": json.dumps(params)}
+    r: Response = client.post(f"/dashboard/panels/docker/{panel}/actions/{action}", data=data)
+    assert r.status_code == 200, r.text
+    return r.json()  # type: ignore[no-any-return]
+
+
+def _settle(client: TestClient) -> None:
+    engine = client.app.state.runtime.jobs  # type: ignore[attr-defined]
+
+    async def settle() -> None:
+        for task in list(engine._tasks):
+            await task
+
+    client.portal.call(settle)  # type: ignore[union-attr]
+
+
+WHERE = {"host": "t1", "path": "/opt/web/compose.yaml"}
+
+
+def _open_project(client: TestClient) -> None:
+    """Read the project as its page does, and wait for it."""
+    plugin = _plugin(client)
+    project = plugin._state(_t1(client)).project(WHERE["path"])  # type: ignore[union-attr]
+    client.portal.call(plugin._read_project, _t1(client), project)  # type: ignore[union-attr]
+
+
+def test_the_main_page_lists_containers_and_projects(
+    client: TestClient, docker: FakeDocker
+) -> None:
+    assert client.get("/plugins/docker").status_code == 200
+    assert "Running" in _panel(client, "overview")
+    containers = _panel(client, "containers")
+    assert "web-web-1" in containers and "scratch" in containers
+    assert "web-db-1" not in _panel(client, "containers", only="running")
+    standalone = _panel(client, "containers", only="standalone")
+    assert "scratch" in standalone and "web-web-1" not in standalone
+    projects = _panel(client, "projects")
+    assert "/plugins/docker/pages/project?host=t1" in projects and "web, db" in projects
+
+
+def test_the_page_of_a_project(client: TestClient, docker: FakeDocker) -> None:
+    _open_project(client)
+    page = client.get("/plugins/docker/pages/project", params={**WHERE, "project": "web"})
+    assert page.status_code == 200 and "Project" in page.text
+    assert "Rename" in _panel(client, "project", **WHERE)
+    services = _panel(client, "services", **WHERE)
+    assert "nginx:1.25" in services and "pages/service?" in services
+    drift = _panel(client, "drift", **WHERE)
+    assert "nginx:1.27" in drift and "Different" in drift
+    assert "hunter2" not in _panel(client, "drift", **WHERE, everything="true")
+    assert "Suggest a standard layout" in _panel(client, "lint", **WHERE)
+    variables = _panel(client, "variables", **WHERE)
+    assert "TZ" in variables and "UTC" in variables
+
+
+def test_a_project_that_was_not_found_is_not_read(client: TestClient, docker: FakeDocker) -> None:
+    text = _panel(client, "services", host="t1", path="/etc/shadow")
+    assert "no such project" in text
+    assert not any("/etc/shadow" in c for c in docker.ran)
+    body = _press(client, "variables", "env_set", host="t1", path="/etc/x.yaml", key="A")
+    assert not body["ok"]
+
+
+def test_settings_of_a_service_are_changed_in_the_file(
+    client: TestClient, docker: FakeDocker
+) -> None:
+    _open_project(client)
+    plugin = _plugin(client)
+    plugin._tags["docker.io/library/nginx"] = (["1.27", "1.25"], datetime.now(UTC))
+    form = _panel(client, "service", **WHERE, service="web")
+    assert "1.27" in form and "Another" in form
+    body = _press(
+        client,
+        "service",
+        "edit",
+        **WHERE,
+        service="web",
+        image="nginx",
+        tag="1.27",
+        restart="unless-stopped",
+        container_name="",
+    )
+    assert body["ok"], body
+    text = docker.files["/opt/web/compose.yaml"]
+    assert "image: nginx:1.27   # pinned" in text and "restart: unless-stopped" in text
+    assert any("majakka-backup" in c for c in docker.ran)  # the old file is kept
+    body = _press(client, "ports", "edit", **WHERE, service="web", what="port_add", value="443:443")
+    assert body["ok"] and '"443:443"' in docker.files["/opt/web/compose.yaml"]
+    body = _press(client, "ports", "edit", **WHERE, service="web", what="port_add", value="nope")
+    assert not body["ok"] and "Not a port" in body["toast"]["message"]
+    docker.invalid = True
+    body = _press(
+        client, "mounts", "edit", **WHERE, service="web", what="volume_add", value="./a:/a"
+    )
+    assert not body["ok"] and "nothing was written" in body["toast"]["message"]
+    assert "./a:/a" not in docker.files["/opt/web/compose.yaml"]
+
+
+def test_variables_of_the_env_file(client: TestClient, docker: FakeDocker) -> None:
+    _open_project(client)
+    body = _press(
+        client, "variables", "env_set", **WHERE, file=".env", key="DB_PASSWORD", value="s3cr3t"
+    )
+    assert body["ok"], body
+    assert docker.files["/opt/web/.env"] == "TZ=UTC\nDB_PASSWORD=s3cr3t\n"
+    log = client.get("/logs", params={"kind": "activity"}).text
+    assert "s3cr3t" not in log
+    body = _press(client, "variables", "env_remove", **WHERE, file=".env", key="TZ")
+    assert body["ok"] and docker.files["/opt/web/.env"] == "DB_PASSWORD=s3cr3t\n"
+    body = _press(client, "variables", "env_set", **WHERE, file="../../etc/passwd", key="A")
+    assert not body["ok"]
+
+
+def test_the_standard_layout_is_shown_first_and_applied_on_request(
+    client: TestClient, docker: FakeDocker
+) -> None:
+    _open_project(client)
+    body = _press(client, "lint", "layout", **WHERE)
+    assert body["href"].startswith("/plugins/docker/pages/layout?")
+    shown = _panel(client, "layout", **WHERE)
+    assert "What changes" in shown and "Apply" in shown
+    hash_ = re.search(r"&#34;hash&#34;: &#34;([0-9a-f]+)&#34;", shown)
+    assert hash_, shown
+    body = _press(client, "layout", "apply_layout", **WHERE, hash="0" * 16)
+    assert not body["ok"] and "changed since" in body["toast"]["message"]
+    body = _press(client, "layout", "apply_layout", **WHERE, hash=hash_[1])
+    assert body["ok"], body
+    assert docker.files["/opt/web/compose.yaml"].startswith("# The web stack\nname: web\n")
+
+
+def test_buttons_start_jobs(client: TestClient, docker: FakeDocker) -> None:
+    body = _press(client, "containers", "stop", selected="web-web-1 on t1")
+    assert body["ok"] and body["toast"]["job"]
+    body = _press(client, "projects", "pull", **WHERE)
+    assert body["ok"]
+    body = _press(client, "project", "rename", **WHERE, name="shop", recreate="true")
+    assert body["ok"]
+    _settle(client)
+    ran = "\n".join(docker.ran)
+    assert "docker stop web-web-1" in ran
+    assert "docker compose -f /opt/web/compose.yaml -p web pull" in ran
+    assert "-p web down" in ran and "-p shop up -d" in ran
+    assert "\nname: shop\n" in docker.files["/opt/web/compose.yaml"]
+    body = _press(client, "containers", "logs", selected="scratch on t1")
+    assert body["ok"]
+    body = _press(client, "containers", "remove", selected="x; rm -rf / on t1")
+    assert not body["ok"]
+
+
+def test_readers_see_the_pages_but_cannot_change_anything(
+    client: TestClient, docker: FakeDocker
+) -> None:
+    from conftest import READER_PASSWORD, login
+
+    client.post("/logout", data={"csrf": csrf_from(client, "/hosts")})
+    login(client, "reader", READER_PASSWORD)
+    assert "web-web-1" in _panel(client, "containers")
+    data = {"csrf": csrf_from(client, "/hosts"), "params": json.dumps(WHERE)}
+    r = client.post("/dashboard/panels/docker/projects/actions/up", data=data)
+    assert r.status_code == 403

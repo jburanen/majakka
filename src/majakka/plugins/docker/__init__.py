@@ -1,0 +1,1040 @@
+"""Docker containers and compose projects on Linux hosts, over SSH.
+
+A core plugin: it ships with Majakka, and uses nothing but the public plugin API. It runs the
+docker CLI on the host, with sudo if the user cannot reach the Docker socket.
+
+Compose files are changed on the user's behalf, one setting at a time, with forms: the file is
+read again, the one change is made with ruamel.yaml so that comments and layout stay, compose
+checks the result, and only then is it written, next to a copy of the old file.
+
+The cache holds what the lists show: containers, and the name and services of each project. File
+contents and variables, which can be secrets, are kept in memory only.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import hashlib
+import posixpath
+import re
+import shlex
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+from majakka.core.models import Host
+from majakka.core.plugins import (
+    ActionResult,
+    ActionSpec,
+    FieldType,
+    InputField,
+    PageSpec,
+    PanelContent,
+    PanelSpec,
+    Plugin,
+    PluginContext,
+    PluginManifest,
+    PluginTier,
+    RefreshSpec,
+)
+
+from . import pages, registry
+from .compose import Compose, ComposeError, check_project_name, join_image
+from .envfile import EnvFile
+from .lint import findings, standardize
+from .state import (
+    DENIED,
+    HostState,
+    Project,
+    ProjectView,
+    describe,
+    env_files_command,
+    files,
+    files_command,
+    parse,
+    parse_project,
+    project_command,
+    read_command,
+    resolve,
+)
+
+# The Docker logo: a whale that carries containers. Outlines, in the colour of the text.
+ICON = (
+    '<path d="M2.5 12.5h17c.6-1.6 1.7-2.3 2.5-2.3-.2 1.2-.9 2.1-1.9 2.5'
+    '-1.4 4.6-5.3 7.3-10.4 7.3-4.1 0-6.8-2.9-7.2-7.5z"/>'
+    '<path d="M5 9.5h3v3H5zM8 9.5h3v3H8zM11 9.5h3v3h-3zM14 9.5h3v3h-3z'
+    'M8 6.5h3v3H8zM11 6.5h3v3h-3zM11 3.5h3v3h-3z"/>'
+)
+FOLDERS = "/opt, /srv"  # where to look for compose files until the user sets others
+MAX_WRITE = 96 * 1024  # bytes: a file goes to the host inside the command, which has a limit
+MAX_OUTPUT = 20_000
+BACKUP = ".majakka-backup"  # after the name of a file that Majakka changed: the old one
+VIEW_AGE = timedelta(minutes=10)  # read a project again when its page is opened after this
+TAGS_AGE = timedelta(hours=6)  # how long the tags of an image are good for
+TAGS_FAILED_AGE = timedelta(minutes=30)
+NAME = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$")  # of a container
+COMPOSE_FILE = re.compile(r"^/[^\x00-\x1f]{0,999}\.ya?ml$")
+_PROJECT = InputField(
+    name="project",
+    label="Compose file",
+    placeholder="/opt/stacks/web/compose.yaml",
+    required=True,
+    max_length=1000,
+    help="The path of the compose file of the project on the host.",
+)
+_CONTAINERS = InputField(
+    name="containers",
+    label="Containers",
+    placeholder="web, db",
+    required=True,
+    max_length=4000,
+    help="Names, separated by commas.",
+)
+
+
+def _action(
+    short_name: str,
+    name: str,
+    description: str,
+    *inputs: InputField,
+    workflow: bool = True,
+    timeout: int = 600,
+) -> ActionSpec:
+    return ActionSpec(
+        short_name=short_name,
+        name=name,
+        description=description,
+        uses_hosts=True,
+        workflow=workflow,
+        inputs=list(inputs),
+        timeout_seconds=timeout,
+    )
+
+
+def _inline(short_name: str, name: str) -> ActionSpec:
+    """Done right away by a button or form, not as a job: changes can carry values that must not
+    be kept, such as variables."""
+    return ActionSpec(short_name=short_name, name=name)
+
+
+def _panel(id: str, title: str, description: str, *actions: str, **more: Any) -> PanelSpec:
+    spec: dict[str, Any] = {
+        "width": 12,
+        "height": 6,
+        "min_width": 480,
+        "dashboard": False,
+        "refresh_seconds": 30,
+    } | more
+    return PanelSpec(id=id, title=title, description=description, actions=list(actions), **spec)
+
+
+_PROJECT_ACTIONS = ("up", "down", "restart", "pull", "read_project", "rename")
+_CONTAINER_ACTIONS = ("start", "stop", "restart_container", "remove", "logs")
+
+
+class DockerPlugin(Plugin):
+    manifest = PluginManifest(
+        id="docker",
+        short_name="docker",
+        long_name="Docker",
+        icon=ICON,
+        version="0.1.0",
+        author="Majakka contributors",
+        source_url="https://github.com/jburanen/majakka/tree/main/src/majakka/plugins/docker",
+        description="Control containers, and manage compose projects and their files, over SSH.",
+        tier=PluginTier.CORE,
+        api_version="7.16",
+        uses_hosts=True,
+        default_tag="docker",
+        refresh=RefreshSpec(action="read"),
+        sidebar=True,
+        settings=[
+            InputField(
+                name="folders",
+                category="Compose projects",
+                label="Folders with compose files",
+                default=FOLDERS,
+                max_length=2000,
+                help="Separated by commas. Majakka looks for compose.yaml and docker-compose.yml "
+                "up to three folders deep, next to the projects that Docker knows.",
+            )
+        ],
+        actions=[
+            _action(
+                "read",
+                "Read Docker containers and projects",
+                "Read the containers, and the compose projects and their files.",
+                timeout=300,
+            ),
+            _action(
+                "up",
+                "Start a compose project",
+                "docker compose up -d: create and start its containers, and recreate those that "
+                "changed.",
+                _PROJECT,
+                timeout=1800,
+            ),
+            _action(
+                "down",
+                "Stop a compose project",
+                "docker compose down: stop and remove its containers and networks. Volumes stay.",
+                _PROJECT,
+            ),
+            _action("restart", "Restart a compose project", "docker compose restart.", _PROJECT),
+            _action(
+                "pull",
+                "Update a compose project",
+                "Pull the images of its services, and recreate the containers whose image changed.",
+                _PROJECT,
+                timeout=3600,
+            ),
+            _action(
+                "rename",
+                "Rename a compose project",
+                "Write a new name to its compose file, and optionally recreate its containers "
+                "under it.",
+                _PROJECT,
+                InputField(name="name", label="New name", required=True, max_length=63),
+                InputField(
+                    name="recreate",
+                    label="Recreate the running containers under the new name",
+                    type=FieldType.BOOL,
+                    default=True,
+                ),
+                timeout=1800,
+            ),
+            _action("start", "Start Docker containers", "docker start.", _CONTAINERS),
+            _action("stop", "Stop Docker containers", "docker stop.", _CONTAINERS),
+            _action(
+                "restart_container", "Restart Docker containers", "docker restart.", _CONTAINERS
+            ),
+            _action(
+                "remove",
+                "Remove Docker containers",
+                "docker rm -f: stop them if they run, and remove them. Their volumes stay.",
+                _CONTAINERS,
+            ),
+            _action(
+                "logs",
+                "Show the log of a Docker container",
+                "The last lines that the container wrote.",
+                InputField(name="container", label="Container", required=True, max_length=128),
+                InputField(
+                    name="lines",
+                    label="Lines",
+                    type=FieldType.NUMBER,
+                    default=200,
+                    min=1,
+                    max=5000,
+                ),
+                workflow=False,
+                timeout=120,
+            ),
+            _action(
+                "prune",
+                "Remove unused Docker images",
+                "docker image prune: remove images that no container uses.",
+                InputField(
+                    name="all",
+                    label="Also tagged images, not only dangling ones",
+                    type=FieldType.BOOL,
+                    default=False,
+                ),
+            ),
+            _inline("read_project", "Read a compose project again"),
+            _inline("add_path", "Add a compose file"),
+            _inline("edit", "Change a compose file"),
+            _inline("env_set", "Set a variable in an env file"),
+            _inline("env_remove", "Remove a variable from an env file"),
+            _inline("layout", "See the standard layout of a compose file"),
+            _inline("apply_layout", "Write a compose file in the standard layout"),
+            _inline("back", "Go back to the project"),
+        ],
+        pages=[
+            PageSpec(id="project", title="Project", about="project"),
+            PageSpec(id="service", title="Service", about="service"),
+            PageSpec(id="layout", title="Standard layout", about="project"),
+        ],
+        panels=[
+            PanelSpec(
+                id="overview",
+                title="Docker",
+                description="How many containers run and are stopped, on how many hosts, and in "
+                "how many compose projects.",
+                min_width=320,
+                width=4,
+                height=2,
+                fit=True,
+                refresh_seconds=30,
+                actions=["read"],
+            ),
+            _panel(
+                "containers",
+                "Containers",
+                "Every container on every host, to start, stop, restart or remove.",
+                "read",
+                *_CONTAINER_ACTIONS,
+                height=7,
+                dashboard=True,
+            ),
+            _panel(
+                "projects",
+                "Compose projects",
+                "The compose projects of every host, to start, stop or update, and a link to the "
+                "page of each.",
+                "read",
+                "up",
+                "down",
+                "pull",
+                "add_path",
+                height=5,
+                dashboard=True,
+            ),
+            _panel(
+                "project",
+                "Project",
+                "The state of the project, its buttons, and its name.",
+                *_PROJECT_ACTIONS,
+                page="project",
+                height=4,
+                fit="height",
+            ),
+            _panel(
+                "services",
+                "Services",
+                "The services in the compose file, and what they depend on.",
+                page="project",
+                height=5,
+                fit="height",
+            ),
+            _panel(
+                "drift",
+                "Running vs compose file",
+                "What Docker runs next to what the compose file says, setting by setting.",
+                page="project",
+                height=5,
+            ),
+            _panel(
+                "lint",
+                "Best practice",
+                "What could be better in the compose file, and a standard layout to propose.",
+                "layout",
+                page="project",
+                width=6,
+                height=5,
+            ),
+            _panel(
+                "variables",
+                "Variables",
+                "The .env file of the project, and the env files of its services.",
+                "env_set",
+                "env_remove",
+                page="project",
+                refresh_seconds=None,  # changes only by what users do here
+                width=6,
+                height=5,
+            ),
+            _panel(
+                "service",
+                "Service",
+                "The image and tag, the restart policy and the container name.",
+                "edit",
+                page="service",
+                refresh_seconds=None,  # changes only by what users do here
+                width=6,
+                height=5,
+                fit="height",
+            ),
+            _panel(
+                "ports",
+                "Ports",
+                "The ports that the service publishes.",
+                "edit",
+                page="service",
+                refresh_seconds=None,  # changes only by what users do here
+                width=6,
+                height=4,
+                fit="height",
+            ),
+            _panel(
+                "mounts",
+                "Mounts",
+                "Folders of the host and volumes in the container.",
+                "edit",
+                page="service",
+                refresh_seconds=None,  # changes only by what users do here
+                width=6,
+                height=4,
+                fit="height",
+            ),
+            _panel(
+                "environment",
+                "Environment",
+                "The variables in the compose file for this service.",
+                "edit",
+                page="service",
+                refresh_seconds=None,  # changes only by what users do here
+                width=6,
+                height=4,
+                fit="height",
+            ),
+            _panel(
+                "layout",
+                "What would change",
+                "The compose file in the standard layout, line by line, to apply or keep as is.",
+                "apply_layout",
+                "back",
+                page="layout",
+                refresh_seconds=None,  # changes only by what users do here
+                height=10,
+            ),
+        ],
+    )
+
+    def __init__(self, ctx: PluginContext) -> None:
+        super().__init__(ctx)
+        self._states: dict[str, HostState] = {}  # by host id; a copy of the cache
+        self._views: dict[tuple[str, str], ProjectView] = {}  # (host id, path): memory only
+        self._reading: dict[tuple[str, str], asyncio.Task[None]] = {}
+        self._tags: dict[str, tuple[list[str], datetime]] = {}  # by repository
+        self._looking: dict[str, asyncio.Task[None]] = {}
+        self._sudo: dict[str, bool] = {}  # host id -> docker needs sudo there
+        self._locks: dict[str, asyncio.Lock] = {}
+        self._errors: dict[str, str] = {}  # host id -> why it could not be read
+
+    # ------------------------------------------------------------------ lifecycle
+    async def setup(self) -> None:
+        for key in await self.ctx.cache.keys():
+            kind, _, rest = key.partition(":")
+            entry = await self.ctx.cache.get(key)
+            if entry is None:
+                continue
+            try:
+                if kind == "state":
+                    self._states[rest] = HostState.model_validate(entry.value)
+                elif kind == "tags":
+                    at = datetime.fromisoformat(entry.value["at"])
+                    self._tags[rest] = ([str(t) for t in entry.value["tags"]], at)
+            except (ValueError, KeyError, TypeError):  # from another version of this plugin
+                await self.ctx.cache.delete(key)
+
+    async def teardown(self) -> None:
+        for task in [*self._reading.values(), *self._looking.values()]:
+            task.cancel()
+
+    # ------------------------------------------------------------------ hosts
+    def _hosts(self) -> list[Host]:
+        found = [h for h in self.ctx.hosts() if h.connection.transport == "ssh"]
+        return sorted(found, key=lambda h: h.name.lower())
+
+    def _host(self, host_id: str) -> Host | None:
+        return next((h for h in self._hosts() if h.id == host_id), None)
+
+    def _state(self, host: Host) -> HostState | None:
+        state = self._states.get(host.id)
+        return state if state and state.address == host.connection.address else None
+
+    def _known(self) -> list[tuple[Host, HostState | None]]:
+        return [(h, self._state(h)) for h in self._hosts()]
+
+    def _folders(self) -> list[str]:
+        text = str(self.ctx.settings().get("folders", FOLDERS) or "")
+        return [f.strip() for f in text.split(",") if f.strip().startswith("/")]
+
+    async def _added(self) -> dict[str, list[str]]:
+        entry = await self.ctx.store.get("paths")
+        value = entry.value if entry else {}
+        return {str(k): [str(p) for p in v] for k, v in value.items()} if value else {}
+
+    @asynccontextmanager
+    async def _connect(self, host: Host) -> AsyncIterator[Any]:
+        """One connection at a time to a host, so that a change never meets another."""
+        async with self._locks.setdefault(host.id, asyncio.Lock()):
+            async with await self.ctx.transports.open(host) as t:
+                yield t
+
+    async def _run(self, t: Any, host: Host, command: str, timeout: float = 120) -> Any:
+        """Run a command, with sudo where Docker or the file needs it."""
+        sudo = self._sudo.get(host.id, False)
+        result = await t.run(command, timeout=timeout, sudo=sudo)
+        if not sudo and DENIED in f"{result.stdout}\n{result.stderr}".lower():
+            again = await t.run(command, timeout=timeout, sudo=True)
+            if "docker" in f"{result.stdout}{result.stderr}".lower() and again.ok:
+                self._sudo[host.id] = True  # the socket: every docker command needs it
+            return again
+        return result
+
+    # ------------------------------------------------------------------ reading
+    async def _read(self, host: Host) -> HostState:
+        added = (await self._added()).get(host.id, [])
+        async with self._connect(host) as t:
+            result = await self._run(t, host, read_command(self._folders(), added), timeout=180)
+            state = parse(result.stdout, host.connection.address, datetime.now(UTC))
+            if state.projects:
+                paths = [p.path for p in state.projects]
+                texts = files((await self._run(t, host, files_command(paths), 180)).stdout)
+                for p in state.projects:
+                    describe(p, texts.get(p.path))
+        self._states[host.id] = state
+        self._errors.pop(host.id, None)
+        try:
+            await self.ctx.cache.set(f"state:{host.id}", state.model_dump(mode="json"))
+        except ValueError as exc:  # too large: it stays in memory
+            self.ctx.logger.warning("docker.not_cached", host=host.id, error=str(exc))
+        return state
+
+    async def _read_project(self, host: Host, project: Project) -> ProjectView:
+        async with self._connect(host) as t:
+            result = await self._run(t, host, project_command(project))
+            view = parse_project(result.stdout, project, datetime.now(UTC))
+            if view.compose and (paths := view.compose.env_files()):
+                command = env_files_command(project.directory, paths)
+                found = files((await self._run(t, host, command)).stdout)
+                for path in paths:
+                    if (text := found.get(resolve(project.directory, path))) is not None:
+                        try:
+                            view.env_files[path] = EnvFile(text)
+                        except ComposeError:
+                            continue
+        if view.text:
+            describe(project, view.text)
+        self._views[(host.id, project.path)] = view
+        return view
+
+    async def _read_project_later(self, host: Host, project: Project) -> None:
+        try:
+            await self._read_project(host, project)
+        except Exception as exc:  # noqa: BLE001 - shown on the page
+            self._views[(host.id, project.path)] = ProjectView(
+                project=project, read_at=datetime.now(UTC), error=_text(exc)
+            )
+        finally:
+            self._reading.pop((host.id, project.path), None)
+
+    def _view(self, host: Host, project: Project) -> ProjectView | None:
+        """What was read about a project, or None while it is read for the first time. An old
+        one is shown while it is read again."""
+        key = (host.id, project.path)
+        view = self._views.get(key)
+        old = view is None or datetime.now(UTC) - view.read_at > VIEW_AGE
+        if old and key not in self._reading:
+            self._reading[key] = asyncio.create_task(self._read_project_later(host, project))
+        return view
+
+    def _find(self, host_id: str, path: str) -> tuple[Host, Project] | None:
+        """A project that Majakka knows, by what came from the browser."""
+        host = self._host(host_id)
+        state = self._state(host) if host else None
+        project = state.project(path) if state else None
+        return (host, project) if host and project else None
+
+    # ------------------------------------------------------------------ tags
+    def _tags_of(self, image: str) -> list[str] | None:
+        """The tags of an image from its registry, or None while they are looked up."""
+        if not image or not registry.listed(image):
+            return []
+        repo = "/".join(registry.where(image))
+        found = self._tags.get(repo)
+        if found is not None:
+            tags, at = found
+            if datetime.now(UTC) - at < (TAGS_AGE if tags else TAGS_FAILED_AGE):
+                return tags
+        if repo not in self._looking:
+            self._looking[repo] = asyncio.create_task(self._look_up(repo, image))
+        return found[0] if found else None
+
+    async def _look_up(self, repo: str, image: str) -> None:
+        try:
+            tags = await registry.tags(self.ctx.transports.open_web_api, image)
+        except Exception as exc:  # noqa: BLE001 - users type the tag instead
+            self.ctx.logger.info("docker.no_tags", image=repo, error=_text(exc))
+            tags = []
+        finally:
+            self._looking.pop(repo, None)
+        now = datetime.now(UTC)
+        self._tags[repo] = (tags, now)
+        try:
+            await self.ctx.cache.set(f"tags:{repo}", {"tags": tags, "at": now.isoformat()})
+        except ValueError:
+            pass
+
+    # ------------------------------------------------------------------ writing
+    async def _cat(self, t: Any, host: Host, path: str) -> str | None:
+        """A file on the host, or None if it is not there."""
+        quoted = shlex.quote(path)
+        result = await self._run(
+            t, host, f"[ -e {quoted} ] || exit 4; base64 < {quoted} | tr -d '\\n'"
+        )
+        if result.exit_status == 4:
+            return None
+        if not result.ok:
+            raise ComposeError(f"Cannot read {path}: {result.stderr.strip()[:300]}")
+        try:
+            return base64.b64decode(result.stdout.strip(), validate=True).decode()
+        except ValueError as exc:
+            raise ComposeError(f"{path} is not a text file.") from exc
+
+    async def _write(
+        self, t: Any, host: Host, path: str, content: str, check: Project | None = None
+    ) -> None:
+        """Write a file: to a new file next to it first, which compose checks if ``check`` is the
+        project, and then over the old one, which is kept with BACKUP after its name. A new
+        file can only be read by its owner, as it may hold secrets."""
+        data = content.encode()
+        if len(data) > MAX_WRITE:
+            raise ComposeError(f"The file would be larger than {MAX_WRITE // 1024} KiB.")
+        quoted = shlex.quote(path)
+        directory = posixpath.dirname(path)
+        validate = ""
+        if check is not None:
+            given = [f"-f {'"$tmp"' if f == path else shlex.quote(f)}" for f in check.files]
+            name = f" -p {shlex.quote(check.run_name)}" if check.run_name else ""
+            validate = (
+                f"docker compose {' '.join(given)}{name} "
+                f"--project-directory {shlex.quote(directory)} config -q "
+                "|| { echo @@invalid; exit 3; }; "
+            )
+        script = (
+            "set -e; "
+            f"tmp=$(mktemp {shlex.quote(directory + '/.majakka-XXXXXX')}); "
+            "trap 'rm -f \"$tmp\"' EXIT; "
+            f'printf %s {base64.b64encode(data).decode()} | base64 -d > "$tmp"; '
+            f"{validate}"
+            f"if [ -e {quoted} ]; then cp -p {quoted} {shlex.quote(path + BACKUP)}; "
+            f"else (umask 077; : > {quoted}); fi; "
+            f'cat "$tmp" > {quoted}'
+        )
+        result = await self._run(t, host, script)
+        if "@@invalid" in result.stdout:
+            said = result.stderr.strip().replace(posixpath.basename(path), "")[:500]
+            raise ComposeError(
+                f"Compose does not accept this change, so nothing was written: {said}"
+            )
+        if not result.ok:
+            raise ComposeError(f"Cannot write {path}: {result.stderr.strip()[:300]}")
+
+    async def _change(
+        self,
+        host: Host,
+        project: Project,
+        change: Callable[[Compose], str],
+        expect: str = "",
+    ) -> ActionResult:
+        """Make one change to the compose file as it is now, and write it. ``expect``: the hash
+        of the file that the user saw, if the change is only right for that one."""
+        async with self._connect(host) as t:
+            text = await self._cat(t, host, project.path)
+            if text is None:
+                raise ComposeError(f"{project.path} is not there any more.")
+            if expect and _hash(text) != expect:
+                raise ComposeError("The file changed since you looked at it. Look again.")
+            compose = Compose(text)
+            done = change(compose)
+            new = compose.dump()
+            if new == text:
+                return ActionResult(message="Nothing to change.")
+            await self._write(t, host, project.path, new, check=project)
+        await self._read_project(host, project)
+        return ActionResult(message=done)
+
+    async def _change_env(
+        self, host: Host, project: Project, file: str, change: Callable[[EnvFile], str]
+    ) -> ActionResult:
+        view = self._views.get((host.id, project.path))
+        allowed = pages.env_choices(view) if view else {pages.DOTENV: ""}
+        if file not in allowed:
+            return ActionResult(ok=False, message="No such env file. Reload the page.")
+        name = ".env" if file == pages.DOTENV else file
+        path = resolve(project.directory, name)
+        async with self._connect(host) as t:
+            env = EnvFile(await self._cat(t, host, path) or "")
+            done = change(env)
+            await self._write(t, host, path, env.dump())
+        await self._read_project(host, project)
+        return ActionResult(message=f"{done} in {name}. Start (up) recreates what uses it.")
+
+    # ------------------------------------------------------------------ actions
+    async def run_action(
+        self, action: str, host: Host | None, inputs: dict[str, Any]
+    ) -> ActionResult:
+        assert host is not None  # all of them run on hosts
+        try:
+            if action == "read":
+                state = await self._read(host)
+                running = sum(c.running for c in state.containers)
+                return ActionResult(
+                    message=f"{len(state.containers)} container(s), {running} running, "
+                    f"{len(state.projects)} compose project(s)."
+                )
+            if action in ("up", "down", "restart", "pull", "rename"):
+                return await self._project_job(action, host, inputs)
+            if action in ("start", "stop", "restart_container", "remove"):
+                return await self._containers_job(action, host, inputs)
+            if action == "logs":
+                return await self._logs(host, inputs)
+            if action == "prune":
+                flag = " -a" if inputs.get("all") else ""
+                return await self._docker(
+                    host, f"docker image prune -f{flag}", "Removed unused images."
+                )
+        except (ComposeError, RuntimeError, ConnectionError, TimeoutError, OSError) as exc:
+            if action == "read":
+                self._errors[host.id] = _text(exc)
+            return ActionResult(ok=False, message=_text(exc))
+        raise ValueError(f"Unknown action: {action}")
+
+    async def _docker(
+        self, host: Host, command: str, done: str, timeout: float = 600
+    ) -> ActionResult:
+        async with self._connect(host) as t:
+            result = await self._run(t, host, f"{command} 2>&1", timeout=timeout)
+        output = result.stdout[-MAX_OUTPUT:]
+        for key in [k for k in self._views if k[0] == host.id]:
+            del self._views[key]  # what runs changed: the pages read it again
+        try:
+            await self._read(host)
+        except Exception as exc:  # noqa: BLE001 - what was done still counts
+            self.ctx.logger.info("docker.not_read", host=host.id, error=_text(exc))
+        if not result.ok:
+            last = output.strip().splitlines()[-1:] or ["no answer"]
+            return ActionResult(
+                ok=False, message=f"It did not work: {last[0][:300]}", output=output
+            )
+        return ActionResult(message=done, output=output)
+
+    async def _project(self, host: Host, path: str) -> Project:
+        if not COMPOSE_FILE.match(path):
+            raise ComposeError(f"Not the path of a compose file: {path[:100]!r}.")
+        state = self._state(host) or await self._read(host)
+        project = state.project(path)
+        if project is None:  # not found yet, such as a step of a workflow: read it now
+            project = Project(path=path, files=[path])
+            async with self._connect(host) as t:
+                describe(project, await self._cat(t, host, path))
+            if project.error:
+                raise ComposeError(f"{path}: {project.error}")
+        return project
+
+    async def _project_job(self, action: str, host: Host, inputs: dict[str, Any]) -> ActionResult:
+        project = await self._project(host, str(inputs.get("project", "")))
+        compose = f"docker compose {project.compose_args()}"
+        self._views.pop((host.id, project.path), None)
+        if action == "up":
+            return await self._docker(host, f"{compose} up -d", f"Started {project.title}.", 1800)
+        if action == "down":
+            return await self._docker(host, f"{compose} down", f"Stopped {project.title}.")
+        if action == "restart":
+            return await self._docker(host, f"{compose} restart", f"Restarted {project.title}.")
+        if action == "pull":
+            command = f"{compose} pull && {compose} up -d"
+            return await self._docker(host, command, f"Updated {project.title}.", 3600)
+        return await self._rename(
+            host, project, str(inputs.get("name", "")), bool(inputs.get("recreate"))
+        )
+
+    async def _rename(
+        self, host: Host, project: Project, name: str, recreate: bool
+    ) -> ActionResult:
+        name = check_project_name(name)
+        old = f"docker compose {project.compose_args()}"
+        state = self._state(host)
+        running = bool(state and any(c.running for c in state.containers_of(project)))
+        recreate = recreate and running
+        if recreate:
+            stopped = await self._docker(host, f"{old} down", "Stopped.")
+            if not stopped.ok:
+                return stopped
+        renamed = Project(path=project.path, files=project.files, name=name)
+        try:
+            await self._change(host, renamed, lambda c: _set_name(c, name))
+        except ComposeError:
+            if recreate:  # bring it back as it was
+                await self._docker(host, f"{old} up -d", "Started again.")
+            raise
+        if recreate:
+            new = f"docker compose {renamed.compose_args()}"
+            started = await self._docker(
+                host, f"{new} up -d", f"Renamed {project.title} to {name}."
+            )
+            return started
+        await self._read(host)
+        note = f" It runs as {project.docker_name} until it is recreated." if running else ""
+        return ActionResult(message=f"Renamed {project.title} to {name}.{note}")
+
+    async def _containers_job(
+        self, action: str, host: Host, inputs: dict[str, Any]
+    ) -> ActionResult:
+        names = [n.strip() for n in str(inputs.get("containers", "")).split(",") if n.strip()]
+        if not names or not all(NAME.match(n) for n in names):
+            return ActionResult(ok=False, message="Give the names of containers.")
+        verb, done = {
+            "start": ("start", "Started"),
+            "stop": ("stop", "Stopped"),
+            "restart_container": ("restart", "Restarted"),
+            "remove": ("rm -f", "Removed"),
+        }[action]
+        command = f"docker {verb} {' '.join(shlex.quote(n) for n in names)}"
+        return await self._docker(host, command, f"{done} {', '.join(names)}.")
+
+    async def _logs(self, host: Host, inputs: dict[str, Any]) -> ActionResult:
+        name = str(inputs.get("container", ""))
+        if not NAME.match(name):
+            return ActionResult(ok=False, message="Give the name of a container.")
+        lines = max(1, min(5000, int(inputs.get("lines", 200))))
+        command = f"docker logs --tail {lines} --timestamps {shlex.quote(name)} 2>&1"
+        async with self._connect(host) as t:
+            result = await self._run(t, host, command, timeout=60)
+        output = result.stdout[-MAX_OUTPUT:]
+        if not result.ok:
+            return ActionResult(ok=False, message=output.strip()[:300] or "No log.")
+        return ActionResult(message=f"The last {lines} lines of {name}.", output=output)
+
+    # ------------------------------------------------------------------ panels
+    async def panel_view(self, panel_id: str, view: dict[str, str]) -> PanelContent:
+        known = self._known()
+        if not known:
+            return pages.no_hosts()
+        if panel_id == "overview":
+            return pages.overview(known, self._errors)
+        if panel_id == "containers":
+            return pages.containers(known, self._errors, view.get("only", ""))
+        if panel_id == "projects":
+            return pages.projects(known, self._errors)
+        found = self._find(view.get("host", ""), view.get("path", ""))
+        if found is None:
+            return pages.message("There is no such project here. Go back to Docker and read again.")
+        host, project = found
+        state = self._state(host)
+        project_view = self._view(host, project)
+        if state is None or project_view is None:
+            return pages.reading()
+        service = view.get("service", "")
+        if panel_id == "project":
+            return pages.summary(host, project, project_view, state)
+        if panel_id == "services":
+            return pages.services(host, project, project_view)
+        if panel_id == "drift":
+            return pages.drift(project_view, view.get("everything") == "true")
+        if panel_id == "lint":
+            if project_view.compose is None:
+                return pages.lint(host, project, project_view, [])
+            found_ = findings(project_view.compose, running_name=project.docker_name)
+            return pages.lint(host, project, project_view, found_)
+        if panel_id == "variables":
+            return pages.env(host, project, project_view, view.get("file", ""))
+        if panel_id == "service":
+            image = ""
+            if project_view.compose and service in project_view.compose.service_names:
+                image = project_view.compose.service(service).image
+            return pages.service(host, project, project_view, service, self._tags_of(image))
+        if panel_id == "ports":
+            return pages.ports(host, project, project_view, service)
+        if panel_id == "mounts":
+            return pages.mounts(host, project, project_view, service)
+        if panel_id == "environment":
+            return pages.environment(host, project, project_view, service)
+        if panel_id == "layout":
+            if project_view.compose is None:
+                return pages.message(project_view.error or "The file cannot be read.")
+            new, changes = standardize(project_view.compose, project.run_name)
+            return pages.layout(
+                host, project, project_view.text, new.dump(), changes, _hash(project_view.text)
+            )
+        raise NotImplementedError(panel_id)
+
+    async def panel_action(
+        self, panel_id: str, action: str, params: dict[str, str]
+    ) -> ActionResult:
+        try:
+            return await self._panel_action(action, params)
+        except ComposeError as exc:
+            return ActionResult(ok=False, message=str(exc), persistent=True)
+        except (RuntimeError, ConnectionError, TimeoutError, OSError) as exc:
+            return ActionResult(ok=False, message=_text(exc), persistent=True)
+
+    async def _panel_action(self, action: str, params: dict[str, str]) -> ActionResult:
+        if action == "read":
+            job = await self.ctx.start_job("read", self._hosts(), {})
+            return ActionResult(message="Reading Docker…", job_id=job)
+        if action in _CONTAINER_ACTIONS:
+            return await self._press_containers(action, params.get("selected", ""))
+        if action == "add_path":
+            return await self._add_path(params.get("host", ""), params.get("path", "").strip())
+        found = self._find(params.get("host", ""), params.get("path", ""))
+        if found is None:
+            return ActionResult(ok=False, message="There is no such project. Reload the page.")
+        host, project = found
+        if action in ("up", "down", "restart", "pull"):
+            job = await self.ctx.start_job(action, [host], {"project": project.path})
+            verb = {"up": "Starting", "down": "Stopping", "restart": "Restarting"}
+            return ActionResult(
+                message=f"{verb.get(action, 'Updating')} {project.title}…", job_id=job
+            )
+        if action == "rename":
+            name = check_project_name(params.get("name", ""))
+            inputs = {
+                "project": project.path,
+                "name": name,
+                "recreate": params.get("recreate") == "true",
+            }
+            job = await self.ctx.start_job("rename", [host], inputs)
+            return ActionResult(message=f"Renaming {project.title} to {name}…", job_id=job)
+        if action == "read_project":
+            await self._read_project(host, project)
+            return ActionResult(message=f"Read {project.title} again.")
+        if action == "back":
+            return ActionResult(message=project.title, href=pages.project_href(host, project))
+        if action == "layout":
+            return ActionResult(
+                message="The standard layout, to look at first.",
+                href=pages.layout_href(host, project),
+            )
+        if action == "apply_layout":
+            return await self._apply_layout(host, project, params.get("hash", ""))
+        if action == "edit":
+            return await self._edit(host, project, params)
+        if action in ("env_set", "env_remove"):
+            return await self._edit_env(host, project, action, params)
+        raise NotImplementedError(action)
+
+    async def _press_containers(self, action: str, selected: str) -> ActionResult:
+        chosen: dict[str, list[str]] = {}
+        for line in selected.splitlines():
+            name, on, host_id = line.rpartition(pages.ON)
+            if not on or not NAME.match(name) or self._host(host_id) is None:
+                return ActionResult(ok=False, message="No such container. Reload the page.")
+            chosen.setdefault(host_id, []).append(name)
+        if not chosen:
+            return ActionResult(ok=False, message="Choose at least one container.")
+        if action == "logs":
+            host_id, (name, *_) = next(iter(chosen.items()))
+            host = self._host(host_id)
+            assert host is not None
+            job = await self.ctx.start_job("logs", [host], {"container": name, "lines": 200})
+            return ActionResult(message=f"The log of {name}: see the job.", job_id=job)
+        jobs = []
+        for host_id, names in chosen.items():
+            host = self._host(host_id)
+            assert host is not None
+            jobs.append(await self.ctx.start_job(action, [host], {"containers": ",".join(names)}))
+        count = sum(len(n) for n in chosen.values())
+        verb = {"start": "Starting", "stop": "Stopping", "restart_container": "Restarting"}
+        message = f"{verb.get(action, 'Removing')} {count} container(s)…"
+        return ActionResult(message=message, job_id=jobs[0] if len(jobs) == 1 else None)
+
+    async def _add_path(self, host_id: str, path: str) -> ActionResult:
+        host = self._host(host_id)
+        if host is None:
+            return ActionResult(ok=False, message="No such host. Reload the page.")
+        if not COMPOSE_FILE.match(path) or "/../" in path:
+            return ActionResult(
+                ok=False, message="Give the full path of a compose file, ending in .yaml or .yml."
+            )
+        added = await self._added()
+        paths = added.get(host.id, [])
+        if path not in paths:
+            added[host.id] = [*paths, path][-100:]
+            await self.ctx.store.set("paths", added)
+        job = await self.ctx.start_job("read", [host], {})
+        return ActionResult(message=f"Added {path}. Reading {host.name}…", job_id=job)
+
+    async def _apply_layout(self, host: Host, project: Project, shown: str) -> ActionResult:
+        def change(compose: Compose) -> str:
+            new, _changes = standardize(compose, project.run_name)
+            compose.data = new.data
+            compose._indent = new._indent
+            return "Wrote the file in the standard layout. The old one is next to it."
+
+        result = await self._change(host, project, change, expect=shown)
+        return ActionResult(
+            ok=result.ok, message=result.message, href=pages.project_href(host, project)
+        )
+
+    async def _edit(self, host: Host, project: Project, params: dict[str, str]) -> ActionResult:
+        service = params.get("service", "")
+        what = params.get("what", "")
+        value = params.get("value", "").strip()
+
+        def change(c: Compose) -> str:
+            if what == "port_add":
+                c.add_port(service, value)
+                return f"Added the port {value} to {service}."
+            if what == "port_remove":
+                c.remove_port(service, value)
+                return f"Removed the port {value} from {service}."
+            if what == "volume_add":
+                c.add_volume(service, value)
+                return f"Added the mount {value} to {service}."
+            if what == "volume_remove":
+                c.remove_volume(service, value)
+                return f"Removed the mount {value} from {service}."
+            if what == "env_set":
+                c.set_env(service, params.get("key", ""), params.get("value", ""))
+                return f"Set {params.get('key', '').strip()} for {service}."
+            if what == "env_remove":
+                c.remove_env(service, params.get("key", ""))
+                return f"Removed {params.get('key', '')} from {service}."
+            if what:
+                raise ComposeError("Unknown change. Reload the page.")
+            return _save_service(c, service, params)
+
+        result = await self._change(host, project, change)
+        if result.ok and result.message != "Nothing to change.":
+            result = ActionResult(message=f"{result.message} Start (up) applies it.")
+        return result
+
+    async def _edit_env(
+        self, host: Host, project: Project, action: str, params: dict[str, str]
+    ) -> ActionResult:
+        key = params.get("key", "").strip()
+
+        def change(env: EnvFile) -> str:
+            if action == "env_set":
+                env.set(key, params.get("value", ""))
+                return f"Set {key}"
+            env.remove(key)
+            return f"Removed {key}"
+
+        return await self._change_env(host, project, params.get("file", pages.DOTENV), change)
+
+
+PLUGIN = DockerPlugin
+
+
+def _save_service(c: Compose, service: str, params: dict[str, str]) -> str:
+    """The form of a service: the image and tag, the restart policy and the container name."""
+    current = c.service(service).image
+    repo = params.get("image", "").strip()
+    tag = params.get("tag", "").strip()
+    if tag == pages.OTHER:
+        tag = params.get("other_tag", "").strip()
+    if repo:
+        # A digest alone follows an @; a tag, also one with its digest, follows a colon.
+        image = f"{repo}@{tag}" if tag.startswith("sha256:") else join_image(repo, tag)
+        if image != current:
+            c.set_image(service, image)
+    elif current:
+        raise ComposeError("Give an image.")
+    for key in ("restart", "container_name"):
+        if key in params:
+            c.set_value(service, key, params[key])
+    return f"Saved {service}."
+
+
+def _set_name(c: Compose, name: str) -> str:
+    c.set_name(name)
+    return f"Renamed to {name}."
+
+
+def _hash(text: str) -> str:
+    return hashlib.sha256(text.encode()).hexdigest()[:16]
+
+
+def _text(exc: BaseException) -> str:
+    if isinstance(exc, TimeoutError):
+        return "The host did not answer in time."
+    if isinstance(exc, ComposeError | RuntimeError | ConnectionError | OSError | ValueError):
+        return str(exc) or type(exc).__name__
+    return f"Something went wrong ({type(exc).__name__})."

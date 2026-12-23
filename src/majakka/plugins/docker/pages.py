@@ -1,0 +1,876 @@
+"""The contents of the plugin's panels, made from what was read before. Nothing here connects."""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from typing import Any
+from urllib.parse import urlencode
+
+from majakka.core.models import HealthStatus, Host
+from majakka.core.plugins import (
+    Block,
+    Button,
+    Buttons,
+    Cell,
+    Diagram,
+    Edge,
+    FieldType,
+    Filters,
+    Form,
+    InputField,
+    Node,
+    PanelContent,
+    Stat,
+    Stats,
+    Table,
+    Text,
+)
+
+from .compose import RESTART, Service, split_image
+from .envfile import EnvFile, masked
+from .lint import Finding, Level, line_changes
+from .state import Container, HostState, Project, ProjectView, differences
+
+ON = " on "  # between a container and the id of its host, in what a user selects
+OTHER = "_other"  # the choice of a tag that is not in the list
+DOTENV = ".env"
+Known = Sequence[tuple[Host, HostState | None]]
+Row = list[Cell | Button | str]
+OK, WARNING, CRITICAL, UNKNOWN = (
+    HealthStatus.OK,
+    HealthStatus.WARNING,
+    HealthStatus.CRITICAL,
+    HealthStatus.UNKNOWN,
+)
+_LEVELS = {
+    Level.WARNING: (WARNING, "Warning"),
+    Level.ADVICE: (UNKNOWN, "Advice"),
+    Level.LAYOUT: (OK, "Layout"),
+}
+
+
+def _page(page: str, **values: str) -> str:
+    return f"/plugins/docker/pages/{page}?{urlencode(values)}"
+
+
+def project_href(host: Host, project: Project) -> str:
+    return _page("project", host=host.id, path=project.path, project=project.title)
+
+
+def service_href(host: Host, project: Project, service: str) -> str:
+    return _page("service", host=host.id, path=project.path, service=service)
+
+
+def layout_href(host: Host, project: Project) -> str:
+    return _page("layout", host=host.id, path=project.path, project=project.title)
+
+
+def no_hosts() -> PanelContent:
+    text = "No hosts to show. Choose this plugin on a Linux host with Docker, or give it the tag."
+    return PanelContent(blocks=[Text(text=text)])
+
+
+def message(text: str, status: HealthStatus | None = None) -> PanelContent:
+    return PanelContent(blocks=[Text(text=text, status=status)])
+
+
+def reading(what: str = "the project") -> PanelContent:
+    return PanelContent(blocks=[Text(text=f"Reading {what}…", hint=True)], reload_seconds=2)
+
+
+def _state_status(c: Container) -> HealthStatus:
+    if c.running:
+        return CRITICAL if "unhealthy" in c.status else OK
+    if c.state in ("restarting", "dead") or (c.state == "exited" and "(0)" not in c.status):
+        return CRITICAL
+    return UNKNOWN
+
+
+def _refresh(known: Known) -> Button:
+    times = [s.read_at for _, s in known if s]
+    return Button(action="read", label="Read again", icon="refresh", last=min(times, default=None))
+
+
+def _problems(known: Known, errors: dict[str, str]) -> list[Block]:
+    blocks: list[Block] = []
+    for host, state in known:
+        if error := errors.get(host.id):
+            blocks.append(Text(text=f"{host.name}: {error}", status=CRITICAL))
+        elif state is None:
+            blocks.append(Text(text=f"{host.name}: not read yet.", status=UNKNOWN))
+    return blocks
+
+
+# ------------------------------------------------------------------ the main page
+def overview(known: Known, errors: dict[str, str]) -> PanelContent:
+    states = [s for _, s in known if s]
+    containers = [c for s in states for c in s.containers]
+    running = sum(c.running for c in containers)
+    failing = sum(_state_status(c) is CRITICAL for c in containers)
+    projects = sum(len(s.projects) for s in states)
+    stats = [
+        Stat(label="Hosts", value=len(known)),
+        Stat(label="Running", value=running, status=OK if running else None),
+        Stat(label="Stopped", value=len(containers) - running),
+        Stat(label="Projects", value=projects),
+    ]
+    if failing:
+        stats.append(Stat(label="Failing", value=failing, status=CRITICAL))
+    blocks: list[Block] = [Stats(items=stats), *_problems(known, errors)]
+    blocks.append(Buttons(items=[_refresh(known)]))
+    return PanelContent(blocks=blocks)
+
+
+def containers(known: Known, errors: dict[str, str], only: str) -> PanelContent:
+    rows: list[Row] = []
+    keys: list[str] = []
+    stopped: list[str] = []
+    for host, state in known:
+        if state is None:
+            continue
+        for c in state.containers:
+            if (only == "running" and not c.running) or (only == "standalone" and c.project):
+                continue
+            key = f"{c.name}{ON}{host.id}"
+            project = state.project_of(c)
+            rows.append(
+                [
+                    Cell(text=c.status or c.state, status=_state_status(c), dot=True),
+                    Cell(text=c.name, hint=c.service if c.service and c.service != c.name else ""),
+                    c.image,
+                    c.ports,
+                    Cell(text=project.title, href=project_href(host, project))
+                    if project
+                    else Cell(text=c.project or "-", muted=not c.project),
+                    host.name,
+                    Button(
+                        action="stop" if c.running else "start",
+                        label="Stop" if c.running else "Start",
+                        icon="power",
+                        on=c.running,
+                        params={"selected": key},
+                        confirm=f"Stop {c.name}?" if c.running else "",
+                    ),
+                    Button(
+                        action="restart_container",
+                        label="Restart",
+                        icon="restart",
+                        params={"selected": key},
+                    ),
+                    Button(action="logs", label="Logs", icon="search", params={"selected": key}),
+                ]
+            )
+            keys.append(key)
+            if not c.running:
+                stopped.append(key)
+    blocks: list[Block] = [*_problems(known, errors)]
+    blocks.append(
+        Filters(
+            fields=[
+                InputField(
+                    name="only",
+                    label="Show",
+                    type=FieldType.SELECT,
+                    choices={
+                        "": "All containers",
+                        "running": "Running",
+                        "standalone": "Not in a project",
+                    },
+                    default=only,
+                    narrow=True,
+                )
+            ]
+        )
+    )
+    blocks.append(
+        Table(
+            columns=["", "Container", "Image", "Ports", "Project", "Host", "", "", ""],
+            fixed=["Host"],
+            rows=rows,
+            keys=keys,
+            search=True,
+            page_size=50,
+            empty="No containers.",
+            tools=[_refresh(known)],
+            select=[
+                Button(action="start", label="Start", icon="run"),
+                Button(action="stop", label="Stop", icon="stop", confirm="Stop these containers?"),
+                Button(action="restart_container", label="Restart", icon="restart"),
+                Button(
+                    action="remove",
+                    label="Remove",
+                    icon="delete",
+                    danger=True,
+                    confirm="Remove these containers? Their volumes stay. Running ones are "
+                    "stopped first.",
+                ),
+            ],
+        )
+    )
+    return PanelContent(blocks=blocks)
+
+
+def _project_status(project: Project, state: HostState) -> Cell:
+    running = [c for c in state.containers_of(project) if c.running]
+    total = len(state.containers_of(project))
+    if project.error:
+        return Cell(text=project.error, status=CRITICAL, dot=True)
+    if not total:
+        return Cell(text="Not running", status=UNKNOWN, dot=True)
+    status = OK if len(running) == total else WARNING if running else UNKNOWN
+    return Cell(text=f"{len(running)} of {total} running", status=status, dot=True)
+
+
+def projects(known: Known, errors: dict[str, str]) -> PanelContent:
+    rows: list[Row] = []
+    for host, state in known:
+        if state is None:
+            continue
+        for p in state.projects:
+            params = {"host": host.id, "path": p.path}
+            running = any(c.running for c in state.containers_of(p))
+            rows.append(
+                [
+                    _project_status(p, state),
+                    Cell(
+                        text=p.title,
+                        href=project_href(host, p),
+                        hint=f"runs as {p.docker_name}"
+                        if p.docker_name and p.docker_name != p.title
+                        else "",
+                    ),
+                    ", ".join(p.services) or "-",
+                    Cell(text=p.path, muted=True),
+                    host.name,
+                    Button(
+                        action="down" if running else "up",
+                        label="Stop and remove the containers (down)" if running else "Start (up)",
+                        icon="power",
+                        on=running,
+                        params=params,
+                        confirm=f"Stop and remove the containers of {p.title}?" if running else "",
+                    ),
+                    Button(
+                        action="pull",
+                        label="Pull new images and recreate what changed",
+                        icon="upgrade",
+                        params=params,
+                        confirm=f"Pull the images of {p.title} and recreate its containers?",
+                    ),
+                ]
+            )
+    blocks: list[Block] = [
+        Table(
+            columns=["", "Project", "Services", "Compose file", "Host", "", ""],
+            fixed=["Host"],
+            hidden=["Compose file"],
+            rows=rows,
+            search=True,
+            page_size=50,
+            empty="No compose projects. Docker knows none, and none are in the folders in the "
+            "settings of the plugin.",
+            tools=[_refresh(known)],
+        )
+    ]
+    hosts = {h.id: h.name for h, _ in known}
+    if hosts:
+        blocks.append(
+            Form(
+                fields=[
+                    InputField(
+                        name="host",
+                        label="Host",
+                        type=FieldType.SELECT,
+                        choices=hosts,
+                        default=next(iter(hosts)),
+                        narrow=True,
+                    ),
+                    InputField(
+                        name="path",
+                        label="Add a compose file",
+                        placeholder="/opt/stacks/web/compose.yaml",
+                        max_length=1000,
+                        required=True,
+                    ),
+                ],
+                button=Button(action="add_path", label="Add", icon="add"),
+            )
+        )
+    return PanelContent(blocks=blocks)
+
+
+# ------------------------------------------------------------------ the page of a project
+def summary(host: Host, project: Project, view: ProjectView, state: HostState) -> PanelContent:
+    params = {"host": host.id, "path": project.path}
+    running = [c for c in state.containers_of(project) if c.running]
+    stats = [
+        Stat(label="Services", value=len(project.services)),
+        Stat(
+            label="Running",
+            value=f"{len(running)} of {len(state.containers_of(project))}",
+            status=OK if running else None,
+        ),
+        Stat(label="Runs as", value=project.docker_name or "-", note="in Docker"),
+    ]
+    blocks: list[Block] = [Stats(items=stats)]
+    blocks.append(Text(text=f"{project.path} on {host.name}", hint=True))
+    if len(project.files) > 1:
+        others = ", ".join(project.files[1:])
+        blocks.append(Text(text=f"Also uses {others}. Changes go to the first file.", hint=True))
+    if view.error:
+        blocks.append(Text(text=view.error, status=CRITICAL))
+    if view.config_error:
+        blocks.append(Text(text=f"docker compose config: {view.config_error}", status=WARNING))
+    up_label = "Start, and recreate what changed (up)"
+    blocks.append(
+        Buttons(
+            items=[
+                Button(action="up", label=up_label, icon="run", params=params),
+                Button(action="restart", label="Restart", icon="restart", params=params),
+                Button(
+                    action="pull",
+                    label="Pull new images and recreate what changed",
+                    icon="upgrade",
+                    params=params,
+                    confirm=f"Pull the images of {project.title} and recreate its containers?",
+                ),
+                Button(
+                    action="down",
+                    label="Stop and remove the containers (down)",
+                    icon="stop",
+                    params=params,
+                    confirm=f"Stop and remove the containers of {project.title}? Volumes stay.",
+                ),
+                Button(
+                    action="read_project",
+                    label="Read again",
+                    icon="refresh",
+                    params=params,
+                    last=view.read_at,
+                ),
+            ]
+        )
+    )
+    if view.compose:
+        rename = [
+            InputField(
+                name="name",
+                label="Project name",
+                default=project.name,
+                max_length=63,
+                required=True,
+                help="Written to the compose file as its name."
+                + ("" if project.named else " The file has none: this is its first service."),
+            )
+        ]
+        if running:
+            rename.append(
+                InputField(
+                    name="recreate",
+                    label="Recreate the running containers under the new name",
+                    type=FieldType.BOOL,
+                    default=True,
+                )
+            )
+        blocks.append(
+            Form(
+                fields=rename,
+                button=Button(
+                    action="rename",
+                    label="Rename",
+                    params=params,
+                    confirm="Rename the project? With recreate, its containers are stopped and "
+                    "started again.",
+                ),
+            )
+        )
+    return PanelContent(blocks=blocks, title=f"Project {project.title}")
+
+
+def _running_of(view: ProjectView, service: str) -> list[dict[str, Any]]:
+    found = []
+    for c in view.containers:
+        labels = (c.get("Config") or {}).get("Labels") or {}
+        if labels.get("com.docker.compose.service") == service:
+            found.append(c)
+    return found
+
+
+def _service_status(view: ProjectView, service: str) -> HealthStatus:
+    found = _running_of(view, service)
+    if not found:
+        return UNKNOWN
+    states = {str((c.get("State") or {}).get("Status", "")) for c in found}
+    return OK if states == {"running"} else WARNING if "running" in states else CRITICAL
+
+
+def services(host: Host, project: Project, view: ProjectView) -> PanelContent:
+    if view.compose is None:
+        return message(view.error or "The compose file cannot be read.", CRITICAL)
+    all_services = list(view.compose.all_services())
+    nodes = [
+        Node(id=s.name, label=_image_label(s), status=_service_status(view, s.name))
+        for s in all_services
+    ]
+    edges = [
+        Edge(source=d, target=s.name)
+        for s in all_services
+        for d in s.depends_on
+        if d in view.compose.service_names
+    ]
+    rows: list[Row] = [
+        [
+            Cell(text=_state_text(view, s.name), status=_service_status(view, s.name), dot=True),
+            Cell(text=s.name, href=service_href(host, project, s.name)),
+            s.image or ("build" if s.build else "-"),
+            ", ".join(s.ports) or "-",
+            str(len(s.volumes)),
+            str(len(s.environment)),
+            RESTART.get(s.restart, s.restart) if s.restart else "-",
+        ]
+        for s in all_services
+    ]
+    blocks: list[Block] = []
+    if len(nodes) > 1:
+        blocks.append(Diagram(title="Services, and what they depend on", nodes=nodes, edges=edges))
+    blocks.append(
+        Table(
+            columns=["", "Service", "Image", "Ports", "Mounts", "Variables", "Restart"],
+            fixed=["Mounts", "Variables", "Restart"],
+            rows=rows,
+        )
+    )
+    extra = [f"{k}: {', '.join(view.compose.top(k))}" for k in ("networks", "volumes", "secrets")]
+    extra = [e for e in extra if not e.endswith(": ")]
+    if extra:
+        blocks.append(Text(text=". ".join(extra) + ".", hint=True))
+    return PanelContent(blocks=blocks)
+
+
+def _image_label(s: Service) -> str:
+    if not s.image:
+        return s.name
+    repo, tag, _ = split_image(s.image)
+    return f"{s.name} · {repo.rsplit('/', 1)[-1]}:{tag or 'latest'}"
+
+
+def _state_text(view: ProjectView, service: str) -> str:
+    found = _running_of(view, service)
+    if not found:
+        return "Not created"
+    states = [str((c.get("State") or {}).get("Status", "")) for c in found]
+    return ", ".join(sorted(set(states)))
+
+
+def drift(view: ProjectView, everything: bool) -> PanelContent:
+    if not view.config:
+        text = view.config_error or "docker compose config did not answer."
+        return message(f"Cannot compare: {text}", WARNING)
+    rows = differences(view)
+    if not view.project.docker_name:
+        return message("The project has not been started: there is nothing to compare.")
+    shown = rows if everything else [r for r in rows if not r.same]
+    table_rows: list[Row] = [
+        [
+            Cell(
+                text="The same" if r.same else "Different",
+                status=OK if r.same else WARNING,
+                dot=True,
+            ),
+            r.service,
+            r.setting,
+            r.compose,
+            r.running,
+        ]
+        for r in shown
+    ]
+    different = sum(not r.same for r in rows)
+    blocks: list[Block] = [
+        Filters(
+            fields=[
+                InputField(
+                    name="everything",
+                    label="Show what is the same",
+                    type=FieldType.BOOL,
+                    default=everything,
+                )
+            ],
+            buttons=True,
+        ),
+        Text(
+            text=f"{different} difference(s) between the file and what runs."
+            if different
+            else "What runs is as the file says.",
+            status=WARNING if different else OK,
+        ),
+    ]
+    if table_rows:
+        blocks.append(
+            Table(
+                columns=["", "Service", "Setting", "Compose file", "Running"],
+                fixed=["Service"],
+                rows=table_rows,
+                search=True,
+                page_size=50,
+            )
+        )
+    return PanelContent(blocks=blocks)
+
+
+def lint(host: Host, project: Project, view: ProjectView, found: list[Finding]) -> PanelContent:
+    if view.compose is None:
+        return message(view.error or "The compose file cannot be read.", CRITICAL)
+    rows: list[Row] = [
+        [
+            Cell(text=_LEVELS[f.level][1], status=_LEVELS[f.level][0], icon=True),
+            Cell(text=f.service, href=service_href(host, project, f.service)) if f.service else "-",
+            f.text,
+        ]
+        for f in sorted(found, key=lambda f: list(Level).index(f.level))
+    ]
+    blocks: list[Block] = []
+    if rows:
+        blocks.append(Table(columns=["", "Service", "Finding"], fixed=["Service"], rows=rows))
+    else:
+        blocks.append(Text(text="The file follows best practice.", status=OK))
+    if any(f.level is Level.LAYOUT for f in found):
+        blocks.append(
+            Buttons(
+                items=[
+                    Button(
+                        action="layout",
+                        label="Suggest a standard layout",
+                        params={"host": host.id, "path": project.path},
+                        primary=True,
+                    )
+                ]
+            )
+        )
+    return PanelContent(blocks=blocks)
+
+
+def env_choices(view: ProjectView) -> dict[str, str]:
+    """The files with variables that a project uses: its .env, and the env_file of services."""
+    choices = {DOTENV: ".env" + ("" if view.dotenv else " (not there yet)")}
+    for path in view.compose.env_files() if view.compose else []:
+        if path not in choices:
+            choices[path] = path + ("" if path in view.env_files else " (not there yet)")
+    return choices
+
+
+def env(host: Host, project: Project, view: ProjectView, chosen: str) -> PanelContent:
+    choices = env_choices(view)
+    chosen = chosen if chosen in choices else DOTENV
+    file = view.dotenv if chosen == DOTENV else view.env_files.get(chosen)
+    params = {"host": host.id, "path": project.path, "file": chosen}
+    blocks: list[Block] = []
+    if len(choices) > 1:
+        blocks.append(
+            Filters(
+                fields=[
+                    InputField(
+                        name="file",
+                        label="File",
+                        type=FieldType.SELECT,
+                        choices=choices,
+                        default=chosen,
+                        narrow=True,
+                    )
+                ]
+            )
+        )
+    hint = (
+        "Compose fills in ${NAME} in the compose file from the .env in its folder."
+        if chosen == DOTENV
+        else "The services that name this env_file get these variables."
+    )
+    blocks.append(Text(text=hint, hint=True))
+    blocks.append(_variables(file, params, "env_remove"))
+    blocks.append(_set_variable(params, "env_set"))
+    return PanelContent(blocks=blocks)
+
+
+def _variables(file: EnvFile | None, params: dict[str, str], remove: str) -> Table:
+    rows: list[Row] = [
+        [
+            v.key,
+            masked(v.key, v.value),
+            Button(
+                action=remove,
+                label=f"Remove {v.key}",
+                icon="delete",
+                params={**params, "key": v.key},
+                confirm=f"Remove {v.key}?",
+            ),
+        ]
+        for v in (file.variables if file else [])
+    ]
+    return Table(
+        columns=["Variable", "Value", ""],
+        rows=rows,
+        search=len(rows) > 10,
+        empty="No variables."
+        if file
+        else "The file is not there yet: setting a variable makes it.",
+        note="Values of variables named like a password, a token or a key are hidden.",
+    )
+
+
+def _set_variable(params: dict[str, str], action: str) -> Form:
+    return Form(
+        fields=[
+            InputField(
+                name="key", label="Variable", placeholder="TZ", max_length=128, required=True
+            ),
+            InputField(
+                name="value",
+                label="Value",
+                placeholder="Europe/Helsinki",
+                max_length=4000,
+                help="Setting a variable that is there replaces its value.",
+            ),
+        ],
+        button=Button(action=action, label="Set", icon="add", params=params),
+    )
+
+
+# ------------------------------------------------------------------ the page of a service
+def service(
+    host: Host, project: Project, view: ProjectView, name: str, tags: list[str] | None
+) -> PanelContent:
+    if view.compose is None or name not in view.compose.service_names:
+        return message("There is no such service in the compose file. Reload the page.", WARNING)
+    s = view.compose.service(name)
+    params = {"host": host.id, "path": project.path, "service": name}
+    repo, tag, digest = split_image(s.image)
+    blocks: list[Block] = [
+        Text(
+            text=f"In {project.title}, {project.path} on {host.name}.",
+            hint=True,
+        )
+    ]
+    if s.build and not s.image:
+        blocks.append(Text(text="It is built from a Dockerfile, so it has no image to choose."))
+    fields = [
+        InputField(
+            name="image",
+            label="Image",
+            default=repo,
+            placeholder="nginx",
+            max_length=255,
+            help="The repository, without the tag.",
+        )
+    ]
+    current = f"{tag}@{digest}" if digest else tag
+    if tags:
+        choices = dict.fromkeys(tags, "")
+        choices = {
+            t: t for t in ([current] if current else []) + [t for t in choices if t != current]
+        }
+        choices[OTHER] = "Another…"
+        fields.append(
+            InputField(
+                name="tag",
+                label="Tag",
+                type=FieldType.SELECT,
+                choices=choices,
+                default=current or OTHER,
+                help="From the registry, newest first.",
+            )
+        )
+        fields.append(
+            InputField(
+                name="other_tag",
+                label="Another tag",
+                default="" if current in choices else current,
+                when={"tag": OTHER},
+                placeholder="1.27-alpine",
+                max_length=200,
+            )
+        )
+    else:
+        fields.append(
+            InputField(
+                name="tag",
+                label="Tag",
+                default=current,
+                placeholder="latest",
+                max_length=200,
+                help="The registry of this image has no list that Majakka can read."
+                if tags is not None
+                else "Looking up the tags…",
+            )
+        )
+    fields += [
+        InputField(
+            name="restart",
+            label="Restart",
+            type=FieldType.SELECT,
+            choices=RESTART,
+            default=s.restart if s.restart in RESTART else "",
+            narrow=True,
+        ),
+        InputField(
+            name="container_name",
+            label="Container name",
+            default=s.container_name,
+            max_length=63,
+            help="Empty: compose names it after the project and the service.",
+        ),
+    ]
+    blocks.append(Form(fields=fields, button=Button(action="edit", label="Save", params=params)))
+    return PanelContent(
+        blocks=blocks,
+        title=f"Service {name}",
+        reload_seconds=3 if tags is None else None,
+    )
+
+
+def _list_panel(
+    items: list[str], params: dict[str, str], what: str, field: InputField, empty: str
+) -> PanelContent:
+    rows: list[Row] = [
+        [
+            item,
+            Button(
+                action="edit",
+                label=f"Remove {item}",
+                icon="delete",
+                params={**params, "what": f"{what}_remove", "value": item},
+                confirm=f"Remove {item}?",
+            ),
+        ]
+        for item in items
+    ]
+    return PanelContent(
+        blocks=[
+            Table(columns=[field.label, ""], rows=rows, empty=empty),
+            Form(
+                fields=[field],
+                button=Button(
+                    action="edit", label="Add", icon="add", params={**params, "what": f"{what}_add"}
+                ),
+            ),
+        ]
+    )
+
+
+def ports(host: Host, project: Project, view: ProjectView, name: str) -> PanelContent:
+    if view.compose is None or name not in view.compose.service_names:
+        return message("There is no such service.")
+    field = InputField(
+        name="value",
+        label="Port",
+        placeholder="8080:80",
+        max_length=80,
+        required=True,
+        help="published:target, such as 8080:80, or address:published:target/udp.",
+    )
+    params = {"host": host.id, "path": project.path, "service": name}
+    return _list_panel(view.compose.service(name).ports, params, "port", field, "No ports.")
+
+
+def mounts(host: Host, project: Project, view: ProjectView, name: str) -> PanelContent:
+    if view.compose is None or name not in view.compose.service_names:
+        return message("There is no such service.")
+    field = InputField(
+        name="value",
+        label="Mount",
+        placeholder="./data:/data",
+        max_length=1000,
+        required=True,
+        help="source:/path/in/container, with :ro at the end for read-only. The source is a path "
+        "on the host, or the name of a volume.",
+    )
+    params = {"host": host.id, "path": project.path, "service": name}
+    return _list_panel(view.compose.service(name).volumes, params, "volume", field, "No mounts.")
+
+
+def environment(host: Host, project: Project, view: ProjectView, name: str) -> PanelContent:
+    if view.compose is None or name not in view.compose.service_names:
+        return message("There is no such service.")
+    s = view.compose.service(name)
+    params = {"host": host.id, "path": project.path, "service": name, "what": "env_remove"}
+    rows: list[Row] = [
+        [
+            key,
+            Cell(text="from the shell or .env", muted=True)
+            if value is None
+            else masked(key, value),
+            Button(
+                action="edit",
+                label=f"Remove {key}",
+                icon="delete",
+                params={**params, "key": key},
+                confirm=f"Remove {key}?",
+            ),
+        ]
+        for key, value in s.environment
+    ]
+    blocks: list[Block] = [
+        Table(
+            columns=["Variable", "Value", ""],
+            rows=rows,
+            empty="No variables.",
+            note="Write ${NAME} to take a value from the .env file of the project.",
+        ),
+        _set_variable({**params, "what": "env_set"}, "edit"),
+    ]
+    if s.env_files:
+        text = f"It also reads {', '.join(s.env_files)}: see the variables of the project."
+        blocks.insert(0, Text(text=text, hint=True))
+    return PanelContent(blocks=blocks)
+
+
+# ------------------------------------------------------------------ the standard layout
+def layout(
+    host: Host, project: Project, before: str, after: str, changes: list[str], hash_: str
+) -> PanelContent:
+    params = {"host": host.id, "path": project.path, "hash": hash_}
+    back = Button(
+        action="back",
+        label="Keep the file as it is",
+        params={"host": host.id, "path": project.path},
+    )
+    if not changes or before == after:
+        return PanelContent(
+            blocks=[
+                Text(text="The file already has the standard layout.", status=OK),
+                Buttons(items=[back]),
+            ]
+        )
+    rows: list[Row] = []
+    for mark, line in line_changes(before, after):
+        if mark in ("+", "-"):
+            added = mark == "+"
+            cell: Cell | str = Cell(
+                text="Added" if added else "Removed", status=OK if added else CRITICAL, dot=True
+            )
+        else:
+            cell = ""
+        # Spaces that HTML would fold away, so that the indentation shows.
+        rows.append([cell, "…" if mark == "…" else line.replace(" ", "\u00a0")])
+    return PanelContent(
+        blocks=[
+            Text(
+                text="The same services with the same settings, written the standard way. "
+                "Comments stay. Nothing is changed until you apply it.",
+                hint=True,
+            ),
+            Table(columns=["What changes"], rows=[[c] for c in changes]),
+            Table(columns=["", "Line"], rows=rows),
+            Buttons(
+                items=[
+                    Button(
+                        action="apply_layout",
+                        label="Apply",
+                        params=params,
+                        primary=True,
+                        confirm="Write the file in the standard layout? A copy of the old one "
+                        "is kept next to it.",
+                    ),
+                    back,
+                ]
+            ),
+        ]
+    )

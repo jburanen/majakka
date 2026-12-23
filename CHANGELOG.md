@@ -10,6 +10,22 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.1.75] - 2026-12-22
+
+### Added
+- [modular:docker] 0.1.0: a new core plugin, Docker, for containers and compose projects on Linux hosts, over SSH,
+  with the Docker logo as its icon. It lists every container, to start, stop, restart, remove or see the log of, and
+  every compose project: those that Docker knows, those in the folders of its settings, and those added by path. A
+  project is named by the `name:` in its file, or else after its first service, and renaming it writes the file. The
+  page of a project shows its services and what they depend on, what runs next to what the file says, setting by
+  setting, best practice, and the variables of its `.env` and env files. The page of a service sets its image and tag
+  (chosen from the registry for Docker Hub, GitHub and Quay), restart policy, container name, ports, mounts and
+  variables. Files are changed through forms, never edited as text: one change at a time, with comments and layout
+  kept, checked by compose before it is written, and with a copy of the old file. A standard layout for a compose file
+  is shown line by line, and applied only on request. Up, down, restart, pull, start, stop, remove and prune are
+  actions for workflows.
+- [core] Dependency: ruamel.yaml, to change YAML files without losing their comments and layout.
+
 ## [0.1.74] - 2026-12-22
 
 ### Added
