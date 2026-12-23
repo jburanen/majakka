@@ -178,7 +178,7 @@ def test_the_button_says_so_without_hosts(client: TestClient, npm: Npm) -> None:
 
 
 def test_who_can_refresh_and_what(host: TestClient, npm: Npm) -> None:
-    assert _refresh(host, csrf="wrong").status_code == 403
+    assert _refresh(host, csrf="wrong").status_code == 400
     assert _refresh(host, page="apt").status_code == 404
     form = {"csrf": csrf_from(host, "/hosts"), "page": "apt"}
     assert host.post("/plugins/apt/refresh", data=form).status_code == 404
