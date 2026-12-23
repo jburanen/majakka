@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from conftest import csrf_from
+from conftest import READER_PASSWORD, csrf_from, login
 from majakka.config import Settings
 from majakka.core.schedule import HostRefresh, check_cron, next_run, time_zones
 from majakka.main import create_app
@@ -123,7 +123,6 @@ def test_duration() -> None:
 
 
 def test_theme(client: TestClient) -> None:
-    from tests.conftest import READER_PASSWORD, login
 
     page = client.get("/").text
     assert 'data-theme="dark"' in page and "--accent: #f5b841; --on-accent: #1b1300;" in page
