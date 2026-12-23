@@ -6,6 +6,7 @@
   --panel: #16212c;
   --sidebar: #121c26;
   --hover: #1d2a37;
+  --hover-fill: #2b3b4c; /* a button under the pointer: stronger than --hover, the rows' */
   --line: #263442;
   --fg: #e6edf3;
   --muted: #8b98a5;
@@ -97,7 +98,7 @@ h3 { font-size: 1rem; }
 .sidebar .nav-item { display: flex; align-items: center; gap: .75rem; width: 100%; padding: .5rem .6rem; margin: .125rem 0;
   border-radius: 6px; background: none; color: var(--fg); text-align: left; text-decoration: none; white-space: nowrap; }
 .icon-button.quiet { flex: none; padding: .35rem; background: none; color: var(--muted); }
-.icon-button.quiet:hover { background: var(--hover); color: var(--fg); }
+.icon-button.quiet:hover { background: var(--hover-fill); color: var(--fg); }
 .nav-collapsed #nav-toggle { background: var(--hover); color: var(--accent); }
 .nav-item .label[data-short] { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .sidebar .nav-item:hover { background: var(--hover); }
@@ -342,10 +343,13 @@ tbody tr:has(.choose[aria-pressed=true]) { background: var(--hover); box-shadow:
 .stat > span a { color: inherit; }
 .stat strong { font-size: 1.75rem; font-weight: 600; line-height: 1.25; }
 .panel-buttons { display: flex; flex-wrap: wrap; gap: .5rem; }
+/* Stats(buttons=...): the numbers, and the buttons to their right, level with the numbers. */
+.stats-with-buttons { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem 1.5rem; }
+.stats-with-buttons > .stats { flex: 0 1 auto; grid-template-columns: repeat(auto-fit, minmax(8.5rem, auto)); }
 .toggles { display: flex; flex-wrap: wrap; gap: .5rem; }
 .toggle { position: relative; margin: 0; padding: .3rem .75rem; border: 1px solid var(--line); border-radius: 6px; color: var(--muted); cursor: pointer; }
 .toggle input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
-.toggle:hover { background: var(--hover); }
+.toggle:hover { background: var(--hover-fill); }
 .toggle:has(:checked) { background: var(--hover); border-color: var(--accent); color: var(--fg); }
 .toggle:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
 .panel-fields { display: flex; flex-wrap: wrap; align-items: flex-start; gap: .5rem 1rem; }
@@ -415,6 +419,22 @@ button:disabled { opacity: .55; }
 .ring .legend .count { margin-left: auto; color: var(--muted); font-variant-numeric: tabular-nums; }
 .ring button:hover, .ring button[aria-pressed=true] { background: var(--hover); }
 .ring button[aria-pressed=true] { box-shadow: inset 0 0 0 1px var(--muted); }
+hr.divider { border: 0; border-top: 1px solid var(--line); margin-left: 0; margin-right: 0; }
+/* Diff: two versions side by side. Red on the left for what goes, green on the right for what
+   comes. */
+table.diff { width: 100%; border-collapse: collapse; table-layout: fixed;
+  font: .82rem/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+table.diff th { text-align: left; font-family: system-ui, sans-serif; font-weight: 600; color: var(--muted); padding: .3rem .5rem; }
+table.diff td { padding: 0 .5rem; white-space: pre; overflow-x: hidden; text-overflow: ellipsis; vertical-align: top; border: 0; }
+table.diff td.no { width: 3rem; text-align: right; color: var(--muted); user-select: none; }
+table.diff td.left { border-right: 1px solid var(--line); }
+table.diff tbody tr:hover { background: none; }
+table.diff tr.removed td.left, table.diff tr.changed td.left { background: color-mix(in srgb, var(--error) 22%, transparent); }
+table.diff tr.added td.right, table.diff tr.changed td.right { background: color-mix(in srgb, var(--ok) 22%, transparent); }
+table.diff tr.gap td { padding: .15rem .5rem; color: var(--muted); background: var(--hover); font-family: system-ui, sans-serif; font-size: .8rem; }
+pre.code { margin: 0; padding: .6rem .75rem; overflow: auto; background: var(--bg); border: 1px solid var(--line);
+  border-radius: 6px; font: .85rem/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; tab-size: 2;
+  white-space: pre; }
 .diagram svg { display: block; }
 .diagram .edge { fill: none; stroke: var(--muted); stroke-width: 1.5; }
 .diagram .arrow { fill: var(--muted); }
@@ -537,16 +557,21 @@ legend { color: var(--muted); padding: 0 .4rem; }
 button, .button { display: inline-block; background: var(--accent); color: var(--on-accent); border: 0; border-radius: 6px;
   padding: .5rem 1rem; font: inherit; cursor: pointer; text-decoration: none; }
 button.secondary, .button.secondary { background: transparent; color: var(--fg); border: 1px solid var(--line); }
+button.outline { background: transparent; color: var(--accent); border: 1px solid var(--accent); }
 .icon-button { display: inline-flex; padding: .45rem; }
 button.with-icon, .button.with-icon { display: inline-flex; align-items: center; gap: .4rem; }
 .os { display: inline-flex; align-items: center; gap: .5rem; }
 .os-logo { width: 1.125rem; height: 1.125rem; flex: none; fill: currentColor; }
-.icon-button:hover:enabled, a.icon-button.secondary:hover { filter: brightness(1.15); }
-button.icon-button.secondary:hover:enabled, a.icon-button.secondary:hover { background: var(--hover); }
+/* Standard: every button fills on hover, so it is clear what a click hits. Filled ones get
+   lighter; those without a fill of their own get one: --hover-fill, or the theme colour faintly
+   for an outlined one. Disabled buttons do not change. */
+button:hover:enabled, .button:hover { filter: brightness(1.12); }
+button.secondary:hover:enabled, .button.secondary:hover, a.icon-button.secondary:hover,
+button.power:hover:enabled, .icon-button.quiet:hover, .toggle:hover { background: var(--hover-fill); filter: none; }
+button.outline:hover:enabled { background: color-mix(in srgb, var(--accent) 22%, transparent); filter: none; }
 td .icon-button { padding: .25rem; }
 .power { display: inline-flex; }
 button.power { background: none; }
-button.power:hover:enabled { background: var(--hover); }
 .power.on { color: var(--ok); }
 .power.off { color: var(--muted); }
 button.power:disabled, .power.unavailable { opacity: .35; cursor: default; }
@@ -588,6 +613,8 @@ tr:has(.cell-below) > td { vertical-align: top; }
 td:has(.cell-below) { position: relative; }
 .cell-below { position: absolute; left: .4rem; bottom: .4rem; max-width: 60vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: .8rem; }
 .cell-below-more { color: var(--accent); }
+/* Cell(below_wraps=True): all of the second line, wrapped to the width of its cell. */
+.cell-wraps { margin-top: .2rem; white-space: normal; overflow-wrap: anywhere; color: var(--muted); font-size: .85rem; }
 .cell-info { display: inline-flex; vertical-align: -.15em; margin-left: .3rem; color: var(--muted); cursor: help; }
 .cell-info .icon { width: 1em; height: 1em; stroke-width: 2.4; }
 .cell-hint { margin-left: .35rem; color: var(--muted); font-size: .8rem; white-space: nowrap; }

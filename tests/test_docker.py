@@ -21,7 +21,7 @@ from majakka.core.plugins import Cell
 from majakka.core.transport.base import CommandResult
 from majakka.plugins.docker import DockerPlugin, pages, registry
 from majakka.plugins.docker.compose import Compose, ComposeError, split_image
-from majakka.plugins.docker.envfile import EnvFile, masked
+from majakka.plugins.docker.envfile import HIDDEN, EnvFile, interpolate, mask_secrets, masked
 from majakka.plugins.docker.lint import Level, findings, line_changes, standardize
 from majakka.plugins.docker.state import (
     PS_FORMAT,
@@ -53,6 +53,84 @@ services:
 volumes:
   data:
 """
+
+
+def test_what_compose_config_printed_is_read_and_never_shown_as_an_error() -> None:
+    from majakka.plugins.docker.state import _config
+
+    config = '{"name": "web", "services": {"db": {"environment": {"DB_PASSWORD": "hunter2"}}}}'
+    assert _config(config) == (json.loads(config), "")
+    # Warnings around it, as older compose versions write them to the same output.
+    warned = f'WARN[0000] The "X" variable is not set.\n{config}\nWARN[0000] more\n'
+    assert _config(warned)[0]["name"] == "web"
+    # Cut off: the error does not repeat it, as it has the values of secrets in it.
+    config_error = _config(config[:40])[1]
+    assert "hunter2" not in config_error and "cannot be read" in config_error
+    assert _config("required variable TAG is missing a value\n") == (
+        {},
+        "required variable TAG is missing a value",
+    )
+    assert _config("")[1] == "docker compose config did not answer."
+
+
+def test_variables_are_filled_in_as_compose_does_keeping_the_layout() -> None:
+    text = (
+        "# keep ${A}\n"
+        "services:\n"
+        "  web:\n"
+        "    image: app:${TAG:-1.2}  # pinned\n"
+        '    ports: ["${ADDR:-127.0.0.1}:${PORT-80}:80"]\n'
+        "    command: echo $$HOME $A ${EMPTY:-d} ${A:+on} ${NONE}\n"
+    )
+    out, missing = interpolate(text, {"A": "1", "PORT": "8080", "EMPTY": ""})
+    assert out.splitlines()[0] == "# keep ${A}"  # comments as they are
+    assert "image: app:1.2  # pinned" in out
+    assert '["127.0.0.1:8080:80"]' in out
+    assert "command: echo $HOME 1 d on ${NONE}" in out
+    assert missing == ["NONE"]
+    # The environment where compose runs comes before .env.
+    project = Project(path="/opt/web/compose.yaml", files=["/opt/web/compose.yaml"])
+    view = parse_project(
+        _project_output("services: {}\n", "TAG=1\nA=2\n", {"TAG": "9"}), project, NOW
+    )
+    assert view.values() == {"TAG": "9", "A": "2"}
+    assert view.resolved("app:${TAG}") == "app:9"
+
+
+def test_the_start_order_follows_what_services_depend_on() -> None:
+    order = pages.start_order({"web": ["api", "db"], "api": ["db", "gone"], "db": [], "x": ["x"]})
+    assert order == {"db": 1, "api": 2, "web": 3, "x": 1}  # a loop does not count
+    assert pages.start_order({"a": ["b"], "b": ["a"]}) in ({"a": 2, "b": 1}, {"a": 1, "b": 2})
+
+
+def test_a_tag_may_be_a_variable() -> None:
+    assert split_image("ghcr.io/goauthentik/radius:${AUTHENTIK_TAG:-2024.2}") == (
+        "ghcr.io/goauthentik/radius",
+        "${AUTHENTIK_TAG:-2024.2}",
+        "",
+    )
+    assert split_image("app:$TAG") == ("app", "$TAG", "")
+    assert split_image("localhost:5000/app") == ("localhost:5000/app", "", "")
+    assert split_image("nginx:1.25@sha256:abc") == ("nginx", "1.25", "sha256:abc")
+    # A tag from a variable is a version chosen elsewhere: best practice does not warn.
+    compose = Compose("services:\n  a:\n    image: app:${TAG}\n    restart: always\n")
+    assert not [f for f in findings(compose) if "no fixed version" in f.text]
+
+
+def test_secrets_are_hidden_in_a_file_on_a_page() -> None:
+    text = (
+        "services:\n  db:\n    environment:\n"
+        "      DB_PASSWORD: hunter2\n"
+        "      - API_TOKEN=abc123\n"
+        "      AUTH_KEY: ${AUTH_KEY}\n"
+        "      TZ: UTC\n"
+        "    command: login --with s3cr3t-value\n"
+    )
+    out = mask_secrets(text, ["s3cr3t-value", "x"])
+    assert f"DB_PASSWORD: {HIDDEN}" in out and f"- API_TOKEN={HIDDEN}" in out
+    assert "AUTH_KEY: ${AUTH_KEY}" in out  # only names a variable
+    assert "TZ: UTC" in out and f"--with {HIDDEN}" in out
+    assert "hunter2" not in out and "abc123" not in out
 
 
 # ------------------------------------------------------------------ compose files
@@ -197,7 +275,7 @@ CONTAINERS = _ps(
     ),
     # Its image was pulled again since: docker ps names it by its id.
     ("b" * 64, "web-db-1", OLD, "exited", "Exited (1) 1 hour ago", "", "web", "db", "", ""),
-    ("c" * 64, "scratch", "alpine", "running", "Up 5 minutes", "", "", "", "", ""),
+    ("c" * 64, "scratch", "alpine", "running", "Up 5 minutes (unhealthy)", "", "", "", "", ""),
 )
 PROJECTS = json.dumps(
     [{"Name": "web", "Status": "running(1)", "ConfigFiles": "/opt/web/compose.yaml"}]
@@ -258,11 +336,17 @@ CONFIG = {
 }
 
 
-def _project_output(text: str, dotenv: str | None = "TZ=UTC\n") -> str:
+def _project_output(
+    text: str, dotenv: str | None = "TZ=UTC\n", shell: dict[str, str] | None = None
+) -> str:
     b64 = base64.b64encode(text.encode()).decode()
     env = base64.b64encode(dotenv.encode()).decode() if dotenv is not None else ""
+    set_here = "".join(
+        f"{k} {base64.b64encode(v.encode()).decode()}\n" for k, v in (shell or {}).items()
+    )
     return (
-        f"@@compose\n{b64}\n@@dotenv\n{env}\n@@config\n{json.dumps(CONFIG)}\n"
+        f"@@compose\n{b64}\n@@dotenv\n{env}\n@@shell\n{set_here}"
+        f"@@config\n{json.dumps(CONFIG)}\n"
         f"@@hash\nweb new\ndb x\n@@inspect\n{json.dumps(INSPECT)}\n@@end\n"
     )
 
@@ -413,8 +497,11 @@ def test_the_main_page_lists_containers_and_projects(
     assert choices == [
         ("", " selected", "All containers (3)"),
         ("running", "", "Running (2)"),
+        ("unhealthy", "", "Unhealthy (1)"),
         ("standalone", "", "Not in a project (1)"),
     ], choices
+    unhealthy = _panel(client, "containers", only="unhealthy")
+    assert "scratch" in unhealthy and "web-web-1" not in unhealthy
     standalone = _panel(client, "containers", only="standalone")
     assert "scratch" in standalone and "web-web-1" not in standalone
     # A click on the row of a project shows only its containers, and a second click all.
@@ -525,13 +612,40 @@ def test_the_page_of_a_project(client: TestClient, docker: FakeDocker) -> None:
     _open_project(client)
     page = client.get("/plugins/docker/pages/project", params={**WHERE, "project": "web"})
     assert page.status_code == 200 and "Project" in page.text
-    assert "Rename" in _panel(client, "project", **WHERE)
+    summary = _panel(client, "project", **WHERE)
+    # Running x of y, with the buttons to its right; below a line, the name with Update and
+    # Update and Restart. No choice of how it starts: always up -d.
+    assert ">Running<" in summary and ">Services<" not in summary and "Runs as" not in summary
+    assert "/opt/web/compose.yaml on" not in summary and "Recreate the running" not in summary
+    assert re.search(r'stats-with-buttons">.*?data-action="restart"', summary, re.S)
+    assert re.search(r'<button type="submit" class=""[^>]*>Update</button>', summary)
+    assert re.search(r'<button type="submit" class="outline"[^>]*>Update and Restart</', summary)
+    assert summary.count('<hr class="block divider">') == 1 and "Start mode" not in summary
+    # web has no name in its file: the help under the name says to set one, without an icon.
+    assert '<p class="help">Set a project name - it will be added' in summary
     services = _panel(client, "services", **WHERE)
     assert "nginx:1.25" in services and "pages/service?" in services
+    # Boxes: the step in which compose starts each service, and its name. db starts first.
+    assert "<span>1. db</span>" in services and "<span>2. web</span>" in services
+    assert "Start order: the services on the left start first" in services
     drift = _panel(client, "drift", **WHERE)
     assert "nginx:1.27" in drift and "Different" in drift
     assert "hunter2" not in _panel(client, "drift", **WHERE, everything="true")
-    assert "Suggest a standard layout" in _panel(client, "lint", **WHERE)
+    # The file as it is, in a fixed-width font, or as compose resolves it; secrets hidden.
+    raw = _panel(client, "file", **WHERE)
+    assert 'data-own-subtitle="/opt/web/compose.yaml"' in raw  # the path after the title
+    assert '<pre class="code">' in raw and "# pinned" in raw and "hunter2" not in raw
+    assert 'data-filter="resolved">Resolved variables' in raw
+    assert f"POSTGRES_PASSWORD={HIDDEN}" in raw
+    resolved = _panel(client, "file", **WHERE, resolved="true")
+    assert 'data-filter="resolved" checked' in resolved and "# pinned" in resolved
+    assert f"POSTGRES_PASSWORD={HIDDEN}" in resolved and "hunter2" not in resolved
+    lint = _panel(client, "lint", **WHERE)
+    assert "Suggest a standard layout" in lint
+    # Each row: the service, and below it all of the finding, wrapped.
+    wraps = r'>db</a>.*?<div class="cell-wraps">[^<]+</div>'
+    assert re.search(wraps, lint, re.S) and "<details" not in lint
+    assert ">Finding<" not in lint
     variables = _panel(client, "variables", **WHERE)
     assert "TZ" in variables and "UTC" in variables
 
@@ -602,6 +716,11 @@ def test_the_standard_layout_is_shown_first_and_applied_on_request(
     assert body["href"].startswith("/plugins/docker/pages/layout?")
     shown = _panel(client, "layout", **WHERE)
     assert "What changes" in shown and "Apply" in shown
+    # Both files, whole, side by side, with what changes marked as a diff marks it.
+    assert '<table class="diff">' in shown and ">Now<" in shown
+    assert ">In the standard layout<" in shown
+    assert '<tr class="removed">' in shown or '<tr class="changed">' in shown
+    assert "unchanged line" not in shown and "hunter2" not in shown
     hash_ = re.search(r"&#34;hash&#34;: &#34;([0-9a-f]+)&#34;", shown)
     assert hash_, shown
     body = _press(client, "layout", "apply_layout", **WHERE, hash="0" * 16)
@@ -626,14 +745,12 @@ def test_buttons_start_jobs(client: TestClient, docker: FakeDocker) -> None:
     assert "docker compose -f /opt/web/compose.yaml -p web pull" in ran
     assert "-p web down" in ran and "-p shop up -d" in ran
     assert "\nname: shop\n" in docker.files["/opt/web/compose.yaml"]
-    body = _press(client, "project", "options", **WHERE, up="attached")
-    assert body["ok"], body
-    _open_project(client)
-    assert "Start (docker compose up), and recreate" in _panel(client, "project", **WHERE)
+    # Always in the background; a restart creates the containers again.
     assert _press(client, "projects", "up", **WHERE)["ok"]
+    assert _press(client, "project", "restart", **WHERE)["ok"]
     _settle(client)
-    assert any(c.endswith(" up 2>&1") for c in docker.ran)  # in the foreground
-    assert not _press(client, "project", "options", **WHERE, up="sideways")["ok"]
+    assert not any(c.endswith(" up 2>&1") for c in docker.ran)
+    assert any(" down && docker compose " in c and c.endswith(" up -d 2>&1") for c in docker.ran)
     body = _press(client, "containers", "logs", selected="scratch on t1")
     assert body["ok"]
     body = _press(client, "containers", "remove", selected="x; rm -rf / on t1")

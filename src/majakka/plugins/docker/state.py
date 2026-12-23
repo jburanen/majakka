@@ -25,7 +25,7 @@ from typing import Any
 from pydantic import BaseModel, Field
 
 from .compose import Compose, ComposeError
-from .envfile import EnvFile, masked
+from .envfile import EnvFile, interpolate, masked
 
 MAX_FILES = 200  # compose files of one host that the list shows
 FILE_NAMES = ("compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml")
@@ -162,6 +162,11 @@ class Container(BaseModel):
     @property
     def running(self) -> bool:
         return self.state == "running"
+
+    @property
+    def unhealthy(self) -> bool:
+        # docker ps: "Up 2 hours (unhealthy)", when its health check fails.
+        return self.running and "(unhealthy)" in self.status
 
     @property
     def outdated(self) -> bool:
@@ -368,6 +373,11 @@ def describe(project: Project, text: str | None) -> None:
 
 
 # ------------------------------------------------------------------ one project
+NOT_COMMENT = "^[[:space:]]*#"
+VARIABLE = "[$][{]?[A-Za-z_][A-Za-z0-9_]*"
+NL = "'\\n'"  # for tr, which reads it as a new line
+
+
 def project_command(project: Project) -> str:
     """The files of a project, and how compose and Docker see it."""
     directory = shlex.quote(project.directory)
@@ -382,7 +392,16 @@ def project_command(project: Project) -> str:
         f"echo @@compose; base64 < {shlex.quote(project.path)} | tr -d '\\n'; echo; "
         f"echo @@dotenv; [ -f {directory}/.env ] && base64 < {directory}/.env | tr -d '\\n'; "
         "echo; "
-        f"echo @@config; docker compose {args} config --format json 2>&1; "
+        # Compose takes a variable from the environment before .env: of those that the file
+        # uses, the ones that are set, each with its value in base64.
+        f"echo @@shell; for v in $(grep -v {shlex.quote(NOT_COMMENT)} {shlex.quote(project.path)} "
+        f"| grep -oE {shlex.quote(VARIABLE)} | tr -d {shlex.quote('${')} | sort -u); do "
+        f'printenv "$v" >/dev/null && echo "$v $(printenv "$v" | base64 | tr -d {NL})"; '
+        "done; "
+        # Only the JSON, without the warnings that compose writes next to it; if compose fails,
+        # only its error, which -q prints without the configuration.
+        f"echo @@config; docker compose {args} config --format json 2>/dev/null "
+        f"|| docker compose {args} config -q 2>&1; "
         f"echo @@hash; docker compose {args} config --hash '*' 2>/dev/null; "
         f"echo @@inspect; {inspect} 2>/dev/null; "
         "echo @@end"
@@ -399,11 +418,21 @@ class ProjectView:
     compose: Compose | None = None
     error: str = ""
     dotenv: EnvFile | None = None  # the .env in the folder of the project
+    shell: dict[str, str] = field(default_factory=dict)  # set where compose runs, if it uses them
     env_files: dict[str, EnvFile] = field(default_factory=dict)  # by the path in the file
     config: dict[str, Any] = field(default_factory=dict)  # as compose resolves it
     config_error: str = ""
     hashes: dict[str, str] = field(default_factory=dict)
     containers: list[dict[str, Any]] = field(default_factory=list)  # docker inspect
+
+    def values(self) -> dict[str, str]:
+        """The variables that compose fills in: from the environment before .env."""
+        found = {v.key: v.value for v in self.dotenv.variables} if self.dotenv else {}
+        return found | self.shell
+
+    def resolved(self, text: str) -> str:
+        """Text from the compose file with its variables filled in."""
+        return interpolate(text, self.values())[0]
 
 
 def _decode(text: str) -> str | None:
@@ -411,6 +440,22 @@ def _decode(text: str) -> str | None:
         return base64.b64decode(text.strip(), validate=True).decode()
     except (binascii.Error, UnicodeDecodeError):
         return None
+
+
+def _config(text: str) -> tuple[dict[str, Any], str]:
+    """What docker compose config printed: the configuration, or else the error to show. The
+    configuration has the values of secrets in it, so it is never the error."""
+    start = text.find("{")
+    if start >= 0:
+        try:
+            loaded, _end = json.JSONDecoder().raw_decode(text[start:])  # anything after: ignored
+        except ValueError:
+            loaded = None
+        if isinstance(loaded, dict):
+            return loaded, ""
+        return {}, "docker compose config printed a configuration that cannot be read."
+    said = [line.strip() for line in text.splitlines() if line.strip()]
+    return {}, " ".join(said)[:300] or "docker compose config did not answer."
 
 
 def parse_project(text: str, project: Project, now: datetime) -> ProjectView:
@@ -432,15 +477,11 @@ def parse_project(text: str, project: Project, now: datetime) -> ProjectView:
     dotenv = parts.get("dotenv", "")
     if dotenv and (decoded := _decode(dotenv)) is not None:
         view.dotenv = EnvFile(decoded)
-    config = parts.get("config", "")
-    try:
-        loaded = json.loads(config) if config.startswith("{") else None
-    except ValueError:
-        loaded = None
-    if isinstance(loaded, dict):
-        view.config = loaded
-    else:
-        view.config_error = config[:500] or "docker compose config did not answer."
+    for line in parts.get("shell", "").splitlines():
+        name, _, value = line.strip().partition(" ")
+        if name and (decoded := _decode(value) if value else "") is not None:
+            view.shell[name] = decoded.removesuffix("\n")
+    view.config, view.config_error = _config(parts.get("config", ""))
     for line in parts.get("hash", "").splitlines():
         service, _, value = line.strip().partition(" ")
         if value:

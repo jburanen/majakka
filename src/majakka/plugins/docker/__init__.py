@@ -131,7 +131,7 @@ def _panel(id: str, title: str, description: str, *actions: str, **more: Any) ->
     return PanelSpec(id=id, title=title, description=description, actions=list(actions), **spec)
 
 
-_PROJECT_ACTIONS = ("up", "down", "restart", "pull", "read_project", "rename", "options")
+_PROJECT_ACTIONS = ("up", "down", "restart", "pull", "read_project", "rename")
 _CONTAINER_ACTIONS = ("start", "stop", "restart_container", "remove", "logs")
 
 
@@ -161,17 +161,9 @@ class DockerPlugin(Plugin):
             _action(
                 "up",
                 "Start a compose project",
-                "docker compose up: create and start its containers, and recreate those that "
-                "changed.",
+                "docker compose up -d: create and start its containers in the background, and "
+                "recreate those that changed.",
                 _PROJECT,
-                InputField(
-                    name="detach",
-                    label="In the background (-d)",
-                    type=FieldType.BOOL,
-                    default=True,
-                    help="Without it, the job lasts as long as the containers run, up to 30 "
-                    "minutes, and shows what they write.",
-                ),
                 timeout=1800,
             ),
             _action(
@@ -180,7 +172,14 @@ class DockerPlugin(Plugin):
                 "docker compose down: stop and remove its containers and networks. Volumes stay.",
                 _PROJECT,
             ),
-            _action("restart", "Restart a compose project", "docker compose restart.", _PROJECT),
+            _action(
+                "restart",
+                "Restart a compose project",
+                "docker compose down, then up -d: its containers are created again, as the "
+                "compose file now says.",
+                _PROJECT,
+                timeout=1800,
+            ),
             _action(
                 "pull",
                 "Update a compose project",
@@ -242,7 +241,6 @@ class DockerPlugin(Plugin):
                 ),
             ),
             _inline("read_project", "Read a compose project again"),
-            _inline("options", "Choose how a compose project starts"),
             _inline("host_settings", "Change the Docker settings of a host"),
             _inline("edit", "Change a compose file"),
             _inline("env_set", "Set a variable in an env file"),
@@ -306,29 +304,25 @@ class DockerPlugin(Plugin):
                 dashboard=True,
                 shares=[pages.HOST, pages.PROJECT],
             ),
+            # The page of a project, in this order, which places them: Project settings with
+            # Best practice below it on the left, the Compose file beside both, then Services
+            # and Variables, and Running vs compose file across the page.
             _panel(
                 "project",
-                "Project",
-                "The state of the project, its buttons, and its name.",
+                "Project settings",
+                "How much of the project runs, its buttons, and its name.",
                 *_PROJECT_ACTIONS,
                 page="project",
-                height=4,
-                fit="height",
+                width=4,
+                height=5.3333,
             ),
             _panel(
-                "services",
-                "Services",
-                "The services in the compose file, and what they depend on.",
+                "file",
+                "Compose file",
+                "The compose file as it is, or with its variables filled in. Secrets are hidden.",
                 page="project",
-                height=5,
-                fit="height",
-            ),
-            _panel(
-                "drift",
-                "Running vs compose file",
-                "What Docker runs next to what the compose file says, setting by setting.",
-                page="project",
-                height=5,
+                width=8,
+                height=11.3333,
             ),
             _panel(
                 "lint",
@@ -336,7 +330,15 @@ class DockerPlugin(Plugin):
                 "What could be better in the compose file, and a standard layout to propose.",
                 "layout",
                 page="project",
-                width=6,
+                width=4,
+                height=6,
+            ),
+            _panel(
+                "services",
+                "Services",
+                "The services in the compose file, and what they depend on.",
+                page="project",
+                width=7,
                 height=5,
             ),
             _panel(
@@ -347,7 +349,15 @@ class DockerPlugin(Plugin):
                 "env_remove",
                 page="project",
                 refresh_seconds=None,  # changes only by what users do here
-                width=6,
+                width=5,
+                height=5,
+            ),
+            _panel(
+                "drift",
+                "Running vs compose file",
+                "What Docker runs next to what the compose file says, setting by setting.",
+                page="project",
+                width=12,
                 height=5,
             ),
             _panel(
@@ -776,14 +786,15 @@ class DockerPlugin(Plugin):
         project = await self._project(host, str(inputs.get("project", "")))
         compose = f"docker compose {project.compose_args()}"
         self._views.pop((host.id, project.path), None)
+        # Always in the background: the containers keep running after the job.
         if action == "up":
-            detach = " -d" if inputs.get("detach", True) else ""
-            command = f"{compose} up{detach}"
-            return await self._docker(host, command, f"Started {project.title}.", 1800)
+            return await self._docker(host, f"{compose} up -d", f"Started {project.title}.", 1800)
         if action == "down":
             return await self._docker(host, f"{compose} down", f"Stopped {project.title}.")
         if action == "restart":
-            return await self._docker(host, f"{compose} restart", f"Restarted {project.title}.")
+            # Created again, so that it runs as the compose file now says.
+            command = f"{compose} down && {compose} up -d"
+            return await self._docker(host, command, f"Restarted {project.title}.", 1800)
         if action == "pull":
             command = f"{compose} pull && {compose} up -d"
             return await self._docker(host, command, f"Updated {project.title}.", 3600)
@@ -870,7 +881,7 @@ class DockerPlugin(Plugin):
                 shown, self._errors, view.get("only", ""), view.get(pages.PROJECT, pages.ALL)
             )
         if panel_id == "projects":
-            return pages.projects(shown, self._errors, await self._attached(), view)
+            return pages.projects(shown, self._errors, view)
         found = self._find(view.get("host", ""), view.get("path", ""))
         if found is None:
             return pages.message("There is no such project here. Go back to Docker and read again.")
@@ -881,12 +892,13 @@ class DockerPlugin(Plugin):
             return pages.reading()
         service = view.get("service", "")
         if panel_id == "project":
-            attached = pages.project_key(host, project) in await self._attached()
-            return pages.summary(host, project, project_view, state, attached)
+            return pages.summary(host, project, project_view, state)
         if panel_id == "services":
             return pages.services(host, project, project_view)
         if panel_id == "drift":
             return pages.drift(project_view, view.get("everything") == "true")
+        if panel_id == "file":
+            return pages.compose_file(project_view, view.get("resolved") == "true")
         if panel_id == "lint":
             if project_view.compose is None:
                 return pages.lint(host, project, project_view, [])
@@ -936,12 +948,8 @@ class DockerPlugin(Plugin):
         if found is None:
             return ActionResult(ok=False, message="There is no such project. Reload the page.")
         host, project = found
-        if action == "options":
-            return await self._save_options(host, project, params.get("up", ""))
         if action in ("up", "down", "restart", "pull"):
             inputs: dict[str, Any] = {"project": project.path}
-            if action == "up":
-                inputs["detach"] = pages.project_key(host, project) not in await self._attached()
             job = await self.ctx.start_job(action, [host], inputs)
             verb = {"up": "Starting", "down": "Stopping", "restart": "Restarting"}
             return ActionResult(
@@ -998,21 +1006,6 @@ class DockerPlugin(Plugin):
         verb = {"start": "Starting", "stop": "Stopping", "restart_container": "Restarting"}
         message = f"{verb.get(action, 'Removing')} {count} container(s)…"
         return ActionResult(message=message, job_id=jobs[0] if len(jobs) == 1 else None)
-
-    async def _attached(self) -> set[str]:
-        """The projects that start in the foreground, by pages.project_key()."""
-        entry = await self.ctx.store.get("attached")
-        return {str(k) for k in entry.value} if entry and isinstance(entry.value, list) else set()
-
-    async def _save_options(self, host: Host, project: Project, up: str) -> ActionResult:
-        if up not in pages.UP:
-            return ActionResult(ok=False, message="Choose how it starts. Reload the page.")
-        key = pages.project_key(host, project)
-        attached = await self._attached()
-        attached = attached | {key} if up == "attached" else attached - {key}
-        await self.ctx.store.set("attached", sorted(attached))
-        how = "docker compose up" if up == "attached" else "docker compose up -d"
-        return ActionResult(message=f"{project.title} starts with {how}.")
 
     async def _apply_layout(self, host: Host, project: Project, shown: str) -> ActionResult:
         def change(compose: Compose) -> str:

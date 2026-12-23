@@ -49,8 +49,8 @@ is recreated.
 | Panel | What it does |
 |---|---|
 | Running Projects, Running Containers, Containers Outside Projects | Three rings, by host: how many compose projects run (with at least one running container), how many containers run, and how many running containers are in no project. Click a host to see only it in Containers and Compose projects, and again to see all |
-| Containers | A host that could not be read says why. Every container of every host: its state as a dot, name, image (in orange, with an info icon, if the container runs an older image than its name now has, after a pull or a build: create it again to use the new one), ports, its project (a link to its page), and host. Buttons in each row start or stop it, restart it, or show its log in a job. Select rows to start, stop, restart or remove them together. A menu next to the search chooses all containers, only those that run, or only those that are in no project; at first all. Each choice says how many there are. A click on the row of a compose project, but not on its links or buttons, shows only the containers of that project, and a second click all again |
-| Compose projects | Every project of every host: its name (a link to its page, with an info icon if the file has no name), its State (how many of its containers run), how many services (Svcs), networks that its services use (Nets) and volumes defined in the file (Vols) it has, its folder (Project path), and the host. It is sorted by name at first. Below the name, the services that run, and those whose containers have all stopped or exited, if there are any: "Running services: web | Stopped or exited services: db". **Running** and **Not running**, after the time it was refreshed, choose which projects it shows: at first only those that run, with at least one running container. Click the star of a row to keep it at the top. A power button starts it (`docker compose up -d`, or `up` if the project is set to start in the foreground) or stops and removes its containers (`down`); another pulls its images and recreates what changed |
+| Containers | A host that could not be read says why. Every container of every host: its state as a dot, name, image (in orange, with an info icon, if the container runs an older image than its name now has, after a pull or a build: create it again to use the new one), ports, its project (a link to its page), and host. Buttons in each row start or stop it, restart it, or show its log in a job. Select rows to start, stop, restart or remove them together. A menu next to the search chooses all containers, only those that run, only those whose health check fails, or only those that are in no project; at first all. Each choice says how many there are. A click on the row of a compose project, but not on its links or buttons, shows only the containers of that project, and a second click all again |
+| Compose projects | Every project of every host: its name (a link to its page, with an info icon if the file has no name), its State (how many of its containers run), how many services (Svcs), networks that its services use (Nets) and volumes defined in the file (Vols) it has, its folder (Project path), and the host. It is sorted by name at first. Below the name, the services that run, and those whose containers have all stopped or exited, if there are any: "Running services: web | Stopped or exited services: db". **Running** and **Not running**, after the time it was refreshed, choose which projects it shows: at first only those that run, with at least one running container. Click the star of a row to keep it at the top. A power button starts it (`docker compose up -d`) or stops and removes its containers (`down`); another pulls its images and recreates what changed |
 
 The rings, Containers and Compose projects can be added to the dashboard.
 
@@ -58,10 +58,11 @@ The rings, Containers and Compose projects can be added to the dashboard.
 
 | Panel | What it does |
 |---|---|
-| Project | How many services there are and how many run, what Docker calls it, and the path of its file. Buttons: start, restart, pull and recreate, down, and read it again. A form renames it. **Starting** chooses what the power button and Start run: `docker compose up -d`, in the background, or `docker compose up`, in the foreground, where the job shows what the containers write and lasts as long as they run, up to 30 minutes |
-| Services | A diagram of the services and what each depends on, coloured by whether they run, and a table with the image, ports, how many mounts and variables, and the restart policy of each. Each name links to the page of the service |
+| Project settings | How many of its containers run, with its buttons to the right: start (`up -d`), restart (`down`, then `up -d`, so that it runs as the file now says), pull and recreate, down, and read it again. Below a line, **Project name**: **Update** writes it to the compose file, and **Update and Restart** also recreates the running containers under it. Projects always start in the background, so that they keep running after the job |
+| Services | Values from the compose file are shown with their variables filled in, here and on the page of a service, with what is written in small grey text next to them. A diagram of the order in which compose starts the services: each box has its step and its name, the services on the left start first, and arrows come from what a service depends on. Boxes are coloured by whether they run. Below it, and a table with the image, ports, how many mounts and variables, and the restart policy of each. Each name links to the page of the service |
+| Compose file | Its path after the title. The compose file in a fixed-width font, as it is, or with **Resolved variables**: with the values of its variables filled in as compose fills them in, from the environment where compose runs and then `.env`, and with its comments and layout. Variables that are not set and have no default stay as they are written, and are named above it. Values of settings whose names look like secrets, and the values of such variables in `.env` and env files, are hidden either way, unless they only name a variable |
 | Running vs compose file | What Docker runs next to what the file says, setting by setting: whether the container is there and runs, whether its configuration is that of the file (by compose's own hash), the image, ports, mounts, restart policy and the variables of the file. Only the differences at first: **Show what is the same** shows all. The file side is what `docker compose config` makes of it, with the variables of `.env` filled in |
-| Best practice | What could be better, as a warning, advice or a matter of layout: an image without a fixed version, no restart policy, a password written in the file, privileged containers, two services that publish the same port, `links`, the obsolete `version`, unquoted ports, the environment as a list, keys in an unusual order. **Suggest a standard layout** goes to the page below |
+| Best practice | Each row has the service, or the whole file, and below it the whole finding, wrapped to the width of the panel. What could be better, as a warning, advice or a matter of layout: an image without a fixed version, no restart policy, a password written in the file, privileged containers, two services that publish the same port, `links`, the obsolete `version`, unquoted ports, the environment as a list, keys in an unusual order. **Suggest a standard layout** goes to the page below |
 | Variables | The `.env` next to the compose file, and every `env_file` that its services name. Set a variable, which replaces one with that name, or remove one. A file that is not there yet is made when you set the first variable, and only its owner can read it |
 
 ## The page of a service
@@ -78,9 +79,10 @@ containers whose configuration changed. Running vs compose file shows which thos
 
 ## The standard layout
 
-Best practice offers a standard layout when it finds matters of layout. The page shows what would
-change, as a list and line by line, and nothing is written until you press **Apply**. The standard
-layout changes how the file looks, but not what it does:
+Best practice offers a standard layout when it finds matters of layout. The page lists what would
+change, and shows the file as it is and in the standard layout side by side, with the lines that
+change marked as in a diff. Nothing is written until you press **Apply**. The standard layout
+changes how the file looks, but not what it does:
 
 - the obsolete top-level `version` goes;
 - `name:` is set to the name that the project runs as, if the file has none;
@@ -113,7 +115,7 @@ Most run as jobs, and can be steps in workflows.
 | `docker.read` | Read the containers and projects of the hosts. This is also the regular refresh |
 | `docker.up` | `docker compose up -d` for a compose file, or `up` without **In the background** |
 | `docker.down` | `docker compose down`. Volumes stay |
-| `docker.restart` | `docker compose restart` |
+| `docker.restart` | `docker compose down`, then `docker compose up -d` |
 | `docker.pull` | `docker compose pull`, and then `up -d`, which recreates the containers whose image changed |
 | `docker.rename` | Write a new name to a compose file, and optionally recreate its containers under it |
 | `docker.start`, `docker.stop`, `docker.restart_container`, `docker.remove` | `docker rm -f` for containers by name. Start, stop and restart use `docker compose start`, `stop` and `restart` with the service for a container of a compose project, so that compose knows, and `docker start`, `stop` and `restart` for the others |
@@ -121,7 +123,7 @@ Most run as jobs, and can be steps in workflows.
 | `docker.prune` | `docker image prune`: remove unused images, optionally also tagged ones |
 
 Changes to files are not jobs: `docker.edit`, `docker.env_set`, `docker.env_remove`,
-`docker.apply_layout` and `docker.options` happen right away. The activity log names the fields
+and `docker.apply_layout` happen right away. The activity log names the fields
 that were sent, but never their values, which can be secrets.
 
 ## What it keeps
@@ -129,5 +131,5 @@ that were sent, but never their values, which can be secrets.
 The cache has what the lists show: the containers of each host, and the path, name and services of
 each project, and the tags of images from registries. It holds no file contents and no variables:
 those are kept in memory while the pages of a project are open, and read again after ten minutes or
-a change. Which projects start in the foreground is in the plugin's store. Nothing is sent to a
+a change. Nothing is sent to a
 registry but the name of an image.

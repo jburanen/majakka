@@ -33,6 +33,7 @@ from majakka.core.plugins import ActionResult
 from majakka.core.runtime import Runtime
 from majakka.web import column_choices, render, templates
 from majakka.web.diagram import layout as diagram_layout
+from majakka.web.diff import diff_rows
 from majakka.web.security import Forbidden, flash, require_page, verify_csrf
 from majakka.web.tables import column_groups, column_looks, table_page
 from majakka.web.toast_routes import toast_json
@@ -45,6 +46,7 @@ _placements = TypeAdapter(list[Placement])
 _keys = TypeAdapter(Annotated[list[str], Field(max_length=1000)])
 _places = TypeAdapter(Annotated[list[int], Field(max_length=1000)])
 templates.env.globals["diagram_layout"] = diagram_layout
+templates.env.globals["diff_rows"] = diff_rows
 templates.env.globals["table_page"] = table_page
 templates.env.globals["column_looks"] = column_looks
 templates.env.globals["column_groups"] = column_groups

@@ -19,18 +19,29 @@ Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
   run an older image than their image's name now has, to start, stop, restart (with docker compose if it is in a
   project), remove or see the log of, and every compose project: those that Docker knows, and those in the folders
   that each host has in its settings (one level deep, and without hidden folders unless chosen), with the services
-  that run, and a power button that starts each with `docker compose up -d`, or `up` if set so. A project is named by
-  the `name:` in its file, or else after its first service, and renaming it writes the file. The page of a project
-  shows its services and what they depend on, what runs next to what the file says, setting by setting, best practice,
-  and the variables of its `.env` and env files. The page of a service sets its image and tag (chosen from the
-  registry for Docker Hub, GitHub and Quay), restart policy, container name, ports, mounts and variables. Files are
-  changed through forms, never edited as text: one change at a time, with comments and layout kept, checked by compose
-  before it is written, and with a copy of the old file. A standard layout for a compose file is shown line by line,
-  and applied only on request. Up, down, restart, pull, start, stop, remove and prune are actions for workflows.
+  that run, and a power button that starts each with `docker compose up -d`. Restart is `down`, then `up -d`, so that
+  a project runs as its file now says. A project is named by the `name:` in its file, or else after its first service,
+  and renaming it writes the file. The page of a project shows the compose file, as it is or with its variables
+  resolved, with secrets hidden. It shows its services and what they depend on, what runs next to what the file says,
+  setting by setting, best practice, and the variables of its `.env` and env files. The page of a service sets its
+  image and tag (chosen from the registry for Docker Hub, GitHub and Quay), restart policy, container name, ports,
+  mounts and variables. Files are changed through forms, never edited as text: one change at a time, with comments and
+  layout kept, checked by compose before it is written, and with a copy of the old file. A standard layout for a
+  compose file is shown line by line, and applied only on request. Up, down, restart, pull, start, stop, remove and
+  prune are actions for workflows.
 - [core] Plugin API 7.17: `Cell(info=...)`, an info icon (a circle with an i) after the text, with that as its
-  tooltip; `Cell(below=...)`, small grey text on the second line of a row, which may run on below the cells to
-  its right, with `below_more=...` after a bar in the theme colour; `Table(sort=...)`, the column that a table
-  is sorted by until a user sorts it; and `Table(filters=...)`, buttons that are on or off, or menus, after its tools.
+  tooltip; `Cell(below=...)`, small grey text on the second line of a row, which may run on below the cells to its
+  right, with `below_more=...` after a bar in the theme colour, or `below_wraps=True` to show all of it, wrapped;
+  `Table(sort=...)`, the column that a table is sorted by until a user sorts it; `Table(filters=...)`, buttons that
+  are on or off, or menus, after its tools; `Cell(muted=True)` for a filter cell; `Text(code=True)`, text in a
+  fixed-width font, such as a file; `Form(more=...)`, more buttons that send its fields, and `Form(instant=True)`,
+  sent as soon as a field changes; `Button(outline=True)`, outlined in the theme colour; `Divider`, a line between the
+  parts of a panel; `Stats(buttons=...)`, buttons to the right of the numbers; `Diff`, two versions of a text side by
+  side as a diff shows them; `PanelContent(subtitle=...)`, small grey text after the title.
+- [core] Every button fills on hover: filled ones get lighter, and those without a fill get one, so it is clear
+  what a click hits.
+- [core] Diagrams: each column of boxes is as wide as its longest label, so labels are whole, and boxes have no
+  tooltip. Tables with filters keep their search, tools and columns when the filters hide every row.
 - [core] Dependency: ruamel.yaml, to change YAML files without losing their comments and layout.
 
 ## [0.1.74] - 2026-12-22

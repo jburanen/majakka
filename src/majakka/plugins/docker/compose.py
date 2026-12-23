@@ -39,7 +39,11 @@ RESTART = {
     "on-failure": "On failure",
 }
 # A tag or digest at the end of an image reference, after the last "/".
-_TAG = re.compile(r"^(?P<repo>.+?)(?::(?P<tag>[\w][\w.-]{0,127}))?(?:@(?P<digest>\S+))?$")
+# A tag may be a variable, or have one in it: ${APP_TAG:-1.2}, $APP_TAG or v${MAJOR}.
+_TAG_PART = r"(?:[\w.-]|\$\{[^}]{1,200}\}|\$\w+)"
+_TAG = re.compile(
+    rf"^(?P<repo>.+?)(?::(?P<tag>(?=[\w$]){_TAG_PART}{{1,128}}))?(?:@(?P<digest>\S+))?$"
+)
 IMAGE = re.compile(r"^[a-z0-9][a-z0-9._/:@-]{0,254}$", re.IGNORECASE)
 
 

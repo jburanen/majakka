@@ -7,6 +7,10 @@ from dataclasses import dataclass
 from majakka.core.plugins.panels import Diagram, Node
 
 NODE_W, NODE_H, GAP_X, GAP_Y, PAD = 150, 36, 56, 16, 4
+MAX_W = 440  # a wider label ends in an ellipsis
+# Pixels of a label at .85rem, an estimate on the wide side, and around it: padding, border, and
+# the mark of a status.
+CHAR_W, ROOM, MARK_W = 8, 20, 20
 
 
 @dataclass(frozen=True)
@@ -14,6 +18,7 @@ class Box:
     node: Node
     x: int
     y: int
+    w: int = NODE_W
 
 
 @dataclass(frozen=True)
@@ -57,6 +62,12 @@ def _columns(diagram: Diagram) -> dict[str, int]:
     return column
 
 
+def _width(node: Node) -> int:
+    """As wide as the label needs, so that it is whole, from NODE_W to MAX_W."""
+    need = len(node.label) * CHAR_W + ROOM + (MARK_W if node.status else 0)
+    return max(NODE_W, min(MAX_W, need))
+
+
 def layout(diagram: Diagram) -> Drawing:
     column = _columns(diagram)
     by_column: dict[int, list[Node]] = {}
@@ -64,17 +75,23 @@ def layout(diagram: Diagram) -> Drawing:
         by_column.setdefault(column[n.id], []).append(n)
     tallest = max(len(c) for c in by_column.values())
     height = tallest * (NODE_H + GAP_Y) - GAP_Y + 2 * PAD
+    # Every box in a column as wide as the widest of them, so that the arrows line up.
+    widths = {c: max(_width(n) for n in nodes) for c, nodes in by_column.items()}
+    lefts, x = {}, PAD
+    for col in range(max(by_column) + 1):
+        lefts[col] = x
+        x += widths.get(col, 0) + GAP_X
     boxes = {}
     for col, nodes in by_column.items():
         top = (height - len(nodes) * (NODE_H + GAP_Y) + GAP_Y) // 2
         for i, n in enumerate(nodes):
-            boxes[n.id] = Box(n, PAD + col * (NODE_W + GAP_X), top + i * (NODE_H + GAP_Y))
+            boxes[n.id] = Box(n, lefts[col], top + i * (NODE_H + GAP_Y), widths[col])
     paths = []
     for e in diagram.edges:
         a, b = boxes[e.source], boxes[e.target]
-        x1, y1 = a.x + NODE_W, a.y + NODE_H // 2
+        x1, y1 = a.x + a.w, a.y + NODE_H // 2
         x2, y2 = b.x, b.y + NODE_H // 2
         bend = GAP_X // 2
         paths.append(f"M{x1} {y1}C{x1 + bend} {y1} {x2 - bend} {y2} {x2} {y2}")
-    width = (max(by_column) + 1) * (NODE_W + GAP_X) - GAP_X + 2 * PAD
+    width = x - GAP_X + PAD
     return Drawing(width, height, list(boxes.values()), paths)

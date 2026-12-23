@@ -14,6 +14,8 @@ from majakka.core.plugins import (
     Cell,
     Chart,
     Diagram,
+    Diff,
+    Divider,
     Edge,
     FieldType,
     Filters,
@@ -29,9 +31,9 @@ from majakka.core.plugins import (
     chosen_keys,
 )
 
-from .compose import RESTART, Service, split_image
-from .envfile import EnvFile, masked
-from .lint import Finding, Level, line_changes
+from .compose import RESTART, split_image
+from .envfile import EnvFile, interpolate, is_secret, mask_secrets, masked
+from .lint import Finding, Level
 from .state import Container, HostSettings, HostState, Project, ProjectView, differences
 
 OTHER = "_other"  # the choice of a tag that is not in the list
@@ -124,7 +126,7 @@ def reading(what: str = "the project") -> PanelContent:
 
 def _state_status(c: Container) -> HealthStatus:
     if c.running:
-        return CRITICAL if "unhealthy" in c.status else OK
+        return CRITICAL if c.unhealthy else OK
     if c.state in ("restarting", "dead") or (c.state == "exited" and "(0)" not in c.status):
         return CRITICAL
     return UNKNOWN
@@ -195,6 +197,7 @@ def ring(known: Known, by: str) -> PanelContent:
 
 
 STANDALONE = "standalone"  # containers not in a compose project
+UNHEALTHY = "unhealthy"  # running, but their health check fails
 
 
 def _title_of(known: Known, key: str) -> str:
@@ -209,7 +212,7 @@ def containers(known: Known, errors: dict[str, str], only: str, chosen: str = AL
     rows: list[Row] = []
     keys: list[str] = []
     stopped: list[str] = []
-    counts = {"": 0, "running": 0, STANDALONE: 0}  # on the hosts shown
+    counts = {"": 0, "running": 0, UNHEALTHY: 0, STANDALONE: 0}  # on the hosts shown
     for host, state in known:
         if state is None:
             continue
@@ -220,8 +223,13 @@ def containers(known: Known, errors: dict[str, str], only: str, chosen: str = AL
                     continue
             counts[""] += 1
             counts["running"] += c.running
+            counts[UNHEALTHY] += c.unhealthy
             counts[STANDALONE] += not c.project
-            if (only == "running" and not c.running) or (only == STANDALONE and c.project):
+            if (
+                (only == "running" and not c.running)
+                or (only == UNHEALTHY and not c.unhealthy)
+                or (only == STANDALONE and c.project)
+            ):
                 continue
             key = f"{c.name}{ON}{host.id}"
             project = state.project_of(c)
@@ -263,7 +271,12 @@ def containers(known: Known, errors: dict[str, str], only: str, chosen: str = AL
             keys.append(key)
             if not c.running:
                 stopped.append(key)
-    names = {"": "All containers", "running": "Running", STANDALONE: "Not in a project"}
+    names = {
+        "": "All containers",
+        "running": "Running",
+        UNHEALTHY: "Unhealthy",
+        STANDALONE: "Not in a project",
+    }
     blocks: list[Block] = [*_problems(known, errors)]
     blocks.append(
         Table(
@@ -322,18 +335,11 @@ DERIVED = (
 )
 
 
-UP = {
-    "detached": "docker compose up -d: in the background",
-    "attached": "docker compose up: in the foreground",
-}
-
-
 def project_key(host: Host, project: Project) -> str:
     return f"{project.path}{ON}{host.id}"
 
 
-def _start(attached: bool) -> str:
-    return f"Start (docker compose up{'' if attached else ' -d'})"
+START = "Start (docker compose up -d)"
 
 
 def _in_file_order(project: Project, names: set[str]) -> list[str]:
@@ -352,9 +358,7 @@ def _running_services(project: Project, state: HostState) -> tuple[str, str]:
     return text, more if stopped else ""
 
 
-def projects(
-    known: Known, errors: dict[str, str], attached: set[str], view: dict[str, str]
-) -> PanelContent:
+def projects(known: Known, errors: dict[str, str], view: dict[str, str]) -> PanelContent:
     show_running = view.get("running", "true") != "false"  # at first, only those that run
     chosen = view.get(PROJECT, ALL)
     show_stopped = view.get("stopped", "false") == "true"
@@ -398,9 +402,7 @@ def projects(
                     _host(host),
                     Button(
                         action="down" if running else "up",
-                        label="Stop and remove the containers (down)"
-                        if running
-                        else _start(project_key(host, p) in attached),
+                        label="Stop and remove the containers (down)" if running else START,
                         icon="power",
                         on=running,
                         params=params,
@@ -457,22 +459,54 @@ def projects(
 
 
 # ------------------------------------------------------------------ the page of a project
-def summary(
-    host: Host, project: Project, view: ProjectView, state: HostState, attached: bool
-) -> PanelContent:
+def summary(host: Host, project: Project, view: ProjectView, state: HostState) -> PanelContent:
     params = {"host": host.id, "path": project.path}
-    running = [c for c in state.containers_of(project) if c.running]
-    stats = [
-        Stat(label="Services", value=len(project.services)),
-        Stat(
-            label="Running",
-            value=f"{len(running)} of {len(state.containers_of(project))}",
-            status=OK if running else None,
+    containers = state.containers_of(project)
+    running = [c for c in containers if c.running]
+    up_label = f"{START}, and recreate what changed"
+    buttons = [
+        Button(action="up", label=up_label, icon="run", params=params),
+        Button(
+            action="restart",
+            label="Restart (down, then up -d), as the compose file now says",
+            icon="restart",
+            params=params,
+            confirm=f"Restart {project.title}? Its containers are removed and created again.",
         ),
-        Stat(label="Runs as", value=project.docker_name or "-", note="in Docker"),
+        Button(
+            action="pull",
+            label="Pull new images and recreate what changed",
+            icon="upgrade",
+            params=params,
+            confirm=f"Pull the images of {project.title} and recreate its containers?",
+        ),
+        Button(
+            action="down",
+            label="Stop and remove the containers (down)",
+            icon="stop",
+            params=params,
+            confirm=f"Stop and remove the containers of {project.title}? Volumes stay.",
+        ),
+        Button(
+            action="read_project",
+            label="Read again",
+            icon="refresh",
+            params=params,
+            last=view.read_at,
+        ),
     ]
-    blocks: list[Block] = [Stats(items=stats)]
-    blocks.append(Text(text=f"{project.path} on {host.name}", hint=True))
+    blocks: list[Block] = [
+        Stats(
+            items=[
+                Stat(
+                    label="Running",
+                    value=f"{len(running)} of {len(containers)}",
+                    status=OK if running else None,
+                )
+            ],
+            buttons=buttons,
+        )
+    ]
     if len(project.files) > 1:
         others = ", ".join(project.files[1:])
         blocks.append(Text(text=f"Also uses {others}. Changes go to the first file.", hint=True))
@@ -480,86 +514,44 @@ def summary(
         blocks.append(Text(text=view.error, status=CRITICAL))
     if view.config_error:
         blocks.append(Text(text=f"docker compose config: {view.config_error}", status=WARNING))
-    up_label = f"{_start(attached)}, and recreate what changed"
-    blocks.append(
-        Buttons(
-            items=[
-                Button(action="up", label=up_label, icon="run", params=params),
-                Button(action="restart", label="Restart", icon="restart", params=params),
-                Button(
-                    action="pull",
-                    label="Pull new images and recreate what changed",
-                    icon="upgrade",
-                    params=params,
-                    confirm=f"Pull the images of {project.title} and recreate its containers?",
-                ),
-                Button(
-                    action="down",
-                    label="Stop and remove the containers (down)",
-                    icon="stop",
-                    params=params,
-                    confirm=f"Stop and remove the containers of {project.title}? Volumes stay.",
-                ),
-                Button(
-                    action="read_project",
-                    label="Read again",
-                    icon="refresh",
-                    params=params,
-                    last=view.read_at,
-                ),
-            ]
-        )
-    )
     if view.compose:
-        rename = [
-            InputField(
-                name="name",
-                label="Project name",
-                default=project.name,
-                max_length=63,
-                required=True,
-                help="Written to the compose file as its name."
-                + ("" if project.named else " The file has none: this is its first service."),
-            )
-        ]
-        if running:
-            rename.append(
-                InputField(
-                    name="recreate",
-                    label="Recreate the running containers under the new name",
-                    type=FieldType.BOOL,
-                    default=True,
-                )
-            )
+        blocks.append(Divider())
         blocks.append(
             Form(
-                fields=rename,
+                fields=[
+                    InputField(
+                        name="name",
+                        label="Project name",
+                        default=project.name,
+                        max_length=63,
+                        required=True,
+                        help=""
+                        if project.named
+                        else "Set a project name - it will be added to the compose file.",
+                    )
+                ],
                 button=Button(
                     action="rename",
-                    label="Rename",
-                    params=params,
-                    confirm="Rename the project? With recreate, its containers are stopped and "
-                    "started again.",
+                    label="Update",
+                    primary=True,
+                    params={**params, "recreate": "false"},
                 ),
+                more=[
+                    Button(
+                        action="rename",
+                        label="Update and Restart"
+                        if running
+                        else "Update and Restart (nothing runs)",
+                        outline=True,
+                        disabled=not running,
+                        params={**params, "recreate": "true"},
+                        confirm="Update the name and restart the project under it? Its "
+                        "containers are removed and created again.",
+                    )
+                ],
             )
         )
-    blocks.append(
-        Form(
-            fields=[
-                InputField(
-                    name="up",
-                    label="Starting",
-                    type=FieldType.SELECT,
-                    choices=UP,
-                    default="attached" if attached else "detached",
-                    help="What the power button and Start run. In the foreground, the job shows "
-                    "what the containers write and lasts as long as they run, up to 30 minutes.",
-                )
-            ],
-            button=Button(action="options", label="Save", params=params),
-        )
-    )
-    return PanelContent(blocks=blocks, title=f"Project {project.title}")
+    return PanelContent(blocks=blocks)
 
 
 def _running_of(view: ProjectView, service: str) -> list[dict[str, Any]]:
@@ -583,8 +575,9 @@ def services(host: Host, project: Project, view: ProjectView) -> PanelContent:
     if view.compose is None:
         return message(view.error or "The compose file cannot be read.", CRITICAL)
     all_services = list(view.compose.all_services())
+    step = start_order({s.name: s.depends_on for s in all_services})
     nodes = [
-        Node(id=s.name, label=_image_label(s), status=_service_status(view, s.name))
+        Node(id=s.name, label=f"{step[s.name]}. {s.name}", status=_service_status(view, s.name))
         for s in all_services
     ]
     edges = [
@@ -597,8 +590,8 @@ def services(host: Host, project: Project, view: ProjectView) -> PanelContent:
         [
             Cell(text=_state_text(view, s.name), status=_service_status(view, s.name), dot=True),
             Cell(text=s.name, href=service_href(host, project, s.name)),
-            s.image or ("build" if s.build else "-"),
-            ", ".join(s.ports) or "-",
+            view.resolved(s.image) if s.image else ("build" if s.build else "-"),
+            ", ".join(view.resolved(port) for port in s.ports) or "-",
             str(len(s.volumes)),
             str(len(s.environment)),
             RESTART.get(s.restart, s.restart) if s.restart else "-",
@@ -607,7 +600,15 @@ def services(host: Host, project: Project, view: ProjectView) -> PanelContent:
     ]
     blocks: list[Block] = []
     if len(nodes) > 1:
-        blocks.append(Diagram(title="Services, and what they depend on", nodes=nodes, edges=edges))
+        blocks.append(
+            Diagram(
+                title="Start order: the services on the left start first. Each one waits for "
+                "those it depends on, where its arrows come from, so services with the same "
+                "number start together.",
+                nodes=nodes,
+                edges=edges,
+            )
+        )
     blocks.append(
         Table(
             columns=["", "Service", "Image", "Ports", "Mounts", "Variables", "Restart"],
@@ -622,19 +623,68 @@ def services(host: Host, project: Project, view: ProjectView) -> PanelContent:
     return PanelContent(blocks=blocks)
 
 
-def _image_label(s: Service) -> str:
-    if not s.image:
-        return s.name
-    repo, tag, _ = split_image(s.image)
-    return f"{s.name} · {repo.rsplit('/', 1)[-1]}:{tag or 'latest'}"
-
-
 def _state_text(view: ProjectView, service: str) -> str:
     found = _running_of(view, service)
     if not found:
         return "Not created"
     states = [str((c.get("State") or {}).get("Status", "")) for c in found]
     return ", ".join(sorted(set(states)))
+
+
+def start_order(depends_on: dict[str, list[str]]) -> dict[str, int]:
+    """The step in which compose starts each service, from 1: after every service that it depends
+    on. A loop, which compose refuses, does not count."""
+    step: dict[str, int] = {}
+
+    def of(name: str, seen: frozenset[str]) -> int:
+        if name not in step:
+            loop = seen | {name}
+            before = [d for d in depends_on.get(name, []) if d in depends_on and d not in loop]
+            step[name] = 1 + max((of(d, loop) for d in before), default=0)
+        return step[name]
+
+    for name in depends_on:
+        of(name, frozenset())
+    return step
+
+
+def compose_file(view: ProjectView, resolved: bool) -> PanelContent:
+    """The compose file as it is written, or with its variables filled in as compose fills them
+    in, from the environment and .env, with its comments and layout. The values of what look
+    like secrets are hidden either way."""
+    toggle = Filters(
+        buttons=True,
+        fields=[
+            InputField(
+                name="resolved",
+                label="Resolved variables",
+                type=FieldType.BOOL,
+                default=resolved,
+                help="With the values of its variables, from the environment and .env",
+            )
+        ],
+    )
+    if not view.text:
+        return message(view.error or "The compose file cannot be read.", CRITICAL)
+    values = view.values()
+    secrets = [
+        *(v for k, v in values.items() if is_secret(k)),
+        *(v.value for f in view.env_files.values() for v in f.variables if is_secret(v.key)),
+    ]
+    blocks: list[Block] = [toggle]
+    text = view.text
+    if resolved:
+        text, missing = interpolate(text, values)
+        if missing:
+            blocks.append(
+                Text(
+                    text=f"Not set, so compose uses an empty value: {', '.join(missing)}. "
+                    "They are left as they are written.",
+                    hint=True,
+                )
+            )
+    blocks.append(Text(text=mask_secrets(text, secrets), code=True))
+    return PanelContent(blocks=blocks, subtitle=view.project.path)
 
 
 def drift(view: ProjectView, everything: bool) -> PanelContent:
@@ -698,14 +748,19 @@ def lint(host: Host, project: Project, view: ProjectView, found: list[Finding]) 
     rows: list[Row] = [
         [
             Cell(text=_LEVELS[f.level][1], status=_LEVELS[f.level][0], icon=True),
-            Cell(text=f.service, href=service_href(host, project, f.service)) if f.service else "-",
-            f.text,
+            Cell(
+                text=f.service or "The whole file",
+                href=service_href(host, project, f.service) if f.service else None,
+                muted=not f.service,
+                below=f.text[:300],
+                below_wraps=True,
+            ),
         ]
         for f in sorted(found, key=lambda f: list(Level).index(f.level))
     ]
     blocks: list[Block] = []
     if rows:
-        blocks.append(Table(columns=["", "Service", "Finding"], fixed=["Service"], rows=rows))
+        blocks.append(Table(columns=["", "Service and finding"], rows=rows))
     else:
         blocks.append(Text(text="The file follows best practice.", status=OK))
     if any(f.level is Level.LAYOUT for f in found):
@@ -902,11 +957,16 @@ def service(
 
 
 def _list_panel(
-    items: list[str], params: dict[str, str], what: str, field: InputField, empty: str
+    view: ProjectView,
+    items: list[str],
+    params: dict[str, str],
+    what: str,
+    field: InputField,
+    empty: str,
 ) -> PanelContent:
     rows: list[Row] = [
         [
-            item,
+            _resolved(view, item),
             Button(
                 action="edit",
                 label=f"Remove {item}",
@@ -930,6 +990,14 @@ def _list_panel(
     )
 
 
+def _resolved(view: ProjectView, written: str, key: str = "") -> Cell | str:
+    """A value from the compose file with its variables filled in, and as it is written in a
+    hint, if that is different. Hidden if ``key`` looks like a secret."""
+    value = view.resolved(written)
+    shown = masked(key, value) if key else value
+    return Cell(text=shown, hint=written[:80]) if value != written else shown
+
+
 def ports(host: Host, project: Project, view: ProjectView, name: str) -> PanelContent:
     if view.compose is None or name not in view.compose.service_names:
         return message("There is no such service.")
@@ -942,7 +1010,8 @@ def ports(host: Host, project: Project, view: ProjectView, name: str) -> PanelCo
         help="published:target, such as 8080:80, or address:published:target/udp.",
     )
     params = {"host": host.id, "path": project.path, "service": name}
-    return _list_panel(view.compose.service(name).ports, params, "port", field, "No ports.")
+    items = view.compose.service(name).ports
+    return _list_panel(view, items, params, "port", field, "No ports.")
 
 
 def mounts(host: Host, project: Project, view: ProjectView, name: str) -> PanelContent:
@@ -958,7 +1027,8 @@ def mounts(host: Host, project: Project, view: ProjectView, name: str) -> PanelC
         "on the host, or the name of a volume.",
     )
     params = {"host": host.id, "path": project.path, "service": name}
-    return _list_panel(view.compose.service(name).volumes, params, "volume", field, "No mounts.")
+    items = view.compose.service(name).volumes
+    return _list_panel(view, items, params, "volume", field, "No mounts.")
 
 
 def environment(host: Host, project: Project, view: ProjectView, name: str) -> PanelContent:
@@ -971,7 +1041,7 @@ def environment(host: Host, project: Project, view: ProjectView, name: str) -> P
             key,
             Cell(text="from the shell or .env", muted=True)
             if value is None
-            else masked(key, value),
+            else _resolved(view, value, key),
             Button(
                 action="edit",
                 label=f"Remove {key}",
@@ -1014,17 +1084,6 @@ def layout(
                 Buttons(items=[back]),
             ]
         )
-    rows: list[Row] = []
-    for mark, line in line_changes(before, after):
-        if mark in ("+", "-"):
-            added = mark == "+"
-            cell: Cell | str = Cell(
-                text="Added" if added else "Removed", status=OK if added else CRITICAL, dot=True
-            )
-        else:
-            cell = ""
-        # Spaces that HTML would fold away, so that the indentation shows.
-        rows.append([cell, "…" if mark == "…" else line.replace(" ", "\u00a0")])
     return PanelContent(
         blocks=[
             Text(
@@ -1033,7 +1092,12 @@ def layout(
                 hint=True,
             ),
             Table(columns=["What changes"], rows=[[c] for c in changes]),
-            Table(columns=["", "Line"], rows=rows),
+            Diff(
+                before=mask_secrets(before),
+                after=mask_secrets(after),
+                before_title="Now",
+                after_title="In the standard layout",
+            ),
             Buttons(
                 items=[
                     Button(

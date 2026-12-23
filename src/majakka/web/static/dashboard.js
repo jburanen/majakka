@@ -699,6 +699,23 @@
     const title = panel.dataset.title || own || panel.dataset.usualTitle;
     panel.querySelector("h2").textContent = title;
     panel.setAttribute("aria-label", title);
+    // PanelContent.subtitle, under the title, in place of the usual one while it is there.
+    const subtitle = panel.querySelector("[data-own-subtitle]")?.dataset.ownSubtitle;
+    const heading = panel.querySelector(".panel-title");
+    let small = heading?.querySelector(":scope > small[data-subtitle]");
+    if (subtitle && heading && !small) {
+      small = document.createElement("small");
+      small.dataset.subtitle = "";
+      heading.querySelector(":scope > small")?.setAttribute("hidden", "");
+      heading.append(small);
+    }
+    if (small) {
+      small.textContent = subtitle || "";
+      small.hidden = !subtitle;
+      small.title = subtitle || "";
+      const usual = heading.querySelector(":scope > small:not([data-subtitle])");
+      if (usual) usual.hidden = Boolean(subtitle);
+    }
   };
   const load = async (panel) => {
     const body = panel.querySelector(".panel-body");
@@ -864,7 +881,8 @@
   });
   grid.addEventListener("submit", (e) => {
     e.preventDefault();
-    const button = e.target.querySelector("[data-action]");
+    // The button that was pressed, of those of a form (Form.more); Enter, the first.
+    const button = e.submitter?.dataset.action ? e.submitter : e.target.querySelector("[data-action]");
     if (editing || !button || button.disabled) return;
     const fields = [...e.target.querySelectorAll("[data-field]:enabled")];
     press(button, Object.fromEntries(fields.map((f) => [f.dataset.field, valueOf(f)])));
@@ -885,6 +903,11 @@
     else if (e.target.dataset.field) e.target.dataset.touched = "1";
   });
   grid.addEventListener("change", (e) => {
+    // A form that is sent as soon as one of its fields changes (Form.instant).
+    if (e.target.dataset.field && e.target.form?.hasAttribute("data-instant")) {
+      e.target.form.requestSubmit();
+      return;
+    }
     const el = e.target;
     const table = el.closest("[data-table]");
     if (el.dataset.filter) filter(el, 0);
