@@ -10,6 +10,29 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.1.86] - 2026-12-23
+
+### Added
+- [modular:docker] Sev, first in the group CVEs of Compose projects, Containers and Hosts: a dot in the colour of the
+  worst CVE of the row (red critical, orange high, yellow medium, blue low, green none). Hidden at first in Hosts.
+
+## [0.1.85] - 2026-12-23
+
+### Changed
+- [modular:docker] On the Docker page, every panel follows every filter: a host, project or container chosen in a
+  table or a ring narrows all the other tables and rings, such as the CVE rings to the host chosen. The panel that
+  chose still shows all to choose from. Tables say so when another panel chose.
+
+### Fixed
+- [core] A ring no longer stays grey after a row of a table that chose one of its parts is clicked again.
+
+## [0.1.84] - 2026-12-23
+
+### Added
+- [modular:docker] Fixable CVEs per Project: a ring of the CVEs of each compose project that a newer version of a
+  package fixes, as in the column w/Fix. It is on the Docker page at first in place of CVEs per Project, which can still
+  be added. The page's default layout is now Compose projects with the rings beside it, and Containers and Hosts below.
+
 ## [0.1.83] - 2026-12-23
 
 ### Added
