@@ -12,6 +12,10 @@ Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
 ## [0.1.87] - 2026-12-23
 
+- **[core]** When customizing a page, each panel to add has an icon before its title for what it shows: a ring, a
+  table, a glance and so on. Plugins say it with `PanelSpec.kind`; without one, Majakka learns it once the panel has
+  been shown.
+
 - **[core]** Widgets: numbers in the title bar of a page, left of its buttons, as in a glance: a dim title and a
   bright integer below it. Add, remove and drag them while customizing the page, as panels. The dashboard has Hosts,
   Active jobs, Failed jobs and Plugins at first, in place of the Overview panel, which can still be added. Plugins offer their own with `PluginManifest.widgets` and

@@ -164,6 +164,7 @@ class NpmPlugin(Plugin):
                 height=3,
                 refresh_seconds=30,
                 actions=["check"],
+                kind="glance",
             ),
             PanelSpec(
                 id="proxy_hosts",
@@ -176,6 +177,7 @@ class NpmPlugin(Plugin):
                 height=6,
                 refresh_seconds=30,
                 actions=["check", "enable", "disable"],
+                kind="table",
             ),
         ],
     )

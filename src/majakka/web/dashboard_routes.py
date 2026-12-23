@@ -91,6 +91,7 @@ async def layout_context(
         "customizable": service.can_change(page),
         "on_dashboard": {p.panel for p in await service.layout(principal)},
         "widgets": await service.widgets(principal, page),
+        "panel_kinds": service.kinds(service.available(principal, page)),
         "widgets_available": service.widgets_available(principal),
     }
 

@@ -349,6 +349,7 @@ class MsftDhcpPlugin(Plugin):
                 dashboard=False,
                 shares=["host"],
                 actions=["add_scope"],
+                kind="form",
             ),
             PanelSpec(
                 id="server_option",
@@ -385,6 +386,7 @@ class MsftDhcpPlugin(Plugin):
                 ],
                 multiple=True,
                 actions=["enable_scope", "disable_scope", "ping_on", "ping_off"],
+                kind="table",
             ),
             # The scope page: servers, options and deleting it in a row, and below them the
             # addresses, with adding a reservation beside them.
@@ -439,6 +441,7 @@ class MsftDhcpPlugin(Plugin):
                 refresh_seconds=15,
                 shares=["host"],
                 actions=["open", "remove_addresses", "copy_scope", "ping_on", "ping_off"],
+                kind="table",
             ),
             PanelSpec(
                 id="add_reservation",
@@ -451,6 +454,7 @@ class MsftDhcpPlugin(Plugin):
                 fit="height",
                 shares=["host"],
                 actions=["add_reservation"],
+                kind="form",
             ),
             PanelSpec(
                 id="edit_scope",

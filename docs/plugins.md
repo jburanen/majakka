@@ -538,6 +538,7 @@ panels = [
         # fit="height" or "window": see "Heights that adapt"
         refresh_seconds=60,  # optional: reload while the dashboard is open
         actions=["rescan"],  # what its buttons can trigger, from the manifest's actions
+        kind="ring",  # its icon among the panels to add: ring, chart, table, glance, form, text, diagram or diff
     )
 ]
 

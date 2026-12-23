@@ -308,6 +308,7 @@ class DockerPlugin(Plugin):
                 height=5,
                 dashboard=True,
                 shares=pages.FILTERS,
+                kind="table",
             ),
             *(
                 PanelSpec(
@@ -323,6 +324,7 @@ class DockerPlugin(Plugin):
                     # Only Running Projects is on the page at first, beside the projects, with
                     # CVEs per Project below it.
                     usual=by == "projects",
+                    kind="ring",
                 )
                 for by, title, what in (
                     ("projects", "Running Projects", "compose projects that run"),
@@ -347,6 +349,7 @@ class DockerPlugin(Plugin):
                 height=2.5,
                 refresh_seconds=60,
                 shares=pages.FILTERS,
+                kind="ring",
             ),
             PanelSpec(
                 id="cves_by_project",
@@ -358,7 +361,8 @@ class DockerPlugin(Plugin):
                 height=2.5,
                 refresh_seconds=60,
                 shares=pages.FILTERS,
-                usual=False,  # Fixable CVEs per Project is there at first
+                usual=False,
+                kind="ring",  # Fixable CVEs per Project is there at first
             ),
             PanelSpec(
                 id="cves_by_container",
@@ -371,6 +375,7 @@ class DockerPlugin(Plugin):
                 refresh_seconds=60,
                 shares=pages.FILTERS,
                 usual=False,
+                kind="ring",
             ),
             _panel(
                 "containers",
@@ -382,6 +387,7 @@ class DockerPlugin(Plugin):
                 height=3.5,
                 dashboard=True,
                 shares=pages.FILTERS,
+                kind="table",
             ),
             _panel(
                 "hosts",
@@ -395,6 +401,7 @@ class DockerPlugin(Plugin):
                 height=3.5,
                 dashboard=True,
                 shares=pages.FILTERS,
+                kind="table",
             ),
             # The page of a project, in this order, which places them: Project settings with
             # CVEs below it on the left, the Compose file beside both, then Services and Best
@@ -426,6 +433,7 @@ class DockerPlugin(Plugin):
                 refresh_seconds=60,
                 width=4,
                 height=6,
+                kind="table",
             ),
             _panel(
                 "services",

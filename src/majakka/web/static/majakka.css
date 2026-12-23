@@ -399,6 +399,9 @@ tbody tr:has(.choose[aria-pressed=true]) { background: var(--hover); box-shadow:
 .pick { display: flex; flex-direction: column; justify-content: flex-start; padding: .7rem .9rem; background: var(--bg); color: var(--fg); border: 1px solid var(--line); text-align: left; }
 .pick:hover:enabled { background: var(--hover); }
 .pick .help { display: block; }
+.pick-title { display: flex; align-items: center; gap: .45rem; }
+.pick-kind { display: inline-flex; flex: none; color: var(--muted); }
+.pick-kind .icon { width: 1.05rem; height: 1.05rem; }
 .pick .added { display: none; align-items: center; gap: .35rem; color: var(--muted); font-size: .9rem; }
 .pick .added .icon { width: 1rem; height: 1rem; color: var(--ok); }
 .pick:disabled .added { display: flex; }

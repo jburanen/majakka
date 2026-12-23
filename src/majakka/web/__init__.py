@@ -37,6 +37,17 @@ templates.env.globals["Role"] = Role
 templates.env.globals["job_title"] = job_title
 templates.env.globals["read_location"] = read_location
 templates.env.globals["footer_nav"] = FOOTER
+templates.env.globals["kind_names"] = {
+    "ring": "Ring",
+    "chart": "Chart",
+    "table": "Table",
+    "glance": "Glance",
+    "form": "Form",
+    "text": "Text",
+    "diagram": "Diagram",
+    "diff": "Comparison",
+    "links": "Links",
+}
 templates.env.globals["commit"] = build_commit()
 templates.env.globals["source_site"] = source_site
 templates.env.globals["table_columns"] = table_columns

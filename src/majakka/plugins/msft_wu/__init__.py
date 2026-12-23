@@ -207,6 +207,7 @@ class MsftWuPlugin(Plugin):
                 "A ring of the security updates, by how severe Microsoft rates them.",
                 width=_RING_WIDTH,
                 shares=RINGS,
+                kind="ring",
             ),
             _overview(
                 "pending",
@@ -217,6 +218,7 @@ class MsftWuPlugin(Plugin):
                 height=5,
                 shares=TABLES,
                 actions=["check"],
+                kind="table",
             ),
             _overview(
                 "classes",
@@ -224,6 +226,7 @@ class MsftWuPlugin(Plugin):
                 "A ring of all pending updates, by their classification in Windows Update.",
                 width=_RING_WIDTH,
                 shares=RINGS,
+                kind="ring",
             ),
             _overview(
                 "hosts",
@@ -231,6 +234,7 @@ class MsftWuPlugin(Plugin):
                 "A ring of all pending updates, by the host that needs them.",
                 shares=RINGS,
                 usual=False,
+                kind="ring",
             ),
             _overview(
                 "systems",
@@ -239,6 +243,7 @@ class MsftWuPlugin(Plugin):
                 width=3,
                 shares=RINGS,
                 usual=False,
+                kind="ring",
             ),
             _panel(
                 "updates",
@@ -249,6 +254,7 @@ class MsftWuPlugin(Plugin):
                 "apply",
                 fit="window",
                 shares=TABLES,
+                kind="table",
             ),
             _panel(
                 "host",

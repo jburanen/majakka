@@ -83,7 +83,8 @@ CORE_PANELS = (
         width=12,
         height=2.5,  # the number and the line below it
         refresh_seconds=30,
-        usual=False,  # the widgets in the title bar show the same at first
+        usual=False,
+        kind="glance",  # the widgets in the title bar show the same at first
     ),
     PanelSpec(
         id="jobs",
@@ -93,6 +94,7 @@ CORE_PANELS = (
         width=8,
         height=5,
         refresh_seconds=15,
+        kind="table",
     ),
     PanelSpec(
         id="hosts",
@@ -125,6 +127,7 @@ LINKS_PANEL = PanelSpec(
     min_width=180,
     width=3,
     height=3,
+    kind="links",
 )
 LINKS = f"{CORE}/{LINKS_PANEL.id}"
 # On the Hosts page, above the table. They can be added to the dashboard.
@@ -137,6 +140,7 @@ HOST_PANELS = (
         width=8 / 3,  # with the four rings, one row
         height=2,
         refresh_seconds=30,
+        kind="glance",
     ),
     PanelSpec(
         id="systems",
@@ -146,6 +150,7 @@ HOST_PANELS = (
         width=7 / 3,
         height=2.5,
         refresh_seconds=60,
+        kind="ring",
     ),
     PanelSpec(
         id="plugin_use",
@@ -156,6 +161,7 @@ HOST_PANELS = (
         width=7 / 3,
         height=2.5,
         refresh_seconds=60,
+        kind="ring",
     ),
     PanelSpec(
         id="patches",
@@ -166,6 +172,7 @@ HOST_PANELS = (
         width=7 / 3,
         height=2.5,
         refresh_seconds=60,
+        kind="ring",
     ),
     PanelSpec(
         id="important_cves",
@@ -176,6 +183,7 @@ HOST_PANELS = (
         width=7 / 3,
         height=2.5,
         refresh_seconds=60,
+        kind="ring",
     ),
 )
 # On the Jobs page. A click on a part of a ring filters the table and the other rings.
@@ -202,6 +210,7 @@ JOB_PANELS = (
             refresh_seconds=30,
             shares=list(JOB_FILTERS),
             dashboard=False,
+            kind="ring",
         )
         for panel_id, title, text in JOB_RINGS.values()
     ),
@@ -216,6 +225,7 @@ JOB_PANELS = (
         refresh_seconds=10,
         shares=list(JOB_FILTERS),
         dashboard=False,
+        kind="table",
     ),
 )
 OUTCOME_COLORS: dict[str, ChartColor] = {
@@ -317,6 +327,20 @@ class AvailableWidget:
         return f"{self.source}/{self.spec.id}"
 
 
+def kind_of(content: PanelContent) -> str:
+    """What the content mostly shows, from its first block that is not buttons, filters or a
+    line. Empty for text, which may only be a message, such as that nothing was read yet."""
+    for block in content.blocks:
+        if block.type in ("buttons", "filters", "divider"):
+            continue
+        if block.type == "chart":
+            return "ring" if block.kind == "ring" else "chart"
+        return {"stats": "glance", "table": "table", "form": "form", "diagram": "diagram"}.get(
+            block.type, "diff" if block.type == "diff" else ""
+        )
+    return ""
+
+
 class PanelError(Exception):
     """A plugin's panel code failed, timed out, or returned the wrong thing."""
 
@@ -378,6 +402,7 @@ class DashboardService:
         self._activity = activity
         self._host_use = host_use
         self._changing = asyncio.Lock()  # a layout is read, changed and saved as a whole
+        self._kinds: dict[str, str] = {}  # of panels without PanelSpec.kind, as last shown
 
     # ------------------------------------------------------------------ panels
     def available(self, principal: Principal, page: str = DASHBOARD) -> dict[str, AvailablePanel]:
@@ -416,10 +441,20 @@ class DashboardService:
             return await plugin.panel_view(panel.spec.id, defaults | (view or {}))
 
         content = await self._guard(panel, load, PanelContent, PANEL_TIMEOUT)
+        shown = kind_of(content)
+        if shown and panel.spec.kind is None:
+            self._kinds[panel.key] = shown
+        elif shown and shown != panel.spec.kind:
+            log.warning("panel.other_kind", panel=panel.key, kind=panel.spec.kind, shows=shown)
         for b in content.buttons():
             if b.action not in panel.spec.actions:
                 raise PanelError(f"action {b.action!r} is not in PanelSpec.actions")
         return content
+
+    def kinds(self, available: dict[str, AvailablePanel]) -> dict[str, str]:
+        """What each panel shows, for its icon: as its PanelSpec says, or as it was last shown."""
+        found = {k: p.spec.kind or self._kinds.get(k, "") for k, p in available.items()}
+        return {k: kind for k, kind in found.items() if kind}
 
     async def run_action(
         self, panel: AvailablePanel, action: str, params: dict[str, str]

@@ -280,6 +280,7 @@ class MsftDnsPlugin(Plugin):
                 ],
                 multiple=True,
                 actions=["ping_on", "ping_off"],
+                kind="table",
             ),
             PanelSpec(
                 id="servers",
@@ -304,6 +305,7 @@ class MsftDnsPlugin(Plugin):
                 dashboard=False,
                 shares=["host"],
                 actions=["add_zone"],
+                kind="form",
             ),
             # The zone page: the entries on the left, and the other panels in a column beside them.
             PanelSpec(
@@ -318,6 +320,7 @@ class MsftDnsPlugin(Plugin):
                 refresh_seconds=15,
                 shares=["host"],
                 actions=["open", "remove_entries", "ping_on", "ping_off"],
+                kind="table",
             ),
             PanelSpec(
                 id="zone_servers",
@@ -343,6 +346,7 @@ class MsftDnsPlugin(Plugin):
                 fit="height",
                 shares=["host"],
                 actions=["add_entry"],
+                kind="form",
             ),
             PanelSpec(
                 id="delete_zone",

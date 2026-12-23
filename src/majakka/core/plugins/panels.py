@@ -54,6 +54,10 @@ class _Strict(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+# What a panel mostly shows, for its icon where users choose panels (since plugin API 7.19).
+PanelKind = Literal["ring", "chart", "table", "glance", "form", "text", "diagram", "diff", "links"]
+
+
 class PanelSpec(_Strict):
     """A dashboard panel a plugin offers. Declared in ``PluginManifest.panels``."""
 
@@ -97,6 +101,10 @@ class PanelSpec(_Strict):
     dashboard: bool = True
     # Whether it is on its page at first. If not, users can add it there when they customize it.
     usual: bool = True
+    # What it mostly shows: a ring, another chart, a table, a glance (Stats), a form, text, a
+    # diagram or a diff. Shown as an icon where users choose panels. None: Majakka learns it
+    # from the content, once the panel has been shown.
+    kind: PanelKind | None = None
 
     @model_validator(mode="after")
     def _consistent(self) -> PanelSpec:

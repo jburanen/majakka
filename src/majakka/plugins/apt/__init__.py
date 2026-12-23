@@ -249,18 +249,21 @@ class AptPlugin(Plugin):
                 "A ring of the updates that are labeled as security or resolve a CVE, by the CVSS "
                 "score of the worst one.",
                 shares=RINGS,
+                kind="ring",
             ),
             _overview(
                 "sizes",
                 "Updates by Type",
                 "A ring of all pending updates, by how much the version changes.",
                 shares=RINGS,
+                kind="ring",
             ),
             _overview(
                 "hosts",
                 "Updates by Host",
                 "A ring of all pending updates, by the host that needs them.",
                 shares=RINGS,
+                kind="ring",
             ),
             _overview(
                 "systems",
@@ -268,6 +271,7 @@ class AptPlugin(Plugin):
                 "A ring of all pending updates, by operating system and version.",
                 width=3,
                 shares=RINGS,
+                kind="ring",
             ),
             _overview(
                 "pending",
@@ -280,6 +284,7 @@ class AptPlugin(Plugin):
                 fit="height",  # on the page: tall enough for its rows, without a scroll bar
                 shares=TABLES,
                 actions=["check", "search", "preview"],
+                kind="table",
             ),
             _panel(
                 "updates",
@@ -290,6 +295,7 @@ class AptPlugin(Plugin):
                 *("apply", "autoremove"),
                 width=_TABLE_WIDTH,
                 shares=TABLES,
+                kind="table",
             ),
             _panel(
                 "install",

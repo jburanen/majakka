@@ -1031,3 +1031,15 @@ def test_widgets_in_the_title_bar(client: TestClient) -> None:
     assert "not available" in unknown.text
     client.post("/dashboard/reset", data={"csrf": csrf_from(client, "/")})
     assert _widgets(client) == usual
+
+
+def test_panels_to_add_show_their_kind(client: TestClient) -> None:
+    from majakka.core.dashboard import kind_of
+    from majakka.core.plugins import Chart, PanelContent, Series, Stat, Stats, Text
+
+    r = client.get("/?edit=1")
+    assert 'aria-label="Glance"' in r.text  # Overview, not on the page but to add
+    ring = Chart(title="t", kind="ring", labels=["a"], series=[Series(name="n", values=[1])])
+    assert kind_of(PanelContent(blocks=[ring])) == "ring"
+    assert kind_of(PanelContent(blocks=[Stats(items=[Stat(label="a", value="1")])])) == "glance"
+    assert kind_of(PanelContent(blocks=[Text(text="Nothing read yet.")])) == ""
