@@ -23,6 +23,7 @@ from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from majakka.core.models import Host
 from majakka.core.plugins import (
@@ -38,10 +39,12 @@ from majakka.core.plugins import (
     PluginManifest,
     PluginTier,
     RefreshSpec,
+    next_run,
 )
 
 from . import pages, registry
 from .compose import Compose, ComposeError, check_project_name, join_image
+from .cves import SCAN_TIMEOUT, HostScan, ImageScan, Severity, failed, parse_scan, scan_command
 from .envfile import EnvFile
 from .lint import findings, standardize
 from .state import (
@@ -71,6 +74,7 @@ ICON = (
 )
 MAX_WRITE = 96 * 1024  # bytes: a file goes to the host inside the command, which has a limit
 MAX_OUTPUT = 20_000
+SCHEDULER_SECONDS = 60  # how often to look for hosts whose scan for CVEs is due
 BACKUP = ".majakka-backup"  # after the name of a file that Majakka changed: the old one
 VIEW_AGE = timedelta(minutes=10)  # read a project again when its page is opened after this
 TAGS_AGE = timedelta(hours=6)  # how long the tags of an image are good for
@@ -230,6 +234,15 @@ class DockerPlugin(Plugin):
                 timeout=120,
             ),
             _action(
+                "scan",
+                "Scan Docker images for CVEs",
+                "Run Trivy in a container on the host to find CVEs in the images of its "
+                "containers, with their dependencies. Only on hosts whose Docker settings "
+                "allow it.",
+                workflow=True,
+                timeout=SCAN_TIMEOUT * 4,
+            ),
+            _action(
                 "prune",
                 "Remove unused Docker images",
                 "docker image prune: remove images that no container uses.",
@@ -265,7 +278,7 @@ class DockerPlugin(Plugin):
                 "down",
                 "pull",
                 width=8,
-                height=5,
+                height=7.5,
                 dashboard=True,
                 shares=[pages.HOST, pages.PROJECT],
             ),
@@ -293,6 +306,30 @@ class DockerPlugin(Plugin):
                     ),
                 )
             ),
+            # Beside the projects, under the other two rings at first.
+            PanelSpec(
+                id="cves_by_project",
+                title="CVEs per Project",
+                description="A ring of the CVEs in the images of each compose project. Click a "
+                "project to see only its containers, and again to see all.",
+                min_width=260,
+                width=4,
+                height=2.5,
+                refresh_seconds=60,
+                shares=[pages.PROJECT],
+            ),
+            PanelSpec(
+                id="cves_by_container",
+                title="CVEs per Container",
+                description="A ring of the CVEs in the image of each container. Click a container "
+                "to see only it in the table, and again to see all.",
+                min_width=260,
+                width=4,
+                height=2.5,
+                refresh_seconds=60,
+                shares=[pages.CONTAINER],
+                usual=False,
+            ),
             _panel(
                 "containers",
                 "Containers",
@@ -302,7 +339,7 @@ class DockerPlugin(Plugin):
                 width=12,
                 height=7,
                 dashboard=True,
-                shares=[pages.HOST, pages.PROJECT],
+                shares=[pages.HOST, pages.PROJECT, pages.CONTAINER],
             ),
             # The page of a project, in this order, which places them: Project settings with
             # Best practice below it on the left, the Compose file beside both, then Services
@@ -412,7 +449,7 @@ class DockerPlugin(Plugin):
                 height=4,
                 fit="height",
                 per_host=True,
-                actions=["host_settings"],
+                actions=["host_settings", "scan"],
             ),
             _panel(
                 "layout",
@@ -437,6 +474,11 @@ class DockerPlugin(Plugin):
         self._sudo: dict[str, bool] = {}  # host id -> docker needs sudo there
         self._locks: dict[str, asyncio.Lock] = {}
         self._errors: dict[str, str] = {}  # host id -> why it could not be read
+        self._scans: dict[str, HostScan] = {}  # host id -> CVEs in its images; a copy of the cache
+        self._scanning: set[str] = set()  # host ids
+        self._tried: dict[str, datetime] = {}  # host id -> when a scan last started
+        self._started = datetime.now(UTC)  # a host never scanned waits for its schedule
+        self._scheduler: asyncio.Task[None] | None = None
 
     # ------------------------------------------------------------------ lifecycle
     async def setup(self) -> None:
@@ -448,14 +490,18 @@ class DockerPlugin(Plugin):
             try:
                 if kind == "state":
                     self._states[rest] = HostState.model_validate(entry.value)
+                elif kind == "scan":
+                    self._scans[rest] = HostScan.model_validate(entry.value)
                 elif kind == "tags":
                     at = datetime.fromisoformat(entry.value["at"])
                     self._tags[rest] = ([str(t) for t in entry.value["tags"]], at)
             except (ValueError, KeyError, TypeError):  # from another version of this plugin
                 await self.ctx.cache.delete(key)
+        self._scheduler = asyncio.create_task(self._schedule_scans())
 
     async def teardown(self) -> None:
-        for task in [*self._reading.values(), *self._looking.values()]:
+        tasks = [*self._reading.values(), *self._looking.values()]
+        for task in [*tasks, *([self._scheduler] if self._scheduler else [])]:
             task.cancel()
 
     # ------------------------------------------------------------------ hosts
@@ -497,6 +543,8 @@ class DockerPlugin(Plugin):
                 params.get("folders", ""),
                 params.get("skip_hidden") == "true",
                 params.get("preferred", ""),
+                params.get("scan") == "true",
+                params.get("schedule", ""),
             )
         except ValueError as exc:
             return ActionResult(ok=False, message=str(exc))
@@ -528,6 +576,89 @@ class DockerPlugin(Plugin):
                 self._sudo[host.id] = True  # the socket: every docker command needs it
             return again
         return result
+
+    # ------------------------------------------------------------------ CVEs
+    def _when(self, at: datetime) -> str:
+        """A time as users read it: in Majakka's time zone."""
+        local = at.astimezone(ZoneInfo(self.ctx.time_zone()))
+        return f"{local:%a %Y-%m-%d %H:%M} ({self.ctx.time_zone()})"
+
+    def _next_scan(self, host: Host, settings: HostSettings) -> datetime | None:
+        if not settings.scan:
+            return None
+        scan = self._scans.get(host.id)
+        since = max(scan.at if scan else self._started, self._tried.get(host.id, self._started))
+        try:
+            return next_run(settings.schedule, self.ctx.time_zone(), since)
+        except (ValueError, KeyError):  # a schedule or zone that no longer reads
+            return None
+
+    async def _schedule_scans(self) -> None:
+        """Start the scans that are due, as jobs, so that they are in the activity log."""
+        while True:
+            await asyncio.sleep(SCHEDULER_SECONDS)
+            try:
+                settings = await self._host_settings()
+                now = datetime.now(UTC)
+                for host in self._hosts():
+                    if self._state(host) is None or host.id in self._scanning:
+                        continue  # not a Docker host as far as is known, or busy
+                    due = self._next_scan(host, settings.get(host.id, HostSettings()))
+                    if due is not None and due <= now:
+                        self._tried[host.id] = now
+                        await self.ctx.start_job("scan", [host], {})
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001 - try again at the next turn
+                self.ctx.logger.warning("docker.scan_schedule", error=_text(exc))
+
+    async def _scan(self, host: Host) -> ActionResult:
+        if not (await self._settings_of(host)).scan:
+            return ActionResult(
+                ok=False, message="Scanning for CVEs is turned off in this host's Docker settings."
+            )
+        if host.id in self._scanning:
+            return ActionResult(ok=False, message="A scan of this host is already running.")
+        self._scanning.add(host.id)
+        self._tried[host.id] = datetime.now(UTC)
+        try:
+            state = self._state(host) or await self._read(host)
+            images = sorted({c.scanned_as for c in state.containers})
+            found: dict[str, ImageScan] = {}
+            # A connection of its own, without the lock: a scan takes long, and only reads.
+            async with await self.ctx.transports.open(host) as t:
+                for image in images:
+                    result = await self._run(t, host, scan_command(image), SCAN_TIMEOUT + 60)
+                    now = datetime.now(UTC)
+                    try:
+                        if not result.ok:
+                            raise ValueError("failed")
+                        found[image] = parse_scan(image, result.stdout, now)
+                    except ValueError:
+                        found[image] = failed(image, f"{result.stdout}\n{result.stderr}", now)
+        finally:
+            self._scanning.discard(host.id)
+        scan = HostScan(at=datetime.now(UTC), images=found)
+        self._scans[host.id] = scan
+        try:
+            await self.ctx.cache.set(f"scan:{host.id}", scan.model_dump(mode="json"))
+        except ValueError as exc:  # too large: it stays in memory
+            self.ctx.logger.warning("docker.scan_not_cached", host=host.id, error=str(exc))
+        broken = [s for s in found.values() if s.error]
+        ids: dict[str, Severity] = {}
+        for s in found.values():
+            for v in s.found:
+                ids[v.id] = max(ids.get(v.id, Severity.UNKNOWN), v.severity)
+        high = sum(s >= Severity.HIGH for s in ids.values())
+        message = (
+            f"Scanned {len(found) - len(broken)} of {len(found)} image(s): {len(ids)} CVE(s), "
+            f"{high} high or critical."
+        )
+        if broken and len(broken) == len(found):
+            return ActionResult(ok=False, message=f"No image could be scanned: {broken[0].error}")
+        if broken:
+            message += " Not scanned: " + ", ".join(s.image for s in broken)[:300] + "."
+        return ActionResult(message=message)
 
     # ------------------------------------------------------------------ reading
     async def _read(self, host: Host) -> HostState:
@@ -739,6 +870,8 @@ class DockerPlugin(Plugin):
                 return await self._containers_job(action, host, inputs)
             if action == "logs":
                 return await self._logs(host, inputs)
+            if action == "scan":
+                return await self._scan(host)
             if action == "prune":
                 flag = " -a" if inputs.get("all") else ""
                 return await self._docker(
@@ -872,13 +1005,33 @@ class DockerPlugin(Plugin):
             host = self._host(view.get("host", ""))
             if host is None:
                 return pages.no_hosts()
-            return pages.host_settings(host, await self._settings_of(host))
+            settings = await self._settings_of(host)
+            scan = self._scans.get(host.id)
+            next_scan = self._next_scan(host, settings)
+            return pages.host_settings(
+                host,
+                settings,
+                self.ctx.time_zone(),
+                self._when(scan.at) if scan else "",
+                ("scanning now" if host.id in self._scanning else self._when(next_scan))
+                if next_scan
+                else "",
+            )
+        if panel_id == "cves_by_project":
+            return pages.cve_ring(known, self._scans, "projects")
+        if panel_id == "cves_by_container":
+            return pages.cve_ring(known, self._scans, "containers")
         if panel_id.endswith("_ring"):
             return pages.ring(known, panel_id.removesuffix("_ring"))
         shown = pages.chosen_hosts(known, view)
         if panel_id == "containers":
             return pages.containers(
-                shown, self._errors, view.get("only", ""), view.get(pages.PROJECT, pages.ALL)
+                shown,
+                self._errors,
+                view.get("only", ""),
+                view.get(pages.PROJECT) or pages.ALL,
+                self._scans,
+                view.get(pages.CONTAINER, ""),
             )
         if panel_id == "projects":
             return pages.projects(shown, self._errors, view)
@@ -891,8 +1044,10 @@ class DockerPlugin(Plugin):
         if state is None or project_view is None:
             return pages.reading()
         service = view.get("service", "")
+        scan = self._scans.get(host.id)
         if panel_id == "project":
-            return pages.summary(host, project, project_view, state)
+            cves = pages.high_and_critical(state, project, scan)
+            return pages.summary(host, project, project_view, state, cves)
         if panel_id == "services":
             return pages.services(host, project, project_view)
         if panel_id == "drift":
@@ -903,7 +1058,17 @@ class DockerPlugin(Plugin):
             if project_view.compose is None:
                 return pages.lint(host, project, project_view, [])
             found_ = findings(project_view.compose, running_name=project.docker_name)
-            return pages.lint(host, project, project_view, found_)
+            settings = await self._settings_of(host)
+            next_scan = self._next_scan(host, settings)
+            cve_blocks = pages.cve_table(
+                state,
+                project,
+                scan,
+                settings,
+                self._when(next_scan) if next_scan else "",
+                self._when,
+            )
+            return pages.lint(host, project, project_view, found_, cve_blocks)
         if panel_id == "variables":
             return pages.env(host, project, project_view, view.get("file", ""))
         if panel_id == "service":
@@ -939,6 +1104,12 @@ class DockerPlugin(Plugin):
     async def _panel_action(self, action: str, params: dict[str, str]) -> ActionResult:
         if action == "host_settings":
             return await self._save_host_settings(params.get("host", ""), params)
+        if action == "scan":
+            host_ = self._host(params.get("host", ""))
+            if host_ is None:
+                return ActionResult(ok=False, message="No such host. Reload the page.")
+            job = await self.ctx.start_job("scan", [host_], {})
+            return ActionResult(message=f"Scanning {host_.name} for CVEs…", job_id=job)
         if action == "read":
             job = await self.ctx.start_job("read", self._hosts(), {})
             return ActionResult(message="Reading Docker…", job_id=job)

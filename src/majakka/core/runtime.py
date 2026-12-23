@@ -158,6 +158,7 @@ class Runtime:
                 save_setting_secret=lambda name, value: options.save_secret(plugin_id, name, value),
                 ping=plugin_pings.ping,
                 enrich=partial(_enrich, plugin_id),
+                time_zone=lambda: system.time_zone,  # made further on
             )
 
         plugins = PluginManager(

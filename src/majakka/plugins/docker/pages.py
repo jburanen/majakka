@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
+from datetime import datetime
 from typing import Any
 from urllib.parse import quote, urlencode
 
@@ -21,6 +22,8 @@ from majakka.core.plugins import (
     Filters,
     Form,
     InputField,
+    Link,
+    Links,
     Node,
     PanelContent,
     Series,
@@ -32,6 +35,7 @@ from majakka.core.plugins import (
 )
 
 from .compose import RESTART, split_image
+from .cves import HostScan, ImageScan, Severity, Vulnerability
 from .envfile import EnvFile, interpolate, is_secret, mask_secrets, masked
 from .lint import Finding, Level
 from .state import Container, HostSettings, HostState, Project, ProjectView, differences
@@ -39,7 +43,8 @@ from .state import Container, HostSettings, HostState, Project, ProjectView, dif
 OTHER = "_other"  # the choice of a tag that is not in the list
 DOTENV = ".env"
 Known = Sequence[tuple[Host, HostState | None]]
-Row = list[Cell | Button | str | int]
+Row = list[Cell | Button | Links | str | int]
+Scans = dict[str, HostScan]  # by host id
 OK, WARNING, CRITICAL, UNKNOWN = (
     HealthStatus.OK,
     HealthStatus.WARNING,
@@ -78,7 +83,9 @@ def _host(host: Host) -> Cell:
     return Cell(text=host.name, href=host_href(host))
 
 
-def host_settings(host: Host, settings: HostSettings) -> PanelContent:
+def host_settings(
+    host: Host, settings: HostSettings, zone: str = "UTC", scanned: str = "", next_scan: str = ""
+) -> PanelContent:
     fields = [
         InputField(
             name="folders",
@@ -106,9 +113,45 @@ def host_settings(host: Host, settings: HostSettings) -> PanelContent:
             default=settings.skip_hidden,
             help="Leave out folders whose names start with a dot, such as .git or .trash.",
         ),
+        InputField(
+            name="scan",
+            label="Scan images for CVEs",
+            type=FieldType.BOOL,
+            default=settings.scan,
+            help="Majakka may run Trivy in a container on this host, with access to Docker, to "
+            "find CVEs in the images of its containers and their dependencies. Docker pulls the "
+            "Trivy image once, and Trivy keeps its database in the volume majakka-trivy.",
+        ),
+        InputField(
+            name="schedule",
+            label="When to scan",
+            default=settings.schedule,
+            placeholder="0 1 * * 0",
+            max_length=100,
+            help="As in crontab: minute hour day month weekday, in the time zone "
+            f"{zone}. 0 1 * * 0 is Sundays at 01:00.",
+        ),
     ]
     button = Button(action="host_settings", label="Save", params={"host": host.id})
-    return PanelContent(blocks=[Form(fields=fields, button=button)])
+    blocks: list[Block] = [Form(fields=fields, button=button)]
+    if settings.scan:
+        about = f"Last scan: {scanned or 'never'}." + (f" Next: {next_scan}." if next_scan else "")
+        blocks += [
+            Divider(),
+            Text(text=about, hint=True),
+            Buttons(
+                items=[
+                    Button(
+                        action="scan",
+                        label="Scan for CVEs now",
+                        params={"host": host.id},
+                        confirm=f"Scan the images on {host.name} for CVEs now? The first scan "
+                        "pulls Trivy and its database, and can take a few minutes.",
+                    )
+                ]
+            ),
+        ]
+    return PanelContent(blocks=blocks)
 
 
 def no_hosts() -> PanelContent:
@@ -152,6 +195,7 @@ ON = " on "  # between a container or project and the id of its host, in what a 
 HOST = "on"  # the name in the view that the rings set, and that the tables follow
 PROJECT = "project"  # in view: the key of the project whose containers the table shows
 ALL = "all"  # in view: no project chosen
+CONTAINER = "container"  # in view: the key of the container that the CVE ring chose
 RINGS = {
     "projects": ("projects", "running projects"),
     "containers": ("containers", "running containers"),
@@ -208,7 +252,24 @@ def _title_of(known: Known, key: str) -> str:
     return "chosen"
 
 
-def containers(known: Known, errors: dict[str, str], only: str, chosen: str = ALL) -> PanelContent:
+def containers(
+    known: Known,
+    errors: dict[str, str],
+    only: str,
+    chosen: str = ALL,
+    scans: Scans | None = None,
+    picked: str = "",
+) -> PanelContent:
+    """``chosen``: the project whose containers to show. ``picked``: the container chosen in
+    the ring of CVEs."""
+    scans = scans or {}
+    projects = chosen_keys(
+        "" if chosen == ALL else chosen,
+        [project_key(h, p) for h, s in known if s for p in s.projects],
+    )
+    picks = chosen_keys(
+        picked, [f"{c.name}{ON}{h.id}" for h, s in known if s for c in s.containers]
+    )
     rows: list[Row] = []
     keys: list[str] = []
     stopped: list[str] = []
@@ -217,10 +278,13 @@ def containers(known: Known, errors: dict[str, str], only: str, chosen: str = AL
         if state is None:
             continue
         for c in state.containers:
+            key = f"{c.name}{ON}{host.id}"
             if chosen != ALL:
                 of = state.project_of(c)
-                if of is None or project_key(host, of) != chosen:
+                if of is None or projects is None or project_key(host, of) not in projects:
                     continue
+            if picks is not None and key not in picks:
+                continue
             counts[""] += 1
             counts["running"] += c.running
             counts[UNHEALTHY] += c.unhealthy
@@ -231,22 +295,24 @@ def containers(known: Known, errors: dict[str, str], only: str, chosen: str = AL
                 or (only == STANDALONE and c.project)
             ):
                 continue
-            key = f"{c.name}{ON}{host.id}"
             project = state.project_of(c)
+            scan = scans.get(host.id)
             rows.append(
                 [
                     Cell(text=c.status or c.state, status=_state_status(c), dot=True),
-                    Cell(text=c.name, hint=c.service if c.service and c.service != c.name else ""),
                     Cell(
-                        text=c.image,
-                        status=HealthStatus.WARNING,
+                        text=c.name,
+                        hint=c.service if c.service and c.service != c.name else "",
                         info=f"Runs an older image: {c.image} is now another one, after a pull "
                         f"or a build. Create the container again to use it (up, for a project). "
-                        f"It runs {c.image_id[:19]}.",
-                    )
-                    if c.outdated
-                    else c.image,
+                        f"It runs {c.image_id[:19]}."
+                        if c.outdated
+                        else "",
+                        below=c.image,
+                        below_more="an older image" if c.outdated else "",
+                    ),
                     c.ports,
+                    cve_cell(scan.images.get(c.scanned_as) if scan else None),
                     Cell(text=project.title, href=project_href(host, project))
                     if project
                     else Cell(text=c.project or "-", muted=not c.project),
@@ -280,15 +346,20 @@ def containers(known: Known, errors: dict[str, str], only: str, chosen: str = AL
     blocks: list[Block] = [*_problems(known, errors)]
     blocks.append(
         Table(
-            columns=["", "Container", "Image", "Ports", "Project", "Host", "", "", ""],
-            fixed=["Container", "Image", "Project", "Host"],
+            columns=["", "Container", "Ports", "CVE", "Project", "Host", "", "", ""],
+            fixed=["Container", "CVE", "Project", "Host"],
+            lines=2,
             rows=rows,
             keys=keys,
             search=True,
             page_size=50,
             empty="No container here is of the kind chosen." if counts[""] else "No containers.",
             note=f"Only the project {_title_of(known, chosen)}: click its row again for all."
+            if chosen != ALL and projects and len(projects) == 1
+            else "Only the projects chosen in the ring: click it again for all."
             if chosen != ALL
+            else "Only the containers chosen in the ring of CVEs: click it again for all."
+            if picks is not None
             else "",
             tools=[_refresh(known)],
             filters=[
@@ -459,7 +530,10 @@ def projects(known: Known, errors: dict[str, str], view: dict[str, str]) -> Pane
 
 
 # ------------------------------------------------------------------ the page of a project
-def summary(host: Host, project: Project, view: ProjectView, state: HostState) -> PanelContent:
+def summary(
+    host: Host, project: Project, view: ProjectView, state: HostState, cves: int | None = None
+) -> PanelContent:
+    """``cves``: how many high and critical CVEs it has; None if it was not scanned."""
     params = {"host": host.id, "path": project.path}
     containers = state.containers_of(project)
     running = [c for c in containers if c.running]
@@ -502,7 +576,13 @@ def summary(host: Host, project: Project, view: ProjectView, state: HostState) -
                     label="Running",
                     value=f"{len(running)} of {len(containers)}",
                     status=OK if running else None,
-                )
+                ),
+                Stat(
+                    label="High and critical CVEs",
+                    value="-" if cves is None else cves,
+                    note="not scanned" if cves is None else "",
+                    status=None if cves is None else CRITICAL if cves else OK,
+                ),
             ],
             buttons=buttons,
         )
@@ -742,7 +822,14 @@ def drift(view: ProjectView, everything: bool) -> PanelContent:
     return PanelContent(blocks=blocks)
 
 
-def lint(host: Host, project: Project, view: ProjectView, found: list[Finding]) -> PanelContent:
+def lint(
+    host: Host,
+    project: Project,
+    view: ProjectView,
+    found: list[Finding],
+    cves: Sequence[Block] = (),
+) -> PanelContent:
+    """``cves``: the CVEs of the project, on top."""
     if view.compose is None:
         return message(view.error or "The compose file cannot be read.", CRITICAL)
     rows: list[Row] = [
@@ -758,7 +845,7 @@ def lint(host: Host, project: Project, view: ProjectView, found: list[Finding]) 
         ]
         for f in sorted(found, key=lambda f: list(Level).index(f.level))
     ]
-    blocks: list[Block] = []
+    blocks: list[Block] = [*cves, Divider()] if cves else []
     if rows:
         blocks.append(Table(columns=["", "Service and finding"], rows=rows))
     else:
@@ -1113,3 +1200,194 @@ def layout(
             ),
         ]
     )
+
+
+# ---------------------------------------------------------------------- CVEs
+# How each severity looks: the status sorts the column, the colour of the dot says more.
+_SEVERITY: dict[Severity, tuple[HealthStatus, Any]] = {
+    Severity.CRITICAL: (CRITICAL, "red"),
+    Severity.HIGH: (WARNING, "orange"),
+    Severity.MEDIUM: (WARNING, "yellow"),
+    Severity.LOW: (UNKNOWN, "blue"),
+    Severity.UNKNOWN: (UNKNOWN, "grey"),
+}
+
+
+def _counted(found: Sequence[Vulnerability]) -> str:
+    """ "2 critical, 5 high and 1 low": each CVE once."""
+    worst: dict[str, Severity] = {}
+    for v in found:
+        worst[v.id] = max(worst.get(v.id, Severity.UNKNOWN), v.severity)
+    parts = [
+        f"{n} {s.name.lower()}"
+        for s in sorted(Severity, reverse=True)
+        if (n := sum(w is s for w in worst.values()))
+    ]
+    return ", ".join(parts[:-1]) + f" and {parts[-1]}" if len(parts) > 1 else "".join(parts)
+
+
+def cve_cell(scan: ImageScan | None) -> Cell:
+    """A dot in the colour of the worst CVE of an image; the numbers are its tooltip."""
+    if scan is None:
+        return Cell(text="", muted=True)
+    if scan.error:
+        return Cell(text=f"Not scanned: {scan.error}", status=UNKNOWN, dot=True, color="grey")
+    worst = scan.worst
+    if worst is None:
+        return Cell(text="No known CVEs", status=OK, dot=True)
+    status, color = _SEVERITY[worst]
+    return Cell(
+        text=f"Worst: {worst.name.lower()}. {_counted(scan.found)} CVEs",
+        status=status,
+        dot=True,
+        color=color,
+    )
+
+
+def _project_scans(state: HostState, project: Project, scan: HostScan | None) -> list[ImageScan]:
+    if scan is None:
+        return []
+    images = {c.scanned_as for c in state.containers_of(project)}
+    return [scan.images[i] for i in sorted(images) if i in scan.images]
+
+
+def high_and_critical(state: HostState, project: Project, scan: HostScan | None) -> int | None:
+    """How many CVEs of the project are high or critical. None if it was not scanned."""
+    found = _project_scans(state, project, scan)
+    if not found:
+        return None
+    return len({v.id for s in found for v in s.found if v.severity >= Severity.HIGH})
+
+
+def cve_ring(known: Known, scans: Scans, by: str) -> PanelContent:
+    """The CVEs of each project, or of each container: each CVE once. A click on a part shows
+    only that one in the tables."""
+    parts: list[tuple[str, str, int]] = []  # label, key, how many
+    for host, state in known:
+        scan = scans.get(host.id)
+        if state is None or scan is None:
+            continue
+        if by == "projects":
+            for p in state.projects:
+                ids = {i for s in _project_scans(state, p, scan) for i in s.ids()}
+                if ids:
+                    parts.append((p.title, project_key(host, p), len(ids)))
+        else:
+            for c in state.containers:
+                found = scan.images.get(c.scanned_as)
+                if found and found.found:
+                    parts.append((c.name, f"{c.name}{ON}{host.id}", len(found.ids())))
+    if not parts:
+        text = "No CVEs found." if scans else "Not scanned yet."
+        return PanelContent(blocks=[Text(text=text, hint=True)])
+    parts.sort(key=lambda p: (-p[2], p[0].lower()))
+    chart = Chart(
+        kind="ring",
+        title="",
+        unit="CVEs",
+        labels=[p[0] for p in parts],
+        keys=[p[1] for p in parts],
+        filter=PROJECT if by == "projects" else CONTAINER,
+        series=[Series(name="CVEs", values=[p[2] for p in parts])],
+    )
+    return PanelContent(blocks=[chart])
+
+
+def _vulnerability_href(vid: str) -> str:
+    if vid.startswith("CVE-"):
+        return f"https://app.opencve.io/cve/{vid}"
+    if vid.startswith("GHSA-"):
+        return f"https://github.com/advisories/{vid}"
+    return f"https://osv.dev/vulnerability/{quote(vid)}"
+
+
+def _vulnerability_link(v: Vulnerability) -> Link:
+    status, _ = _SEVERITY[v.severity]
+    word = v.severity.name.lower()
+    pill = f"{v.score:.1f}" if v.score is not None else word[:4].capitalize()
+    note = f"{word.capitalize()}{f', CVSS {v.score:.1f}' if v.score is not None else ''}"
+    if v.title:
+        note += f": {v.title}"
+    return Link(
+        text=v.id,
+        href=_vulnerability_href(v.id),
+        pill=pill,
+        status=status if v.severity >= Severity.HIGH else None,
+        note=note,
+    )
+
+
+def cve_table(
+    state: HostState,
+    project: Project,
+    scan: HostScan | None,
+    settings: HostSettings,
+    next_scan: str,
+    when: Callable[[datetime], str],
+) -> list[Block]:
+    """Each package with CVEs in the images of the project, the worst first, as the packages of
+    apt are shown: the package, its version, the version that fixes them, and the CVEs."""
+    found = _project_scans(state, project, scan)
+    if not settings.scan:
+        return [
+            Text(text="CVEs: scanning is turned off in this host's Docker settings.", hint=True)
+        ]
+    if scan is None or not found:
+        then = f" Next scan: {next_scan}." if next_scan else ""
+        return [Text(text=f"CVEs: not scanned yet.{then}", hint=True)]
+    services: dict[str, set[str]] = {}  # image -> the services that run it
+    for c in state.containers_of(project):
+        services.setdefault(c.scanned_as, set()).add(c.service or c.name)
+    packages: dict[tuple[str, str], list[Vulnerability]] = {}
+    users: dict[tuple[str, str], set[str]] = {}
+    for s in found:
+        for v in s.found:
+            packages.setdefault((v.package, v.installed), []).append(v)
+            users.setdefault((v.package, v.installed), set()).update(services.get(s.image, ()))
+    rows: list[Row] = []
+    keys: list[str] = []
+    worst_first = sorted(
+        packages.items(),
+        key=lambda kv: (-max(v.severity for v in kv[1]), -len(kv[1]), kv[0][0]),
+    )
+    for (package, installed), vs in worst_first:
+        unique = {v.id: v for v in sorted(vs, key=lambda v: (v.severity, v.score or 0))}
+        ordered = sorted(unique.values(), key=lambda v: (v.severity, v.score or 0), reverse=True)
+        fixed = sorted({v.fixed for v in ordered if v.fixed})
+        kind = next((v.kind for v in ordered if v.kind), "")
+        in_ = ", ".join(sorted(users[(package, installed)]))
+        rows.append(
+            [
+                Cell(text=package, below=f"{kind} · in {in_}" if kind else f"in {in_}"),
+                installed,
+                ", ".join(fixed)[:200] if fixed else Cell(text="no fix yet", muted=True),
+                Links(
+                    links=[_vulnerability_link(v) for v in ordered], sort=float(ordered[0].severity)
+                ),
+            ]
+        )
+        keys.append(f"{package} {installed}")
+    errors = [s for s in found if s.error]
+    at = min(s.at for s in found)
+    blocks: list[Block] = [
+        Text(
+            text=f"CVEs in the images of the project, with their dependencies: "
+            f"{_counted([v for s in found for v in s.found]) or 'none'}. Scanned "
+            f"{when(at)}{f'; next scan: {next_scan}' if next_scan else ''}.",
+            hint=True,
+        ),
+        *[Text(text=f"{s.image} could not be scanned: {s.error}", status=WARNING) for s in errors],
+    ]
+    if rows:
+        blocks.append(
+            Table(
+                columns=["Package", "Version", "Fixed in", "CVEs"],
+                fixed=["Version"],
+                lines=2,
+                rows=rows,
+                keys=keys,
+                search=True,
+                page_size=10,
+            )
+        )
+    return blocks

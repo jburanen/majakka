@@ -53,7 +53,7 @@
     <small>{% if s.status %}{{ mark(s.status, s.note or s.status.value) }}{% else %}{{ s.note }}{% endif %}</small></div>
   {% endfor %}
 </div>
-{% if b.buttons and can_write %}<div class="panel-buttons">{% for x in b.buttons %}{{ button(x) }}{% endfor %}</div></div>{% endif %}
+{% if b.buttons and can_write %}<div class="panel-buttons" style="--per-row: {{ (b.buttons | length + 1) // 2 }}">{% for x in b.buttons %}{{ button(x) }}{% endfor %}</div></div>{% endif %}
 {% elif b.type == 'table' %}
 {% set number = tables.seen %}
 {% set tables.seen = number + 1 %}

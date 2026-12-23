@@ -294,6 +294,9 @@ class PluginContext:
     # Report the data points in the manifest's enriches for a host: all of them each time, as
     # those left out are no longer known. Raises ValueError for one that is not there.
     enrich: Enricher = _no_data
+    # The time zone of Majakka, from its settings, such as "Europe/Helsinki": read crontab
+    # expressions in it, with next_run(cron, ctx.time_zone(), after).
+    time_zone: Callable[[], str] = lambda: "UTC"
 
 
 class Plugin:

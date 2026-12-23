@@ -21,11 +21,14 @@ from majakka.core.plugins import Cell
 from majakka.core.transport.base import CommandResult
 from majakka.plugins.docker import DockerPlugin, pages, registry
 from majakka.plugins.docker.compose import Compose, ComposeError, split_image
+from majakka.plugins.docker.cves import Severity, parse_scan, scan_command
 from majakka.plugins.docker.envfile import HIDDEN, EnvFile, interpolate, mask_secrets, masked
 from majakka.plugins.docker.lint import Level, findings, line_changes, standardize
 from majakka.plugins.docker.state import (
     PS_FORMAT,
+    HostSettings,
     Project,
+    check_settings,
     describe,
     differences,
     parse,
@@ -397,6 +400,11 @@ class FakeDocker:
         self.ran.append(command)
         if "echo @@version" in command:
             return CommandResult(0, READ, "")
+        if "aquasec/trivy" in command:
+            image = shlex.split(command)[-1]
+            if image == "alpine":
+                return CommandResult(1, "", "FATAL\tunable to find the image")
+            return CommandResult(0, TRIVY_REPORT, "")
         if command.startswith("for f in"):
             paths = shlex.split(command.split(";")[0])[3:]
             out = "".join(
@@ -768,3 +776,162 @@ def test_readers_see_the_pages_but_cannot_change_anything(
     data = {"csrf": csrf_from(client, "/hosts"), "params": json.dumps(WHERE)}
     r = client.post("/dashboard/panels/docker/projects/actions/up", data=data)
     assert r.status_code == 403
+
+
+# ---------------------------------------------------------------------- CVEs
+TRIVY_REPORT = json.dumps(
+    {
+        "SchemaVersion": 2,
+        "Results": [
+            {
+                "Target": "nginx:1.25 (debian 12.5)",
+                "Class": "os-pkgs",
+                "Type": "debian",
+                "Vulnerabilities": [
+                    {
+                        "VulnerabilityID": "CVE-2024-0001",
+                        "PkgName": "openssl",
+                        "InstalledVersion": "3.0.11-1",
+                        "FixedVersion": "3.0.13-1",
+                        "Severity": "CRITICAL",
+                        "SeveritySource": "debian",
+                        "Title": "openssl: a hole",
+                        "CVSS": {"nvd": {"V3Score": 9.8}},
+                    },
+                    {
+                        "VulnerabilityID": "CVE-2024-0002",
+                        "PkgName": "zlib",
+                        "InstalledVersion": "1.2.13",
+                        "Severity": "LOW",
+                    },
+                    # The same again, as from another layer: counted once.
+                    {
+                        "VulnerabilityID": "CVE-2024-0002",
+                        "PkgName": "zlib",
+                        "InstalledVersion": "1.2.13",
+                        "Severity": "LOW",
+                    },
+                ],
+            },
+            {
+                "Target": "app/requirements.txt",
+                "Class": "lang-pkgs",
+                "Type": "pip",
+                "Vulnerabilities": [
+                    {
+                        "VulnerabilityID": "GHSA-aaaa-bbbb-cccc",
+                        "PkgName": "requests",
+                        "InstalledVersion": "2.0.0",
+                        "FixedVersion": "2.32.0",
+                        "Severity": "HIGH",
+                        "CVSS": {"ghsa": {"V3Score": 7.5}},
+                    }
+                ],
+            },
+            {"Target": "Node.js", "Class": "lang-pkgs", "Type": "node-pkg"},  # nothing found
+        ],
+    }
+)
+
+
+def test_trivy_reports_are_read() -> None:
+    scan = parse_scan("nginx:1.25", TRIVY_REPORT, datetime(2026, 12, 20, tzinfo=UTC))
+    assert [(v.id, v.package, v.severity) for v in scan.found] == [
+        ("CVE-2024-0001", "openssl", Severity.CRITICAL),
+        ("CVE-2024-0002", "zlib", Severity.LOW),
+        ("GHSA-aaaa-bbbb-cccc", "requests", Severity.HIGH),
+    ]
+    openssl, zlib, requests = scan.found
+    assert openssl.score == 9.8 and openssl.fixed == "3.0.13-1" and openssl.kind == "debian"
+    assert zlib.score is None and zlib.fixed == ""
+    assert requests.score == 7.5 and requests.kind == "pip"  # a dependency, not of the OS
+    assert scan.worst is Severity.CRITICAL
+    assert parse_scan("x", json.dumps({"Results": None}), scan.at).worst is None
+    with pytest.raises(ValueError):
+        parse_scan("x", "FATAL no such image", scan.at)
+
+
+def test_trivy_runs_on_the_host_with_the_docker_socket() -> None:
+    command = scan_command("my app:1")
+    assert command.startswith("docker run --rm -v /var/run/docker.sock:/var/run/docker.sock:ro")
+    assert "-v majakka-trivy:/root/.cache/" in command and "aquasec/trivy:" in command
+    assert "--format json --scanners vuln" in command and command.endswith("'my app:1'")
+
+
+def test_settings_allow_and_schedule_scans() -> None:
+    settings = check_settings("/opt", True, "")
+    assert settings.scan and settings.schedule == "0 1 * * 0"  # Sundays at 01:00
+    off = check_settings("/opt", True, "", scan=False, schedule=" 30  2 * * 6 ")
+    assert not off.scan and off.schedule == "30 2 * * 6"
+    with pytest.raises(ValueError, match="five fields"):
+        check_settings("/opt", True, "", schedule="weekly")
+
+
+def test_scans_find_cves_in_containers_and_projects(client: TestClient, docker: FakeDocker) -> None:
+    plugin = _plugin(client)
+    t1 = _t1(client)
+    # Not scanned yet: the column is empty, and the rings say so.
+    assert "Not scanned yet" in _panel(client, "cves_by_project")
+    result = client.portal.call(plugin.run_action, "scan", t1, {})
+    assert result.ok, result.message
+    # Three images: the older one by its id. alpine could not be scanned.
+    scanned = [c for c in docker.ran if "aquasec/trivy" in c]
+    assert len(scanned) == 3 and any(OLD in c for c in scanned)
+    assert "3 CVE(s), 2 high or critical" in result.message and "alpine" in result.message
+    containers = _panel(client, "containers")
+    assert 'title="Worst: critical. 1 critical, 1 high and 1 low CVEs"' in containers
+    assert "Not scanned: FATAL" in containers
+    # Two lines: the image is on the second, below the name; the CVE column left of Project.
+    assert '<span class="cell-below" title="nginx:1.25">nginx:1.25</span>' in containers
+    assert re.search(r">CVE<.*?>Project<", containers, re.S)
+    assert ">Image<" not in containers
+    # The rings: the CVEs of each project, and of each container, each CVE once.
+    chart = re.search(r'data-chart="([^"]+)"', _panel(client, "cves_by_project"))
+    assert chart
+    ring = json.loads(unescape(chart[1]))
+    assert ring["labels"] == ["web"] and ring["series"][0]["values"] == [3]
+    assert ring["filter"] == "project"
+    by_container = _panel(client, "cves_by_container")
+    assert "web-web-1" in by_container and "scratch" not in by_container
+    # A click on a container in the ring shows only it.
+    only = _panel(client, "containers", container="web-web-1 on t1")
+    assert "web-web-1" in only and "web-db-1" not in only and "ring of CVEs" in only
+    # The project page: how many are high or critical, and the list atop Best practice.
+    _open_project(client)
+    summary = _panel(client, "project", **WHERE)
+    assert re.search(r"High and critical CVEs</span><strong>2</strong>", summary)
+    assert "--per-row: 3" in summary  # five buttons in two rows
+    lint = _panel(client, "lint", **WHERE)
+    assert lint.index("openssl") < lint.index("requests") < lint.index("zlib")  # worst first
+    assert "https://app.opencve.io/cve/CVE-2024-0001" in lint
+    assert "https://github.com/advisories/GHSA-aaaa-bbbb-cccc" in lint
+    assert "3.0.13-1" in lint and "no fix yet" in lint and "pip · in" in lint
+    assert lint.index("openssl") < lint.index("Suggest a standard layout")
+
+
+def test_scans_can_be_turned_off_and_started_now(client: TestClient, docker: FakeDocker) -> None:
+    settings = _panel(client, "host_settings", host="t1")
+    assert "Scan images for CVEs" in settings and "0 1 * * 0" in settings
+    assert "Scan for CVEs now" in settings and "Next: Sun" in settings
+    started = _press(client, "host_settings", "scan", host="t1")
+    assert started["ok"] and "Scanning" in started["toast"]["message"]
+    _settle(client)
+    saved = _press(
+        client, "host_settings", "host_settings", host="t1", folders="/opt", scan="false"
+    )
+    assert saved["ok"], saved
+    assert "Scan for CVEs now" not in _panel(client, "host_settings", host="t1")
+    result = client.portal.call(_plugin(client).run_action, "scan", _t1(client), {})
+    assert not result.ok and "turned off" in result.message
+    _open_project(client)
+    assert "scanning is turned off" in _panel(client, "lint", **WHERE)
+
+
+def test_scans_start_on_their_schedule(client: TestClient, docker: FakeDocker) -> None:
+    plugin = _plugin(client)
+    t1 = _t1(client)
+    settings = HostSettings()
+    due = plugin._next_scan(t1, settings)
+    assert due is not None and due > plugin._started  # never scanned: at the next Sunday 01:00
+    assert due.astimezone(UTC).weekday() == 6 and due.astimezone(UTC).hour == 1
+    assert plugin._next_scan(t1, HostSettings(scan=False)) is None

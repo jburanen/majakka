@@ -28,7 +28,10 @@ Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
   mounts and variables. Files are changed through forms, never edited as text: one change at a time, with comments and
   layout kept, checked by compose before it is written, and with a copy of the old file. A standard layout for a
   compose file is shown line by line, and applied only on request. Up, down, restart, pull, start, stop, remove and
-  prune are actions for workflows.
+  prune are actions for workflows. It finds CVEs in the images of containers, with their dependencies, by running
+  Trivy in a container on each host that allows it in its settings, on a schedule of its own (at first Sundays at
+  01:00) or on request: a dot in the colour of the worst CVE of each container, rings of the CVEs per project and
+  per container, the high and critical ones of a project, and the list of its packages with CVEs on its page.
 - [core] Plugin API 7.17: `Cell(info=...)`, an info icon (a circle with an i) after the text, with that as its
   tooltip; `Cell(below=...)`, small grey text on the second line of a row, which may run on below the cells to its
   right, with `below_more=...` after a bar in the theme colour, or `below_wraps=True` to show all of it, wrapped;
@@ -37,7 +40,8 @@ Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
   fixed-width font, such as a file; `Form(more=...)`, more buttons that send its fields, and `Form(instant=True)`,
   sent as soon as a field changes; `Button(outline=True)`, outlined in the theme colour; `Divider`, a line between the
   parts of a panel; `Stats(buttons=...)`, buttons to the right of the numbers; `Diff`, two versions of a text side by
-  side as a diff shows them; `PanelContent(subtitle=...)`, small grey text after the title.
+  side as a diff shows them; `PanelContent(subtitle=...)`, small grey text after the title; and `ctx.time_zone()`,
+  `check_cron` and `next_run`, for schedules of a plugin's own in Majakka's time zone.
 - [core] Every button fills on hover: filled ones get lighter, and those without a fill get one, so it is clear
   what a click hits.
 - [core] Diagrams: each column of boxes is as wide as its longest label, so labels are whole, and boxes have no

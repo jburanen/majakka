@@ -24,7 +24,10 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+from majakka.core.plugins import check_cron
+
 from .compose import Compose, ComposeError
+from .cves import SCHEDULE
 from .envfile import EnvFile, interpolate, masked
 
 MAX_FILES = 200  # compose files of one host that the list shows
@@ -62,13 +65,17 @@ class HostSettings(BaseModel):
     # Where the projects of the host should be. Not used yet: one day, projects elsewhere can be
     # moved there.
     preferred: str = ""
+    scan: bool = True  # Majakka may run Trivy in a container on the host, to find CVEs
+    schedule: str = SCHEDULE  # when, as in crontab, in Majakka's time zone
 
     @property
     def folder_list(self) -> list[str]:
         return [f.strip().rstrip("/") or "/" for f in self.folders.split(",") if f.strip()]
 
 
-def check_settings(folders: str, skip_hidden: bool, preferred: str) -> HostSettings:
+def check_settings(
+    folders: str, skip_hidden: bool, preferred: str, scan: bool = True, schedule: str = SCHEDULE
+) -> HostSettings:
     """Raises ValueError with a message for the user."""
     found = [f.strip() for f in folders.split(",") if f.strip()]
     if len(found) > 20:
@@ -79,7 +86,14 @@ def check_settings(folders: str, skip_hidden: bool, preferred: str) -> HostSetti
     preferred = preferred.strip()
     if preferred and (not _PATH.match(preferred) or "/../" in f"{preferred}/"):
         raise ValueError(f"Not the full path of a folder: {preferred[:80]!r}.")
-    return HostSettings(folders=", ".join(found), skip_hidden=skip_hidden, preferred=preferred)
+    schedule = check_cron(schedule) if schedule.strip() else SCHEDULE
+    return HostSettings(
+        folders=", ".join(found),
+        skip_hidden=skip_hidden,
+        preferred=preferred,
+        scan=scan,
+        schedule=schedule,
+    )
 
 
 def read_command(folders: Sequence[str], added: Sequence[str], skip_hidden: bool = True) -> str:
@@ -162,6 +176,11 @@ class Container(BaseModel):
     @property
     def running(self) -> bool:
         return self.state == "running"
+
+    @property
+    def scanned_as(self) -> str:
+        """The image that a scan for CVEs looks at: the one it runs, even an older one."""
+        return self.image_id or self.image
 
     @property
     def unhealthy(self) -> bool:
