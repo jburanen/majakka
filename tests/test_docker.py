@@ -605,6 +605,33 @@ def test_rings_of_what_runs_by_host_filter_the_tables(
     assert "web-web-1" in _panel(client, "containers", on="t1", only="")
 
 
+def test_all_panels_follow_all_filters(client: TestClient, docker: FakeDocker) -> None:
+    plugin = _plugin(client)
+    t1 = _t1(client)
+    other = t1.model_copy(update={"id": "t2", "name": "t2.example.lan"})
+    known = [(t1, plugin._state(t1)), (other, plugin._state(t1))]
+    state = plugin._state(t1)
+    assert state
+    web = pages.project_key(t1, next(p for p in state.projects if p.docker_name == "web"))
+    # A project chosen: only its host, and only its containers, in the other panels.
+    scoped = pages.scope(known, {"project": web})
+    assert [h.id for h, _ in scoped] == ["t1"]
+    assert {c.project for _, s in scoped if s for c in s.containers} == {"web"}
+    # But not in a panel that chooses projects itself: it still shows them all.
+    assert len(pages.scope(known, {"project": web}, "project")) == 2
+    assert len(pages.scope(known, {"project": "all"})) == 2  # a row clicked again: all
+    # A host chosen narrows the CVE rings too; a container, the hosts and projects.
+    assert [h.id for h, _ in pages.scope(known, {"on": "t2"}, "project")] == ["t2"]
+    scoped = pages.scope(known, {"container": "web-web-1 on t2"})
+    assert [h.id for h, _ in scoped] == ["t2"]
+    assert [c.name for _, s in scoped if s for c in s.containers] == ["web-web-1"]
+    # Every panel of the main page shares all of them, and says when others chose.
+    main = [p for p in plugin.manifest.panels if not p.page and not p.per_host]
+    assert all(p.shares == pages.FILTERS for p in main)
+    assert "Only what is chosen in the other panels" in _panel(client, "hosts", project=web)
+    assert "Only what is chosen in the other panels" in _panel(client, "projects", on="t1")
+
+
 def test_each_place_of_a_ring_keeps_its_own_legend(client: TestClient, docker: FakeDocker) -> None:
     key = "docker/projects_ring"
     csrf = csrf_from(client, "/")
@@ -962,6 +989,9 @@ def test_scans_find_cves_in_containers_and_projects(client: TestClient, docker: 
     # CVEs with a fix (openssl, requests) and without (zlib); how severe in the tooltips.
     assert 'title="1 critical and 1 high CVEs">2<' in containers
     assert 'title="1 low CVEs">1<' in containers
+    # Sev: a dot in the colour of the worst, first in the group.
+    assert 'title="Worst: critical"' in containers
+    assert re.search(r'data-group="CVEs" data-column="Sev".*?data-column="w/Fix"', containers)
     assert "Not scanned: FATAL" in containers
     # Two lines: the image is on the second, below the name; the CVE column left of Project.
     assert '<span class="cell-below" title="nginx:1.25">nginx:1.25</span>' in containers
@@ -973,6 +1003,10 @@ def test_scans_find_cves_in_containers_and_projects(client: TestClient, docker: 
     ring = json.loads(unescape(chart[1]))
     assert ring["labels"] == ["web"] and ring["series"][0]["values"] == [3]
     assert ring["filter"] == "project"
+    # Only those with a fix: openssl and requests, not zlib.
+    fixable = re.search(r'data-chart="([^"]+)"', _panel(client, "fixable_by_project"))
+    assert fixable
+    assert json.loads(unescape(fixable[1]))["series"][0]["values"] == [2]
     by_container = _panel(client, "cves_by_container")
     assert "web-web-1" in by_container and "scratch" not in by_container
     # A click on a container in the ring shows only it.
@@ -999,6 +1033,9 @@ def test_scans_find_cves_in_containers_and_projects(client: TestClient, docker: 
     )
     assert re.search(r'title="1 critical and 1 high CVEs">2<.*?title="1 low CVEs">1<', projects)
     assert 'title="Scan its images for CVEs now, with Trivy"' in projects
+    assert 'title="Worst: critical"' in projects
+    hosts = _panel(client, "hosts")  # Sev there too, but hidden at first
+    assert 'data-column="Sev"' in hosts and pages.SEV == "Sev"
 
 
 def test_update_pulls_and_recreates_what_runs_on_a_host(

@@ -203,6 +203,64 @@ RINGS = {
 }
 
 
+FILTERS = [HOST, PROJECT, CONTAINER]  # every panel of the main page follows all of them
+
+
+def scope(known: Known, view: dict[str, str], *skip: str) -> Known:
+    """What the filters in ``view`` leave: of the hosts, projects and containers chosen in any
+    panel, but not by ``skip``, which a panel sets itself, so that it still shows all of them
+    to choose from. A host with nothing left is left out."""
+    hosts = None if HOST in skip else chosen_keys(view.get(HOST, ""), [h.id for h, _ in known])
+    chosen = view.get(PROJECT, "")
+    projects = (
+        None
+        if PROJECT in skip or chosen in ("", ALL)
+        else chosen_keys(chosen, [project_key(h, p) for h, s in known if s for p in s.projects])
+    )
+    containers = (
+        None
+        if CONTAINER in skip
+        else chosen_keys(
+            view.get(CONTAINER, ""),
+            [f"{c.name}{ON}{h.id}" for h, s in known if s for c in s.containers],
+        )
+    )
+    out: list[tuple[Host, HostState | None]] = []
+    for host, state in known:
+        if hosts is not None and host.id not in hosts:
+            continue
+        if projects is None and containers is None:
+            out.append((host, state))
+            continue
+        if state is None:
+            continue
+        kept_projects = [
+            p for p in state.projects if projects is None or project_key(host, p) in projects
+        ]
+        names = {p.docker_name for p in kept_projects if p.docker_name}
+        kept = [
+            c
+            for c in state.containers
+            if (projects is None or c.project in names)
+            and (containers is None or f"{c.name}{ON}{host.id}" in containers)
+        ]
+        if containers is not None:
+            used = {c.project for c in kept}
+            kept_projects = [p for p in kept_projects if p.docker_name in used]
+        if kept or kept_projects:
+            out.append(
+                (host, state.model_copy(update={"containers": kept, "projects": kept_projects}))
+            )
+    return out
+
+
+def others_note(view: dict[str, str], *skip: str) -> str:
+    """Says so if another panel chose what this one shows."""
+    if any(view.get(k, "") not in ("", ALL) for k in FILTERS if k not in skip):
+        return "Only what is chosen in the other panels: click it there again for all."
+    return ""
+
+
 def chosen_hosts(known: Known, view: dict[str, str]) -> Known:
     """The hosts that a user chose in a ring, or all."""
     chosen = chosen_keys(view.get(HOST, ""), [h.id for h, _ in known])
@@ -313,7 +371,7 @@ def hosts(
             continue
         picked = chosen is not None and host.id in chosen
         if state is None:
-            middle: Row = [Cell(text="", muted=True)] * 4
+            middle: Row = [Cell(text="", muted=True)] * 5
             versions, missing = "", ""
         else:
             middle = [
@@ -352,9 +410,10 @@ def hosts(
         keys.append(host.id)
     names = {"": "All hosts", PROBLEMS: "Needing attention"}
     table = Table(
-        columns=["", "Host", "Projects", "Containers", WITH_FIX, NO_FIX, "Read", "", ""],
-        fixed=["Projects", "Containers", WITH_FIX, NO_FIX, "Read"],
-        groups={"CVEs": [WITH_FIX, NO_FIX]},
+        columns=["", "Host", "Projects", "Containers", SEV, WITH_FIX, NO_FIX, "Read", "", ""],
+        fixed=["Projects", "Containers", SEV, WITH_FIX, NO_FIX, "Read"],
+        groups={"CVEs": [SEV, WITH_FIX, NO_FIX]},
+        hidden=[SEV],  # at first; users can show it
         sort="+Host",
         rows=rows,
         keys=keys,
@@ -362,7 +421,9 @@ def hosts(
         search=True,
         page_size=50,
         empty="Every host is fine." if counts[""] else "No hosts.",
-        note="Only the host chosen: click its row again for all." if chosen is not None else "",
+        note="Only the host chosen: click its row again for all."
+        if chosen is not None
+        else others_note(view, HOST),
         tools=[_refresh(known)],
         filters=[
             InputField(
@@ -524,11 +585,11 @@ def containers(
     blocks.append(
         Table(
             columns=[
-                *("", "Container", "Exposed ports", WITH_FIX, NO_FIX, "Project", "Host"),
+                *("", "Container", "Exposed ports", SEV, WITH_FIX, NO_FIX, "Project", "Host"),
                 *("", "", ""),
             ],
-            fixed=["Container", WITH_FIX, NO_FIX, "Project", "Host"],
-            groups={"CVEs": [WITH_FIX, NO_FIX]},
+            fixed=["Container", SEV, WITH_FIX, NO_FIX, "Project", "Host"],
+            groups={"CVEs": [SEV, WITH_FIX, NO_FIX]},
             lines=2,
             rows=rows,
             keys=keys,
@@ -678,11 +739,12 @@ def projects(
     blocks: list[Block] = [
         Table(
             columns=[
-                *("Project", "State", "Svcs", "Nets", "Vols", WITH_FIX, NO_FIX, "Project path"),
+                *("Project", "State", "Svcs", "Nets", "Vols", SEV, WITH_FIX, NO_FIX),
+                "Project path",
                 *("Host", "", "", ""),
             ],
-            fixed=["Project", "State", "Svcs", "Nets", "Vols", WITH_FIX, NO_FIX, "Host"],
-            groups={"CVEs": [WITH_FIX, NO_FIX]},
+            fixed=["Project", "State", "Svcs", "Nets", "Vols", SEV, WITH_FIX, NO_FIX, "Host"],
+            groups={"CVEs": [SEV, WITH_FIX, NO_FIX]},
             sort="+Project",  # running first, then stopped, then partly running and failing
             rows=rows,
             keys=keys,
@@ -690,6 +752,7 @@ def projects(
             lines=2,
             search=True,
             page_size=50,
+            note=others_note(view, PROJECT),
             empty="No project here is in the state that the buttons show."
             if any(s and s.projects for _, s in known)
             else "No compose projects. Docker knows none, and none are in the folders in the "
@@ -1426,9 +1489,15 @@ def high_and_critical(state: HostState, project: Project, scan: HostScan | None)
     return len({v.id for s in found for v in s.found if v.severity >= Severity.HIGH})
 
 
-def cve_ring(known: Known, scans: Scans, by: str) -> PanelContent:
-    """The CVEs of each project, or of each container: each CVE once. A click on a part shows
-    only that one in the tables."""
+def _fixable(found: Sequence[ImageScan]) -> set[str]:
+    """The CVEs that a newer version of a package fixes, as in the column w/Fix."""
+    return {v.id for s in found for v in s.found if v.fixed}
+
+
+def cve_ring(known: Known, scans: Scans, by: str, fixable: bool = False) -> PanelContent:
+    """The CVEs of each project, or of each container: each CVE once. ``fixable``: only those
+    that a newer version of a package fixes. A click on a part shows only that one in the
+    tables."""
     parts: list[tuple[str, str, int]] = []  # label, key, how many
     for host, state in known:
         scan = scans.get(host.id)
@@ -1436,16 +1505,19 @@ def cve_ring(known: Known, scans: Scans, by: str) -> PanelContent:
             continue
         if by == "projects":
             for p in state.projects:
-                ids = {i for s in _project_scans(state, p, scan) for i in s.ids()}
+                found_ = _project_scans(state, p, scan)
+                ids = _fixable(found_) if fixable else {i for s in found_ for i in s.ids()}
                 if ids:
                     parts.append((p.title, project_key(host, p), len(ids)))
         else:
             for c in state.containers:
                 found = scan.images.get(c.scanned_as)
-                if found and found.found:
-                    parts.append((c.name, f"{c.name}{ON}{host.id}", len(found.ids())))
+                ids = (_fixable([found]) if fixable else found.ids()) if found else set()
+                if ids:
+                    parts.append((c.name, f"{c.name}{ON}{host.id}", len(ids)))
     if not parts:
-        text = "No CVEs found." if scans else "Not scanned yet."
+        none = "No CVEs with a fix found." if fixable else "No CVEs found."
+        text = none if scans else "Not scanned yet."
         return PanelContent(blocks=[Text(text=text, hint=True)])
     parts.sort(key=lambda p: (-p[2], p[0].lower()))
     chart = Chart(
@@ -1494,18 +1566,23 @@ def scan_button(host: Host, project: Project, primary: bool = False) -> Button:
     )
 
 
-WITH_FIX, NO_FIX = "w/Fix", "No fix"  # the columns of the CVEs of a project
+SEV, WITH_FIX, NO_FIX = "Sev", "w/Fix", "No fix"  # the columns of the group CVEs
 
 
-def fix_cells(scans: Sequence[ImageScan]) -> tuple[Cell, Cell]:
-    """How many CVEs these images have, each once: those that a newer version of a package fixes,
-    and the others. A CVE with a fix for one of its packages counts as fixed. How severe they are
-    is in the tooltips. Both empty if none was scanned."""
+def fix_cells(scans: Sequence[ImageScan]) -> tuple[Cell, Cell, Cell]:
+    """The columns of the group CVEs for these images: Sev, a dot in the colour of the worst CVE;
+    and how many CVEs they have, each once: those that a newer version of a package fixes
+    (w/Fix), and the others (No fix). A CVE with a fix for one of its packages counts as fixed.
+    How severe they are is in the tooltips. All empty if none was scanned."""
     done = [s for s in scans if not s.error]
     if not done:
         errors = "; ".join(s.error for s in scans)
-        empty = Cell(text="?" if errors else "", muted=True, tooltip=f"Not scanned: {errors}"[:200])
-        return empty, empty if errors else Cell(text="", muted=True)
+        if not errors:
+            empty = Cell(text="", muted=True)
+            return empty, empty, empty
+        why = f"Not scanned: {errors}"[:200]
+        unknown = Cell(text="?", muted=True, tooltip=why)
+        return Cell(text=why, status=UNKNOWN, dot=True, color="grey"), unknown, unknown
     found = [v for s in done for v in s.found]
     with_fix = {v.id for v in found if v.fixed}
     cells = []
@@ -1515,7 +1592,13 @@ def fix_cells(scans: Sequence[ImageScan]) -> tuple[Cell, Cell]:
     ):
         n = len({v.id for v in part})
         cells.append(Cell(text=str(n), muted=not n, tooltip=f"{_counted(part)} CVEs" if n else ""))
-    return cells[0], cells[1]
+    worst = max((v.severity for v in found), default=None)
+    if worst is None:
+        sev = Cell(text="No known CVEs", status=OK, dot=True)
+    else:
+        status, color = _SEVERITY[worst]
+        sev = Cell(text=f"Worst: {worst.name.lower()}", status=status, dot=True, color=color)
+    return sev, cells[0], cells[1]
 
 
 def cve_table(

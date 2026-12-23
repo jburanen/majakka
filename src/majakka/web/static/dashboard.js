@@ -229,7 +229,10 @@
     const panel = figure.closest(".panel");
     const values = chart.series[0].values.map((v) => v ?? 0);
     const total = values.reduce((a, b) => a + b, 0);
-    const chosen = chart.filter ? viewOf(panel)[chart.filter] : "";
+    let chosen = chart.filter ? viewOf(panel)[chart.filter] : "";
+    // A value that is none of its parts, such as "all" from a row of a table clicked again,
+    // chooses none of them: all are shown as usual, and not greyed.
+    if (chosen && !chosen.startsWith(`${OTHERS}\n`) && !chart.keys.includes(chosen)) chosen = "";
     const clickable = chart.filter && canFilter(panel, chart.filter);
     const size = RING; // it is drawn in this size, and scaled below
     const thick = 20;

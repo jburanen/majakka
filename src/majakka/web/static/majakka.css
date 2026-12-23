@@ -674,7 +674,7 @@ th.choose { width: 1px; padding: 0 .25rem; text-align: right; }
    column. No background: the lines are enough. Groups side by side alternate between a and b, so
    that the line between them is drawn. */
 .group-a:not(.group-a + .group-a), .group-b:not(.group-b + .group-b), .group + :not(.group) {
-  border-left: 1px solid var(--line); }
+  border-left: 1px solid var(--line); padding-left: .9rem; }
 thead tr:has(> th[data-group]) > th { padding-top: 1.3rem; vertical-align: bottom; }
 th[data-group] { position: relative; }
 /* The title, see groupTitles in majakka.js: in the first column of the group that is shown, as wide

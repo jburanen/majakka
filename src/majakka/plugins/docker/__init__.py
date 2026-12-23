@@ -147,7 +147,7 @@ class DockerPlugin(Plugin):
         short_name="docker",
         long_name="Docker",
         icon=ICON,
-        version="0.1.5",
+        version="0.1.8",
         author="Majakka contributors",
         source_url="https://github.com/jburanen/majakka/tree/main/src/majakka/plugins/docker",
         description="Control containers, and manage compose projects and their files, over SSH.",
@@ -295,10 +295,10 @@ class DockerPlugin(Plugin):
                 "down",
                 "pull",
                 "scan",
-                width=8,
-                height=7.5,
+                width=9.3333,
+                height=5,
                 dashboard=True,
-                shares=[pages.HOST, pages.PROJECT],
+                shares=pages.FILTERS,
             ),
             *(
                 PanelSpec(
@@ -307,12 +307,13 @@ class DockerPlugin(Plugin):
                     description=f"A ring of the {what}, by host. Click a host to see only it in "
                     "the tables on the same page, and again to see all.",
                     min_width=260,
-                    width=4,
+                    width=2.6667,
                     height=2.5,
                     refresh_seconds=30,
-                    shares=[pages.HOST],
-                    # Not on the page at first, which has the other two beside the projects.
-                    usual=by != "standalone",
+                    shares=pages.FILTERS,
+                    # Only Running Projects is on the page at first, beside the projects, with
+                    # CVEs per Project below it.
+                    usual=by == "projects",
                 )
                 for by, title, what in (
                     ("projects", "Running Projects", "compose projects that run"),
@@ -324,17 +325,30 @@ class DockerPlugin(Plugin):
                     ),
                 )
             ),
-            # Beside the projects, under the other two rings at first.
+            # Beside the projects, under Running Projects at first.
+            PanelSpec(
+                id="fixable_by_project",
+                title="Fixable CVEs per Project",
+                description="A ring of the CVEs in the images of each compose project that a "
+                "newer version of a package fixes, as in the column w/Fix. Click a project to "
+                "see only its containers, and again to see all.",
+                min_width=260,
+                width=2.6667,
+                height=2.5,
+                refresh_seconds=60,
+                shares=pages.FILTERS,
+            ),
             PanelSpec(
                 id="cves_by_project",
                 title="CVEs per Project",
                 description="A ring of the CVEs in the images of each compose project. Click a "
                 "project to see only its containers, and again to see all.",
                 min_width=260,
-                width=4,
+                width=2.6667,
                 height=2.5,
                 refresh_seconds=60,
-                shares=[pages.PROJECT],
+                shares=pages.FILTERS,
+                usual=False,  # Fixable CVEs per Project is there at first
             ),
             PanelSpec(
                 id="cves_by_container",
@@ -345,7 +359,7 @@ class DockerPlugin(Plugin):
                 width=4,
                 height=2.5,
                 refresh_seconds=60,
-                shares=[pages.CONTAINER],
+                shares=pages.FILTERS,
                 usual=False,
             ),
             _panel(
@@ -354,10 +368,10 @@ class DockerPlugin(Plugin):
                 "Every container on every host, to start, stop, restart or remove.",
                 "read",
                 *_CONTAINER_ACTIONS,
-                width=12,
-                height=7,
+                width=7.3333,
+                height=3.5,
                 dashboard=True,
-                shares=[pages.HOST, pages.PROJECT, pages.CONTAINER],
+                shares=pages.FILTERS,
             ),
             _panel(
                 "hosts",
@@ -367,10 +381,10 @@ class DockerPlugin(Plugin):
                 "read",
                 "scan",
                 "update",
-                width=12,
-                height=4,
+                width=4.6667,
+                height=3.5,
                 dashboard=True,
-                shares=[pages.HOST],
+                shares=pages.FILTERS,
             ),
             # The page of a project, in this order, which places them: Project settings with
             # CVEs below it on the left, the Compose file beside both, then Services and Best
@@ -1129,18 +1143,24 @@ class DockerPlugin(Plugin):
                 if next_scan
                 else "",
             )
+        # All panels of the main page follow all filters, but those that they set themselves:
+        # they still show all to choose from.
+        if panel_id == "fixable_by_project":
+            scoped = pages.scope(known, view, pages.PROJECT)
+            return pages.cve_ring(scoped, self._scans, "projects", fixable=True)
         if panel_id == "cves_by_project":
-            return pages.cve_ring(known, self._scans, "projects")
+            return pages.cve_ring(pages.scope(known, view, pages.PROJECT), self._scans, "projects")
         if panel_id == "cves_by_container":
-            return pages.cve_ring(known, self._scans, "containers")
+            scoped = pages.scope(known, view, pages.CONTAINER)
+            return pages.cve_ring(scoped, self._scans, "containers")
         if panel_id.endswith("_ring"):
-            return pages.ring(known, panel_id.removesuffix("_ring"))
+            return pages.ring(pages.scope(known, view, pages.HOST), panel_id.removesuffix("_ring"))
         if panel_id == "hosts":
-            return pages.hosts(known, self._errors, view, self._scans, self._when)
-        shown = pages.chosen_hosts(known, view)
+            scoped = pages.scope(known, view, pages.HOST)
+            return pages.hosts(scoped, self._errors, view, self._scans, self._when)
         if panel_id == "containers":
             return pages.containers(
-                shown,
+                pages.scope(known, view),
                 self._errors,
                 view.get("only", ""),
                 view.get(pages.PROJECT) or pages.ALL,
@@ -1148,7 +1168,8 @@ class DockerPlugin(Plugin):
                 view.get(pages.CONTAINER, ""),
             )
         if panel_id == "projects":
-            return pages.projects(shown, self._errors, view, self._scans)
+            scoped = pages.scope(known, view, pages.PROJECT)
+            return pages.projects(scoped, self._errors, view, self._scans)
         found = self._find(view.get("host", ""), view.get("path", ""))
         if found is None:
             return pages.message("There is no such project here. Go back to Docker and read again.")
