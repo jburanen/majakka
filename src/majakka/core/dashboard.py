@@ -566,7 +566,12 @@ class DashboardService:
         for plugin_id, loaded in self._plugins.plugins.items():
             if principal.can_read(plugin_id):
                 m = loaded.instance.manifest
-                found += [AvailableWidget(plugin_id, m.long_name, w, m.icon) for w in m.widgets]
+                found += [
+                    AvailableWidget(plugin_id, m.long_name, w, m.icon)
+                    for w in m.widgets
+                    # A widget about one of its pages only there, where it knows what about.
+                    if w.page is None or page == f"{plugin_id}/pages/{w.page}"
+                ]
         return {w.key: w for w in found}
 
     def _usual_widgets(self, page: str, available: dict[str, AvailableWidget]) -> list[str]:
@@ -575,7 +580,16 @@ class DashboardService:
         jobs = [f"{CORE}/{w}" for w in JOB_WIDGETS if f"{CORE}/{w}" in available]
         if page == JOBS:
             return jobs
-        own = [k for k, w in available.items() if w.source == page and w.spec.usual]
+        own = [
+            k
+            for k, w in available.items()
+            if w.spec.usual
+            and (
+                page == w.source
+                if w.spec.page is None
+                else page == f"{w.source}/pages/{w.spec.page}"
+            )
+        ]
         # The main page of a plugin: its own, and how its jobs went (see widget_value()).
         return own + jobs if page in self._plugins.plugins else own
 
@@ -596,7 +610,11 @@ class DashboardService:
         return found
 
     async def widget_value(
-        self, widget: AvailableWidget, job_range: str = "", plugin: str = ""
+        self,
+        widget: AvailableWidget,
+        job_range: str = "",
+        plugin: str = "",
+        view: dict[str, str] | None = None,
     ) -> WidgetValue:
         """``job_range``: on the Jobs page and the pages of plugins, the time chosen on the Jobs
         page, a key of JOB_RANGES. ``plugin``: on the page of a plugin, its id. The job widgets
@@ -606,6 +624,8 @@ class DashboardService:
             if widget.source == CORE:
                 return await self._core_widget(widget.spec.id, job_range, plugin)
             instance = self._plugins.plugins[widget.source].instance
+            if widget.spec.page is not None:  # what follows "?" in the address of its page
+                return await instance.widget_view(widget.spec.id, dict(view or {}))
             return await instance.widget_value(widget.spec.id)
 
         try:
@@ -684,7 +704,10 @@ class DashboardService:
         ]
         if page == DASHBOARD:
             specs += [(k, available[k].spec) for k in DASHBOARD_TOO if k in available]
-        return [Placement(panel=k, width=s.width, height=s.height) for k, s in specs]
+        return [
+            Placement(panel=k, width=s.width, height=s.height, hide_tools=s.hide_tools)
+            for k, s in specs
+        ]
 
     async def _saved(self, principal: Principal, page: str) -> LayoutRecord | None:
         async with self._db.session() as s:
@@ -806,7 +829,13 @@ class DashboardService:
                 raise ValueError(f"{spec.title} is already on your dashboard.")
             if len(layout) >= MAX_PANELS:
                 raise ValueError(f"A dashboard has up to {MAX_PANELS} panels.")
-            new = Placement(panel=key, width=spec.width, height=spec.height, settings=settings)
+            new = Placement(
+                panel=key,
+                width=spec.width,
+                height=spec.height,
+                settings=settings,
+                hide_tools=spec.hide_tools,
+            )
             await self._store(principal, [*layout, new])
         await self._log(DASHBOARD, panels=len(layout) + 1)
         return panel

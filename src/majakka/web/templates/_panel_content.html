@@ -125,7 +125,7 @@
 {% elif b.type == 'filters' %}
 <div class="block panel-fields">{% for f in b.fields %}{{ input(f, 'filter') }}{% endfor %}</div>
 {% elif b.type == 'form' and can_write %}
-<form class="block panel-fields"{% if b.instant %} data-instant{% endif %}>{# BOOL fields at the end go next to the button. #}{% set ns = namespace(last=b.fields | length) %}{% for f in b.fields | reverse if not b.instant %}{% if f.type.value == 'bool' and ns.last == b.fields | length - loop.index0 %}{% set ns.last = ns.last - 1 %}{% endif %}{% endfor %}{% for f in b.fields[:ns.last] %}{{ input(f, 'field') }}{% endfor %}
+<form class="block panel-fields{% if b.inline %} inline{% endif %}"{% if b.instant %} data-instant{% endif %}>{# BOOL fields at the end go next to the button. #}{% set ns = namespace(last=b.fields | length) %}{% for f in b.fields | reverse if not b.instant %}{% if f.type.value == 'bool' and ns.last == b.fields | length - loop.index0 %}{% set ns.last = ns.last - 1 %}{% endif %}{% endfor %}{% for f in b.fields[:ns.last] %}{{ input(f, 'field') }}{% endfor %}
   <div class="field submit"{% if b.instant %} hidden{% endif %}>{{ button(b.button, type='submit') }}{% for x in b.more %}{{ button(x, type='submit') }}{% endfor %}{% for f in b.fields[ns.last:] %}{{ input(f, 'field') }}{% endfor %}</div></form>
 {% endif %}
 {% endfor %}

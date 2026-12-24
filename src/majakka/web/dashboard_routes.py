@@ -22,6 +22,7 @@ from majakka.core.dashboard import (
     JOB_RANGE,
     JOB_RANGES,
     JOBS,
+    LINK_WIDGET,
     LINKS_PANEL,
     LOOK,
     MAJAKKA,
@@ -151,21 +152,28 @@ async def job_range_of(request: Request, principal: Principal) -> str:
 async def widget_value(request: Request, source: str, widget: str, principal: Reader) -> Response:
     """The number of a widget in the title bar of a page, as JSON: value and href."""
     service = _rt(request).dashboard
-    found = service.widgets_available(principal).get(f"{source}/{widget}")
-    if found is None:  # a link widget too: it is drawn with the page, see _widget.html
-        raise HTTPException(404, "widget not found")
     # ``page``: where it is. On the Jobs page and those of plugins, the job widgets count the jobs
     # of the time this user chose on the Jobs page, and on those of plugins, of that plugin.
     page = request.query_params.get("page", DASHBOARD)
+    found = service.widgets_available(principal, page).get(f"{source}/{widget}")
+    if found is None or found.spec == LINK_WIDGET:  # a link widget is drawn with the page
+        raise HTTPException(404, "widget not found")
+    # The rest is what follows "?" in the address of the page, for a widget about it.
+    view = {k: v for k, v in request.query_params.items() if k != "page"}
+    if len(view) > MAX_VIEW or any(len(k) + len(v) > MAX_VIEW_TEXT for k, v in view.items()):
+        raise HTTPException(400, "too many or too long values")
     plugin = page.split("/")[0] if is_plugin_page(page) else ""
     if plugin not in _rt(request).plugins.plugins:
         plugin = ""
     job_range = await job_range_of(request, principal) if page == JOBS or plugin else ""
     try:
-        got = await service.widget_value(found, job_range, plugin)
+        got = await service.widget_value(found, job_range, plugin, view)
     except PanelError as exc:
         return JSONResponse({"error": str(exc)[:300]}, status_code=502)
-    return JSONResponse({"value": got.value, "href": got.href})
+    answer: dict[str, Any] = {"value": got.value, "href": got.href}
+    if got.total is not None:  # WidgetValue.total: "2 of 3"
+        answer["total"] = got.total
+    return JSONResponse(answer)
 
 
 @router.get("/dashboard/panels/{source}/{panel}", response_class=HTMLResponse)

@@ -38,6 +38,8 @@ from majakka.core.plugins import (
     PluginManifest,
     PluginTier,
     RefreshSpec,
+    WidgetSpec,
+    WidgetValue,
     next_run,
     utc_text,
 )
@@ -156,7 +158,7 @@ class DockerPlugin(Plugin):
         short_name="docker",
         long_name="Docker",
         icon=ICON,
-        version="0.1.12",
+        version="0.1.13",
         author="Majakka contributors",
         source_url="https://github.com/jburanen/majakka/tree/main/src/majakka/plugins/docker",
         description="Control containers, and manage compose projects and their files, over SSH.",
@@ -294,6 +296,32 @@ class DockerPlugin(Plugin):
             PageSpec(id="service", title="Service", about="service"),
             PageSpec(id="layout", title="Standard layout", about="project"),
         ],
+        # On the page of each project at first, in place of numbers in Project Controls.
+        widgets=[
+            WidgetSpec(
+                id="running",
+                title="Running",
+                description="How many containers of the project run, of how many.",
+                page="project",
+                usual=True,
+            ),
+            WidgetSpec(
+                id="cves",
+                title="CVEs",
+                description="The CVEs in the images of the project's containers, each once.",
+                page="project",
+                usual=True,
+                refresh_seconds=60,
+            ),
+            WidgetSpec(
+                id="fixable",
+                title="Fixable CVEs",
+                description="Of the project's CVEs, those that a newer image fixes (w/Fix).",
+                page="project",
+                usual=True,
+                refresh_seconds=60,
+            ),
+        ],
         panels=[
             _panel(
                 "projects",
@@ -405,12 +433,12 @@ class DockerPlugin(Plugin):
                 shares=pages.FILTERS,
                 kind="table",
             ),
-            # The page of a project, in this order, which places them: Project settings with
+            # The page of a project, in this order, which places them: Project Controls with
             # CVEs below it on the left, the Compose file beside both, then Services and Best
             # practice, and Running vs compose file across the page.
             _panel(
                 "project",
-                "Project settings",
+                "Project Controls",
                 "How much of the project runs, its buttons, and its name.",
                 *_PROJECT_ACTIONS,
                 page="project",
@@ -436,14 +464,19 @@ class DockerPlugin(Plugin):
                 width=4,
                 height=6,
                 kind="table",
+                shares=[pages.SERVICE_PICK],
             ),
             _panel(
                 "services",
                 "Services",
-                "The services in the compose file, and what they depend on.",
+                "The services in the compose file as their containers run, what they depend on, "
+                "and what they share. Click a service to see only it in CVEs and Best practice.",
+                *_CONTAINER_ACTIONS,
                 page="project",
                 width=7,
                 height=5,
+                kind="table",
+                shares=[pages.SERVICE_PICK],
             ),
             _panel(
                 "lint",
@@ -453,10 +486,11 @@ class DockerPlugin(Plugin):
                 page="project",
                 width=5,
                 height=5,
+                shares=[pages.SERVICE_PICK],
             ),
             _panel(
                 "variables",
-                "Variables",
+                "Variables in .env file",
                 "The .env file of the project, and the env files of its services.",
                 "env_set",
                 "env_remove",
@@ -465,6 +499,7 @@ class DockerPlugin(Plugin):
                 width=5,
                 height=5,
                 usual=False,  # not on the page at first
+                hide_tools=True,
             ),
             _panel(
                 "drift",
@@ -473,6 +508,7 @@ class DockerPlugin(Plugin):
                 page="project",
                 width=12,
                 height=5,
+                hide_tools=True,
             ),
             _panel(
                 "service",
@@ -1000,6 +1036,20 @@ class DockerPlugin(Plugin):
         return ActionResult(message=f"{done} in {name}. Start (up) recreates what uses it.")
 
     # ------------------------------------------------------------------ actions
+    async def widget_view(self, widget_id: str, view: dict[str, str]) -> WidgetValue:
+        """The widgets of the page of a project: ``view`` has its host and path."""
+        found = self._find(view.get("host", ""), view.get("path", ""))
+        state = self._state(found[0]) if found else None
+        if found is None or state is None:
+            raise LookupError("There is no such project here.")
+        host, project = found
+        counts = pages.project_counts(state, project, self._scans.get(host.id))
+        if widget_id == "running":
+            return WidgetValue(value=counts["running"], total=counts["containers"])
+        if widget_id in ("cves", "fixable"):
+            return WidgetValue(value=counts[widget_id])
+        raise ValueError(f"Unknown widget: {widget_id}")
+
     async def run_action(
         self, action: str, host: Host | None, inputs: dict[str, Any]
     ) -> ActionResult:
@@ -1052,6 +1102,29 @@ class DockerPlugin(Plugin):
             )
         return ActionResult(message=done, output=output)
 
+    async def _scan_after(self, result: ActionResult, host: Host, path: str = "") -> ActionResult:
+        """After new images were pulled and the containers created again: scan them now, in a job
+        of its own, so that the CVEs of what runs are right at once. Not if the pull failed, the
+        host is not scanned, or a scan of it already runs."""
+        if not result.ok:
+            return result
+        note = await self._start_scan(host, path)
+        return result.model_copy(update={"message": result.message + note}) if note else result
+
+    async def _start_scan(self, host: Host, path: str = "") -> str:
+        """Start a scan job of the host, or of one project, if the host is scanned; what to add
+        to the message."""
+        try:
+            if not (await self._settings_of(host)).scan:
+                return ""
+            if host.id in self._scanning:
+                return " A scan of this host already runs."
+            await self.ctx.start_job("scan", [host], {"project": path} if path else {})
+        except Exception as exc:  # noqa: BLE001 - what was done before still worked
+            self.ctx.logger.warning("docker.scan_not_started", host=host.id, error=_text(exc))
+            return ""
+        return " Scanning the new images for CVEs."
+
     async def _update(self, host: Host) -> ActionResult:
         """Pull and recreate every running project, one after the other, and pull the images of
         running containers outside projects. One that fails does not stop the others."""
@@ -1095,14 +1168,17 @@ class DockerPlugin(Plugin):
                 "them once created again"
             )
         text = "; ".join(done)
+        # The containers of the projects that were updated are scanned, also if others failed.
+        note = await self._start_scan(host) if len(failed) < len(projects) else ""
         if failed:
             return ActionResult(
                 ok=False,
-                message=f"Some did not work: {', '.join(failed)}"[:300],
+                message=f"Some did not work: {', '.join(failed)}."[:300] + note,
                 output="\n\n".join(output)[-MAX_OUTPUT:],
             )
         return ActionResult(
-            message=text[0].upper() + text[1:] + ".", output="\n\n".join(output)[-MAX_OUTPUT:]
+            message=text[0].upper() + text[1:] + "." + note,
+            output="\n\n".join(output)[-MAX_OUTPUT:],
         )
 
     async def _project(self, host: Host, path: str) -> Project:
@@ -1134,7 +1210,8 @@ class DockerPlugin(Plugin):
             return await self._docker(host, command, f"Restarted {project.title}.", 1800)
         if action == "pull":
             command = f"{compose} pull && {compose} up -d"
-            return await self._docker(host, command, f"Updated {project.title}.", 3600)
+            result = await self._docker(host, command, f"Updated {project.title}.", 3600)
+            return await self._scan_after(result, host, project.path)
         return await self._rename(
             host, project, str(inputs.get("name", "")), bool(inputs.get("recreate"))
         )
@@ -1260,10 +1337,10 @@ class DockerPlugin(Plugin):
         service = view.get("service", "")
         scan = self._scans.get(host.id)
         if panel_id == "project":
-            cves = pages.high_and_critical(state, project, scan)
-            return pages.summary(host, project, project_view, state, cves)
+            return pages.summary(host, project, project_view, state)
+        picked = view.get(pages.SERVICE_PICK, "")
         if panel_id == "services":
-            return pages.services(host, project, project_view)
+            return pages.services(host, project, project_view, state, scan, picked, self._newest)
         if panel_id == "drift":
             return pages.drift(project_view, view.get("everything") == "true")
         if panel_id == "file":
@@ -1272,7 +1349,7 @@ class DockerPlugin(Plugin):
             if project_view.compose is None:
                 return pages.lint(host, project, project_view, [])
             found_ = findings(project_view.compose, running_name=project.docker_name)
-            return pages.lint(host, project, project_view, found_)
+            return pages.lint(host, project, project_view, found_, picked)
         if panel_id == "cves":
             settings = await self._settings_of(host)
             next_scan = self._next_scan(host, settings)
@@ -1282,8 +1359,10 @@ class DockerPlugin(Plugin):
                 project,
                 scan,
                 settings,
-                self._when(next_scan) if next_scan else "",
-                self._when,
+                next_scan,
+                datetime.now(UTC),
+                pages.picked_service(project_view, picked),
+                view.get(pages.FIX, ""),
             )
             return PanelContent(blocks=blocks)
         if panel_id == "variables":

@@ -562,3 +562,15 @@ def test_the_choice_survives_a_restart_and_replaces_the_file(settings: Settings)
         c.portal.call(switch.set, "apt", False)  # type: ignore[union-attr]
         c.portal.call(switch.set, "static_inventory", True)  # type: ignore[union-attr]
     assert loaded() == {"static_inventory"}
+
+
+def test_an_inline_form_has_one_field_and_one_button() -> None:
+    from majakka.core.plugins import Form, InputField
+
+    name = InputField(name="name", label="Name")
+    update = Button(action="rename", label="Update")
+    assert Form(fields=[name], button=update, inline=True).inline
+    with pytest.raises(ValueError, match="one field and one button"):
+        Form(fields=[name, InputField(name="x", label="X")], button=update, inline=True)
+    with pytest.raises(ValueError, match="one field and one button"):
+        Form(fields=[name], button=update, more=[update], inline=True)

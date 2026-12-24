@@ -77,6 +77,9 @@ class PanelSpec(_Strict):
     # high as the others in its row that have this too. "window": what is left of the window
     # below the panels above it.
     fit: bool | Literal["height", "window"] = False
+    # Since plugin API 7.22: the row above its tables, with their search, filters and buttons,
+    # is hidden at first, until a user shows it with the button in the title bar.
+    hide_tools: bool = False
     # Reload the content this often while the dashboard is open.
     refresh_seconds: int | None = Field(default=None, ge=5)
     # Every action a button in this panel may trigger, from PluginManifest.actions.
@@ -164,6 +167,10 @@ class WidgetSpec(_Strict):
     refresh_seconds: int = Field(default=30, ge=5)
     # On the main page of the plugin at first. Users can add any widget to any page.
     usual: bool = False
+    # Since plugin API 7.22: the id of one of the plugin's pages (PageSpec) that the widget is
+    # about, such as the page of one project. It is only on that page, and widget_view() gets
+    # what follows "?" in its address. ``usual`` then puts it there at first.
+    page: Id | None = None
 
 
 class WidgetValue(_Strict):
@@ -171,6 +178,8 @@ class WidgetValue(_Strict):
 
     value: int
     href: Href | None = None
+    # Since plugin API 7.22: of how many, shown as "2 of 3", such as containers that run.
+    total: int | None = Field(default=None, ge=0)
 
 
 class Stat(_Strict):
@@ -181,7 +190,8 @@ class Stat(_Strict):
     href: Href | None = None
 
 
-CellSymbol = Literal["console", "disc", "spinner"]  # spinner: something runs (since API 7.19)
+# spinner: something runs (since API 7.19). list: about layout, nothing urgent (since 7.22).
+CellSymbol = Literal["console", "disc", "spinner", "list"]
 # Colours that say something, in the colours of the theme: see Chart.colors and Cell.color.
 ChartColor = Literal["red", "orange", "yellow", "green", "blue", "grey"]
 
@@ -308,7 +318,8 @@ class Links(_Strict):
     shown: int | None = Field(default=None, ge=1)
     tooltip: str = Field(default="", max_length=300)
     # Since 7.20: all of them on one line while the table has room for that; if it would be
-    # wider than its panel, only ``shown`` (or the first) and "N more", longest lists first.
+    # wider than its panel, longest lists first, as many as fit on that line, but at least
+    # ``shown`` (or one), and "N more".
     fit: bool = False
 
 
@@ -648,6 +659,9 @@ class Form(_Strict):
     # Sent as soon as a field changes, without a button to press: for a choice that is saved
     # at once. ``button`` is not shown, but says what to do. Not with ``more``.
     instant: bool = False
+    # Since plugin API 7.22: one short field with its button beside it, in place of the
+    # button below the fields, such as a name and Update. Not with ``more``.
+    inline: bool = False
 
     @model_validator(mode="after")
     def _consistent(self) -> Form:
@@ -657,6 +671,8 @@ class Form(_Strict):
                 raise ValueError("a field and a parameter have the same name")
         if self.instant and self.more:
             raise ValueError("a form that is sent at once has no more buttons")
+        if self.inline and (len(self.fields) != 1 or self.more or self.instant):
+            raise ValueError("an inline form has one field and one button")
         return self
 
 

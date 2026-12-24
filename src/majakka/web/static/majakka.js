@@ -688,10 +688,19 @@
     // Table.groups: the title of a group, centred above its columns that are shown side by side. It
     // goes in the first of them, as wide as all of them together.
     const groupsWatched = new WeakSet();
+    // The lines where a group starts and ends go on the columns that are shown: the first of the
+    // group, and the first after it, also when the columns next to them are hidden.
     const groupTitles = (el) => {
       for (const old of el.tHead.querySelectorAll(".group-title")) old.remove();
       for (const th of el.tHead.querySelectorAll("th.group-first")) th.classList.remove("group-first");
+      for (const cell of el.querySelectorAll(".group-line")) cell.classList.remove("group-line");
+      const line = (index) => {
+        for (const row of el.rows) {
+          if (row.cells.length > index) row.cells[index].classList.add("group-line"); // not "Nothing matches"
+        }
+      };
       let run = [];
+      let after = false; // the next column shown follows a group
       const close = () => {
         if (!run.length) return;
         const title = document.createElement("span");
@@ -700,12 +709,16 @@
         title.style.width = `${run.reduce((width, th) => width + th.getBoundingClientRect().width, 0)}px`;
         run[0].classList.add("group-first");
         run[0].append(title);
+        line(run[0].cellIndex);
         run = [];
+        after = true;
       };
       for (const th of el.tHead.rows[0].cells) {
         if (!th.offsetWidth) continue; // a hidden column
         if (run.length && th.dataset.group !== run[0].dataset.group) close();
         if (th.dataset.group) run.push(th);
+        else if (after) line(th.cellIndex);
+        if (!th.dataset.group) after = false;
       }
       close();
     };

@@ -508,6 +508,10 @@ tbody tr:has(.choose[aria-pressed=true]) { background: var(--hover); box-shadow:
 .panel-fields .narrow select { width: auto; }
 /* Design standard: the button of a form is in its bottom-left corner, below all fields. */
 form.panel-fields > .field.submit { flex: 0 0 100%; max-width: none; margin-top: .25rem; }
+/* Form.inline: one short field, and its button beside it. */
+form.panel-fields.inline { flex-wrap: nowrap; }
+form.panel-fields.inline > .field:first-child { flex: 0 1 12rem; min-width: 6rem; }
+form.panel-fields.inline > .field.submit { flex: none; margin-top: 0; }
 /* If only the first field has a hint, it may go on below the others. */
 form.panel-fields { container-type: inline-size; }
 form.panel-fields:not(:has(> .field ~ .field .help)) > .field:first-child { min-width: 0; }
@@ -791,8 +795,8 @@ th.choose { width: 1px; padding: 0 .25rem; text-align: right; }
 /* Table.groups: a line where a group starts and where it ends, and its title above its first
    column. No background: the lines are enough. Groups side by side alternate between a and b, so
    that the line between them is drawn. */
-.group-a:not(.group-a + .group-a), .group-b:not(.group-b + .group-b), .group + :not(.group) {
-  border-left: 1px solid var(--line); padding-left: .9rem; }
+.group-a:not(.group-a + .group-a), .group-b:not(.group-b + .group-b), .group + :not(.group),
+.group-line { border-left: 1px solid var(--line); padding-left: .9rem; }
 thead tr:has(> th[data-group]) > th { padding-top: 1.3rem; vertical-align: bottom; }
 th[data-group] { position: relative; }
 /* The title, see groupTitles in majakka.js: in the first column of the group that is shown, as wide
