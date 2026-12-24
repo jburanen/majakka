@@ -95,6 +95,7 @@ async def _general(request: Request, values: dict[str, str], error: str = "") ->
         min_minutes=MIN_MINUTES,
         next_refresh=_rt(request).system.next_host_refresh(),
         time_zones=time_zones(),
+        icons=sorted(_rt(request).my_icons.all().items()),
     )
 
 
@@ -140,7 +141,6 @@ async def _personal(request: Request, look: Look, error: str = "") -> Response:
         modes=MODES,
         accents=ACCENTS,
         default=rt.system.default_look,
-        icons=sorted(rt.my_icons.all().items()),
     )
 
 

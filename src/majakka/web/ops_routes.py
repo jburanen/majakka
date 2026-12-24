@@ -10,7 +10,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
 from majakka.core.access import AccessState
 from majakka.core.auth.models import Principal, Role
-from majakka.core.dashboard import ACTIVE, HOSTS, JOBS
+from majakka.core.dashboard import ACTIVE, HOSTS, JOB_RANGE, JOB_RANGES, JOBS
 from majakka.core.db import JobRecord, TableColumnsRecord
 from majakka.core.host_keys import KeySource
 from majakka.core.links import icon_sources
@@ -20,7 +20,7 @@ from majakka.core.plugins import DATA_POINTS, FieldType, InputField, PluginManif
 from majakka.core.runtime import Runtime
 from majakka.core.schedule import MIN_MINUTES
 from majakka.web import render
-from majakka.web.dashboard_routes import layout_context
+from majakka.web.dashboard_routes import job_range_of, layout_context
 from majakka.web.nav import Crumb
 from majakka.web.security import flash, require_page, verify_csrf
 
@@ -109,9 +109,27 @@ async def test_access(request: Request, host_id: str, _: Writer) -> Response:
 # ------------------------------------------------------------------ jobs
 @router.get("/jobs", response_class=HTMLResponse)
 async def jobs(request: Request, principal: Reader) -> Response:
-    return await render(
-        request, "jobs.html", **await layout_context(request, principal, JOBS, "/jobs")
-    )
+    """The time of the jobs that the table, the rings and the job widgets count is each user's
+    own, and stays: see save_job_range(). One in the address is chosen, and kept, too."""
+    chosen = request.query_params.get("range", "")
+    if chosen in JOB_RANGES:
+        await _rt(request).system.save_preference(principal.key, JOB_RANGE, chosen)
+    else:
+        chosen = await job_range_of(request, principal)
+    context = await layout_context(request, principal, JOBS, "/jobs", query={"range": chosen})
+    return await render(request, "jobs.html", **context)
+
+
+@router.post("/jobs/range")
+async def save_job_range(request: Request, principal: Reader) -> Response:
+    """Keep the time a user chose on the Jobs page: dashboard.js sends it. For them only, so
+    read-only users can too."""
+    await verify_csrf(request)
+    chosen = str((await request.form()).get("range", ""))
+    if chosen not in JOB_RANGES:
+        raise HTTPException(400, "no such time")
+    await _rt(request).system.save_preference(principal.key, JOB_RANGE, chosen)
+    return Response(status_code=204)
 
 
 @router.get("/jobs/{job_id}", response_class=HTMLResponse)

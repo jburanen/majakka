@@ -26,11 +26,17 @@ def _ids(c: TestClient) -> list[str]:
 
 
 def _save(
-    c: TestClient, panel: str, *links: tuple[str, str, str], title: str = "", icon: str = ""
+    c: TestClient,
+    panel: str,
+    *links: tuple[str, str, str],
+    title: str = "",
+    icon: str = "",
+    icons: list[str] | None = None,
 ) -> Response:
+    """``icon``: of the first link. ``icons``: of each of them."""
     text, url, note = ([link[i] for link in links] for i in range(3))
     data = {"csrf": csrf_from(c, "/"), "title": title, "text": text, "url": url, "note": note}
-    data["icon"] = [icon, *[""] * (len(links) - 1)]
+    data["icon"] = icons or [icon, *[""] * (len(links) - 1)]
     return c.post(f"/dashboard/links/{panel}", data=data)
 
 
@@ -80,8 +86,8 @@ def test_everyone_has_their_own(client: TestClient) -> None:
         (("Bad", "https://me:pw@example.com", ""), "leave the username and password out"),
         (("Bad", "https://a b", ""), "cannot have spaces"),
         (("Bad", "https://", ""), "enter an address"),
-        (("", "https://example.com", ""), "Link 1: enter a text and a link"),
-        (("Bad", "", "note"), "enter a text and a link"),
+        (("", "https://example.com", ""), "https://example.com: enter an icon, a title, or both"),
+        (("Bad", "", "note"), "Bad: enter a link"),
     ],
 )
 def test_bad_links(client: TestClient, link: tuple[str, str, str], error: str) -> None:
@@ -151,3 +157,46 @@ def test_icon_names() -> None:
         "https://a/b.png",
     ):
         assert link_icon(bad) is None
+
+
+def test_links_with_only_an_icon(client: TestClient) -> None:
+    _layout(client, {})
+    panel = _ids(client)[0]
+    links = [
+        ("", "git.example.com", "Our code"),
+        ("", "nas.example.com", ""),
+        ("Wiki", "wiki.example.com", ""),
+        ("", "pve.example.com", ""),
+    ]
+    icons = ["si-github", "mdi-nas", "mdi-book", "sh-proxmox.svg"]
+    page = _save(client, panel, *links, icons=icons).text
+    assert "Saved Links." in page
+    body = page.split('<ul class="links">', 1)[1].split("</ul>", 1)[0]
+    items = re.findall(r"<li( class=\"icon-links\")?>(.*?)</li>", body, re.S)
+    # The first two share a row, as words; the one after the text is a row of its own.
+    assert [bool(own) for own, _ in items] == [True, False, True]
+    first = re.findall(r'<a href="([^"]+)"[^>]* title="([^"]*)" aria-label="([^"]*)">', items[0][1])
+    assert first == [
+        ("https://git.example.com", "Our code", "git.example.com"),
+        ("https://nas.example.com", "nas.example.com", "nas.example.com"),
+    ]
+    # The icon of a link with a text goes there too, but is no second stop for the keyboard.
+    assert '<a class="link-image" href="https://wiki.example.com" target="_blank"' in items[1][1]
+    assert 'tabindex="-1" aria-hidden="true"' in items[1][1]
+    assert 'value=""' in client.get(f"/dashboard/links/{panel}").text  # kept without a text
+
+
+def test_a_link_that_was_only_a_deleted_icon_keeps_its_address(client: TestClient) -> None:
+    rt = client.app.state.runtime  # type: ignore[attr-defined]
+    _layout(client, {})
+    panel = _ids(client)[0]
+    shape = (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1">'
+        '<rect width="1" height="1"/></svg>'
+    )
+    tag = client.portal.call(rt.my_icons.add, shape, "box", "admin")  # type: ignore[union-attr]
+    links = [("", "nas.example.com", ""), ("Wiki", "wiki.example.com", "")]
+    assert "Saved Links." in _save(client, panel, *links, icons=[tag, tag]).text
+    client.portal.call(rt.dashboard.forget_icon, tag)  # type: ignore[union-attr]
+    body = client.get("/").text.split('<ul class="links">', 1)[1].split("</ul>", 1)[0]
+    assert ">nas.example.com</a>" in body and ">Wiki</a>" in body and "icon-links" not in body

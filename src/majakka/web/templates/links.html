@@ -8,11 +8,13 @@
 {% macro row(link) %}
 <li class="link-row">
   {% call icon_button('grip', 'Drag to move, or use the arrow keys', look='quiet', type='button') %} data-move-link{% endcall %}
-  <div class="field"><label><span>Text <span class="req">*</span></span><input type="text" name="text" value="{{ link.text }}" maxlength="100" placeholder="Wiki" autocomplete="off"></label></div>
-  <div class="field"><label><span>Link <span class="req">*</span></span><input type="text" inputmode="url" name="url" value="{{ link.url }}" maxlength="2000" placeholder="https://wiki.example.com" autocomplete="off" spellcheck="false"></label></div>
-  <div class="field"><label><span>Subtitle</span><input type="text" name="note" value="{{ link.note }}" maxlength="200" autocomplete="off"></label></div>
+  {# An icon, a title, or both: the hint between them says so. #}
   <div class="field icon-field"><label><span>Icon</span>{{ icon_input(link.icon) }}</label>
     {{ icon_preview() }}</div>
+  <span class="and-or muted" title="Each link needs an icon, a title, or both"><span class="req">*</span> and/or</span>
+  <div class="field"><label><span>Title</span><input type="text" name="text" value="{{ link.text }}" maxlength="100" placeholder="Wiki" autocomplete="off"></label></div>
+  <div class="field"><label><span>Link <span class="req">*</span></span><input type="text" inputmode="url" name="url" value="{{ link.url }}" maxlength="2000" placeholder="https://wiki.example.com" autocomplete="off" spellcheck="false"></label></div>
+  <div class="field"><label><span>Subtitle</span><input type="text" name="note" value="{{ link.note }}" maxlength="200" autocomplete="off"></label></div>
   {% call icon_button('delete', 'Remove this link', type='button') %} data-remove{% endcall %}
 </li>
 {% endmacro %}
@@ -22,15 +24,18 @@
 <section class="card">
   <form method="post" action="/dashboard/links/{{ panel_id }}" id="links-form" data-icon-sources="{{ sources | tojson | forceescape }}">
     <input type="hidden" name="csrf" value="{{ csrf }}">
-    <div class="field"><label for="f-title">Panel title</label>
-      <input id="f-title" type="text" name="title" value="{{ title }}" maxlength="80" placeholder="{{ usual }}" autocomplete="off"></div>
-    <div class="field"><label for="f-subtitle">Subtitle</label>
-      <input id="f-subtitle" type="text" name="subtitle" value="{{ subtitle }}" maxlength="80" placeholder="{{ usual_subtitle }}" autocomplete="off"></div>
-    <div class="field icon-field"><label for="f-panel-icon">Panel icon</label>{{ icon_input(panel_icon, 'f-panel-icon', 'panel_icon') }}
-      {{ icon_preview() }}</div>
+    <div class="links-head">
+      <div class="field icon-field"><label for="f-panel-icon">Panel icon</label>{{ icon_input(panel_icon, 'f-panel-icon', 'panel_icon') }}
+        {{ icon_preview() }}</div>
+      <div class="field"><label for="f-title">Panel title</label>
+        <input id="f-title" type="text" name="title" value="{{ title }}" maxlength="80" placeholder="{{ usual }}" autocomplete="off"></div>
+      <div class="field"><label for="f-subtitle">Panel subtitle</label>
+        <input id="f-subtitle" type="text" name="subtitle" value="{{ subtitle }}" maxlength="80" placeholder="{{ usual_subtitle }}" autocomplete="off"></div>
+    </div>
     <p class="help">For an icon, {{ icon_help(sources) }}</p>
     <h2>Links</h2>
-    <p class="help">They open in a new tab. Only you see them: everyone has their own dashboard.</p>
+    <p class="help">They open in a new tab. Only you see them: everyone has their own dashboard. Each needs an icon, a
+      title, or both. Links with only an icon go side by side when they are next to each other, with the subtitle as their tooltip.</p>
     <ol class="link-rows" id="link-rows">{% for r in rows %}{{ row(r) }}{% endfor %}</ol>
     <template id="link-row">{{ row({'text': '', 'url': '', 'note': '', 'icon': ''}) }}</template>
     {{ icon_list() }}

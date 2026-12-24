@@ -56,6 +56,9 @@ class InputField(BaseModel):
     # as label -> value: {"1m": 60, "1h": 3600}.
     presets: dict[str, str | int] = Field(default_factory=dict)
     narrow: bool = False  # SELECT: only as wide as its choices need
+    # SELECT, only in Table.filters: its choices as buttons side by side, of which one is pressed
+    # at a time, in place of a menu (since plugin API 7.21).
+    buttons: bool = False
 
     @property
     def is_secret(self) -> bool:
@@ -69,6 +72,8 @@ class InputField(BaseModel):
             raise ValueError(f"{self.name}: the default is not one of the choices")
         if self.narrow and self.type is not FieldType.SELECT:
             raise ValueError(f"{self.name}: narrow is for a select field")
+        if self.buttons and self.type is not FieldType.SELECT:
+            raise ValueError(f"{self.name}: buttons are for a select field")
         if self.presets and self.type not in (FieldType.TEXT, FieldType.NUMBER):
             raise ValueError(f"{self.name}: presets are for a text or number field")
         if self.type is FieldType.NUMBER:

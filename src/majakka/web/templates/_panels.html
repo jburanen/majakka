@@ -2,7 +2,7 @@
    Needs what layout_context() returns. #}
 {% from "_icons.html" import icon, plugin_shape with context %}
 {% from "_panel_shell.html" import shell with context %}
-{% from "_widget.html" import widget %}
+{% from "_widget.html" import widget, link_dialog with context %}
 {% macro draw(p, placed=none) %}
 {%- set by = p.source_name if is_dashboard else '' %}
 {%- set add = ('added' if p.key in on_dashboard and not p.multiple else 'add') if p.for_dashboard and not is_dashboard else none %}
@@ -20,13 +20,13 @@
     </div>{% endif %}
   </div>
   <h2 class="picker-next">Add a widget</h2>
-  <p class="help">Numbers for the title bar, next to the buttons. Click one to add it, and drag them there to change their order.</p>
+  <p class="help">Numbers and links for the title bar, next to the buttons. Click one to add it, and drag them there to change their order.</p>
   <div class="widget-picks">
     {% for w in widgets_available.values() %}
     {% set about = (w.spec.description ~ ' ' if w.spec.description else '') ~ '(' ~ w.source_name ~ ')' %}
-    <button type="button" class="widget widget-pick" data-add-widget="{{ w.key }}" data-source="{{ w.source }}" data-words="{{ w.spec.title }} {{ w.source_name }} {{ w.spec.description }}" data-widget="{{ w.key }}" data-refresh="{{ w.spec.refresh_seconds }}"
+    <button type="button" class="widget widget-pick" data-add-widget="{{ w.key }}" data-source="{{ w.source }}" data-words="{{ w.spec.title }} {{ w.source_name }} {{ w.spec.description }}" data-widget="{{ w.key }}" data-refresh="{{ w.spec.refresh_seconds }}"{% if w.key == '_core/link' %} data-static{% endif %}
             title="Add {{ w.spec.title }}: {{ about }}" data-add-title="Add {{ w.spec.title }}: {{ about }}" data-added-title="{{ w.spec.title }} is in the title bar">
-      <span class="widget-title">{{ w.spec.title }}</span><strong class="widget-value">&ndash;</strong>
+      <span class="widget-title">{{ w.spec.title }}</span><strong class="widget-value">{% if w.key == '_core/link' %}&#8599;{% else %}&ndash;{% endif %}</strong>
     </button>
     <template data-widget-template="{{ w.key }}">{{ widget(w) }}</template>
     {% endfor %}
@@ -47,8 +47,10 @@
   </div>
   <p class="muted" id="no-picks" hidden>No matching panels.</p>
 </section>
+{# Outside the picker, which is hidden until customizing: a dialog in it would not show. #}
+{% if '_core/link' in widgets_available %}{{ link_dialog(link_sources) }}{% endif %}
 {% endif %}
-<div class="dashboard" id="dashboard" data-csrf="{{ csrf }}">
+<div class="dashboard" id="dashboard" data-csrf="{{ csrf }}"{% if panel_address %} data-address="{{ panel_address | join(' ') }}"{% endif %}>
   {% for item in layout %}{{ draw(available[item.panel], item) }}{% endfor %}
 </div>
 <p class="muted" id="no-panels" hidden>There are no panels here. Choose <strong>Customize</strong> to add some.</p>

@@ -1,9 +1,44 @@
 {# One widget in the title bar of a page: a short title, and a number below it. See WidgetSpec.
-   dashboard.js loads the number, and the address that its title links to. #}
+   dashboard.js loads the number, and the address that its title links to.
+   The link widget (LINK_WIDGET, only on the pages of plugins) is drawn here: its icon and text, which go to its
+   address. "data-link" has what it shows, for the dialog that changes it while customizing, and to save it. #}
 {% from "_icons.html" import icon %}
+{% from "_link_icon.html" import link_icon %}
 {% macro widget(w) -%}
+{% if w.key == '_core/link' %}{% set l = w.link %}
+<div class="widget widget-link" data-widget="{{ w.key }}" data-static{% if l %} data-link="{{ {'url': l.url, 'text': l.text, 'icon': l.icon} | tojson | forceescape }}" title="{{ l.name }}"{% endif %}>
+  <a class="widget-value"{% if l %} href="{{ l.url }}" target="_blank" rel="noopener noreferrer"{% if not l.text.strip() %} aria-label="{{ l.name }}"{% endif %}{% endif %}>
+    {%- if l and l.image %}{{ link_icon(l.image) }}{% endif %}{% if l and l.text.strip() %}<span>{{ l.text }}</span>{% endif %}</a>
+  <button type="button" class="icon-button quiet widget-edit" title="Edit this link" aria-label="Edit this link">{{ icon('pencil') }}</button>
+  <button type="button" class="icon-button quiet widget-remove" title="Remove this link" aria-label="Remove this link">{{ icon('x') }}</button>
+</div>
+{%- else -%}
 <div class="widget" data-widget="{{ w.key }}" data-refresh="{{ w.spec.refresh_seconds }}" title="{{ w.spec.description or w.spec.title }}">
   <a class="widget-title">{{ w.spec.title }}</a><strong class="widget-value" aria-live="polite">&ndash;</strong>
   <button type="button" class="icon-button quiet widget-remove" title="Remove {{ w.spec.title }}" aria-label="Remove {{ w.spec.title }}">{{ icon('x') }}</button>
 </div>
+{%- endif %}
+{%- endmacro %}
+
+{# The dialog for what a link widget shows, while customizing a page of a plugin. dashboard.js opens it. #}
+{% macro link_dialog(sources) -%}
+{% from "_icon_field.html" import icon_input, icon_preview, icon_list %}
+<dialog class="card link-widget-dialog" id="link-widget" aria-labelledby="link-widget-title" data-icon-sources="{{ sources | tojson | forceescape }}">
+  <form method="dialog">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <h2 id="link-widget-title">Link</h2>
+    <p class="help">In the title bar of this page, for you. It opens in a new tab.</p>
+    <div class="link-row">
+      <div class="field icon-field"><label><span>Icon</span>{{ icon_input('') }}</label>
+        {{ icon_preview() }}</div>
+      <span class="and-or muted" title="A link needs an icon, a text, or both"><span class="req">*</span> and/or</span>
+      <div class="field"><label><span>Text</span><input type="text" name="text" maxlength="100" placeholder="Console" autocomplete="off"></label></div>
+      <div class="field"><label><span>Link <span class="req">*</span></span><input type="text" inputmode="url" name="url" maxlength="2000" placeholder="https://console.example.com" autocomplete="off" spellcheck="false"></label></div>
+    </div>
+    <p class="error-text" role="alert" hidden></p>
+    {{ icon_list() }}
+    <p class="actions"><button type="submit" value="ok">OK</button> <button type="button" class="link" data-close>Cancel</button></p>
+  </form>
+</dialog>
+<script src="/static/icons.js?v={{ asset_version }}" defer></script>
 {%- endmacro %}

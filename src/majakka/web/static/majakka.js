@@ -264,6 +264,8 @@
       spinner.hidden = !n;
       const what = n === 1 ? "1 job is running" : `${n} jobs are running`;
       spinner.title = what;
+      // How many, to the left of it. Not on the plugins: they only have the spinner.
+      spinner.querySelector("[data-busy-count]").textContent = n ? n.toLocaleString() : "";
       spinner.setAttribute("aria-label", n ? what : "");
     };
 

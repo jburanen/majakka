@@ -1,4 +1,5 @@
 {% extends "settings/_layout.html" %}
+{% from "_icons.html" import icon %}
 {% block section %}
 <form method="post" action="/settings/general">
   <input type="hidden" name="csrf" value="{{ csrf }}">
@@ -13,19 +14,63 @@
     <input id="f-subtitle" type="text" name="subtitle" maxlength="{{ max_title }}" value="{{ subtitle }}" placeholder="{{ default_subtitle }}" autocomplete="off" aria-describedby="h-subtitle">
   </div>
   <div class="setting">
-    <div><label for="f-refresh">Host refresh</label>
-      <p class="help" id="h-refresh">When to update the access, uptime and OS version of all hosts, as in crontab: <code>minute hour day month weekday</code>.
+    <div><label for="f-refresh">Host refresh schedule</label>
+      <p class="help" id="h-refresh">When to update the access, uptime and OS version of all hosts, defined in crontab format: <code>minute hour day month weekday</code>.
         <code>0 1 * * *</code> is daily at 1:00, <code>0 */6 * * *</code> every 6 hours. At least {{ min_minutes }} minutes apart.
         Next: {{ next_refresh | local_time }}.</p></div>
     <input id="f-refresh" type="text" name="host_refresh" value="{{ host_refresh }}" placeholder="{{ default_refresh }}" autocomplete="off" spellcheck="false" aria-describedby="h-refresh">
   </div>
   <div class="setting">
-    <div><label for="f-zone">Time zone</label>
-      <p class="help" id="h-zone">For the schedule above. Times on pages are in your browser's time zone.</p></div>
+    <div><label for="f-zone">Server time zone</label>
+      <p class="help" id="h-zone">Times displayed on pages are in your browser's time zone.</p></div>
     <select id="f-zone" name="time_zone" aria-describedby="h-zone">
       {% for z in time_zones %}<option value="{{ z }}" {% if z == time_zone %}selected{% endif %}>{{ z }}</option>{% endfor %}
     </select>
   </div>
   <p class="actions"><button type="submit">Save</button></p>
 </form>
+
+<section class="icon-chunk" id="icons" aria-labelledby="h-icons">
+<h3 id="h-icons">Icons</h3>
+<p class="help">Import SVG or PNG icons that anyone can choose wherever an icon is asked for, such as for links and plugins, by the name shown when you point at one.
+  {%- if principal.can_write() %} Deleting one that is in use brings back the usual icon wherever it was.{% endif %}</p>
+<form method="post" action="/settings/general/icons" enctype="multipart/form-data" class="icon-add">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <div class="setting">
+    <div><label for="f-icon-file">Upload</label>
+      <p class="help">An .svg file of up to 100 kB, or a .png of up to 74 kB.</p></div>
+    <input id="f-icon-file" type="file" name="file" accept=".svg,.png,image/svg+xml,image/png">
+  </div>
+  <div class="setting">
+    <div><label for="f-icon-svg">Or paste</label>
+      <p class="help">The text of an SVG, starting with <code>&lt;svg</code>.</p></div>
+    <textarea id="f-icon-svg" name="svg" rows="3" spellcheck="false" placeholder="<svg ...>"></textarea>
+  </div>
+  <div class="setting">
+    <div><label for="f-icon-name">Name</label>
+      <p class="help">Optional. Without one, the name of the file, or the title in the SVG.</p></div>
+    <input id="f-icon-name" type="text" name="name" maxlength="60" autocomplete="off" spellcheck="false">
+  </div>
+  <p class="actions"><button type="submit">Add icon</button></p>
+</form>
+{% if icons %}
+<ul class="my-icons" aria-label="Icons">
+  {%- for name, i in icons %}
+  <li title="my-{{ name }}">
+    <span class="link-icon my-icon{% if i.mono %} mono{% endif %}" role="img" aria-label="my-{{ name }}"
+      {%- if i.mono %} style="--icon: url('/icons/my/{{ name }}.svg?v={{ i.version }}')"{% endif %}>
+      {%- if not i.mono %}<img src="/icons/my/{{ name }}.svg?v={{ i.version }}" alt="">{% endif %}</span>
+    {%- if principal.can_write() %}
+    <form method="post" action="/settings/general/icons/{{ name }}/delete" data-confirm="Delete the icon my-{{ name }}? Wherever it is used, the usual icon is shown again.">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button type="submit" class="icon-button my-icon-delete" title="Delete my-{{ name }}" aria-label="Delete my-{{ name }}">{{ icon('delete') }}</button>
+    </form>
+    {%- endif %}
+  </li>
+  {%- endfor %}
+</ul>
+{% else %}
+<p class="muted">No icons uploaded yet.</p>
+{% endif %}
+</section>
 {% endblock %}

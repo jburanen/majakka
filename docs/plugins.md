@@ -646,7 +646,9 @@ it, in place of the order of `rows`. Since plugin API 7.17.
 default=True)])` puts buttons that are on or off after the tools of the table, as `Filters(buttons=True)` does above
 it. A field of the type `SELECT` is a menu there instead, without a label beside it, so make its choices say what
 they show ("All containers (12)"). `panel_view()` gets a button as `"true"` or `"false"` and a menu as its chosen key,
-and leaves out the rows they hide. Since plugin API 7.17.
+and leaves out the rows they hide. Since plugin API 7.17. With `buttons=True` a `SELECT` field is a row of buttons
+instead, of which one is pressed at a time, such as the time of the jobs on the Jobs page (since 7.21). Its label is
+the name of the group for screen readers.
 
 **Sizes:** a column of sizes has no unit in its title: "Size", not "Size (MB)". Each cell is a whole number with its
 unit, such as `"22 MB"` or `"732 GB"`, and something that has a size is never 0: show at least 1. Keep one unit in a
@@ -820,8 +822,9 @@ class MyPlugin(Plugin):
 - **Return quickly:** `widget_value()` is called when a page with the widget loads, and again every
   `refresh_seconds` (30 by default). Count what the plugin already has; never contact hosts there. After 5 seconds
   the widget shows "?".
-- **`usual=True`:** the widget is on the main page of the plugin at first. The dashboard has Majakka's own at first:
-  Hosts, Active jobs, Failed jobs and Plugins.
+- **`usual=True`:** the widget is on the main page of the plugin at first, before Majakka's Active, Failed and Done
+  jobs, which count the jobs of the plugin. The dashboard has Majakka's own at first:
+  Hosts, Active jobs, Done jobs, Failed jobs and Plugins.
 
 ## Toasts
 

@@ -10,6 +10,32 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.1.89] - 2026-12-23
+
+- **[core]** Jobs: buttons after the search show the jobs of the last 1d, 7d, 30d or 120d, or Show All. The table,
+  the rings and the job widgets in the title bar all count the jobs of that time, which stays each user's own until
+  they choose another: Show All at first. How long jobs are kept is now in the title bar of the panel.
+- **[core]** A Done jobs widget: the jobs that succeeded. The Jobs page and the main page of every plugin have the
+  Active, Failed and Done jobs widgets at first. On the pages of a plugin, the job widgets count only the jobs of that plugin, in the time the user chose
+  on the Jobs page; on the dashboard, those of the last 24 hours.
+- **[core]** Jobs in the sidebar shows how many jobs are running to the left of its spinner. The plugins keep only
+  the spinner.
+- **[core]** Links panels: the icon of a link is a link too. A link needs an icon, a title, or both: those with only
+  an icon that are next to each other go side by side, as words, and wrap when the panel is narrower, with the
+  subtitle as their tooltip. If such an icon is deleted, the link shows its address.
+- **[core]** A Link widget on the pages of every plugin: while customizing, add it to the title bar and give it an
+  icon, a text, or both, and the address they go to. A page can have several, each user their own, and the pencil
+  on one changes it. The dashboard and other pages do not offer it.
+- **[core]** Icons of your own can be uploaded as PNG too, of up to 74 kB, in Settings › General and with the
+  arrow of any icon field. They keep their own colours.
+- **[core]** Icons moved back to Settings › General, with their fields together in one part, without lines between
+  them. Read-only users still add icons in any icon field. In Personalization, the theme colours are round again and
+  take the room they need.
+- **[core]** Plugin API 7.21: `InputField.buttons`, a `SELECT` field in `Table.filters` as a row of buttons, one
+  pressed at a time.
+- **[modular:apt]** 0.3.24: in By Host, the Security updates are Crit, High and ≤ Med, the updates whose worst CVE is
+  below High or has no score, in place of Security, the count of all of them. With CVE lookups off, Security stays.
+
 ## [0.1.88] - 2026-12-23
 
 - **[modular:docker]** 0.1.10: in Containers, the tag of each image is in the theme colour, and for a tag that is a
