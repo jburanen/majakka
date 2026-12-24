@@ -44,8 +44,12 @@ These are settings of each host, on its page of the plugin: click the name of a 
 calls it after its first service, and an info icon after the name says that it should get one.
 Renaming a project writes the new `name:` to the file, and can stop the project and start it again
 under the new name. Docker may run a project under another name (that of its folder, when the file
-had no name): the page of the project shows it as "Runs as", and commands use that name until it
-is recreated.
+had no name): the page of the project shows it as "Runs as", and commands use that name while it runs.
+
+The plugin starts a project that is not running under the name `docker compose` gives it at the
+host: the `name:` in the file, the `COMPOSE_PROJECT_NAME` of its `.env`, or else its folder. So
+`docker compose up` and `down` in its folder still reach the containers that the plugin started.
+Restart creates the containers again under that name, also those of a project that ran as another.
 
 ## The page
 

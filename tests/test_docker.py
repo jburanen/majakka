@@ -147,6 +147,18 @@ def test_the_project_is_named_by_the_file_or_else_its_first_service() -> None:
     assert Compose("name: shop\n" + WEB).project_name == "shop"
 
 
+def test_compose_names_a_project_as_on_the_command_line_until_it_runs() -> None:
+    # Never run, or stopped with down: no -p, so compose names it from the file's name, the
+    # .env or the folder, as `docker compose up` at the host does, not by its first service.
+    never = Project(path="/opt/stacks/web/compose.yaml", name="web-app")
+    assert never.compose_args() == "-f /opt/stacks/web/compose.yaml"
+    # Running: by the name Docker runs it as, whatever that is, to reach its containers.
+    running = Project(path="/opt/stacks/web/compose.yaml", name="web-app", docker_name="other")
+    assert running.compose_args() == "-f /opt/stacks/web/compose.yaml -p other"
+    # Created again: down by that name, up as on the command line.
+    assert running.compose_args(running=False) == "-f /opt/stacks/web/compose.yaml"
+
+
 def test_changes_keep_comments_and_indentation() -> None:
     c = Compose(WEB)
     c.set_name("stack")
@@ -841,14 +853,16 @@ def test_buttons_start_jobs(client: TestClient, docker: FakeDocker) -> None:
     assert "docker compose -f /opt/web/compose.yaml -p web stop web && docker stop scratch" in ran
     assert "docker stop web-web-1" not in ran
     assert "docker compose -f /opt/web/compose.yaml -p web pull" in ran
-    assert "-p web down" in ran and "-p shop up -d" in ran
+    # Up again without -p: compose takes the new name from the file, as at the host.
+    assert "-p web down" in ran and "-f /opt/web/compose.yaml up -d" in ran
     assert "\nname: shop\n" in docker.files["/opt/web/compose.yaml"]
     # Always in the background; a restart creates the containers again.
     assert _press(client, "projects", "up", **WHERE)["ok"]
     assert _press(client, "project", "restart", **WHERE)["ok"]
     _settle(client)
     assert not any(c.endswith(" up 2>&1") for c in docker.ran)
-    assert any(" down && docker compose " in c and c.endswith(" up -d 2>&1") for c in docker.ran)
+    restart = "-p web down && docker compose -f /opt/web/compose.yaml up -d"
+    assert any(restart in c for c in docker.ran)
     body = _press(client, "containers", "logs", selected="scratch on t1")
     assert body["ok"]
     body = _press(client, "containers", "remove", selected="x; rm -rf / on t1")
