@@ -895,20 +895,21 @@ def test_how_severe_updates_are(client: TestClient, looked: FakeHost) -> None:
         assert _keys(page) == [f"{name} on t1.example.lan"]
     # The CVE columns of the hosts, in orange, filter the updates.
     hosts = _panel(client, "pending")
-    assert ">Crit<" in hosts and ">High<" in hosts
-    assert hosts.index(">Security<") < hosts.index(">Crit<") < hosts.index(">High<")
-    assert hosts.index(">High<") < hosts.index(">Major<")
+    assert ">Security<" not in hosts
+    assert hosts.index(">Crit<") < hosts.index(">High<") < hosts.index(">≤ Med<")
+    assert hosts.index(">≤ Med<") < hosts.index(">Major<")
     for group in ("Security updates", "Version change"):
         assert f'data-group="{group}"' in hosts
-    # Security counts curl too: it is not labeled as security, but resolves CVEs.
+    # Crit counts curl: it is not labeled as security, but resolves CVEs. ≤ Med counts openssl,
+    # which has no score, and High, which does not count those that are Critical, none.
     row = re.search(r"<tbody><tr>(.*?)</tr>", hosts, re.S)
     assert row
     cells = re.findall(r'<td(?: class="(?!tick)[^"]*")?>(.*?)</td>', row[1], re.S)
-    assert cells[2].strip() == "2"
-    # High does not count those that are Critical.
+    assert [re.sub(r"<[^>]+>", "", c).strip() for c in cells[2:5]] == ["1", "0", "1"]
     chosen = re.findall(r'class="link choose warning" data-choose="cves" value="([^"]+)"', hosts)
-    assert chosen == ["critical t1"] and ">0</td>" in hosts
+    assert chosen == ["critical t1", "lower t1"]
     assert _keys(_panel(client, "updates", cves="critical t1")) == ["curl on t1.example.lan"]
+    assert _keys(_panel(client, "updates", cves="lower t1")) == ["openssl on t1.example.lan"]
     assert len(_keys(_panel(client, "updates", cves="none"))) == 2  # clicked again: all of them
     assert _keys(_panel(client, "updates", cves="critical t1", severity="unknown")) == []
     hosts = _panel(client, "pending", cves="critical t1")

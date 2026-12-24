@@ -36,7 +36,7 @@
         <a class="nav-item" href="{{ item.href }}" title="{{ item.label }}"
            {%- if item == nav_active %} aria-current="page"{% endif %}>
           {{ plugin_icon(item.plugin) if item.plugin else icon(item.icon) }}<span class="label"{% if item.short %} data-short="{{ item.short }}"{% endif %}>{{ item.label }}</span>
-          {%- if item.href == '/jobs' %}<span class="nav-busy" id="jobs-busy" role="status" hidden>{{ icon('spinner') }}</span>
+          {%- if item.href == '/jobs' %}<span class="nav-busy" id="jobs-busy" role="status" hidden><small class="nav-busy-count" data-busy-count></small>{{ icon('spinner') }}</span>
           {%- elif item.plugin %}<span class="nav-busy" data-busy-plugin="{{ item.plugin.id }}" role="status" hidden>{{ icon('spinner') }}</span>{% endif %}</a>
         {% if movable %}
         {%- if not item.plugin or principal.can_write() %}{% set whom = ' for all users' if item.plugin else '' %}

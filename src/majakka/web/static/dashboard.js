@@ -726,9 +726,10 @@
     !panel.dataset.shares.split(" ").includes(name) || linked(panel, name).length > 1;
   const typing = new WeakMap();
   // What a page is about, such as a host, is in its address: a reload shows the same.
+  const ownAddress = (grid.dataset.address ?? "").split(" ").filter(Boolean);
   const keepInAddress = (name, value) => {
     const address = new URL(location.href);
-    if (!address.searchParams.has(name)) return;
+    if (!address.searchParams.has(name) && !ownAddress.includes(name)) return;
     address.searchParams.set(name, value);
     history.replaceState(history.state, "", address);
     // Where Save and Cancel go after customizing.
@@ -737,6 +738,11 @@
   };
   const setView = (from, name, value, wait) => {
     keepInAddress(name, value);
+    // The time on the Jobs page: kept for the user, then the job widgets count its jobs.
+    if (name === "range" && ownAddress.includes(name)) {
+      const body = new URLSearchParams({ csrf, range: value });
+      fetch("/jobs/range", { method: "POST", body }).then(() => document.dispatchEvent(new Event("majakka:range")));
+    }
     const table = name.match(/^(?:search|sort|pick)\.(\d+)$/)?.[1];
     for (const panel of table === undefined ? linked(from, name) : [from]) {
       const view = viewOf(panel);
@@ -1380,12 +1386,15 @@
   const widgetTimers = new Map();
   const loadWidget = async (widget) => {
     clearTimeout(widgetTimers.get(widget));
-    if (!widget.isConnected) return;
+    if (!widget.isConnected || "static" in widget.dataset) return; // a link widget: drawn with the page
     if (!document.hidden) {
       const value = widget.querySelector(".widget-value");
       const title = widget.querySelector(".widget-title");
       try {
-        const response = await fetch(`/dashboard/widgets/${widget.dataset.widget}`);
+        // Where it is: on the Jobs page and those of plugins, the job widgets of core count the
+        // jobs of the time the user chose on the Jobs page, and on those of plugins, of that plugin.
+        const query = strip?.dataset.page ? `?${new URLSearchParams({ page: strip.dataset.page })}` : "";
+        const response = await fetch(`/dashboard/widgets/${widget.dataset.widget}${query}`);
         if (response.redirected) return; // signed out
         const got = await response.json();
         widget.classList.toggle("failed", !response.ok);
@@ -1406,6 +1415,8 @@
   };
   const widgets = () => [...(strip?.querySelectorAll(".widget") ?? [])];
   widgets().forEach(loadWidget);
+  // Another time on the Jobs page: the job widgets count its jobs.
+  document.addEventListener("majakka:range", () => widgets().forEach(loadWidget));
   // Back from another tab: what was skipped meanwhile.
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden) widgets().forEach(loadWidget);
@@ -1457,19 +1468,76 @@
   // Widgets: add them from the list, remove them with their x, and drag them, or move them with
   // the arrow keys, to change the order. Saved with the panels.
   const widgetPicks = [...document.querySelectorAll("[data-add-widget]")];
+  const LINK = "_core/link"; // the link widget: as often as the user likes, see LINK_WIDGET
   const syncWidgets = () => {
     const there = new Set(widgets().map((w) => w.dataset.widget));
     for (const b of widgetPicks) {
-      b.disabled = there.has(b.dataset.addWidget);
+      b.disabled = b.dataset.addWidget !== LINK && there.has(b.dataset.addWidget);
       b.title = b.disabled ? b.dataset.addedTitle : b.dataset.addTitle;
     }
   };
+  const newWidget = (key) => {
+    const template = [...document.querySelectorAll("[data-widget-template]")]
+      .find((t) => t.dataset.widgetTemplate === key);
+    const widget = template.content.firstElementChild.cloneNode(true);
+    widget.tabIndex = 0;
+    return widget;
+  };
+  // What a link widget shows: an icon, a text, or both, that go to an address. Asked for in a
+  // dialog when it is added, and with its pencil while customizing; saved with the layout.
+  const linkDialog = document.getElementById("link-widget");
+  let linkFor = null; // the widget the dialog is about, or null for a new one
+  const showLink = (widget, link) => {
+    widget.dataset.link = JSON.stringify(link);
+    const value = widget.querySelector(".widget-value");
+    value.href = link.url;
+    value.target = "_blank";
+    value.rel = "noopener noreferrer";
+    const preview = linkDialog.querySelector(".icon-preview").cloneNode(true).childNodes;
+    const text = link.text.trim() ? [html("span", "", link.text)] : [];
+    value.replaceChildren(...[...preview].filter((n) => n.nodeType === 1), ...text);
+    const name = link.text.trim() || link.url;
+    widget.title = name;
+    if (text.length) value.removeAttribute("aria-label");
+    else value.setAttribute("aria-label", name);
+  };
+  const editLink = (widget) => {
+    linkFor = widget;
+    const link = widget ? JSON.parse(widget.dataset.link || "{}") : {};
+    const form = linkDialog.querySelector("form");
+    for (const name of ["icon", "text", "url"]) form.elements[name].value = link[name] ?? "";
+    form.elements.icon.dispatchEvent(new Event("icon:show", { bubbles: true })); // its preview, see icons.js
+    form.querySelector(".error-text").hidden = true;
+    linkDialog.showModal();
+    form.elements[link.url ? "text" : "icon"].focus();
+  };
+  linkDialog?.addEventListener("click", (e) => {
+    if (e.target.closest("[data-close]")) linkDialog.close();
+  });
+  linkDialog?.querySelector("form").addEventListener("submit", (e) => {
+    const form = e.target;
+    const link = Object.fromEntries(["icon", "text", "url"].map((n) => [n, form.elements[n].value.trim()]));
+    const error = form.querySelector(".error-text");
+    // Checked again when the page is saved: this only catches what is missing.
+    const missing = !link.url ? "Enter a link." : !link.icon && !link.text ? "Enter an icon, a text, or both." : "";
+    if (missing) {
+      e.preventDefault();
+      error.textContent = missing;
+      error.hidden = false;
+      return;
+    }
+    const widget = linkFor ?? newWidget(LINK);
+    showLink(widget, link);
+    if (!linkFor) strip.append(widget);
+    syncWidgets();
+  });
   for (const b of widgetPicks) {
     b.addEventListener("click", () => {
-      const template = [...document.querySelectorAll("[data-widget-template]")]
-        .find((t) => t.dataset.widgetTemplate === b.dataset.addWidget);
-      const widget = template.content.firstElementChild.cloneNode(true);
-      widget.tabIndex = 0;
+      if (b.dataset.addWidget === LINK) {
+        editLink(null);
+        return;
+      }
+      const widget = newWidget(b.dataset.addWidget);
       strip.append(widget);
       loadWidget(widget);
       syncWidgets();
@@ -1478,6 +1546,11 @@
   strip?.addEventListener("click", (e) => {
     if (!editing) return;
     e.preventDefault(); // the title is a link, but not now
+    const edit = e.target.closest(".widget-edit");
+    if (edit) {
+      editLink(edit.closest(".widget"));
+      return;
+    }
     const remove = e.target.closest(".widget-remove");
     if (!remove) return;
     const widget = remove.closest(".widget");
@@ -1487,7 +1560,7 @@
   });
   strip?.addEventListener("pointerdown", (e) => {
     const widget = e.target.closest(".widget");
-    if (!editing || !widget || e.button !== 0 || e.target.closest(".widget-remove")) return;
+    if (!editing || !widget || e.button !== 0 || e.target.closest(".widget-remove, .widget-edit")) return;
     e.preventDefault();
     widget.focus();
     widget.classList.add("dragging");
@@ -1583,7 +1656,9 @@
     });
   }
   layoutForm.addEventListener("submit", () => {
-    if (strip) layoutForm.elements.widgets.value = JSON.stringify(widgets().map((w) => w.dataset.widget));
+    // A link widget with what it shows, the others by their key.
+    const entry = (w) => (w.dataset.link ? { key: w.dataset.widget, ...JSON.parse(w.dataset.link) } : w.dataset.widget);
+    if (strip) layoutForm.elements.widgets.value = JSON.stringify(widgets().map(entry));
     layoutForm.elements.layout.value = JSON.stringify(panels().map((p) => ({
       panel: p.dataset.panel,
       width: Number(p.dataset.width),

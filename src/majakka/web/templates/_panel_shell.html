@@ -7,7 +7,11 @@
    ``dashboard``: it is on the dashboard, see PanelSpec.fit.
    ``add``: "add" for a button that adds it to the dashboard, "added" if it is there already. #}
 {% macro links_of(placed) %}
-{% if placed and placed.links %}{% set icons = placed.links | selectattr("icon") | first is defined %}<ul class="links">{% for l in placed.links %}<li>{% if l.image %}{{ link_icon(l.image) }}{% elif icons %}<span class="link-icon"></span>{% endif %}<div><a href="{{ l.url }}" target="_blank" rel="noopener noreferrer">{{ l.text }}</a>{% if l.note %}<small>{{ l.note }}</small>{% endif %}</div></li>{% endfor %}</ul>
+{# The icon of a link is a link too, but not a second stop for the keyboard. Links with only an icon that are next to
+   each other share a row, as words, and wrap when the panel is narrower. #}
+{% if placed and placed.links %}{% set icons = placed.links | selectattr("icon") | first is defined %}<ul class="links">{% for run in link_runs(placed.links) %}
+{%- if run[0].only_icon %}<li class="icon-links">{% for l in run %}<a href="{{ l.url }}" target="_blank" rel="noopener noreferrer" title="{{ l.note or l.name }}" aria-label="{{ l.name }}">{{ link_icon(l.image) }}</a>{% endfor %}</li>
+{%- else %}{% set l = run[0] %}<li>{% if l.image %}<a class="link-image" href="{{ l.url }}" target="_blank" rel="noopener noreferrer" tabindex="-1" aria-hidden="true">{{ link_icon(l.image) }}</a>{% elif icons %}<span class="link-icon"></span>{% endif %}<div><a href="{{ l.url }}" target="_blank" rel="noopener noreferrer">{{ l.name }}</a>{% if l.note %}<small>{{ l.note }}</small>{% endif %}</div></li>{% endif %}{% endfor %}</ul>
 {% else %}<p class="muted">No links yet. Add some with the pencil.</p>{% endif %}
 {% endmacro %}
 {% macro shell(p, width, height, placed=none, by='', view={}, fixed=false, add=none, dashboard=false) %}

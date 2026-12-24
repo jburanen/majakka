@@ -1010,7 +1010,13 @@ def _widgets(client: TestClient) -> list[str]:
 
 
 def test_widgets_in_the_title_bar(client: TestClient) -> None:
-    usual = ["_core/hosts", "_core/active_jobs", "_core/failed_jobs", "_core/plugins"]
+    usual = [
+        "_core/hosts",
+        "_core/active_jobs",
+        "_core/done_jobs",
+        "_core/failed_jobs",
+        "_core/plugins",
+    ]
     assert _widgets(client) == usual
     hosts = client.get("/dashboard/widgets/_core/hosts").json()
     assert isinstance(hosts["value"], int) and hosts["href"] == "/hosts"

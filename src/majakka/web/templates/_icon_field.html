@@ -3,8 +3,8 @@
 {# A name other than "icon" also gets data-icon, for icons.js. #}
 {% from "_icons.html" import icon %}
 {% macro icon_input(value, id='', name='icon') %}<input{% if id %} id="{{ id }}"{% endif %} type="text" name="{{ name }}"{% if name != 'icon' %} data-icon{% endif %} value="{{ value }}" maxlength="100" placeholder="mdi-router" autocomplete="off" autocapitalize="none" spellcheck="false" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="icon-list">{% endmacro %}
-{% macro icon_preview() %}<button type="button" class="icon-button quiet icon-upload" title="Upload an SVG icon" aria-label="Upload an SVG icon">{{ icon('upload') }}</button><input type="file" class="icon-file" accept=".svg,image/svg+xml" hidden><span class="icon-preview"></span><span class="icon-note" role="status"></span>{% endmacro %}
+{% macro icon_preview() %}<button type="button" class="icon-button quiet icon-upload" title="Upload an SVG or PNG icon" aria-label="Upload an SVG or PNG icon">{{ icon('upload') }}</button><input type="file" class="icon-file" accept=".svg,.png,image/svg+xml,image/png" hidden><span class="icon-preview"></span><span class="icon-note" role="status"></span>{% endmacro %}
 {% macro icon_list() %}<div class="icon-list" id="icon-list" role="listbox" aria-label="Icons" hidden></div>{% endmacro %}
 {% macro icon_help(sources) %}{% set online = sources | dictsort | selectattr('1.site') | list %}type {% for prefix, s in online %}{{ ' or ' if loop.last else ', ' if not loop.first }}<code>{{ prefix }}-</code> (<a href="{{ s.site }}" target="_blank" rel="noopener noreferrer">{{ s.title }}</a>){% endfor %}
       and a word, then choose one from the list. Icons from selfh.st are png, unless you add <code>.svg</code> or <code>.webp</code>. Your browser gets these from the internet.
-      Or paste an SVG into the field, or upload one with the arrow: it becomes <code>my-</code> and its name, for all users.{% endmacro %}
+      Or paste an SVG into the field, or upload an SVG or PNG with the arrow: it becomes <code>my-</code> and its name, for all users.{% endmacro %}

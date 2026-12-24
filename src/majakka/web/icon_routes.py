@@ -10,7 +10,7 @@ from starlette.datastructures import UploadFile  # what request.form() gives, no
 
 from majakka.core.auth.models import Principal, Role
 from majakka.core.links import MY_ICONS, link_icon
-from majakka.core.my_icons import MAX_SIZE
+from majakka.core.my_icons import MAX_SIZE, is_png, png_svg
 from majakka.core.runtime import Runtime
 from majakka.web.security import flash, require_page, verify_csrf
 
@@ -19,11 +19,14 @@ router = APIRouter(include_in_schema=False)
 # never changed, so that changes nothing that others see.
 Reader = Annotated[Principal, Depends(require_page(Role.READ_ONLY))]
 Writer = Annotated[Principal, Depends(require_page(Role.READ_WRITE))]
-PAGE = "/settings/personalization"
+PAGE = "/settings/general"
 # Shown in <img> and CSS masks, where an SVG runs nothing. Opened on its own, it runs nothing
-# either, nor loads anything.
+# either, nor loads anything: only the pictures in it, such as the PNG of one that was uploaded
+# as PNG, from data: addresses, which are part of the file.
 SVG_HEADERS = {
-    "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+    "Content-Security-Policy": (
+        "default-src 'none'; img-src data:; style-src 'unsafe-inline'; sandbox"
+    ),
     "X-Content-Type-Options": "nosniff",
     "Cache-Control": "private, max-age=31536000, immutable",  # the address has its version
 }
@@ -44,26 +47,30 @@ async def add_icon(request: Request, principal: Reader) -> JSONResponse:
 
 
 async def _add(request: Request, principal: Principal) -> str:
-    """Add the SVG that the form pastes or uploads. Raises ValueError with a message."""
+    """Add the SVG that the form pastes, or the SVG or PNG that it uploads. Raises ValueError
+    with a message."""
     rt: Runtime = request.app.state.runtime
     form = await request.form(max_part_size=MAX_SIZE * 4)
     upload, svg = form.get("file"), str(form.get("svg") or "")
     name = str(form.get("name") or "").strip()
     if isinstance(upload, UploadFile) and upload.filename:
         data = await upload.read(MAX_SIZE * 4 + 1)
-        try:
-            svg = data.decode("utf-8")
-        except UnicodeDecodeError as exc:
-            raise ValueError("That file is not an SVG.") from exc
+        if is_png(data):
+            svg = png_svg(data)
+        else:
+            try:
+                svg = data.decode("utf-8")
+            except UnicodeDecodeError as exc:
+                raise ValueError("That file is not an SVG or a PNG.") from exc
         name = name or upload.filename
     if not svg.strip():
-        raise ValueError("Paste or upload an SVG.")
+        raise ValueError("Paste an SVG, or upload an SVG or a PNG.")
     return await rt.my_icons.add(svg, name or _title(svg), principal.username)
 
 
 @router.post(PAGE + "/icons")
 async def add_icon_here(request: Request, principal: Reader) -> Response:
-    """The same as above, from the form on the Personalization page."""
+    """The same as above, from the form on the General page of Settings."""
     await verify_csrf(request)
     try:
         tag = await _add(request, principal)

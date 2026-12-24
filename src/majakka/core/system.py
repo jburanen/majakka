@@ -7,6 +7,7 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from typing import Any
 
 from majakka.config import Settings
 from majakka.core.db import Database, PreferenceRecord
@@ -100,6 +101,21 @@ class SystemSettings:
     def default_look(self) -> Look:
         """For users who chose none, and pages before signing in."""
         return Look(self.mode, self.accent)
+
+    async def preference(self, owner: str, name: str) -> Any:
+        """Something the user chose for themselves, by its name in PreferenceRecord.values, or
+        None."""
+        async with self._db.session() as s:
+            rec = await s.get(PreferenceRecord, owner)
+        return (rec.values if rec else {}).get(name)
+
+    async def save_preference(self, owner: str, name: str, value: Any) -> None:
+        """For this user only. Check the value first."""
+        async with self._db.session() as s, s.begin():
+            rec = await s.get(PreferenceRecord, owner)
+            values = rec.values if rec else {}
+            if values.get(name) != value:
+                await s.merge(PreferenceRecord(owner=owner, values={**values, name: value}))
 
     async def look(self, owner: str) -> Look:
         """What the user chose, or the default for all."""

@@ -18,6 +18,7 @@ from majakka.build import build_commit
 from majakka.core.auth.models import Principal, Role
 from majakka.core.db import Database, SidebarRecord, TableColumnsRecord
 from majakka.core.jobs import job_title
+from majakka.core.links import link_runs
 from majakka.core.location import read_location
 from majakka.web.nav import (
     FOOTER,
@@ -35,6 +36,7 @@ WEB_DIR = Path(__file__).parent
 templates = Jinja2Templates(directory=WEB_DIR / "templates")
 templates.env.globals["Role"] = Role
 templates.env.globals["job_title"] = job_title
+templates.env.globals["link_runs"] = link_runs
 templates.env.globals["read_location"] = read_location
 templates.env.globals["footer_nav"] = FOOTER
 templates.env.globals["kind_names"] = {

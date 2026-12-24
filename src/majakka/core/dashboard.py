@@ -10,11 +10,12 @@ import asyncio
 import secrets
 from collections import Counter
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, Literal
+from urllib.parse import urlsplit
 
-from pydantic import AfterValidator, BaseModel, Field
+from pydantic import AfterValidator, BaseModel, Field, ValidationError
 from sqlalchemy import func, select
 
 from majakka.core.auth.models import Principal
@@ -26,7 +27,7 @@ from majakka.core.db import (
 from majakka.core.host_use import HostUse
 from majakka.core.inventory import InventoryService
 from majakka.core.job_retention import JobRetention
-from majakka.core.jobs import JobStatus, job_plugin, job_title
+from majakka.core.jobs import PLUGIN_RUN, JobStatus, job_plugin, job_title
 from majakka.core.links import MAX_LINKS, Link, LinkIcon, icon_tag, link_icon
 from majakka.core.logbook import ActivityLog, AuditLog
 from majakka.core.models import HealthStatus
@@ -68,6 +69,17 @@ ACTION_TIMEOUT = 30.0
 MAX_PANELS = 100
 ACTIVE = (JobStatus.QUEUED, JobStatus.RUNNING)
 UNSUCCESSFUL = (JobStatus.FAILED, JobStatus.PARTIAL)
+# The times that the Jobs page shows the jobs of, as they are in its address: the table, the
+# rings and the job widgets all count the jobs of the one chosen there.
+JOB_RANGES: dict[str, tuple[str, timedelta | None]] = {
+    "1d": ("1d", timedelta(days=1)),
+    "7d": ("7d", timedelta(days=7)),
+    "30d": ("30d", timedelta(days=30)),
+    "120d": ("120d", timedelta(days=120)),
+    "all": ("Show All", None),
+}
+ALL_JOBS = "all"
+JOB_RANGE = "job_range"  # in each user's preferences: the time chosen on the Jobs page
 JOB_STATUS = {
     JobStatus.SUCCEEDED: HealthStatus.OK,
     JobStatus.PARTIAL: HealthStatus.WARNING,
@@ -111,13 +123,31 @@ CORE_WIDGETS = (
     WidgetSpec(id="hosts", title="Hosts", description="How many hosts there are."),
     WidgetSpec(id="active_jobs", title="Active jobs", description="Jobs queued or running."),
     WidgetSpec(
+        id="done_jobs",
+        title="Done jobs",
+        description="Jobs that succeeded in the last 24 hours, or on the Jobs page in the time "
+        "chosen there.",
+    ),
+    WidgetSpec(
         id="failed_jobs",
         title="Failed jobs",
-        description="Jobs that failed, or partly failed, in the last 24 hours.",
+        description="Jobs that failed, or partly failed, in the last 24 hours, or on the Jobs "
+        "page in the time chosen there.",
     ),
     WidgetSpec(id="plugins", title="Plugins", description="How many plugins are loaded."),
 )
 MAX_WIDGETS = 12
+# A link of the user's own in the title bar: an icon, a text, or both, that go to an address. Only
+# on the pages of plugins, each as often as the user likes, with what it shows kept in the layout
+# of that page as {"key": LINK_WIDGET_KEY, "url", "text", "icon"}. Plugins do not declare it.
+LINK_WIDGET = WidgetSpec(
+    id="link",
+    title="Link",
+    description="A link of your own: an icon, a text, or both, that go to an address. Only on "
+    "the pages of this plugin.",
+)
+LINK_WIDGET_KEY = f"{CORE}/{LINK_WIDGET.id}"
+WidgetEntry = str | dict[str, str]  # the key of a widget, or a link widget with what it shows
 WIDGET_TIMEOUT = 5.0
 # Its contents are in the layout, so it is drawn with the page, see _panel_shell.html.
 LINKS_PANEL = PanelSpec(
@@ -188,6 +218,8 @@ HOST_PANELS = (
 )
 # On the Jobs page. A click on a part of a ring filters the table and the other rings.
 JOB_FILTERS = ("plugin", "host", "outcome", "by")
+# They follow the time of the Jobs page. At first on it, and on the main page of every plugin.
+JOB_WIDGETS = ("active_jobs", "failed_jobs", "done_jobs")
 JOB_RINGS = {
     "plugin": (
         "job_plugins",
@@ -208,7 +240,7 @@ JOB_PANELS = (
             width=3,
             height=2.5,
             refresh_seconds=30,
-            shares=list(JOB_FILTERS),
+            shares=[*JOB_FILTERS, "range"],
             dashboard=False,
             kind="ring",
         )
@@ -217,13 +249,13 @@ JOB_PANELS = (
     PanelSpec(
         id="job_list",
         title="Jobs",
-        description="The newest jobs, with search.",
+        description="The newest jobs, with search, of the last day, week, month, 120 days or all.",
         min_width=480,
         width=12,
         height=6,
         fit="window",
         refresh_seconds=10,
-        shares=list(JOB_FILTERS),
+        shares=[*JOB_FILTERS, "range"],
         dashboard=False,
         kind="table",
     ),
@@ -321,6 +353,7 @@ class AvailableWidget:
     source_name: str
     spec: WidgetSpec
     icon: str = ""  # of the plugin; core has its own
+    link: Link | None = None  # what a link widget in a title bar shows, see LINK_WIDGET
 
     @property
     def key(self) -> str:
@@ -366,6 +399,29 @@ def _checked(fields: list[InputField], given: dict[str, str]) -> dict[str, str]:
             raise ValueError(f"{f.label}: {exc}.") from None
         found[f.name] = value
     return found
+
+
+def is_plugin_page(page: str) -> bool:
+    """A page of a plugin: its main page, one of its own, or that of a host."""
+    return page not in (DASHBOARD, HOSTS, JOBS)
+
+
+def _widget_link(entry: dict[str, str]) -> Link | None:
+    """What a link widget kept in a layout shows. None if that is no longer valid."""
+    try:
+        return Link.model_validate({f: entry.get(f, "") for f in ("url", "text", "icon")})
+    except ValidationError:
+        return None
+
+
+def _widget_entry(link: Link) -> dict[str, str]:
+    return {"key": LINK_WIDGET_KEY, "url": link.url, "text": link.text, "icon": link.icon}
+
+
+def job_since(job_range: str) -> datetime | None:
+    """The start of a time of JOB_RANGES, None for all jobs."""
+    length = JOB_RANGES.get(job_range, ("", None))[1]
+    return datetime.now(UTC) - length if length else None
 
 
 def _ring(counts: Counter[str], unit: str, empty: str) -> PanelContent:
@@ -499,36 +555,58 @@ class DashboardService:
         return result
 
     # ------------------------------------------------------------------ widgets
-    def widgets_available(self, principal: Principal) -> dict[str, AvailableWidget]:
-        """Every widget this user can add to the title bar of a page."""
+    def widgets_available(
+        self, principal: Principal, page: str = DASHBOARD
+    ) -> dict[str, AvailableWidget]:
+        """Every widget this user can add to the title bar of a page. The link widget only on
+        the pages of plugins."""
         found = [AvailableWidget(CORE, MAJAKKA, w) for w in CORE_WIDGETS]
+        if is_plugin_page(page):
+            found.append(AvailableWidget(CORE, MAJAKKA, LINK_WIDGET))
         for plugin_id, loaded in self._plugins.plugins.items():
             if principal.can_read(plugin_id):
                 m = loaded.instance.manifest
                 found += [AvailableWidget(plugin_id, m.long_name, w, m.icon) for w in m.widgets]
         return {w.key: w for w in found}
 
-    @staticmethod
-    def _usual_widgets(page: str, available: dict[str, AvailableWidget]) -> list[str]:
+    def _usual_widgets(self, page: str, available: dict[str, AvailableWidget]) -> list[str]:
         if page == DASHBOARD:
             return [k for k, w in available.items() if w.source == CORE]
-        return [k for k, w in available.items() if w.source == page and w.spec.usual]
+        jobs = [f"{CORE}/{w}" for w in JOB_WIDGETS if f"{CORE}/{w}" in available]
+        if page == JOBS:
+            return jobs
+        own = [k for k, w in available.items() if w.source == page and w.spec.usual]
+        # The main page of a plugin: its own, and how its jobs went (see widget_value()).
+        return own + jobs if page in self._plugins.plugins else own
 
     async def widgets(self, principal: Principal, page: str = DASHBOARD) -> list[AvailableWidget]:
-        """The widgets in the title bar of a page, in order."""
-        available = self.widgets_available(principal)
+        """The widgets in the title bar of a page, in order. A link widget has what it shows."""
+        available = self.widgets_available(principal, page)
         saved = await self._saved(principal, page) if self.can_change(page) else None
-        keys = saved.widgets if saved and saved.widgets is not None else None
-        if keys is None:
-            keys = self._usual_widgets(page, available)
-        return [available[k] for k in keys if k in available]
+        entries = saved.widgets if saved and saved.widgets is not None else None
+        if entries is None:
+            entries = list(self._usual_widgets(page, available))
+        found = []
+        for entry in entries:
+            if isinstance(entry, str):
+                if entry in available and entry != LINK_WIDGET_KEY:
+                    found.append(available[entry])
+            elif LINK_WIDGET_KEY in available and (link := _widget_link(entry)):
+                found.append(replace(available[LINK_WIDGET_KEY], link=link))
+        return found
 
-    async def widget_value(self, widget: AvailableWidget) -> WidgetValue:
+    async def widget_value(
+        self, widget: AvailableWidget, job_range: str = "", plugin: str = ""
+    ) -> WidgetValue:
+        """``job_range``: on the Jobs page and the pages of plugins, the time chosen on the Jobs
+        page, a key of JOB_RANGES. ``plugin``: on the page of a plugin, its id. The job widgets
+        of core count the jobs of that time, and of that plugin."""
+
         async def load() -> Any:
             if widget.source == CORE:
-                return await self._core_widget(widget.spec.id)
-            plugin = self._plugins.plugins[widget.source].instance
-            return await plugin.widget_value(widget.spec.id)
+                return await self._core_widget(widget.spec.id, job_range, plugin)
+            instance = self._plugins.plugins[widget.source].instance
+            return await instance.widget_value(widget.spec.id)
 
         try:
             async with asyncio.timeout(WIDGET_TIMEOUT):
@@ -540,32 +618,59 @@ class DashboardService:
             raise PanelError(f"returned {type(result).__name__}, not WidgetValue")
         return result
 
-    async def _core_widget(self, widget_id: str) -> WidgetValue:
+    async def _core_widget(
+        self, widget_id: str, job_range: str = "", plugin: str = ""
+    ) -> WidgetValue:
         if widget_id == "hosts":
             return WidgetValue(value=len(self._inventory.all()), href="/hosts")
-        if widget_id == "active_jobs":
-            return WidgetValue(
-                value=await self._count_jobs(JobRecord.status.in_(ACTIVE)), href="/jobs"
-            )
-        if widget_id == "failed_jobs":
-            day_ago = datetime.now(UTC) - timedelta(hours=24)
-            failed = await self._count_jobs(
-                JobRecord.status.in_(UNSUCCESSFUL), JobRecord.created_at >= day_ago
-            )
-            return WidgetValue(value=failed, href="/jobs")
+        if widget_id in JOB_WIDGETS:
+            statuses = {
+                "active_jobs": ACTIVE,
+                "done_jobs": (JobStatus.SUCCEEDED,),
+                "failed_jobs": UNSUCCESSFUL,
+            }[widget_id]
+            where: list[Any] = [JobRecord.status.in_(statuses)]
+            if job_range in JOB_RANGES:
+                since = job_since(job_range)
+            else:  # elsewhere: what is active now, and what ended in the last 24 hours
+                since = None if widget_id == "active_jobs" else datetime.now(UTC) - timedelta(1)
+            if since is not None:
+                where.append(JobRecord.created_at >= since)
+            if plugin:
+                count = await self._count_plugin_jobs(plugin, *where)
+            else:
+                count = await self._count_jobs(*where)
+            return WidgetValue(value=count, href="/jobs")
         if widget_id == "plugins":
             return WidgetValue(value=len(self._plugins.plugins), href="/plugins")
         raise PanelError(f"no such widget: {widget_id}")
 
-    def _check_widgets(self, principal: Principal, keys: list[str]) -> list[str]:
-        available = self.widgets_available(principal)
-        if len(keys) > MAX_WIDGETS:
+    def _check_widgets(
+        self, principal: Principal, entries: list[WidgetEntry], page: str
+    ) -> list[WidgetEntry]:
+        """The keys of widgets, and link widgets with what they show, as they are kept."""
+        available = self.widgets_available(principal, page)
+        if len(entries) > MAX_WIDGETS:
             raise ValueError(f"There can be up to {MAX_WIDGETS} widgets.")
-        if unknown := [k for k in keys if k not in available]:
+        keys = [e for e in entries if isinstance(e, str)]
+        if unknown := [k for k in keys if k not in available or k == LINK_WIDGET_KEY]:
             raise ValueError(f"These widgets are not available: {', '.join(unknown)}")
         if len(set(keys)) != len(keys):
             raise ValueError("Each widget can be in the title bar once.")
-        return keys
+        checked: list[WidgetEntry] = []
+        for entry in entries:
+            if isinstance(entry, str):
+                checked.append(entry)
+                continue
+            if entry.get("key") != LINK_WIDGET_KEY or LINK_WIDGET_KEY not in available:
+                raise ValueError("Link widgets are only on the pages of plugins.")
+            try:
+                link = Link.model_validate({f: entry.get(f, "") for f in ("url", "text", "icon")})
+            except ValidationError as exc:
+                message = exc.errors()[0]["msg"].removeprefix("Value error, ")
+                raise ValueError(f"Link widget: {message}.") from None
+            checked.append(_widget_entry(link))
+        return checked
 
     # ------------------------------------------------------------------ layouts
     @staticmethod
@@ -625,12 +730,13 @@ class DashboardService:
         principal: Principal,
         placements: list[Placement],
         page: str = DASHBOARD,
-        widgets: list[str] | None = None,
+        widgets: list[WidgetEntry] | None = None,
     ) -> None:
-        """``widgets``: the keys of those in the title bar, in order. None: as they are."""
+        """``widgets``: the keys of those in the title bar, in order, and link widgets with what
+        they show. None: as they are."""
         self._check_page(page)
         if widgets is not None:
-            widgets = self._check_widgets(principal, widgets)
+            widgets = self._check_widgets(principal, widgets, page)
         available = self.available(principal, page)
         if len(placements) > MAX_PANELS:
             raise ValueError(f"There can be up to {MAX_PANELS} panels.")
@@ -767,7 +873,7 @@ class DashboardService:
         principal: Principal,
         placements: list[Placement],
         page: str = DASHBOARD,
-        widgets: list[str] | None = None,
+        widgets: list[WidgetEntry] | None = None,
     ) -> None:
         """``widgets``: None keeps those there are."""
         ids: set[str] = set()
@@ -788,8 +894,9 @@ class DashboardService:
             widgets = saved.widgets
         elif widgets is not None and saved is not None and saved.widgets:
             # Those of a plugin that is off right now come back with it.
-            known = self.widgets_available(principal)
-            widgets = [*widgets, *(k for k in saved.widgets if k not in known)][:MAX_WIDGETS]
+            known = self.widgets_available(principal, page)
+            off = [k for k in saved.widgets if isinstance(k, str) and k not in known]
+            widgets = [*widgets, *off][:MAX_WIDGETS]
         rec = LayoutRecord(
             owner=principal.key, page=page, panels=panels, removed=removed, widgets=widgets
         )
@@ -799,16 +906,27 @@ class DashboardService:
 
     async def forget_icon(self, tag: str) -> int:
         """Take an icon that is deleted off the Links panels of all users, which then show their
-        usual icon. How many panels had it."""
+        usual icon. A link that was only that icon gets its address as its text. How many panels
+        had it."""
+
+        def without(link: dict[str, Any]) -> dict[str, Any]:
+            if link.get("icon") != tag:
+                return link
+            url = str(link.get("url", ""))
+            text = link.get("text") or urlsplit(url).hostname or url
+            return {**link, "icon": "", "text": text}
+
         changed = 0
         async with self._changing, self._db.session() as s, s.begin():
             for rec in (await s.scalars(select(LayoutRecord))).all():
+                if rec.widgets and any(isinstance(w, dict) for w in rec.widgets):
+                    kept = [without(w) if isinstance(w, dict) else w for w in rec.widgets]
+                    if kept != rec.widgets:
+                        changed += sum(a != b for a, b in zip(kept, rec.widgets, strict=True))
+                        rec.widgets = kept
                 panels, hit = [], False
                 for p in rec.panels:
-                    links = [
-                        {**link, "icon": ""} if link.get("icon") == tag else link
-                        for link in p.get("links") or []
-                    ]
+                    links = [without(link) for link in p.get("links") or []]
                     new = {**p, "links": links} if "links" in p else dict(p)
                     if new.get("icon") == tag:
                         new["icon"] = ""
@@ -905,8 +1023,12 @@ class DashboardService:
 
     # ------------------------------------------------------------------ the Jobs page
     async def _job_panel(self, panel_id: str, view: dict[str, str]) -> PanelContent:
+        job_range = view.get("range", "")
+        job_range = job_range if job_range in JOB_RANGES else ALL_JOBS
+        query = select(JobRecord).order_by(JobRecord.created_at.desc()).limit(JOB_LIMIT)
+        if (since := job_since(job_range)) is not None:
+            query = query.where(JobRecord.created_at >= since)
         async with self._db.session() as s:
-            query = select(JobRecord).order_by(JobRecord.created_at.desc()).limit(JOB_LIMIT)
             jobs = [(j, self._job_parts(j)) for j in (await s.execute(query)).scalars()]
         everything = {name: {v for _, parts in jobs for v in parts[name]} for name in JOB_FILTERS}
         chosen = {
@@ -923,7 +1045,7 @@ class DashboardService:
             ]
 
         if panel_id == "job_list":
-            return await self._job_list([j for j, _ in shown()], len(jobs))
+            return await self._job_list([j for j, _ in shown()], len(jobs), job_range)
         name = next(n for n, (i, _, _) in JOB_RINGS.items() if i == panel_id)
         counts = Counter(v for _, parts in shown(skip=name) for v in parts[name])
         if not counts:
@@ -965,11 +1087,18 @@ class DashboardService:
         loaded = self._plugins.plugins.get(plugin_id)
         return loaded.instance.manifest.long_name if loaded else plugin_id
 
-    async def _job_list(self, jobs: list[JobRecord], total: int) -> PanelContent:
+    async def _job_list(self, jobs: list[JobRecord], total: int, job_range: str) -> PanelContent:
         days = await self._jobs_kept.retention_days()
-        note = f"Jobs are kept for {days} days." if days else "Jobs are kept forever."
-        if total == JOB_LIMIT:
-            note += f" The newest {JOB_LIMIT} are here."
+        kept = f"Jobs are kept for {days} days." if days else "Jobs are kept forever."
+        note = f"The newest {JOB_LIMIT} are here." if total == JOB_LIMIT else ""
+        ranges = InputField(
+            name="range",
+            label="Jobs of",
+            type=FieldType.SELECT,
+            choices={key: label for key, (label, _) in JOB_RANGES.items()},
+            default=job_range,
+            buttons=True,
+        )
         rows = [
             [
                 Cell(
@@ -1002,13 +1131,17 @@ class DashboardService:
                     rows=rows,
                     keys=[j.id for j in jobs],
                     search=True,
+                    filters=[ranges],
                     note=note,
                     page_size=50,
                     empty="No jobs match."
                     if total
+                    else "No jobs in this time."
+                    if job_range != ALL_JOBS
                     else "No jobs yet. Run a workflow to start one.",
                 )
-            ]
+            ],
+            subtitle=kept,
         )
 
     def _plugin_use(self) -> PanelContent:
@@ -1020,6 +1153,12 @@ class DashboardService:
     async def _core_action(self) -> ActionResult:
         await self._inventory.refresh()
         return ActionResult(message=f"Inventory refreshed: {len(self._inventory.all())} host(s).")
+
+    async def _count_plugin_jobs(self, plugin: str, *where: Any) -> int:
+        """Of the jobs that fit, those that the plugin started: see job_plugin()."""
+        async with self._db.session() as s:
+            query = select(JobRecord).where(JobRecord.kind == PLUGIN_RUN, *where)
+            return sum(job_plugin(j) == plugin for j in (await s.execute(query)).scalars())
 
     async def _count_jobs(self, *where: Any) -> int:
         async with self._db.session() as s:

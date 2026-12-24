@@ -156,7 +156,7 @@ class DockerPlugin(Plugin):
         short_name="docker",
         long_name="Docker",
         icon=ICON,
-        version="0.1.10",
+        version="0.1.12",
         author="Majakka contributors",
         source_url="https://github.com/jburanen/majakka/tree/main/src/majakka/plugins/docker",
         description="Control containers, and manage compose projects and their files, over SSH.",
@@ -191,7 +191,8 @@ class DockerPlugin(Plugin):
                 "restart",
                 "Restart a compose project",
                 "docker compose down, then up -d: its containers are created again, as the "
-                "compose file now says.",
+                "compose file now says, under the project name docker compose gives it at the "
+                "host.",
                 _PROJECT,
                 timeout=1800,
             ),
@@ -302,6 +303,7 @@ class DockerPlugin(Plugin):
                 "read",
                 "up",
                 "down",
+                "restart",
                 "pull",
                 "scan",
                 width=9.3333,
@@ -932,7 +934,7 @@ class DockerPlugin(Plugin):
         validate = ""
         if check is not None:
             given = [f"-f {'"$tmp"' if f == path else shlex.quote(f)}" for f in check.files]
-            name = f" -p {shlex.quote(check.run_name)}" if check.run_name else ""
+            name = f" -p {shlex.quote(check.docker_name)}" if check.docker_name else ""
             validate = (
                 f"docker compose {' '.join(given)}{name} "
                 f"--project-directory {shlex.quote(directory)} config -q "
@@ -1126,8 +1128,9 @@ class DockerPlugin(Plugin):
         if action == "down":
             return await self._docker(host, f"{compose} down", f"Stopped {project.title}.")
         if action == "restart":
-            # Created again, so that it runs as the compose file now says.
-            command = f"{compose} down && {compose} up -d"
+            # Created again, so that it runs as the compose file now says, under the name compose
+            # gives it on the command line too.
+            command = f"{compose} down && docker compose {project.compose_args(False)} up -d"
             return await self._docker(host, command, f"Restarted {project.title}.", 1800)
         if action == "pull":
             command = f"{compose} pull && {compose} up -d"

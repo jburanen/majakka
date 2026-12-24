@@ -218,9 +218,16 @@ class Project(BaseModel):
         """The name for docker compose -p: as it runs, or else Majakka's name."""
         return self.docker_name or self.name
 
-    def compose_args(self) -> str:
+    def compose_args(self, running: bool = True) -> str:
+        """The files, and -p only for the name Docker already runs the project as. Otherwise
+        compose names it as it does on the command line, from the file's name, the
+        COMPOSE_PROJECT_NAME of its .env, or else its folder, so that someone at the host can
+        still reach its containers. With ``running`` False, never -p: for a project created
+        again, which then gets that name even if it ran as another."""
         args = " ".join(f"-f {shlex.quote(f)}" for f in self.files or [self.path])
-        return f"{args} -p {shlex.quote(self.run_name)}" if self.run_name else args
+        if running and self.docker_name:
+            return f"{args} -p {shlex.quote(self.docker_name)}"
+        return args
 
 
 class HostState(BaseModel):

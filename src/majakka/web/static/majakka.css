@@ -141,6 +141,9 @@ h3 { font-size: 1rem; }
 /* Jobs, while jobs run: a spinner after the label, or over the icon when the sidebar is narrow. */
 .nav-busy { display: inline-flex; margin-left: auto; color: var(--info); }
 .nav-busy[hidden] { display: none; }
+.nav-busy { align-items: center; gap: .35rem; }
+.nav-busy-count { color: var(--muted); font-size: .8rem; font-variant-numeric: tabular-nums; }
+.nav-collapsed .sidebar:not(:hover) .nav-busy-count { display: none; }
 .nav-busy .icon { width: 1rem; height: 1rem; animation: spin 1s linear infinite; }
 .sidebar .nav-item:has(> .nav-busy) { position: relative; }
 .nav-collapsed .sidebar:not(:hover) .nav-busy { position: absolute; left: 1.55rem; top: .15rem; margin: 0; }
@@ -364,11 +367,22 @@ tbody tr:has(.choose[aria-pressed=true]) { background: var(--hover); box-shadow:
 .links { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(11rem, 100%), 1fr)); gap: .6rem 1.25rem; margin: 0; padding: 0; list-style: none; overflow-wrap: anywhere; }
 .links li { display: flex; gap: .6rem; }
 .links li > div { min-width: 0; }
+/* The icons are links too, but keep the colour of the text, not that of links: a mono icon is
+   drawn in currentColor. */
+.links .link-image { display: inline-flex; flex: none; line-height: 0; color: var(--fg); }
+/* Links with only an icon, next to each other: a row across the panel, wrapping as words do. */
+.links .icon-links { grid-column: 1 / -1; flex-wrap: wrap; align-items: center; gap: .6rem .9rem; }
+.links .icon-links a { display: inline-flex; line-height: 0; border-radius: 4px; color: var(--fg); }
+.links .icon-links a:hover { background: var(--hover-fill); box-shadow: 0 0 0 .2rem var(--hover-fill); }
 .link-icon { display: inline-block; flex: none; width: 1.5rem; height: 1.5rem; object-fit: contain; }
 .link-icon.mono { background: currentColor; mask: var(--icon) center / contain no-repeat; }
 .panel-source .link-icon { width: 1.25rem; height: 1.25rem; }
-.icon-field { position: relative; padding-left: 2.1rem; } /* room for the icon */
-.icon-preview { position: absolute; left: 0; bottom: .75rem; line-height: 0; }
+/* The icon chosen is inside the field, at its left, as the upload button is at its right: no room
+   is kept beside the field, and nothing moves when an icon is chosen. */
+.icon-field { position: relative; }
+.icon-field input[type=text] { padding-left: 2.4rem; }
+.icon-preview { position: absolute; left: .55rem; bottom: .8rem; line-height: 0; pointer-events: none; }
+.icon-preview .link-icon { width: 1.25rem; height: 1.25rem; }
 .icon-field .icon-upload { position: absolute; right: .3rem; bottom: .5rem; }
 .icon-field:has(.icon-upload) input[type=text] { padding-right: 2.2rem; }
 .icon-note { position: absolute; right: 0; top: 0; color: var(--warn); font-size: .85rem; }
@@ -381,10 +395,17 @@ tbody tr:has(.choose[aria-pressed=true]) { background: var(--hover); box-shadow:
 .icon-list p { margin: .35rem .5rem; }
 .links small { display: block; color: var(--muted); }
 .link-rows { margin: 0; padding: 0; list-style: none; }
-.link-row { display: flex; flex-wrap: wrap; align-items: end; gap: .5rem 1rem; padding: .75rem 0; border-bottom: 1px solid var(--line); }
+/* The icon, title and subtitle of the panel on one line, as the fields of a link. */
+.links-head { display: flex; flex-wrap: wrap; align-items: end; gap: .5rem 1rem; margin-bottom: 1rem; }
+.links-head .field { flex: 1 1 12rem; margin: 0; }
+/* On the baseline of the text in the fields, so that "* and/or" is level with it. */
+.link-row { display: flex; flex-wrap: wrap; align-items: last baseline; gap: .5rem 1rem; padding: .4rem 0; }
+/* Between the icon and the title of a link: one of them is needed. */
+.link-row .and-or { flex: none; margin: 0 -.4rem; font-size: .8rem; white-space: nowrap; }
+.link-row .and-or .req { color: var(--error); }
 .link-row .field { flex: 1 1 12rem; margin: 0; }
-.link-row > .icon-button { margin-bottom: .35rem; }
-.link-row [data-move-link] { margin: 0 -.35rem .75rem; padding: .15rem; line-height: 0; cursor: grab; touch-action: none; }
+.link-row > .icon-button { align-self: end; margin-bottom: .35rem; }
+.link-row [data-move-link] { align-self: end; margin: 0 -.35rem .75rem; padding: .15rem; line-height: 0; cursor: grab; touch-action: none; }
 .link-row.dragging { background: var(--hover); outline: 1px solid var(--accent); border-radius: 6px; }
 .link-row.dragging [data-move-link] { cursor: grabbing; }
 .picker-tools { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .75rem; margin-top: .75rem; }
@@ -414,6 +435,22 @@ tbody tr:has(.choose[aria-pressed=true]) { background: var(--hover); box-shadow:
 .widget-title[href]:hover { color: var(--fg); text-decoration: underline; }
 .widget-value { color: var(--fg); font-size: 1.3rem; font-weight: 600; font-variant-numeric: tabular-nums; }
 .widget.failed .widget-value { color: var(--muted); }
+/* A link widget: its icon and text, which go to its address, level with the numbers. */
+.widget-link { justify-content: center; align-self: stretch; }
+.widget-link .widget-value { display: inline-flex; align-items: center; gap: .4rem; font-size: 1rem; color: var(--fg); text-decoration: none; white-space: nowrap; }
+.widget-link .widget-value .link-icon { width: 1.5rem; height: 1.5rem; }
+.widget-link a.widget-value[href]:hover span { text-decoration: underline; }
+.widgets .widget-edit { display: none; position: absolute; top: -.5rem; right: .55rem; padding: .1rem; }
+.widget-edit .icon { width: .9rem; height: .9rem; }
+.widgets.editing .widget-edit { display: inline-flex; }
+.widgets.editing .widget-link { padding-right: 1.9rem; }
+.widgets.editing .widget-link .widget-value { pointer-events: none; }
+/* Near the top, with room below it for the suggestions of its icon field, which it does not cut off. */
+.link-widget-dialog { width: min(52rem, 94vw); margin: 6rem auto auto; overflow: visible; color: var(--fg); }
+.link-widget-dialog::backdrop { background: var(--shadow); }
+.link-widget-dialog .error-text { color: var(--error); margin: .5rem 0 0; }
+/* Its icon field is the first: the suggestions open to the right, inside the dialog. */
+.link-widget-dialog .icon-list { left: 0; right: auto; }
 .widgets .widget-remove { display: none; position: absolute; top: -.5rem; right: -.85rem; padding: .1rem; }
 .widget-remove .icon { width: .9rem; height: .9rem; }
 .widgets.editing { min-height: 2.5rem; padding: .25rem .6rem; border: 1px dashed var(--line); border-radius: 6px; }
@@ -454,6 +491,14 @@ tbody tr:has(.choose[aria-pressed=true]) { background: var(--hover); box-shadow:
 .toggle:hover { background: var(--hover-fill); }
 .toggle:has(:checked) { background: var(--hover); border-color: var(--accent); color: var(--fg); }
 .toggle:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* Table filters of a SELECT field with buttons: side by side, one pressed at a time. */
+.segmented { display: inline-flex; flex: none; }
+.segmented button { margin: 0; padding: .3rem .7rem; border: 1px solid var(--line); border-radius: 0; background: none; color: var(--muted); font-weight: normal; }
+.segmented button + button { margin-left: -1px; }
+.segmented button:first-child { border-radius: 6px 0 0 6px; }
+.segmented button:last-child { border-radius: 0 6px 6px 0; }
+.segmented button:hover:enabled { background: var(--hover-fill); filter: none; }
+.segmented button[aria-pressed=true] { position: relative; background: var(--hover); border-color: var(--accent); color: var(--fg); }
 .panel-fields { display: flex; flex-wrap: wrap; align-items: flex-start; gap: .5rem 1rem; }
 .panel-fields .field { flex: 1 1 12rem; max-width: 24rem; margin: 0; }
 .panel-fields .field.bool, .panel-fields .field.submit { flex: none; align-self: flex-end; }
@@ -821,9 +866,13 @@ pre { background: var(--bg); padding: .5rem; border-radius: 6px; overflow-x: aut
 .choices { display: flex; flex-wrap: wrap; gap: 1rem; align-items: center; }
 .choices label { display: inline-flex; align-items: center; gap: .35rem; cursor: pointer; }
 .swatches { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
-.swatch { display: inline-flex; align-items: center; gap: .5rem; cursor: pointer; }
+/* Not the small square of a chart legend, which is also .swatch: as wide as its circle needs. */
+.swatches .swatch { display: inline-flex; flex: none; align-items: center; gap: .5rem; width: auto; height: auto; border-radius: 0; cursor: pointer; }
+/* The theme colours take the room they need, and its description the rest. */
+.setting:has(> .swatches) { grid-template-columns: minmax(12rem, 1fr) auto; }
+.setting > .swatches { gap: .6rem; }
 .swatch input[type=radio] { position: absolute; opacity: 0; pointer-events: none; }
-.swatch > span { display: block; width: 1.75rem; height: 1.75rem; border-radius: 50%; border: 2px solid var(--line); }
+.swatch > span { display: block; flex: none; width: 2rem; height: 2rem; aspect-ratio: 1; border-radius: 50%; border: 2px solid var(--line); }
 .swatch.own > span:not([style]) { background: conic-gradient(#f5b841, #f472b6, #a78bfa, #4c8dff, #2ec4b6, #4ade80, #f5b841); }
 .swatch:hover > span { border-color: var(--muted); }
 .swatch input:checked + span { border-color: var(--fg); box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--fg); }
@@ -842,3 +891,7 @@ pre { background: var(--bg); padding: .5rem; border-radius: 6px; overflow-x: aut
 .my-icons .my-icon-delete .icon { width: .85rem; height: .85rem; }
 .my-icons .my-icon-delete:hover:enabled { filter: brightness(1.15); }
 .icon-add textarea { width: 100%; font-family: var(--mono, monospace); }
+/* Icons in Settings › General: one thing, so its fields have no lines between them. */
+.icon-chunk { margin-top: 1.5rem; padding-top: 1rem; border-top: 1px solid var(--line); }
+.icon-chunk h3 { margin-top: 0; }
+.icon-chunk .setting, .icon-chunk .setting + .actions { padding: .35rem 0; border-top: 0; }

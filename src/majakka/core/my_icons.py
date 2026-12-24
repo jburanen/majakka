@@ -1,11 +1,14 @@
-"""Icons that users pasted or uploaded as SVG, for every field that takes the name of an icon.
+"""Icons that users pasted or uploaded as SVG, or uploaded as PNG, for every field that takes the
+name of an icon. A PNG is kept as an SVG with the picture in it, so that all are served alike.
 They are shared by all users, and named ``my-<name>``, next to the icons of ``links.py``. An icon
 is only ever added, never replaced, so nobody can change what another user's link shows."""
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import re
+import struct
 import xml.etree.ElementTree as ET
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -17,6 +20,8 @@ from majakka.core.logbook import AuditLog
 SETTING = "my_icons"  # name -> {"svg": the text, "mono": bool}
 MAX_SIZE = 100_000  # characters of one icon
 MAX_ICONS = 500
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+MAX_PNG = MAX_SIZE * 3 // 4 - 1000  # bytes: in base64, with the SVG around it, up to MAX_SIZE
 # Elements that run code, or show other pages or media.
 _BANNED = {"script", "foreignobject", "iframe", "object", "embed", "audio", "video", "handler"}
 _COLOR_PROPS = ("fill", "stroke", "stop-color", "color")
@@ -53,8 +58,10 @@ def check_svg(text: str) -> MyIcon:
     if _local(root.tag) != "svg":
         raise ValueError("That is not an SVG: it does not start with <svg>.")
     colours: set[str] = set()
+    pictures = False  # a picture in it has colours of its own
     for el in root.iter():
         tag = _local(el.tag)
+        pictures = pictures or tag == "image"
         if tag in _BANNED:
             raise ValueError(f"The SVG cannot have <{tag}> in it.")
         for name, value in el.attrib.items():
@@ -76,12 +83,36 @@ def check_svg(text: str) -> MyIcon:
             ):
                 colours.add(value.strip().removesuffix("!important").strip())
     used = colours - _NOT_A_COLOUR
-    return MyIcon(svg=text, mono=len(used) <= 1)
+    return MyIcon(svg=text, mono=len(used) <= 1 and not pictures)
+
+
+def is_png(data: bytes) -> bool:
+    return data.startswith(PNG_SIGNATURE)
+
+
+def png_svg(data: bytes) -> str:
+    """An SVG with the PNG in it, as large as the PNG. Raises ValueError with a message for the
+    user."""
+    if not is_png(data):
+        raise ValueError("That file is not a PNG.")
+    if len(data) > MAX_PNG:
+        raise ValueError(f"A PNG icon has up to {MAX_PNG // 1000} kB.")
+    # The first chunk is IHDR, with the width and height.
+    if len(data) < 24 or data[12:16] != b"IHDR":
+        raise ValueError("That PNG is damaged.")
+    width, height = struct.unpack(">II", data[16:24])
+    if not (0 < width <= 4096 and 0 < height <= 4096):
+        raise ValueError("That PNG is damaged.")
+    picture = base64.b64encode(data).decode("ascii")
+    return (
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {height}">'
+        f'<image width="{width}" height="{height}" href="data:image/png;base64,{picture}"/></svg>'
+    )
 
 
 def icon_name(hint: str) -> str:
     """A name for an icon from what it is called, such as the name of its file."""
-    hint = re.sub(r"\.svg$", "", hint.strip().lower())
+    hint = re.sub(r"\.(svg|png)$", "", hint.strip().lower())
     return re.sub(r"[^a-z0-9]+", "-", hint).strip("-")[:60].strip("-") or "icon"
 
 

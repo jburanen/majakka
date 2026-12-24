@@ -7,7 +7,7 @@ from dataclasses import asdict, dataclass
 from typing import Annotated, Any
 from urllib.parse import urlsplit
 
-from pydantic import AfterValidator, BaseModel, Field
+from pydantic import AfterValidator, BaseModel, Field, model_validator
 
 MAX_LINKS = 100
 _SCHEME = re.compile(r"[a-z][a-z0-9+.-]*:(?!\d)", re.IGNORECASE)  # not the port in "nas:8080"
@@ -118,11 +118,42 @@ def icon_tag(value: str) -> str:
 
 
 class Link(BaseModel):
+    """A text, an icon, or both. One with only an icon is drawn as an icon, next to the
+    others like it, as words in a line."""
+
     url: Annotated[str, Field(max_length=2000), AfterValidator(web_address)]
-    text: str = Field(min_length=1, max_length=100)
-    note: str = Field(default="", max_length=200)  # a smaller line below the text
+    text: str = Field(default="", max_length=100)
+    note: str = Field(default="", max_length=200)  # below the text; for only an icon, its tooltip
     icon: Annotated[str, Field(max_length=100), AfterValidator(icon_tag)] = ""
+
+    @model_validator(mode="after")
+    def _text_or_icon(self) -> Link:
+        if not self.text.strip() and not self.icon:
+            raise ValueError("enter an icon, a title, or both")
+        return self
 
     @property
     def image(self) -> LinkIcon | None:
         return link_icon(self.icon)
+
+    @property
+    def only_icon(self) -> bool:
+        """Drawn as only its icon: it has no text, and its icon is there."""
+        return not self.text.strip() and self.image is not None
+
+    @property
+    def name(self) -> str:
+        """What it is called, for screen readers and tooltips: its text, or its address."""
+        return self.text.strip() or urlsplit(self.url).hostname or self.url
+
+
+def link_runs(links: list[Link]) -> list[list[Link]]:
+    """The links of a panel in order, those with only an icon that are next to each other
+    together: they go on one line, as words."""
+    runs: list[list[Link]] = []
+    for link in links:
+        if link.only_icon and runs and runs[-1][0].only_icon:
+            runs[-1].append(link)
+        else:
+            runs.append([link])
+    return runs

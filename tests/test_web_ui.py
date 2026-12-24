@@ -394,4 +394,103 @@ def test_the_job_list_says_how_long_jobs_are_kept(client: TestClient) -> None:
     assert "Jobs are kept forever." in table and 'type="search"' in table
     assert "<td>Majakka Core</td>" in table
     client.portal.call(rt.jobs_kept.set_retention_days, 30)  # type: ignore[union-attr]
-    assert "Jobs are kept for 30 days." in client.get("/dashboard/panels/_core/job_list").text
+    table = client.get("/dashboard/panels/_core/job_list").text
+    # In the title bar of the panel, not below the search.
+    assert 'data-own-subtitle="Jobs are kept for 30 days."' in table
+    assert "table-note" not in table
+
+
+def _age_job(client: TestClient, job_id: str, days: int) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    from sqlalchemy import update
+
+    db = client.app.state.runtime.db  # type: ignore[attr-defined]
+    then = datetime.now(UTC) - timedelta(days=days)
+
+    async def age() -> None:
+        async with db.session() as s:
+            await s.execute(update(JobRecord).where(JobRecord.id == job_id).values(created_at=then))
+            await s.commit()
+
+    client.portal.call(age)  # type: ignore[union-attr]
+
+
+def test_the_jobs_page_shows_the_jobs_of_a_time(client: TestClient) -> None:
+    _add_jobs(client)
+    _age_job(client, "c", 10)  # succeeded, 10 days ago
+    _age_job(client, "b", 3)  # failed, 3 days ago
+    table = client.get("/dashboard/panels/_core/job_list").text
+    # Buttons after the search, one pressed at a time: all jobs at first.
+    group = table.split('<div class="segmented"', 1)[1].split("</div>", 1)[0]
+    found = re.findall(r'data-choose="range" value="(\w+)" aria-pressed="(\w+)">([^<]+)<', group)
+    assert [(v, label) for v, _, label in found] == [
+        ("1d", "1d"),
+        ("7d", "7d"),
+        ("30d", "30d"),
+        ("120d", "120d"),
+        ("all", "Show All"),
+    ]
+    assert [v for v, pressed, _ in found if pressed == "true"] == ["all"]
+    assert all(f"/jobs/{j}" in table for j in "abc")
+    week = client.get("/dashboard/panels/_core/job_list", params={"range": "7d"}).text
+    assert "/jobs/a" in week and "/jobs/b" in week and "/jobs/c" not in week
+    assert 'value="7d" aria-pressed="true"' in week
+    day = client.get("/dashboard/panels/_core/job_list", params={"range": "1d"}).text
+    assert "/jobs/a" in day and "/jobs/b" not in day
+    # The rings count the same jobs.
+    assert _ring(client, "job_outcomes", range="7d") == {"succeeded": 1, "failed": 1}
+    assert _ring(client, "job_outcomes", range="1d") == {"succeeded": 1}
+    assert _ring(client, "job_outcomes", range="nonsense") == {"succeeded": 2, "failed": 1}
+    # The job widgets too, on the Jobs page, where they are at first.
+    page = client.get("/jobs", params={"range": "7d"}).text
+    head = page.split('id="widgets"')[1].split("</div>\n")[0]
+    assert re.findall(r'data-widget="([^"]+)"', head) == [
+        "_core/active_jobs",
+        "_core/failed_jobs",
+        "_core/done_jobs",
+    ]
+    assert 'data-address="range"' in page
+
+    def widget(name: str, page: str = "") -> Any:
+        query = {"page": page} if page else {}
+        return client.get(f"/dashboard/widgets/_core/{name}", params=query).json()
+
+    # The time stays the user's own: chosen in the address above, or with the buttons.
+    assert widget("done_jobs", "_jobs") == {"value": 1, "href": "/jobs"}
+    assert widget("failed_jobs", "_jobs")["value"] == 1
+    assert 'value="7d" aria-pressed="true"' not in client.get("/jobs").text  # drawn by the panel
+    assert 'data-settings="{&#34;range&#34;: &#34;7d&#34;}"' in client.get("/jobs").text
+    csrf = csrf_from(client, "/jobs")
+    assert client.post("/jobs/range", data={"csrf": csrf, "range": "1d"}).status_code == 204
+    assert client.post("/jobs/range", data={"csrf": csrf, "range": "1y"}).status_code == 400
+    assert widget("failed_jobs", "_jobs")["value"] == 0
+    client.post("/jobs/range", data={"csrf": csrf, "range": "all"})
+    assert widget("done_jobs", "_jobs")["value"] == 2
+    # On the page of a plugin: only the jobs it started, in that time.
+    assert widget("done_jobs", "apt")["value"] == 1  # job a
+    assert widget("failed_jobs", "apt")["value"] == 0
+    assert widget("done_jobs", "docker")["value"] == 0
+    client.post("/jobs/range", data={"csrf": csrf, "range": "1d"})
+    _age_job(client, "a", 2)
+    assert widget("done_jobs", "apt")["value"] == 0
+    # On the dashboard: those of the last 24 hours, of all.
+    assert widget("done_jobs") == {"value": 0, "href": "/jobs"}
+    assert widget("failed_jobs")["value"] == 0
+
+
+def test_only_select_filters_of_a_table_can_be_buttons() -> None:
+    from pydantic import ValidationError
+
+    from majakka.core.plugins import FieldType, InputField
+    from majakka.core.plugins.panels import Filters, Table
+
+    def field(kind: FieldType = FieldType.SELECT) -> InputField:
+        choices = {"a": "A", "b": "B"} if kind is FieldType.SELECT else {}
+        return InputField(name="x", label="X", type=kind, choices=choices, buttons=True)
+
+    Table(columns=["A"], rows=[], filters=[field()])
+    with pytest.raises(ValidationError, match="buttons are for a select field"):
+        field(FieldType.BOOL)
+    with pytest.raises(ValidationError, match="only the filters of a table"):
+        Filters(fields=[field()])

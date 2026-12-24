@@ -431,8 +431,9 @@ class Table(_Strict):
     sort: str = Field(default="", max_length=81)
     # What the table shows, chosen after its search and tools: fields of the type BOOL, buttons
     # that are on or off as with Filters(buttons=True), or SELECT, a menu with its label as its
-    # name for screen readers. ``default`` is how they are now. Leave out the rows that they
-    # hide: panel_view() gets a BOOL as "true" or "false", and a SELECT as its chosen key.
+    # name for screen readers, or with ``buttons`` a row of buttons, one pressed at a time.
+    # ``default`` is how they are now. Leave out the rows that they hide: panel_view() gets a
+    # BOOL as "true" or "false", and a SELECT as its chosen key.
     filters: list[InputField] = Field(default_factory=list)
 
     @model_validator(mode="after")
@@ -445,7 +446,7 @@ class Table(_Strict):
         if unknown := set(self.fixed) - titles:
             raise ValueError(f"fixed has titles that are not in columns: {sorted(unknown)}")
         if self.filters:
-            _check_inputs(self.filters)
+            _check_inputs(self.filters, table=True)
             if any(f.type not in (FieldType.BOOL, FieldType.SELECT) for f in self.filters):
                 raise ValueError("the filters of a table are of the type BOOL or SELECT")
         if self.sort and (self.sort[:1] not in "+-" or self.sort[1:] not in titles):
@@ -601,8 +602,10 @@ class Buttons(_Strict):
     items: list[Button] = Field(min_length=1)
 
 
-def _check_inputs(fields: list[InputField], *, form: bool = False) -> None:
+def _check_inputs(fields: list[InputField], *, form: bool = False, table: bool = False) -> None:
     check_fields(fields)
+    if not table and any(f.buttons for f in fields):
+        raise ValueError("only the filters of a table can be buttons of a select field")
     # A form may ask for a one-line secret, for a secret setting of the plugin: see
     # ctx.save_setting_secret. It is never shown again, so it cannot have a default.
     allowed = (FieldType.SECRET,) if form else ()

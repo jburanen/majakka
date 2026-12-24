@@ -174,6 +174,8 @@
   };
 
   const isIcon = (el) => el.name === "icon" || "icon" in el.dataset;
+  // A field filled in by a script, such as the dialog of a link widget: its icon, without suggestions.
+  root.addEventListener("icon:show", (e) => isIcon(e.target) && preview(e.target));
   let typing;
   root.addEventListener("input", (e) => {
     if (!isIcon(e.target)) return;

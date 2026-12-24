@@ -1,14 +1,14 @@
 {# The widgets of a page, and the buttons to customize its panels and widgets, for its page-head.
    See _panels.html. #}
 {% from "_icons.html" import icon_button, icon_link %}
-{% from "_widget.html" import widget %}
+{% from "_widget.html" import widget with context %}
 {% macro about() %}
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <input type="hidden" name="page" value="{{ panel_page }}">
       <input type="hidden" name="host" value="{{ panel_host }}">
       <input type="hidden" name="query" value="{{ panel_query }}">
 {% endmacro %}
-{% if widgets or customizable %}<div class="widgets" id="widgets" role="group" aria-label="Widgets">{% for w in widgets %}{{ widget(w) }}{% endfor %}</div>{% endif %}
+{% if widgets or customizable %}<div class="widgets" id="widgets" role="group" aria-label="Widgets" data-page="{{ panel_page }}">{% for w in widgets %}{{ widget(w) }}{% endfor %}</div>{% endif %}
 {% if customizable %}
   {% call icon_button('pencil', 'Customize', type='button') %} id="customize"{% endcall %}
   <div class="actions" id="edit-actions" hidden>

@@ -211,8 +211,11 @@ class LayoutRecord(Base):
     panels: Mapped[list[dict[str, Any]]] = mapped_column(JSON)  # see Placement
     # Keys of the usual panels that the user removed, to tell them from those that are new.
     removed: Mapped[list[str]] = mapped_column(JSON, default=list)
-    # Keys of the widgets in its title bar, in order. None: the usual ones.
-    widgets: Mapped[list[str] | None] = mapped_column(JSON, nullable=True, default=None)
+    # Keys of the widgets in its title bar, in order, and link widgets as {"key", "url", "text",
+    # "icon"}: see LINK_WIDGET in dashboard.py. None: the usual ones.
+    widgets: Mapped[list[str | dict[str, str]] | None] = mapped_column(
+        JSON, nullable=True, default=None
+    )
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=_now, onupdate=_now
     )

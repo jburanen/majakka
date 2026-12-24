@@ -16,8 +16,11 @@ from pydantic import Field, TypeAdapter, ValidationError
 
 from majakka.core.auth.models import Principal, Role
 from majakka.core.dashboard import (
+    ALL_JOBS,
     DASHBOARD,
     HOSTS,
+    JOB_RANGE,
+    JOB_RANGES,
     JOBS,
     LINKS_PANEL,
     LOOK,
@@ -26,6 +29,7 @@ from majakka.core.dashboard import (
     PanelError,
     PanelSize,
     Placement,
+    is_plugin_page,
 )
 from majakka.core.links import MAX_LINKS, Link, icon_sources, icon_tag
 from majakka.core.models import ToastLevel
@@ -43,8 +47,15 @@ router = APIRouter(include_in_schema=False)
 Reader = Annotated[Principal, Depends(require_page(Role.READ_ONLY))]
 
 _placements = TypeAdapter(list[Placement])
+# The keys of widgets, and link widgets with what they show: see LINK_WIDGET.
 _widget_keys = TypeAdapter(
-    Annotated[list[Annotated[str, Field(max_length=140)]], Field(max_length=50)]
+    Annotated[
+        list[
+            Annotated[str, Field(max_length=140)]
+            | Annotated[dict[str, Annotated[str, Field(max_length=2000)]], Field(max_length=4)]
+        ],
+        Field(max_length=50),
+    ]
 )
 _keys = TypeAdapter(Annotated[list[str], Field(max_length=1000)])
 _places = TypeAdapter(Annotated[list[int], Field(max_length=1000)])
@@ -86,13 +97,16 @@ async def layout_context(
         "panel_page_url": f"{url}?{urlencode(query)}" if query else url,
         "panel_host": host,
         "panel_query": urlencode(query or {}),
+        # What the panels may change in the address, also if it is not there yet.
+        "panel_address": list(query or {}),
         "panel_view": {"host": host} if host else query or {},
         "is_dashboard": page == DASHBOARD,
         "customizable": service.can_change(page),
         "on_dashboard": {p.panel for p in await service.layout(principal)},
         "widgets": await service.widgets(principal, page),
         "panel_kinds": service.kinds(service.available(principal, page)),
-        "widgets_available": service.widgets_available(principal),
+        "widgets_available": service.widgets_available(principal, page),
+        "link_sources": icon_sources() if is_plugin_page(page) else {},  # for the link widget
     }
 
 
@@ -109,8 +123,10 @@ def _address(page: str, form: FormData) -> str:
         return "/"
     if page == HOSTS:
         return "/hosts"
-    if page == JOBS:
-        return "/jobs"
+    if page == JOBS:  # with the time chosen there
+        asked = parse_qsl(str(form.get("query", "")))
+        query = urlencode([(k, v) for k, v in asked if k == "range"])
+        return "/jobs" + (f"?{query}" if query else "")
     plugin, _, rest = page.partition("/")
     if rest.startswith("pages/"):
         query = urlencode(parse_qsl(str(form.get("query", ""))))
@@ -125,15 +141,28 @@ async def dashboard(request: Request, principal: Reader) -> Response:
     return await render(request, "index.html", **context)
 
 
+async def job_range_of(request: Request, principal: Principal) -> str:
+    """The time this user chose on the Jobs page, a key of JOB_RANGES: all jobs at first."""
+    chosen = await _rt(request).system.preference(principal.key, JOB_RANGE)
+    return chosen if chosen in JOB_RANGES else ALL_JOBS
+
+
 @router.get("/dashboard/widgets/{source}/{widget}")
 async def widget_value(request: Request, source: str, widget: str, principal: Reader) -> Response:
     """The number of a widget in the title bar of a page, as JSON: value and href."""
     service = _rt(request).dashboard
     found = service.widgets_available(principal).get(f"{source}/{widget}")
-    if found is None:
+    if found is None:  # a link widget too: it is drawn with the page, see _widget.html
         raise HTTPException(404, "widget not found")
+    # ``page``: where it is. On the Jobs page and those of plugins, the job widgets count the jobs
+    # of the time this user chose on the Jobs page, and on those of plugins, of that plugin.
+    page = request.query_params.get("page", DASHBOARD)
+    plugin = page.split("/")[0] if is_plugin_page(page) else ""
+    if plugin not in _rt(request).plugins.plugins:
+        plugin = ""
+    job_range = await job_range_of(request, principal) if page == JOBS or plugin else ""
     try:
-        got = await service.widget_value(found)
+        got = await service.widget_value(found, job_range, plugin)
     except PanelError as exc:
         return JSONResponse({"error": str(exc)[:300]}, status_code=502)
     return JSONResponse({"value": got.value, "href": got.href})
@@ -366,9 +395,9 @@ async def save_links(request: Request, panel_id: str, principal: Reader) -> Resp
     except ValueError as exc:
         errors.append(f"Panel icon: {exc}.")
     for number, row in enumerate(rows[: MAX_LINKS + 1], 1):
-        name = row["text"] or f"Link {number}"
-        if not row["text"] or not row["url"]:
-            errors.append(f"{name}: enter a text and a link.")
+        name = row["text"] or row["url"] or f"Link {number}"
+        if not row["url"]:
+            errors.append(f"{name}: enter a link.")
             continue
         try:
             links.append(Link.model_validate(row))
