@@ -8,7 +8,7 @@
       <input type="hidden" name="host" value="{{ panel_host }}">
       <input type="hidden" name="query" value="{{ panel_query }}">
 {% endmacro %}
-{% if widgets or customizable %}<div class="widgets" id="widgets" role="group" aria-label="Widgets" data-page="{{ panel_page }}">{% for w in widgets %}{{ widget(w) }}{% endfor %}</div>{% endif %}
+{% if widgets or customizable %}<div class="widgets" id="widgets" role="group" aria-label="Widgets" data-page="{{ panel_page }}" data-query="{{ panel_query }}">{% for w in widgets %}{{ widget(w) }}{% endfor %}</div>{% endif %}
 {% if customizable %}
   {% call icon_button('pencil', 'Customize', type='button') %} id="customize"{% endcall %}
   <div class="actions" id="edit-actions" hidden>

@@ -16,7 +16,7 @@ from fastapi.testclient import TestClient
 from httpx import Response
 
 from conftest import csrf_from
-from majakka.core.models import HealthStatus, Host
+from majakka.core.models import Connection, HealthStatus, Host
 from majakka.core.plugins import Cell, Links
 from majakka.core.transport.base import CommandResult
 from majakka.plugins.docker import DockerPlugin, pages, registry
@@ -157,6 +157,36 @@ def test_compose_names_a_project_as_on_the_command_line_until_it_runs() -> None:
     assert running.compose_args() == "-f /opt/stacks/web/compose.yaml -p other"
     # Created again: down by that name, up as on the command line.
     assert running.compose_args(running=False) == "-f /opt/stacks/web/compose.yaml"
+
+
+def test_the_start_order_is_drawn_only_with_dependencies() -> None:
+    from majakka.core.plugins import Diagram, Table
+    from majakka.plugins.docker.state import HostState, ProjectView
+
+    host = Host(id="t1", name="t1", connection=Connection(address="t1.example.lan"))
+    project = Project(path="/opt/web/compose.yaml")
+
+    def blocks(text: str) -> list[type]:
+        view = ProjectView(project=project, read_at=NOW, text=text, compose=Compose(text))
+        state = HostState(address="t1.example.lan", read_at=NOW)
+        return [type(b) for b in pages.services(host, project, view, state, None).blocks]
+
+    assert blocks(WEB)[:2] == [Diagram, Table]
+    # No service depends on another: they all start together, and the table is enough.
+    alone = WEB.replace("    depends_on:\n      - db\n", "")
+    assert Diagram not in blocks(alone) and Table in blocks(alone)
+
+
+def test_times_are_rounded_as_people_say_them() -> None:
+    from datetime import timedelta
+
+    def ago(**delta: float) -> str:
+        return pages.relative(NOW - timedelta(**delta), NOW)
+
+    assert ago(seconds=20) == "less than a minute"
+    assert ago(minutes=1) == "1 min" and ago(minutes=90) == "90 mins"
+    assert ago(minutes=100) == "2 hours" and ago(hours=1, minutes=40) == "2 hours"
+    assert ago(hours=30) == "30 hours" and ago(days=3) == "3 days" and ago(days=1.6) == "2 days"
 
 
 def test_changes_keep_comments_and_indentation() -> None:
@@ -497,6 +527,14 @@ def _settle(client: TestClient) -> None:
 WHERE = {"host": "t1", "path": "/opt/web/compose.yaml"}
 
 
+def _widget(client: TestClient, widget: str) -> dict[str, Any]:
+    """A widget of the page of the project, as the page asks for it."""
+    params = {"page": "docker/pages/project", **WHERE}
+    r = client.get(f"/dashboard/widgets/docker/{widget}", params=params)
+    assert r.status_code == 200, r.text
+    return r.json()  # type: ignore[no-any-return]
+
+
 def _open_project(client: TestClient) -> None:
     """Read the project as its page does, and wait for it."""
     plugin = _plugin(client)
@@ -723,16 +761,21 @@ def test_the_page_of_a_project(client: TestClient, docker: FakeDocker) -> None:
     page = client.get("/plugins/docker/pages/project", params={**WHERE, "project": "web"})
     assert page.status_code == 200 and "Project" in page.text
     summary = _panel(client, "project", **WHERE)
-    # Running x of y, with the buttons to its right; below a line, the name with Update and
-    # Update and Restart. No choice of how it starts: always up -d.
-    assert ">Running<" in summary and ">Services<" not in summary and "Runs as" not in summary
+    # The buttons in a row; below a line, the name with Update beside it. No
+    # choice of how it starts: always up -d. How much runs, and the CVEs, are widgets.
+    assert ">Running<" not in summary and ">Services<" not in summary and "Runs as" not in summary
     assert "/opt/web/compose.yaml on" not in summary and "Recreate the running" not in summary
-    assert re.search(r'stats-with-buttons">.*?data-action="restart"', summary, re.S)
+    assert re.search(r'panel-buttons">.*?data-action="restart"', summary, re.S)
+    for widget in ("running", "cves", "fixable"):  # on the page of a project at first
+        assert f'data-widget="docker/{widget}"' in page.text
+    assert _widget(client, "running") == {"value": 1, "href": None, "total": 2}
+    assert 'data-widget="docker/running"' not in client.get("/plugins/docker").text
     assert re.search(r'<button type="submit" class=""[^>]*>Update</button>', summary)
-    assert re.search(r'<button type="submit" class="outline"[^>]*>Update and Restart</', summary)
+    assert "Update and Restart" not in summary and 'class="block panel-fields inline"' in summary
     assert summary.count('<hr class="block divider">') == 1 and "Start mode" not in summary
-    # web has no name in its file: the help under the name says to set one, without an icon.
-    assert '<p class="help">Set a project name - it will be added' in summary
+    # web has no name in its file: a hint below the form says to set one, without an icon.
+    assert "Set a project name - it will be added" in summary
+    assert summary.index("</form>") < summary.index("Set a project name")
     services = _panel(client, "services", **WHERE)
     assert "nginx:1.25" in services and "pages/service?" in services
     # Boxes: the step in which compose starts each service, and its name. db starts first.
@@ -741,6 +784,12 @@ def test_the_page_of_a_project(client: TestClient, docker: FakeDocker) -> None:
     drift = _panel(client, "drift", **WHERE)
     assert "nginx:1.27" in drift and "Different" in drift
     assert "hunter2" not in _panel(client, "drift", **WHERE, everything="true")
+    # "Show what is the same" beside the search, in the row that is hidden at first.
+    tools = drift[drift.index('class="table-tools"') :]
+    assert tools.index('placeholder="Search"') < tools.index("Show what is the same")
+    assert 'data-hide-tools data-panel="docker/drift"' in page.text
+    assert 'data-hide-tools data-panel="docker/services"' not in page.text
+    assert 'placeholder="Search"' in _panel(client, "services", **WHERE)
     # The file as it is, in a fixed-width font, or as compose resolves it; secrets hidden.
     raw = _panel(client, "file", **WHERE)
     assert 'data-own-subtitle="/opt/web/compose.yaml"' in raw  # the path after the title
@@ -752,6 +801,8 @@ def test_the_page_of_a_project(client: TestClient, docker: FakeDocker) -> None:
     assert f"POSTGRES_PASSWORD={HIDDEN}" in resolved and "hunter2" not in resolved
     lint = _panel(client, "lint", **WHERE)
     assert "Suggest a standard layout" in lint
+    # Layout is not urgent: a list in grey, not a green check.
+    assert 'role="img" title="Layout" aria-label="Layout"' in lint and 'circle cx="5"' in lint
     # Each row: the service, and below it all of the finding, wrapped.
     wraps = r'>db</a>.*?<div class="cell-wraps">[^<]+</div>'
     assert re.search(wraps, lint, re.S) and "<details" not in lint
@@ -1070,17 +1121,49 @@ def test_scans_find_cves_in_containers_and_projects(client: TestClient, docker: 
     # The project page: how many are high or critical, and the list atop Best practice.
     _open_project(client)
     summary = _panel(client, "project", **WHERE)
-    assert re.search(r"CVEs</span><strong>2</strong>.*?high or critical", summary, re.S)
-    assert "--per-row: 3" in summary  # five buttons in two rows
-    cves = _panel(client, "cves", **WHERE)
+    assert "high or critical" not in summary and "--per-row" not in summary
+    assert _widget(client, "cves")["value"] == 3
+    assert 0 < _widget(client, "fixable")["value"] < 3
+    # At first only the CVEs that a newer image fixes: zlib is in nginx:1.27 too.
+    fixable = _panel(client, "cves", **WHERE)
+    assert "openssl" in fixable and "zlib" not in fixable
+    assert 'data-choose="fix" value="fixable" aria-pressed="true">Fixable (' in fixable
+    assert "including their dependencies" in fixable and " ago" in fixable
+    assert "zlib" in _panel(client, "cves", **WHERE, fix="nofix")
+    cves = _panel(client, "cves", **WHERE, fix="all")
     assert cves.index("openssl") < cves.index("requests") < cves.index("zlib")  # worst first
     assert "https://app.opencve.io/cve/CVE-2024-0001" in cves
     assert "https://github.com/advisories/GHSA-aaaa-bbbb-cccc" in cves
-    assert "3.0.13-1" in cves and "no fix yet" in cves and "pip · in" in cves
+    # The version below the package, with its kind and where it is.
+    assert "3.0.11-1 · " in cves and "pip · in" in cves
+    # The versions that fix them, as links that fold with "N more"; or none yet.
+    assert "3.0.13-1" in cves and "no fix yet" in cves
+    # A CVE that the newer image no longer has, though no fixed version is listed: that image.
+    for image in _plugin(client)._scans["t1"].images.values():
+        for v in image.found:
+            if v.package == "openssl":
+                v.fixed = ""
+    fixed_in = _panel(client, "cves", **WHERE)
+    assert re.search(r">openssl<.*?>nginx:1\.27<", fixed_in, re.S), fixed_in
+    assert not re.search(r">openssl<.*?no fix yet.*?>requests<", fixed_in, re.S)
     assert "nginx:1.25: move to nginx:1.27 to fix 2 of its 3 CVEs." in cves
     # A button beside the search scans again; Best practice is only about the file now.
     assert cves.index('title="Scan its images for CVEs now, with Trivy"') < cves.index("openssl")
     assert "openssl" not in _panel(client, "lint", **WHERE)
+    # Services: as Containers, a row for each service; a click on one (its Host cell, which is
+    # no link) shows only it in CVEs and Best practice, and a second click all again.
+    services = _panel(client, "services", **WHERE)
+    assert 'data-choose="of_service" value="web"' in services and "Volumes" in services
+    assert 'data-group="CVEs" data-column="Sev"' in services
+    assert "pip · in db, web" in cves
+    only_web = {**WHERE, "of_service": "web"}
+    assert "Only web in CVEs and Best practice" in _panel(client, "services", **only_web)
+    cves_web = _panel(client, "cves", **only_web)
+    assert "pip · in web" in cves_web and "Only web: click it in Services" in cves_web
+    lint_web = _panel(client, "lint", **only_web)
+    assert ">db</a>" not in lint_web and "Only web: click it in Services" in lint_web
+    assert ">db</a>" in _panel(client, "lint", **WHERE, of_service="gone")  # no such service
+    assert _press(client, "services", "restart_container", selected="web-web-1 on t1")["ok"]
     # The table of projects counts the CVEs of each, and has a button to scan its images.
     projects = _panel(client, "projects")
     # In a group, CVEs: those with a fix (openssl, requests) and without one (zlib).
@@ -1111,6 +1194,35 @@ def test_update_pulls_and_recreates_what_runs_on_a_host(
     assert any(c.startswith("docker pull ") for c in pulled)
     assert "1 project(s) updated" in result.message and "once created again" in result.message
     assert not _press(client, "hosts", "update", host="gone")["ok"]
+
+
+def test_new_images_are_scanned_after_a_pull(client: TestClient, docker: FakeDocker) -> None:
+    plugin, t1 = _plugin(client), _t1(client)
+
+    def scans() -> list[str]:
+        return [c for c in docker.ran if "aquasec/trivy" in c and "--image-src remote" not in c]
+
+    # A project: pulled and created again, then its images scanned in a job of their own.
+    result = client.portal.call(plugin.run_action, "pull", t1, {"project": WHERE["path"]})
+    assert result.ok and "Scanning the new images for CVEs." in result.message, result.message
+    _settle(client)
+    assert scans()
+    # The host: every running project updated, then the whole host scanned.
+    docker.ran.clear()
+    result = client.portal.call(plugin.run_action, "update", t1, {})
+    assert result.ok and "Scanning the new images for CVEs." in result.message, result.message
+    _settle(client)
+    assert scans()
+    # Not on a host whose scans are turned off.
+    saved = _press(
+        client, "host_settings", "host_settings", host="t1", folders="/opt", scan="false"
+    )
+    assert saved["ok"], saved
+    docker.ran.clear()
+    result = client.portal.call(plugin.run_action, "pull", t1, {"project": WHERE["path"]})
+    assert result.ok and "Scanning" not in result.message
+    _settle(client)
+    assert not scans()
 
 
 def test_scans_can_be_turned_off_and_started_now(client: TestClient, docker: FakeDocker) -> None:
@@ -1170,7 +1282,7 @@ def test_the_project_page_places_cves_and_best_practice() -> None:
     panels = {p.id: p for p in DockerPlugin.manifest.panels if p.page == "project"}
     assert panels["cves"].usual and not panels["variables"].usual
     order = [p.id for p in DockerPlugin.manifest.panels if p.page == "project"]
-    # CVEs below Project settings, beside the Compose file; Best practice beside Services.
+    # CVEs below Project Controls, beside the Compose file; Best practice beside Services.
     assert order[:5] == ["project", "file", "cves", "services", "lint"]
     assert (panels["cves"].width, panels["lint"].width) == (4, 5)
 

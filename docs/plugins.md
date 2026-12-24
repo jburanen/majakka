@@ -536,6 +536,7 @@ panels = [
         height=4,  # size when added: columns out of 12, and rows. Halves and thirds such as 2.5 or 2.3333 work too
         # fit=True: shrink to the content, until a user chooses another size
         # fit="height" or "window": see "Heights that adapt"
+        # hide_tools=True (since 7.22): the row with the search of its tables is hidden at first
         refresh_seconds=60,  # optional: reload while the dashboard is open
         actions=["rescan"],  # what its buttons can trigger, from the manifest's actions
         kind="ring",  # its icon among the panels to add: ring, chart, table, glance, form, text, diagram or diff
@@ -588,7 +589,7 @@ those that go in a column beside it.
 | `Diagram` | Boxes joined by arrows, laid out left to right. Each column of boxes is as wide as its longest label, up to about 50 characters |
 | `Buttons` | Buttons that call `panel_action()`, with an optional question first. `icon` shows an icon in place of the label, `last` adds a time to the tooltip; `icon="bug"` (since plugin API 7.17) is for a scan for vulnerabilities. With `icon="power"` and `on=True` or `False` it is a green or gray power button. `disabled=True` shows one that cannot be pressed: say why in its label. `status` makes one that is on orange with a "!" if it is a warning, and `note` says more in its tooltip |
 | `Filters` | Fields that choose what the panel shows, see below. With `buttons=True`, `BOOL` fields are buttons that are on or off |
-| `Form` | Fields with a button. `panel_action()` gets the values in `params`, as text (`"true"` or `"false"` for `BOOL`). `BOOL` fields at the end are next to the button. Since plugin API 7.17: `more=[...]` adds up to three buttons that send the same fields, and `instant=True` sends the form as soon as a field changes, with no button shown, for a choice that is saved at once. A `Button` with `outline=True` is outlined in the theme colour, the second choice next to a `primary` one |
+| `Form` | Fields with a button. `panel_action()` gets the values in `params`, as text (`"true"` or `"false"` for `BOOL`). `BOOL` fields at the end are next to the button. Since plugin API 7.17: `more=[...]` adds up to three buttons that send the same fields, and `instant=True` sends the form as soon as a field changes, with no button shown, for a choice that is saved at once. Since 7.22, `inline=True` puts the button beside one short field, such as a name and Update, in place of below it. A `Button` with `outline=True` is outlined in the theme colour, the second choice next to a `primary` one |
 
 **Columns:** users can choose the columns of every table, and drag them into another order. You define the defaults: set
 `hidden=["Description"]` to the titles of those that most users don't need, and they stay
@@ -714,7 +715,8 @@ browser shows every time in that form in its own time zone. Never write a time i
 **A symbol in a cell:** `Cell(text="debian-13.iso", symbol="disc", status=HealthStatus.OK)` shows only that symbol, in
 the colour of the status, or grey without one, with the text as its tooltip. The symbols: `console` and `disc`, and
 since plugin API 7.19 `spinner`: a turning blue circle for something that is being done now, such as in the state
-column of a host that an action is working on (`Cell(text="Installing updates", symbol="spinner")`). With an
+column of a host that an action is working on (`Cell(text="Installing updates", symbol="spinner")`); since 7.22
+`list`, for something about layout that is not urgent. With an
 `href`, the symbol is the link, in the colour of links if it has no status.
 
 **A link that opens a window:** with `window=True`, a link to another site opens in a window of its own, and not in a
@@ -729,7 +731,7 @@ with any number of links, each with a pill before it if you want. The first thre
 `sort` is the number that the column is sorted by. Since plugin API 7.18, a `Link` without `href` is plain text, such
 as a port; `shown=1` shows that many and then "N more", in place of as many as fit on two lines; and `tooltip` is shown
 on hover, such as all of them. Since 7.20, `fit=True` shows them all on one line while the table fits in its panel; if
-it would be wider, only `shown` (or the first) and "N more", for the longest lists first.
+it would be wider, as many as fit on that line (at least `shown`, or one) and "N more", for the longest lists first.
 
 **Forms that follow a choice:** in a `Form`, fields can use `when` as in an OS type: they are only there, and only sent,
 for that choice of an earlier `SELECT` field. `placeholders={"type": {"A": "192.0.2.10", "TXT": "Any text"}}` changes the
@@ -825,6 +827,22 @@ class MyPlugin(Plugin):
 - **`usual=True`:** the widget is on the main page of the plugin at first, before Majakka's Active, Failed and Done
   jobs, which count the jobs of the plugin. The dashboard has Majakka's own at first:
   Hosts, Active jobs, Done jobs, Failed jobs and Plugins.
+- **`total`** (since 7.22): of how many, shown as "2 of 3", such as the containers that run.
+
+**A widget about one of the plugin's pages** (since plugin API 7.22): with `page`, the id of one of its `PageSpec`s,
+the widget is only on that page, and `usual=True` puts it there at first. Implement `widget_view()`, which gets what
+follows "?" in the address of the page, such as which project it is about. It comes from the browser: check it.
+
+```python
+WidgetSpec(id="running", title="Running", page="project", usual=True)
+
+
+async def widget_view(self, widget_id: str, view: dict[str, str]) -> WidgetValue:
+    project = self._find(view.get("host", ""), view.get("path", ""))
+    if project is None:
+        raise LookupError("There is no such project.")
+    return WidgetValue(value=project.running, total=project.containers)
+```
 
 ## Toasts
 

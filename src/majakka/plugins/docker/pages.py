@@ -469,7 +469,7 @@ def exposed_ports(ports: str) -> dict[str, list[str]]:
 
 def _exposed(ports: str) -> Links | Cell:
     """ "9301/tcp 1812/udp": all on one line while the table has room; if it would be wider
-    than its panel, only the first and "N more" for the others. All of them on hover."""
+    than its panel, as many as fit and "N more" for the others. All of them on hover."""
     found = exposed_ports(ports)
     if not found:
         return Cell(text="", muted=True)
@@ -800,13 +800,10 @@ def projects(
 
 
 # ------------------------------------------------------------------ the page of a project
-def summary(
-    host: Host, project: Project, view: ProjectView, state: HostState, cves: int | None = None
-) -> PanelContent:
-    """``cves``: how many high and critical CVEs it has; None if it was not scanned."""
+def summary(host: Host, project: Project, view: ProjectView, state: HostState) -> PanelContent:
+    """Its buttons in a row, and its name. How much of it runs, and its CVEs, are widgets in
+    the title bar of the page."""
     params = {"host": host.id, "path": project.path}
-    containers = state.containers_of(project)
-    running = [c for c in containers if c.running]
     up_label = f"{START}, and recreate what changed"
     buttons = [
         Button(action="up", label=up_label, icon="run", params=params),
@@ -839,24 +836,7 @@ def summary(
             last=view.read_at,
         ),
     ]
-    blocks: list[Block] = [
-        Stats(
-            items=[
-                Stat(
-                    label="Running",
-                    value=f"{len(running)} of {len(containers)}",
-                    status=OK if running else None,
-                ),
-                Stat(
-                    label="CVEs",
-                    value="-" if cves is None else cves,
-                    note="not scanned" if cves is None else "high or critical",
-                    status=None if cves is None else CRITICAL if cves else OK,
-                ),
-            ],
-            buttons=buttons,
-        )
-    ]
+    blocks: list[Block] = [Buttons(items=buttons)]
     if len(project.files) > 1:
         others = ", ".join(project.files[1:])
         blocks.append(Text(text=f"Also uses {others}. Changes go to the first file.", hint=True))
@@ -866,8 +846,10 @@ def summary(
         blocks.append(Text(text=f"docker compose config: {view.config_error}", status=WARNING))
     if view.compose:
         blocks.append(Divider())
+        # The name, with Update beside it.
         blocks.append(
             Form(
+                inline=True,
                 fields=[
                     InputField(
                         name="name",
@@ -875,9 +857,6 @@ def summary(
                         default=project.name,
                         max_length=63,
                         required=True,
-                        help=""
-                        if project.named
-                        else "Set a project name - it will be added to the compose file.",
                     )
                 ],
                 button=Button(
@@ -886,21 +865,12 @@ def summary(
                     primary=True,
                     params={**params, "recreate": "false"},
                 ),
-                more=[
-                    Button(
-                        action="rename",
-                        label="Update and Restart"
-                        if running
-                        else "Update and Restart (nothing runs)",
-                        outline=True,
-                        disabled=not running,
-                        params={**params, "recreate": "true"},
-                        confirm="Update the name and restart the project under it? Its "
-                        "containers are removed and created again.",
-                    )
-                ],
             )
         )
+        if not project.named:  # below, so that the button stays beside the field
+            blocks.append(
+                Text(text="Set a project name - it will be added to the compose file.", hint=True)
+            )
     return PanelContent(blocks=blocks)
 
 
@@ -921,9 +891,30 @@ def _service_status(view: ProjectView, service: str) -> HealthStatus:
     return OK if states == {"running"} else WARNING if "running" in states else CRITICAL
 
 
-def services(host: Host, project: Project, view: ProjectView) -> PanelContent:
+SERVICE_PICK = "of_service"  # in view: the service chosen in Services, on the page of a project
+
+
+def picked_service(view: ProjectView, chosen: str) -> str:
+    """The service chosen in Services, if the file still has it; or else none."""
+    names = view.compose.service_names if view.compose else []
+    return chosen if chosen in names else ""
+
+
+def services(
+    host: Host,
+    project: Project,
+    view: ProjectView,
+    state: HostState,
+    scan: HostScan | None,
+    chosen: str = "",
+    newest: Callable[[str], str | None] = lambda image: None,
+) -> PanelContent:
+    """The services of the file as Containers shows containers, with their start order above
+    them if one depends on another. A click on a row shows only that service in CVEs and Best
+    practice, and a second click all again."""
     if view.compose is None:
         return message(view.error or "The compose file cannot be read.", CRITICAL)
+    chosen = picked_service(view, chosen)
     all_services = list(view.compose.all_services())
     step = start_order({s.name: s.depends_on for s in all_services})
     nodes = [
@@ -936,20 +927,73 @@ def services(host: Host, project: Project, view: ProjectView) -> PanelContent:
         for d in s.depends_on
         if d in view.compose.service_names
     ]
-    rows: list[Row] = [
-        [
-            Cell(text=_state_text(view, s.name), status=_service_status(view, s.name), dot=True),
-            Cell(text=s.name, href=service_href(host, project, s.name)),
-            view.resolved(s.image) if s.image else ("build" if s.build else "-"),
-            ", ".join(view.resolved(port) for port in s.ports) or "-",
-            str(len(s.volumes)),
-            str(len(s.environment)),
-            RESTART.get(s.restart, s.restart) if s.restart else "-",
-        ]
-        for s in all_services
-    ]
+    running = state.containers_of(project)
+    rows: list[Row] = []
+    keys: list[str] = []
+    for s in all_services:
+        its = [c for c in running if c.service == s.name]
+        key = "\n".join(f"{c.name}{ON}{host.id}" for c in its)  # the selection sends them all
+        image = its[0].image if its else view.resolved(s.image) if s.image else ""
+        line = image_line(image, newest) if image else ("build" if s.build else "-", "", "")
+        outdated = [c for c in its if c.outdated]
+        images = sorted({c.scanned_as for c in its})
+        up = any(c.running for c in its)
+        rows.append(
+            [
+                _service_state(its),
+                Cell(
+                    text=s.name,
+                    href=service_href(host, project, s.name),
+                    info=f"Runs an older image: {image} is now another one, after a pull or a "
+                    "build. Create the container again to use it (up)."
+                    if outdated
+                    else "",
+                    below=line[0],
+                    below_marked=line[1],
+                    below_after=line[2],
+                    below_more="an older image" if outdated else "",
+                ),
+                _exposed(", ".join(c.ports for c in its if c.ports)),
+                *fix_cells([scan.images[i] for i in images if i in scan.images] if scan else []),
+                str(len(s.volumes)),
+                str(len(s.environment)),
+                RESTART.get(s.restart, s.restart) if s.restart else "-",
+                # Not a link, as the page has one: a click on the row chooses the service.
+                Cell(
+                    text=host.name,
+                    muted=True,
+                    filter=SERVICE_PICK,
+                    value=ALL if s.name == chosen else s.name,
+                    chosen=s.name == chosen,
+                ),
+                *(
+                    [
+                        Button(
+                            action="stop" if up else "start",
+                            label="Stop" if up else "Start",
+                            icon="power",
+                            on=up,
+                            params={"selected": key},
+                            confirm=f"Stop {s.name}?" if up else "",
+                        ),
+                        Button(
+                            action="restart_container",
+                            label="Restart",
+                            icon="restart",
+                            params={"selected": key},
+                        ),
+                        Button(
+                            action="logs", label="Logs", icon="search", params={"selected": key}
+                        ),
+                    ]
+                    if its
+                    else ["", "", ""]  # not created: up, in Project Controls, creates it
+                ),
+            ]
+        )
+        keys.append(key or f"{s.name} not created")
     blocks: list[Block] = []
-    if len(nodes) > 1:
+    if edges:  # without dependencies, all start together: nothing to draw
         blocks.append(
             Diagram(
                 title="Start order: the services on the left start first. Each one waits for "
@@ -961,24 +1005,55 @@ def services(host: Host, project: Project, view: ProjectView) -> PanelContent:
         )
     blocks.append(
         Table(
-            columns=["", "Service", "Image", "Ports", "Mounts", "Variables", "Restart"],
-            fixed=["Mounts", "Variables", "Restart"],
+            columns=[
+                *("", "Service", "Exposed ports", SEV, WITH_FIX, NO_FIX),
+                *("Mounts", "Variables", "Restart", "Host", "", "", ""),
+            ],
+            hidden=["Mounts", "Variables", "Restart"],
+            search=True,  # left of the buttons for the selected rows
+            fixed=["Service", SEV, WITH_FIX, NO_FIX, "Mounts", "Variables", "Restart", "Host"],
+            groups={"CVEs": [SEV, WITH_FIX, NO_FIX]},
+            lines=2,
             rows=rows,
+            keys=keys,
+            note=f"Only {chosen} in CVEs and Best practice: click its row again for all."
+            if chosen
+            else "",
+            select=[
+                Button(action="start", label="Start", icon="run"),
+                Button(action="stop", label="Stop", icon="stop", confirm="Stop these services?"),
+                Button(action="restart_container", label="Restart", icon="restart"),
+                Button(
+                    action="remove",
+                    label="Remove",
+                    icon="delete",
+                    danger=True,
+                    confirm="Remove the containers of these services? Their volumes stay. "
+                    "Running ones are stopped first.",
+                ),
+            ],
         )
     )
-    extra = [f"{k}: {', '.join(view.compose.top(k))}" for k in ("networks", "volumes", "secrets")]
-    extra = [e for e in extra if not e.endswith(": ")]
-    if extra:
-        blocks.append(Text(text=". ".join(extra) + ".", hint=True))
+    # What the services share: names under a count, as headline numbers, below the table.
+    shared = [
+        Stat(label=k.capitalize(), value=len(names), note=", ".join(names)[:200])
+        for k in ("networks", "volumes", "secrets")
+        if (names := list(view.compose.top(k)))
+    ]
+    if shared:
+        blocks.append(Stats(items=shared))  # below the table, whose last line divides them
     return PanelContent(blocks=blocks)
 
 
-def _state_text(view: ProjectView, service: str) -> str:
-    found = _running_of(view, service)
-    if not found:
-        return "Not created"
-    states = [str((c.get("State") or {}).get("Status", "")) for c in found]
-    return ", ".join(sorted(set(states)))
+def _service_state(its: list[Container]) -> Cell:
+    """As in Containers for one container; for more, how many of them run."""
+    if not its:
+        return Cell(text="Not created", status=UNKNOWN, dot=True)
+    if len(its) == 1:
+        return Cell(text=its[0].status or its[0].state, status=_state_status(its[0]), dot=True)
+    up = sum(c.running for c in its)
+    status = OK if up == len(its) else WARNING if up else UNKNOWN
+    return Cell(text=f"{up} of {len(its)} running", status=status, dot=True)
 
 
 def start_order(depends_on: dict[str, list[str]]) -> dict[str, int]:
@@ -1061,17 +1136,6 @@ def drift(view: ProjectView, everything: bool) -> PanelContent:
     ]
     different = sum(not r.same for r in rows)
     blocks: list[Block] = [
-        Filters(
-            fields=[
-                InputField(
-                    name="everything",
-                    label="Show what is the same",
-                    type=FieldType.BOOL,
-                    default=everything,
-                )
-            ],
-            buttons=True,
-        ),
         Text(
             text=f"{different} difference(s) between the file and what runs."
             if different
@@ -1079,7 +1143,7 @@ def drift(view: ProjectView, everything: bool) -> PanelContent:
             status=WARNING if different else OK,
         ),
     ]
-    if table_rows:
+    if rows:  # also with no difference, for the button that shows what is the same
         blocks.append(
             Table(
                 columns=["", "Service", "Setting", "Compose file", "Running"],
@@ -1087,6 +1151,16 @@ def drift(view: ProjectView, everything: bool) -> PanelContent:
                 rows=table_rows,
                 search=True,
                 page_size=50,
+                empty="No differences: show what is the same to see every setting.",
+                # Beside the search, in the row that is hidden at first (PanelSpec.hide_tools).
+                filters=[
+                    InputField(
+                        name="everything",
+                        label="Show what is the same",
+                        type=FieldType.BOOL,
+                        default=everything,
+                    )
+                ],
             )
         )
     return PanelContent(blocks=blocks)
@@ -1097,12 +1171,21 @@ def lint(
     project: Project,
     view: ProjectView,
     found: list[Finding],
+    chosen: str = "",
 ) -> PanelContent:
+    """``chosen``: the service chosen in Services, whose findings alone are shown."""
     if view.compose is None:
         return message(view.error or "The compose file cannot be read.", CRITICAL)
+    chosen = picked_service(view, chosen)
+    layout = any(f.level is Level.LAYOUT for f in found)
+    if chosen:
+        found = [f for f in found if f.service == chosen]
     rows: list[Row] = [
         [
-            Cell(text=_LEVELS[f.level][1], status=_LEVELS[f.level][0], icon=True),
+            # Layout: a list in grey, as it is only about how the file is written.
+            Cell(text="Layout", symbol="list")
+            if f.level is Level.LAYOUT
+            else Cell(text=_LEVELS[f.level][1], status=_LEVELS[f.level][0], icon=True),
             Cell(
                 text=f.service or "The whole file",
                 href=service_href(host, project, f.service) if f.service else None,
@@ -1114,11 +1197,15 @@ def lint(
         for f in sorted(found, key=lambda f: list(Level).index(f.level))
     ]
     blocks: list[Block] = []
+    only = f"Only {chosen}: click it in Services again for all." if chosen else ""
     if rows:
-        blocks.append(Table(columns=["", "Service and finding"], rows=rows))
+        blocks.append(Table(columns=["", "Service and finding"], rows=rows, note=only))
     else:
-        blocks.append(Text(text="The file follows best practice.", status=OK))
-    if any(f.level is Level.LAYOUT for f in found):
+        what = chosen if chosen else "The file"
+        blocks.append(Text(text=f"{what} follows best practice.", status=OK))
+        if only:
+            blocks.append(Text(text=only, hint=True))
+    if layout:
         blocks.append(
             Buttons(
                 items=[
@@ -1193,7 +1280,7 @@ def _variables(file: EnvFile | None, params: dict[str, str], remove: str) -> Tab
     return Table(
         columns=["Variable", "Value", ""],
         rows=rows,
-        search=len(rows) > 10,
+        search=True,  # hidden at first, with the row above the table (PanelSpec.hide_tools)
         empty="No variables."
         if file
         else "The file is not there yet: setting a variable makes it.",
@@ -1501,14 +1588,6 @@ def _project_scans(state: HostState, project: Project, scan: HostScan | None) ->
     return [scan.images[i] for i in sorted(images) if i in scan.images]
 
 
-def high_and_critical(state: HostState, project: Project, scan: HostScan | None) -> int | None:
-    """How many CVEs of the project are high or critical. None if it was not scanned."""
-    found = _project_scans(state, project, scan)
-    if not found:
-        return None
-    return len({v.id for s in found for v in s.found if v.severity >= Severity.HIGH})
-
-
 def _fixable(found: Sequence[ImageScan]) -> set[str]:
     """The CVEs that the user can get rid of, as in the column w/Fix: those that are not in the
     newest image they can move to, or of an image built here, those with a fixed package."""
@@ -1637,6 +1716,21 @@ def fix_cells(scans: Sequence[ImageScan]) -> tuple[Cell, Cell, Cell]:
     return sev, cells[0], cells[1]
 
 
+def project_counts(state: HostState, project: Project, scan: HostScan | None) -> dict[str, int]:
+    """The numbers of the widgets of the page of a project: its containers and how many run,
+    and its CVEs, each once, and of them those that a newer image fixes (w/Fix). Without a
+    scan, no CVEs."""
+    containers = state.containers_of(project)
+    done = [s for s in _project_scans(state, project, scan) if not s.error]
+    return {
+        "running": sum(c.running for c in containers),
+        "containers": len(containers),
+        "cves": len({v.id for s in done for v in s.found}),
+        "fixable": len(_fixable(done)) if done else 0,
+        "scanned": len(done),
+    }
+
+
 def _fix_line(s: ImageScan) -> str:
     """What the user can do about the CVEs of one image."""
     if s.error or not s.found:
@@ -1653,33 +1747,82 @@ def _fix_line(s: ImageScan) -> str:
     return f"{s.image}: {s.fix.target} has the same CVEs: no newer image fixes them yet."
 
 
+FIX = "fix"  # in view: which CVEs the CVEs of a project shows
+FIX_CHOICES = {"fixable": "Fixable", "nofix": "No fix", "all": "All"}
+
+
+def relative(at: datetime, now: datetime) -> str:
+    """How long before or after now, rounded as people say it: 5 mins, 90 mins, 3 hours, 2 days."""
+    seconds = abs((at - now).total_seconds())
+    minutes = round(seconds / 60)
+    if minutes < 1:
+        return "less than a minute"
+    if minutes <= 90:
+        return f"{minutes} min{'s' if minutes != 1 else ''}"
+    hours = round(seconds / 3600)
+    if hours < 36:
+        return f"{hours} hour{'s' if hours != 1 else ''}"
+    days = round(seconds / 86400)
+    return f"{days} day{'s' if days != 1 else ''}"
+
+
+def _next(next_scan: datetime | None, now: datetime) -> str:
+    if next_scan is None:
+        return ""
+    return "due now" if next_scan <= now else f"in {relative(next_scan, now)}"
+
+
 def cve_table(
     host: Host,
     state: HostState,
     project: Project,
     scan: HostScan | None,
     settings: HostSettings,
-    next_scan: str,
-    when: Callable[[datetime], str],
+    next_scan: datetime | None,
+    now: datetime,
+    chosen: str = "",
+    fix: str = "fixable",
 ) -> list[Block]:
     """Each package with CVEs in the images of the project, the worst first, as the packages of
-    apt are shown: the package, its version, the version that fixes them, and the CVEs."""
+    apt are shown: the package with its version below it, the versions that fix them, and the
+    CVEs. ``chosen``: the service chosen in Services, whose images alone are shown. ``fix``:
+    only the CVEs that a newer image fixes (w/Fix), only the others, or all; at first those."""
+    fix = fix if fix in FIX_CHOICES else "fixable"
     found = _project_scans(state, project, scan)
-    now = Buttons(items=[scan_button(host, project, primary=True)])
+    button = Buttons(items=[scan_button(host, project, primary=True)])
     if not settings.scan:
         return [Text(text="Scanning is turned off in this host's Docker settings.", hint=True)]
+    only = f"Only {chosen}: click it in Services again for all." if chosen else ""
+    if chosen and scan is not None and found:
+        its = {c.scanned_as for c in state.containers_of(project) if c.service == chosen}
+        found = [s for s in found if s.image in its]
+        if not found:
+            return [
+                Text(text=f"{chosen} has no scanned image: it does not run.", hint=True),
+                Text(text=only, hint=True),
+            ]
     if scan is None or not found:
-        then = f" Next scan: {next_scan}." if next_scan else ""
-        return [Text(text=f"Not scanned yet.{then}", hint=True), now]
+        then = f" Next scan: {_next(next_scan, now)}." if next_scan else ""
+        return [Text(text=f"Not scanned yet.{then}", hint=True), button]
     services: dict[str, set[str]] = {}  # image -> the services that run it
     for c in state.containers_of(project):
-        services.setdefault(c.scanned_as, set()).add(c.service or c.name)
+        if not chosen or c.service == chosen:
+            services.setdefault(c.scanned_as, set()).add(c.service or c.name)
     packages: dict[tuple[str, str], list[Vulnerability]] = {}
     users: dict[tuple[str, str], set[str]] = {}
+    # A CVE that a newer image no longer has, with no fixed version listed for the package: that
+    # image fixes it, such as wordpress:latest pulled again, or nginx:1.27.4.
+    images: dict[tuple[str, str], dict[str, set[str]]] = {}
     for s in found:
+        gone = s.fixable()
         for v in s.found:
-            packages.setdefault((v.package, v.installed), []).append(v)
-            users.setdefault((v.package, v.installed), set()).update(services.get(s.image, ()))
+            key = (v.package, v.installed)
+            packages.setdefault(key, []).append(v)
+            users.setdefault(key, set()).update(services.get(s.image, ()))
+            if v.id in gone and not v.fixed and s.fix is not None and s.fix.target:
+                images.setdefault(key, {}).setdefault(v.id, set()).add(s.fix.target)
+    with_fix = _fixable([s for s in found if not s.error])
+    counts = dict.fromkeys(FIX_CHOICES, 0)
     rows: list[Row] = []
     keys: list[str] = []
     worst_first = sorted(
@@ -1688,15 +1831,33 @@ def cve_table(
     )
     for (package, installed), vs in worst_first:
         unique = {v.id: v for v in sorted(vs, key=lambda v: (v.severity, v.score or 0))}
-        ordered = sorted(unique.values(), key=lambda v: (v.severity, v.score or 0), reverse=True)
-        fixed = sorted({v.fixed for v in ordered if v.fixed})
+        everything = sorted(unique.values(), key=lambda v: (v.severity, v.score or 0), reverse=True)
+        parts = {
+            "fixable": [v for v in everything if v.id in with_fix],
+            "nofix": [v for v in everything if v.id not in with_fix],
+            "all": everything,
+        }
+        for k, part in parts.items():
+            counts[k] += bool(part)
+        ordered = parts[fix]
+        if not ordered:
+            continue
+        by_image = images.get((package, installed), {})
+        versions = sorted({v.fixed for v in ordered if v.fixed})
+        fixed = versions + sorted(
+            {i for v in ordered if not v.fixed for i in by_image.get(v.id, ())}
+        )
         kind = next((v.kind for v in ordered if v.kind), "")
         in_ = ", ".join(sorted(users[(package, installed)]))
         rows.append(
             [
-                Cell(text=package, below=f"{kind} · in {in_}" if kind else f"in {in_}"),
-                installed,
-                ", ".join(fixed)[:200] if fixed else Cell(text="no fix yet", muted=True),
+                # The version below the package, in grey, with its kind and where it is.
+                Cell(
+                    text=package, below=" · ".join(x for x in (installed, kind, f"in {in_}") if x)
+                ),
+                Links(links=[Link(text=f) for f in fixed])
+                if fixed
+                else Cell(text="no fix yet", muted=True),
                 Links(
                     links=[_vulnerability_link(v) for v in ordered], sort=float(ordered[0].severity)
                 ),
@@ -1705,29 +1866,48 @@ def cve_table(
         keys.append(f"{package} {installed}")
     errors = [s for s in found if s.error]
     at = min(s.at for s in found)
+    then = f"; next scan {_next(next_scan, now)}" if next_scan else ""
     blocks: list[Block] = [
         Text(
-            text=f"In the images of the project's containers, with their dependencies: "
+            text=f"In the images of {chosen if chosen else 'the project'}'s containers, "
+            "including their dependencies: "
             f"{_counted([v for s in found for v in s.found]) or 'none'}. Scanned "
-            f"{when(at)}{f'; next scan: {next_scan}' if next_scan else ''}.",
+            f"{relative(at, now)} ago{then}.",
             hint=True,
         ),
         *[Text(text=f"{s.image} could not be scanned: {s.error}", status=WARNING) for s in errors],
         *[Text(text=_fix_line(s), hint=not s.fixable()) for s in found if _fix_line(s)],
     ]
-    if rows:
+    if packages:
         blocks.append(
             Table(
-                columns=["Package", "Version", "Package fixed in", "CVEs"],
-                fixed=["Version"],
+                columns=["Package", "Package fixed in", "CVEs"],
                 lines=2,
                 rows=rows,
                 keys=keys,
                 search=True,
                 page_size=10,
+                note=only,
+                empty="No CVE here that a newer image fixes."
+                if fix == "fixable"
+                else "No CVE here without a fix."
+                if fix == "nofix"
+                else "No CVEs.",
                 tools=[scan_button(host, project)],  # next to the search
+                filters=[
+                    InputField(
+                        name=FIX,
+                        label="Show",
+                        type=FieldType.SELECT,
+                        choices={k: f"{v} ({counts[k]})" for k, v in FIX_CHOICES.items()},
+                        default=fix,
+                        buttons=True,
+                    )
+                ],
             )
         )
     else:
-        blocks.append(now)
+        if only:
+            blocks.append(Text(text=only, hint=True))
+        blocks.append(button)
     return blocks

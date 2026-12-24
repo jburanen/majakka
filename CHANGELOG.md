@@ -10,6 +10,34 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.1.90] - 2026-12-23
+
+- **[modular:docker]** 0.1.13: after pulling new images and recreating the containers of a project, or of every
+  project of a host, Majakka scans them for CVEs in a job of its own (the project's images, or the whole host), so
+  the CVE columns are right at once. Only if the pull worked and the host is scanned.
+- **[modular:docker]** Services on the page of a project: the start order only if a service depends on another; the
+  table looks like Containers (state, name with its image, Exposed ports, CVEs, host, row buttons, selection),
+  with Mounts, Variables and Restart hidden at first; a click on a service shows only it in CVEs and Best practice;
+  the networks, volumes and secrets are counts with their names, below the table.
+- **[core]** Plugin API 7.22: `WidgetSpec.page`, a widget about one of the plugin's pages, only on that page and
+  given what follows "?" in its address through the new `Plugin.widget_view()`; `WidgetValue.total`, shown as
+  "2 of 3"; the cell symbol `list`, for layout that is not urgent; `Form.inline`, one field with its button beside it;
+  `PanelSpec.hide_tools`, the row with the search of its tables hidden at first.
+- **[modular:docker]** The page of a project has three widgets at first: Running, CVEs and Fixable CVEs. Project
+  settings, now Project Controls, no longer shows those numbers, and has its buttons in one row below its title,
+  and a shorter name field with Update beside it in place of Update and Update and Restart. Best practice marks a
+  matter of layout with a grey list, not a green check.
+- **[modular:docker]** CVEs on the page of a project: **Fixable**, **No fix** and **All** buttons, at first Fixable
+  (the CVEs that a newer image fixes); the version below the package; "N more" in Package fixed in, which names the newer image, such as nginx:1.27.4, for a fixable CVE without a
+  fixed version; when it was
+  scanned and the next scan as rounded times ("3 hours ago", "in 4 days"). Variables is now "Variables in .env file",
+  with a search hidden at first; so is the search of Running vs compose file, with Show what is the same beside it.
+  Services has a search, left of its buttons.
+- **[core]** Column groups keep their lines when the column next to them is hidden, such as the line after CVEs in
+  Docker's Services, whose next columns are hidden at first.
+- **[core]** `Links.fit`: a list folded because the table was too wide shows as many as fit in its column before
+  "N more", not only the first. In Docker's Containers, Exposed ports uses the room of its column.
+
 ## [0.1.89] - 2026-12-23
 
 - **[core]** Jobs: buttons after the search show the jobs of the last 1d, 7d, 30d or 120d, or Show All. The table,

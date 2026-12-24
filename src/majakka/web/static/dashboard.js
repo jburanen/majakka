@@ -176,6 +176,24 @@
         if (wrap.scrollWidth <= wrap.clientWidth + 1) break;
         fold(box, items, box.querySelector(":scope > .links-toggle"), Number(box.dataset.shown || 1));
       }
+      // Then each folded list shows again as many as fit on its line, with "N more" after them,
+      // as long as the table gets no wider: the room that the column has is used.
+      const room = Math.max(wrap.scrollWidth, wrap.clientWidth) + 1;
+      for (const [box, items] of sized) {
+        const toggle = box.querySelector(":scope > .links-toggle");
+        let shown = items.filter((item) => !item.hidden).length;
+        while (!toggle.hidden && shown < items.length) {
+          items[shown].hidden = false;
+          if (shown + 1 === items.length) toggle.hidden = true;
+          else toggle.textContent = `${items.length - shown - 1} more`;
+          if (wrap.scrollWidth > room) {
+            items[shown].hidden = true;
+            [toggle.hidden, toggle.textContent] = [false, `${items.length - shown} more`];
+            break;
+          }
+          shown += 1;
+        }
+      }
     }
   };
   grid.addEventListener("click", (e) => {
@@ -1393,13 +1411,18 @@
       try {
         // Where it is: on the Jobs page and those of plugins, the job widgets of core count the
         // jobs of the time the user chose on the Jobs page, and on those of plugins, of that plugin.
-        const query = strip?.dataset.page ? `?${new URLSearchParams({ page: strip.dataset.page })}` : "";
+        // And what follows "?" in the address of the page, for a widget about it (WidgetSpec.page).
+        const params = new URLSearchParams(strip?.dataset.query || "");
+        if (strip?.dataset.page) params.set("page", strip.dataset.page);
+        const query = params.size ? `?${params}` : "";
         const response = await fetch(`/dashboard/widgets/${widget.dataset.widget}${query}`);
         if (response.redirected) return; // signed out
         const got = await response.json();
         widget.classList.toggle("failed", !response.ok);
         if (response.ok) {
-          value.textContent = got.value.toLocaleString();
+          value.textContent = got.total == null
+            ? got.value.toLocaleString()
+            : `${got.value.toLocaleString()} of ${got.total.toLocaleString()}`;
           value.removeAttribute("title");
           if (got.href) title.href = got.href;
           else title.removeAttribute("href");

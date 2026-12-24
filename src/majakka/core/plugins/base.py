@@ -43,7 +43,7 @@ if TYPE_CHECKING:
 # Bump the major number on any breaking change to the plugin-facing API
 # (this package except manager.py, core/models.py, and PluginContext),
 # and the minor number when something is added.
-PLUGIN_API_VERSION = "7.21"
+PLUGIN_API_VERSION = "7.22"
 
 
 class PluginTier(StrEnum):
@@ -133,6 +133,9 @@ class PluginManifest(BaseModel):
             raise ValueError("panel ids must be unique within a plugin")
         if len({w.id for w in self.widgets}) != len(self.widgets):
             raise ValueError("widget ids must be unique within a plugin")
+        pages = {p.id for p in self.pages}
+        if any(w.page and w.page not in pages for w in self.widgets):
+            raise ValueError("a widget's page must be one of the plugin's pages")
         if len({k.id for k in self.os_types}) != len(self.os_types):
             raise ValueError("OS type ids must be unique within a plugin")
         if self.enriches and not self.uses_hosts:
@@ -344,6 +347,12 @@ class Plugin:
         """The number of one of the widgets declared in the manifest. Called when a page with it
         loads, and every WidgetSpec.refresh_seconds: return quickly, from what the plugin has."""
         raise NotImplementedError
+
+    async def widget_view(self, widget_id: str, view: dict[str, str]) -> WidgetValue:
+        """Like widget_value(), for a widget with WidgetSpec.page: implement this one instead.
+        ``view`` is what follows "?" in the address of the page, such as which project it is
+        about. It comes from the browser: check it. Since plugin API 7.22."""
+        return await self.widget_value(widget_id)
 
     async def panel_view(self, panel_id: str, view: dict[str, str]) -> PanelContent:
         """Like panel(), for panels with ``Filters``: implement this one instead.
