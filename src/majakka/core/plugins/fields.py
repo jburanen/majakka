@@ -52,6 +52,9 @@ class InputField(BaseModel):
     # Only for PluginManifest.settings: where it is on the settings page of the plugin. Empty: in
     # "General".
     category: str = Field(default="", max_length=40)
+    # Only for PluginManifest.settings (since plugin API 7.23): the group in its category, a box
+    # with this title around the settings of the group. Empty: the box has the category's title.
+    group: str = Field(default="", max_length=40)
     # Only for PluginManifest.settings, TEXT and NUMBER: links next to the field that fill it in,
     # as label -> value: {"1m": 60, "1h": 3600}.
     presets: dict[str, str | int] = Field(default_factory=dict)

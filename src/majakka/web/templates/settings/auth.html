@@ -2,22 +2,22 @@
 {% from "_tables.html" import table_head with context %}
 {% block title %}Authentication · Majakka{% endblock %}
 {% block content %}
-<section class="card">
-  <h2>Sessions</h2>
-  <form method="post" action="/settings/auth/session">
-    <input type="hidden" name="csrf" value="{{ csrf }}">
+<form method="post" action="/settings/auth/session" id="settings-form">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <fieldset>
+    <legend>Sessions</legend>
+    <p class="help hint">How long a sign-in lasts.</p>
     <div class="setting">
       <div><label for="f-hours">Session length</label>
         <p class="help" id="h-hours">Hours until people sign in again. Directory group changes apply then. A shorter time
           also ends sessions that are already older.</p></div>
       <input id="f-hours" type="number" name="session_hours" min="1" max="{{ max_hours }}" value="{{ session_hours }}" required aria-describedby="h-hours">
     </div>
-    <p class="actions"><button type="submit">Save</button></p>
-  </form>
-</section>
-<section class="card">
-  <h2>Login methods</h2>
-  <p class="help">Password sign-ins try local accounts first, then each enabled LDAP directory in order.
+  </fieldset>
+</form>
+<fieldset>
+  <legend>Login methods</legend>
+  <p class="help hint">Password sign-ins try local accounts first, then each enabled LDAP directory in order.
     OIDC and SAML appear as buttons on the sign-in page.</p>
   {% if providers %}
   <div class="table-wrap">{{ table_head('login-methods', ['Name', 'Type', 'Status', 'Read-only groups', 'Read-write groups']) }}
@@ -39,11 +39,11 @@
   <p class="warn">No login methods yet. Local accounts are the only way in.</p>
   {% endif %}
   <p><a class="button" href="/settings/auth/add">Add a login method</a></p>
-</section>
+</fieldset>
 
-<section class="card">
-  <h2>Local accounts</h2>
-  <p class="help">A fallback for labs without a directory, plus break-glass access when the directory
+<fieldset>
+  <legend>Local accounts</legend>
+  <p class="help hint">A fallback for labs without a directory, plus break-glass access when the directory
     or identity provider is down. At least one enabled read-write break-glass account always remains.</p>
   <div class="table-wrap">{{ table_head('local-accounts', ['Username', 'Name', 'Role', 'Flags', 'Last sign-in'], sort='+Username') }}
     <tbody>
@@ -73,18 +73,17 @@
       <button type="submit">Add account</button>
     </form>
   </details>
+</fieldset>
 
-  <form method="post" action="/settings/auth/local-mode" class="local-mode">
-    <input type="hidden" name="csrf" value="{{ csrf }}">
-    <fieldset>
-      <legend>Local sign-in</legend>
-      <label><input type="radio" name="mode" value="enabled" {% if local_mode == 'enabled' %}checked{% endif %}>
-        All local accounts can sign in</label>
-      <label><input type="radio" name="mode" value="break_glass_only" {% if local_mode == 'break_glass_only' %}checked{% endif %}
-        {% if not has_external %}disabled{% endif %}>
-        Only break-glass accounts (recommended once a login method is enabled)</label>
-      <button type="submit" class="secondary">Save</button>
-    </fieldset>
-  </form>
-</section>
+{# Part of settings-form, so that the Save below is about it too. #}
+<fieldset>
+  <legend>Local sign-in</legend>
+  <p class="help hint">Which local accounts may sign in.</p>
+  <label><input type="radio" name="mode" value="enabled" form="settings-form" {% if local_mode == 'enabled' %}checked{% endif %}>
+    All local accounts can sign in</label>
+  <label><input type="radio" name="mode" value="break_glass_only" form="settings-form" {% if local_mode == 'break_glass_only' %}checked{% endif %}
+    {% if not has_external %}disabled{% endif %}>
+    Only break-glass accounts (recommended once a login method is enabled)</label>
+</fieldset>
 {% endblock %}
+{% block settings_foot %}<p class="actions settings-foot"><button type="submit" form="settings-form">Save</button> <a href="/settings/auth">Cancel</a></p>{% endblock %}

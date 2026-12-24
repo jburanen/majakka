@@ -1,18 +1,20 @@
 {% extends "settings/_layout.html" %}
 {% from "_icons.html" import icon %}
 {% block section %}
-<form method="post" action="/settings/personalization">
+<form method="post" action="/settings/personalization" id="settings-form">
   <input type="hidden" name="csrf" value="{{ csrf }}">
+  <fieldset>
+  <legend>Look</legend>
+  <p class="help hint">How Majakka looks for you. Others keep their own, or the default.</p>
   <div class="setting">
-    <div><span class="label" id="l-mode">Dark or light</span>
-      <p class="help">For you only.</p></div>
+    <div><span class="label" id="l-mode">Dark or light</span></div>
     <div class="choices" role="radiogroup" aria-labelledby="l-mode">
       {% for value, label in modes.items() %}<label><input type="radio" name="mode" value="{{ value }}"{% if value == mode %} checked{% endif %}> {{ label }}</label>{% endfor %}
     </div>
   </div>
   <div class="setting">
     <div><span class="label" id="l-accent">Theme colour</span>
-      <p class="help" id="h-accent">For buttons, links and names, for you only. Click one, or enter any color as hex, such as <code>#e07a5f</code>. On light pages it is shown a little darker, so that text in it can be read.</p></div>
+      <p class="help" id="h-accent">For buttons, links and names. Click one, or enter any color as hex, such as <code>#e07a5f</code>. On light pages it is shown a little darker, so that text in it can be read.</p></div>
     {% set own = accent not in accents %}
     <div class="swatches" role="radiogroup" aria-labelledby="l-accent" aria-describedby="h-accent">
       {% for value, label in accents.items() %}<label class="swatch" title="{{ label }} ({{ value }})"><input type="radio" name="accent" value="{{ value }}"{% if value == accent %} checked{% endif %} aria-label="{{ label }}"><span style="background: {{ value }}"></span></label>{% endfor %}
@@ -20,9 +22,11 @@
         <input type="text" name="accent_own" value="{{ accent if own else '' }}" maxlength="7" placeholder="#rrggbb" autocomplete="off" spellcheck="false" aria-label="Theme colour as hex"></label>
     </div>
   </div>
-  <p class="actions"><button type="submit">Save</button>
-    {%- if principal.can_write() %}
-    <button type="submit" name="default" value="1" class="secondary" title="Users who have not chosen their own get these: now {{ default.mode }}, {{ default.accent }}">Make these the default for all users</button>
-    {%- endif %}</p>
+  </fieldset>
 </form>
+{% endblock %}
+{% block settings_foot %}
+<p class="actions settings-foot"><button type="submit" form="settings-form">Save</button>
+  {% if principal.can_write() %}<button type="submit" form="settings-form" name="default" value="1" class="secondary" title="Users who have not chosen their own get these: now {{ default.mode }}, {{ default.accent }}">Make these the default for all users</button>{% endif %}
+  <a href="/settings/personalization">Cancel</a></p>
 {% endblock %}

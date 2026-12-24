@@ -284,9 +284,11 @@ async def _settings_page(
     if found is None:
         raise HTTPException(404, "plugin not found")
     loaded = rt.plugins.plugins.get(plugin_id)
-    categories: dict[str, list[InputField]] = {}
+    # Category -> group -> its settings. A setting without a group is in one named as its category.
+    categories: dict[str, dict[str, list[InputField]]] = {}
     for f in found.manifest.settings if loaded else ():
-        categories.setdefault(f.category or "General", []).append(f)
+        category = f.category or "General"
+        categories.setdefault(category, {}).setdefault(f.group or category, []).append(f)
     return await render(
         request,
         "plugin.html",

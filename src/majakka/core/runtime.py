@@ -172,7 +172,7 @@ class Runtime:
         )
         options = PluginOptions(db, audit, plugins, plugin_vault)
         inventory = InventoryService(plugins, db, audit, secrets)
-        pings = PingMonitor(inventory)
+        pings = PingMonitor(inventory, interval=lambda: system.ping_interval)
         host_use = HostUse(db, audit, plugins, inventory)
         inventory.on_change = pings.check_soon
         access = AccessMonitor(db, inventory, transports, activity)
@@ -207,6 +207,7 @@ class Runtime:
         system = SystemSettings(db, audit, settings)
         host_refresh = HostRefresh(system, access)
         system.on_reschedule = host_refresh.rescheduled
+        system.on_ping_change = pings.check_soon
         plugin_refresh = PluginRefresh(db, audit, plugins, host_use, inventory, jobs, system)
         host_refresh.after = plugin_refresh.with_hosts
         domains = DomainAccounts(inventory, access, transports, secrets)

@@ -43,7 +43,7 @@
     {% if spec.type.value == 'ldap' %}
     <fieldset>
       <legend>Discover</legend>
-      <p class="help">Enter your domain to find its domain controllers in DNS, or a server URI.
+      <p class="help hint">Enter your domain to find its domain controllers in DNS, or a server URI.
         Majakka reads the base DN and checks LDAPS and StartTLS, then fills in the fields below
         for you to review. Nothing is saved until you press Save.</p>
       <div class="field"><label for="f-dt">Domain or server</label>
@@ -65,7 +65,7 @@
 
     <fieldset class="fields">
       <legend>Role mapping</legend>
-      <p class="help">One group per line. A user in groups for both roles gets <strong>read-write</strong>
+      <p class="help hint">One group per line. A user in groups for both roles gets <strong>read-write</strong>
         (the higher role wins). Users in neither cannot sign in.
         {% if spec.type.value == 'ldap' %}Use the group's name (CN) or full DN.{% endif %}</p>
       <div class="field lines"><label for="f-ro">Read-only groups</label>
@@ -77,7 +77,7 @@
     {% if spec.type.value == 'ldap' %}
     <fieldset>
       <legend>Test</legend>
-      <p class="help">Checks the connection with the values above (unsaved changes included).
+      <p class="help hint">Checks the connection with the values above (unsaved changes included).
         Optionally look up a user to see their groups and resulting role.</p>
       <div class="field"><label for="f-tu">Username to look up</label>
         <input id="f-tu" name="test_username" autocomplete="off"></div>

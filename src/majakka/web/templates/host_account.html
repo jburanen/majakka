@@ -59,7 +59,8 @@
       </div>
     </fieldset>
     <fieldset>
-      <legend>Temporary administrator login <small>Used once, never stored.</small></legend>
+      <legend>Temporary administrator login</legend>
+      <p class="help hint">Used once, never stored.</p>
       {% if not linux %}<p class="help" data-show-when='{"kind": "domain"}'>Gives the domain account access to this machine. Leave it empty if the account has that
         already, such as by a Group Policy.</p>{% endif %}
       <div class="fields">

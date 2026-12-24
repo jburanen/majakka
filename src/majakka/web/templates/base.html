@@ -102,7 +102,9 @@
     <div class="settings-body">
     {% endif %}
     {% block content %}{% endblock %}
-    {% if settings_section %}</div></div>{% endif %}
+    {% if settings_section %}</div>
+    {#- Design standard: Save and Cancel in a bar across the bottom of the card, as settings-foot. #}
+    {% block settings_foot %}{% endblock %}</div>{% endif %}
   </main>
   {% if principal %}
   {# The columns of a table, see _tables.html. majakka.js fills it. #}

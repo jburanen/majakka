@@ -51,6 +51,9 @@
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <section id="general">
       <h2>General</h2>
+      <fieldset>
+      <legend>Host</legend>
+      <p class="help hint">What Majakka calls this host, where it reaches it, the OS type, which decides the settings under Login, and whether Majakka pings it to show that it is up.</p>
       <div class="fields">
       <div class="field"><label for="f-name">Name <span class="req">*</span></label>
         <input id="f-name" type="text" name="name" value="{{ v.name }}" placeholder="web01" required>
@@ -62,25 +65,41 @@
           {% if v.os_type not in os_types %}<option value="">Choose an OS type</option>{% endif %}
           {% for k in os_types.values() %}<option value="{{ k.id }}" {% if k.id == v.os_type %}selected{% endif %}>{{ k.label }}</option>{% endfor %}
         </select></div>
+      {% set every = {60: 'every minute', 300: 'every 5 minutes', 3600: 'every hour'} %}
+      <div class="field"><span class="label" id="l-ping">Ping this host <span class="req">*</span></span>
+        <div class="segmented" role="radiogroup" aria-labelledby="l-ping" aria-describedby="h-ping">
+          <label><input type="radio" name="ping" value="yes" required {% if v.ping == 'yes' %}checked{% endif %}>Ping</label>
+          <label><input type="radio" name="ping" value="no" {% if v.ping == 'no' %}checked{% endif %}>Don't ping</label>
+        </div>
+        <p class="help" id="h-ping">{% if brand.ping_interval %}{{ every[brand.ping_interval] | capitalize }}, as set in{% else %}Pinging is disabled for all hosts in{% endif %}
+          {% if principal.can_write() %}<a href="/settings/general">Settings &rsaquo; General</a>{% else %}Settings &rsaquo; General{% endif %}.</p></div>
+      </div>
+      </fieldset>
+      <fieldset>
+      <legend>Metadata</legend>
+      <p class="help hint">To find and sort hosts. Plugins can claim hosts by their tags.</p>
+      {% set place = read_location(v.location) %}
+      <div class="fields">
+      <div>
       <div class="field"><label for="f-tags">Tags</label>
         <input id="f-tags" type="text" name="tags" value="{{ v.tags }}" placeholder="lab, web"></div>
       <div class="field"><label for="f-location">Physical location</label>
         <input id="f-location" type="text" name="location" value="{{ v.location }}" maxlength="200" placeholder="Springfield, IL" autocomplete="off" aria-describedby="h-location">
         <p class="help" id="h-location">Optional, any text. Recognised: <code>City, ST</code>, latitude and longitude (<code>39.78, -89.65</code>), an airport code (<code>SPI</code>) or a plus code (<code>86GG+XX</code>).
-          {%- set place = read_location(v.location) %}{% if place %} This one: <strong>{{ place.label | lower }}</strong>.{% endif %}</p></div>
-      <div class="field" role="radiogroup" aria-labelledby="l-ping"><span class="label" id="l-ping">Ping every minute <span class="req">*</span></span>
-        <div class="inline">
-          <label><input type="radio" name="ping" value="yes" required {% if v.ping == 'yes' %}checked{% endif %}> Yes</label>
-          <label><input type="radio" name="ping" value="no" {% if v.ping == 'no' %}checked{% endif %}> No</label>
-        </div></div>
+          {%- if place %} This one: <strong>{{ place.label | lower }}</strong>.{% endif %}</p></div>
       </div>
+      {# The map of a location that can be on one goes here (not free text). For now a placeholder. #}
+      <div class="location-map">{% if place and place.kind.name != 'TEXT' %}<div class="map-placeholder" role="img" aria-label="Map of {{ place.text }}">Map of {{ place.text }}</div>{% endif %}</div>
+      </div>
+      </fieldset>
     </section>
     <section id="login">
       <h2>Login</h2>
       <p class="help">How Majakka signs in, with the settings of the OS type under General.</p>
     {% for k in os_types.values() if k.fields %}
     <fieldset data-os-type="{{ k.id }}">
-      <legend>{{ k.label }} settings{% if k.description %} <small>{{ k.description }}</small>{% endif %}</legend>
+      <legend>{{ k.label }} settings</legend>
+      {% if k.description %}<p class="help hint">{{ k.description }}</p>{% endif %}
       {% if k.service_account and needs_credentials %}
       <div class="inline" role="radiogroup" aria-label="Account">
         <label><input type="radio" name="{{ k.id }}.credentials" value="now" {% if not v.later %}checked{% endif %}> Use an existing account</label>
@@ -106,16 +125,17 @@
     {% if users %}
     <section id="plugins">
       <h2>Plugins</h2>
-      <div class="fields">
-      <div class="field wide" role="group" aria-labelledby="l-plugins"><span class="label" id="l-plugins">Plugins that may use this host</span>
+      <fieldset>
+      <legend>Plugins that may use this host</legend>
+      <p class="help hint">Tick them one by one. Those that claim the host by its tags or OS type are ticked already.</p>
         {# majakka.js ticks those that claim the host by its tags or OS type, and says so. #}
         <div class="pick-list" id="plugin-list">
           {% for id, (name, tag, types) in users.items() %}
           <label data-claims="{{ tag }}" data-claims-types="{{ types | join(' ') }}"><input type="checkbox" name="plugins" value="{{ id }}" {% if id in v.plugins %}checked{% endif %}><span>{{ name }}</span>
             {% if tag or types %}<small class="muted">claims hosts with the {% if types %}OS type {% for t in types %}{{ os_types[t].label if t in os_types else t }}{{ ', ' if not loop.last }}{% endfor %}{% endif %}{% if tag and types %} or the {% endif %}{% if tag %}tag <code>{{ tag }}</code>{% endif %}</small>{% endif %}</label>
           {% endfor %}
-        </div></div>
-      </div>
+        </div>
+      </fieldset>
     </section>
     {% endif %}
   </form>
