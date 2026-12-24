@@ -1352,7 +1352,8 @@
     const panel = e.target.closest(".panel");
     if (!panel || e.button !== 0) return;
     // While customizing, the whole title moves the panel.
-    if (e.target.closest(editing ? ".panel-head" : ".panel-move") && !e.target.closest(".panel-remove")) {
+    const title = editing && e.target.closest(".panel-head") && !e.target.closest("button, a");
+    if (e.target.closest(".panel-move") || title) {
       follow(e, panel, "dragging", dragging(panel), () => saveOrder());
     }
   });
