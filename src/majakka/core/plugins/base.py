@@ -43,7 +43,7 @@ if TYPE_CHECKING:
 # Bump the major number on any breaking change to the plugin-facing API
 # (this package except manager.py, core/models.py, and PluginContext),
 # and the minor number when something is added.
-PLUGIN_API_VERSION = "7.22"
+PLUGIN_API_VERSION = "7.23"
 
 
 class PluginTier(StrEnum):
@@ -94,6 +94,8 @@ class PluginManifest(BaseModel):
     # the secrets among them, such as an API key, with ctx.secret(). Those are kept encrypted, and
     # only this plugin can read them. They cannot be SSH keys.
     settings: list[InputField] = Field(default_factory=list)
+    # What each group of settings is for, by its title (since 7.23): shown below the title.
+    group_help: dict[str, str] = Field(default_factory=dict)
     # Dashboard panels this plugin offers; leave empty for none.
     panels: list[PanelSpec] = Field(default_factory=list)
     # Numbers for the title bar of pages, see WidgetSpec; leave empty for none.
@@ -129,6 +131,11 @@ class PluginManifest(BaseModel):
             raise ValueError("settings cannot be SSH keys: use the credentials of the host")
         if any(f.when for f in self.settings):
             raise ValueError("settings cannot use 'when'")
+        groups = {f.group or f.category or "General" for f in self.settings}
+        if unknown := set(self.group_help) - groups:
+            raise ValueError(f"group_help has groups that no setting is in: {sorted(unknown)}")
+        if any(len(text) > 300 for text in self.group_help.values()):
+            raise ValueError("group_help: at most 300 characters for each group")
         if len({p.id for p in self.panels}) != len(self.panels):
             raise ValueError("panel ids must be unique within a plugin")
         if len({w.id for w in self.widgets}) != len(self.widgets):

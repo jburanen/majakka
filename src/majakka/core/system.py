@@ -1,5 +1,5 @@
 """General settings edited on the Settings page: title, session length, log level, when the
-hosts are refreshed, and the look of Majakka for all users."""
+hosts are refreshed and pinged, and the look of Majakka for all users."""
 
 from __future__ import annotations
 
@@ -29,6 +29,10 @@ TITLE_KEY = "title"
 SUBTITLE_KEY = "subtitle"
 REFRESH_KEY = "host_refresh"
 ZONE_KEY = "time_zone"
+PING_KEY = "ping_interval"
+# Seconds between pings of the hosts that ask for them, and how the choice is shown. 0: none.
+PING_INTERVALS = {60: "1m", 300: "5m", 3600: "1h", 0: "Disabled for all hosts"}
+DEFAULT_PING = 60
 MODE_KEY = "theme"  # dark or light
 ACCENT_KEY = "accent"  # the theme colour, as #rrggbb
 MODES = {"dark": "Dark", "light": "Light"}
@@ -85,9 +89,11 @@ class SystemSettings:
         self.own_subtitle = ""
         self.host_refresh = DEFAULT_CRON  # crontab, in time_zone
         self.time_zone = DEFAULT_ZONE
+        self.ping_interval = DEFAULT_PING  # seconds, 0: no host is pinged
         self.mode = DEFAULT_MODE
         self.accent = DEFAULT_ACCENT
         self.on_reschedule: Callable[[], None] = lambda: None
+        self.on_ping_change: Callable[[], None] = lambda: None
 
     @property
     def title(self) -> str:
@@ -185,6 +191,8 @@ class SystemSettings:
         self.own_subtitle = str(await self._db.get_setting(SUBTITLE_KEY, ""))
         self.host_refresh = await self._checked(REFRESH_KEY, DEFAULT_CRON, check_cron)
         self.time_zone = await self._checked(ZONE_KEY, DEFAULT_ZONE, check_zone)
+        ping = await self._checked(PING_KEY, str(DEFAULT_PING), lambda v: str(check_ping(v)))
+        self.ping_interval = int(ping)
         self.mode = await self._checked(MODE_KEY, DEFAULT_MODE, check_mode)
         self.accent = await self._checked(ACCENT_KEY, DEFAULT_ACCENT, check_accent)
 
@@ -204,6 +212,7 @@ class SystemSettings:
         subtitle: str = "",
         host_refresh: str = "",
         time_zone: str = "",
+        ping_interval: int | str = DEFAULT_PING,
     ) -> None:
         """Takes effect at once, for existing sessions too. What is empty gets its default."""
         title, subtitle = _line("title", title), _line("subtitle", subtitle)
@@ -213,6 +222,7 @@ class SystemSettings:
             raise ValueError("Choose a log level from the list.")
         host_refresh = check_cron(host_refresh if host_refresh.strip() else DEFAULT_CRON)
         time_zone = check_zone(time_zone or DEFAULT_ZONE)
+        ping_interval = check_ping(ping_interval)
         old_hours, old_level = self.session_hours, self.log_level
         await self._db.set_setting(SESSION_KEY, session_hours)
         await self._db.set_setting(LOG_KEY, log_level)
@@ -220,6 +230,16 @@ class SystemSettings:
         await self._db.set_setting(SUBTITLE_KEY, subtitle)
         await self._db.set_setting(REFRESH_KEY, host_refresh)
         await self._db.set_setting(ZONE_KEY, time_zone)
+        await self._db.set_setting(PING_KEY, ping_interval)
+        old_ping, self.ping_interval = self.ping_interval, ping_interval
+        if ping_interval != old_ping:
+            self.on_ping_change()
+            await self._audit.record(
+                "settings.edit",
+                "Host ping interval",
+                old=PING_INTERVALS[old_ping],
+                new=PING_INTERVALS[ping_interval],
+            )
         old_refresh, old_zone = self.host_refresh, self.time_zone
         self.host_refresh, self.time_zone = host_refresh, time_zone
         if (host_refresh, time_zone) != (old_refresh, old_zone):
@@ -242,6 +262,17 @@ class SystemSettings:
         ):
             if new != old:
                 await self._audit.record("settings.edit", name, old=old, new=new)
+
+
+def check_ping(value: int | str) -> int:
+    """Seconds between pings, one of PING_INTERVALS. Raises ValueError."""
+    try:
+        seconds = int(value)
+    except (TypeError, ValueError):
+        seconds = -1
+    if seconds not in PING_INTERVALS:
+        raise ValueError("Choose how often to ping the hosts.")
+    return seconds
 
 
 def check_mode(value: str) -> str:

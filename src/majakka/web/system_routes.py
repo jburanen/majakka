@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
 from majakka.core.auth.models import Principal, Role
+from majakka.core.auth.service import AuthError, LocalAuthMode
 from majakka.core.inventory import HostError
 from majakka.core.logbook import MAX_RETENTION_DAYS
 from majakka.core.proxies import ProxyMode
@@ -20,6 +21,7 @@ from majakka.core.system import (
     DEFAULT_TITLE,
     MAX_TITLE,
     MODES,
+    PING_INTERVALS,
     Look,
     check_accent,
     check_mode,
@@ -77,6 +79,7 @@ async def _save_system(rt: Runtime, **changes: Any) -> None:
         "subtitle": system.own_subtitle,
         "host_refresh": system.host_refresh,
         "time_zone": system.time_zone,
+        "ping_interval": system.ping_interval,
     }
     await system.save(**(now | changes))
 
@@ -95,11 +98,12 @@ async def _general(request: Request, values: dict[str, str], error: str = "") ->
         min_minutes=MIN_MINUTES,
         next_refresh=_rt(request).system.next_host_refresh(),
         time_zones=time_zones(),
+        ping_intervals=PING_INTERVALS,
         icons=sorted(_rt(request).my_icons.all().items()),
     )
 
 
-GENERAL = ("title", "subtitle", "host_refresh", "time_zone")
+GENERAL = ("title", "subtitle", "host_refresh", "time_zone", "ping_interval")
 
 
 @router.get("/settings/general", response_class=HTMLResponse)
@@ -112,6 +116,7 @@ async def general(request: Request, _: Writer) -> Response:
             "subtitle": system.own_subtitle,
             "host_refresh": system.host_refresh,
             "time_zone": system.time_zone,
+            "ping_interval": str(system.ping_interval),
         },
     )
 
@@ -121,6 +126,8 @@ async def save_general(request: Request, _: Writer) -> Response:
     await verify_csrf(request)
     form = await request.form()
     values = {name: str(form.get(name, "")) for name in GENERAL}
+    # The buttons always send one. Without: as it is.
+    values["ping_interval"] = values["ping_interval"] or str(_rt(request).system.ping_interval)
     try:
         await _save_system(_rt(request), **values)
     except ValueError as exc:
@@ -233,14 +240,18 @@ async def save_logging(request: Request, _: Writer) -> Response:
 # ------------------------------------------------------------------ session length
 @router.post("/settings/auth/session")
 async def save_session(request: Request, _: Writer) -> Response:
-    """On the Authentication page, see pages.py."""
+    """The Save of the Authentication page, see pages.py: the session length, and which local
+    accounts may sign in."""
     await verify_csrf(request)
     form = await request.form()
+    rt = _rt(request)
     hours = _number(str(form.get("session_hours", "")), 0)  # which is refused by save()
     try:
-        await _save_system(_rt(request), session_hours=hours)
-        flash(request, "Session length saved.", "success")
-    except ValueError as exc:
+        await _save_system(rt, session_hours=hours)
+        if mode := form.get("mode"):
+            await rt.auth.set_local_auth_mode(LocalAuthMode(str(mode)))
+        flash(request, "Settings saved.", "success")
+    except (AuthError, ValueError) as exc:
         flash(request, str(exc), "error")
     return RedirectResponse("/settings/auth", 303)
 

@@ -419,6 +419,10 @@ def test_ping_health(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> Non
     monkeypatch.setattr(ping_module, "ping", refused)
     assert check()["up"]["state"] == "unavailable"
     assert 'title="Majakka is not allowed to ping: no permission. Checked ' in c.get("/hosts").text
+    assert "Every minute, as set in" in c.get("/hosts/up/edit").text
+    rt.system.ping_interval = 0  # disabled for all hosts in the settings
+    assert check() == {"t1": None, "up": None, "down": None}
+    assert "Pinging is disabled for all hosts in" in c.get("/hosts/up/edit").text
 
 
 def _icmp_allowed() -> bool:

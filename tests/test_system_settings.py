@@ -29,7 +29,7 @@ def _save(c: TestClient, hours: str, level: str = "INFO") -> Any:
     """Session length is on the Authentication page, the log level on Logging."""
     csrf = csrf_from(c, "/settings/auth")
     session = c.post("/settings/auth/session", data={"session_hours": hours, "csrf": csrf})
-    if "Session length saved." not in session.text:
+    if "Settings saved." not in session.text:
         return session
     return c.post("/settings/logging", data={"log_level": level, "csrf": csrf})
 
@@ -104,10 +104,29 @@ def test_title_and_subtitle(client: TestClient, settings: Settings) -> None:
     assert default in save("", "").text
 
 
+def test_host_ping_interval(client: TestClient, settings: Settings) -> None:
+    c = client
+    assert 'name="ping_interval" value="60" checked>1m' in c.get("/settings/general").text
+
+    def save(interval: str) -> Any:
+        data = {"ping_interval": interval, "csrf": csrf_from(c, "/settings/general")}
+        return c.post("/settings/general", data=data)
+
+    assert 'value="300" checked>5m' in save("300").text
+    assert save("7").status_code == 400 and _system(c).ping_interval == 300
+    entries = c.get("/api/audit", params={"area": "settings"}).json()["entries"]
+    assert [(e["subject"], e["detail"]) for e in entries] == [
+        ("Host ping interval", {"old": "1m", "new": "5m"})
+    ]
+    save("0")
+    with TestClient(create_app(settings)) as again:
+        assert _system(again).ping_interval == 0
+
+
 def test_bad_input(client: TestClient) -> None:
     for hours in ("0", "721", "-1", "1.5", "soon", ""):
         r = _save(client, hours)
-        assert "from 1 to 720 hours" in r.text and "Session length saved." not in r.text
+        assert "from 1 to 720 hours" in r.text and "Settings saved." not in r.text
     assert _save(client, "8", "LOUD").status_code == 400
     assert (_system(client).session_hours, _system(client).log_level) == (8, "INFO")
 

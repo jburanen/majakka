@@ -434,6 +434,22 @@ def test_every_plugin_has_a_settings_page(client: TestClient) -> None:
     assert client.get("/plugins/nope/settings").status_code == 404
 
 
+def test_settings_are_in_groups_with_what_they_are_for(client: TestClient, lab: Lab) -> None:
+    page = client.get("/plugins/msft_wu/settings").text
+    assert "<legend>Drivers</legend>" in page and "<legend>CVE scores</legend>" in page
+    assert '<p class="help hint">Updates for the hardware of a host' in page
+    assert "<legend>Hosts</legend>" in page and "<legend>Refresh</legend>" in page
+    given = Lab.manifest.model_dump()
+    setting = InputField(name="limit", label="Limit", type=FieldType.NUMBER, category="Advanced")
+    for groups in ({"Advanced": "Its own title"}, {}):
+        PluginManifest(**{**given, "settings": [setting], "group_help": groups})
+    grouped = setting.model_copy(update={"group": "Size"})
+    PluginManifest(**{**given, "settings": [grouped], "group_help": {"Size": "How many"}})
+    for bad in ({"Advanced": "No longer a group"}, {"Size": "x" * 301}):
+        with pytest.raises(ValidationError, match="group_help"):
+            PluginManifest(**{**given, "settings": [grouped], "group_help": bad})
+
+
 def test_the_settings_page_goes_back_to_where_the_user_came_from(client: TestClient) -> None:
     csrf = csrf_from(client, "/hosts")
     for query, there in (

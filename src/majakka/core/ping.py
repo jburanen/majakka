@@ -12,6 +12,7 @@ import secrets
 import socket
 import struct
 import time
+from collections.abc import Callable
 from datetime import UTC, datetime
 from enum import StrEnum
 
@@ -24,7 +25,7 @@ from majakka.log import get_logger
 
 log = get_logger(__name__)
 
-INTERVAL = 60  # seconds between rounds
+INTERVAL = 60  # seconds between rounds, unless the settings say otherwise
 ATTEMPTS = 3
 TIMEOUT = 2  # seconds per attempt
 CONCURRENCY = 50
@@ -109,8 +110,12 @@ class PluginPings:
 
 
 class PingMonitor:
-    def __init__(self, inventory: InventoryService) -> None:
+    def __init__(
+        self, inventory: InventoryService, interval: Callable[[], int] = lambda: INTERVAL
+    ) -> None:
         self._inventory = inventory
+        # Seconds between rounds, as set in the settings. 0: no host is pinged.
+        self._interval = interval
         self._results: dict[str, tuple[str, PingStatus]] = {}  # id -> address, status
         self._wake = asyncio.Event()
         self._limit = asyncio.Semaphore(CONCURRENCY)
@@ -118,7 +123,7 @@ class PingMonitor:
 
     def status(self, host: Host) -> PingStatus | None:
         """None if the host is not to be pinged."""
-        if not host.ping:
+        if not host.ping or not self._interval():
             return None
         address, status = self._results.get(host.id, ("", None))
         if status is None or address != host.connection.address:
@@ -130,7 +135,7 @@ class PingMonitor:
         self._wake.set()
 
     async def check_all(self) -> None:
-        hosts = [t for t in self._inventory.all() if t.ping]
+        hosts = [t for t in self._inventory.all() if t.ping] if self._interval() else []
         for gone in self._results.keys() - {t.id for t in hosts}:
             del self._results[gone]
         await asyncio.gather(*(self._check(t) for t in hosts))
@@ -168,7 +173,8 @@ class PingMonitor:
             except Exception as exc:  # noqa: BLE001 - try again next round
                 log.error("ping.failed", error=repr(exc))
             with contextlib.suppress(TimeoutError):
-                async with asyncio.timeout(INTERVAL):
+                # Switched off, it looks again after INTERVAL, or when the setting changes.
+                async with asyncio.timeout(self._interval() or INTERVAL):
                     await self._wake.wait()
 
     def start(self) -> None:

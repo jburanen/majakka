@@ -10,6 +10,22 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.1.91] - 2026-12-24
+
+- **[core]** Settings are in groups: a box with only its title in the line around it, in the bright text colour, and
+  what the group is for below the title. In every category of the system settings (such as Name, Schedule and time
+  and Icons in General, Retention in Logs and jobs), of a host (Host, Metadata, the login of the OS type, Plugins;
+  pinging is in Host, as a pair of Ping and Don't ping buttons, and Metadata has room for a map of the location) and of a plugin (Appearance, Hosts, Refresh). Each domain account is such a group.
+- **[core]** Settings › General: **Host ping interval**, 1m, 5m, 1h or Disabled for all hosts, in place of every
+  minute. A host's settings say how often, or that pinging is disabled.
+- **[core]** Save and Cancel of every settings page are in a bar across the bottom of the card, as on the settings
+  of a host. Authentication has one Save, for the session length and local sign-in.
+- **[core]** Plugin API 7.23: `InputField.group`, the group of a setting in its category, and
+  `PluginManifest.group_help`, what each group is for. A setting without a group is in a box with the title of its
+  category.
+- **[modular:apt]** 0.3.25, **[modular:msft_wu]** 0.1.3, **[modular:msft_dns]** 0.1.12, **[modular:msft_dhcp]** 0.1.6:
+  their settings are in groups, such as Ping and Display.
+
 ## [0.1.90] - 2026-12-23
 
 - **[modular:docker]** 0.1.13: after pulling new images and recreating the containers of a project, or of every

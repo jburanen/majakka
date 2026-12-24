@@ -2,6 +2,9 @@
 {% block section %}
 <p class="help">A reverse proxy passes on people's real address in the <code>X-Forwarded-For</code> header. The audit
   log and the sign-in lockout use it, so only trust your own proxies: anyone else could make an address up.</p>
+<fieldset>
+<legend>Your connection</legend>
+<p class="help hint">How this page reached Majakka, and who Majakka takes you for.</p>
 <dl class="facts">
   <div><dt>This request came from</dt><dd><code>{{ peer }}</code></dd></div>
   <div><dt>Forwarded address</dt><dd>{% if not forwarded %}none sent{% elif trusted %}sent and used{% else %}<span class="warn">sent, but ignored</span>{% endif %}</dd></div>
@@ -10,8 +13,12 @@
 {% if forwarded and not trusted %}
 <p class="help">If <code>{{ peer }}</code> is your proxy, add it to the list below.</p>
 {% endif %}
-<form method="post" action="/settings/proxy">
+</fieldset>
+<form method="post" action="/settings/proxy" id="settings-form">
   <input type="hidden" name="csrf" value="{{ csrf }}">
+  <fieldset>
+  <legend>Trusted proxies</legend>
+  <p class="help hint">Whose <code>X-Forwarded-For</code> header Majakka believes.</p>
   <div class="setting">
     <div><label for="f-mode">Trust the header from</label>
       <p class="help" id="h-mode">&ldquo;Any private address&rdquo; is only safe if nobody can reach Majakka without the proxy.</p></div>
@@ -26,6 +33,7 @@
         Don't include networks that people connect from. Only used with &ldquo;Only listed proxies&rdquo;.</p></div>
     <textarea id="f-proxies" name="proxies" rows="3" placeholder="192.0.2.10" aria-describedby="h-proxies">{{ listed }}</textarea>
   </div>
-  <p class="actions"><button type="submit">Save</button></p>
+  </fieldset>
 </form>
 {% endblock %}
+{% block settings_foot %}<p class="actions settings-foot"><button type="submit" form="settings-form">Save</button> <a href="/settings/proxy">Cancel</a></p>{% endblock %}

@@ -1,11 +1,14 @@
 {% extends "settings/_layout.html" %}
 {% from "_icons.html" import icon %}
 {% block section %}
-<form method="post" action="/settings/general">
+<form method="post" action="/settings/general" id="settings-form">
   <input type="hidden" name="csrf" value="{{ csrf }}">
+  <fieldset>
+  <legend>Name</legend>
+  <p class="help hint">What this Majakka is called, at the top of the sidebar and on the sign-in page.</p>
   <div class="setting">
     <div><label for="f-title">Title</label>
-      <p class="help" id="h-title">Shown at the top of the sidebar and on the sign-in page. Leave it empty for the default.</p></div>
+      <p class="help" id="h-title">Leave it empty for the default.</p></div>
     <input id="f-title" type="text" name="title" maxlength="{{ max_title }}" value="{{ title }}" placeholder="{{ default_title }}" autocomplete="off" aria-describedby="h-title">
   </div>
   <div class="setting">
@@ -13,6 +16,10 @@
       <p class="help" id="h-subtitle">The small line below the title in the sidebar. Leave it empty for the default.</p></div>
     <input id="f-subtitle" type="text" name="subtitle" maxlength="{{ max_title }}" value="{{ subtitle }}" placeholder="{{ default_subtitle }}" autocomplete="off" aria-describedby="h-subtitle">
   </div>
+  </fieldset>
+  <fieldset>
+  <legend>Schedule and time</legend>
+  <p class="help hint">When Majakka checks and pings its hosts, and the time zone of its schedules.</p>
   <div class="setting">
     <div><label for="f-refresh">Host refresh schedule</label>
       <p class="help" id="h-refresh">When to update the access, uptime and OS version of all hosts, defined in crontab format: <code>minute hour day month weekday</code>.
@@ -21,18 +28,27 @@
     <input id="f-refresh" type="text" name="host_refresh" value="{{ host_refresh }}" placeholder="{{ default_refresh }}" autocomplete="off" spellcheck="false" aria-describedby="h-refresh">
   </div>
   <div class="setting">
+    <div><span class="label" id="l-ping">Host ping interval</span>
+      <p class="help" id="h-ping">How often to ping the hosts that are set to be pinged, to show whether they are up. Disabled pings no host, whatever its setting.</p></div>
+    <div class="segmented" role="radiogroup" aria-labelledby="l-ping" aria-describedby="h-ping">
+      {%- for seconds, label in ping_intervals.items() %}
+      <label><input type="radio" name="ping_interval" value="{{ seconds }}"{% if seconds | string == ping_interval | string %} checked{% endif %}>{{ label }}</label>
+      {%- endfor %}
+    </div>
+  </div>
+  <div class="setting">
     <div><label for="f-zone">Server time zone</label>
       <p class="help" id="h-zone">Times displayed on pages are in your browser's time zone.</p></div>
     <select id="f-zone" name="time_zone" aria-describedby="h-zone">
       {% for z in time_zones %}<option value="{{ z }}" {% if z == time_zone %}selected{% endif %}>{{ z }}</option>{% endfor %}
     </select>
   </div>
-  <p class="actions"><button type="submit">Save</button></p>
+  </fieldset>
 </form>
 
-<section class="icon-chunk" id="icons" aria-labelledby="h-icons">
-<h3 id="h-icons">Icons</h3>
-<p class="help">Import SVG or PNG icons that anyone can choose wherever an icon is asked for, such as for links and plugins, by the name shown when you point at one.
+<fieldset class="icon-chunk" id="icons">
+<legend>Icons</legend>
+<p class="help hint">Import SVG or PNG icons that anyone can choose wherever an icon is asked for, such as for links and plugins, by the name shown when you point at one.
   {%- if principal.can_write() %} Deleting one that is in use brings back the usual icon wherever it was.{% endif %}</p>
 <form method="post" action="/settings/general/icons" enctype="multipart/form-data" class="icon-add">
   <input type="hidden" name="csrf" value="{{ csrf }}">
@@ -72,5 +88,6 @@
 {% else %}
 <p class="muted">No icons uploaded yet.</p>
 {% endif %}
-</section>
+</fieldset>
 {% endblock %}
+{% block settings_foot %}<p class="actions settings-foot"><button type="submit" form="settings-form">Save</button> <a href="/settings/general">Cancel</a></p>{% endblock %}

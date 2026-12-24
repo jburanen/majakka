@@ -91,7 +91,17 @@ if self.ctx.settings().get("ping"):
     ...
 ```
 
-`category` is the title of the category that a setting is in. Without one, it is in "General".
+`category` is the title of the category that a setting is in. Without one, it is in "General". Since plugin API
+7.23, `group` puts settings of a category in a box with that title. Without one, the box has the title of the
+category. `group_help` in the manifest says below the title what a group is for, by its title:
+
+```python
+settings = [
+    InputField(name="ping", label="Ping the entries", type=FieldType.BOOL, group="Ping"),
+    InputField(name="interval", label="Ping interval", type=FieldType.NUMBER, group="Ping"),
+]
+group_help = {"Ping": "Majakka pings the address of each entry, to show whether it answers."}
+```
 
 A text or number field can have `presets`, links below it that fill it in: `presets={"1m": 60, "1h": 3600}`.
 

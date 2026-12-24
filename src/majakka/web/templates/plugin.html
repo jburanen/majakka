@@ -34,12 +34,16 @@
       {%- if m.source_url %}<br><a href="{{ m.source_url }}" target="_blank" rel="noopener">{{ m.source_url }}</a>{% endif %}</dd></div>
   </dl>
   {% if can_write %}
+  <fieldset>
+  <legend>Appearance</legend>
+  <p class="help hint">How this plugin is shown, in the sidebar and on its pages, for all users.</p>
   <div class="setting">
     <div><label for="f-icon">Icon</label>
-      <p class="help">In place of the plugin's own icon, for all users. Leave it empty for its own. To choose one, {{ icon_help(sources) }}</p></div>
+      <p class="help">In place of the plugin's own icon. Leave it empty for its own. To choose one, {{ icon_help(sources) }}</p></div>
     <div class="field icon-field">{{ icon_input(icon_name, 'f-icon') }}{{ icon_preview() }}</div>
   </div>
   {{ icon_list() }}
+  </fieldset>
   {% endif %}
 </section>
 {% endmacro %}
@@ -49,6 +53,9 @@
   {% if not loaded %}<p class="muted">This plugin is not in use now. Its settings are here once it is enabled and loaded.</p>
   {% elif not m.uses_hosts %}<p class="muted">This plugin does not use hosts.</p>
   {% else %}
+  <fieldset>
+  <legend>Hosts</legend>
+  <p class="help hint">Which hosts the plugin may use: those with its tag, and those chosen on the host.</p>
   <div class="setting">
     <div><label for="f-tag">Tag that claims hosts</label>
       <p class="help" id="h-tag">The plugin may use every host with this tag. Leave it empty to only choose hosts one by one, on the host.
@@ -56,7 +63,14 @@
     {% if can_write %}<input id="f-tag" type="text" name="tag" value="{{ tag }}" maxlength="64" placeholder="{{ m.default_tag or '' }}" aria-describedby="h-tag">
     {% elif tag %}<span><span class="tag">{{ tag }}</span></span>{% else %}<span class="muted">none</span>{% endif %}
   </div>
+  <h3>Hosts in use ({{ hosts | length }})</h3>
+  {% if hosts %}<p>{% for h in hosts %}<span class="tag">{{ h.name }}</span>{% endfor %}</p>
+  {% else %}<p class="muted">None yet.</p>{% endif %}
+  </fieldset>
   {% if m.refresh %}
+  <fieldset>
+  <legend>Refresh</legend>
+  <p class="help hint">When Majakka reads its hosts again, so that what the plugin shows stays current.</p>
   <div class="setting">
     <div><label for="f-refresh">Refresh</label>
       <p class="help" id="h-refresh">When to run <code>{{ m.log_name(m.refresh.action) }}</code> on its hosts. {% if can_write %}Leave it empty to do so along with the
@@ -66,10 +80,8 @@
     {% if can_write %}<input id="f-refresh" type="text" name="refresh" value="{{ refresh }}" placeholder="With the hosts ({{ host_refresh }})" autocomplete="off" spellcheck="false" aria-describedby="h-refresh">
     {% else %}<span>{% if refresh %}<code>{{ refresh }}</code> ({{ time_zone }}){% else %}with the hosts{% endif %}</span>{% endif %}
   </div>
+  </fieldset>
   {% endif %}
-  <h3>Hosts in use ({{ hosts | length }})</h3>
-  {% if hosts %}<p>{% for h in hosts %}<span class="tag">{{ h.name }}</span>{% endfor %}</p>
-  {% else %}<p class="muted">None yet.</p>{% endif %}
   {% endif %}
 </section>
 {% endmacro %}
@@ -105,10 +117,16 @@
 {% endmacro %}
 {% macro parts() %}
 {{ summary() }}{{ hosts_and_refresh() }}{{ actions() }}{{ enrichment() }}
-{% for title, fields in categories %}
+{% for title, groups in categories %}
 <section id="own-{{ loop.index }}">
   <h2>{{ title }}</h2>
+  {% for group, fields in groups.items() %}
+  <fieldset>
+  <legend>{{ group }}</legend>
+  {% if m.group_help.get(group) %}<p class="help hint">{{ m.group_help[group] }}</p>{% endif %}
   {% for f in fields %}{{ option(f) }}{% endfor %}
+  </fieldset>
+  {% endfor %}
 </section>
 {% endfor %}
 {% endmacro %}
