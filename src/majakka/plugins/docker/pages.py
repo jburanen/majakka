@@ -739,6 +739,13 @@ def projects(
                         confirm=f"Stop and remove the containers of {p.title}?" if running else "",
                     ),
                     Button(
+                        action="restart",
+                        label="Restart (down, then up -d), as the compose file now says",
+                        icon="restart",
+                        params=params,
+                        confirm=f"Restart {p.title}? Its containers are removed and created again.",
+                    ),
+                    Button(
                         action="pull",
                         label="Pull new images and recreate what changed",
                         icon="upgrade",
@@ -754,7 +761,7 @@ def projects(
             columns=[
                 *("Project", "State", "Svcs", "Nets", "Vols", SEV, WITH_FIX, NO_FIX),
                 "Project path",
-                *("Host", "", "", ""),
+                *("Host", "", "", "", ""),
             ],
             fixed=["Project", "State", "Svcs", "Nets", "Vols", SEV, WITH_FIX, NO_FIX, "Host"],
             groups={"CVEs": [SEV, WITH_FIX, NO_FIX]},

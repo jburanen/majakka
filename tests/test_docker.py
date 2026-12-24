@@ -859,6 +859,7 @@ def test_buttons_start_jobs(client: TestClient, docker: FakeDocker) -> None:
     # Always in the background; a restart creates the containers again.
     assert _press(client, "projects", "up", **WHERE)["ok"]
     assert _press(client, "project", "restart", **WHERE)["ok"]
+    assert _press(client, "projects", "restart", **WHERE)["ok"]  # also in its row
     _settle(client)
     assert not any(c.endswith(" up 2>&1") for c in docker.ran)
     restart = "-p web down && docker compose -f /opt/web/compose.yaml up -d"

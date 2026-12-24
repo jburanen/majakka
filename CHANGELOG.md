@@ -35,6 +35,7 @@ Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
   pressed at a time.
 - **[modular:apt]** 0.3.24: in By Host, the Security updates are Crit, High and ≤ Med, the updates whose worst CVE is
   below High or has no score, in place of Security, the count of all of them. With CVE lookups off, Security stays.
+- **[modular:docker]** 0.1.12: Compose projects has a Restart button in each row, as on the page of a project.
 - **[modular:docker]** 0.1.11: a project that does not run starts under the name `docker compose` gives it at the
   host (the file's `name:`, `COMPOSE_PROJECT_NAME` in `.env`, or its folder), not after its first service, so
   `docker compose up` and `down` in its folder reach its containers again. Restart creates the containers again
