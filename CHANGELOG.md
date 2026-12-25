@@ -10,6 +10,16 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.1.95] - 2026-12-24
+
+- **[core]** A **Links panel with only icon links** drops its title row (its icon, title and name) when it is
+  resized too short or too narrow for it. The tools that show on hover keep their room in the corner: the first line
+  of icons ends before them, or starts below them when no icon fits beside them. Such a panel can be made as narrow as one icon, down to a third of a column; other
+  panels still stop at one column.
+- **[core]** The tools in a panel's title bar and its search icon sit on the line of the title, with icons as tall as
+  its letters, no longer between the title and the name below it. Until they show on hover they take no room, so
+  the title is shortened only then.
+
 ## [0.1.93] - 2026-12-24
 
 - **[core]** **User settings**, opened by clicking your name in the sidebar, in the same layout as Settings, for
