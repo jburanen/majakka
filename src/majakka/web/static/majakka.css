@@ -311,7 +311,7 @@ tbody tr:has(.choose[aria-pressed=true]) { background: var(--hover); box-shadow:
 .panel.fitted { align-self: start; max-height: calc(100% - 1rem); }
 .panel.measuring { width: max-content; }
 .panel.measuring-height { align-self: start; height: auto !important; }
-.panel-head { display: flex; align-items: center; gap: .5rem; padding: .7rem 1.1rem .1rem; }
+.panel-head { display: flex; align-items: flex-start; gap: .5rem; padding: .7rem 1.1rem .1rem; }
 .panel-title { flex: 1; min-width: 0; }
 .panel-title h2, .panel-title small { display: block; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .panel-title h2 { font-size: 1rem; }
@@ -347,20 +347,30 @@ tbody tr:has(.choose[aria-pressed=true]) { background: var(--hover); box-shadow:
 .editing .panel-add { display: none; }
 .editing .panel { border-style: dashed; border-color: var(--muted); }
 .editing .panel-head { cursor: grab; touch-action: none; user-select: none; }
-.panel-source { flex: none; line-height: 0; color: var(--muted); }
+.panel-source { flex: none; align-self: center; line-height: 0; color: var(--muted); }
 /* On the dashboard they go to the page of the plugin: links that do not look like ones. Not while
    the panels are arranged, as the header moves them then. */
 .panel-head a, .panel-head a:hover { color: inherit; text-decoration: none; }
 .editing .panel-head a { pointer-events: none; }
 .panel-source .icon { width: 1.4rem; height: 1.4rem; }
 /* Move, edit, the look of a ring and add to the dashboard: in the title bar, left of the search, on hover. */
-.head-tools { flex: none; display: flex; align-items: center; opacity: 0; }
+/* On the line of the title, not between it and the name below it: as high as that line (1rem at a line-height of 1.45),
+   with icons as tall as its letters, from their top to the baseline. */
+.head-tools { flex: none; display: flex; align-items: center; height: 1.45rem; opacity: 0; }
+/* Hidden, they take no room (nor the gap before them), so that the title is shortened only on hover. Still there for
+   the keyboard. A Links panel without its title row keeps their room, so that its icons do not move on hover. */
+.head-tools { max-width: 0; margin-left: -.5rem; overflow: hidden; }
+.panel-head > .panel-search, .panel-head > .panel-remove { align-self: flex-start; margin-top: calc((1.45rem - 1.3rem) / 2); }
+.head-tools .icon, .panel-head > .panel-search .icon, .panel-head > .panel-remove .icon { width: 1rem; height: 1rem; }
 .head-tools:not(:has(> :not([hidden]))) { display: none; }
 .panel:hover .head-tools, .head-tools:has(:focus-visible), .dragging .head-tools, .editing .head-tools { opacity: 1; }
+.panel:hover .head-tools, .head-tools:has(:focus-visible), .dragging .head-tools, .editing .head-tools,
+.panel.bare .head-tools { max-width: none; margin-left: 0; overflow: visible; }
+.panel.measure-title .head-tools { max-width: 0; margin-left: -.5rem; overflow: hidden; } /* see titleRow */
 /* The grip a little brighter than the other tools. When nothing is right of it, the right edge of its dots is above
-   that of the resize lines: 5px from the edge (the dots end 6.75px inside the icon, the lines 2.6px). */
+   that of the resize lines: 5px from the edge (the dots end 5.4px inside the 1rem icon, the lines 2.6px). */
 .panel-move { color: color-mix(in srgb, var(--muted) 60%, var(--fg)); }
-.panel-head:not(:has(> .panel-search:not([hidden]))) .panel-move { margin-right: -1.36rem; }
+.panel-head:not(:has(> .panel-search:not([hidden]))) .panel-move { margin-right: -1.275rem; }
 .editing .panel-head .panel-move { margin-right: 0; }
 /* The corner with resize. */
 .panel-tools { position: absolute; right: 0; bottom: 0; display: flex; opacity: 0; border-radius: 6px 0 0; background: var(--panel); }
@@ -371,7 +381,7 @@ tbody tr:has(.choose[aria-pressed=true]) { background: var(--hover); box-shadow:
 .panel-body:has(.table-wrap) { padding-bottom: 1.6rem; } /* so that the tools do not cover the last row */
 .table-resize { position: absolute; right: 0; bottom: 0; opacity: 0; cursor: ns-resize; }
 .fit-screen:hover > .table-resize, .table-resize:focus-visible, .resizing > .table-resize { opacity: 1; }
-@media (hover: none) { .panel-tools, .head-tools, .table-resize { opacity: .6; } }
+@media (hover: none) { .panel-tools, .head-tools, .table-resize { opacity: .6; } .head-tools { max-width: none; margin-left: 0; overflow: visible; } }
 .panel.dragging, .panel.resizing, .fit-screen.resizing { border: 1px solid var(--accent); box-shadow: 0 0 1.5rem var(--shadow); user-select: none; }
 .dragging .panel-head, .dragging .panel-move { cursor: grabbing; }
 .panel dialog { width: min(26rem, 90vw); margin: auto; color: var(--fg); }
@@ -387,6 +397,18 @@ tbody tr:has(.choose[aria-pressed=true]) { background: var(--hover); box-shadow:
 .links .icon-links { grid-column: 1 / -1; flex-wrap: wrap; align-items: center; gap: .6rem .9rem; }
 .links .icon-links a { display: inline-flex; line-height: 0; border-radius: 4px; color: var(--fg); }
 .links .icon-links a:hover { background: var(--hover-fill); box-shadow: 0 0 0 .2rem var(--hover-fill); }
+/* A Links panel of icons only, too short or too narrow for its title row: without it, see titleRow in dashboard.js. The
+   tools that show on hover stay in the corner, and keep their room as a float (--tools wide): the first line of icons
+   ends before them, the lines below use the whole width. Where no icon fits beside them, the icons start below them.
+   The icons wrap as words do for that, with margins for the gaps (the list as wide as the last margin more). */
+.panel.bare .panel-source, .panel.bare .panel-title { display: none; }
+.panel.bare > .panel-head { position: absolute; top: 0; right: 0; z-index: 1; justify-content: flex-end; padding: .5rem 1.1rem 0 0; }
+.panel.bare > .panel-body { padding-top: .5rem; padding-bottom: 0; scrollbar-width: none; }
+.panel.bare > .panel-body::-webkit-scrollbar { display: none; }
+.panel.bare > .panel-body::before { content: ""; float: right; width: var(--tools, 0); height: 1.45rem; }
+.panel.bare .links, .panel.bare .links li.icon-links { display: block; }
+.panel.bare .links li.icon-links { margin-right: -.9rem; line-height: 0; }
+.panel.bare .icon-links a { margin: 0 .9rem .6rem 0; vertical-align: top; }
 .link-icon { display: inline-block; flex: none; width: 1.5rem; height: 1.5rem; object-fit: contain; }
 .link-icon.mono { background: currentColor; mask: var(--icon) center / contain no-repeat; }
 .panel-source .link-icon { width: 1.25rem; height: 1.25rem; }

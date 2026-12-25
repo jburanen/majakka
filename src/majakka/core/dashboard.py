@@ -275,7 +275,9 @@ DASHBOARD_TOO = (f"{CORE}/important_cves",)
 class PanelSize(BaseModel):
     """In the units of PanelSpec."""
 
-    width: GridSize = Field(ge=1, le=GRID_COLUMNS)
+    # From a third of a column (2/6), the step of resizing: a Links panel with only icons can be
+    # as narrow as one of them.
+    width: GridSize = Field(ge=0.33, le=GRID_COLUMNS)
     height: GridSize = Field(ge=1, le=MAX_ROWS)
     # A user chose this size, even if it is the usual one: PanelSpec.fit does not apply.
     chosen: bool = False

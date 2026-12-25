@@ -40,8 +40,22 @@
   const columnsFor = (pixels, { gap, column }) =>
     clamp(Math.ceil((pixels + gap) / column - 0.001) / TRACKS, 1, COLUMNS);
   const rowsFor = (pixels, { gap, row }) => Math.ceil((pixels + gap) / row - 0.01) / TRACKS;
-  const minColumns = (panel, m) =>
-    columnsFor(Math.max(Number(panel.dataset.minWidth), needs.get(panel)?.minWidth ?? 0), m);
+  const minColumns = (panel, m) => (iconsOnly(panel) ? iconColumns(panel, m)
+    : columnsFor(Math.max(Number(panel.dataset.minWidth), needs.get(panel)?.minWidth ?? 0), m));
+  // A Links panel with only icons can be as narrow as one of them, with room for the tools that show on hover above it,
+  // in steps of resizing: thirds of a column. See titleRow.
+  const iconsOnly = (panel) => {
+    const items = [...(panel.querySelector(":scope > .panel-body > .links")?.children ?? [])];
+    return items.length > 0 && items.every((li) => li.matches(".icon-links"));
+  };
+  const iconColumns = (panel, m) => {
+    const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
+    const pad = 2.2 * rem + 2; // of the header and the body, and the border
+    const icon = panel.querySelector(".icon-links a")?.offsetWidth ?? 0;
+    const tools = panel.querySelector(".head-tools")?.scrollWidth ?? 0;
+    const pixels = Math.max(icon, tools) + pad;
+    return clamp(Math.ceil(((pixels + m.gap) / m.column) / STEP - 0.001) * STEP / TRACKS, STEP / TRACKS, COLUMNS);
+  };
   const sizeOf = (panel) => `${panel.dataset.width} ${panel.dataset.height}`;
   // PanelSpec.fit applies at the usual size, unless a user chose that size.
   const usual = (panel) => sizeOf(panel) === panel.dataset.usual && !("chosen" in panel.dataset);
@@ -101,6 +115,32 @@
     }
     fitHeights(m);
     for (const p of panels()) foldLinks(p); // the width of their column may have changed
+    for (const p of panels()) titleRow(p);
+  };
+  // A Links panel with only icons, made too short or too narrow for its title row, goes without it: without its icon,
+  // title and name. Room is still kept for the tools that show on hover, in the corner: see .panel.bare.
+  const titleRow = (p) => {
+    const set = (bare) => {
+      p.classList.toggle("bare", bare);
+      if (!bare) return;
+      const head = p.querySelector(":scope > .panel-head");
+      const gap = parseFloat(getComputedStyle(head).columnGap) || 0;
+      p.style.setProperty("--tools", `${head.offsetWidth - parseFloat(getComputedStyle(head).paddingRight) + gap}px`);
+    };
+    // One as large as its content has room enough.
+    if (!iconsOnly(p) || p.matches(".fitted, .measuring")) {
+      set(false);
+      return;
+    }
+    const body = p.querySelector(":scope > .panel-body");
+    const title = p.querySelector(".panel-title h2");
+    set(false);
+    // Measured without the tools, which take room only on hover, as during a resize.
+    p.classList.add("measure-title");
+    const cut = title.scrollWidth - title.clientWidth > 1;
+    p.classList.remove("measure-title");
+    if (!cut && body.scrollHeight - body.clientHeight <= 1 && body.scrollWidth - body.clientWidth <= 1) return;
+    set(true);
   };
   // Of the page too: what is above the panels, such as a message, can go away.
   const watchSizes = () => {
@@ -114,7 +154,7 @@
     const need = needs.get(panel);
     // One that is already smaller, such as on a small screen, can stay so.
     const least = (wanted, now) => Math.min(wanted, Number(now));
-    const columns = need ? least(columnsFor(need.width, m), panel.dataset.width) : 1;
+    const columns = need ? least(columnsFor(need.width, m), panel.dataset.width) : 0; // else minColumns decides
     const rows = need ? least(rowsFor(need.height, m), panel.dataset.height) : 1;
     panel.dataset.width = clamp(width, Math.max(columns, minColumns(panel, m)), COLUMNS);
     panel.dataset.height = clamp(height, Math.max(rows, 1), MAX_ROWS);
