@@ -69,6 +69,7 @@ class Principal(BaseModel):
 
     username: str
     display_name: str = ""
+    email: str = ""  # as the login method told it, if it did
     role: Role
     provider: str  # "local" or "<type>:<provider id>"
     provider_name: str = ""

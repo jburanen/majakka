@@ -20,7 +20,7 @@
       <button type="button" class="icon-button quiet" id="nav-toggle" title="{{ toggle_label }}" aria-label="{{ toggle_label }}"
               aria-controls="sidebar" aria-expanded="{{ 'false' if nav_collapsed else 'true' }}">{{ icon('panel') }}</button>
     </div>
-    <nav aria-label="Main">
+    <nav aria-label="Main" class="nav-scroll">
       {% for section in nav %}
       <div class="nav-section"{% if section.key %} data-nav="{{ section.key }}"{% endif %}>
         <h2><span class="label">{{ section.label }}</span>
@@ -29,7 +29,6 @@
             {%- call icon_button('check', 'Save the sidebar', look='link', type='button') %} data-nav-do="save"{% endcall %}
             {%- call icon_button('undo', 'Back to the defaults', look='link', type='button') %} data-nav-do="reset"{% endcall %}
             {%- call icon_button('x', 'Cancel', look='link', type='button') %} data-nav-do="cancel"{% endcall %}</span>{% endif %}</h2>
-        {% set scrolls = section.key == 'plugins' %}{% if scrolls %}<div class="nav-scroll">{% endif %}
         {% for item in section.entries %}
         {% set movable = section.key and item.href != '/' %}
         {% if movable %}<div class="nav-row{% if item.hidden %} off{% endif %}" data-move>{% endif %}
@@ -43,19 +42,23 @@
         {%- set hide, show = 'Hide ' ~ item.label ~ whom, 'Show ' ~ item.label ~ whom %}{% set now = show if item.hidden else hide %}
         <button type="button" class="icon-button quiet nav-eye" data-hide="{{ hide }}" data-show="{{ show }}" title="{{ now }}" aria-label="{{ now }}">{{ icon('shown') }}{{ icon('hidden') }}</button>{% endif %}</div>{% endif %}
         {% endfor %}
-        {% if scrolls %}</div>{% endif %}
       </div>
       {% endfor %}
     </nav>
     <div class="sidebar-foot">
-      <div class="who" title="{{ principal.display_name }} ({{ principal.role.label }}, {{ principal.provider_name or principal.provider }})">
-        <span class="avatar" aria-hidden="true">{{ (principal.display_name or principal.username)[:1] | upper }}</span>
-        <span class="label"><span class="name" data-short="{{ principal.given_name }}">{{ principal.display_name or principal.username }}</span><small>{{ principal.role.label }}</small></span>
+      <div class="who">
+        <a class="who-link" href="/account" title="Your settings: {{ profile.name }} ({{ principal.role.label }}, {{ principal.provider_name or principal.provider }})"
+          {%- if settings_title == 'User settings' %} aria-current="page"{% endif %}>
+        {%- if profile.avatar_version %}<img class="avatar" src="/account/avatar?v={{ profile.avatar_version }}" alt="">
+        {%- else %}<span class="avatar" aria-hidden="true">{{ profile.initial }}</span>{% endif %}
+        <span class="label"><span class="name" data-short="{{ profile.name.split()[0] if profile.own_name else principal.given_name }}">{{ profile.name }}</span><small>{{ principal.role.label }}</small></span></a>
         <form method="post" action="/logout">
           <input type="hidden" name="csrf" value="{{ csrf }}">
           {{ icon_button('logout', 'Sign out', look='quiet') }}
         </form>
       </div>
+      {%- if org_logo %}
+      <img class="org-logo" src="/org/logo?v={{ org_logo }}" alt="Organization logo">{% endif %}
       {%- for item in footer_nav %}
       <a class="about" href="{{ item.href }}" title="{{ item.label }}"{% if item == nav_active %} aria-current="page"{% endif %}>
         {{ icon(item.icon) }}<span class="label">{{ item.label }}</span></a>{% endfor %}
@@ -86,10 +89,10 @@
     {% endfor %}{% endif %}
     {% if settings_section %}
     {# Settings: a menu of sections (web/nav.py), with the page next to it. #}
-    <div class="page-head">{% if request.url.path == settings_section.href %}<h1>Settings</h1>
-      {%- else %}<h1 class="crumbs">Settings<span aria-hidden="true">&rsaquo;</span><a href="{{ settings_section.href }}">{{ settings_section.label }}</a><span aria-hidden="true">&rsaquo;</span>{{ self.title() | replace(' · Majakka', '') }}</h1>{% endif %}</div>
+    <div class="page-head">{% if request.url.path == settings_section.href %}<h1>{{ settings_title }}</h1>
+      {%- else %}<h1 class="crumbs">{{ settings_title }}<span aria-hidden="true">&rsaquo;</span><a href="{{ settings_section.href }}">{{ settings_section.label }}</a><span aria-hidden="true">&rsaquo;</span>{{ self.title() | replace(' · Majakka', '') }}</h1>{% endif %}</div>
     <div class="card settings">
-    <nav class="settings-nav" aria-label="Settings">
+    <nav class="settings-nav" aria-label="{{ settings_title }}">
       {% for group in settings_nav %}
       <div>
         <h2>{{ group.label }}</h2>

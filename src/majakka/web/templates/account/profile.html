@@ -1,0 +1,82 @@
+{% extends "settings/_layout.html" %}
+{% from "_icons.html" import icon %}
+{% block section %}
+{% set method = principal.provider_name or principal.provider %}
+<form method="post" action="/account/profile" id="settings-form">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <fieldset>
+  <legend>About you</legend>
+  <p class="help hint">How Majakka shows you. Leave a field empty to use what your login method, {{ method }}, tells when you sign in.</p>
+  <div class="setting">
+    <div><label for="f-name">Name</label>
+      <p class="help" id="h-name">From your sign-in: {{ profile.signed_in_name }}.</p></div>
+    <input id="f-name" type="text" name="display_name" maxlength="{{ max_name }}" value="{{ display_name }}" placeholder="{{ profile.signed_in_name }}" autocomplete="name" aria-describedby="h-name">
+  </div>
+  <div class="setting">
+    <div><label for="f-email">Email</label>
+      <p class="help" id="h-email">{% if profile.signed_in_email %}From your sign-in: {{ profile.signed_in_email }}.
+        {%- if not org.email_allowed(profile.signed_in_email) %} Notifications cannot go to it.{% endif %}
+        {%- else %}{{ method }} does not tell an email address, so enter one here if you want Majakka to know it.{% endif %}
+        {%- if org.allowed_text() %} Notifications go only to addresses at {{ org.allowed_text() }}.{% endif %}</p></div>
+    <input id="f-email" type="email" name="email" maxlength="{{ max_email }}" value="{{ email }}" placeholder="{{ profile.signed_in_email or 'name@example.lan' }}" autocomplete="email" spellcheck="false" aria-describedby="h-email">
+  </div>
+  </fieldset>
+  <fieldset>
+  <legend>Sign-in</legend>
+  <p class="help hint">Who you are to Majakka. These come from your login method and cannot be changed here.</p>
+  <div class="setting">
+    <div><span class="label">Username</span></div>
+    <span><code>{{ principal.username }}</code></span>
+  </div>
+  <div class="setting">
+    <div><span class="label">Login method</span></div>
+    <span>{{ method }}</span>
+  </div>
+  <div class="setting">
+    <div><span class="label">Role</span>
+      <p class="help">{% if principal.provider == 'local' %}Set on the local account, by a read-write user.{% else %}From the groups {{ method }} tells, as Settings › Authentication maps them.{% endif %}</p></div>
+    <span>{{ principal.role.label | capitalize }}</span>
+  </div>
+  <div class="setting">
+    <div><span class="label" id="l-keep">Keep what sign-in tells</span>
+      <p class="help" id="h-keep">Keep: Majakka stores the name and email that {{ method }} tells at each sign-in.
+        Don't keep: it uses them only while you are signed in, and forgets what it stored.
+        {%- if learned %} Stored now: {{ [learned.display_name, learned.email] | select | join(', ') or 'nothing' }}.{% endif %}
+        See <a href="/account/data">Your data</a>.</p></div>
+    <div class="segmented" role="radiogroup" aria-labelledby="l-keep" aria-describedby="h-keep">
+      <label><input type="radio" name="keep_learned" value="1"{% if keep_learned %} checked{% endif %}>Keep</label>
+      <label><input type="radio" name="keep_learned" value="0"{% if not keep_learned %} checked{% endif %}>Don't keep</label>
+    </div>
+  </div>
+  </fieldset>
+</form>
+
+<fieldset id="picture" class="picture-chunk">
+<legend>Picture</legend>
+<p class="help hint">Shown with your name in the sidebar. Without one, the first letter of your name.</p>
+<form method="post" action="/account/avatar" enctype="multipart/form-data" data-crop="square">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <div class="setting">
+    <div><label for="f-avatar">Your picture</label>
+      <p class="help" id="h-avatar">Click it to choose a PNG, JPEG, GIF or WebP file of up to {{ max_avatar // 1000 }} kB, then cut out the square to show.</p></div>
+    <div class="avatar-pick">
+      <label class="avatar-choose" for="f-avatar" title="Choose a picture">
+        {%- if profile.avatar_version %}<img class="avatar big" src="/account/avatar?v={{ profile.avatar_version }}" alt="">
+        {%- else %}<span class="avatar big" aria-hidden="true">{{ profile.initial }}</span>{% endif %}
+        <span class="avatar-over" aria-hidden="true">{{ icon('upload') }}</span></label>
+      <input id="f-avatar" class="avatar-file" type="file" name="file" accept="image/png,image/jpeg,image/gif,image/webp" required aria-describedby="h-avatar">
+      {%- if profile.avatar_version %}
+      <button type="submit" form="avatar-delete" class="icon-button secondary" formnovalidate title="Delete your picture" aria-label="Delete your picture">{{ icon('delete') }}</button>
+      {%- endif %}
+    </div>
+  </div>
+  <p class="actions" data-upload-send><button type="submit">{{ icon('upload') }} Upload picture</button></p>
+</form>
+{% if profile.avatar_version %}
+<form method="post" action="/account/avatar/delete" id="avatar-delete" data-confirm="Delete your picture?">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+</form>
+{% endif %}
+</fieldset>
+{% endblock %}
+{% block settings_foot %}<p class="actions settings-foot"><button type="submit" form="settings-form">Save</button> <a href="/account/profile">Cancel</a></p>{% endblock %}

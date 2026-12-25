@@ -1,0 +1,61 @@
+{% extends "settings/_layout.html" %}
+{% from "_icons.html" import icon %}
+{% from "settings/_look.html" import look_fields %}
+{% block section %}
+<form method="post" action="/settings/organization" id="settings-form" data-choices>
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <fieldset id="user-defaults">
+  <legend>User defaults</legend>
+  <p class="help hint">The look that users get until they choose their own, in their user settings. Users who chose their own keep it.</p>
+  {{ look_fields(default_mode, default_accent, modes, accents, 'default_') }}
+  </fieldset>
+  <fieldset id="mail">
+  <legend>Email notifications</legend>
+  <p class="help hint">Which email addresses notifications may go to. Users can enter only such an address in their profile.</p>
+  <div class="setting">
+    <div><span class="label" id="l-mail">Allowed domains</span>
+      <p class="help" id="h-mail">{% if served_domain %}<em>{{ served_domain }}</em> is the domain Majakka is served on.{% else %}To choose the domain Majakka is served on, set its public address, with a domain name, in Settings › Authentication.{% endif %}
+        A domain also takes addresses at the domains below it, such as <code>name@lab.{{ served_domain or 'example.lan' }}</code>.</p></div>
+    <div class="segmented" role="radiogroup" aria-labelledby="l-mail" aria-describedby="h-mail">
+      {%- for value, label in mail_labels.items() %}
+      <label{% if value == 'served' %} title="{{ served_domain }}"{% endif %}><input type="radio" name="mail_mode" value="{{ value }}"{% if value == mail_mode %} checked{% endif %}{% if value == 'served' and not served_domain %} disabled{% endif %}>{{ served_domain if value == 'served' and served_domain else label }}</label>
+      {%- endfor %}
+    </div>
+  </div>
+  <div class="setting" data-show-when='{"mail_mode": "specified"}'>
+    <div><label for="f-domains">Email domains</label>
+      <p class="help" id="h-domains">Separated by commas, such as <code>example.lan, lab.example.lan</code>.</p></div>
+    <input id="f-domains" type="text" name="mail_domains" value="{{ mail_domains }}" placeholder="example.lan" autocomplete="off" spellcheck="false" aria-describedby="h-domains">
+  </div>
+  </fieldset>
+</form>
+
+<fieldset id="logo" class="picture-chunk">
+<legend>Logo</legend>
+<p class="help hint">The logo of your organization, shown in the sidebar below the user's name.</p>
+<form method="post" action="/settings/organization/logo" enctype="multipart/form-data" data-crop="logo">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <div class="setting">
+    <div><label for="f-logo">Organization logo</label>
+      <p class="help" id="h-logo">Click it to choose an SVG, PNG, JPEG, GIF or WebP file of up to {{ max_logo // 1000 }} kB. Then cut out what to show: as wide as the sidebar, and as tall as the user's name above it. Or use the whole picture, made to fit.</p></div>
+    <div class="avatar-pick">
+      <label class="logo-choose" for="f-logo" title="Choose a logo">
+        {%- if logo %}<img class="org-logo" src="/org/logo?v={{ logo.version }}" alt="">
+        {%- else %}<span class="logo-empty">No logo</span>{% endif %}
+        <span class="avatar-over" aria-hidden="true">{{ icon('upload') }}</span></label>
+      <input id="f-logo" class="avatar-file" type="file" name="file" accept="image/svg+xml,image/png,image/jpeg,image/gif,image/webp" required aria-describedby="h-logo">
+      {%- if logo %}
+      <button type="submit" form="logo-delete" class="icon-button secondary" title="Delete the logo" aria-label="Delete the logo">{{ icon('delete') }}</button>
+      {%- endif %}
+    </div>
+  </div>
+  <p class="actions" data-upload-send><button type="submit">{{ icon('upload') }} Upload logo</button></p>
+</form>
+{% if logo %}
+<form method="post" action="/settings/organization/logo/delete" id="logo-delete" data-confirm="Delete the logo of your organization?">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+</form>
+{% endif %}
+</fieldset>
+{% endblock %}
+{% block settings_foot %}<p class="actions settings-foot"><button type="submit" form="settings-form">Save</button> <a href="/settings/organization">Cancel</a></p>{% endblock %}

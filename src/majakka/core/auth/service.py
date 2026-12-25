@@ -8,6 +8,7 @@ import re
 import secrets as pysecrets
 import time
 from collections import defaultdict, deque
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -103,6 +104,8 @@ class AuthService:
         self.throttle = LoginThrottle()
         self.setup_token: str | None = None
         self._setup_complete = False
+        # Called after each sign-in, see Profiles.learn().
+        self.on_login: Callable[[Principal], Awaitable[None]] | None = None
 
     # ------------------------------------------------------------------ setup
     async def init(self) -> None:
@@ -440,6 +443,7 @@ class AuthService:
         return Principal(
             username=identity.username,
             display_name=identity.display_name or identity.username,
+            email=identity.email.strip(),
             role=role,
             provider=f"{rec.type}:{rec.id}",
             provider_name=rec.name,
@@ -452,6 +456,8 @@ class AuthService:
             actor=principal.username,
             role=principal.role.label,
         )
+        if self.on_login is not None:
+            await self.on_login(principal)
 
     async def login_password(self, username: str, password: str, client: str) -> LoginResult:
         username = username.strip()

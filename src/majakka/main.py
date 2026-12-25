@@ -23,6 +23,7 @@ from majakka.core.secrets import derive_key
 from majakka.log import configure_logging
 from majakka.web import (
     WEB_DIR,
+    account_routes,
     auth_routes,
     dashboard_routes,
     host_key_routes,
@@ -163,6 +164,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(host_key_routes.router)
     app.include_router(pages.router)
     app.include_router(system_routes.router)
+    app.include_router(account_routes.router)
     app.include_router(log_routes.router)
     app.mount("/static", StaticFiles(directory=WEB_DIR / "static"), name="static")
     return app

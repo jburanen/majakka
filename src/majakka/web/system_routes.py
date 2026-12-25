@@ -1,17 +1,19 @@
-"""The sections of Settings: general, personalization, logging, domain accounts and reverse
-proxy. Read-write only, but for personalization."""
+"""The sections of Settings: general, logging, domain accounts and reverse proxy. Read-write
+only. What each user chooses for themselves is in account_routes.py."""
 
 from __future__ import annotations
 
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
+from starlette.datastructures import UploadFile
 
 from majakka.core.auth.models import Principal, Role
 from majakka.core.auth.service import AuthError, LocalAuthMode
 from majakka.core.inventory import HostError
 from majakka.core.logbook import MAX_RETENTION_DAYS
+from majakka.core.organization import MAIL_LABELS, MAX_LOGO
 from majakka.core.proxies import ProxyMode
 from majakka.core.runtime import Runtime
 from majakka.core.schedule import DEFAULT_CRON, MIN_MINUTES, time_zones
@@ -60,7 +62,7 @@ async def _section(request: Request, template: str, error: str = "", **values: A
 
 
 @router.get("/settings")
-async def settings(principal: Reader) -> Response:
+async def settings(principal: Writer) -> Response:
     """The first section that this user can open."""
     return RedirectResponse(settings_for(principal)[0].entries[0].href, 303)
 
@@ -111,6 +113,14 @@ async def _general(request: Request, values: dict[str, str], error: str = "") ->
     )
 
 
+def _default_look(form: Any) -> Look:
+    """The look for all users, from the User defaults of Organization. Raises ValueError."""
+    accent = str(form.get("default_accent", ""))
+    if accent == "own":  # the hex field, not one of the colours to click
+        accent = str(form.get("default_accent_own", ""))
+    return Look(check_mode(str(form.get("default_mode", ""))), check_accent(accent))
+
+
 GENERAL = (
     "title",
     "subtitle",
@@ -155,47 +165,104 @@ async def save_general(request: Request, _: Writer) -> Response:
     return RedirectResponse("/settings/general", 303)
 
 
-# ------------------------------------------------------------------ personalization
-async def _personal(request: Request, look: Look, error: str = "") -> Response:
-    rt = _rt(request)
+# ------------------------------------------------------------------ organization
+ORGANIZATION = "/settings/organization"
+
+
+async def _organization(request: Request, values: dict[str, str], error: str = "") -> Response:
+    org = _rt(request).organization
     return await _section(
         request,
-        "settings/personalization.html",
+        "settings/organization.html",
         error,
-        mode=look.mode,
-        accent=look.accent,
+        **values,
         modes=MODES,
         accents=ACCENTS,
-        default=rt.system.default_look,
+        mail_labels=MAIL_LABELS,
+        served_domain=org.served_domain,
+        logo=org.logo,
+        max_logo=MAX_LOGO,
     )
 
 
-@router.get("/settings/personalization", response_class=HTMLResponse)
-async def personalization(request: Request, principal: Reader) -> Response:
-    return await _personal(request, await _rt(request).system.look(principal.key))
+@router.get(ORGANIZATION, response_class=HTMLResponse)
+async def organization(request: Request, _: Writer) -> Response:
+    rt = _rt(request)
+    org = rt.organization
+    return await _organization(
+        request,
+        {
+            "default_mode": rt.system.mode,
+            "default_accent": rt.system.accent,
+            "mail_mode": org.mail_mode.value,
+            "mail_domains": ", ".join(org.mail_domains),
+        },
+    )
 
 
-@router.post("/settings/personalization")
-async def save_personalization(request: Request, principal: Reader) -> Response:
-    """Dark or light and the theme colour, for this user. With ``default``, for all users who
-    chose none themselves too: read-write users only."""
+@router.post(ORGANIZATION)
+async def save_organization(request: Request, principal: Writer) -> Response:
     await verify_csrf(request)
     form = await request.form()
-    mode, accent = str(form.get("mode", "")), str(form.get("accent", ""))
-    if accent == "own":  # the hex field, not one of the colours to click
-        accent = str(form.get("accent_own", ""))
-    system = _rt(request).system
+    rt = _rt(request)
+    org = rt.organization
+    mode = str(form.get("mail_mode", org.mail_mode.value))
+    domains = str(form.get("mail_domains", ", ".join(org.mail_domains)))
+    values = {"mail_mode": mode, "mail_domains": domains}
+    values |= {"default_mode": rt.system.mode, "default_accent": rt.system.accent}
     try:
-        look = Look(check_mode(mode), check_accent(accent))
+        look = _default_look(form)
     except ValueError as exc:
-        return await _personal(request, Look(mode, accent), str(exc))
-    await system.save_look(principal.key, look.mode, look.accent)
-    if form.get("default") and principal.can_write():
-        await system.save_default_look(look, principal.username)
-        flash(request, "Saved, and made the default for all users.", "success")
+        return await _organization(request, values, str(exc))
+    values |= {"default_mode": look.mode, "default_accent": look.accent}
+    try:
+        await org.save_mail(mode, domains, principal.username)
+    except ValueError as exc:
+        return await _organization(request, values, str(exc))
+    if look != rt.system.default_look:
+        await rt.system.save_default_look(look, principal.username)
+    flash(request, "Settings saved.", "success")
+    return RedirectResponse(ORGANIZATION, 303)
+
+
+@router.post(ORGANIZATION + "/logo")
+async def upload_logo(request: Request, principal: Writer) -> Response:
+    await verify_csrf(request)
+    form = await request.form()
+    upload = form.get("file")
+    data = await upload.read(MAX_LOGO + 1) if isinstance(upload, UploadFile) else b""
+    try:
+        await _rt(request).organization.set_logo(data, principal.username)
+    except ValueError as exc:
+        flash(request, str(exc), "error")
     else:
-        flash(request, "Saved.", "success")
-    return RedirectResponse("/settings/personalization", 303)
+        flash(request, "Logo saved.", "success")
+    return RedirectResponse(ORGANIZATION + "#logo", 303)
+
+
+@router.post(ORGANIZATION + "/logo/delete")
+async def delete_logo(request: Request, principal: Writer) -> Response:
+    await verify_csrf(request)
+    await _rt(request).organization.delete_logo(principal.username)
+    flash(request, "Logo deleted.", "success")
+    return RedirectResponse(ORGANIZATION + "#logo", 303)
+
+
+@router.get("/org/logo")
+async def logo(request: Request, _: Reader) -> Response:
+    """For every signed-in user, in the sidebar. Its address changes with it."""
+    found = _rt(request).organization.logo
+    if found is None:
+        raise HTTPException(404, "no logo")
+    return Response(
+        found.data,
+        media_type=found.media_type,
+        headers={
+            "Cache-Control": "private, max-age=31536000, immutable",
+            "X-Content-Type-Options": "nosniff",
+            "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+        },
+    )
 
 
 # ------------------------------------------------------------------ logging

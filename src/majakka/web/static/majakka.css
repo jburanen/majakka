@@ -113,10 +113,8 @@ h3 { font-size: 1rem; }
 .brand a .icon { width: 2.44rem; height: 2.44rem; stroke-width: 1.3; }
 .brand .label, .brand small { overflow: hidden; text-overflow: ellipsis; }
 .brand small { display: block; color: var(--muted); font-size: .8rem; font-weight: 400; }
-.sidebar nav { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 0 .5rem; }
-.sidebar nav > .nav-section { flex: none; }
-/* Plugin pages scroll on their own, so that the rest of the sidebar stays in view. */
-.sidebar nav > .nav-section[data-nav=plugins] { flex: 0 1 auto; min-height: 7rem; display: flex; flex-direction: column; }
+/* Everything between the brand and the user scrolls, as one. */
+.sidebar nav { flex: 1; min-height: 0; padding: 0 .5rem; }
 .nav-scroll { min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; }
 .nav-scroll::-webkit-scrollbar { display: none; } /* the shades and arrows say that it scrolls */
 .nav-scroll::before, .nav-scroll::after { content: ""; position: sticky; z-index: 1; display: block; height: 2rem;
@@ -178,13 +176,19 @@ h3 { font-size: 1rem; }
 .about:hover .label { text-decoration: underline; }
 .sidebar :focus-visible { outline-offset: -2px; }
 .sidebar-foot { padding: .5rem; border-top: 1px solid var(--line); }
-.who { display: flex; align-items: center; gap: .6rem; padding: .4rem .3rem; white-space: nowrap; }
+.who { display: flex; align-items: center; gap: .3rem; white-space: nowrap; }
+/* The name and picture open the user's own settings. */
+.who-link { display: flex; flex: 1; min-width: 0; align-items: center; gap: .6rem; padding: .4rem .3rem;
+  border-radius: 6px; color: inherit; text-decoration: none; }
+.who-link:hover, .who-link[aria-current] { background: var(--hover); }
+.who-link[aria-current] .name { color: var(--accent); font-weight: 600; }
 .who .label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .who .name { display: block; overflow: hidden; text-overflow: ellipsis; }
 .who form { flex: none; line-height: 0; }
 .who small { display: block; color: var(--muted); }
 .avatar { display: grid; place-items: center; flex: none; width: 1.8rem; height: 1.8rem; border-radius: 50%;
   background: var(--hover); border: 1px solid var(--line); font-size: .85rem; font-weight: 600; }
+img.avatar { object-fit: cover; }
 main { padding: 1.25rem 1.5rem; }
 .page-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem 1rem;
   min-height: 2.5rem; margin-bottom: 1.25rem; }
@@ -956,4 +960,38 @@ pre { background: var(--bg); padding: .5rem; border-radius: 6px; overflow-x: aut
 .my-icons .my-icon-delete:hover:enabled { filter: brightness(1.15); }
 .icon-add textarea { width: 100%; font-family: var(--mono, monospace); }
 /* Icons in Settings › General: one thing, so its fields have no lines between them. */
-.icon-chunk .setting, .icon-chunk .setting + .actions { padding: .35rem 0; border-top: 0; }
+.icon-chunk .setting, .icon-chunk .setting + .actions, .picture-chunk .setting, .picture-chunk .setting + .actions { padding: .35rem 0; border-top: 0; }
+
+/* ---- the user's own settings ---- */
+.avatar.big { width: 4rem; height: 4rem; font-size: 1.6rem; }
+.avatar-pick { display: flex; align-items: center; gap: .75rem; }
+/* The picture is the button that chooses a new one: the file field itself is hidden. */
+.avatar-choose { position: relative; display: block; border-radius: 50%; cursor: pointer; }
+.avatar-over { position: absolute; inset: 0; display: grid; place-items: center; border-radius: 50%;
+  background: color-mix(in srgb, var(--accent) 80%, transparent); color: var(--on-accent); opacity: 0; transition: opacity .15s; }
+.avatar-choose:hover .avatar-over, .avatar-pick:has(.avatar-file:focus-visible) .avatar-over { opacity: 1; }
+.logo-choose { position: relative; display: block; border-radius: 6px; cursor: pointer; }
+.logo-choose .avatar-over { border-radius: 6px; }
+.avatar-pick:has(.avatar-file:focus-visible) .logo-choose .avatar-over { opacity: 1; }
+.logo-choose:hover .avatar-over { opacity: 1; }
+.logo-empty { display: grid; place-items: center; width: 8rem; height: 3rem; border: 1px dashed var(--line); border-radius: 6px; color: var(--muted); font-size: .85rem; }
+.logo-choose .org-logo { display: block; max-width: 12rem; max-height: 4rem; }
+/* The organization's logo, below the user in the sidebar. */
+/* In line with the icons below it (see .about), with as much room on the right, and no taller than the user's
+   name above it. majakka.js crops it to that. */
+.sidebar .org-logo { --gap: .6rem; display: block; width: calc(100% - 2 * var(--gap)); height: auto; max-height: var(--who-height, 3.4rem); margin: .25rem var(--gap) .5rem; object-fit: contain; object-position: left center; }
+/* Cut out the part of a picture to show, see majakka.js. */
+.crop-dialog { width: min(48rem, 94vw); max-height: 94vh; margin: auto; color: var(--fg); }
+.crop-dialog::backdrop { background: var(--shadow); }
+.crop-dialog h2 { margin-top: 0; }
+.crop-stage { position: relative; display: block; width: fit-content; margin: 1.25rem auto 1.5rem; line-height: 0; user-select: none; touch-action: none; }
+.crop-stage img { display: block; max-width: none; image-rendering: auto; }
+.crop-box { position: absolute; box-shadow: 0 0 0 9999px rgb(0 0 0 / 55%); outline: 2px solid var(--accent); cursor: move; }
+.crop-stage { overflow: hidden; }
+.crop-box:focus-visible { outline: 3px solid var(--accent); }
+.crop-handle { position: absolute; right: 0; bottom: 0; width: .9rem; height: .9rem; border-radius: 50%;
+  background: var(--accent); border: 2px solid var(--bg); cursor: nwse-resize; }
+@container (max-width: 8rem) { .sidebar .org-logo { display: none; } }
+.avatar-file { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+table.stored { width: 100%; }
+table.stored td.fit { width: 1%; white-space: nowrap; }

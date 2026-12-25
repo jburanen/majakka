@@ -25,6 +25,7 @@ from majakka.core.jobs import JobEngine
 from majakka.core.logbook import ActivityLog, AuditLog
 from majakka.core.models import Host
 from majakka.core.my_icons import MyIcons
+from majakka.core.organization import Organization
 from majakka.core.ping import PingMonitor, PluginPings
 from majakka.core.plugin_cache import DatabaseCache, DatabaseStore, purge
 from majakka.core.plugin_icons import PluginIcons
@@ -34,6 +35,7 @@ from majakka.core.plugin_switch import PluginSwitch
 from majakka.core.plugins.base import PluginContext
 from majakka.core.plugins.data import DataPoint
 from majakka.core.plugins.manager import PluginManager
+from majakka.core.profiles import Profiles
 from majakka.core.proxies import ProxyService
 from majakka.core.schedule import HostRefresh
 from majakka.core.secrets import (
@@ -85,6 +87,8 @@ class Runtime:
     host_data: HostData
     jobs_kept: JobRetention
     my_icons: MyIcons
+    profiles: Profiles
+    organization: Organization
 
     @classmethod
     def build(cls, settings: Settings) -> Runtime:
@@ -219,6 +223,9 @@ class Runtime:
 
         bootstrap.on_created = first_read
         auth = AuthService(db, auth_secrets, audit, settings.base_url, system)
+        profiles = Profiles(db, audit)
+        auth.on_login = profiles.learn
+        organization = Organization(db, audit, lambda: auth.base_url)
         jobs_kept = JobRetention(db, audit)
         return cls(
             settings,
@@ -252,6 +259,8 @@ class Runtime:
             host_data,
             jobs_kept,
             MyIcons(db, audit),
+            profiles,
+            organization,
         )
 
     async def start(self) -> None:
@@ -260,6 +269,7 @@ class Runtime:
         await self.system.load()
         await self.proxies.load()
         await self.auth.init()
+        await self.organization.load()
         await self.host_use.load()
         await self.plugin_refresh.load()
         await self.plugin_options.load()
