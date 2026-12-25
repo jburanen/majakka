@@ -126,7 +126,6 @@ items are complete. Until then, changes are released as 0.1.x.
 | 📋 | core | Authentication: optional role per plugin, still mapped from groups |
 | 📋 | core | Notifications: choose which events go to which notifier |
 | 📋 | core | Incoming webhooks: verified endpoints that plugins can subscribe to |
-| 📋 | core | User settings page: each user's own profile and preferences |
 | 📋 | core | Scheduler for recurring jobs, workflows and maintenance windows |
 | 📋 | core | Health-check framework, plus status history with retention limits |
 | 📋 | core | Live UI updates (SSE/WebSocket) |

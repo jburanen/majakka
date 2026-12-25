@@ -1,0 +1,19 @@
+{% extends "settings/_layout.html" %}
+{% from "settings/_look.html" import look_fields %}
+{% block section %}
+<form method="post" action="/account/personalization" id="settings-form">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <fieldset>
+  <legend>Look</legend>
+  <p class="help hint">How Majakka looks for you. Others keep their own, or the default.
+    {%- if own %} You chose your own: <em>Use the default</em> follows the default again, now {{ default.mode }} with {{ default.accent }}.
+    {%- else %} You have the default now, and follow it when it changes, until you save your own.{% endif %}</p>
+  {{ look_fields(mode, accent, modes, accents) }}
+  </fieldset>
+</form>
+{% endblock %}
+{% block settings_foot %}
+<p class="actions settings-foot"><button type="submit" form="settings-form">Save</button>
+  {% if own %}<button type="submit" form="settings-form" name="usual" value="1" class="secondary" title="Now {{ default.mode }}, {{ default.accent }}">Use the default</button>{% endif %}
+  <a href="/account/personalization">Cancel</a></p>
+{% endblock %}

@@ -153,6 +153,15 @@ Presets: **Generic OIDC**, **Authentik** and **Microsoft Entra ID**.
 Majakka uses the authorization code flow with PKCE. If the ID token has no
 groups claim, it also asks the IdP's userinfo endpoint.
 
+## What sign-in tells about a user
+
+Every login method can tell a user's name and email: LDAP from its email
+attribute, OIDC from its email claim, SAML from its email attribute. Majakka
+shows them in the user's own settings (click your name in the sidebar), where
+each user can enter their own name and email instead, choose whether Majakka
+keeps what sign-in tells or uses it only during the session, upload a picture,
+and see and delete everything Majakka keeps about them.
+
 ## SAML 2.0
 
 Presets: **Generic SAML 2.0**, **Authentik** and **Microsoft Entra ID**. The

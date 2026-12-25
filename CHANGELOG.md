@@ -10,6 +10,33 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.1.93] - 2026-12-24
+
+- **[core]** **User settings**, opened by clicking your name in the sidebar, in the same layout as Settings, for
+  every role:
+  - **Profile**: the name to show and an email address. Both come from the login method at sign-in (LDAP, OIDC and
+    SAML already read an email attribute), and each can be changed, or left empty to use what sign-in tells. Shows
+    the username, login method and role. A switch decides whether Majakka keeps what sign-in tells, or uses it only
+    during the session.
+  - **Picture**: click it to upload a PNG, JPEG, GIF or WebP of up to 512 kB, then cut out the square to show. It
+    is shown in the sidebar in place of the initial, and served only to its owner.
+  - **Personalization**, moved from Settings: dark or light and the theme colour, and **Use the default** to
+    follow the default again.
+  - **Your data**: everything Majakka keeps about the user (profile, what sign-in told, picture, look, choices on
+    pages, panels, sidebar, table columns), each with a delete button, and **Delete everything**.
+- **[core]** Settings › **Organization**, in Basics:
+  - **User defaults**: the look that users get until they choose their own, in place of the button on
+    Personalization.
+  - **Logo**: an SVG, PNG, JPEG, GIF or WebP of up to 512 kB, shown in the sidebar below the user's name, as wide
+    as the sidebar and no taller than the name. After choosing a file, cut out what to show in that shape, or use the
+    whole picture. An SVG is checked as icons are.
+  - **Email notifications**: which addresses notifications may go to: Any, the domain Majakka is served on (its
+    address without the host name), or Specified, a comma-separated list of domains (with those below them). Users can only
+    enter such an address in their profile.
+- **[core]** Settings is now for read-write users only.
+- **[core]** The sidebar scrolls as one, everything between its title and the user, in place of the plugin pages only.
+- **[core]** Audit log: `account.edit` and `account.forget`. They name the fields changed, never their values.
+
 ## [0.1.91] - 2026-12-24
 
 - **[core]** Settings are in groups: a box with only its title in the line around it, in the bright text colour, and

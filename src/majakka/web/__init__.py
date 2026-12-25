@@ -24,6 +24,7 @@ from majakka.web.nav import (
     FOOTER,
     active_item,
     back_to,
+    is_account,
     nav_for,
     settings_for,
     settings_section,
@@ -132,7 +133,8 @@ async def render(
             order = await s.get(SidebarRecord, principal.key)
         switch = rt.plugin_switch
         nav = nav_for(principal, switch.loaded(), order.entries if order else None, switch.hidden)
-    settings_nav = settings_for(principal) if principal else []
+    settings_nav = settings_for(principal, request.url.path) if principal else []
+    profile = await rt.profiles.of(principal) if principal else None
     look = await rt.system.look(principal.key) if principal else rt.system.default_look
     return templates.TemplateResponse(
         request,
@@ -150,6 +152,10 @@ async def render(
             "nav_active": active_item(nav, request.url.path),
             "settings_nav": settings_nav,
             "settings_section": settings_section(settings_nav, request.url.path),
+            # The heading of the settings pages: those of Majakka, or of the user.
+            "settings_title": "User settings" if is_account(request.url.path) else "Settings",
+            "profile": profile,  # the name, email and picture of the user
+            "org_logo": rt.organization.logo.version if rt.organization.logo else "",
             "nav_collapsed": request.cookies.get(NAV_COOKIE) == "collapsed",
             "flashes": pop_flashes(request),
             "csrf": csrf_token(request),

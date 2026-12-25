@@ -48,6 +48,8 @@ AUDIT_ACTIONS = {
     "workflow.delete": "Delete a workflow",
     "dashboard.edit": "Change the panels on their dashboard or a page",
     "sidebar.edit": "Change their sidebar",
+    "account.edit": "Change their own profile or picture",
+    "account.forget": "Delete what Majakka keeps about them",
     "user.add": "Add a local account",
     "user.edit": "Change a local account",
     "user.delete": "Delete a local account",

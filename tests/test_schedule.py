@@ -125,22 +125,36 @@ def test_duration() -> None:
 def test_theme(client: TestClient) -> None:
     page = client.get("/").text
     assert 'data-theme="dark"' in page and "--accent: #f5b841; --on-accent: #1b1300;" in page
-    csrf = csrf_from(client, "/settings/personalization")
+    csrf = csrf_from(client, "/account/personalization")
     own = {"csrf": csrf, "mode": "light", "accent": "own", "accent_own": "4C8"}
-    client.post("/settings/personalization", data=own)
-    page = client.get("/settings/personalization").text
+    client.post("/account/personalization", data=own)
+    page = client.get("/account/personalization").text
     assert 'data-theme="light"' in page and 'value="#44cc88"' in page
     system = client.app.state.runtime.system  # type: ignore[attr-defined]
     assert (system.mode, system.accent) == ("dark", "#f5b841")  # others keep the default
-    r = client.post("/settings/personalization", data={**own, "accent_own": "blue"})
+    r = client.post("/account/personalization", data={**own, "accent_own": "blue"})
     assert "Enter the theme colour as hex" in r.text
-    # The button makes them the default of those who chose none.
-    client.post("/settings/personalization", data={**own, "default": "1"})
+    # The default of those who chose none: in Organization.
+    org = client.get("/settings/organization").text
+    assert 'id="user-defaults"' in org and 'name="default_accent_own"' in org
+    form = {
+        "csrf": csrf,
+        "default_mode": "light",
+        "default_accent": "own",
+        "default_accent_own": "#44cc88",
+    }
+    bad = client.post("/settings/organization", data={**form, "default_accent_own": "blue"})
+    assert bad.status_code == 400 and (system.mode, system.accent) == ("dark", "#f5b841")
+    client.post("/settings/organization", data=form)
     assert (system.mode, system.accent) == ("light", "#44cc88")
+    # Back to the default, which it then follows.
+    client.post("/account/personalization", data={"csrf": csrf, "usual": "1"})
+    assert "Use the default" not in client.get("/account/personalization").text
     login(client, "reader", READER_PASSWORD)
     assert 'data-theme="light"' in client.get("/hosts").text
-    csrf = csrf_from(client, "/settings/personalization")
-    mine = {"csrf": csrf, "mode": "dark", "accent": "#5b9cf5", "default": "1"}
-    client.post("/settings/personalization", data=mine)  # a reader: for themselves only
+    csrf = csrf_from(client, "/account/personalization")
+    mine = {"csrf": csrf, "mode": "dark", "accent": "#5b9cf5"}
+    client.post("/account/personalization", data=mine)  # a reader: for themselves
     assert 'data-theme="dark"' in client.get("/hosts").text
     assert (system.mode, system.accent) == ("light", "#44cc88")
+    assert client.post("/settings/organization", data={**form, "csrf": csrf}).status_code == 403

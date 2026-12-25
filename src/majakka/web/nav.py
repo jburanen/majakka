@@ -59,7 +59,7 @@ SETTINGS_NAV = (
         "Basics",
         (
             SettingsItem("General", "/settings/general"),
-            SettingsItem("Personalization", "/settings/personalization", Role.READ_ONLY),
+            SettingsItem("Organization", "/settings/organization"),
         ),
     ),
     SettingsGroup("Logging", (SettingsItem("Logs and jobs", "/settings/logging"),)),
@@ -71,6 +71,16 @@ SETTINGS_NAV = (
         ),
     ),
     SettingsGroup("Network", (SettingsItem("Reverse proxy", "/settings/proxy"),)),
+)
+ACCOUNT = "/account"
+# The same, for the settings of the signed-in user, opened from their name in the sidebar. Every
+# user has them all, whatever their role.
+ACCOUNT_NAV = (
+    SettingsGroup("You", (SettingsItem("Profile", f"{ACCOUNT}/profile", Role.READ_ONLY),)),
+    SettingsGroup(
+        "Look", (SettingsItem("Personalization", f"{ACCOUNT}/personalization", Role.READ_ONLY),)
+    ),
+    SettingsGroup("Privacy", (SettingsItem("Your data", f"{ACCOUNT}/data", Role.READ_ONLY),)),
 )
 
 
@@ -89,7 +99,7 @@ NAV = (
         "System",
         (
             NavItem("Plugins", "/plugins", "plugin"),
-            NavItem("Settings", "/settings", "settings"),  # readers: Personalization only
+            NavItem("Settings", "/settings", "settings", Role.READ_WRITE),
         ),
     ),
 )
@@ -215,13 +225,17 @@ def active_item(nav: list[NavSection], path: str) -> NavItem | None:
     return max(found, key=lambda i: len(i.href), default=None)
 
 
-def settings_for(principal: Principal) -> list[SettingsGroup]:
-    """The part of the Settings menu this user's role can open."""
+def settings_for(principal: Principal, path: str = "") -> list[SettingsGroup]:
+    """The part of the Settings menu this user's role can open. Below ACCOUNT: the menu of
+    their own settings."""
     role = principal.role_for()
-    groups = (
-        SettingsGroup(g.label, tuple(i for i in g.entries if role >= i.role)) for g in SETTINGS_NAV
-    )
+    menu = ACCOUNT_NAV if is_account(path) else SETTINGS_NAV
+    groups = (SettingsGroup(g.label, tuple(i for i in g.entries if role >= i.role)) for g in menu)
     return [g for g in groups if g.entries]
+
+
+def is_account(path: str) -> bool:
+    return path == ACCOUNT or path.startswith(f"{ACCOUNT}/")
 
 
 def settings_section(groups: list[SettingsGroup], path: str) -> SettingsItem | None:
