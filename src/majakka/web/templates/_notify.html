@@ -1,0 +1,34 @@
+{% from "_icons.html" import icon, plugin_icon with context %}
+
+{# The events to tick, by where they come from: "chosen" is the list of event types. #}
+{% macro event_table(groups, chosen) %}
+<div class="table-wrap"><table class="choices">
+  <tbody>
+  {% for source, entries in groups %}
+    <tr class="source"><th colspan="2">{{ source }}</th></tr>
+    {% for e in entries %}
+    <tr>
+      <td><label for="e-{{ e.spec.type }}">{{ e.spec.label }}</label>{% if e.spec.description %} <span class="muted">{{ e.spec.description }}</span>{% endif %}</td>
+      <td class="tick"><input type="checkbox" id="e-{{ e.spec.type }}" name="events" value="{{ e.spec.type }}"{% if e.spec.type in chosen %} checked{% endif %}></td>
+    </tr>
+    {% endfor %}
+  {% endfor %}
+  </tbody>
+</table></div>
+{% endmacro %}
+
+{# Which plugins a rule is for: All (also plugins added later), or the ones that are on. "chosen" is the list of ids,
+   empty for all. majakka.js keeps All and the others apart. #}
+{% macro plugin_picks(origins, chosen) %}
+<fieldset>
+  <legend>Plugins</legend>
+  <p class="help hint">Only events from these: Majakka itself, such as hosts that stop answering, and the plugins.</p>
+  <div class="plugin-picks" data-picks role="group" aria-label="Plugins">
+    <label class="plugin-pick"><input type="checkbox" name="plugins" value="all"{% if not chosen %} checked{% endif %}>{{ icon('plugin') }}<span>All</span></label>
+    {%- for o in origins %}
+    <label class="plugin-pick"><input type="checkbox" name="plugins" value="{{ o.id }}"{% if o.id in chosen %} checked{% endif %}>
+      {{- plugin_icon(o.manifest) if o.manifest else icon('lighthouse', '2 2 20 20') }}<span>{{ o.name }}</span></label>
+    {%- endfor %}
+  </div>
+</fieldset>
+{% endmacro %}

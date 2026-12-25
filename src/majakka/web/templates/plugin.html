@@ -20,6 +20,7 @@
   {% elif not can_write %}<span>{% if f.type == 'bool' %}{{ 'yes' if value else 'no' }}{% elif value is none or value == '' %}<span class="muted">none</span>{% else %}{{ f.choices.get(value, value) }}{% endif %}</span>
   {% elif f.type == 'bool' %}<input type="checkbox" {{ attrs }}{% if value %} checked{% endif %}>
   {% elif f.type == 'select' %}<select {{ attrs }}>{% for key, label in f.choices.items() %}<option value="{{ key }}"{% if key == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select>
+  {% elif f.lines > 1 %}<textarea {{ attrs }} rows="{{ f.lines }}" maxlength="{{ f.max_length }}" placeholder="{{ f.placeholder }}" spellcheck="false" autocomplete="off">{{ '' if value is none else value }}</textarea>
   {% else %}{% if f.presets %}<div>{% endif %}<input type="{{ 'number' if f.type == 'number' else 'text' }}" {{ attrs }} value="{{ '' if value is none else value }}" placeholder="{{ f.placeholder }}" autocomplete="off"{% if f.required %} required{% endif %}{% if f.min is not none %} min="{{ f.min }}"{% endif %}{% if f.max is not none %} max="{{ f.max }}"{% endif %}>
     {%- if f.presets %}<p class="presets" role="group" aria-label="Fill in {{ f.label }}">{% for label, preset in f.presets.items() %}<button type="button" class="link" data-fill="f-{{ name }}" value="{{ preset }}">{{ label }}</button>{% endfor %}</p></div>{% endif %}{% endif %}
 </div>

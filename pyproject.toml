@@ -72,6 +72,7 @@ msft_wu = "majakka.plugins.msft_wu:MsftWuPlugin"
 npm = "majakka.plugins.npm:NpmPlugin"
 namecheap = "majakka.plugins.namecheap:NamecheapPlugin"
 docker = "majakka.plugins.docker:DockerPlugin"
+smtp = "majakka.plugins.smtp:SmtpPlugin"
 
 [tool.hatch.version]
 path = "src/majakka/__init__.py"

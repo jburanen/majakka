@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+from collections.abc import Awaitable, Callable
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -60,6 +61,12 @@ AUDIT_ACTIONS = {
     "icon.add": "Add an SVG icon of their own",
     "icon.remove": "Delete an SVG icon, wherever it is used",
     "setup.finish": "Finish first-run setup",
+    "notify.add": "Add a notification rule",
+    "notify.edit": "Change a notification rule",
+    "notify.delete": "Delete a notification rule",
+    "notify.subscribe": "Add or change a notification rule of their own",
+    "notify.unsubscribe": "Delete a notification rule of their own",
+    "notify.test": "Send a test notification",
 }
 ACTIVITY_ACTIONS = {
     "job.start": "Start a job",
@@ -91,6 +98,11 @@ def set_actor(username: str) -> None:
 def current_actor() -> str:
     """The user of the request this runs in or was started by, or "system"."""
     return _actor.get()
+
+
+def current_client() -> str | None:
+    """The network address of the request this runs in, if any."""
+    return _client.get()
 
 
 @dataclass(frozen=True)
@@ -266,6 +278,8 @@ class AuditLog(Logbook[AuditRecord]):
 
     def __init__(self, db: Database) -> None:
         super().__init__(db, AuditRecord, "Audit log")
+        # Told of each entry, after it is kept: (action, subject, success). See notifications.py.
+        self.observers: list[Callable[[str, str | None, bool], Awaitable[None]]] = []
 
     async def record(
         self,
@@ -277,6 +291,11 @@ class AuditLog(Logbook[AuditRecord]):
         **detail: Any,
     ) -> None:
         await self._add(AuditRecord(**_common(action, subject, actor, success), detail=detail))
+        for observer in self.observers:
+            try:
+                await observer(action, subject, success)
+            except Exception as exc:  # noqa: BLE001 - the entry is kept: that is what counts
+                log.error("audit.observer_failed", action=action, error=repr(exc))
 
     async def _record_setting(self, subject: str, **detail: Any) -> None:
         await self.record("settings.edit", subject, **detail)

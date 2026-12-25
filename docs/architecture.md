@@ -102,7 +102,8 @@ mounted behind the same check. See [authentication.md](authentication.md).
    `supports(host)` returns true. It then calls `check()` or `apply()`,
    with at most `max_concurrency` hosts running at once.
 4. Results are saved on the job record, and a `job.<status>` event goes out
-   on the `EventBus`. Notifier plugins subscribe to it.
+   on the `EventBus`. `Notifications` (`core/notifications.py`) sends it to whoever a
+   rule or their own choice says, by the notifier plugins.
 5. The activity log gets an entry for the job, and one per host with the result.
 
 ## Workflows
@@ -128,7 +129,7 @@ plugin is enabled, that it may use the host, and that the inputs are valid.
 | `InventorySource` | Supply extra, read-only hosts                | static_inventory, netbox |
 | `PatchProvider`   | List and apply updates on a type of host     | apt, dnf, windows_update |
 | `HealthChecker`   | Produce health checks for a host             | basic_checks, docker |
-| `Notifier`        | React to events                              | smtp, ntfy, webhook |
+| `Notifier`        | Deliver notifications that core addressed    | smtp, ntfy, webhook |
 | Plugin `actions`  | Offer steps for workflows, see [plugins.md](plugins.md#actions) | any |
 | Plugin `os_types` | Add OS types with their own settings         | proxmox |
 | Plugin `panels`   | Offer dashboard panels, see [plugins.md](plugins.md#dashboard-panels) | any |

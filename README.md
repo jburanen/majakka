@@ -117,23 +117,19 @@ Each item reads `status | tier | feature`. Status key: 🚧 in progress · 📋 
 Completed items move to [CHANGELOG.md](CHANGELOG.md).
 
 Each version below is a milestone: Majakka moves to that version once all of its
-items are complete. Until then, changes are released as 0.1.x.
+items are complete. Until then, changes are released as 0.2.x.
 
-### v0.2: Core infrastructure
+### v0.3: Core Enhancements
 
-- 📋 | core | Notifications: implement a mininum of SMTP notification, choose which events go to which notifier
 - 📋 | core | Workflows: implement workflow concept with input data and visual flow design
 - 📋 | core | Scheduler for recurring jobs, workflows and maintenance windows
 - 📋 | core | Health-check framework, plus status history with retention limits
 - 📋 | core | Live UI updates (SSE/WebSocket)
-
-### v0.3: Core Plugins
-
 - 📋 | modular | `dnf` / `yum` patch provider (RHEL, Rocky, Alma, Fedora)
 - 📋 | core | Patch policies per group/tag (security-only, auto-reboot, ordering, serial vs parallel)
 - 📋 | core | Pre/post hooks per job (snapshot, drain, health gate)
 - 🚧 | core | Dashboard panels for: last patched, failures (so far: hosts, unreachable hosts, operating systems and plugin usage on the Hosts page; for apt: pending updates by type, size, host and OS version, reboot-required)
-- 📋 | modular | Notifiers: email (SMTP), ntfy, Gotify, Discord/Slack webhooks
+- 🚧 | modular | Notifiers: email (SMTP), ntfy, Gotify, Discord/Slack webhooks (so far: email)
 
 ### v0.4: Monitoring and oversight
 

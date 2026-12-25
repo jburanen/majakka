@@ -676,6 +676,22 @@ pre.code { margin: 0; padding: .6rem .75rem; overflow: auto; background: var(--b
 .setting .icon-field { margin: 0; }
 .setting .icon-field .icon-note { top: 100%; }
 .setting input[type=checkbox] { justify-self: start; }
+.setting .inline-send { display: flex; gap: .5rem; align-items: center; }
+.setting .inline-send input { flex: 1; min-width: 0; }
+td.row-actions { width: 1%; white-space: nowrap; }
+td.row-actions form { display: inline; }
+table.choices .tick { width: 1%; white-space: nowrap; text-align: center; }
+table.choices td label { font-weight: normal; }
+/* Buttons to tick, all as wide as each other: the plugins of a notification rule, All first. */
+.plugin-picks { display: grid; grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr)); gap: .5rem; }
+.plugin-pick { position: relative; display: flex; align-items: center; gap: .5rem; min-width: 0; margin: 0; padding: .5rem .75rem; border: 1px solid var(--line); border-radius: 6px; color: var(--muted); font-weight: normal; cursor: pointer; }
+.plugin-pick > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.plugin-pick > .icon, .plugin-pick > img { flex: none; }
+.plugin-pick input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.plugin-pick:hover { background: var(--hover-fill); }
+.plugin-pick:has(:checked) { background: var(--hover); border-color: var(--accent); color: var(--fg); }
+.plugin-pick:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+table.choices tr.source th { text-align: left; padding-top: .75rem; }
 .settings-body details, .settings-body h3 { margin-top: 1rem; }
 .plugin-about { display: flex; align-items: center; gap: 1rem; }
 .plugin-about > .icon { flex: none; width: 3rem; height: 3rem; }
@@ -750,7 +766,8 @@ fieldset .pick-list label { flex-wrap: wrap; align-items: baseline; gap: 0 .5rem
 form .field { margin: .75rem 0; }
 label { display: block; margin-bottom: .25rem; }
 .field.bool label, fieldset label { display: flex; gap: .5rem; align-items: center; }
-input[type=text], input[type=password], input[type=number], input[type=search], input:not([type]), select, textarea {
+input[type=text], input[type=email], input[type=url], input[type=password], input[type=number], input[type=search],
+input:not([type]), select, textarea {
   width: 100%; padding: .45rem .6rem; background: var(--bg); color: var(--fg);
   border: 1px solid var(--line); border-radius: 6px; font: inherit;
 }

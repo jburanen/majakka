@@ -1,0 +1,41 @@
+{% extends "settings/_layout.html" %}
+{% from "_icons.html" import icon, icon_button, icon_link %}
+{% from "_tables.html" import table_head with context %}
+{% block section %}
+{% if not notifiers %}
+<p class="muted">Majakka has no notifier that can deliver to you yet. Ask whoever runs it to set up email.</p>
+{% else %}
+<fieldset id="rules">
+  <legend>Rules</legend>
+  <p class="help hint">The events you want to be told of. Whoever runs Majakka can also send some to everyone, by rules of their own.</p>
+  {% if rules %}
+  <div class="table-wrap">{{ table_head('my-notification-rules', ['Events', 'From', 'Plugins', 'Notifier', 'Enabled', '']) }}
+    <tbody>
+    {% for r in rules %}
+      <tr>
+        <td>{% for e in r.events %}{{ labels.get(e, e) }}{% if not loop.last %}<br>{% endif %}{% endfor %}</td>
+        <td>{{ 'Only me' if r.only_mine else 'All users' }}</td>
+        <td>{{ plugin_names(r.plugins) | join(', ') if r.plugins else 'All' }}</td>
+        <td>{% set n = all_notifiers | selectattr('id', 'equalto', r.notifier) | first %}{{ n.spec.label if n else r.notifier ~ ' (not enabled)' }}{% if r.address %} <span class="muted">{{ r.address }}</span>{% endif %}</td>
+        <td class="tick"><form method="post" action="/account/notifications/rules/{{ r.id }}/enabled" data-send-toggles>
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <input type="checkbox" name="enabled" data-send aria-label="Enabled"{% if r.enabled %} checked{% endif %}>
+          <noscript><button type="submit">Save</button></noscript></form></td>
+        <td class="row-actions">
+          {{ icon_link('pencil', 'Change the rule', '/account/notifications/rules/' ~ r.id) }}
+          <form method="post" action="/account/notifications/rules/{{ r.id }}/delete" data-confirm="Delete this rule?">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            {{ icon_button('delete', 'Delete the rule') }}
+          </form>
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  {% else %}
+  <p class="muted">No rules yet.</p>
+  {% endif %}
+  <p><a class="button" href="/account/notifications/rules/new">{{ icon('add') }} Add a rule</a></p>
+</fieldset>
+{% endif %}
+{% endblock %}
