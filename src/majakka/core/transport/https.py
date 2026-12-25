@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import ssl
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 import httpx
@@ -27,6 +27,8 @@ class ApiResponse:
     status: int
     reason: str  # some APIs put the error message here
     text: str
+    # The headers of the answer, by their names in lower case, such as "content-type".
+    headers: Mapping[str, str] = field(default_factory=dict)
 
     @property
     def ok(self) -> bool:
@@ -102,7 +104,8 @@ class HttpsApi:
                 problem = f"{self._where} does not have the expected certificate."
                 raise CertificateError(problem) from exc
             raise ConnectionError(f"Cannot connect to {self._where}: {str(exc)[:300]}") from exc
-        return ApiResponse(r.status_code, r.reason_phrase, r.text)
+        headers = {k.lower(): v for k, v in r.headers.items()}
+        return ApiResponse(r.status_code, r.reason_phrase, r.text, headers)
 
 
 def _is_about_certificate(exc: BaseException | None) -> bool:

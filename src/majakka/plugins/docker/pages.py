@@ -488,14 +488,23 @@ def _exposed(ports: str) -> Links | Cell:
     )
 
 
-def image_line(image: str, newest: Callable[[str], str | None]) -> tuple[str, str, str]:
+def image_line(
+    image: str, newest: Callable[[str], str | None], moved: bool = False
+) -> tuple[str, str, str]:
     """The second line of a container, as Cell.below, below_marked and below_after: its image,
-    with the tag in the theme colour, and the newest version there is if that is newer."""
+    with the tag in the theme colour, and the newest version there is if that is newer.
+    ``moved``: the registry has another image under that tag now, so a pull gets a new one."""
     repo, tag, digest = split_image(image)
-    if not tag or digest:
+    if digest and not tag:
         return image, "", ""
+    if not tag:  # docker ps leaves out latest
+        if not moved:
+            return image, "", ""
+        repo, tag = image, "latest"
     later = newest(image)
-    return f"{repo}:", tag, f" and {later} is the latest version available" if later else ""
+    new = f" has a newer image in its registry{',' if later else ''}" if moved else ""
+    version = f" and {later} is the latest version available" if later else ""
+    return f"{repo}:", tag, f"{new}{version}"
 
 
 def containers(
@@ -506,9 +515,11 @@ def containers(
     scans: Scans | None = None,
     picked: str = "",
     newest: Callable[[str], str | None] = lambda image: None,
+    newer: Callable[[Container], bool] = lambda container: False,
 ) -> PanelContent:
     """``chosen``: the project whose containers to show. ``picked``: the container chosen in
-    the ring of CVEs. ``newest``: the newest version of an image there is, if newer."""
+    the ring of CVEs. ``newest``: the newest version of an image there is, if newer. ``newer``:
+    whether the registry has another image under the tag that a container runs."""
     scans = scans or {}
     projects = chosen_keys(
         "" if chosen == ALL else chosen,
@@ -555,9 +566,9 @@ def containers(
                         f"It runs {c.image_id[:19]}."
                         if c.outdated
                         else "",
-                        below=image_line(c.image, newest)[0],
-                        below_marked=image_line(c.image, newest)[1],
-                        below_after=image_line(c.image, newest)[2],
+                        below=image_line(c.image, newest, newer(c))[0],
+                        below_marked=image_line(c.image, newest, newer(c))[1],
+                        below_after=image_line(c.image, newest, newer(c))[2],
                         below_more="an older image" if c.outdated else "",
                     ),
                     _exposed(c.ports),
@@ -908,6 +919,7 @@ def services(
     scan: HostScan | None,
     chosen: str = "",
     newest: Callable[[str], str | None] = lambda image: None,
+    newer: Callable[[Container], bool] = lambda container: False,
 ) -> PanelContent:
     """The services of the file as Containers shows containers, with their start order above
     them if one depends on another. A click on a row shows only that service in CVEs and Best
@@ -934,7 +946,8 @@ def services(
         its = [c for c in running if c.service == s.name]
         key = "\n".join(f"{c.name}{ON}{host.id}" for c in its)  # the selection sends them all
         image = its[0].image if its else view.resolved(s.image) if s.image else ""
-        line = image_line(image, newest) if image else ("build" if s.build else "-", "", "")
+        moved = any(newer(c) for c in its)
+        line = image_line(image, newest, moved) if image else ("build" if s.build else "-", "", "")
         outdated = [c for c in its if c.outdated]
         images = sorted({c.scanned_as for c in its})
         up = any(c.running for c in its)

@@ -1,15 +1,18 @@
-"""The tags of an image, from its public registry, so that users can choose a version.
+"""The tags of an image, from its public registry, so that users can choose a version, and the
+digest that a tag has there now, to see if a tag such as latest has moved on to another image.
 
-Docker Hub, GitHub (ghcr.io, also lscr.io, which serves the same images) and Quay. Others, such as
-a registry in the lab, have no list: users type the tag. Only public images: nothing is sent but
-the name of the image.
+Tags: Docker Hub, GitHub (ghcr.io, also lscr.io, which serves the same images) and Quay. Others,
+such as a registry in the lab, have no list: users type the tag. Digests: any public registry,
+with the API that Docker uses, by a HEAD request, so that nothing is downloaded, and Docker Hub
+does not count it as a pull. Only public images: nothing is sent but the name of the image.
 """
 
 from __future__ import annotations
 
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from typing import Any
+from urllib.parse import urljoin, urlsplit
 
 from majakka.core.plugins import CertificateError
 
@@ -18,6 +21,18 @@ from .compose import split_image
 MAX_TAGS = 40  # offered in the list
 _NUMBERS = re.compile(r"\d+")
 _VERSION = re.compile(r"^v?\d")
+# What a tag can point to: a list of images, one for each platform, or a single image. With the
+# lists first, the digest is the one that Docker keeps when it pulls the tag.
+MANIFESTS = ", ".join(
+    (
+        "application/vnd.oci.image.index.v1+json",
+        "application/vnd.docker.distribution.manifest.list.v2+json",
+        "application/vnd.docker.distribution.manifest.v2+json",
+        "application/vnd.oci.image.manifest.v1+json",
+    )
+)
+_CHALLENGE = re.compile(r'(\w+)="([^"]*)"')
+_REDIRECTS = (301, 302, 303, 307, 308)
 
 
 def where(image: str) -> tuple[str, str]:
@@ -35,6 +50,30 @@ def where(image: str) -> tuple[str, str]:
     if registry == "lscr.io":
         registry = "ghcr.io"
     return registry, path.lower()
+
+
+def ref(image: str) -> str | None:
+    """The image as its registry knows it, with its tag, such as docker.io/library/nginx:latest.
+    None for one that is pinned to a digest, which never moves on."""
+    _repo, tag, digest = split_image(image)
+    if digest and not tag:
+        return None
+    registry, path = where(image)
+    return f"{registry}/{path}:{tag or 'latest'}"
+
+
+def same_image(image: str, repo_digests: Iterable[str], remote: str) -> bool | None:
+    """Whether the registry's digest ``remote`` is that of the image on the host, from its
+    RepoDigests, such as nginx@sha256:.... None if none of those is of this image's
+    repository, as for one that was built on the host."""
+    mine = where(image)
+    local = {
+        digest
+        for entry in repo_digests
+        for repo, _, digest in [entry.rpartition("@")]
+        if repo and where(repo) == mine
+    }
+    return remote in local if local else None
 
 
 def listed(image: str) -> bool:
@@ -165,3 +204,73 @@ async def _quay(open_web_api: Callable[..., Any], path: str) -> list[str]:
     if not r.ok:
         raise ValueError("Quay has no such public image.")
     return [str(x["name"]) for x in r.json().get("tags") or [] if isinstance(x, dict)]
+
+
+async def digest(open_web_api: Callable[..., Any], image: str) -> str:
+    """The digest that the tag of the image has in its registry now, such as sha256:.... Raises
+    ConnectionError if the registry cannot be asked, and ValueError if it has no such public
+    image, or it is pinned to a digest, or its registry is only for local networks. Follows up
+    to two redirects, as to the mirror of registry.k8s.io near you, without the token."""
+    key = ref(image)
+    if key is None:
+        raise ValueError("It is pinned to a digest.")
+    registry, path = where(image)
+    tag = key.rpartition(":")[2]
+    server = "registry-1.docker.io" if registry == "docker.io" else registry
+    name, _, port = server.partition(":")
+    url = f"https://{name}:{port or 443}/v2/{path}/manifests/{tag}"
+    try:
+        for _ in range(3):
+            r = await _manifest(open_web_api, url)
+            if r.status not in _REDIRECTS:
+                break
+            url = urljoin(url, str(r.headers.get("location", "")))
+            if urlsplit(url).scheme != "https":
+                raise ValueError(f"{registry} sends elsewhere than to HTTPS.")
+    except CertificateError as exc:
+        raise ConnectionError(str(exc)) from exc
+    if r.status in (401, 403, 404):
+        raise ValueError(f"{registry} has no such public image.")
+    if not r.ok:
+        raise ConnectionError(f"{registry} answered {r.status}.")
+    found = str(r.headers.get("docker-content-digest", ""))
+    if not found.startswith("sha256:"):
+        raise ValueError(f"{registry} gives no digest.")
+    return found
+
+
+async def _manifest(open_web_api: Callable[..., Any], url: str) -> Any:
+    """A HEAD request for a manifest, with an anonymous token if the registry wants one."""
+    at = urlsplit(url)
+    if not at.hostname:
+        raise ValueError("No address to ask.")
+    path = f"{at.path}?{at.query}" if at.query else at.path
+    headers = {"Accept": MANIFESTS}
+    for _ in range(2):
+        async with open_web_api(at.hostname, port=at.port or 443, headers=headers) as api:
+            r = await api.request("HEAD", path)
+        if r.status != 401 or "Authorization" in headers:
+            return r
+        token = await _token(open_web_api, str(r.headers.get("www-authenticate", "")))
+        headers = {**headers, "Authorization": f"Bearer {token}"}
+    return r
+
+
+async def _token(open_web_api: Callable[..., Any], challenge: str) -> str:
+    """An anonymous token for pulling, from where the registry's answer says: "Bearer
+    realm=..., service=..., scope=...". Raises ValueError if there is none."""
+    kind, _, rest = challenge.partition(" ")
+    asked = dict(_CHALLENGE.findall(rest))
+    realm = urlsplit(asked.get("realm", ""))
+    if kind.lower() != "bearer" or realm.scheme != "https" or not realm.hostname:
+        raise ValueError("The registry asks for a login.")
+    params = {k: asked[k] for k in ("service", "scope") if k in asked}
+    async with open_web_api(realm.hostname, port=realm.port or 443) as api:
+        t = await api.request("GET", realm.path or "/", params=params)
+    if not t.ok:
+        raise ValueError("The registry gives no token for this image.")
+    body = t.json()
+    token = str(body.get("token") or body.get("access_token") or "")
+    if not token:
+        raise ValueError("The registry gives no token for this image.")
+    return token

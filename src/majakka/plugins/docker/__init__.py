@@ -60,6 +60,7 @@ from .envfile import EnvFile
 from .lint import findings, standardize
 from .state import (
     DENIED,
+    Container,
     HostSettings,
     HostState,
     Project,
@@ -158,12 +159,12 @@ class DockerPlugin(Plugin):
         short_name="docker",
         long_name="Docker",
         icon=ICON,
-        version="0.1.13",
+        version="0.1.14",
         author="Majakka contributors",
         source_url="https://github.com/jburanen/majakka/tree/main/src/majakka/plugins/docker",
         description="Control containers, and manage compose projects and their files, over SSH.",
         tier=PluginTier.CORE,
-        api_version="7.20",
+        api_version="7.24",
         uses_hosts=True,
         default_tag="docker",
         refresh=RefreshSpec(action="read"),
@@ -584,6 +585,9 @@ class DockerPlugin(Plugin):
         self._reading: dict[tuple[str, str], asyncio.Task[None]] = {}
         self._tags: dict[str, tuple[list[str], datetime]] = {}  # by repository
         self._looking: dict[str, asyncio.Task[None]] = {}
+        # The digest of each tag in its registry, by registry.ref(); "" if it could not be had.
+        self._digests: dict[str, tuple[str, datetime]] = {}
+        self._asking: dict[str, asyncio.Task[None]] = {}
         self._sudo: dict[str, bool] = {}  # host id -> docker needs sudo there
         self._locks: dict[str, asyncio.Lock] = {}
         self._errors: dict[str, str] = {}  # host id -> why it could not be read
@@ -608,12 +612,15 @@ class DockerPlugin(Plugin):
                 elif kind == "tags":
                     at = datetime.fromisoformat(entry.value["at"])
                     self._tags[rest] = ([str(t) for t in entry.value["tags"]], at)
+                elif kind == "digest":
+                    at = datetime.fromisoformat(entry.value["at"])
+                    self._digests[rest] = (str(entry.value["digest"]), at)
             except (ValueError, KeyError, TypeError):  # from another version of this plugin
                 await self.ctx.cache.delete(key)
         self._scheduler = asyncio.create_task(self._schedule_scans())
 
     async def teardown(self) -> None:
-        tasks = [*self._reading.values(), *self._looking.values()]
+        tasks = [*self._reading.values(), *self._looking.values(), *self._asking.values()]
         for task in [*tasks, *([self._scheduler] if self._scheduler else [])]:
             task.cancel()
 
@@ -748,6 +755,7 @@ class DockerPlugin(Plugin):
                 )
             found: dict[str, ImageScan] = {}
             names = {c.scanned_as: c.image for c in of}  # the image by its name, not its id
+            digests = {c.scanned_as: c.digests for c in of}
             newer: dict[str, ImageScan] = {}  # the images to move to, by name
             # A connection of its own, without the lock: a scan takes long, and only reads.
             async with await self.ctx.transports.open(host) as t:
@@ -756,7 +764,7 @@ class DockerPlugin(Plugin):
                     if found[image].found and not found[image].error:
                         built = self._built(state, names[image])
                         found[image].fix = await self._fix_check(
-                            t, host, names[image], built, newer
+                            t, host, names[image], built, newer, found[image], digests[image]
                         )
         finally:
             self._scanning.discard(host.id)
@@ -797,10 +805,19 @@ class DockerPlugin(Plugin):
             return failed(image, f"{result.stdout}\n{result.stderr}", now)
 
     async def _fix_check(
-        self, t: Any, host: Host, name: str, built: bool, newer: dict[str, ImageScan]
+        self,
+        t: Any,
+        host: Host,
+        name: str,
+        built: bool,
+        newer: dict[str, ImageScan],
+        scan: ImageScan,
+        digests: list[str],
     ) -> FixCheck:
         """Which CVEs of the image the user can get rid of, see FixCheck. ``newer``: the images
-        already looked at in this scan, by name."""
+        already looked at in this scan, by name. ``scan``: of the image itself, and ``digests``:
+        its RepoDigests. If the registry still has that very image under its tag, it is not
+        scanned again there, which would download all of it: it has the same CVEs."""
         if built:
             return FixCheck(built=True)
         repo, tag, digest = split_image(name)
@@ -810,6 +827,10 @@ class DockerPlugin(Plugin):
         tags = await self._tags_now(name) if registry.listed(name) else []
         moved = registry.newest_in_line(tag, tags)
         target = f"{repo}:{moved or tag}"
+        if not moved and target not in newer:
+            remote = await self._digest_now(target)
+            if remote and registry.same_image(target, digests, remote):
+                return FixCheck(target=target, left=sorted(scan.ids()))
         if target not in newer:
             newer[target] = await self._scan_one(t, host, target, remote=True)
         there = newer[target]
@@ -819,13 +840,13 @@ class DockerPlugin(Plugin):
 
     @staticmethod
     def _built(state: HostState, name: str) -> bool:
-        """Built on the host for a compose project, from a Dockerfile: no service of the project
-        has the image as its image."""
+        """Built on the host for a compose project, from a Dockerfile: the service of a container
+        with this image has ``build``. Not by its name, which can have variables in the file."""
         projects = {p.run_name: p for p in state.projects}
         for c in state.containers:
             project = projects.get(c.project)
             if c.image == name and project is not None and not project.error:
-                return name not in project.images
+                return c.service in project.builds
         return False
 
     async def _tags_now(self, image: str) -> list[str]:
@@ -837,6 +858,16 @@ class DockerPlugin(Plugin):
                 await asyncio.shield(looking)
             tags = self._tags_of(image) or []
         return tags
+
+    async def _digest_now(self, image: str) -> str | None:
+        """The digest of the image's tag in its registry, after waiting for the registry if it
+        is not known yet."""
+        found = self._remote_digest(image)
+        key = registry.ref(image)
+        if found is None and key is not None and (asking := self._asking.get(key)) is not None:
+            await asyncio.shield(asking)
+            found = self._remote_digest(image)
+        return found
 
     # ------------------------------------------------------------------ reading
     async def _read(self, host: Host) -> HostState:
@@ -924,6 +955,55 @@ class DockerPlugin(Plugin):
         if repo not in self._looking:
             self._looking[repo] = asyncio.create_task(self._look_up(repo, image))
         return found[0] if found else None
+
+    def _remote_digest(self, image: str) -> str | None:
+        """The digest of the image's tag in its registry now, or None while it is asked for, for
+        an image pinned to a digest, and if the registry does not give it."""
+        key = registry.ref(image)
+        if key is None:
+            return None
+        found = self._digests.get(key)
+        if found is not None:
+            digest, at = found
+            if datetime.now(UTC) - at < (TAGS_AGE if digest else TAGS_FAILED_AGE):
+                return digest or None
+        if key not in self._asking:
+            self._asking[key] = asyncio.create_task(self._ask_digest(key, image))
+        return (found[0] or None) if found else None
+
+    async def _ask_digest(self, key: str, image: str) -> None:
+        try:
+            digest = await registry.digest(self.ctx.transports.open_web_api, image)
+        except Exception as exc:  # noqa: BLE001 - then it is not known
+            self.ctx.logger.info("docker.no_digest", image=key, error=_text(exc))
+            digest = ""
+        finally:
+            self._asking.pop(key, None)
+        now = datetime.now(UTC)
+        self._digests[key] = (digest, now)
+        try:
+            await self.ctx.cache.set(f"digest:{key}", {"digest": digest, "at": now.isoformat()})
+        except ValueError:
+            pass
+
+    def _newer_image(self, container: Container) -> bool:
+        """Whether the registry has another image under the tag that the container runs, so that
+        a pull would get a new one. False while that is not known, for an image built on the
+        host for a compose project, and for a container that already has a newer image here,
+        after a pull: it says so itself."""
+        if container.outdated or not container.digests:
+            return False
+        # Docker's containerd store gives images built on the host a digest too, which no
+        # registry has: never compare one built for a compose project with one of that name.
+        state = next(
+            (s for s in self._states.values() if any(c is container for c in s.containers)), None
+        )
+        if state is None or self._built(state, container.image):
+            return False
+        remote = self._remote_digest(container.image)
+        if remote is None:
+            return False
+        return registry.same_image(container.image, container.digests, remote) is False
 
     async def _look_up(self, repo: str, image: str) -> None:
         try:
@@ -1322,6 +1402,7 @@ class DockerPlugin(Plugin):
                 self._scans,
                 view.get(pages.CONTAINER, ""),
                 self._newest,
+                self._newer_image,
             )
         if panel_id == "projects":
             scoped = pages.scope(known, view, pages.PROJECT)
@@ -1340,7 +1421,9 @@ class DockerPlugin(Plugin):
             return pages.summary(host, project, project_view, state)
         picked = view.get(pages.SERVICE_PICK, "")
         if panel_id == "services":
-            return pages.services(host, project, project_view, state, scan, picked, self._newest)
+            return pages.services(
+                host, project, project_view, state, scan, picked, self._newest, self._newer_image
+            )
         if panel_id == "drift":
             return pages.drift(project_view, view.get("everything") == "true")
         if panel_id == "file":

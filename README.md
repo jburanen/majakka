@@ -138,7 +138,6 @@ items are complete. Until then, changes are released as 0.1.x.
 ### v0.4: Monitoring and oversight
 
 - 📋 | modular | Basic checks: reachability, disk, memory, load, service state, certificate expiry
-- 🚧 | core | Docker: containers and compose projects (so far: control containers, start, stop and update projects, change compose and env files through forms, compare running with the file, best practice and a standard layout, CVEs in images with Trivy; to do: detect image updates without pulling)
 
 ### Later / ideas
 
