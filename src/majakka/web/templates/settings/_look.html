@@ -1,0 +1,20 @@
+{# Dark or light and the theme colour, as .setting rows: for a user, or the defaults for all.
+   prefix: before the names of the fields, so that both can be in one form. #}
+{% macro look_fields(mode, accent, modes, accents, prefix='') %}
+  <div class="setting">
+    <div><span class="label" id="l-{{ prefix }}mode">Dark or light</span></div>
+    <div class="choices" role="radiogroup" aria-labelledby="l-{{ prefix }}mode">
+      {% for value, label in modes.items() %}<label><input type="radio" name="{{ prefix }}mode" value="{{ value }}"{% if value == mode %} checked{% endif %}> {{ label }}</label>{% endfor %}
+    </div>
+  </div>
+  <div class="setting">
+    <div><span class="label" id="l-{{ prefix }}accent">Theme colour</span>
+      <p class="help" id="h-{{ prefix }}accent">For buttons, links and names. Click one, or enter any color as hex, such as <code>#e07a5f</code>. On light pages it is shown a little darker, so that text in it can be read.</p></div>
+    {% set own = accent not in accents %}
+    <div class="swatches" role="radiogroup" aria-labelledby="l-{{ prefix }}accent" aria-describedby="h-{{ prefix }}accent">
+      {% for value, label in accents.items() %}<label class="swatch" title="{{ label }} ({{ value }})"><input type="radio" name="{{ prefix }}accent" value="{{ value }}"{% if value == accent %} checked{% endif %} aria-label="{{ label }}"><span style="background: {{ value }}"></span></label>{% endfor %}
+      <label class="swatch own" title="Another colour, as hex"><input type="radio" name="{{ prefix }}accent" value="own"{% if own %} checked{% endif %} aria-label="Another colour"><span{% if own %} style="background: {{ accent }}"{% endif %}></span>
+        <input type="text" name="{{ prefix }}accent_own" value="{{ accent if own else '' }}" maxlength="7" placeholder="#rrggbb" autocomplete="off" spellcheck="false" aria-label="Theme colour as hex"></label>
+    </div>
+  </div>
+{% endmacro %}

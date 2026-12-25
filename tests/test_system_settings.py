@@ -177,10 +177,12 @@ def test_menu(client: TestClient) -> None:
 
 
 def test_menu_follows_the_role(reader_client: TestClient) -> None:
-    # Readers have Personalization only.
-    assert 'href="/settings"' in reader_client.get("/hosts").text
-    menu = reader_client.get("/settings").text.split('class="settings-nav"')[1].split("</nav>")[0]
-    assert 'href="/settings/personalization"' in menu and 'href="/settings/general"' not in menu
+    # Readers have no Settings, but their own user settings.
+    page = reader_client.get("/hosts").text
+    assert 'href="/settings"' not in page and 'href="/account"' in page
+    assert reader_client.get("/settings").status_code == 403
+    menu = reader_client.get("/account").text.split('class="settings-nav"')[1].split("</nav>")[0]
+    assert 'href="/account/personalization"' in menu and 'href="/settings/general"' not in menu
     assert reader_client.get("/settings/general").status_code == 403
     denied = reader_client.get("/settings/auth")
     assert denied.status_code == 403 and 'class="settings-nav"' not in denied.text

@@ -1,0 +1,45 @@
+{% extends "settings/_layout.html" %}
+{% from "_icons.html" import icon %}
+{% block section %}
+<fieldset>
+<legend>What Majakka keeps about you</legend>
+<p class="help hint">Everything stored for you as {{ principal.username }} at {{ principal.provider_name or principal.provider }}. Delete any of it: what you delete goes back to the default.</p>
+{% if stored %}
+<table class="stored">
+  <thead><tr><th scope="col">What</th><th scope="col">Holds</th><th scope="col" aria-label="Delete"></th></tr></thead>
+  <tbody>
+  {%- for s in stored %}
+  <tr><td>{{ s.label }}</td><td>{{ s.detail }}</td>
+    <td class="fit"><form method="post" action="/account/data/{{ s.item }}/delete" data-confirm="Delete {{ s.label | lower }}?">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button type="submit" class="icon-button secondary" title="Delete {{ s.label | lower }}" aria-label="Delete {{ s.label | lower }}">{{ icon('delete') }}</button>
+    </form></td></tr>
+  {%- endfor %}
+  </tbody>
+</table>
+{% else %}
+<p class="muted">Nothing. Majakka uses the defaults for you{% if keep_learned %}, and keeps what your sign-in tells at the next one{% endif %}.</p>
+{% endif %}
+{% if not keep_learned %}<p class="help">You chose not to keep what your sign-in tells: that choice is kept, so that the next sign-in stores nothing. Change it on <a href="/account/profile">Profile</a>.</p>{% endif %}
+</fieldset>
+<fieldset>
+<legend>Kept elsewhere</legend>
+<p class="help hint">Not listed above, as they are not only about you.</p>
+<div class="setting">
+  <div><span class="label">Your session</span>
+    <p class="help">A signed cookie in your browser holds your username, name, email and role as your login method told them, until you sign out or it expires.</p></div>
+  <span></span>
+</div>
+<div class="setting">
+  <div><span class="label">Logs and jobs</span>
+    <p class="help">The audit log, the activity log and the jobs record what was done, and by whom, by your username. They are kept as long as Settings › Logs and jobs says.</p></div>
+  <span></span>
+</div>
+</fieldset>
+{% if stored %}
+<form method="post" action="/account/data/delete" class="danger-zone" data-confirm="Delete everything Majakka keeps about you? Your profile, picture, look, panels, sidebar and table columns go back to the defaults.">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <button type="submit" class="danger">{{ icon('delete') }} Delete everything</button>
+</form>
+{% endif %}
+{% endblock %}

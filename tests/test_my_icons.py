@@ -104,11 +104,11 @@ def test_deleting_an_icon_brings_back_the_usual_ones(client: TestClient) -> None
 
 
 def test_readers_add_icons_but_cannot_delete_them(reader_client: TestClient) -> None:
-    csrf = csrf_from(reader_client, "/settings/personalization")
+    csrf = csrf_from(reader_client, "/account/personalization")
     added = reader_client.post("/settings/general/icons", data={"csrf": csrf, "svg": SHAPE})
     assert added.history[0].status_code == 303  # added, in the icon fields too
-    page = reader_client.get("/settings/personalization").text
-    assert "Icons" not in page and "Make these the default" not in page
+    page = reader_client.get("/account/personalization").text
+    assert "Icons" not in page and "User defaults" not in page
     r = reader_client.post("/settings/general/icons/x/delete", data={"csrf": csrf})
     assert r.status_code == 403
 

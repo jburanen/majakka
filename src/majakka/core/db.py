@@ -25,6 +25,7 @@ from sqlalchemy import (
     Connection,
     DateTime,
     Integer,
+    LargeBinary,
     String,
     Text,
     UniqueConstraint,
@@ -252,6 +253,24 @@ class PreferenceRecord(Base):
 
     owner: Mapped[str] = mapped_column(String(320), primary_key=True)  # as in LayoutRecord
     values: Mapped[dict[str, Any]] = mapped_column(JSON)  # name -> value
+
+
+class ProfileRecord(Base):
+    """What one user tells about themselves, and what their login method told at sign-in. See
+    core/profiles.py. The user sees and can delete all of it on their own settings pages."""
+
+    __tablename__ = "profiles"
+
+    owner: Mapped[str] = mapped_column(String(320), primary_key=True)  # as in LayoutRecord
+    display_name: Mapped[str] = mapped_column(String(128), default="")  # "": as learned
+    email: Mapped[str] = mapped_column(String(254), default="")  # "": as learned
+    # Kept from the last sign-in: {"display_name", "email", "at"}. Empty if the user said not to.
+    learned: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    keep_learned: Mapped[bool] = mapped_column(Boolean, default=True)
+    # Read only where it is shown, see Profiles.avatar(): pages load the rest of the row.
+    avatar: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True, deferred=True)
+    avatar_type: Mapped[str] = mapped_column(String(32), default="")  # image/png, ...
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
 
 
 class PluginEntry(Base):

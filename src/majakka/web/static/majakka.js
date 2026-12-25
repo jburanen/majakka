@@ -56,8 +56,8 @@
     fit.observe(label);
   }
 
-  // Plugin pages scroll on their own when the sidebar is taller than the window. A shade with an
-  // arrow at the top or bottom says that there is more that way.
+  // The entries between the brand and the user scroll when they are taller than the window. A
+  // shade with an arrow at the top or bottom says that there is more that way.
   const scroller = sidebar.querySelector(".nav-scroll");
   if (scroller) {
     const mark = () => {
@@ -246,7 +246,7 @@
 
     // Settings: entering a theme colour as hex chooses "another colour", and shows it.
     document.addEventListener("input", (e) => {
-      if (e.target.name !== "accent_own") return;
+      if (!e.target.name?.endsWith("accent_own")) return;
       const own = e.target.closest(".swatch");
       own.querySelector("input[type=radio]").checked = true;
       const hex = e.target.value.trim().replace(/^#?/, "#");
@@ -961,6 +961,157 @@
   for (const form of document.querySelectorAll("form[data-confirm]")) {
     form.addEventListener("submit", (e) => {
       if (!window.confirm(form.dataset.confirm)) e.preventDefault();
+    });
+  }
+
+  // <form data-crop="square|logo">: a picture to upload, saved as soon as it is chosen, after the
+  // user cut out the part to show: a square for their own picture, the shape of the place below
+  // the user in the sidebar for the logo of the organization. The button is for browsers without
+  // this script, which send the file as it is.
+  const logoSize = () => {
+    // The place in the sidebar, at twice its size for sharp screens.
+    const foot = document.querySelector(".sidebar-foot");
+    const who = document.querySelector(".who-link");
+    let width = 240;
+    if (foot) {
+      const style = getComputedStyle(foot);
+      const gap = 0.6 * parseFloat(getComputedStyle(document.documentElement).fontSize); // see .sidebar .org-logo
+      width = foot.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) - 2 * gap;
+    }
+    const height = who ? who.offsetHeight : 52;
+    return [Math.round(width * 2), Math.round(height * 2)];
+  };
+  const CROP_SIZE = { square: () => [256, 256], logo: logoSize };
+  // The logo below the user is no taller than their name: see .org-logo.
+  const whoLink = document.querySelector(".who-link");
+  if (whoLink) document.documentElement.style.setProperty("--who-height", `${whoLink.offsetHeight}px`);
+  const cropper = (() => {
+    const dialog = document.createElement("dialog");
+    dialog.className = "card crop-dialog";
+    dialog.setAttribute("aria-labelledby", "crop-title");
+    dialog.innerHTML = `<h2 id="crop-title">Cut out what to show</h2>
+      <p class="help">Drag the frame to move it, and its corner to change its size. With the keyboard: arrow keys move it, + and − change its size.</p>
+      <div class="crop-stage"><img alt=""><div class="crop-box" tabindex="0" role="group" aria-label="The part to show"><span class="crop-handle"></span></div></div>
+      <p class="actions"><button type="button" data-crop-do="save">Save</button>
+        <button type="button" class="secondary" data-crop-do="whole">Use the whole picture</button>
+        <button type="button" class="link" data-crop-do="cancel">Cancel</button></p>`;
+    document.body.append(dialog);
+    const img = dialog.querySelector("img");
+    const box = dialog.querySelector(".crop-box");
+    let ratio = 1;
+    let frame = { x: 0, y: 0, w: 0 }; // in pixels of the picture
+    let done = null;
+    const scale = () => img.clientWidth / img.naturalWidth;
+    // Shown at two thirds of the width of the dialog, larger than it is if need be, so that it is
+    // easy to cut out; a tall one up to 70% of the height of the window.
+    const size = () => {
+      const k = Math.min((dialog.clientWidth * 2) / 3 / img.naturalWidth, (window.innerHeight * 0.7) / img.naturalHeight);
+      img.style.width = `${img.naturalWidth * k}px`;
+      img.style.height = `${img.naturalHeight * k}px`;
+    };
+    const draw = () => {
+      const k = scale();
+      Object.assign(box.style, {
+        left: `${frame.x * k}px`, top: `${frame.y * k}px`,
+        width: `${frame.w * k}px`, height: `${(frame.w / ratio) * k}px`,
+      });
+    };
+    const fit = (x, y, w) => {
+      const W = img.naturalWidth, H = img.naturalHeight;
+      w = Math.max(16, Math.min(w, W, H * ratio));
+      frame = { w, x: Math.max(0, Math.min(x, W - w)), y: Math.max(0, Math.min(y, H - w / ratio)) };
+      draw();
+    };
+    const finish = (value) => {
+      const resolve = done;
+      done = null;
+      if (dialog.open) dialog.close();
+      resolve?.(value);
+    };
+    let drag = null;
+    box.addEventListener("pointerdown", (e) => {
+      e.preventDefault();
+      box.setPointerCapture(e.pointerId);
+      const resize = e.target.classList.contains("crop-handle");
+      drag = { resize, sx: e.clientX, sy: e.clientY, start: { ...frame } };
+    });
+    box.addEventListener("pointermove", (e) => {
+      if (!drag) return;
+      const k = scale(), f = drag.start;
+      const dx = (e.clientX - drag.sx) / k, dy = (e.clientY - drag.sy) / k;
+      if (drag.resize) fit(f.x, f.y, f.w + Math.max(dx, dy * ratio));
+      else fit(f.x + dx, f.y + dy, f.w);
+    });
+    box.addEventListener("pointerup", () => { drag = null; });
+    box.addEventListener("keydown", (e) => {
+      const step = (e.shiftKey ? 0.1 : 0.02) * img.naturalWidth;
+      const moves = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] };
+      if (moves[e.key]) fit(frame.x + moves[e.key][0], frame.y + moves[e.key][1], frame.w);
+      else if (e.key === "+" || e.key === "=") fit(frame.x - step / 2, frame.y - step / 2 / ratio, frame.w + step);
+      else if (e.key === "-" || e.key === "−") fit(frame.x + step / 2, frame.y + step / 2 / ratio, frame.w - step);
+      else return;
+      e.preventDefault();
+    });
+    dialog.addEventListener("click", (e) => {
+      const what = e.target.closest("[data-crop-do]")?.dataset.cropDo;
+      if (what) finish(what === "save" ? { ...frame } : what);
+    });
+    dialog.addEventListener("close", () => finish("cancel"));
+    window.addEventListener("resize", () => {
+      if (!dialog.open) return;
+      size();
+      draw();
+    });
+    // Resolves with the frame, "whole" or "cancel".
+    return (url, wanted) => new Promise((resolve, reject) => {
+      ratio = wanted;
+      done = resolve;
+      img.onerror = () => reject(new Error("not a picture the browser can show"));
+      img.onload = () => {
+        dialog.showModal();
+        size();
+        const W = img.naturalWidth, H = img.naturalHeight, w = Math.min(W, H * ratio);
+        fit((W - w) / 2, (H - w / ratio) / 2, w);
+        box.focus();
+      };
+      img.src = url;
+    });
+  })();
+  for (const form of document.querySelectorAll("form[data-crop]")) {
+    const input = form.querySelector("input[type=file]");
+    for (const send of form.querySelectorAll("[data-upload-send]")) send.hidden = true;
+    input.addEventListener("change", async () => {
+      const file = input.files[0];
+      if (!file) return;
+      const [outW, outH] = CROP_SIZE[form.dataset.crop]();
+      const url = URL.createObjectURL(file);
+      // One the browser cannot show goes as it is: the server says what is wrong with it.
+      const chosen = await cropper(url, outW / outH).catch(() => "whole");
+      if (chosen === "cancel") {
+        URL.revokeObjectURL(url);
+        input.value = "";
+        return;
+      }
+      if (chosen !== "whole") {
+        const img = new Image();
+        img.src = url;
+        await img.decode();
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.min(outW, Math.round(chosen.w));
+        canvas.height = Math.round((canvas.width * outH) / outW);
+        const cut = (chosen.w * outH) / outW;
+        canvas.getContext("2d").drawImage(img, chosen.x, chosen.y, chosen.w, cut, 0, 0, canvas.width, canvas.height);
+        const type = form.dataset.crop === "logo" ? "image/png" : "image/webp";
+        const blob = await new Promise((resolve) => canvas.toBlob(resolve, type, 0.9));
+        if (blob) {
+          // In the form itself, so that the page that follows shows how it went.
+          const files = new DataTransfer();
+          files.items.add(new File([blob], `picture.${type.split("/")[1]}`, { type }));
+          input.files = files.files;
+        }
+      }
+      URL.revokeObjectURL(url);
+      form.submit();
     });
   }
 })();
