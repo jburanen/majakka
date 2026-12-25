@@ -162,7 +162,7 @@ class NamecheapPlugin(Plugin):
         short_name="namecheap",
         long_name="Namecheap DNS",
         icon=_ICON,
-        version="0.1.4",
+        version="0.1.5",
         author="Majakka contributors",
         source_url="https://github.com/jburanen/majakka/tree/main/src/majakka/plugins/namecheap",
         description="View, add, change and remove the public DNS records of the domains in a "
@@ -647,14 +647,19 @@ class NamecheapPlugin(Plugin):
             return pages.expiring(self._domains, datetime.now(UTC).date(), busy)
         try:
             if self._domains is None:
-                return pages.message("Reading the domains." if busy else "Not read yet.")
+                text = "Reading the domains…" if busy else "The domains are not read yet."
+                return pages.message(
+                    text, reload_seconds=pages.READING_RELOAD if busy else pages.FAILED_RELOAD
+                )
             r = await self._state(view.get("domain", ""))
             self._in_background(r.domain, wait=RECORDS_FRESH)
             busy = self._busy() or r.domain in self._reading
             if panel_id == "records":
                 return pages.records(r, view, busy)
             if panel_id == "add_record":
-                return pages.add_record(r)
+                return pages.add_record(r, busy)
+            if r.hosts is None:  # the mail and the page of a record need them too
+                return pages.not_read(r, busy)
             if panel_id == "mail":
                 chosen = await self._chosen_mail(r.domain)
                 return pages.mail(r, chosen, r.email_type)
