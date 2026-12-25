@@ -84,9 +84,16 @@
       <div class="field"><label for="f-tags">Tags</label>
         <input id="f-tags" type="text" name="tags" value="{{ v.tags }}" placeholder="lab, web"></div>
       <div class="field"><label for="f-location">Physical location</label>
-        <input id="f-location" type="text" name="location" value="{{ v.location }}" maxlength="200" placeholder="Springfield, IL" autocomplete="off" aria-describedby="h-location">
-        <p class="help" id="h-location">Optional, any text. Recognised: <code>City, ST</code>, latitude and longitude (<code>39.78, -89.65</code>), an airport code (<code>SPI</code>) or a plus code (<code>86GG+XX</code>).
-          {%- if place %} This one: <strong>{{ place.label | lower }}</strong>.{% endif %}</p></div>
+        <input id="f-location" type="text" name="location" value="{{ v.location }}" maxlength="200" placeholder="Minneapolis, MN" autocomplete="off" aria-describedby="h-location">
+        {# A list, as the examples have commas of their own. #}
+        <div class="help" id="h-location">Optional, any text. Recognized formats:
+          <ul class="help-list">
+            <li>City and state: Minneapolis, MN</li>
+            <li>Latitude and longitude: 44.98, -93.27</li>
+            <li>Airport code: MSP</li>
+            <li>Plus code: 86P8XPHP+42</li>
+          </ul>
+          {%- if place %}This one: {{ place.label | lower }}.{% endif %}</div></div>
       </div>
       {# The map of a location that can be on one goes here (not free text). For now a placeholder. #}
       <div class="location-map">{% if place and place.kind.name != 'TEXT' %}<div class="map-placeholder" role="img" aria-label="Map of {{ place.text }}">Map of {{ place.text }}</div>{% endif %}</div>
