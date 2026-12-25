@@ -692,6 +692,7 @@ fieldset .pick-list label { flex-wrap: wrap; align-items: baseline; gap: 0 .5rem
 /* ---- shared pieces ---- */
 .warn { color: var(--warn); }
 .help { color: var(--muted); font-size: .9rem; margin: .25rem 0; }
+.help-list { margin: .15rem 0 .25rem; padding-left: 1.2rem; }
 .steps { color: var(--muted); }
 
 .card { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 1.25rem; margin-bottom: 1.25rem; }
