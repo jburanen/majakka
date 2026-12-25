@@ -10,6 +10,12 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.1.96] - 2026-12-25
+
+- **[modular:namecheap]** A domain page opened before its records were read updates by itself once they are: the
+  Add a record and Mail panels and the page of a record show that the records are being read, and load again until
+  they are, instead of staying on "not read yet" (or "no longer there" for a record) until the page was reloaded.
+
 ## [0.1.95] - 2026-12-24
 
 - **[core]** A **Links panel with only icon links** drops its title row (its icon, title and name) when it is

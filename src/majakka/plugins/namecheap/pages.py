@@ -101,8 +101,29 @@ def count(number: int, one: str, more: str) -> str:
     return f"{number} {one if number == 1 else more}"
 
 
-def message(text: str, status: HealthStatus | None = None) -> PanelContent:
-    return PanelContent(blocks=[Text(text=text, status=status)])
+def message(
+    text: str, status: HealthStatus | None = None, reload_seconds: int | None = None
+) -> PanelContent:
+    return PanelContent(blocks=[Text(text=text, status=status)], reload_seconds=reload_seconds)
+
+
+# A panel that needs the records loads again until they are read: each load also starts reading
+# them if no one does. Soon while they are read, less often after a reading failed.
+READING_RELOAD = 2
+WAITING_RELOAD = 4
+FAILED_RELOAD = 15
+
+
+def not_read(r: Records, busy: bool) -> PanelContent:
+    """Instead of what needs the records, until they are read."""
+    blocks: list[Block] = [*_status(r)]
+    if busy:
+        blocks.append(Text(text=f"Reading the records of {r.domain}…", hint=True))
+        seconds = READING_RELOAD
+    else:
+        blocks.append(Text(text=f"The records of {r.domain} are not read yet.", hint=True))
+        seconds = FAILED_RELOAD if r.problem else WAITING_RELOAD
+    return PanelContent(blocks=blocks, reload_seconds=seconds)
 
 
 def _link_to_setup(text: str = "Set up the Namecheap API") -> Table:
@@ -459,8 +480,7 @@ def _value(h: Host) -> str:
 def records(r: Records, view: dict[str, str], busy: bool) -> PanelContent:
     blocks: list[Block] = [*_status(r)]
     if r.hosts is None:
-        blocks.append(Text(text="Reading the records." if busy else "Not read yet."))
-        return PanelContent(blocks=blocks, reload_seconds=2 if busy else None)
+        return not_read(r, busy)
     names = [*KINDS, OTHER[0]]
     filters = Filters(
         buttons=True,
@@ -642,9 +662,11 @@ def _fields(h: Host | None) -> list[InputField]:
     return fields
 
 
-def add_record(r: Records) -> PanelContent:
-    if r.blocked or r.hosts is None:
-        return PanelContent(blocks=[Text(text=r.blocked or "The records are not read yet.")])
+def add_record(r: Records, busy: bool) -> PanelContent:
+    if r.blocked:
+        return PanelContent(blocks=[Text(text=r.blocked)])
+    if r.hosts is None:
+        return not_read(r, busy)
     params = {"domain": r.domain, "expected": r.fingerprint}
     button = Button(action="add", label="Add record", params=params)
     hint = Text(
