@@ -353,6 +353,11 @@ tbody tr:has(.choose[aria-pressed=true]) { background: var(--hover); box-shadow:
 .head-tools { flex: none; display: flex; align-items: center; opacity: 0; }
 .head-tools:not(:has(> :not([hidden]))) { display: none; }
 .panel:hover .head-tools, .head-tools:has(:focus-visible), .dragging .head-tools, .editing .head-tools { opacity: 1; }
+/* The grip a little brighter than the other tools. When nothing is right of it, the right edge of its dots is above
+   that of the resize lines: 5px from the edge (the dots end 6.75px inside the icon, the lines 2.6px). */
+.panel-move { color: color-mix(in srgb, var(--muted) 60%, var(--fg)); }
+.panel-head:not(:has(> .panel-search:not([hidden]))) .panel-move { margin-right: -1.36rem; }
+.editing .panel-head .panel-move { margin-right: 0; }
 /* The corner with resize. */
 .panel-tools { position: absolute; right: 0; bottom: 0; display: flex; opacity: 0; border-radius: 6px 0 0; background: var(--panel); }
 .panel:hover .panel-tools, .panel-tools:has(:focus-visible), .resizing .panel-tools, .editing .panel-tools { opacity: 1; }
