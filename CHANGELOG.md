@@ -10,6 +10,21 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.1.97] - 2026-12-25
+
+- **[modular:docker]** 0.1.14: **Newer images without pulling.** Containers and Services say when the registry has a
+  newer image under the tag that a container runs, such as `latest` or `16` ("nginx:latest has a newer image in its
+  registry"). Majakka compares the digest that the tag has in its registry now, from a HEAD request that downloads
+  nothing and that Docker Hub does not count as a pull, with the digest of the image on the host. Any public
+  registry with Docker's API, not only Docker Hub, GitHub and Quay. This completes Docker on the v0.4 roadmap.
+- **[modular:docker]** A scan for CVEs no longer downloads the image to move to when it is the one that already
+  runs: the same tag, unchanged in its registry. Before, Trivy read every such image from its registry on every scan.
+- **[modular:docker]** An image counts as built on the host only if its compose service has `build`. Before, one whose
+  name in the compose file had variables, such as `ghcr.io/goauthentik/server:${AUTHENTIK_TAG}`, counted as built,
+  so its fixable CVEs said "rebuild" instead of looking at its registry.
+- **[core]** Plugin API 7.24: `ApiResponse.headers`, the headers of an answer from `open_api()` or `open_web_api()`,
+  by their names in lower case.
+
 ## [0.1.96] - 2026-12-25
 
 - **[modular:namecheap]** A domain page opened before its records were read updates by itself once they are: the

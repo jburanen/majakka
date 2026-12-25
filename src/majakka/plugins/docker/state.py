@@ -118,6 +118,13 @@ def read_command(folders: Sequence[str], added: Sequence[str], skip_hidden: bool
         "echo @@images; ids=$(docker ps -a --no-trunc --format '{{.ID}} {{.Image}}' 2>/dev/null"
         " | awk '$2 ~ /^sha256:/ {print $1}'); "
         "[ -n \"$ids\" ] && docker inspect --format '{{.Id}}\t{{.Config.Image}}' $ids 2>/dev/null; "
+        # The image that each container runs, and the digests that its registry gave that
+        # image when it was pulled: to compare with what the registry has now.
+        "echo @@image_ids; cids=$(docker ps -aq --no-trunc 2>/dev/null); "
+        "m=$([ -n \"$cids\" ] && docker inspect --format '{{.Id}} {{.Image}}' $cids 2>/dev/null); "
+        'echo "$m"; echo @@digests; iids=$(echo "$m" | awk \'NF == 2 {print $2}\' | sort -u); '
+        "[ -n \"$iids\" ] && docker image inspect --format '{{.Id}} {{json .RepoDigests}}' $iids"
+        " 2>/dev/null; "
         "echo @@projects; docker compose ls -a --format json 2>/dev/null; "
         f"echo @@files; {find}{extra}"
         "echo @@end"
@@ -172,6 +179,9 @@ class Container(BaseModel):
     # The id of the image, if its name now belongs to another one, as after a pull or a build:
     # the container runs an older image than its name says, until it is created again.
     image_id: str = ""
+    # The digests that the registry gave the image it runs, such as nginx@sha256:...; empty for
+    # one built on the host. See registry.same_image().
+    digests: list[str] = Field(default_factory=list)
 
     @property
     def running(self) -> bool:
@@ -201,6 +211,7 @@ class Project(BaseModel):
     named: bool = False  # the file has a name of its own
     services: list[str] = Field(default_factory=list)
     images: list[str] = Field(default_factory=list)
+    builds: list[str] = Field(default_factory=list)  # the services built from a Dockerfile
     networks: int = 0  # that the services use
     volumes: int = 0  # defined at the top of the file
     error: str = ""  # why the file could not be read
@@ -293,10 +304,34 @@ def _ports(text: str) -> str:
     return ", ".join(seen)
 
 
-def parse_containers(text: str, images: str = "") -> list[Container]:
+def _digests(image_ids: str, digests: str) -> dict[str, list[str]]:
+    """The digests of the image of each container, by the id of the container: from what
+    ``docker inspect`` printed, "<container id> <image id>" by line, and ``docker image inspect``,
+    "<image id> <RepoDigests as JSON>"."""
+    of_image: dict[str, list[str]] = {}
+    for line in digests.splitlines():
+        image_id, _, raw = line.strip().partition(" ")
+        try:
+            found = json.loads(raw or "null")
+        except ValueError:
+            continue
+        if isinstance(found, list):
+            of_image[image_id] = [str(d) for d in found if isinstance(d, str) and "@" in d]
+    result: dict[str, list[str]] = {}
+    for line in image_ids.splitlines():
+        cid, _, image_id = line.strip().partition(" ")
+        if image_id in of_image:
+            result[cid] = of_image[image_id]
+    return result
+
+
+def parse_containers(
+    text: str, images: str = "", image_ids: str = "", digests: str = ""
+) -> list[Container]:
     """``images``: the id of a container and the name of its image, by line, for those that
-    docker ps names by the id of their image."""
+    docker ps names by the id of their image. ``image_ids`` and ``digests``: see _digests()."""
     names_of = dict(line.split("\t", 1) for line in images.splitlines() if "\t" in line)
+    digests_of = _digests(image_ids, digests)
     found = []
     for line in text.splitlines():
         cells = line.split("\t")
@@ -320,6 +355,7 @@ def parse_containers(text: str, images: str = "") -> list[Container]:
                 config_files=configs,
                 created=created,
                 image_id=image_id,
+                digests=digests_of.get(cid, []),
             )
         )
     return sorted(found, key=lambda c: (c.project, c.name))
@@ -374,7 +410,12 @@ def parse(text: str, address: str, now: datetime) -> HostState:
         read_at=now,
         version=version,
         compose=_version(parts.get("compose", "")),
-        containers=parse_containers(parts.get("containers", ""), parts.get("images", "")),
+        containers=parse_containers(
+            parts.get("containers", ""),
+            parts.get("images", ""),
+            parts.get("image_ids", ""),
+            parts.get("digests", ""),
+        ),
         projects=sorted(projects.values(), key=lambda p: p.path)[:MAX_FILES],
     )
 
@@ -394,6 +435,7 @@ def describe(project: Project, text: str | None) -> None:
     project.named = bool(compose.name_in_file)
     project.services = compose.service_names
     project.images = [s.image for s in compose.all_services() if s.image]
+    project.builds = [s.name for s in compose.all_services() if s.build]
     project.networks = len(compose.networks_used())
     project.volumes = len(compose.top("volumes"))
 
