@@ -117,3 +117,22 @@ class Event(BaseModel):
     host_id: str | None = None
     data: dict[str, Any] = Field(default_factory=dict)
     occurred_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+
+
+class Urgency(StrEnum):
+    """How much a notification matters: notifiers can show it, such as by colour or priority."""
+
+    INFO = "info"
+    WARNING = "warning"
+    CRITICAL = "critical"
+
+
+class Notification(BaseModel):
+    """What a notifier delivers: made by core from an event, see core/notifications.py."""
+
+    event_type: str  # such as "job.failed"
+    title: str  # one line, such as "Job failed: Check for updates"
+    body: str = ""  # plain text, a few lines
+    urgency: Urgency = Urgency.INFO
+    link: str = ""  # the full address of the page in Majakka that it is about, if any
+    occurred_at: datetime = Field(default_factory=lambda: datetime.now(UTC))

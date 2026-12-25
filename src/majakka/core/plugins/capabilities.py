@@ -7,13 +7,14 @@ against these runtime-checkable protocols. New capability types are added here
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from enum import StrEnum
 from typing import Protocol, runtime_checkable
 
 from majakka.core.models import (
-    Event,
     HealthCheck,
     Host,
+    Notification,
     PatchOptions,
     PatchResult,
     PendingUpdate,
@@ -55,7 +56,15 @@ class HealthChecker(Protocol):
 
 @runtime_checkable
 class Notifier(Protocol):
-    async def notify(self, event: Event) -> None: ...
+    """Delivers notifications: by email, to a chat, as a push message, ... Core decides which
+    notification goes to whom, see core/notifications.py; the plugin only delivers it. It
+    declares how in ``PluginManifest.notifier``."""
+
+    async def deliver(self, notification: Notification, to: Sequence[str]) -> None:
+        """Deliver it to these addresses, of the kind that the manifest says: empty for a
+        notifier with AddressKind.NONE. Raises ValueError, or ConnectionError, with a message
+        for the user if it could not be delivered."""
+        ...
 
 
 CAPABILITY_PROTOCOLS: dict[Capability, type] = {

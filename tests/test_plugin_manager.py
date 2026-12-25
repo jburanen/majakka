@@ -18,16 +18,17 @@ REPO = Path(__file__).parents[1]
 ICON = "<path d='M4 4h16'/>"
 
 DROPIN = """
-from majakka.core.plugins import Plugin, PluginManifest
-from majakka.core.models import Event
+from majakka.core.plugins import NotifierSpec, Plugin, PluginManifest
+from majakka.core.models import Notification
 
 class P(Plugin):
     manifest = PluginManifest(
         author="Someone",
         icon="<path d='M4 4h16'/>",
-        id="dropin_test", short_name="dropin", long_name="Drop-in", version="0.0.1"
+        id="dropin_test", short_name="dropin", long_name="Drop-in", version="0.0.1",
+        notifier=NotifierSpec(label="Drop-in"),
     )
-    async def notify(self, event: Event) -> None:
+    async def deliver(self, notification: Notification, to: list[str]) -> None:
         pass
 
 PLUGIN = P

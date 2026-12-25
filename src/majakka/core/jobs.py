@@ -57,6 +57,11 @@ class JobStatus(StrEnum):
 
 
 ACTIVE = (JobStatus.QUEUED, JobStatus.RUNNING)
+_FINISHED = {
+    JobStatus.SUCCEEDED: "finished",
+    JobStatus.PARTIAL: "worked on only some hosts",
+    JobStatus.FAILED: "failed",
+}
 
 
 class JobKind(StrEnum):
@@ -72,6 +77,13 @@ def job_plugin(job: JobRecord) -> str | None:
     if job.kind == PLUGIN_RUN and (steps := job.params.get("steps")):
         return str(steps[0].get("plugin")) or None
     return None
+
+
+def _plugins_of(job: JobRecord) -> list[str]:
+    """The plugins whose actions the job ran, or "core" for one of Majakka itself."""
+    steps = job.params.get("steps") or []
+    found = [str(s.get("plugin")) for s in steps if isinstance(s, dict) and s.get("plugin")]
+    return list(dict.fromkeys(found)) or ["core"]
 
 
 def job_title(job: JobRecord) -> str:
@@ -386,8 +398,26 @@ class JobEngine:
         self, job_id: str, kind: str, status: JobStatus, results: dict[str, Any]
     ) -> None:
         await self._update(job_id, status=status, results=results, finished_at=datetime.now(UTC))
+        async with self._db.session() as s:
+            rec = await s.get(JobRecord, job_id)
+        title = job_title(rec) if rec else kind
+        said = _FINISHED.get(status, str(status))
         await self._events.publish(
-            Event(type=f"job.{status}", source="core", data={"job_id": job_id, "kind": kind})
+            Event(
+                type=f"job.{status}",
+                source="core",
+                data={
+                    "job_id": job_id,
+                    "kind": kind,
+                    # For notifications, see notifications.py.
+                    "title": f"Job {said}: {title}",
+                    "body": f"Started by {rec.requested_by or 'Majakka'}." if rec else "",
+                    "link": f"/jobs/{job_id}",
+                    # Whose actions it ran, so that users can choose plugins.
+                    "plugins": _plugins_of(rec) if rec else ["core"],
+                    "by": (rec.requested_by if rec else None) or "system",
+                },
+            )
         )
         log.info("job.finished", job=job_id, kind=kind, status=status)
 

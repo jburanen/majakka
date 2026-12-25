@@ -19,6 +19,7 @@ from majakka.core.plugins.capabilities import (
 )
 from majakka.core.plugins.data import DATA_POINTS, DataPoint
 from majakka.core.plugins.fields import FieldType, InputField
+from majakka.core.plugins.notify import AddressKind, EventSpec, NotifierSpec
 from majakka.core.plugins.os_types import LINUX, OSTypeSpec
 from majakka.core.plugins.panels import (
     ActionResult,
@@ -62,6 +63,7 @@ __all__ = [
     "PLUGIN_API_VERSION",
     "ActionResult",
     "ActionSpec",
+    "AddressKind",
     "Block",
     "Button",
     "Buttons",
@@ -76,6 +78,7 @@ __all__ = [
     "Diff",
     "Divider",
     "Edge",
+    "EventSpec",
     "FieldType",
     "Filters",
     "Form",
@@ -86,6 +89,7 @@ __all__ = [
     "Links",
     "Node",
     "Notifier",
+    "NotifierSpec",
     "OSTypeSpec",
     "PageSpec",
     "PanelContent",

@@ -934,9 +934,29 @@
     search(); // the browser may have kept what was there before a reload
   }
 
+  // <div data-picks>: buttons to tick, with All first. All takes the others off, any other takes
+  // All off, and with none of them on All is on again.
+  for (const picks of document.querySelectorAll("[data-picks]")) {
+    const boxes = [...picks.querySelectorAll("input[type=checkbox]")];
+    const all = boxes.find((b) => b.value === "all");
+    picks.addEventListener("change", (e) => {
+      if (e.target === all) {
+        all.checked = true;
+        for (const b of boxes) if (b !== all) b.checked = false;
+      } else if (e.target.checked) {
+        all.checked = false;
+      } else if (!boxes.some((b) => b !== all && b.checked)) {
+        all.checked = true;
+      }
+    });
+  }
+
   // <form data-send-toggles>: its toggles work at once, without the button.
   for (const form of document.querySelectorAll("form[data-send-toggles]")) {
-    form.addEventListener("change", (e) => e.target.matches(".toggle input") && form.requestSubmit());
+    form.addEventListener(
+      "change",
+      (e) => e.target.matches(".toggle input, input[data-send]") && form.requestSubmit(),
+    );
   }
 
   // <button data-fill="id" value="...">: puts its value in the field with that id.

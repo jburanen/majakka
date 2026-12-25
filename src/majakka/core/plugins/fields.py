@@ -62,6 +62,9 @@ class InputField(BaseModel):
     # SELECT, only in Table.filters: its choices as buttons side by side, of which one is pressed
     # at a time, in place of a menu (since plugin API 7.21).
     buttons: bool = False
+    # TEXT: more than 1 for a box of this many lines, which keeps line breaks, as for a
+    # certificate (since plugin API 7.25).
+    lines: int = Field(default=1, ge=1, le=20)
 
     @property
     def is_secret(self) -> bool:
@@ -87,6 +90,8 @@ class InputField(BaseModel):
                     or (self.max is not None and value > self.max)
                 ):
                     raise ValueError(f"{self.name}: {value!r} is a preset that is not allowed")
+        if self.lines > 1 and self.type is not FieldType.TEXT:
+            raise ValueError(f"{self.name}: lines are for a text field")
         if self.is_secret and self.default is not None:
             raise ValueError(f"{self.name}: a secret cannot have a default")
         return self

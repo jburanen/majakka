@@ -9,6 +9,7 @@ from typing import Any
 
 from majakka.config import Settings
 from majakka.core.access import AccessMonitor
+from majakka.core.auth.models import Principal
 from majakka.core.auth.service import AuthService
 from majakka.core.bootstrap import BootstrapService
 from majakka.core.dashboard import DashboardService
@@ -25,6 +26,7 @@ from majakka.core.jobs import JobEngine
 from majakka.core.logbook import ActivityLog, AuditLog
 from majakka.core.models import Host
 from majakka.core.my_icons import MyIcons
+from majakka.core.notifications import Notifications
 from majakka.core.organization import Organization
 from majakka.core.ping import PingMonitor, PluginPings
 from majakka.core.plugin_cache import DatabaseCache, DatabaseStore, purge
@@ -89,6 +91,7 @@ class Runtime:
     my_icons: MyIcons
     profiles: Profiles
     organization: Organization
+    notifications: Notifications
 
     @classmethod
     def build(cls, settings: Settings) -> Runtime:
@@ -176,7 +179,7 @@ class Runtime:
         )
         options = PluginOptions(db, audit, plugins, plugin_vault)
         inventory = InventoryService(plugins, db, audit, secrets)
-        pings = PingMonitor(inventory, interval=lambda: system.ping_interval)
+        pings = PingMonitor(inventory, interval=lambda: system.ping_interval, events=events)
         host_use = HostUse(db, audit, plugins, inventory)
         inventory.on_change = pings.check_soon
         access = AccessMonitor(db, inventory, transports, activity)
@@ -224,8 +227,17 @@ class Runtime:
         bootstrap.on_created = first_read
         auth = AuthService(db, auth_secrets, audit, settings.base_url, system)
         profiles = Profiles(db, audit)
-        auth.on_login = profiles.learn
         organization = Organization(db, audit, lambda: auth.base_url)
+        notifications = Notifications(
+            db, events, plugins, audit, organization, lambda: auth.base_url
+        )
+        audit.observers.append(notifications.audited)
+
+        async def signed_in(principal: Principal) -> None:
+            await profiles.learn(principal)
+            await notifications.signed_in(principal)
+
+        auth.on_login = signed_in
         jobs_kept = JobRetention(db, audit)
         return cls(
             settings,
@@ -261,6 +273,7 @@ class Runtime:
             MyIcons(db, audit),
             profiles,
             organization,
+            notifications,
         )
 
     async def start(self) -> None:
@@ -270,6 +283,7 @@ class Runtime:
         await self.proxies.load()
         await self.auth.init()
         await self.organization.load()
+        await self.notifications.load()
         await self.host_use.load()
         await self.plugin_refresh.load()
         await self.plugin_options.load()
@@ -297,6 +311,7 @@ class Runtime:
         await self.activity.stop()
         await self.jobs_kept.stop()
         await self.audit.stop()
+        await self.notifications.stop()
         await self.plugins.unload_all()
         await self.access.stop()
         await self.host_data.stop()

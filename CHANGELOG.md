@@ -10,6 +10,36 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.2.0] - 2026-12-25
+
+The v0.2 milestone: Notifications are complete. Its other items, workflows, the scheduler, health checks
+and live updates, move to v0.3, now named Core Enhancements.
+
+- **[core]** **Notifications.** Majakka tells people what happened, by notifier plugins:
+  - **Settings › Notifications**: the notifiers, each with a link to its settings and a button that sends a test,
+    and **rules**: these events go to these addresses by this notifier. Addresses must be at a domain that
+    Settings › Organization allows.
+  - **User settings › Notifications**, for every role: rules of their own, by each notifier that can deliver to a
+    person, for the events of all users or only those they caused, such as jobs they started. Email goes to the
+    address in their profile, or another they enter; a button by the address sends a test there. Their rules are listed under **Your data**, which can
+    delete them.
+  - Events of Majakka itself: a job failed, worked on only some of its hosts, or finished; a host stopped answering
+    pings, or answers again; a sign-in failed (only for read-write users, at most every ten minutes from the same
+    address). Plugins add their own.
+  - Rules choose the plugins too, on a grid of buttons: All, also plugins added later, or only some, with Majakka
+    itself as one of them. A job counts for the plugins whose actions it ran.
+  - Rules are turned on and off by their box in the Enabled column of the list.
+  - Majakka keeps the rules and choices, and no notification once it is sent. It sends at most 30 a minute.
+- **[modular:smtp]** 0.1.0: **Email (SMTP)**, a core plugin that delivers notifications by email through your SMTP
+  server, with STARTTLS, TLS or none, for a relay on the local network. Recipients see only themselves. A mail
+  server with a self-signed certificate works once its certificate is pasted under Trusted certificate.
+- **[core]** Plugin API 7.25: `PluginManifest.events` (`EventSpec`), the events that a plugin publishes for
+  notifications; `PluginManifest.notifier` (`NotifierSpec`, `AddressKind`); `Notifier.deliver(notification, to)`, which
+  replaces `Notifier.notify(event)`: core never called that one, so no plugin could use it; `Notification` and
+  `Urgency` in `majakka.core.models`; and `ctx.transports.send_mail()`, which sends an email through an SMTP server
+  and checks its certificate, or trusts only the one given; `InputField(lines=...)`, a text setting of more than one
+  line, for a certificate for instance.
+
 ## [0.1.97] - 2026-12-25
 
 - **[modular:docker]** 0.1.14: **Newer images without pulling.** Containers and Services say when the registry has a

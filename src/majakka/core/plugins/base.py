@@ -21,6 +21,7 @@ from majakka.core.plugins.cache import MemoryCache, PluginCache, PluginStore
 from majakka.core.plugins.data import DataPoint, Enricher, _no_data
 from majakka.core.plugins.fields import FieldType, InputField, check_fields
 from majakka.core.plugins.icons import Icon
+from majakka.core.plugins.notify import EventSpec, NotifierSpec
 from majakka.core.plugins.os_types import OSTypeSpec
 from majakka.core.plugins.panels import (
     ActionResult,
@@ -43,7 +44,7 @@ if TYPE_CHECKING:
 # Bump the major number on any breaking change to the plugin-facing API
 # (this package except manager.py, core/models.py, and PluginContext),
 # and the minor number when something is added.
-PLUGIN_API_VERSION = "7.24"
+PLUGIN_API_VERSION = "7.25"
 
 
 class PluginTier(StrEnum):
@@ -121,6 +122,11 @@ class PluginManifest(BaseModel):
     enriches: list[DataPoint] = Field(default_factory=list)
     # The tag that claims hosts for this plugin, until the user sets another.
     default_tag: str | None = Field(default=None, pattern=r"^[^,\s]{1,64}$")
+    # The events that the plugin publishes and users can be notified of (since 7.25). Their
+    # types start with the short name and a dot, as "apt.updates".
+    events: list[EventSpec] = Field(default_factory=list)
+    # For a plugin that delivers notifications, implementing Notifier (since 7.25).
+    notifier: NotifierSpec | None = None
 
     @model_validator(mode="after")
     def _consistent(self) -> PluginManifest:
@@ -176,6 +182,11 @@ class PluginManifest(BaseModel):
             raise ValueError("sidebar needs panels: they are what its page shows")
         if any(p.per_host for p in self.panels) and not (self.sidebar and self.uses_hosts):
             raise ValueError("panels with per_host need sidebar and uses_hosts")
+        types = [e.type for e in self.events]
+        if len(set(types)) != len(types):
+            raise ValueError("event types must be unique within a plugin")
+        if wrong := [t for t in types if t.partition(".")[0] != self.short_name]:
+            raise ValueError(f"event types must start with the short name and a dot: {wrong}")
         return self
 
     def action(self, short_name: str) -> ActionSpec | None:

@@ -63,6 +63,7 @@ SETTINGS_NAV = (
         ),
     ),
     SettingsGroup("Logging", (SettingsItem("Logs and jobs", "/settings/logging"),)),
+    SettingsGroup("Alerts", (SettingsItem("Notifications", "/settings/notifications"),)),
     SettingsGroup(
         "Security",
         (
@@ -79,6 +80,9 @@ ACCOUNT_NAV = (
     SettingsGroup("You", (SettingsItem("Profile", f"{ACCOUNT}/profile", Role.READ_ONLY),)),
     SettingsGroup(
         "Look", (SettingsItem("Personalization", f"{ACCOUNT}/personalization", Role.READ_ONLY),)
+    ),
+    SettingsGroup(
+        "Alerts", (SettingsItem("Notifications", f"{ACCOUNT}/notifications", Role.READ_ONLY),)
     ),
     SettingsGroup("Privacy", (SettingsItem("Your data", f"{ACCOUNT}/data", Role.READ_ONLY),)),
 )

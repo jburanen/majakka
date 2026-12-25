@@ -39,7 +39,9 @@ class ApiResponse:
         return json.loads(self.text)
 
 
-def _tls(certificate: str | None) -> ssl.SSLContext:
+def tls_context(certificate: str | None) -> ssl.SSLContext:
+    """Checks against the authorities that the system trusts, or, with ``certificate`` (PEM),
+    accepts only exactly that one, whatever name it has."""
     if certificate is None:
         return ssl.create_default_context()
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
@@ -66,7 +68,7 @@ class HttpsApi:
         self._client = httpx.AsyncClient(
             base_url=f"https://{self._where}",
             headers=dict(headers or {}),
-            verify=_tls(certificate),
+            verify=tls_context(certificate),
             timeout=TIMEOUT,
             trust_env=False,
             follow_redirects=False,

@@ -36,6 +36,7 @@ from majakka.core.plugins.capabilities import (
     CAPABILITY_PROTOCOLS,
     Capability,
     HealthChecker,
+    Notifier,
     PatchProvider,
 )
 from majakka.core.plugins.os_types import CORE_OS_TYPES
@@ -266,6 +267,8 @@ class PluginManager:
                         f"{other.long_name} has the same short name, {other.short_name!r}: "
                         "only one of them can be enabled"
                     )
+            if issubclass(cls, Notifier) != (manifest.notifier is not None):
+                raise TypeError("a notifier implements deliver() and declares manifest.notifier")
             if issubclass(cls, PatchProvider) and not PATCH_ACTIONS <= {
                 a.short_name for a in manifest.actions
             }:

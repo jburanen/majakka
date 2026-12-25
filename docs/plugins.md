@@ -492,7 +492,7 @@ token = self.ctx.secrets.get(host.secret_refs["api_token"]).reveal()
 headers = {"Authorization": f"Bearer {token}"}
 async with self.ctx.transports.open_api(host, port=8443, headers=headers) as api:
     r = await api.request("GET", "/v1/status")  # params=, data= (a form), timeout=
-    if r.ok:  # also r.status, r.reason and r.text
+    if r.ok:  # also r.status, r.reason, r.text and r.headers (names in lower case)
         status = r.json()
 ```
 
@@ -518,6 +518,73 @@ async with self.ctx.transports.open_web_api("api.example.com", headers=headers) 
 
 Keep its credentials as [secret settings](#secret-settings). The
 [Namecheap plugin](../src/majakka/plugins/namecheap/README.md) does this.
+
+## Notifications
+
+Core decides who is told of what: by the rules on **Settings › Notifications**, and by what each user chooses in
+their own settings. Plugins take part in two ways.
+
+### Events that users can be told of
+
+Declare them in `PluginManifest.events`, with types that start with the short name and a dot, and publish them on
+the event bus:
+
+```python
+manifest = PluginManifest(
+    ...,
+    short_name="apt",
+    events=[EventSpec(type="apt.updates", label="Updates are available", throttle_seconds=3600)],
+)
+
+await self.ctx.events.publish(
+    Event(
+        type="apt.updates",
+        source=self.manifest.id,
+        host_id=host.id,
+        data={
+            "title": f"{host.name} has 12 updates",  # one line
+            "body": "3 of them are security updates.",  # plain text, optional
+            "link": "/plugins/apt",  # a path in Majakka, optional
+            "key": host.id,  # what makes two the same for throttle_seconds, optional
+        },
+    )
+)
+```
+
+`EventSpec` also has `urgency` (`Urgency.INFO`, `WARNING` or `CRITICAL`), a `description` and `writers_only`,
+for events that only users who can change things may get. Events that no rule or user asked for cost nothing.
+
+### Notifiers
+
+A notifier delivers notifications: by email, to a chat, as a push message. It implements `Notifier` and declares
+`PluginManifest.notifier`. Core hands it a `Notification` (title, body, urgency, link as a full address) and the
+addresses to deliver to:
+
+```python
+class ChatPlugin(Plugin):
+    manifest = PluginManifest(
+        ...,
+        notifier=NotifierSpec(label="Chat", address=AddressKind.NONE),
+        settings=[InputField(name="webhook", label="Webhook URL", type=FieldType.SECRET)],
+    )
+
+    async def deliver(self, notification: Notification, to: Sequence[str]) -> None:
+        # Raise ValueError or ConnectionError with a message for the user.
+        ...
+```
+
+`AddressKind` says what `to` holds: `EMAIL` (for a user, the address in their profile), `TEXT` (users enter their
+own, labelled `address_label`, such as an ntfy topic) or `NONE` (one place, set in the plugin's settings: `to` is
+empty, and users cannot choose it for themselves). Keep the server and credentials as [settings](#the-settings-page).
+Send through `ctx.transports`: email with `send_mail()`, which checks the server's certificate (or with
+`certificate=` trusts only that one, for a self-signed server), and web hooks with `open_web_api()`. The
+[Email (SMTP) plugin](../src/majakka/plugins/smtp/README.md) does this, with a `TEXT` setting of `lines=6` for the
+certificate: a box of lines that keeps the line breaks.
+
+Users and rules choose the plugins they want events from. A job counts for the plugins whose actions it ran, and an
+event a plugin publishes for that plugin: to say otherwise, put the ids in `data["plugins"]`. Users can also take only
+the events they caused: put the username of whoever did in `data["by"]`, or leave it out if no one did, and the event
+goes to them either way.
 
 ## Dashboard panels
 
