@@ -1,5 +1,5 @@
 """Where a host is: free text, in which some forms are recognised for later use, such as on a
-map. Only the text is kept; what it is is worked out from it each time."""
+map. Only the text is kept; what it is is worked out from it each time. Case does not matter."""
 
 from __future__ import annotations
 
@@ -51,9 +51,20 @@ _DEGREES = re.compile(
 _OLC = "23456789CFGHJMPQRVWX"
 _FULL_CODE = re.compile(rf"[{_OLC}]{{8}}\+[{_OLC}]{{2,3}}", re.IGNORECASE)
 _SHORT_CODE = re.compile(rf"([{_OLC}]{{4,6}}\+[{_OLC}]{{2,3}})(?:[\s,]+(.+))?", re.IGNORECASE)
-# Written in capitals, so that a word such as "lab" is not one.
-_AIRPORT = re.compile(r"[A-Z]{3,4}")
-_CITY = re.compile(r"([^\W\d_][^,\d]*?)\s*,\s*([A-Z]{2})")
+# In capitals, any code; in lower case, only one that is in the table of airports.
+_AIRPORT = re.compile(r"[A-Za-z]{3,4}")
+_CITY = re.compile(r"([^\W\d_][^,\d]*?)\s*,\s*([A-Za-z]{2})")
+# The states, DC and the territories, so that "Rack, ab" is no city.
+STATES = frozenset(
+    "AL AK AZ AR CA CO CT DE FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM "
+    "NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY DC PR GU VI AS MP".split()
+)
+
+
+def _known_airport(code: str) -> bool:
+    from majakka.core.geodata import airport  # it reads this module
+
+    return airport(code) is not None
 
 
 def read_location(text: str) -> Location | None:
@@ -74,10 +85,10 @@ def read_location(text: str) -> Location | None:
         return Location(
             text, LocationKind.PLUS_CODE, code=found[1].upper(), near=(found[2] or "").strip()
         )
-    if _AIRPORT.fullmatch(text):
-        return Location(text, LocationKind.AIRPORT, code=text)
-    if found := _CITY.fullmatch(text):
-        return Location(text, LocationKind.CITY, city=found[1], state=found[2])
+    if _AIRPORT.fullmatch(text) and (text.isupper() or _known_airport(text)):
+        return Location(text, LocationKind.AIRPORT, code=text.upper())
+    if (found := _CITY.fullmatch(text)) and found[2].upper() in STATES:
+        return Location(text, LocationKind.CITY, city=found[1], state=found[2].upper())
     return Location(text, LocationKind.TEXT)
 
 

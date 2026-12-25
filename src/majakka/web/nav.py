@@ -24,6 +24,7 @@ class NavItem:
     plugin: PluginManifest | None = None  # draw this plugin's icon instead
     short: str = ""  # majakka.js shows this if the label does not fit
     hidden: bool = False  # only there while the user edits the sidebar
+    usually_hidden: bool = False  # until the user shows it, see SHOWN
 
 
 @dataclass(frozen=True)
@@ -36,6 +37,7 @@ class NavSection:
 HOME = "/"
 OPERATE, PLUGINS = "operate", "plugins"
 HIDDEN = "hidden"  # in an Order, next to the sections: what the user hid, except plugins
+SHOWN = "shown"  # also in an Order: the entries hidden at first that the user showed
 Order = Mapping[str, list[str]]  # the key of a section -> the addresses in it
 
 
@@ -80,6 +82,7 @@ NAV = (
         (
             NavItem("Dashboard", "/", "dashboard"),
             NavItem("Hosts", "/hosts", "server"),
+            NavItem("Map", "/map", "map", usually_hidden=True),
             NavItem("Workflows", "/workflows", "workflow"),
             NavItem("Jobs", "/jobs", "activity"),
         ),
@@ -106,7 +109,7 @@ def nav_for(
     """The sections and entries this user's role can open, with those of plugins, in the
     order they chose. What is not in ``order`` yet comes after what is. ``hidden``: the ids of
     plugins."""
-    own_hidden = (order or {}).get(HIDDEN, [])
+    own_hidden, own_shown = (order or {}).get(HIDDEN, []), (order or {}).get(SHOWN, [])
     role = principal.role_for()
     first, *rest = (
         NavSection(s.label, tuple(i for i in s.entries if role >= i.role), s.key) for s in NAV
@@ -125,7 +128,9 @@ def nav_for(
     )
     home = tuple(i for i in first.entries if i.href == HOME)
     rest_of_first = [
-        replace(i, hidden=i.href in own_hidden) for i in first.entries if i.href != HOME
+        replace(i, hidden=i.href in own_hidden or (i.usually_hidden and i.href not in own_shown))
+        for i in first.entries
+        if i.href != HOME
     ]
     sections = [
         NavSection(first.label, (*home, *_sorted(rest_of_first, order, OPERATE)), OPERATE),
@@ -161,14 +166,27 @@ def new_order(nav: list[NavSection], wanted: Order, saved: Order) -> dict[str, l
     return found
 
 
-def new_hidden(nav: list[NavSection], shown: Mapping[str, bool], saved: Order) -> list[str]:
-    """What to store under HIDDEN, after the user showed or hid some entries."""
+def new_visibility(
+    nav: list[NavSection], shown: Mapping[str, bool], saved: Order
+) -> dict[str, list[str]]:
+    """What to store under HIDDEN and SHOWN, after the user showed or hid some entries: those
+    hidden at first that they showed under SHOWN, the others that they hid under HIDDEN."""
     can_hide = {
-        i.href for s in nav if s.key for i in s.entries if i.href != HOME and i.plugin is None
+        i.href: i.usually_hidden
+        for s in nav
+        if s.key
+        for i in s.entries
+        if i.href != HOME and i.plugin is None
     }
     changed = {href: on for href, on in shown.items() if href in can_hide}
-    kept = {href for href in saved.get(HIDDEN, []) if href not in changed}
-    return sorted(kept | {href for href, on in changed.items() if not on})
+    hidden = {href for href in saved.get(HIDDEN, []) if href not in changed}
+    showing = {href for href in saved.get(SHOWN, []) if href not in changed}
+    for href, on in changed.items():
+        if can_hide[href] and on:
+            showing.add(href)
+        elif not can_hide[href] and not on:
+            hidden.add(href)
+    return {HIDDEN: sorted(hidden), SHOWN: sorted(showing)}
 
 
 def source_site(url: str) -> tuple[str, str]:

@@ -693,6 +693,8 @@ fieldset .pick-list label { flex-wrap: wrap; align-items: baseline; gap: 0 .5rem
 .warn { color: var(--warn); }
 .help { color: var(--muted); font-size: .9rem; margin: .25rem 0; }
 .help-list { margin: .15rem 0 .25rem; padding-left: 1.2rem; }
+/* The format of what is entered in the field, see map.js. */
+.help-list li.match { color: var(--accent); }
 .steps { color: var(--muted); }
 
 .card { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 1.25rem; margin-bottom: 1.25rem; }
@@ -875,9 +877,37 @@ label:has(input[type=checkbox], input[type=radio]), input[type=checkbox], input[
 .fields { grid-template-columns: repeat(auto-fit, minmax(min(22rem, 100%), 1fr)); align-items: start; }
 .fields > .help { grid-column: 1 / -1; }
 /* A host's location on a map, beside its field: until it is wired in, a box that says so. */
-.location-map { display: flex; margin: .75rem 0; }
+/* As tall as the fields beside it, with room above and below. */
+.location-map { display: flex; align-self: stretch; margin: .75rem 0 .5rem; }
 .map-placeholder { flex: 1; display: flex; align-items: center; justify-content: center; min-height: 10rem; padding: 1rem;
   border: 1px dashed var(--line); border-radius: 6px; color: var(--muted); font-size: .9rem; text-align: center; }
+/* Maps (map.js, with Leaflet): the Map panel, and the small one of a host's location. */
+.host-map { height: 100%; min-height: 8rem; border-radius: 6px; background: var(--hover); font: inherit; z-index: 0; }
+.host-map.full { border: 1px solid var(--line); }
+/* Outlines in place of tiles: land on water, in the colours of the theme. */
+.host-map.outlines { background: var(--bg); }
+.host-map .map-country { fill: var(--hover); fill-opacity: 1; stroke: var(--muted); stroke-opacity: .55; stroke-width: 1; }
+.host-map .map-state { fill: none; stroke: var(--line); stroke-width: .8; }
+.host-map.mini { flex: 1; height: auto; min-height: 10rem; border: 1px solid var(--line); }
+.panel-body.map-body { padding: 0 .6rem .6rem; overflow: hidden; }
+/* Tiles are light: in the dark theme they are turned dark too. */
+[data-theme=dark] .host-map .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) brightness(.9) contrast(.9); }
+.host-map .leaflet-control-attribution { background: color-mix(in srgb, var(--panel) 80%, transparent); color: var(--muted); }
+.host-map .leaflet-control-attribution a { color: var(--muted); }
+.host-map :is(.leaflet-bar a, .leaflet-popup-content-wrapper, .leaflet-popup-tip) { background: var(--panel); color: var(--fg); }
+.host-map .leaflet-bar a { border-color: var(--line); }
+.host-map .leaflet-bar a:hover { background: var(--hover-fill); }
+.map-marker { display: flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 50%;
+  border: 2px solid var(--panel); box-shadow: 0 1px 4px var(--shadow); font-size: .8rem; font-weight: 600; color: #fff; }
+.map-marker.ok { background: var(--ok); }
+.map-marker.bad { background: var(--error); }
+.map-marker.unknown { background: var(--muted); }
+.map-popup strong { display: block; margin-bottom: .25rem; }
+.map-popup ul { margin: 0; padding: 0; list-style: none; }
+.map-popup li { display: flex; align-items: center; gap: .35rem; }
+.map-popup a { color: var(--accent); }
+.map-note { padding: .2rem .5rem; border-radius: 4px; background: color-mix(in srgb, var(--panel) 85%, transparent); color: var(--muted); font-size: .8rem; }
+.host-map .map-pin { fill: var(--accent); fill-opacity: 1; stroke: var(--panel); stroke-width: 2; }
 /* Dense forms: <section class="card compact"> */
 .card.compact { max-width: 62rem; padding: .75rem 1rem 1rem; }
 .compact .fields { grid-template-columns: repeat(auto-fit, minmax(min(15rem, 100%), 1fr)); gap: 0 1rem; }

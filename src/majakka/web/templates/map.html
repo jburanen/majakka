@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block title %}Map · Majakka{% endblock %}
+{% block head %}<script src="/static/map.js?v={{ asset_version }}" defer></script>{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>Map</h1>
+</div>
+{# Down to the bottom of the window: map.js sizes it. #}
+<div class="host-map full" data-places="/map/places" role="region" aria-label="Map of the hosts"></div>
+{% endblock %}

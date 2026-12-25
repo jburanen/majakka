@@ -461,6 +461,6 @@ def test_a_host_has_a_location(client: TestClient) -> None:
     host = client.app.state.runtime.inventory.get("placed")  # type: ignore[attr-defined]
     assert host.location == "Springfield, IL"
     page = client.get("/hosts/placed/edit").text
-    assert 'value="Springfield, IL"' in page and "This one: city and state." in page
+    assert 'value="Springfield, IL"' in page and '<li data-kind="city" class="match">' in page
     long = _post(client, "/hosts/placed/edit", {**FORM, "name": "placed", "location": "x" * 201})
     assert long.status_code == 400

@@ -266,6 +266,18 @@ OUTCOME_COLORS: dict[str, ChartColor] = {
     JobStatus.FAILED: "red",
     JobStatus.RUNNING: "blue",
 }
+# For the dashboard; the Map page has the same map, without a panel. Drawn with the page, as
+# Leaflet keeps its own state: map.js reads the places from /map/places, see web/map_routes.py.
+MAP_PANEL = PanelSpec(
+    id="map",
+    title="Map",
+    description="Where the hosts are, by their physical location: green if they all answer to a "
+    "ping, red if one does not.",
+    min_width=240,
+    width=6,
+    height=5,
+    usual=False,
+)
 NO_HOST, NOT_RECORDED, MAJAKKA = "No host", "Not recorded", "Majakka Core"
 
 # Panels of the Hosts page that are on the dashboard too until a user changes it.
@@ -477,7 +489,7 @@ class DashboardService:
 
     def panels(self, principal: Principal) -> dict[str, AvailablePanel]:
         """Every panel this user can see, on any page. Plugins that are not loaded have none."""
-        core = (*CORE_PANELS, LINKS_PANEL, *HOST_PANELS, *JOB_PANELS)
+        core = (*CORE_PANELS, LINKS_PANEL, *HOST_PANELS, *JOB_PANELS, MAP_PANEL)
         found = [AvailablePanel(CORE, MAJAKKA, s) for s in core]
         for plugin_id, loaded in self._plugins.plugins.items():
             if principal.can_read(plugin_id):
@@ -984,8 +996,8 @@ class DashboardService:
             return await self._overview()
         if panel_id == "jobs":
             return await self._recent_jobs()
-        if panel_id == LINKS_PANEL.id:
-            return PanelContent(blocks=[])  # see LINKS_PANEL
+        if panel_id in (LINKS_PANEL.id, MAP_PANEL.id):
+            return PanelContent(blocks=[])  # drawn with the page
         if panel_id == "reachable":
             return self._reachable()
         if panel_id == "systems":

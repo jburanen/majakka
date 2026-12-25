@@ -17,7 +17,14 @@ from majakka.core.location import LocationKind, read_location
         ("KSPI", LocationKind.AIRPORT),
         ("86GGQ8XX+XX", LocationKind.PLUS_CODE),
         ("Q8XX+XX Springfield", LocationKind.PLUS_CODE),
-        ("lab", LocationKind.TEXT),
+        ("springfield, il", LocationKind.CITY),
+        ("msp", LocationKind.AIRPORT),
+        ("kmsp", LocationKind.AIRPORT),
+        ("86ggq8xx+xx", LocationKind.PLUS_CODE),
+        ("39.78 n, 89.65 w", LocationKind.COORDINATES),
+        ("qqq", LocationKind.TEXT),  # in lower case, only a known airport
+        ("Rack, ab", LocationKind.TEXT),  # no state
+        ("lobby", LocationKind.TEXT),
         ("Rack 3, room B", LocationKind.TEXT),
         ("91, 200", LocationKind.TEXT),
     ],

@@ -176,19 +176,19 @@ def test_hide_entries_while_editing_the_sidebar(setup_client: TestClient) -> Non
     # The dashboard and System cannot be hidden, and what does not exist is left out.
     given = {"jobs": False, "": False, "logs": False, "nope": False}
     assert _arrange(client, order, **given) == 204
-    assert _hidden(client) == ["/jobs"] and set(usual) - set(_sidebar(client)) == {"/jobs"}
+    assert _hidden(client) == ["/jobs", "/map"] and set(usual) - set(_sidebar(client)) == {"/jobs"}
     assert client.get("/jobs").status_code == 200
     assert _arrange(client, order, hosts=False) == 204  # the rest stays as it was
-    assert _hidden(client) == ["/jobs", "/hosts"]
+    assert _hidden(client) == ["/jobs", "/hosts", "/map"]
     assert _arrange(client, order, plugins__apt=False) == 403  # that is for everyone
     page = client.get("/hosts").text
     assert 'title="Show Jobs"' in page and "Apt Packages for all users" not in page
 
     client.cookies.clear()
     login(client, "admin", ADMIN_PASSWORD)
-    assert _hidden(client) == []  # each for themselves
+    assert _hidden(client) == ["/map"]  # each for themselves
     assert _arrange(client, order, plugins__apt=False) == 204
-    assert _hidden(client) == ["/plugins/apt"]
+    assert _hidden(client) == ["/map", "/plugins/apt"]
     page = client.get("/plugins").text
     assert 'title="Show Apt Packages for all users"' in page  # in the sidebar
     assert 'title="Not in the sidebar. Show Apt Packages"' in page  # the same, in the table
@@ -196,9 +196,9 @@ def test_hide_entries_while_editing_the_sidebar(setup_client: TestClient) -> Non
     login(client, "reader", READER_PASSWORD)
     assert "/plugins/apt" not in _sidebar(client) + _hidden(client)  # they cannot show it
     assert _arrange(client, order, jobs=True) == 204
-    assert _hidden(client) == ["/hosts"]
+    assert _hidden(client) == ["/hosts", "/map"]
     assert _arrange(client, {}) == 204  # the defaults
-    assert _hidden(client) == [] and "/plugins/apt" not in _sidebar(client)
+    assert _hidden(client) == ["/map"] and "/plugins/apt" not in _sidebar(client)
 
     client.cookies.clear()
     login(client, "admin", ADMIN_PASSWORD)
@@ -494,3 +494,13 @@ def test_only_select_filters_of_a_table_can_be_buttons() -> None:
         field(FieldType.BOOL)
     with pytest.raises(ValidationError, match="only the filters of a table"):
         Filters(fields=[field()])
+
+
+def test_the_map_is_hidden_until_shown(client: TestClient) -> None:
+    assert _hidden(client) == ["/map"] and "/map" not in _sidebar(client)
+    assert client.get("/map").status_code == 200  # there all the same
+    order = {"operate": ["/hosts", "/map", "/workflows", "/jobs"]}
+    assert _arrange(client, order, map=True) == 204
+    assert _hidden(client) == [] and _sidebar(client)[:3] == ["/", "/hosts", "/map"]
+    assert _arrange(client, order, map=False) == 204
+    assert _hidden(client) == ["/map"]

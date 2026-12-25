@@ -16,10 +16,10 @@
 {% endmacro %}
 {% macro shell(p, width, height, placed=none, by='', view={}, fixed=false, add=none, dashboard=false) %}
 {% set title = (placed.title if placed) or p.spec.title %}
-{% set links = p.key == '_core/links' %}
+{% set links = p.key == '_core/links' %}{% set map = p.key == '_core/map' %}
 {% set by = (placed.subtitle if links and placed and placed.subtitle and by) or by %}
 {% set own_icon = placed.image if links and placed else none %}
-<section class="panel"{% if links %} data-static data-id="{{ placed.id if placed else '' }}"{% endif %}{% if p.spec.fit is true %} data-fit="content"{% elif p.spec.fit and not dashboard %} data-fit="{{ p.spec.fit }}"{% endif %}{% if placed and placed.new_row %} data-new-row{% endif %}{% if placed and placed.chosen %} data-chosen{% endif %}{% if placed and placed.legend == 'on_ring' %} data-legend="on_ring"{% endif %}{% if placed and placed.hide_tools %} data-hide-tools{% endif %} data-panel="{{ p.key }}" data-title="{{ placed.title if placed else '' }}" data-min-width="{{ p.spec.min_width }}"
+<section class="panel"{% if links %} data-static data-id="{{ placed.id if placed else '' }}"{% elif map %} data-static{% endif %}{% if p.spec.fit is true %} data-fit="content"{% elif p.spec.fit and not dashboard %} data-fit="{{ p.spec.fit }}"{% endif %}{% if placed and placed.new_row %} data-new-row{% endif %}{% if placed and placed.chosen %} data-chosen{% endif %}{% if placed and placed.legend == 'on_ring' %} data-legend="on_ring"{% endif %}{% if placed and placed.hide_tools %} data-hide-tools{% endif %} data-panel="{{ p.key }}" data-title="{{ placed.title if placed else '' }}" data-min-width="{{ p.spec.min_width }}"
          data-width="{{ '%g' % width }}" data-height="{{ '%g' % height }}" data-usual="{{ '%g' % p.spec.width }} {{ '%g' % p.spec.height }}" data-refresh="{{ p.spec.refresh_seconds or '' }}"
          data-settings="{{ dict(placed.settings if placed else {}, **view) | tojson | forceescape }}" data-shares="{{ p.spec.shares | join(' ') }}"
          style="--w: {{ (width * 6) | round | int }}; --h: {{ (height * 6) | round | int }}" data-usual-title="{{ p.spec.title }}" aria-label="{{ title }}">
@@ -42,7 +42,8 @@
     {% if not fixed %}<button type="button" class="panel-search" hidden>{{ icon('search') }}</button>{% endif %}
     <button type="button" class="panel-remove" aria-label="Remove this panel" title="Remove">{{ icon('x') }}</button>
   </header>
-  <div class="panel-body">{% if links %}{{ links_of(placed) }}{% else %}<p class="muted">Loading...</p>{% endif %}</div>
+  {# A map draws itself, see map.js. #}
+  <div class="panel-body{% if map %} map-body{% endif %}">{% if links %}{{ links_of(placed) }}{% elif map %}<div class="host-map" data-places="/map/places" role="region" aria-label="Map of the hosts"></div>{% else %}<p class="muted">Loading...</p>{% endif %}</div>
   {# Resize, in the corner, on hover. #}
   {% if not fixed %}<div class="panel-tools">
     <button type="button" class="panel-resize" title="Drag to resize, double-click for the default size" aria-label="Resize this panel: drag, or use the arrow keys">{{ icon('resize') }}</button>
