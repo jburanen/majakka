@@ -121,10 +121,8 @@ items are complete. Until then, changes are released as 0.1.x.
 
 ### v0.2: Core infrastructure
 
-- 📋 | core | Authentication: API tokens for automation and scripts, scoped to a role
-- 📋 | core | Authentication: optional role per plugin, still mapped from groups
-- 📋 | core | Notifications: choose which events go to which notifier
-- 📋 | core | Incoming webhooks: verified endpoints that plugins can subscribe to
+- 📋 | core | Notifications: implement a mininum of SMTP notification, choose which events go to which notifier
+- 📋 | core | Workflows: implement workflow concept with input data and visual flow design
 - 📋 | core | Scheduler for recurring jobs, workflows and maintenance windows
 - 📋 | core | Health-check framework, plus status history with retention limits
 - 📋 | core | Live UI updates (SSE/WebSocket)
@@ -145,6 +143,9 @@ items are complete. Until then, changes are released as 0.1.x.
 ### Later / ideas
 
 - 🚧 | core | Proxmox: VE API inventory source (nodes, VMs, LXCs), snapshot-before-patch hook (so far: see and start, stop and restart guests, storage, networking)
+- 💡 | core | Incoming webhooks: verified endpoints that plugins can subscribe to
+- 💡 | core | Authentication: API tokens for automation and scripts, scoped to a role
+- 💡 | core | Authentication: optional role per plugin, still mapped from groups
 - 💡 | modular | Nginx UI
 - 💡 | modular | Ubuntu
 - 💡 | modular | Authentik
