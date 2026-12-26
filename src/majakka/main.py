@@ -28,6 +28,7 @@ from majakka.web import (
     dashboard_routes,
     host_key_routes,
     host_routes,
+    https_routes,
     icon_routes,
     live_routes,
     log_routes,
@@ -44,6 +45,7 @@ from majakka.web import (
     toast_routes,
     workflow_routes,
 )
+from majakka.web.https import HttpsListener, HttpsRedirect
 from majakka.web.security import (
     SESSION_COOKIE,
     BackgroundRequests,
@@ -72,7 +74,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         await runtime.start()
+        listener = HttpsListener(app, settings.host, runtime.tls)
+        runtime.tls.on_change = listener.apply
+        await listener.apply()
         yield
+        runtime.live.close()  # the pages that are open over HTTPS too
+        await listener.stop()
         await runtime.stop()
 
     app = FastAPI(title="Majakka", version=__version__, lifespan=lifespan)
@@ -128,6 +135,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.add_middleware(BackgroundRequests)
     app.add_middleware(LogContext)
     app.add_middleware(SecureSessionCookie, base_url=lambda: runtime.auth.base_url)
+    app.add_middleware(HttpsRedirect, tls=runtime.tls)
     # Added last = runs first, so everything else sees the real client address.
     app.add_middleware(ForwardedClient, proxies=runtime.proxies)
 
@@ -168,6 +176,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(host_key_routes.router)
     app.include_router(pages.router)
     app.include_router(system_routes.router)
+    app.include_router(https_routes.router)
     app.include_router(account_routes.router)
     app.include_router(notification_routes.router)
     app.include_router(log_routes.router)

@@ -77,6 +77,7 @@ SETTINGS_NAV = (
         (
             SettingsItem("Authentication", "/settings/auth"),
             SettingsItem("Host credentials", "/settings/domain-accounts", Role.OPERATOR),
+            SettingsItem("HTTPS", "/settings/https"),
             SettingsItem("Reverse proxy", "/settings/proxy"),
         ),
     ),

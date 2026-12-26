@@ -95,6 +95,7 @@ def test_settings_menu_has_only_what_they_can_open(operator_client: TestClient) 
         "notifications",
         "syslog",
         "auth",
+        "https",
         "proxy",
     ):
         assert f'href="/settings/{section}"' not in r.text
@@ -105,7 +106,7 @@ def test_settings_menu_of_administrators() -> None:
     assert groups == {
         "Basics": ["General", "Organization"],
         "Logging": ["Logs and jobs", "Notifications", "Syslog"],
-        "Security": ["Authentication", "Host credentials", "Reverse proxy"],
+        "Security": ["Authentication", "Host credentials", "HTTPS", "Reverse proxy"],
     }
 
 

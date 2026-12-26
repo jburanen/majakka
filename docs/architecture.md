@@ -48,6 +48,7 @@ src/majakka/
 │   ├── dashboard.py     Dashboard panels: built-in and from plugins; each user's layout
 │   ├── toasts.py        Short messages from plugins, shown in the web UI
 │   ├── logbook.py       Audit log and activity log: entries, retention, size
+│   ├── tls.py           The certificate for HTTPS: from the web UI, or files
 │   ├── syslog.py        Sends both to a syslog server as well
 │   ├── job_retention.py How long finished jobs are kept
 │   ├── migrations/      Alembic database migrations
@@ -281,6 +282,19 @@ proxies are trusted to send it:
 The page also shows where your own request came from. Versions before 0.1.5 used
 the environment variable `FORWARDED_ALLOW_IPS`. Its value is taken over at the
 first start, and the variable is not read after that.
+
+## HTTPS
+
+Majakka always listens for plain HTTP on port 8080, for a reverse proxy, the health check of the container, and as the
+way in if a certificate is wrong. With a certificate it also serves HTTPS on port 8443 (`web/https.py`), without a
+restart. The certificate (`core/tls.py`) is imported under **Settings → HTTPS**, or comes from the files in
+`MAJAKKA_TLS_CERT_FILE` and `MAJAKKA_TLS_KEY_FILE`. Those win, and are read again every five minutes: if a new file is
+wrong, the last good certificate stays in use.
+
+Plain requests can be sent on to HTTPS. An administrator can only turn that on over HTTPS, and the address they use then
+is where people are sent, so it is known to work. Requests from the container itself are left alone, and it stops when
+HTTPS does. Session cookies are marked Secure over HTTPS: a browser that has one does not send it to the plain port of
+the same host name, so sign in over HTTPS there.
 
 ## Persistence
 

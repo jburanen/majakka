@@ -53,6 +53,7 @@ from majakka.core.secrets import (
 )
 from majakka.core.syslog import SyslogExport
 from majakka.core.system import SystemSettings
+from majakka.core.tls import TLS_VAULT, TlsService
 from majakka.core.toasts import ToastService
 from majakka.core.transport import TransportFactory
 from majakka.core.workflows import WorkflowService
@@ -98,6 +99,7 @@ class Runtime:
     live: LiveUpdates
     maintenance: Maintenance
     syslog: SyslogExport
+    tls: TlsService
 
     @classmethod
     def build(cls, settings: Settings) -> Runtime:
@@ -295,6 +297,9 @@ class Runtime:
             live,
             maintenance,
             SyslogExport(db, audit, activity),
+            TlsService(
+                db, audit, SecretVault(settings.data_dir / TLS_VAULT, master_key, "tls"), settings
+            ),
         )
 
     async def start(self) -> None:
@@ -304,6 +309,7 @@ class Runtime:
         await self.syslog.load()
         self.syslog.start()
         await self.proxies.load()
+        await self.tls.load()
         await self.auth.init()
         await self.organization.load()
         await self.notifications.load()
@@ -326,9 +332,11 @@ class Runtime:
         self.pings.start()
         self.host_refresh.start()
         self.plugin_refresh.start()
+        self.tls.start()
 
     async def stop(self) -> None:
         self.live.close()
+        await self.tls.stop()
         await self.plugin_refresh.stop()
         await self.host_refresh.stop()
         await self.pings.stop()

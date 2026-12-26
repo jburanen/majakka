@@ -10,6 +10,14 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.2.10] - 2026-12-26
+
+- **[core]** Majakka can serve **HTTPS** itself, on port 8443 of its container next to plain HTTP on 8080. Administrators
+  import a certificate under **Settings → HTTPS**, as PEM or PKCS#12 (.pfx), and can replace it without a restart. The
+  private key is stored encrypted. Or set `MAJAKKA_TLS_CERT_FILE` and `MAJAKKA_TLS_KEY_FILE` in `.env`: Majakka then
+  uses these files, and reads them again after a renewal. To use it, publish port 8443 in your compose file.
+- **[core]** Optionally, requests to the plain port are sent on to HTTPS. This can only be turned on over HTTPS.
+
 ## [0.2.9] - 2026-12-26
 
 - **[core]** **Syslog export**: the audit log and the activity log can go to a syslog server too, over UDP, TCP or TLS,
