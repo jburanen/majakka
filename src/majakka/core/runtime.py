@@ -20,6 +20,7 @@ from majakka.core.facts import known_facts
 from majakka.core.host_data import HostData
 from majakka.core.host_keys import HostKeyService, endpoint
 from majakka.core.host_use import HostUse
+from majakka.core.impact import ImpactService
 from majakka.core.inventory import InventoryService
 from majakka.core.job_retention import JobRetention
 from majakka.core.jobs import JobEngine
@@ -100,6 +101,7 @@ class Runtime:
     maintenance: Maintenance
     syslog: SyslogExport
     tls: TlsService
+    impact: ImpactService
 
     @classmethod
     def build(cls, settings: Settings) -> Runtime:
@@ -179,6 +181,7 @@ class Runtime:
                 enrich=partial(_enrich, plugin_id),
                 time_zone=lambda: system.time_zone,  # made further on
                 may_reboot=lambda host: maintenance.may_reboot(host),
+                impact=lambda host: impact.of(host),
             )
 
         plugins = PluginManager(
@@ -192,6 +195,7 @@ class Runtime:
         inventory = InventoryService(plugins, db, audit, secrets)
         pings = PingMonitor(inventory, interval=lambda: system.ping_interval, events=events)
         host_use = HostUse(db, audit, plugins, inventory)
+        impact = ImpactService(host_use.plugins_for, plugins.get, inventory.all)
         inventory.on_change = pings.check_soon
         access = AccessMonitor(db, inventory, transports, activity)
         host_data = HostData(
@@ -228,6 +232,7 @@ class Runtime:
             host_use,
             activity,
             maintenance,
+            impact,
             settings.max_concurrency,
         )
         jobs.on_busy_change = live.busy_changed
@@ -300,6 +305,7 @@ class Runtime:
             TlsService(
                 db, audit, SecretVault(settings.data_dir / TLS_VAULT, master_key, "tls"), settings
             ),
+            impact,
         )
 
     async def start(self) -> None:

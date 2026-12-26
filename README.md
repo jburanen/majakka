@@ -117,11 +117,7 @@ Each item reads `status | tier | feature`. Status key: 🚧 in progress · 📋 
 Completed items move to [CHANGELOG.md](CHANGELOG.md).
 
 Each version below is a milestone: Majakka moves to that version once all of its
-items are complete. Until then, changes are released as 0.2.x.
-
-### v0.3: Core Enhancements
-
-- 📋 | core | Add concept of linking so plugins can associate entries with host objects and enrich with that link data for the purpose of determining full impact of patching operations. If the apt plugin will reboot a host, then also indicate the docker projects and containers that will be impacted.
+items are complete. Until then, changes are released as 0.3.x.
 
 ### v0.4: Core Plugins
 

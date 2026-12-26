@@ -118,6 +118,7 @@ async def _form(
         days=DAYS,
         time_zone=rt.system.time_zone,
         reports=rt.host_data.reports(host) if host else [],
+        linked=await rt.impact.items(host) if host else [],
         plugin_names={i: f.manifest.long_name for i, f in rt.plugins.found.items()},
         errors=errors or [],
     )

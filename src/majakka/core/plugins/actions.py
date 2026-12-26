@@ -43,6 +43,17 @@ class ActionSpec(BaseModel):
     # (since plugin API 8.3).
     patches: bool = False
 
+    # The BOOL input that allows it to restart the host, such as "allow_reboot": core then says
+    # beforehand what else that stops (since plugin API 8.4). Return ActionResult.restarted too.
+    restarts_with: str = ""
+
+    def may_restart(self, inputs: Mapping[str, Any]) -> bool:
+        return (
+            bool(self.restarts_with)
+            and inputs.get(self.restarts_with) is True
+            and not self.only_reads(inputs)
+        )
+
     def only_reads(self, inputs: Mapping[str, Any]) -> bool:
         return self.reads_only or (
             bool(self.simulates_with) and inputs.get(self.simulates_with) is True
@@ -57,6 +68,8 @@ class ActionSpec(BaseModel):
         switches = {f.name for f in self.inputs if f.type is FieldType.BOOL}
         if self.simulates_with and self.simulates_with not in switches:
             raise ValueError("simulates_with needs one of the inputs, of the type BOOL")
+        if self.restarts_with and (self.restarts_with not in switches or not self.uses_hosts):
+            raise ValueError("restarts_with needs one of the inputs, of the type BOOL, and hosts")
         if self.patches and (self.reads_only or not self.uses_hosts):
             raise ValueError("patches is for an action that changes hosts")
         return self

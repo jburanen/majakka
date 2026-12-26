@@ -75,6 +75,7 @@ def _action(short_name: str, name: str, description: str, *inputs: InputField) -
         reads_only=not inputs,  # those that change something ask how
         simulates_with="dry_run" if inputs else "",
         patches=short_name == "apply",
+        restarts_with="allow_reboot" if short_name == "apply" else "",
         timeout_seconds=INSTALL_TIMEOUT + 900 if inputs else 1200,
     )
 
@@ -135,14 +136,14 @@ class MsftWuPlugin(Plugin):
         # A window in perspective with two round arrows, like the icon of Windows Update.
         icon='<path d="M3.5 6.5L20.5 3.5v17L3.5 17.5z"/><path d="M9 12a3.5 3.5 0 0 1 6.5-1.8'
         'M15.8 7.9l-.3 2.3-2.3-.4M16 12a3.5 3.5 0 0 1-6.5 1.8M9.2 16.1l.3-2.3 2.3.4"/>',
-        version="0.1.7",
+        version="0.1.8",
         author="Majakka contributors",
         capabilities=[Capability.PATCHING],
         source_url="https://github.com/jburanen/majakka/tree/main/src/majakka/plugins/msft_wu",
         description="Find and install the updates of Windows servers and desktops with Windows "
         "Update, over WinRM.",
         tier=PluginTier.CORE,
-        api_version="8.3",
+        api_version="8.4",
         uses_hosts=True,
         default_tag="msft-wu",
         refresh=RefreshSpec(action="list"),  # asks no server: that is up to the user
@@ -508,7 +509,7 @@ class MsftWuPlugin(Plugin):
             message += " Restarting." if result.rebooted else " A restart is required."
             if result.reboot_held:
                 message += " It was not done: outside the maintenance window of the host."
-        return ActionResult(message=message, output=result.output)
+        return ActionResult(message=message, output=result.output, restarted=result.rebooted)
 
     # ------------------------------------------------------------------ panels
     def _in_progress(self, hosts: Iterable[Host]) -> list[Text]:
@@ -533,7 +534,12 @@ class MsftWuPlugin(Plugin):
         known = [(h, self._state(h)) for h in hosts]
         if panel_id == "pending":
             busy = {h.id: self._working[h.id] for h in hosts if h.id in self._working}
-            return pages.overview(known, view, busy, names)
+            stops = {
+                h.id: (await self.ctx.impact(h)).summary
+                for h, s in known
+                if s and s.reboot_required
+            }
+            return pages.overview(known, view, busy, names, stops)
         if panel_id in _RING_OF:
             return pages.ring(known, _RING_OF[panel_id])
         return pages.updates(known, view, self._in_progress(hosts), self._scores())

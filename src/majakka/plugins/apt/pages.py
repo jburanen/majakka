@@ -257,7 +257,11 @@ def _state(s: HostState, cves: Cves | None) -> Cell:
 
 
 def _host_row(
-    host: Host, s: HostState | None, cves: Cves | None, now: tuple[str, str] | None
+    host: Host,
+    s: HostState | None,
+    cves: Cves | None,
+    now: tuple[str, str] | None,
+    stops: str,
 ) -> list[Cell | Button | str | int | None]:
     check = Button(
         action="check",
@@ -289,7 +293,7 @@ def _host_row(
             else [sum(bool(_severity(u, cves)) for u in s.updates)]
         ),
         *(sizes[k] for k in SIZES),
-        _dot(WARNING, "A restart is needed")
+        _dot(WARNING, "A restart is needed" + (f". It also stops {stops}" if stops else ""))
         if s.reboot_required
         else _dot(HealthStatus.OK, "No restart is needed"),
         pro.get(s.pro if _system(host).startswith("Ubuntu ") else "", Cell(text="")),
@@ -366,9 +370,11 @@ def overview(
     busy: dict[str, str],
     names: dict[str, Host],
     cves: Cves | None,
+    stops: dict[str, str],
 ) -> PanelContent:
     """Every host, or those with an update that fits what was chosen in the rings.
     ``busy``: what runs on hosts now, by id, a spinner in their Status.
+    ``stops``: what else a restart stops, by the id of the host, for those that need one.
     ``names``: the labels() of all hosts of the plugin."""
     chosen = _chosen(known, view, cves, columns=False)  # all of them stay, to choose another
     shown = None if chosen is None else {h.id for h, _ in chosen}
@@ -388,7 +394,9 @@ def overview(
             "Version change": list(SIZES.values()),
         },
         keys=[label[h.id] for h, _ in rows],
-        rows=[_busy(_host_row(h, s, cves, now), busy.get(h.id)) for h, s in rows],
+        rows=[
+            _busy(_host_row(h, s, cves, now, stops.get(h.id, "")), busy.get(h.id)) for h, s in rows
+        ],
         empty="No host has such updates.",
         search=True,
         page_size=PAGE,

@@ -202,9 +202,10 @@ def _state(s: HostState) -> Cell:
     return _dot(HealthStatus.OK, "Up to date")
 
 
-def _restart(s: HostState) -> Cell:
+def _restart(s: HostState, stops: str = "") -> Cell:
     if s.reboot_required:
-        return _dot(WARNING, "A restart is needed")
+        more = f". It also stops {stops}" if stops else ""
+        return _dot(WARNING, f"A restart is needed{more}")
     return _dot(HealthStatus.OK, "No restart is needed")
 
 
@@ -230,7 +231,11 @@ def _auto(s: HostState, now: datetime) -> Cell:
 
 
 def _host_row(
-    host: Host, s: HostState | None, now: tuple[str, str] | None, now_utc: datetime
+    host: Host,
+    s: HostState | None,
+    now: tuple[str, str] | None,
+    now_utc: datetime,
+    stops: str,
 ) -> list[Cell | Button | str | int | None]:
     check = Button(
         action="check",
@@ -251,7 +256,7 @@ def _host_row(
         _state(s),
         len(s.security),
         *(_level_cell(host, s, word, now) for word in LEVEL_COLUMNS),
-        _restart(s),
+        _restart(s, stops),
         _auto(s, now_utc),
         s.source or None,
         Cell(text=utc_text(s.installed_at)) if s.installed_at else None,  # in local time
@@ -294,10 +299,15 @@ def _chosen(
 
 
 def overview(
-    known: Known, view: dict[str, str], busy: dict[str, str], names: dict[str, Host]
+    known: Known,
+    view: dict[str, str],
+    busy: dict[str, str],
+    names: dict[str, Host],
+    stops: dict[str, str],
 ) -> PanelContent:
     """Every host, or those with an update that fits what was chosen in the rings.
     ``busy``: what runs on hosts now, by id, a spinner in their Status.
+    ``stops``: what else a restart stops, by the id of the host, for those that need one.
     ``names``: the labels() of all hosts of the plugin."""
     chosen = _chosen(known, view, columns=False)  # all of them stay, to choose another
     shown = None if chosen is None else {h.id for h, _ in chosen}
@@ -310,7 +320,10 @@ def overview(
             *("Restart", "Auto install", "Source", "Last installed", "Installed", ""),
         ],
         keys=[label[h.id] for h, _ in rows],
-        rows=[_busy(_host_row(h, s, now, datetime.now(UTC)), busy.get(h.id)) for h, s in rows],
+        rows=[
+            _busy(_host_row(h, s, now, datetime.now(UTC), stops.get(h.id, "")), busy.get(h.id))
+            for h, s in rows
+        ],
         hidden=["Source", "Installed"],
         empty="No host has such updates.",
         search=True,

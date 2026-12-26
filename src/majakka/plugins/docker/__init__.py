@@ -31,6 +31,7 @@ from majakka.core.plugins import (
     Capability,
     FieldType,
     InputField,
+    LinkedItem,
     PageSpec,
     PanelContent,
     PanelSpec,
@@ -164,13 +165,13 @@ class DockerPlugin(Plugin):
         short_name="docker",
         long_name="Docker",
         icon=ICON,
-        version="0.1.17",
+        version="0.1.18",
         author="Majakka contributors",
         capabilities=[Capability.CONTAINERS],
         source_url="https://github.com/jburanen/majakka/tree/main/src/majakka/plugins/docker",
         description="Control containers, and manage compose projects and their files, over SSH.",
         tier=PluginTier.CORE,
-        api_version="8.3",
+        api_version="8.4",
         uses_hosts=True,
         default_tag="docker",
         refresh=RefreshSpec(action="read"),
@@ -649,6 +650,37 @@ class DockerPlugin(Plugin):
 
     def _known(self) -> list[tuple[Host, HostState | None]]:
         return [(h, self._state(h)) for h in self._hosts()]
+
+    async def linked_items(self, host: Host) -> list[LinkedItem]:
+        """The projects and containers on the host, as they were last read."""
+        state = self._state(host)
+        if state is None:
+            return []
+        items = []
+        projects = {p.docker_name: p for p in state.projects if p.docker_name}
+        for name in sorted({c.project for c in state.containers if c.project}):
+            p = projects.get(name)
+            items.append(
+                LinkedItem(
+                    id=f"project:{name}",
+                    kind="Docker project",
+                    name=(p.title if p else name)[:200],
+                    running=any(c.running for c in state.containers if c.project == name),
+                    href=pages.project_href(host, p) if p else pages.host_href(host),
+                )
+            )
+        items += [
+            LinkedItem(
+                id=c.id,
+                kind="Docker container",
+                name=c.name[:200],
+                running=c.running,
+                parent=f"project:{c.project}" if c.project else "",
+                href=pages.host_href(host),
+            )
+            for c in sorted(state.containers, key=lambda c: c.name)
+        ]
+        return items
 
     async def _host_settings(self) -> dict[str, HostSettings]:
         entry = await self.ctx.store.get("hosts")

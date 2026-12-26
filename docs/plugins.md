@@ -220,6 +220,7 @@ in the colour of the text, like its own icons. Allowed are the shapes `path`, `c
 | `ctx.events` | `subscribe(prefix, handler)`, `await publish(Event(...))` |
 | `ctx.toast` | `toast(message, level=ToastLevel.INFO, persistent=False)` shows a short message in the web UI, see [Toasts](#toasts) |
 | `ctx.may_reboot` | `may_reboot(host)` says whether the host may be restarted now, by its maintenance window. Ask right before restarting it: the window can close while a job runs. If not, leave the host running, and say so (`PatchResult.reboot_held`). Outside a window that applies to all jobs, core only runs actions that change nothing: set `reads_only=True` on those in the manifest, and `simulates_with="dry_run"` on one that only simulates with that input (both since 8.2). Since plugin API 8.1 |
+| `ctx.impact` | `await impact(host)` says what else stops when the host restarts, see [Linked items](#linked-items). Since plugin API 8.4 |
 | `ctx.logger` | structlog logger bound to the plugin id |
 | `ctx.time_zone()` | Majakka's time zone, such as `"Europe/Helsinki"`. For a schedule of the plugin's own, check the crontab expression that a user gives with `check_cron(value)`, which raises `ValueError` with a message for the user, and find when it next runs with `next_run(cron, ctx.time_zone(), after)`. Since plugin API 7.17 |
 
@@ -307,6 +308,38 @@ await self.ctx.enrich(
   the sums, but still kept, so keep reporting them. The settings of each host have Data Enrichment too: what each plugin
   reported for it. The Hosts table shows the sums as the columns Patches (`updates`), Crit (`security.critical`) and
   High (`security.high`), while a plugin provides them.
+
+### Linked items
+
+A plugin that knows what runs on a host, such as virtual machines or containers, tells core (since plugin API 8.4). Then
+everyone can see what else stops when the host restarts, whichever plugin restarts it:
+
+```python
+from majakka.core.plugins import LinkedItem
+
+
+async def linked_items(self, host: Host) -> list[LinkedItem]:
+    return [
+        LinkedItem(id="project:web", kind="Docker project", name="web", href="/plugins/example"),
+        LinkedItem(id="3f2a", kind="Docker container", name="web-app", parent="project:web"),
+        LinkedItem(
+            id="101", kind="virtual machine", name="db", names=("db",), addresses=("192.0.2.7",)
+        ),
+    ]
+```
+
+- Core calls it when pages load, for the hosts that the plugin uses. Answer from what the plugin has, without contacting
+  the host: core waits three seconds, and stores nothing.
+- `kind` is for people, in the singular. `parent` is the id of the item it is part of.
+- Include what is stopped, with `running=False`. It is shown in the settings of the host, but a restart does not
+  affect it, nor its parts.
+- Give `names` and `addresses` only to what has an OS of its own. Core looks for the host with one of these addresses, or
+  else one of these names, and goes on with what runs on that host. If several hosts fit, it takes none.
+
+`await self.ctx.impact(host)` has all that runs now, also on the hosts among it: `summary`, such as "2 Docker projects, 1
+Docker container", `lines()`, and `items`. An action that may restart its hosts names the input that allows it in
+`ActionSpec.restarts_with`, and returns `ActionResult(..., restarted=True)` if it did. Core then says what stops before a
+workflow runs, and in the job.
 
 ### Keeping data about hosts up to date
 

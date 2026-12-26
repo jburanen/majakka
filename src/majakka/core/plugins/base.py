@@ -8,7 +8,7 @@ interfaces from :mod:`majakka.core.plugins.capabilities`.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any, ClassVar, Protocol
@@ -23,6 +23,7 @@ from majakka.core.plugins.certificates import CertificateSource
 from majakka.core.plugins.data import DataPoint, Enricher, _no_data
 from majakka.core.plugins.fields import FieldType, InputField, check_fields
 from majakka.core.plugins.icons import Icon
+from majakka.core.plugins.linked import Impact, LinkedItem, _no_impact
 from majakka.core.plugins.notify import EventSpec, NotifierSpec
 from majakka.core.plugins.os_types import OSTypeSpec
 from majakka.core.plugins.panels import (
@@ -46,7 +47,7 @@ if TYPE_CHECKING:
 # Bump the major number on any breaking change to the plugin-facing API
 # (this package except manager.py, core/models.py, and PluginContext),
 # and the minor number when something is added.
-PLUGIN_API_VERSION = "8.3"
+PLUGIN_API_VERSION = "8.4"
 
 
 class PluginTier(StrEnum):
@@ -338,6 +339,9 @@ class PluginContext:
     # Whether the host may be restarted now, by its maintenance window: ask right before
     # restarting it, as the window can close while a job runs. Since plugin API 8.1.
     may_reboot: Callable[[Host], bool] = lambda host: True
+    # What else stops when the host restarts, as far as the plugins that use it know: to say so
+    # before or after a restart. See linked.py. Since plugin API 8.4.
+    impact: Callable[[Host], Awaitable[Impact]] = _no_impact
 
 
 class Plugin:
@@ -409,6 +413,12 @@ class Plugin:
         ones without a value are left out. Raise, or return ``ok=False``, if it failed.
         """
         raise NotImplementedError
+
+    async def linked_items(self, host: Host) -> list[LinkedItem]:
+        """What the plugin knows to run on the host, such as virtual machines or containers, also
+        what is stopped. Called when pages load: return quickly, from what the plugin has. Since
+        plugin API 8.4."""
+        return []
 
     async def certificate_source(self, field: str, values: dict[str, Any]) -> CertificateSource:
         """For a setting with ``fetch_certificate``: the server whose certificate it is for.

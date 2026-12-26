@@ -24,6 +24,7 @@ from sqlalchemy import select
 from majakka.core.db import Database, JobRecord
 from majakka.core.events import EventBus
 from majakka.core.host_use import HostUse
+from majakka.core.impact import ImpactService
 from majakka.core.inventory import InventoryService
 from majakka.core.logbook import ActivityLog, current_actor
 from majakka.core.maintenance import Maintenance
@@ -31,6 +32,7 @@ from majakka.core.models import Event, Host, PatchOptions
 from majakka.core.os_types import check
 from majakka.core.plugins.base import Plugin
 from majakka.core.plugins.capabilities import Capability, PatchProvider
+from majakka.core.plugins.linked import Impact
 from majakka.core.plugins.manager import PluginManager
 from majakka.core.plugins.panels import ActionResult
 from majakka.core.workflows import StepSpec, Workflow
@@ -105,6 +107,7 @@ class JobEngine:
         host_use: HostUse,
         activity: ActivityLog,
         maintenance: Maintenance,
+        impact: ImpactService,
         max_concurrency: int = 5,
     ) -> None:
         self._db = db
@@ -114,6 +117,7 @@ class JobEngine:
         self._host_use = host_use
         self._activity = activity
         self._maintenance = maintenance
+        self._impact = impact
         self._sem = asyncio.Semaphore(max_concurrency)
         self._tasks: set[asyncio.Task[None]] = set()
         self._working: Counter[str] = Counter()  # plugin id -> running actions
@@ -288,6 +292,8 @@ class JobEngine:
                         held = options.allow_reboot and not self._maintenance.may_reboot(host)
                         if held:
                             options = options.model_copy(update={"allow_reboot": False})
+                        # Before: afterwards, plugins may have read that it is all stopped.
+                        affected = await self._impact.of(host) if options.allow_reboot else None
                         with self._work(provider.manifest.id):
                             result = await provider.apply(host, options)
                         if held and result.reboot_required:
@@ -297,6 +303,8 @@ class JobEngine:
                             "result": result.model_dump(),
                             "plugin": provider.manifest.id,
                         }
+                        if result.rebooted and affected:
+                            outcome["stopped"] = affected.lines()
                         if result.error:
                             detail["reason"] = result.error[:300]
             except Exception as exc:  # noqa: BLE001
@@ -374,12 +382,15 @@ class JobEngine:
         host = self._inventory.get(host_id) if host_id else None
         async with self._sem:
             try:
+                affected = await self._affected(step, host)
                 result = await self._run_action(kind, step, host_id, host)
                 outcome: Outcome = {
                     "ok": result.ok,
                     "message": result.message,
                     "output": result.output[-MAX_OUTPUT:],
                 }
+                if result.restarted and affected:
+                    outcome["stopped"] = affected.lines()
             except TimeoutError:
                 outcome = {"ok": False, "message": "It took too long.", "output": ""}
             except _NotPossible as exc:
@@ -396,6 +407,15 @@ class JobEngine:
             detail=detail,
         )
         return outcome
+
+    async def _affected(self, step: StepSpec, host: Host | None) -> Impact | None:
+        """What stops if the step restarts the host: asked before, as plugins may read the host
+        while it restarts. None if it may not."""
+        plugin = self._plugins.get(step.plugin)
+        spec = plugin.manifest.action(step.action) if plugin else None
+        if host is None or spec is None or not spec.may_restart(step.inputs):
+            return None
+        return await self._impact.of(host)
 
     async def _run_action(
         self, kind: str, step: StepSpec, host_id: str | None, host: Host | None

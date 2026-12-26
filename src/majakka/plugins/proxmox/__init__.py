@@ -26,6 +26,7 @@ from majakka.core.plugins import (
     CertificateError,
     FieldType,
     InputField,
+    LinkedItem,
     OSTypeSpec,
     PageSpec,
     PanelContent,
@@ -128,14 +129,14 @@ class ProxmoxPlugin(Plugin):
         long_name="Proxmox VE",
         icon='<path d="M4 6l5.5 6L4 18M20 6l-5.5 6L20 18M8.5 5L12 8.8 15.5 5M8.5 19l3.5-3.8 '
         '3.5 3.8"/>',
-        version="0.1.15",
+        version="0.1.16",
         author="Majakka contributors",
         capabilities=[Capability.VIRTUALIZATION, Capability.CONTAINERS],
         source_url="https://github.com/jburanen/majakka/tree/main/src/majakka/plugins/proxmox",
         description="See the virtual machines, containers, storage and networks of Proxmox VE, "
         "start, stop and restart guests, open their consoles, and change their ISO images.",
         tier=PluginTier.CORE,
-        api_version="8.2",
+        api_version="8.4",
         uses_hosts=True,
         refresh=RefreshSpec(action="list"),
         sidebar=True,
@@ -358,6 +359,29 @@ class ProxmoxPlugin(Plugin):
     def _state(self, host: Host) -> NodeState | None:
         state = self._states.get(host.id)
         return state if state and state.address == host.connection.address else None
+
+    async def linked_items(self, host: Host) -> list[LinkedItem]:
+        """The guests on the host, as they were last read. They can be hosts in Majakka too."""
+        state = self._state(host)
+        if state is None:
+            return []
+        items = []
+        for g in sorted(state.guests, key=lambda g: g.vmid):
+            if g.template:
+                continue
+            setup = state.setups.get(g.vmid)
+            items.append(
+                LinkedItem(
+                    id=str(g.vmid),
+                    kind="LXC container" if g.kind == "lxc" else "virtual machine",
+                    name=(g.name or str(g.vmid))[:200],
+                    running=g.running,
+                    href="/plugins/proxmox",
+                    names=(g.name,) if g.name else (),
+                    addresses=tuple(setup.addresses) if setup else (),
+                )
+            )
+        return items
 
     # ------------------------------------------------------------------ connecting
     async def _create_token(self, host: Host) -> Host:

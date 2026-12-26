@@ -10,6 +10,22 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.3.0] - 2026-12-26
+
+This completes the milestone v0.3: syslog export, HTTPS, and linked items.
+
+- **[core]** **Linked items**: plugins say what runs on a host, and Majakka shows **what else a restart stops**. It finds
+  the items that are hosts themselves, by address or name, and goes on with what runs on those: a Proxmox host, its
+  virtual machine, and the Docker projects in it.
+  - Before a workflow runs, the question to confirm names the hosts that it may restart, and what that stops.
+  - A job that restarted a host lists what the restart stopped.
+  - The settings of a host have **Linked Items**, and the API `GET /api/hosts/{id}/impact`.
+- **[core]** Plugin API 8.4: `Plugin.linked_items()`, `LinkedItem`, `ctx.impact(host)`, `ActionSpec.restarts_with` and
+  `ActionResult.restarted`.
+- **[modular:docker]** Links its projects and containers to their host.
+- **[modular:proxmox]** Links its virtual machines and containers to their host.
+- **[modular:apt]** **[modular:msft_wu]** Where a restart is needed, its tooltip says what else that stops.
+
 ## [0.2.10] - 2026-12-26
 
 - **[core]** Majakka can serve **HTTPS** itself, on port 8443 of its container next to plain HTTP on 8080. Administrators

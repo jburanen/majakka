@@ -111,13 +111,34 @@ async def _save(request: Request, workflow: Workflow | None) -> Response:
     return RedirectResponse("/workflows", 303)
 
 
+MAX_IN_QUESTION = 15  # lines about each host, in the question before a run
+
+
+async def _question(rt: Runtime, workflow: Workflow) -> str:
+    """To confirm a run: with the hosts that it may restart, and what else that stops."""
+    specs = {(a.plugin_id, a.spec.short_name): a.spec for a in rt.workflows.actions()}
+    ids: dict[str, None] = {}
+    for s in workflow.steps:
+        spec = specs.get((s.plugin, s.action))
+        if spec and spec.may_restart(s.inputs):
+            ids |= dict.fromkeys(s.hosts)
+    parts = [f"Run {workflow.name} now?"]
+    for host in filter(None, map(rt.inventory.get, ids)):
+        impact = await rt.impact.of(host)
+        about = f"It may restart {host.name}" + (", which also stops:" if impact else ".")
+        parts.append("\n".join([about, *impact.lines(MAX_IN_QUESTION)]))
+    return "\n\n".join(parts)
+
+
 @router.get("/workflows", response_class=HTMLResponse)
 async def workflows(request: Request, _: Reader) -> Response:
     rt = _rt(request)
+    found = await rt.workflows.all()
     return await render(
         request,
         "workflows.html",
-        workflows=await rt.workflows.all(),
+        workflows=found,
+        questions={w.id: await _question(rt, w) for w in found},
         labels={(a.plugin_id, a.spec.short_name): a.label for a in rt.workflows.actions()},
         names={h.id: h.name for h in rt.inventory.all()},
     )

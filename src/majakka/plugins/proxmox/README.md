@@ -118,6 +118,13 @@ They run as jobs, and wait until Proxmox VE is done. All but `pve.connect` and `
 A guest that does not shut down in time, usually because it has no guest agent and ignores the power
 button, keeps running, and the job says so.
 
+## When a host restarts
+
+The plugin tells Majakka which virtual machines and containers run on a host. So Majakka can say what else stops when
+that host restarts, such as after updates: before a workflow runs, in the job, and under **Linked Items** in the settings
+of the host. If a guest is a host in Majakka too, what runs on it counts as well. Majakka recognizes it by its address,
+or else by its name. For the address, a virtual machine needs the QEMU guest agent.
+
 ## What it keeps
 
 What was last read and the certificate of the API (which is public) are in the plugin's cache.

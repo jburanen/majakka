@@ -21,6 +21,8 @@ It is a core plugin: it ships with Majakka, and can be disabled. It is the Windo
 | By Host | Every host, with the number of its updates, a status dot in the colour of its most severe pending update as in the Security ring (blue if no update is about security, green if there are none), its security updates, those that are Critical (Crit) and Important (High), each without the other (click one to see only those in By Update), whether it needs a restart, when Windows installs updates by itself next (see [below](#automatic-installs)), where it gets its updates (Windows Update, or the address of a WSUS server), when updates were last installed, and how many are installed. Source and Installed are hidden until you turn them on. A button checks one host for updates |
 | By Update | Every update, with a row for each host that needs it: its title, linked to what Microsoft says about it, its KB article, type, MSRC severity, the CVEs it resolves, each linked to Microsoft's Security Update Guide with its CVSS score before it (see [CVEs](#cves)), its size, and whether it may need a restart. KB and Type are hidden until you turn them on. The button in a row installs that update on that host. Or select rows to install together. **Select all security updates** selects only those |
 
+Where a restart is needed, the tooltip in By Host says what else that stops, if other plugins know what runs on the host.
+
 The four rings and By Host can be added to the dashboard, also more than once, each for the hosts
 with other tags.
 

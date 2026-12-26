@@ -176,6 +176,12 @@ Changes to files are not jobs: `docker.edit`, `docker.env_set`, `docker.env_remo
 and `docker.apply_layout` happen right away. The activity log names the fields
 that were sent, but never their values, which can be secrets.
 
+## When a host restarts
+
+The plugin tells Majakka which projects and containers run on a host. So Majakka can say what else stops when that host
+restarts, such as after updates: before a workflow runs, in the job, and under **Linked Items** in the settings of the
+host. It is as current as the last time the host was read.
+
 ## What it keeps
 
 The cache has what the lists show: the containers of each host, and the path, name and services of
