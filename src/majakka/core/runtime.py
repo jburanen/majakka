@@ -231,9 +231,7 @@ class Runtime:
         host_refresh = HostRefresh(system, access)
         system.on_reschedule = host_refresh.rescheduled
         system.on_ping_change = pings.check_soon
-        plugin_refresh = PluginRefresh(
-            db, audit, plugins, host_use, inventory, jobs, system, maintenance
-        )
+        plugin_refresh = PluginRefresh(db, audit, plugins, host_use, inventory, jobs, system)
         host_refresh.after = plugin_refresh.with_hosts
         domains = DomainAccounts(inventory, access, transports, secrets)
         bootstrap = BootstrapService(inventory, transports, host_keys, activity, access, domains)

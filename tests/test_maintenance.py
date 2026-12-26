@@ -175,38 +175,56 @@ def test_a_restart_waits_for_the_window(client: TestClient, needs_reboot: FakeHo
     assert _run(client, JobKind.PATCH_APPLY, allow_reboot=True)["result"]["rebooted"]
 
 
-def test_a_window_for_all_jobs_stops_them(client: TestClient, host: FakeHost) -> None:
-    _limit(client, _closed("all"))
-    result = _action(client, "list")
-    assert not result["ok"] and "Outside the maintenance window of t1" in result["message"]
-    assert "Outside the maintenance window" in _run(client, JobKind.PATCH_CHECK)["error"]
-    assert host.changes == []
-    _limit(client, _closed("reboots"))
-    assert _action(client, "list")["ok"] and _run(client, JobKind.PATCH_CHECK)["ok"]
-
-
-def test_the_regular_refresh_skips_hosts_outside_their_window(
+def test_a_window_for_all_jobs_stops_those_that_change_the_host(
     client: TestClient, host: FakeHost
 ) -> None:
-    rt = _runtime(client)
-
-    def refresh() -> int:
-        started: list[str] = []
-
-        async def start(plugin_id: str, action: str, hosts: Any) -> str:
-            started.extend(h.id for h in hosts)
-            return "job"
-
-        real, rt.jobs.start_action = rt.jobs.start_action, start  # type: ignore[method-assign, assignment]
-        try:
-            client.portal.call(rt.plugin_refresh._start, "apt", rt.host_use.hosts_for("apt"))  # type: ignore[union-attr]
-        finally:
-            rt.jobs.start_action = real  # type: ignore[method-assign]
-        return len(started)
-
-    assert refresh() == 1
     _limit(client, _closed("all"))
-    assert refresh() == 0
+    for result in (_action(client, "apply"), _action(client, "autoremove")):
+        assert not result["ok"] and "Outside the maintenance window of t1" in result["message"]
+    assert "Outside the maintenance window" in _run(client, JobKind.PATCH_APPLY)["error"]
+    assert host.changes == []
+    _limit(client, _closed("reboots"))
+    assert _action(client, "apply")["ok"]
+
+
+def test_what_only_reads_runs_at_any_time(client: TestClient, host: FakeHost) -> None:
+    _limit(client, _closed("all"))
+    assert _action(client, "check")["ok"] and _action(client, "list")["ok"]
+    assert _run(client, JobKind.PATCH_CHECK)["ok"]
+    # Simulating changes nothing either.
+    assert "Only simulated" in _action(client, "apply", dry_run=True)["message"]
+    assert _run(client, JobKind.PATCH_APPLY, dry_run=True)["ok"]
+    assert not _action(client, "apply", dry_run=False)["ok"]
+
+
+def test_the_regular_refresh_may_always_read(
+    client: TestClient, host: FakeHost, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Also of a plugin from before reads_only."""
+    manifest = _plugin(client).manifest
+    actions = [a.model_copy(update={"reads_only": False}) for a in manifest.actions]
+    monkeypatch.setattr(
+        type(_plugin(client)), "manifest", manifest.model_copy(update={"actions": actions})
+    )
+    _limit(client, _closed("all"))
+    assert _action(client, "list")["ok"] and not _action(client, "check")["ok"]
+
+
+def test_which_actions_only_read(client: TestClient) -> None:
+    """Every other one waits for the window: a new action must be added here on purpose."""
+    found = {
+        i: {a.short_name for a in p.instance.manifest.actions if a.reads_only}
+        for i, p in _runtime(client).plugins.plugins.items()
+    }
+    assert {i: names for i, names in found.items() if names} == {
+        "apt": {"check", "list", "search", "plan", "preview"},
+        "docker": {"read", "logs", "scan"},
+        "msft_dhcp": {"list"},
+        "msft_dns": {"list"},
+        "msft_wu": {"check", "list"},
+        "npm": {"check"},
+        "proxmox": {"list"},
+    }
 
 
 def test_a_plugin_that_does_not_ask_cannot_restart_either(

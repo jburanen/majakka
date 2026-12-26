@@ -97,6 +97,8 @@ def _action(short_name: str, name: str, description: str, *inputs: InputField) -
         uses_hosts=True,
         workflow=True,
         inputs=list(inputs),
+        reads_only=not inputs,  # those that change something ask how
+        simulates_with="dry_run" if inputs else "",
         timeout_seconds=7200 if inputs else 1200,
     )
 
@@ -155,13 +157,13 @@ class AptPlugin(Plugin):
         short_name="apt",
         long_name="Apt Packages",
         icon='<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9"/>',
-        version="0.3.27",
+        version="0.3.28",
         author="Majakka contributors",
         capabilities=[Capability.PATCHING],
         source_url="https://github.com/jburanen/majakka/tree/main/src/majakka/plugins/apt",
         description="Find, install, update and remove packages with apt over SSH.",
         tier=PluginTier.CORE,
-        api_version="8.1",
+        api_version="8.2",
         uses_hosts=True,
         default_tag="apt",
         refresh=RefreshSpec(action="list"),  # no apt-get update: that is up to the user
@@ -235,11 +237,24 @@ class AptPlugin(Plugin):
                 _PURGE,
                 _DRY_RUN,
             ),
-            ActionSpec(short_name="search", name="Search for apt packages", uses_hosts=True),
-            ActionSpec(short_name="plan", name="See what apt would install", uses_hosts=True),
+            ActionSpec(
+                short_name="search",
+                name="Search for apt packages",
+                uses_hosts=True,
+                reads_only=True,
+            ),
+            ActionSpec(
+                short_name="plan",
+                name="See what apt would install",
+                uses_hosts=True,
+                reads_only=True,
+            ),
             ActionSpec(short_name="cancel", name="Cancel before anything is installed"),
             ActionSpec(
-                short_name="preview", name="See what an apt upgrade would do", uses_hosts=True
+                short_name="preview",
+                name="See what an apt upgrade would do",
+                uses_hosts=True,
+                reads_only=True,
             ),
         ],
         pages=[

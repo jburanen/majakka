@@ -33,7 +33,7 @@ DAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
 
 class MaintenanceScope(StrEnum):
     REBOOTS = "reboots"  # only restarts of the host wait for the window
-    ALL = "all"  # every job on the host does
+    ALL = "all"  # every job that changes the host does, not those that only read
 
 
 class MaintenanceWindow(BaseModel):

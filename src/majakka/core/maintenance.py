@@ -1,4 +1,4 @@
-"""The maintenance window of a host: when its plugins may restart it, or work on it at all.
+"""The maintenance window of a host: when its plugins may restart it, or change it at all.
 
 A host without one has no limits. The window is on some days of the week, in Majakka's time
 zone; one that ends before it starts goes on into the next day.
@@ -47,16 +47,14 @@ class Maintenance:
     def may_reboot(self, host: Host) -> bool:
         return self._closed(host) is None
 
-    def may_work(self, host: Host) -> bool:
-        window = self._closed(host)
-        return window is None or window.applies_to is not MaintenanceScope.ALL
-
     def refusal(self, host: Host) -> str:
-        """Why no job may run on the host now, for the user. "" if one may."""
+        """Why no job may change the host now, for the user. "" if one may. Jobs that only read
+        always may."""
         window = self._closed(host)
         if window is None or window.applies_to is not MaintenanceScope.ALL:
             return ""
         return (
-            f"Outside the maintenance window of {host.name}, which applies to all jobs: "
+            f"Outside the maintenance window of {host.name}, which applies to all jobs that "
+            "change it: "
             f"{describe(window, self._zone())}."
         )

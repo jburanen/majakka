@@ -119,6 +119,7 @@ def _action(
     *inputs: InputField,
     workflow: bool = True,
     timeout: int = 600,
+    reads_only: bool = False,
 ) -> ActionSpec:
     return ActionSpec(
         short_name=short_name,
@@ -128,6 +129,7 @@ def _action(
         workflow=workflow,
         inputs=list(inputs),
         timeout_seconds=timeout,
+        reads_only=reads_only,
     )
 
 
@@ -160,13 +162,13 @@ class DockerPlugin(Plugin):
         short_name="docker",
         long_name="Docker",
         icon=ICON,
-        version="0.1.15",
+        version="0.1.16",
         author="Majakka contributors",
         capabilities=[Capability.CONTAINERS],
         source_url="https://github.com/jburanen/majakka/tree/main/src/majakka/plugins/docker",
         description="Control containers, and manage compose projects and their files, over SSH.",
         tier=PluginTier.CORE,
-        api_version="8.0",
+        api_version="8.2",
         uses_hosts=True,
         default_tag="docker",
         refresh=RefreshSpec(action="read"),
@@ -177,6 +179,7 @@ class DockerPlugin(Plugin):
                 "Read Docker containers and projects",
                 "Read the containers, and the compose projects and their files.",
                 timeout=300,
+                reads_only=True,
             ),
             _action(
                 "up",
@@ -257,6 +260,7 @@ class DockerPlugin(Plugin):
                 ),
                 workflow=False,
                 timeout=120,
+                reads_only=True,
             ),
             _action(
                 "scan",
@@ -273,6 +277,7 @@ class DockerPlugin(Plugin):
                 ),
                 workflow=True,
                 timeout=SCAN_TIMEOUT * 4,
+                reads_only=True,  # it runs beside the containers, and changes none
             ),
             _action(
                 "prune",
