@@ -51,6 +51,7 @@ from majakka.core.secrets import (
     load_master_key,
     move_old_vault,
 )
+from majakka.core.syslog import SyslogExport
 from majakka.core.system import SystemSettings
 from majakka.core.toasts import ToastService
 from majakka.core.transport import TransportFactory
@@ -96,6 +97,7 @@ class Runtime:
     notifications: Notifications
     live: LiveUpdates
     maintenance: Maintenance
+    syslog: SyslogExport
 
     @classmethod
     def build(cls, settings: Settings) -> Runtime:
@@ -292,12 +294,15 @@ class Runtime:
             notifications,
             live,
             maintenance,
+            SyslogExport(db, audit, activity),
         )
 
     async def start(self) -> None:
         await self.db.init()
         move_old_vault(self.settings.data_dir)
         await self.system.load()
+        await self.syslog.load()
+        self.syslog.start()
         await self.proxies.load()
         await self.auth.init()
         await self.organization.load()
@@ -334,4 +339,5 @@ class Runtime:
         await self.plugins.unload_all()
         await self.access.stop()
         await self.host_data.stop()
+        await self.syslog.stop()  # late: what the others log on their way out is sent too
         await self.db.close()

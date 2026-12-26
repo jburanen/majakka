@@ -10,6 +10,12 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.2.9] - 2026-12-26
+
+- **[core]** **Syslog export**: the audit log and the activity log can go to a syslog server too, over UDP, TCP or TLS,
+  in the format of RFC 5424. **Settings → Syslog** has the server, which logs to send, and whether it works, for
+  administrators. While the server cannot be reached, up to 10,000 entries wait in memory.
+
 ## [0.2.8] - 2026-12-26
 
 - **[core]** New dashboard panel **Last patched**: when each host last got updates through Majakka, for each plugin that

@@ -69,6 +69,7 @@ SETTINGS_NAV = (
         (
             SettingsItem("Logs and jobs", "/settings/logging"),
             SettingsItem("Notifications", "/settings/notifications"),
+            SettingsItem("Syslog", "/settings/syslog"),
         ),
     ),
     SettingsGroup(

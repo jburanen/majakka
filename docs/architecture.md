@@ -48,6 +48,7 @@ src/majakka/
 │   ├── dashboard.py     Dashboard panels: built-in and from plugins; each user's layout
 │   ├── toasts.py        Short messages from plugins, shown in the web UI
 │   ├── logbook.py       Audit log and activity log: entries, retention, size
+│   ├── syslog.py        Sends both to a syslog server as well
 │   ├── job_retention.py How long finished jobs are kept
 │   ├── migrations/      Alembic database migrations
 │   ├── transport/       SSH, WinRM and HTTPS transports
@@ -252,6 +253,15 @@ Entries older than the retention limit (90 days by default, set for each log und
 Logging**, 0 = forever) are deleted at startup and every six hours. Finished jobs have a limit of
 their own there, which keeps them forever by default (`core/job_retention.py`). With SQLite the
 freed space is reused, but the database file itself does not shrink.
+
+**Syslog** (`core/syslog.py`): **Settings → Syslog** sends each new entry of one or both logs to a syslog server as
+well, over UDP, TCP or TLS. Messages follow RFC 5424: `MSGID` is the name of the action, and the structured data
+`majakka@32473` has `log`, `action`, `actor`, `outcome` and, where known, `subject`, `client`, `host`, `job` and `detail`
+(JSON, without values that are too long). TCP and TLS put the length before each message (RFC 6587, RFC 5425). Failures
+have the severity warning, other audit entries notice, and other activity info. TLS trusts the authorities of the system,
+or the certificate in the settings: that of the server itself, whatever its name, or that of an authority, and then the
+name has to match. Up to 10,000 entries wait in memory while the server cannot be reached. They are lost if Majakka
+restarts, but are still in its own logs. A syslog server confirms nothing, so a few can be lost when a connection breaks.
 
 Times are stored in UTC, and the API returns UTC. The web UI shows all times in the
 browser's time zone: templates use the `local_time` filter, or `utc` in the title of an
