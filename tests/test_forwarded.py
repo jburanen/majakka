@@ -118,7 +118,7 @@ def test_settings_page(client: TestClient, settings: Settings) -> None:
         assert proxies.listed == ["192.0.2.10", "198.51.100.0/24"]
 
 
-def test_settings_need_read_write(reader_client: TestClient) -> None:
+def test_settings_need_administrator(reader_client: TestClient) -> None:
     assert reader_client.get("/settings/proxy").status_code == 403
     assert reader_client.post("/settings/proxy").status_code == 403
 

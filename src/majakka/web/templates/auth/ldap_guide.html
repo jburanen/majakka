@@ -56,12 +56,15 @@
       <div class="field"><label for="f-pw">Service account password</label>
         <input id="f-pw" type="password" name="bind_password" autocomplete="new-password">
         <p class="help">Stored encrypted.{% if errors or report %} Enter it again to retry.{% endif %}</p></div>
-      <div class="field"><label for="f-rw">Groups with read-write access</label>
-        <textarea id="f-rw" name="read_write_groups" rows="3">{{ mapping.read_write_groups | join('\n') }}</textarea>
-        <p class="help">One per line. Members can patch machines and change settings.</p></div>
+      <div class="field"><label for="f-rw">Groups for administrators</label>
+        <textarea id="f-rw" name="administrator_groups" rows="3">{{ mapping.administrator_groups | join('\n') }}</textarea>
+        <p class="help">One per line. Members can do everything, also change settings, plugins and sign-in.</p></div>
+      <div class="field"><label for="f-op">Groups for operators</label>
+        <textarea id="f-op" name="operator_groups" rows="3">{{ mapping.operator_groups | join('\n') }}</textarea>
+        <p class="help">Members can manage hosts, patch machines and run workflows, but not change Majakka itself.</p></div>
       <div class="field"><label for="f-ro">Groups with read-only access</label>
         <textarea id="f-ro" name="read_only_groups" rows="3">{{ mapping.read_only_groups | join('\n') }}</textarea>
-        <p class="help">Fill in at least one of the two lists. Anyone in neither can't sign in.</p></div>
+        <p class="help">Fill in at least one of the three lists. Anyone in none of them can't sign in.</p></div>
       <div class="field"><label for="f-tu">Your own directory username</label>
         <input id="f-tu" name="test_username" value="{{ test_username }}" autocomplete="off">
         <p class="help">Optional, but it catches mistyped group names: Majakka checks that you would get access.</p></div>

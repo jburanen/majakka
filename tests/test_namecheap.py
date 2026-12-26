@@ -586,6 +586,23 @@ def test_records_page_and_a_change_as_a_job(client: TestClient, namecheap: Namec
     assert "only shown here" in _panel(client, "add_record", domain="example.co.uk")
 
 
+def test_panels_opened_before_the_read_load_again_until_it_is_done(
+    client: TestClient, namecheap: Namecheap
+) -> None:
+    _connect(client)
+    assert _press(client, "connect", "test")["ok"]
+    _settle(client)  # the domains, not yet their records
+    plugin = _plugin(client)
+    for panel, view in (("add_record", {}), ("mail", {}), ("record", {"key": "x"})):
+        plugin._records.pop("example.com", None)
+        plugin._tried.pop("example.com", None)
+        page = _panel(client, panel, domain="example.com", **view)  # starts reading them
+        assert "records of example.com" in page and "data-reload" in page, panel
+        _settle(client)
+    page = _panel(client, "add_record", domain="example.com")
+    assert "Add record" in page and "data-reload" not in page
+
+
 def test_a_workflow_step_removes_one_record(client: TestClient, namecheap: Namecheap) -> None:
     _connect(client)
     plugin = _plugin(client)
@@ -624,7 +641,8 @@ def test_secret_fields_only_in_forms_and_settings() -> None:
     long = InputField(name="cert", label="Cert", type=FieldType.SECRET_TEXT)
     with pytest.raises(ValueError, match="secrets"):
         Form(fields=[long], button=Button(action="x", label="Save"))
-    base = {"id": "demo", "short_name": "demo", "long_name": "Demo", "version": "1"}
+    base: dict[str, Any] = {"id": "demo", "short_name": "demo", "long_name": "Demo", "version": "1"}
+    base["capabilities"] = ["dns"]
     base["icon"] = '<path d="M4 4h16"/>'
     PluginManifest(**base, author="Someone", settings=[secret])
     key_ = InputField(name="ssh", label="Key", type=FieldType.SSH_KEY)

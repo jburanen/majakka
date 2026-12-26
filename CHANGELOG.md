@@ -10,7 +10,7 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
-## [0.1.94] - 2026-12-24
+## [0.2.2] - 2026-12-25
 
 - **[core]** Map: the hosts on a map, by their physical location, as numbered circles of the hosts at each place,
   green if they answer to a ping, red if one does not, grey if none is pinged. A click lists them, linked to their
@@ -32,6 +32,93 @@ Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
   `qqq` is free text.
 - **[core]** Host settings: a small map of the physical location in the space beside it, as tall as the fields, and the line of the
   recognized format in the theme colour, both as you type.
+
+## [0.2.1] - 2026-12-25
+
+- **[core]** **Operators**, a new role for the day-to-day work: hosts and their logins, jobs, workflows, the activity
+  log, and the buttons and forms of plugins. They cannot change Majakka itself, or anything for all users: enabling,
+  disabling and setting up plugins, showing them in the sidebar, settings, login methods and users, and they
+  do not see the audit log or get notifications of failed sign-ins. Login methods have a list of groups for them.
+- **[core]** The read-write role is now called **administrator**. Users and mapped groups keep their access. In the API,
+  `GET /api/auth/me` says `administrator` instead of `read-write`, and changes to plugins need that role.
+- **[core]** **Plugins** page: click a capability to show only the plugins that have it, and again to show all, as with
+  tags on the Hosts page. It works together with the search. Descriptions are shown by default.
+- **[core]** Plugin API 8.0, a **breaking change**: plugins have to declare `PluginManifest.capabilities`, at least one
+  from a fixed list in [docs/plugins.md](docs/plugins.md#capabilities). `patching`, `majakka.notifier` and
+  `majakka.hosts` replace `patch_provider`, `notifier` and `inventory_source`, also in the API. Plugins for API 7 do not
+  load until they are updated.
+- **[modular:apt]** 0.3.26, **[modular:docker]** 0.1.15, **[modular:msft_dhcp]** 0.1.7, **[modular:msft_dns]** 0.1.13,
+  **[modular:msft_wu]** 0.1.4, **[modular:npm]** 0.1.1, **[modular:proxmox]** 0.1.14, **[modular:smtp]** 0.1.1,
+  **[modular:static_inventory]** 0.1.7: they declare their capabilities.
+- **[core]** Plugins can only publish the events that their manifest declares, and only in their own name: before, one
+  could send notifications as another plugin or as Majakka. `EventSpec.admin_only` is for events that only administrators
+  may get.
+- **[core]** Plugin API 8.0 also has `PanelSpec.admin_only`, for a panel with buttons and forms that only administrators can
+  use, such as one that saves the settings of the plugin.
+- **[core]** A shorter Settings menu: **Notifications** is under Logging, **Reverse proxy** is under Security, and
+  **Domain accounts** is now called **Host credentials**. Their addresses stay the same.
+- **[modular:namecheap]** 0.1.6: only administrators can change the credentials on the setup page. It declares its capability.
+
+## [0.2.0] - 2026-12-25
+
+The v0.2 milestone: Notifications are complete. Its other items, workflows, the scheduler, health checks
+and live updates, move to v0.3, now named Core Enhancements.
+
+- **[core]** **Notifications.** Majakka tells people what happened, by notifier plugins:
+  - **Settings › Notifications**: the notifiers, each with a link to its settings and a button that sends a test,
+    and **rules**: these events go to these addresses by this notifier. Addresses must be at a domain that
+    Settings › Organization allows.
+  - **User settings › Notifications**, for every role: rules of their own, by each notifier that can deliver to a
+    person, for the events of all users or only those they caused, such as jobs they started. Email goes to the
+    address in their profile, or another they enter; a button by the address sends a test there. Their rules are listed under **Your data**, which can
+    delete them.
+  - Events of Majakka itself: a job failed, worked on only some of its hosts, or finished; a host stopped answering
+    pings, or answers again; a sign-in failed (only for read-write users, at most every ten minutes from the same
+    address). Plugins add their own.
+  - Rules choose the plugins too, on a grid of buttons: All, also plugins added later, or only some, with Majakka
+    itself as one of them. A job counts for the plugins whose actions it ran.
+  - Rules are turned on and off by their box in the Enabled column of the list.
+  - Majakka keeps the rules and choices, and no notification once it is sent. It sends at most 30 a minute.
+- **[modular:smtp]** 0.1.0: **Email (SMTP)**, a core plugin that delivers notifications by email through your SMTP
+  server, with STARTTLS, TLS or none, for a relay on the local network. Recipients see only themselves. A mail
+  server with a self-signed certificate works once its certificate is pasted under Trusted certificate.
+- **[core]** Plugin API 7.25: `PluginManifest.events` (`EventSpec`), the events that a plugin publishes for
+  notifications; `PluginManifest.notifier` (`NotifierSpec`, `AddressKind`); `Notifier.deliver(notification, to)`, which
+  replaces `Notifier.notify(event)`: core never called that one, so no plugin could use it; `Notification` and
+  `Urgency` in `majakka.core.models`; and `ctx.transports.send_mail()`, which sends an email through an SMTP server
+  and checks its certificate, or trusts only the one given; `InputField(lines=...)`, a text setting of more than one
+  line, for a certificate for instance.
+
+## [0.1.97] - 2026-12-25
+
+- **[modular:docker]** 0.1.14: **Newer images without pulling.** Containers and Services say when the registry has a
+  newer image under the tag that a container runs, such as `latest` or `16` ("nginx:latest has a newer image in its
+  registry"). Majakka compares the digest that the tag has in its registry now, from a HEAD request that downloads
+  nothing and that Docker Hub does not count as a pull, with the digest of the image on the host. Any public
+  registry with Docker's API, not only Docker Hub, GitHub and Quay. This completes Docker on the v0.4 roadmap.
+- **[modular:docker]** A scan for CVEs no longer downloads the image to move to when it is the one that already
+  runs: the same tag, unchanged in its registry. Before, Trivy read every such image from its registry on every scan.
+- **[modular:docker]** An image counts as built on the host only if its compose service has `build`. Before, one whose
+  name in the compose file had variables, such as `ghcr.io/goauthentik/server:${AUTHENTIK_TAG}`, counted as built,
+  so its fixable CVEs said "rebuild" instead of looking at its registry.
+- **[core]** Plugin API 7.24: `ApiResponse.headers`, the headers of an answer from `open_api()` or `open_web_api()`,
+  by their names in lower case.
+
+## [0.1.96] - 2026-12-25
+
+- **[modular:namecheap]** A domain page opened before its records were read updates by itself once they are: the
+  Add a record and Mail panels and the page of a record show that the records are being read, and load again until
+  they are, instead of staying on "not read yet" (or "no longer there" for a record) until the page was reloaded.
+
+## [0.1.95] - 2026-12-24
+
+- **[core]** A **Links panel with only icon links** drops its title row (its icon, title and name) when it is
+  resized too short or too narrow for it. The tools that show on hover keep their room in the corner: the first line
+  of icons ends before them, or starts below them when no icon fits beside them. Such a panel can be made as narrow as one icon, down to a third of a column; other
+  panels still stop at one column.
+- **[core]** The tools in a panel's title bar and its search icon sit on the line of the title, with icons as tall as
+  its letters, no longer between the title and the name below it. Until they show on hover they take no room, so
+  the title is shortened only then.
 
 ## [0.1.93] - 2026-12-24
 

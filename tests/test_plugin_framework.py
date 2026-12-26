@@ -53,6 +53,7 @@ class Lab(Plugin):
     manifest = PluginManifest(
         author="Someone",
         icon="<path d='M4 4h16'/>",
+        capabilities=["networking"],
         id="lab",
         short_name="lab",
         long_name="Lab",
@@ -287,6 +288,7 @@ DROPIN = """
 from majakka.core.plugins import Plugin, PluginManifest, PluginTier
 class P(Plugin):
     manifest = PluginManifest(author="Someone", icon="<path d='M4 4h16'/>", id="{id}",
+        capabilities=["networking"],
         short_name="{id}x", long_name="From elsewhere", version="9", tier=PluginTier.CORE)
 PLUGIN = P
 """
@@ -311,6 +313,7 @@ def test_another_plugin_can_do_the_work_of_a_core_plugin(client: TestClient) -> 
         manifest = PluginManifest(
             author="Someone",
             icon="<path d='M4 4h16'/>",
+            capabilities=["networking"],
             id="other_apt",
             short_name="apt",
             long_name="Other APT",
@@ -544,6 +547,7 @@ def test_not_while_it_works_or_others_need_it(client: TestClient, lab: Lab) -> N
         manifest = PluginManifest(
             author="Someone",
             icon="<path d='M4 4h16'/>",
+            capabilities=["networking"],
             id="needy",
             short_name="needy",
             long_name="Needy",

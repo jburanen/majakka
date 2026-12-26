@@ -22,7 +22,7 @@ from majakka.web.provider_forms import (
 from majakka.web.security import flash, require_page, verify_csrf
 
 router = APIRouter(include_in_schema=False)
-Writer = Annotated[Principal, Depends(require_page(Role.READ_WRITE))]
+Admin = Annotated[Principal, Depends(require_page(Role.ADMINISTRATOR))]
 
 
 def _rt(request: Request) -> Any:
@@ -31,13 +31,14 @@ def _rt(request: Request) -> Any:
 
 # ------------------------------------------------------------------ auth settings
 @router.get("/settings/auth", response_class=HTMLResponse)
-async def auth_settings(request: Request, _: Writer) -> Response:
+async def auth_settings(request: Request, _: Admin) -> Response:
     auth = _rt(request).auth
     providers = await auth.list_providers()
     return await render(
         request,
         "settings/auth.html",
         providers=providers,
+        mappings={p.id: auth.mapping(p) for p in providers},
         unfinished={p.id for p in providers if authentik.unfinished(p)},
         specs=SPECS,
         users=await auth.list_local_users(),
@@ -49,7 +50,7 @@ async def auth_settings(request: Request, _: Writer) -> Response:
 
 
 @router.post("/settings/auth/local-mode")
-async def set_local_mode(request: Request, _: Writer) -> Response:
+async def set_local_mode(request: Request, _: Admin) -> Response:
     await verify_csrf(request)
     form = await request.form()
     try:
@@ -61,23 +62,23 @@ async def set_local_mode(request: Request, _: Writer) -> Response:
 
 
 @router.get("/settings/auth/add", response_class=HTMLResponse)
-async def add_login_method(request: Request, _: Writer, type: str | None = None) -> Response:
+async def add_login_method(request: Request, _: Admin, type: str | None = None) -> Response:
     return await choose_method(request, mode="settings", type_=type)
 
 
 @router.get("/settings/auth/authentik", response_class=HTMLResponse)
-async def authentik_guide(request: Request, _: Writer, type: str = "saml") -> Response:
+async def authentik_guide(request: Request, _: Admin, type: str = "saml") -> Response:
     return await guide_form(request, mode="settings", type_=type)
 
 
 @router.post("/settings/auth/authentik")
-async def authentik_guide_submit(request: Request, _: Writer) -> Response:
+async def authentik_guide_submit(request: Request, _: Admin) -> Response:
     return await guide_submit(request, mode="settings")
 
 
 @router.get("/settings/auth/providers/new", response_class=HTMLResponse)
 async def new_provider(
-    request: Request, _: Writer, type: str, preset: str | None = None, advanced: bool = False
+    request: Request, _: Admin, type: str, preset: str | None = None, advanced: bool = False
 ) -> Response:
     return await provider_form(
         request, mode="settings", type_=type, preset_id=preset, advanced=advanced
@@ -85,7 +86,7 @@ async def new_provider(
 
 
 @router.post("/settings/auth/providers/new")
-async def create_provider(request: Request, _: Writer) -> Response:
+async def create_provider(request: Request, _: Admin) -> Response:
     return await handle_provider_post(request, mode="settings", record=None)
 
 
@@ -97,34 +98,34 @@ async def _record(request: Request, provider_id: int) -> Any:
 
 
 @router.get("/settings/auth/providers/{provider_id}", response_class=HTMLResponse)
-async def edit_provider(request: Request, provider_id: int, _: Writer) -> Response:
+async def edit_provider(request: Request, provider_id: int, _: Admin) -> Response:
     return await provider_form(request, mode="settings", record=await _record(request, provider_id))
 
 
 @router.post("/settings/auth/providers/{provider_id}")
-async def update_provider(request: Request, provider_id: int, _: Writer) -> Response:
+async def update_provider(request: Request, provider_id: int, _: Admin) -> Response:
     return await handle_provider_post(
         request, mode="settings", record=await _record(request, provider_id)
     )
 
 
 @router.get("/settings/auth/providers/{provider_id}/connect", response_class=HTMLResponse)
-async def provider_connect(request: Request, provider_id: int, _: Writer) -> Response:
+async def provider_connect(request: Request, provider_id: int, _: Admin) -> Response:
     return await connect_page(request, await _record(request, provider_id), mode="settings")
 
 
 @router.post("/settings/auth/providers/{provider_id}/connect")
-async def provider_connect_submit(request: Request, provider_id: int, _: Writer) -> Response:
+async def provider_connect_submit(request: Request, provider_id: int, _: Admin) -> Response:
     return await connect_submit(request, await _record(request, provider_id), mode="settings")
 
 
 @router.get("/settings/auth/providers/{provider_id}/authentik-blueprint")
-async def provider_blueprint(request: Request, provider_id: int, _: Writer) -> Response:
+async def provider_blueprint(request: Request, provider_id: int, _: Admin) -> Response:
     return blueprint_response(_rt(request), await _record(request, provider_id))
 
 
 @router.post("/settings/auth/providers/{provider_id}/delete")
-async def delete_provider(request: Request, provider_id: int, _: Writer) -> Response:
+async def delete_provider(request: Request, provider_id: int, _: Admin) -> Response:
     await verify_csrf(request)
     rec = await _record(request, provider_id)
     await _rt(request).auth.delete_provider(provider_id)
@@ -134,7 +135,7 @@ async def delete_provider(request: Request, provider_id: int, _: Writer) -> Resp
 
 # ------------------------------------------------------------------ local users
 @router.post("/settings/auth/users")
-async def create_user(request: Request, _: Writer) -> Response:
+async def create_user(request: Request, _: Admin) -> Response:
     await verify_csrf(request)
     form = await request.form()
     try:
@@ -152,7 +153,7 @@ async def create_user(request: Request, _: Writer) -> Response:
 
 
 @router.get("/settings/auth/users/{username}", response_class=HTMLResponse)
-async def edit_user(request: Request, username: str, _: Writer) -> Response:
+async def edit_user(request: Request, username: str, _: Admin) -> Response:
     user = await _rt(request).auth.get_local_user(username)
     if user is None:
         raise HTTPException(404, "user not found")
@@ -160,7 +161,7 @@ async def edit_user(request: Request, username: str, _: Writer) -> Response:
 
 
 @router.post("/settings/auth/users/{username}")
-async def update_user(request: Request, username: str, _: Writer) -> Response:
+async def update_user(request: Request, username: str, _: Admin) -> Response:
     await verify_csrf(request)
     form = await request.form()
     try:
@@ -179,7 +180,7 @@ async def update_user(request: Request, username: str, _: Writer) -> Response:
 
 
 @router.post("/settings/auth/users/{username}/delete")
-async def delete_user(request: Request, username: str, _: Writer) -> Response:
+async def delete_user(request: Request, username: str, _: Admin) -> Response:
     await verify_csrf(request)
     try:
         await _rt(request).auth.delete_local_user(username)

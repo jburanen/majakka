@@ -112,59 +112,51 @@ Each feature is either **core** or **modular**:
 
 ## Roadmap
 
-Status key: 🚧 in progress · 📋 planned · 💡 idea
+Each item reads `status | tier | feature`. Status key: 🚧 in progress · 📋 planned · 💡 idea
 
 Completed items move to [CHANGELOG.md](CHANGELOG.md).
 
 Each version below is a milestone: Majakka moves to that version once all of its
-items are complete. Until then, changes are released as 0.1.x.
+items are complete. Until then, changes are released as 0.2.x.
 
-### v0.2: Core infrastructure
-| Status | Tier | Feature |
-|---|---|---|
-| 📋 | core | Authentication: API tokens for automation and scripts, scoped to a role |
-| 📋 | core | Authentication: optional role per plugin, still mapped from groups |
-| 📋 | core | Notifications: choose which events go to which notifier |
-| 📋 | core | Incoming webhooks: verified endpoints that plugins can subscribe to |
-| 📋 | core | Scheduler for recurring jobs, workflows and maintenance windows |
-| 📋 | core | Health-check framework, plus status history with retention limits |
-| 📋 | core | Live UI updates (SSE/WebSocket) |
+### v0.3: Core Enhancements
 
-### v0.3: Core Plugins
-| Status | Tier | Feature |
-|---|---|---|
-| 📋 | modular | `dnf` / `yum` patch provider (RHEL, Rocky, Alma, Fedora) |
-| 📋 | core | Patch policies per group/tag (security-only, auto-reboot, ordering, serial vs parallel) |
-| 📋 | core | Pre/post hooks per job (snapshot, drain, health gate) |
-| 🚧 | core | Dashboard panels for: last patched, failures (so far: hosts, unreachable hosts, operating systems and plugin usage on the Hosts page; for apt: pending updates by type, size, host and OS version, reboot-required) |
-| 📋 | modular | Notifiers: email (SMTP), ntfy, Gotify, Discord/Slack webhooks |
+- 📋 | core | Workflows: implement workflow concept with input data and visual flow design
+- 📋 | core | Scheduler for recurring jobs, workflows and maintenance windows
+- 📋 | core | Health-check framework, plus status history with retention limits
+- 📋 | core | Live UI updates (SSE/WebSocket)
+- 📋 | modular | `dnf` / `yum` patch provider (RHEL, Rocky, Alma, Fedora)
+- 📋 | core | Patch policies per group/tag (security-only, auto-reboot, ordering, serial vs parallel)
+- 📋 | core | Pre/post hooks per job (snapshot, drain, health gate)
+- 🚧 | core | Dashboard panels for: last patched, failures (so far: hosts, unreachable hosts, operating systems and plugin usage on the Hosts page; for apt: pending updates by type, size, host and OS version, reboot-required)
+- 🚧 | modular | Notifiers: email (SMTP), ntfy, Gotify, Discord/Slack webhooks (so far: email)
 
 ### v0.4: Monitoring and oversight
-| Status | Tier | Feature |
-|---|---|---|
-| 📋 | modular | Basic checks: reachability, disk, memory, load, service state, certificate expiry |
-| 🚧 | core | Docker: containers and compose projects (so far: control containers, start, stop and update projects, change compose and env files through forms, compare running with the file, best practice and a standard layout, CVEs in images with Trivy; to do: detect image updates without pulling) |
+
+- 📋 | modular | Basic checks: reachability, disk, memory, load, service state, certificate expiry
 
 ### Later / ideas
-| Status | Tier | Feature |
-|---|---|---|
-| 🚧 | core | Proxmox: VE API inventory source (nodes, VMs, LXCs), snapshot-before-patch hook (so far: see and start, stop and restart guests, storage, networking) |
-| 💡 | modular | Nginx UI |
-| 💡 | modular | Ubuntu |
-| 💡 | modular | Authentik |
-| 💡 | modular | Home Assistant |
-| 💡 | modular | GitHub |
-| 💡 | modular | Windows Server |
-| 💡 | modular | Windows 11 |
-| 💡 | modular | Raspberry Pi |
-| 💡 | modular | Check Point Gaia DHCP Server |
-| 💡 | modular | TrueNAS, pfSense/OPNsense, UniFi, Synology appliance plugins |
-| 💡 | modular | Secret backends: HashiCorp Vault, 1Password, Bitwarden |
-| 💡 | modular | Inventory sources: NetBox, DHCP leases, Tailscale |
-| 💡 | core | Separate worker container + queue for large fleets |
-| 💡 | core | Prometheus `/metrics` endpoint |
-| 💡 | core | Plugin marketplace / registry listing |
-| 💡 | core | UI themes and custom colors |
+
+- 🚧 | core | Proxmox: VE API inventory source (nodes, VMs, LXCs), snapshot-before-patch hook (so far: see and start, stop and restart guests, storage, networking)
+- 💡 | core | Incoming webhooks: verified endpoints that plugins can subscribe to
+- 💡 | core | Authentication: API tokens for automation and scripts, scoped to a role
+- 💡 | core | Authentication: optional role per plugin, still mapped from groups
+- 💡 | modular | Nginx UI
+- 💡 | modular | Ubuntu
+- 💡 | modular | Authentik
+- 💡 | modular | Home Assistant
+- 💡 | modular | GitHub
+- 💡 | modular | Windows Server
+- 💡 | modular | Windows 11
+- 💡 | modular | Raspberry Pi
+- 💡 | modular | Check Point Gaia DHCP Server
+- 💡 | modular | TrueNAS, pfSense/OPNsense, UniFi, Synology appliance plugins
+- 💡 | modular | Secret backends: HashiCorp Vault, 1Password, Bitwarden
+- 💡 | modular | Inventory sources: NetBox, DHCP leases, Tailscale
+- 💡 | core | Separate worker container + queue for large fleets
+- 💡 | core | Prometheus `/metrics` endpoint
+- 💡 | core | Plugin marketplace / registry listing
+- 💡 | core | UI themes and custom colors
 
 ## Development
 

@@ -25,7 +25,7 @@ from majakka.web.security import flash, require_page, verify_csrf
 
 router = APIRouter(include_in_schema=False)
 Reader = Annotated[Principal, Depends(require_page(Role.READ_ONLY))]
-Writer = Annotated[Principal, Depends(require_page(Role.READ_WRITE))]
+Writer = Annotated[Principal, Depends(require_page(Role.OPERATOR))]
 
 MAX_IMPORT = 1_000_000  # bytes
 FETCH = "fetch_host_key"  # in the session: the id of a host that was just saved

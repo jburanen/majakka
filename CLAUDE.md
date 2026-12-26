@@ -74,7 +74,8 @@ plugins `PageSpec(title=..., about=...)`. Never put the name in the title itself
 
 Authentication is core (`src/majakka/core/auth/`, web pages in `src/majakka/web/`).
 New HTML pages depend on `require_page(Role...)`. New API routes go on the
-protected router, where reads need read-only and changes need read-write.
+protected router, where reads need read-only and changes need operator. What changes Majakka itself, or something for
+all users, needs administrator: `require_page(Role.ADMINISTRATOR)`, or `dependencies=ADMIN` in the API.
 Plugin routers get the same check automatically. Every HTML form posts a
 `csrf` field. See `docs/authentication.md`.
 

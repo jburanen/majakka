@@ -94,7 +94,8 @@ async def guide_form(
         values = {
             "authentik_host": str(rec.config.get("authentik_host", "")) if rec else "",
             "read_only_groups": "\n".join(mapping.read_only_groups),
-            "read_write_groups": "\n".join(mapping.read_write_groups),
+            "operator_groups": "\n".join(mapping.operator_groups),
+            "administrator_groups": "\n".join(mapping.administrator_groups),
         }
     return await render(
         request,
@@ -117,7 +118,13 @@ async def guide_submit(request: Request, *, mode: Mode) -> Response:
     spec = SPECS[ptype]
     values = {
         k: str(form.get(k, ""))
-        for k in ("public_url", "authentik_host", "read_only_groups", "read_write_groups")
+        for k in (
+            "public_url",
+            "authentik_host",
+            "read_only_groups",
+            "operator_groups",
+            "administrator_groups",
+        )
     }
 
     async def again(*errors: str) -> Response:
@@ -171,7 +178,8 @@ async def guide_submit(request: Request, *, mode: Mode) -> Response:
             new_secrets={},
             mapping=RoleMapping(
                 read_only_groups=lines(values["read_only_groups"]),
-                read_write_groups=lines(values["read_write_groups"]),
+                operator_groups=lines(values["operator_groups"]),
+                administrator_groups=lines(values["administrator_groups"]),
             ),
         )
     except ValueError as exc:  # AuthError included

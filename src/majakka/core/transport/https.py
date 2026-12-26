@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import ssl
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 import httpx
@@ -27,6 +27,8 @@ class ApiResponse:
     status: int
     reason: str  # some APIs put the error message here
     text: str
+    # The headers of the answer, by their names in lower case, such as "content-type".
+    headers: Mapping[str, str] = field(default_factory=dict)
 
     @property
     def ok(self) -> bool:
@@ -37,7 +39,9 @@ class ApiResponse:
         return json.loads(self.text)
 
 
-def _tls(certificate: str | None) -> ssl.SSLContext:
+def tls_context(certificate: str | None) -> ssl.SSLContext:
+    """Checks against the authorities that the system trusts, or, with ``certificate`` (PEM),
+    accepts only exactly that one, whatever name it has."""
     if certificate is None:
         return ssl.create_default_context()
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
@@ -64,7 +68,7 @@ class HttpsApi:
         self._client = httpx.AsyncClient(
             base_url=f"https://{self._where}",
             headers=dict(headers or {}),
-            verify=_tls(certificate),
+            verify=tls_context(certificate),
             timeout=TIMEOUT,
             trust_env=False,
             follow_redirects=False,
@@ -102,7 +106,8 @@ class HttpsApi:
                 problem = f"{self._where} does not have the expected certificate."
                 raise CertificateError(problem) from exc
             raise ConnectionError(f"Cannot connect to {self._where}: {str(exc)[:300]}") from exc
-        return ApiResponse(r.status_code, r.reason_phrase, r.text)
+        headers = {k.lower(): v for k, v in r.headers.items()}
+        return ApiResponse(r.status_code, r.reason_phrase, r.text, headers)
 
 
 def _is_about_certificate(exc: BaseException | None) -> bool:

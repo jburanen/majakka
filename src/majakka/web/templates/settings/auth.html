@@ -20,7 +20,7 @@
   <p class="help hint">Password sign-ins try local accounts first, then each enabled LDAP directory in order.
     OIDC and SAML appear as buttons on the sign-in page.</p>
   {% if providers %}
-  <div class="table-wrap">{{ table_head('login-methods', ['Name', 'Type', 'Status', 'Read-only groups', 'Read-write groups']) }}
+  <div class="table-wrap">{{ table_head('login-methods', ['Name', 'Type', 'Status', 'Read-only groups', 'Operator groups', 'Administrator groups']) }}
     <tbody>
     {% for p in providers %}
       {% set spec = specs[p.type] %}
@@ -29,8 +29,9 @@
         <td>{{ spec.label }}{% if p.preset %} <small>({{ spec.preset(p.preset).label }})</small>{% endif %}</td>
         <td>{% if p.id in unfinished %}<span class="warn">not connected</span> &middot; <a href="/settings/auth/providers/{{ p.id }}/connect">continue setup</a>
           {%- elif not spec.available %}<span class="warn">unavailable</span>{% elif p.enabled %}enabled{% else %}disabled{% endif %}</td>
-        <td>{{ p.role_mapping.get('read_only_groups', []) | join(', ') }}</td>
-        <td>{{ p.role_mapping.get('read_write_groups', []) | join(', ') }}</td>
+        <td>{{ mappings[p.id].read_only_groups | join(', ') }}</td>
+        <td>{{ mappings[p.id].operator_groups | join(', ') }}</td>
+        <td>{{ mappings[p.id].administrator_groups | join(', ') }}</td>
       </tr>
     {% endfor %}
     </tbody>
@@ -44,7 +45,7 @@
 <fieldset>
   <legend>Local accounts</legend>
   <p class="help hint">A fallback for labs without a directory, plus break-glass access when the directory
-    or identity provider is down. At least one enabled read-write break-glass account always remains.</p>
+    or identity provider is down. At least one enabled administrator break-glass account always remains.</p>
   <div class="table-wrap">{{ table_head('local-accounts', ['Username', 'Name', 'Role', 'Flags', 'Last sign-in'], sort='+Username') }}
     <tbody>
     {% for u in users %}
@@ -68,7 +69,7 @@
       <div class="field"><label>Password (12+ characters)</label>
         <input type="password" name="password" minlength="12" autocomplete="new-password" required></div>
       <div class="field"><label>Role</label>
-        <select name="role"><option>read-only</option><option>read-write</option></select></div>
+        <select name="role"><option>read-only</option><option>operator</option><option>administrator</option></select></div>
       <div class="field bool"><label><input type="checkbox" name="break_glass"> Break-glass account</label></div>
       <button type="submit">Add account</button>
     </form>

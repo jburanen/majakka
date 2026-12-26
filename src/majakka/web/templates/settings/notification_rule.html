@@ -1,0 +1,80 @@
+{# A notification rule: one on Settings > Notifications, or one of the user's own (personal). #}
+{% extends "base.html" %}
+{% from "_crumbs.html" import crumbs with context %}
+{% from "_macros.html" import errors as error_list %}
+{% from "_notify.html" import event_table, plugin_picks with context %}
+{% from "_icons.html" import icon %}
+{% block title %}Notification rule · Majakka{% endblock %}
+{% block content %}
+<div class="page-head">{{ crumbs('Change a rule' if rule else 'Add a rule', back, 'Notifications') }}</div>
+{{ error_list(errors) }}
+{% if not notifiers %}
+<p class="muted">Majakka has no notifier that can deliver {{ 'to you' if personal else 'them' }} yet.</p>
+{% else %}
+<form method="post" action="{{ action }}" id="settings-form" data-choices>
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <fieldset>
+    <legend>What</legend>
+    <p class="help hint">The events that this rule sends. Plugins add their own.</p>
+    {% if personal %}
+    <div class="setting">
+      <div><span class="label" id="l-from">From</span>
+        <p class="help" id="h-from">Only me: the events that you caused, such as jobs that you started and sign-ins to your
+          account. Those that no one causes, such as hosts that stop answering, come either way.</p></div>
+      <div class="segmented" role="radiogroup" aria-labelledby="l-from" aria-describedby="h-from">
+        <label><input type="radio" name="from" value="all"{% if not only_mine %} checked{% endif %}>All users</label>
+        <label><input type="radio" name="from" value="me"{% if only_mine %} checked{% endif %}>Only me</label>
+      </div>
+    </div>
+    {% endif %}
+    {{ event_table(groups, events) }}
+  </fieldset>
+  {{ plugin_picks(origins, plugins) }}
+  <fieldset>
+    <legend>Delivery</legend>
+    <div class="setting">
+      <div><label for="f-notifier">Notifier</label>
+        <p class="help">How it is sent.</p></div>
+      <select id="f-notifier" name="notifier" required>
+        {%- for n in notifiers %}
+        <option value="{{ n.id }}"{% if n.id == notifier %} selected{% endif %}>{{ n.spec.label }}</option>
+        {%- endfor %}
+      </select>
+    </div>
+    {% if personal %}
+    {% for n in notifiers %}
+    {% set own = address if n.id == notifier else '' %}
+    <div class="setting" data-show-when='{"notifier": "{{ n.id }}"}'>
+      {% if n.spec.address == AddressKind.EMAIL %}
+      <div><label for="f-address-{{ n.id }}">Send to</label>
+        <p class="help" id="h-address-{{ n.id }}">
+          {%- if email %}The address in your <a href="/account/profile">profile</a> unless you enter another. With that one, the rule follows your profile.
+          {%- else %}<span class="warn">Your profile has no email address.</span> Enter one here, or in your <a href="/account/profile">profile</a>.{% endif %}
+          {%- if allowed_text %} Notifications may go only to addresses at {{ allowed_text }}.{% else %} Notifications may go to any address.{% endif %}</p></div>
+      <div class="inline-send">
+        <input id="f-address-{{ n.id }}" type="email" name="address" value="{{ own or email }}" maxlength="254" autocomplete="email" spellcheck="false" aria-describedby="h-address-{{ n.id }}">
+        <button type="submit" formaction="{{ action }}/test" formnovalidate class="icon-button secondary" title="Send a test" aria-label="Send a test to this address">{{ icon('send') }}</button>
+      </div>
+      {% else %}
+      <div><label for="f-address-{{ n.id }}">{{ n.spec.address_label or 'Address' }}</label>
+        {% if n.spec.address_help %}<p class="help">{{ n.spec.address_help }}</p>{% endif %}</div>
+      <div class="inline-send">
+        <input id="f-address-{{ n.id }}" type="text" name="address" value="{{ own }}" maxlength="254" autocomplete="off" spellcheck="false" required>
+        <button type="submit" formaction="{{ action }}/test" formnovalidate class="icon-button secondary" title="Send a test" aria-label="Send a test to this address">{{ icon('send') }}</button>
+      </div>
+      {% endif %}
+    </div>
+    {% endfor %}
+    {% else %}
+    <div class="setting">
+      <div><label for="f-to">Send to</label>
+        <p class="help" id="h-to">Up to {{ max_to }} addresses, one on each line or separated by commas: email addresses for Email.
+          Not needed by a notifier that has one place, such as a chat channel.</p></div>
+      <textarea id="f-to" name="to" rows="3" spellcheck="false" placeholder="ops@example.lan" aria-describedby="h-to">{{ to }}</textarea>
+    </div>
+    {% endif %}
+  </fieldset>
+</form>
+{% endif %}
+{% endblock %}
+{% block settings_foot %}{% if notifiers %}<p class="actions settings-foot"><button type="submit" form="settings-form">Save</button> <a href="{{ back }}">Cancel</a></p>{% endif %}{% endblock %}

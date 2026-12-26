@@ -1,0 +1,65 @@
+{% extends "settings/_layout.html" %}
+{% from "_icons.html" import icon, icon_button, icon_link %}
+{% from "_tables.html" import table_head with context %}
+{% block section %}
+<fieldset id="notifiers">
+  <legend>Notifiers</legend>
+  <p class="help hint">Plugins that deliver notifications. Set each up in its own settings, then send a test.
+    Users choose what they get by those that can deliver to a person, in their user settings.</p>
+  {% if not notifiers %}
+  <p class="warn">No notifier is enabled. Enable <em>Email (SMTP)</em>, or another notifier, on the <a href="/plugins">Plugins</a> page.</p>
+  {% endif %}
+  {% for n in notifiers %}
+  {% set last = deliveries.get(n.id) %}
+  <form method="post" action="/settings/notifications/test" class="setting">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="notifier" value="{{ n.id }}">
+    <div><span class="label">{{ n.spec.label }}</span>
+      <p class="help">{{ n.name }}: <a href="/plugins/{{ n.id }}/settings">its settings</a>.
+        {%- if n.spec.address.value == 'email' %} {% if allowed_text %}Only to addresses at {{ allowed_text }}{% else %}To any address{% endif %},
+        as the <a href="/settings/organization">Organization settings</a> allow.{% endif %}
+        {%- if last %} Last sent {{ last.at | local_time }}: {% if last.error %}<span class="warn">{{ last.error }}</span>{% else %}it worked.{% endif %}{% endif %}</p></div>
+    <div class="inline-send">
+      {%- if n.spec.address.value != 'none' %}
+      <input type="text" name="to" value="{{ (test_to or {}).get(n.id, '') }}" required autocomplete="off" spellcheck="false"
+             aria-label="Send a test to" placeholder="{{ 'you@example.lan' if n.spec.address.value == 'email' else n.spec.address_label }}">
+      {%- endif %}
+      {{ icon_button('send', 'Send a test') }}
+    </div>
+  </form>
+  {% endfor %}
+</fieldset>
+
+<fieldset id="rules">
+  <legend>Rules</legend>
+  <p class="help hint">These events go to these addresses, whoever is signed in. Users add their own in their user settings.</p>
+  {% if rules %}
+  <div class="table-wrap">{{ table_head('notification-rules', ['Events', 'Plugins', 'Notifier', 'Sent to', 'Enabled', '']) }}
+    <tbody>
+    {% for r in rules %}
+      <tr>
+        <td>{% for e in r.events %}{{ labels.get(e, e) }}{% if not loop.last %}<br>{% endif %}{% endfor %}</td>
+        <td>{{ plugin_names(r.plugins) | join(', ') if r.plugins else 'All' }}</td>
+        <td>{% set n = notifiers | selectattr('id', 'equalto', r.notifier) | first %}{{ n.spec.label if n else r.notifier ~ ' (not enabled)' }}</td>
+        <td>{{ r.to | join(', ') if r.to else 'its channel' }}</td>
+        <td class="tick"><form method="post" action="/settings/notifications/rules/{{ r.id }}/enabled" data-send-toggles>
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <input type="checkbox" name="enabled" data-send aria-label="Enabled"{% if r.enabled %} checked{% endif %}>
+          <noscript><button type="submit">Save</button></noscript></form></td>
+        <td class="row-actions">
+          {{ icon_link('pencil', 'Change the rule', '/settings/notifications/rules/' ~ r.id) }}
+          <form method="post" action="/settings/notifications/rules/{{ r.id }}/delete" data-confirm="Delete this rule?">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            {{ icon_button('delete', 'Delete the rule') }}
+          </form>
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  {% else %}
+  <p class="muted">No rules yet.</p>
+  {% endif %}
+  <p><a class="button" href="/settings/notifications/rules/new">{{ icon('add') }} Add a rule</a></p>
+</fieldset>
+{% endblock %}

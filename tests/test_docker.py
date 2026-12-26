@@ -19,6 +19,7 @@ from conftest import csrf_from
 from majakka.core.models import Connection, HealthStatus, Host
 from majakka.core.plugins import Cell, Links
 from majakka.core.transport.base import CommandResult
+from majakka.core.transport.https import ApiResponse
 from majakka.plugins.docker import DockerPlugin, pages, registry
 from majakka.plugins.docker.compose import Compose, ComposeError, split_image
 from majakka.plugins.docker.cves import Severity, parse_scan, scan_command
@@ -37,6 +38,19 @@ from majakka.plugins.docker.state import (
 )
 
 NOW = datetime(2026, 12, 22, tzinfo=UTC)
+REAL_DIGEST = registry.digest
+
+
+@pytest.fixture(autouse=True)
+def no_registry(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Unit tests ask no registry for digests: tests that need one fill in plugin._digests."""
+
+    async def digest(_open: Any, image: str) -> str:
+        raise ValueError("no registry in tests")
+
+    monkeypatch.setattr(registry, "digest", digest)
+
+
 WEB = """# The web stack
 services:
   web:
@@ -325,9 +339,17 @@ CONTAINERS = _ps(
 PROJECTS = json.dumps(
     [{"Name": "web", "Status": "running(1)", "ConfigFiles": "/opt/web/compose.yaml"}]
 )
+NGINX_DIGEST, POSTGRES_DIGEST = "sha256:" + "e" * 64, "sha256:" + "f" * 64
+IMAGE_IDS = f"{'a' * 64} sha256:{'1' * 64}\n{'b' * 64} {OLD}\n{'c' * 64} sha256:{'3' * 64}"
+DIGESTS = (
+    f'sha256:{"1" * 64} ["nginx@{NGINX_DIGEST}"]\n'
+    f'{OLD} ["postgres@{POSTGRES_DIGEST}"]\n'
+    f"sha256:{'3' * 64} []"  # built on the host
+)
 READ = (
     f"@@version\n27.3.1\n@@compose\n2.29.7\n@@containers\n{CONTAINERS}\n"
-    f"@@images\n{'b' * 64}\tpostgres\n@@projects\n{PROJECTS}\n"
+    f"@@images\n{'b' * 64}\tpostgres\n@@image_ids\n{IMAGE_IDS}\n@@digests\n{DIGESTS}\n"
+    f"@@projects\n{PROJECTS}\n"
     "@@files\n/opt/web/compose.yaml\n/opt/idle/docker-compose.yml\n@@end\n"
 )
 
@@ -342,6 +364,10 @@ def test_a_host_is_read_from_what_docker_prints() -> None:
     # Named by the name it was created with, and older than the image of that name now.
     db = next(c for c in state.containers if c.name == "web-db-1")
     assert (db.image, db.image_id, db.outdated) == ("postgres", OLD, True)
+    # The digests that the registry gave the image each one runs; none for one built here.
+    assert web.digests == [f"nginx@{NGINX_DIGEST}"]
+    assert db.digests == [f"postgres@{POSTGRES_DIGEST}"]
+    assert next(c for c in state.containers if c.name == "scratch").digests == []
     assert [(p.path, p.docker_name) for p in state.projects] == [
         ("/opt/idle/docker-compose.yml", ""),
         ("/opt/web/compose.yaml", "web"),
@@ -409,6 +435,85 @@ def test_running_and_compose_file_are_compared_setting_by_setting() -> None:
     assert rows[("web", "Variable TZ")].running == "UTC"
     assert rows[("db", "Container")].running == "none"
     assert "label=com.docker.compose.project=web" in project_command(project)
+
+
+def test_digests_say_if_a_tag_has_moved_on() -> None:
+    assert registry.ref("nginx") == "docker.io/library/nginx:latest"
+    assert registry.ref("lscr.io/linuxserver/plex:1.4") == "ghcr.io/linuxserver/plex:1.4"
+    assert registry.ref(f"nginx@{NGINX_DIGEST}") is None  # pinned: it never moves on
+    mine = [f"docker.io/library/nginx@{NGINX_DIGEST}", f"other/app@{POSTGRES_DIGEST}"]
+    assert registry.same_image("nginx:1.25", mine, NGINX_DIGEST) is True
+    assert registry.same_image("nginx:1.25", mine, POSTGRES_DIGEST) is False  # of another repo
+    assert registry.same_image("myapp:dev", mine, NGINX_DIGEST) is None  # nothing to compare
+
+
+class FakeRegistry:
+    """Answers as Docker Hub does: a HEAD for a manifest wants a token first."""
+
+    def __init__(self) -> None:
+        self.asked: list[tuple[str, str, str, dict[str, str]]] = []
+
+    def __call__(
+        self, name: str, *, port: int = 443, headers: dict[str, str] | None = None
+    ) -> FakeRegistry:
+        self.name, self.headers = name, dict(headers or {})
+        return self
+
+    async def __aenter__(self) -> FakeRegistry:
+        return self
+
+    async def __aexit__(self, *exc: object) -> None: ...
+
+    async def request(self, method: str, path: str, **kw: Any) -> ApiResponse:
+        self.asked.append((self.name, method, path, self.headers))
+        if self.name == "auth.docker.io":
+            assert kw["params"] == {
+                "service": "registry.docker.io",
+                "scope": "repository:library/nginx:pull",
+            }
+            return ApiResponse(200, "OK", json.dumps({"token": "t0ken"}))
+        if self.headers.get("Authorization") != "Bearer t0ken":
+            challenge = (
+                'Bearer realm="https://auth.docker.io/token",service="registry.docker.io",'
+                'scope="repository:library/nginx:pull"'
+            )
+            return ApiResponse(401, "Unauthorized", "", {"www-authenticate": challenge})
+        return ApiResponse(200, "OK", "", {"docker-content-digest": NGINX_DIGEST})
+
+
+def test_the_digest_of_a_tag_comes_from_a_head_request(client: TestClient) -> None:
+    fake = FakeRegistry()
+    found = client.portal.call(REAL_DIGEST, fake, "nginx")  # type: ignore[union-attr]
+    assert found == NGINX_DIGEST
+    first, token, again = fake.asked
+    assert first[:3] == ("registry-1.docker.io", "HEAD", "/v2/library/nginx/manifests/latest")
+    # The lists of images for each platform first: Docker keeps their digest when it pulls.
+    assert first[3]["Accept"].startswith("application/vnd.oci.image.index.v1+json")
+    assert token[:2] == ("auth.docker.io", "GET")
+    assert again[1] == "HEAD" and again[3]["Authorization"] == "Bearer t0ken"
+    with pytest.raises(ValueError, match="pinned"):
+        client.portal.call(REAL_DIGEST, fake, f"nginx@{NGINX_DIGEST}")  # type: ignore[union-attr]
+
+
+class MovingRegistry(FakeRegistry):
+    """Sends the request on to a mirror, as registry.k8s.io does."""
+
+    async def request(self, method: str, path: str, **kw: Any) -> ApiResponse:
+        self.asked.append((self.name, method, path, self.headers))
+        if self.name == "registry.k8s.io":
+            where = "https://mirror.example.com/v2/pause/manifests/3.9?region=x"
+            return ApiResponse(307, "Temporary Redirect", "", {"location": where})
+        return ApiResponse(200, "OK", "", {"docker-content-digest": NGINX_DIGEST})
+
+
+def test_the_digest_follows_a_registry_to_its_mirror(client: TestClient) -> None:
+    fake = MovingRegistry()
+    image = "registry.k8s.io/pause:3.9"
+    assert client.portal.call(REAL_DIGEST, fake, image) == NGINX_DIGEST  # type: ignore[union-attr]
+    assert [(a[0], a[2]) for a in fake.asked] == [
+        ("registry.k8s.io", "/v2/pause/manifests/3.9"),
+        ("mirror.example.com", "/v2/pause/manifests/3.9?region=x"),
+    ]
 
 
 def test_registries_and_versions() -> None:
@@ -1304,3 +1409,54 @@ def test_the_newest_version_of_an_image() -> None:
     )
     assert image_line("redis:alpine", lambda image: None) == ("redis:", "alpine", "")
     assert image_line("nginx@sha256:" + "a" * 64, lambda image: None)[1] == ""
+
+
+def test_containers_say_when_their_tag_has_a_newer_image(
+    client: TestClient, docker: FakeDocker
+) -> None:
+    plugin = _plugin(client)
+    now = datetime.now(UTC)
+    plugin._tags["docker.io/library/nginx"] = (["1.25"], now)
+    plugin._digests["docker.io/library/nginx:1.25"] = (NGINX_DIGEST, now)
+    assert "has a newer image" not in _panel(client, "containers")  # it is the same
+    plugin._digests["docker.io/library/nginx:1.25"] = ("sha256:" + "9" * 64, now)
+    containers = _panel(client, "containers")
+    assert "nginx:1.25 has a newer image in its registry" in containers
+    # Not for an image built for the project, which the containerd store gives a digest too.
+    web = next(c for c in plugin._states["t1"].containers if c.name == "web-web-1")
+    plugin._states["t1"].project("/opt/web/compose.yaml").builds = ["web"]  # type: ignore[union-attr]
+    assert not plugin._newer_image(web)
+    # Not for web-db-1, which already has a newer image here and says so itself.
+    plugin._digests["docker.io/library/postgres:latest"] = ("sha256:" + "8" * 64, now)
+    assert "postgres:latest has a newer image" not in _panel(client, "containers")
+
+
+def test_scans_skip_the_registry_image_when_it_is_the_same(
+    client: TestClient, docker: FakeDocker
+) -> None:
+    plugin = _plugin(client)
+    now = datetime.now(UTC)
+    plugin._tags["docker.io/library/nginx"] = (["1.25"], now)  # no newer tag: the same one
+    plugin._tags["docker.io/library/postgres"] = (["latest"], now)
+    plugin._digests["docker.io/library/nginx:1.25"] = (NGINX_DIGEST, now)
+    plugin._digests["docker.io/library/postgres:latest"] = ("sha256:" + "8" * 64, now)
+    result = client.portal.call(plugin.run_action, "scan", _t1(client), {})  # type: ignore[union-attr]
+    assert result.ok, result.message
+    # nginx:1.25 in the registry is the image that runs: it is not downloaded to be scanned.
+    # postgres:latest has moved on, so that one is.
+    remote = [shlex.split(c)[-1] for c in docker.ran if "--image-src remote" in c]
+    assert remote == ["postgres:latest"]
+    nginx = plugin._scans["t1"].images["nginx:1.25"]
+    assert nginx.fix is not None and not nginx.fix.newer_tag
+    assert nginx.fixable() == set()  # no newer image fixes any of them yet
+
+
+def test_images_built_here_are_those_of_services_with_build() -> None:
+    state = parse(READ, "192.0.2.1", NOW)
+    project = state.project("/opt/web/compose.yaml")
+    assert project is not None
+    # The name of an image in the file can have variables: it is still pulled, not built.
+    describe(project, WEB.replace("image: nginx:1.25", "image: nginx:${NGINX_TAG:-1.25}"))
+    assert project.builds == [] and not DockerPlugin._built(state, "nginx:1.25")
+    describe(project, WEB.replace("image: nginx:1.25", "image: nginx:1.25\n    build: ."))
+    assert project.builds == ["web"] and DockerPlugin._built(state, "nginx:1.25")

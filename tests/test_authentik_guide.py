@@ -21,7 +21,7 @@ PUBLIC = "https://majakka.example.lan"
 ANSWERS = {
     "public_url": PUBLIC,
     "authentik_host": "auth.example.lan",
-    "read_write_groups": "lab-admins",
+    "administrator_groups": "lab-admins",
 }
 
 
@@ -83,7 +83,7 @@ def test_saml_from_answers_to_connected(client: TestClient, authentik_up: dict[s
     rec = _providers(c)[0]
     connect = f"/settings/auth/providers/{rec.id}/connect"
     assert r.status_code == 303 and r.headers["location"] == connect
-    assert not rec.enabled and rec.role_mapping["read_write_groups"] == ["lab-admins"]
+    assert not rec.enabled and rec.role_mapping["administrator_groups"] == ["lab-admins"]
     page = c.get(connect).text
     assert "docs.goauthentik.io" in page and "https://auth.example.lan/if/admin/" in page
     blueprint = c.get(f"/settings/auth/providers/{rec.id}/authentik-blueprint").text
@@ -170,7 +170,7 @@ def test_changing_answers_does_not_duplicate(
         ({"public_url": "http://majakka.example.lan"}, "SAML sign-in needs https"),
         ({"public_url": "https://majakka.example.lan/app"}, "without a path"),
         ({"authentik_host": ""}, "enter where Authentik runs"),
-        ({"read_write_groups": ""}, "Map at least one group"),
+        ({"administrator_groups": ""}, "Map at least one group"),
     ],
 )
 def test_bad_answers_save_nothing(
@@ -189,7 +189,7 @@ def test_address_must_match_the_scheme_in_use(
     assert r.status_code == 400 and "you have it open at http://majakka.example.lan" in r.text
 
 
-def test_guided_setup_needs_read_write(reader_client: TestClient) -> None:
+def test_guided_setup_needs_administrator(reader_client: TestClient) -> None:
     assert reader_client.get(FORM).status_code == 403
     assert reader_client.post(FORM).status_code == 403
     assert reader_client.post("/settings/auth/providers/1/connect").status_code == 403

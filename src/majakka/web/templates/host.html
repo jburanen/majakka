@@ -73,7 +73,7 @@
           <label><input type="radio" name="ping" value="no" {% if v.ping == 'no' %}checked{% endif %}>Don't ping</label>
         </div>
         <p class="help" id="h-ping">{% if brand.ping_interval %}{{ every[brand.ping_interval] | capitalize }}, as set in{% else %}Pinging is disabled for all hosts in{% endif %}
-          {% if principal.can_write() %}<a href="/settings/general">Settings &rsaquo; General</a>{% else %}Settings &rsaquo; General{% endif %}.</p></div>
+          {% if principal.can_administer() %}<a href="/settings/general">Settings &rsaquo; General</a>{% else %}Settings &rsaquo; General{% endif %}.</p></div>
       </div>
       </fieldset>
       <fieldset>

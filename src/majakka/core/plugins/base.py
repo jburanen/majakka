@@ -18,9 +18,11 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 from majakka.core.models import Host, ToastLevel
 from majakka.core.plugins.actions import ActionSpec
 from majakka.core.plugins.cache import MemoryCache, PluginCache, PluginStore
+from majakka.core.plugins.capabilities import Capability
 from majakka.core.plugins.data import DataPoint, Enricher, _no_data
 from majakka.core.plugins.fields import FieldType, InputField, check_fields
 from majakka.core.plugins.icons import Icon
+from majakka.core.plugins.notify import EventSpec, NotifierSpec
 from majakka.core.plugins.os_types import OSTypeSpec
 from majakka.core.plugins.panels import (
     ActionResult,
@@ -43,7 +45,7 @@ if TYPE_CHECKING:
 # Bump the major number on any breaking change to the plugin-facing API
 # (this package except manager.py, core/models.py, and PluginContext),
 # and the minor number when something is added.
-PLUGIN_API_VERSION = "7.23"
+PLUGIN_API_VERSION = "8.0"
 
 
 class PluginTier(StrEnum):
@@ -78,6 +80,8 @@ class PluginManifest(BaseModel):
     icon: Icon
     version: str
     description: str = ""
+    # What the plugin is for (since 8.0): at least one, see capabilities.py.
+    capabilities: list[Capability] = Field(min_length=1)
     tier: PluginTier = PluginTier.MODULAR
     # Major.minor of PLUGIN_API_VERSION this plugin was written against.
     api_version: str = PLUGIN_API_VERSION
@@ -121,11 +125,18 @@ class PluginManifest(BaseModel):
     enriches: list[DataPoint] = Field(default_factory=list)
     # The tag that claims hosts for this plugin, until the user sets another.
     default_tag: str | None = Field(default=None, pattern=r"^[^,\s]{1,64}$")
+    # The events that the plugin publishes and users can be notified of (since 7.25). Their
+    # types start with the short name and a dot, as "apt.updates".
+    events: list[EventSpec] = Field(default_factory=list)
+    # For a plugin that delivers notifications, implementing Notifier (since 7.25).
+    notifier: NotifierSpec | None = None
 
     @model_validator(mode="after")
     def _consistent(self) -> PluginManifest:
         if self.author.strip().casefold() in ("", "core"):
             raise ValueError("author needs a name, and 'core' is for plugins of Majakka itself")
+        if len(set(self.capabilities)) != len(self.capabilities):
+            raise ValueError("capabilities: name each one once")
         check_fields(self.settings)
         if any(f.type is FieldType.SSH_KEY for f in self.settings):
             raise ValueError("settings cannot be SSH keys: use the credentials of the host")
@@ -176,6 +187,11 @@ class PluginManifest(BaseModel):
             raise ValueError("sidebar needs panels: they are what its page shows")
         if any(p.per_host for p in self.panels) and not (self.sidebar and self.uses_hosts):
             raise ValueError("panels with per_host need sidebar and uses_hosts")
+        types = [e.type for e in self.events]
+        if len(set(types)) != len(types):
+            raise ValueError("event types must be unique within a plugin")
+        if wrong := [t for t in types if t.partition(".")[0] != self.short_name]:
+            raise ValueError(f"event types must start with the short name and a dot: {wrong}")
         return self
 
     def action(self, short_name: str) -> ActionSpec | None:
@@ -372,7 +388,7 @@ class Plugin:
     async def panel_action(
         self, panel_id: str, action: str, params: dict[str, str]
     ) -> ActionResult:
-        """A user with read-write access pressed a button in a panel.
+        """An operator or administrator pressed a button in a panel.
 
         ``action`` is one the panel declared. ``params`` comes from the
         browser: check it. Start long work in the background and return.

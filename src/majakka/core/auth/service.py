@@ -273,7 +273,7 @@ class AuthService:
         await self.audit.record("user.delete", username)
 
     async def _ensure_admin_remains(self, s: Any) -> None:
-        """Keep one enabled read-write break-glass account, so a broken IdP
+        """Keep one enabled administrator break-glass account, so a broken IdP
         or directory can never lock everyone out."""
         count = await s.scalar(
             select(func.count())
@@ -281,12 +281,12 @@ class AuthService:
             .where(
                 LocalUserRecord.break_glass.is_(True),
                 LocalUserRecord.disabled.is_(False),
-                LocalUserRecord.role >= int(Role.READ_WRITE),
+                LocalUserRecord.role >= int(Role.ADMINISTRATOR),
             )
         )
         if not count:
             await s.rollback()
-            raise AuthError("At least one enabled read-write break-glass account must remain.")
+            raise AuthError("At least one enabled administrator break-glass account must remain.")
 
     # ------------------------------------------------------------------ providers
     async def list_providers(self, *, enabled_only: bool = False) -> list[AuthProviderRecord]:
@@ -348,7 +348,9 @@ class AuthService:
         spec = SPECS[type_]
         if not name.strip():
             raise AuthError("Give the login method a name.")
-        if not mapping.read_only_groups and not mapping.read_write_groups:
+        if not any(
+            (mapping.read_only_groups, mapping.operator_groups, mapping.administrator_groups)
+        ):
             raise AuthError("Map at least one group to a role, or nobody will be able to sign in.")
         existing = await self.get_provider(provider_id) if provider_id else None
         secret_fields = spec.secret_fields()

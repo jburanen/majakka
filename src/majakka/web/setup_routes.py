@@ -96,7 +96,7 @@ async def setup_admin_submit(request: Request) -> Response:
         )
     try:
         await _rt(request).auth.create_local_user(
-            username, password, Role.READ_WRITE, display_name=display_name, break_glass=True
+            username, password, Role.ADMINISTRATOR, display_name=display_name, break_glass=True
         )
     except AuthError as exc:
         return await render(

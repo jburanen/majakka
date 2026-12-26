@@ -11,6 +11,7 @@ from majakka.core.plugins.base import (
 )
 from majakka.core.plugins.cache import CacheEntry, PluginCache, PluginStore
 from majakka.core.plugins.capabilities import (
+    CAPABILITIES,
     Capability,
     HealthChecker,
     InventorySource,
@@ -19,6 +20,7 @@ from majakka.core.plugins.capabilities import (
 )
 from majakka.core.plugins.data import DATA_POINTS, DataPoint
 from majakka.core.plugins.fields import FieldType, InputField
+from majakka.core.plugins.notify import AddressKind, EventSpec, NotifierSpec
 from majakka.core.plugins.os_types import LINUX, OSTypeSpec
 from majakka.core.plugins.panels import (
     ActionResult,
@@ -57,11 +59,13 @@ from majakka.core.schedule import check_cron, next_run
 from majakka.core.transport.https import CertificateError
 
 __all__ = [
+    "CAPABILITIES",
     "DATA_POINTS",
     "LINUX",
     "PLUGIN_API_VERSION",
     "ActionResult",
     "ActionSpec",
+    "AddressKind",
     "Block",
     "Button",
     "Buttons",
@@ -76,6 +80,7 @@ __all__ = [
     "Diff",
     "Divider",
     "Edge",
+    "EventSpec",
     "FieldType",
     "Filters",
     "Form",
@@ -86,6 +91,7 @@ __all__ = [
     "Links",
     "Node",
     "Notifier",
+    "NotifierSpec",
     "OSTypeSpec",
     "PageSpec",
     "PanelContent",

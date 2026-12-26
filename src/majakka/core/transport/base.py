@@ -3,11 +3,13 @@ from __future__ import annotations
 import ipaddress
 import re
 from abc import ABC, abstractmethod
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
+from email.message import EmailMessage
 from typing import TYPE_CHECKING
 
 from majakka.core.transport.https import HttpsApi
+from majakka.core.transport.smtp import send_mail
 
 if TYPE_CHECKING:
     from majakka.core.host_keys import HostKeyService
@@ -137,6 +139,34 @@ class TransportFactory:
         if not 1 <= port <= 65535:
             raise ValueError("invalid port")
         return HttpsApi(public_name(name), port, headers)
+
+    async def send_mail(
+        self,
+        message: EmailMessage,
+        to: Sequence[str],
+        *,
+        host: str,
+        port: int,
+        security: str = "starttls",
+        username: str = "",
+        password: str = "",
+        certificate: str | None = None,
+    ) -> None:
+        """Send an email through an SMTP server (since plugin API 7.25), for notifiers.
+        ``security``: "starttls", "tls" or "none", see SmtpSecurity. Without ``certificate``
+        (PEM), the server needs one that the system trusts; with it, only exactly that one is
+        accepted. Raises CertificateError, ValueError or ConnectionError, each with a message
+        for the user."""
+        await send_mail(
+            message,
+            to,
+            host=host,
+            port=port,
+            security=security,
+            username=username,
+            password=password,
+            certificate=certificate,
+        )
 
     async def open_as(self, host: Host, login: Login) -> Transport:
         """Connect with another login than the host's own."""

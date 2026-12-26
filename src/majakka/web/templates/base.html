@@ -38,7 +38,7 @@
           {%- if item.href == '/jobs' %}<span class="nav-busy" id="jobs-busy" role="status" hidden><small class="nav-busy-count" data-busy-count></small>{{ icon('spinner') }}</span>
           {%- elif item.plugin %}<span class="nav-busy" data-busy-plugin="{{ item.plugin.id }}" role="status" hidden>{{ icon('spinner') }}</span>{% endif %}</a>
         {% if movable %}
-        {%- if not item.plugin or principal.can_write() %}{% set whom = ' for all users' if item.plugin else '' %}
+        {%- if not item.plugin or principal.can_administer() %}{% set whom = ' for all users' if item.plugin else '' %}
         {%- set hide, show = 'Hide ' ~ item.label ~ whom, 'Show ' ~ item.label ~ whom %}{% set now = show if item.hidden else hide %}
         <button type="button" class="icon-button quiet nav-eye" data-hide="{{ hide }}" data-show="{{ show }}" title="{{ now }}" aria-label="{{ now }}">{{ icon('shown') }}{{ icon('hidden') }}</button>{% endif %}</div>{% endif %}
         {% endfor %}

@@ -18,7 +18,7 @@ from __future__ import annotations
 import importlib.util
 import sys
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from importlib.metadata import entry_points
 from pathlib import Path
 from typing import Any
@@ -36,6 +36,7 @@ from majakka.core.plugins.capabilities import (
     CAPABILITY_PROTOCOLS,
     Capability,
     HealthChecker,
+    Notifier,
     PatchProvider,
 )
 from majakka.core.plugins.os_types import CORE_OS_TYPES
@@ -75,11 +76,14 @@ class FoundPlugin:
 class LoadedPlugin:
     instance: Plugin
     source: str  # "entry_point:<dist>" or "directory:<path>"
-    capabilities: set[Capability] = field(default_factory=set)
 
     @property
     def id(self) -> str:
         return self.instance.manifest.id
+
+    @property
+    def capabilities(self) -> set[Capability]:
+        return set(self.instance.manifest.capabilities)
 
     @property
     def tier(self) -> PluginTier:
@@ -266,6 +270,13 @@ class PluginManager:
                         f"{other.long_name} has the same short name, {other.short_name!r}: "
                         "only one of them can be enabled"
                     )
+            for cap, protocol in CAPABILITY_PROTOCOLS.items():
+                if issubclass(cls, protocol) and cap not in manifest.capabilities:
+                    raise TypeError(f"implements {protocol.__name__} but does not declare {cap}")
+                if cap in manifest.capabilities and not issubclass(cls, protocol):
+                    raise TypeError(f"declares {cap} but does not implement {protocol.__name__}")
+            if issubclass(cls, Notifier) != (manifest.notifier is not None):
+                raise TypeError("a notifier implements deliver() and declares manifest.notifier")
             if issubclass(cls, PatchProvider) and not PATCH_ACTIONS <= {
                 a.short_name for a in manifest.actions
             }:
@@ -292,12 +303,11 @@ class PluginManager:
             if manifest.tier is PluginTier.CORE and not ships_with_majakka(cls):
                 log.warning("plugin.not_core", plugin=manifest.id, using=PluginTier.MODULAR)
             ctx = self._context_factory(manifest.id, self._plugin_config.get(manifest.id, {}))
+            if isinstance(ctx.events, PluginEvents):
+                ctx.events.declare(e.type for e in manifest.events)
             instance = cls(ctx)
             await instance.setup()
-            caps = {
-                cap for cap, proto in CAPABILITY_PROTOCOLS.items() if isinstance(instance, proto)
-            }
-            loaded = LoadedPlugin(instance, source, caps)
+            loaded = LoadedPlugin(instance, source)
             self.on_load(loaded)
             self.plugins[manifest.id] = loaded
             log.info(
@@ -305,7 +315,7 @@ class PluginManager:
                 plugin=manifest.id,
                 version=manifest.version,
                 tier=loaded.tier,
-                capabilities=sorted(caps),
+                capabilities=sorted(manifest.capabilities),
             )
         except Exception as exc:  # noqa: BLE001
             _end_subscriptions(ctx)

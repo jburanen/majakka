@@ -88,8 +88,9 @@ that users chose for tables, and how they sorted them, in `table_columns`.
 
 Every page and API call needs a signed-in user, except `/api/health`. Until
 first-run setup is complete, everything else redirects to `/setup`. API reads
-need the **read-only** role, and changes need **read-write**. Plugin routers are
-mounted behind the same check. See [authentication.md](authentication.md).
+need the **read-only** role, and changes need **operator**. What changes Majakka itself, or something
+for all users, needs **administrator**: `require_page(Role.ADMINISTRATOR)` for pages, and
+`dependencies=ADMIN` for API routes. Plugin routers are mounted behind the first check. See [authentication.md](authentication.md).
 
 ## Request and job flow
 
@@ -102,7 +103,8 @@ mounted behind the same check. See [authentication.md](authentication.md).
    `supports(host)` returns true. It then calls `check()` or `apply()`,
    with at most `max_concurrency` hosts running at once.
 4. Results are saved on the job record, and a `job.<status>` event goes out
-   on the `EventBus`. Notifier plugins subscribe to it.
+   on the `EventBus`. `Notifications` (`core/notifications.py`) sends it to whoever a
+   rule or their own choice says, by the notifier plugins.
 5. The activity log gets an entry for the job, and one per host with the result.
 
 ## Workflows
@@ -123,18 +125,19 @@ plugin is enabled, that it may use the host, and that the inputs are valid.
 
 ## Extension points
 
-| Capability        | Purpose                                      | Example plugins |
+| Extension point   | Purpose                                      | Example plugins |
 |-------------------|----------------------------------------------|-----------------|
 | `InventorySource` | Supply extra, read-only hosts                | static_inventory, netbox |
 | `PatchProvider`   | List and apply updates on a type of host     | apt, dnf, windows_update |
 | `HealthChecker`   | Produce health checks for a host             | basic_checks, docker |
-| `Notifier`        | React to events                              | smtp, ntfy, webhook |
+| `Notifier`        | Deliver notifications that core addressed    | smtp, ntfy, webhook |
 | Plugin `actions`  | Offer steps for workflows, see [plugins.md](plugins.md#actions) | any |
 | Plugin `os_types` | Add OS types with their own settings         | proxmox |
 | Plugin `panels`   | Offer dashboard panels, see [plugins.md](plugins.md#dashboard-panels) | any |
 | Plugin `router()` | Add API endpoints under `/api/plugins/<id>`  | any |
 
-Adding a new capability protocol is a **core** change. Implementing one is
+Plugins declare what they are for in `PluginManifest.capabilities`, see [plugins.md](plugins.md#capabilities).
+Adding a new capability or protocol is a **core** change. Implementing one is
 **modular**.
 
 ## Hosts
@@ -211,8 +214,8 @@ There are two (`core/logbook.py`):
 
 | Log | Has | Who can see it |
 |---|---|---|
-| **Audit log** | Changes to Majakka's configuration, sign-ins | read-write |
-| **Activity log** | Actions on hosts, by Majakka and its plugins | everyone; client addresses only read-write |
+| **Audit log** | Changes to Majakka's configuration, sign-ins | administrators |
+| **Activity log** | Actions on hosts, by Majakka and its plugins | everyone; client addresses only operators and administrators |
 
 Adding or changing a host is a change to Majakka, so it is in the audit log.
 Connecting to the host to create an account is in the activity log.
@@ -228,7 +231,7 @@ call, and a line in `AUDIT_ACTIONS` or `ACTIVITY_ACTIONS`. A test checks this. N
 secret values in the details.
 
 The page **Logs** shows both together, with a button to filter on each. They stay in tables of their
-own, and only read-write users see the audit log.
+own, and only administrators see the audit log.
 
 Entries older than the retention limit (90 days by default, set for each log under **Settings →
 Logging**, 0 = forever) are deleted at startup and every six hours. Finished jobs have a limit of

@@ -18,8 +18,9 @@ from enum import StrEnum
 
 from pydantic import BaseModel
 
+from majakka.core.events import EventBus
 from majakka.core.inventory import InventoryService
-from majakka.core.models import Host
+from majakka.core.models import Event, Host
 from majakka.core.plugins.ping import PingReply
 from majakka.log import get_logger
 
@@ -111,9 +112,13 @@ class PluginPings:
 
 class PingMonitor:
     def __init__(
-        self, inventory: InventoryService, interval: Callable[[], int] = lambda: INTERVAL
+        self,
+        inventory: InventoryService,
+        interval: Callable[[], int] = lambda: INTERVAL,
+        events: EventBus | None = None,
     ) -> None:
         self._inventory = inventory
+        self._events = events  # told when a host stops answering, or answers again
         # Seconds between rounds, as set in the settings. 0: no host is pinged.
         self._interval = interval
         self._results: dict[str, tuple[str, PingStatus]] = {}  # id -> address, status
@@ -154,6 +159,9 @@ class PingMonitor:
         same = before is not None and before[0] == address and before[1].state is state
         if not same:
             log.info("ping.changed", host=host.id, state=state)
+            answered = before is not None and before[0] == address
+            if answered and before and {before[1].state, state} == {PingState.UP, PingState.DOWN}:
+                await self._changed(host, state)
         self._results[host.id] = (
             address,
             PingStatus(
@@ -163,6 +171,25 @@ class PingMonitor:
                 checked_at=now,
                 since=before[1].since if same and before else now,
             ),
+        )
+
+    async def _changed(self, host: Host, state: PingState) -> None:
+        if self._events is None:
+            return
+        up = state is PingState.UP
+        said = "answers pings again" if up else "does not answer pings"
+        await self._events.publish(
+            Event(
+                type="host.up" if up else "host.down",
+                source="core",
+                host_id=host.id,
+                data={
+                    "title": f"{host.name} {said}",
+                    "body": f"Address {host.connection.address}.",
+                    "link": f"/hosts/{host.id}",
+                    "key": host.id,
+                },
+            )
         )
 
     async def _run(self) -> None:

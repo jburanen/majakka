@@ -32,6 +32,7 @@ from majakka.web import (
     log_routes,
     map_routes,
     nav_routes,
+    notification_routes,
     ops_routes,
     pages,
     render,
@@ -165,6 +166,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(pages.router)
     app.include_router(system_routes.router)
     app.include_router(account_routes.router)
+    app.include_router(notification_routes.router)
     app.include_router(log_routes.router)
     app.mount("/static", StaticFiles(directory=WEB_DIR / "static"), name="static")
     return app

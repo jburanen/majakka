@@ -114,7 +114,7 @@ with the account.
 If the account has access to a new host already, choose it under **Use an existing account** when you add the host. No
 password is needed.
 
-If you change the password in the domain, enter the new one under **Settings → Domain accounts**. Majakka tries it on
+If you change the password in the domain, enter the new one under **Settings → Host credentials**. Majakka tries it on
 one host, and if that works, saves it for all hosts with that account. If the host refuses it, nothing changes: a wrong
 password on all hosts could lock the account. Hosts whose password is a Docker secret are left alone. Majakka never
 changes the password in the domain itself.

@@ -110,6 +110,7 @@ def test_refresh_needs_an_action_that_can_run_by_itself() -> None:
         return PluginManifest(
             author="Someone",
             icon="<path d='M4 4h16'/>",
+            capabilities=["networking"],
             id="xx",
             short_name="xx",
             long_name="X",

@@ -5,7 +5,7 @@
 {% macro enabled(pid, name, on, loaded) %}
 {% set look = 'failed' if on and not loaded else 'on' if on else 'off' %}
 {% set state = {'on': 'Enabled', 'off': 'Disabled', 'failed': 'Enabled, but failed to load'}[look] %}
-{% if principal.can_write() %}
+{% if principal.can_administer() %}
 <form method="post" action="/plugins/{{ pid }}/enabled"{% if on %} data-confirm="Disable {{ name }}? Its pages, panels and actions are gone until you enable it again. Workflows that use it will fail."{% endif %}>
   <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="enabled" value="{{ 'no' if on else 'yes' }}">
   {{ icon_button('power', state ~ '. ' ~ ('Disable ' if on else 'Enable ') ~ name, look='power ' ~ look) }}</form>
@@ -14,7 +14,7 @@
 {% macro sidebar(pid, name, on) %}
 {% set state = 'In the sidebar' if on else 'Not in the sidebar' %}
 {% set look = 'power ' ~ ('on' if on else 'off') %}
-{% if principal.can_write() %}
+{% if principal.can_administer() %}
 <form method="post" action="/plugins/{{ pid }}/sidebar">
   <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="shown" value="{{ 'no' if on else 'yes' }}">
   {{ icon_button('shown' if on else 'hidden', state ~ '. ' ~ ('Hide ' if on else 'Show ') ~ name, look=look) }}</form>
@@ -44,7 +44,7 @@
   <div class="table-tools"><input type="search" data-search-rows placeholder="Search" aria-label="Search the plugins" autocomplete="off" spellcheck="false"></div>
   <div class="table-wrap">{{ table_head('plugins', [['Name', 'fixed'], ['Enabled', 'mark'], ['Sidebar', 'mark'], ['Description', 'fill'],
       ['Version', 'fixed'], ['Author', 'fixed'], ['Capabilities', 'fixed'], 'Actions', ['Tag', 'fixed'], ['Size', 'fixed'],
-      ['Source', 'mark'], ''], hidden=['Description', 'Actions'],
+      ['Source', 'mark'], ''], hidden=['Actions'],
       sort='+Name' if rows | selectattr(2) | list | length in (0, rows | length) else '+Enabled') }}
     <tbody>
     {% for pid, p, loaded in rows %}
@@ -56,8 +56,7 @@
         <td class="fill">{{ m.description }}</td>
         <td class="fixed">{{ m.version }}</td>
         <td class="fixed">{{ 'core' if p.tier.value == 'core' else m.author }}</td>
-        <td class="fixed">{% if loaded %}{% for c in loaded.capabilities | sort %}<span class="tag">{{ c.value | replace('_', ' ') }}</span>{% endfor %}{% endif %}
-          {%- if m.panels %}<span class="tag">dashboard panel</span>{% endif %}</td>
+        <td class="fixed">{% for c in m.capabilities | sort %}<button type="button" class="tag" data-tag="{{ c.value }}" aria-pressed="false" title="{{ meanings[c] }}. Show only the plugins with {{ c.value }}">{{ c.value }}</button>{% endfor %}</td>
         <td>{% for a in m.actions %}<span class="tag" title="{{ a.name }}">{{ m.log_name(a.short_name) }}</span>{% else %}-{% endfor %}</td>
         <td class="fixed">{% if m.uses_hosts %}{% if plugin_tag(pid) %}<span class="tag">{{ plugin_tag(pid) }}</span>{% else %}<span class="muted">none</span>{% endif %}{% else %}-{% endif %}</td>
         {% set size = sizes[pid] %}

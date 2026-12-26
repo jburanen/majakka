@@ -18,6 +18,7 @@ from majakka.core.models import Host, PatchOptions, PatchResult, PendingUpdate
 from majakka.core.plugins import (
     ActionResult,
     ActionSpec,
+    Capability,
     DataPoint,
     FieldType,
     InputField,
@@ -131,13 +132,14 @@ class MsftWuPlugin(Plugin):
         # A window in perspective with two round arrows, like the icon of Windows Update.
         icon='<path d="M3.5 6.5L20.5 3.5v17L3.5 17.5z"/><path d="M9 12a3.5 3.5 0 0 1 6.5-1.8'
         'M15.8 7.9l-.3 2.3-2.3-.4M16 12a3.5 3.5 0 0 1-6.5 1.8M9.2 16.1l.3-2.3 2.3.4"/>',
-        version="0.1.3",
+        version="0.1.4",
         author="Majakka contributors",
+        capabilities=[Capability.PATCHING],
         source_url="https://github.com/jburanen/majakka/tree/main/src/majakka/plugins/msft_wu",
         description="Find and install the updates of Windows servers and desktops with Windows "
         "Update, over WinRM.",
         tier=PluginTier.CORE,
-        api_version="7.23",
+        api_version="8.0",
         uses_hosts=True,
         default_tag="msft-wu",
         refresh=RefreshSpec(action="list"),  # asks no server: that is up to the user

@@ -32,6 +32,7 @@ class LabPlugin(Plugin):
     manifest = PluginManifest(
         author="Someone",
         icon=ICON,
+        capabilities=["networking"],
         id="lab_tools",
         short_name="lab",
         long_name="Lab tools",

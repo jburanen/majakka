@@ -124,9 +124,11 @@ def check_value(f: InputField, value: Any) -> str | int | bool:
         raise ValueError("enter text")
     if f.type is FieldType.SELECT and value not in f.choices:
         raise ValueError("choose one from the list")
-    if len(value) > f.max_length or not value.isprintable():
+    text: str = value.replace("\r\n", "\n").strip() if f.lines > 1 else value
+    allowed = (c.isprintable() or (c == "\n" and f.lines > 1) for c in text)
+    if len(text) > f.max_length or not all(allowed):
         raise ValueError("is too long or has characters that are not allowed")
-    return value
+    return text
 
 
 def _secret(f: InputField, value: Any) -> str:

@@ -17,23 +17,40 @@ from majakka.core.secrets import SecretStore, SecretVault, load_master_key
 
 
 def test_higher_role_wins() -> None:
-    m = RoleMapping(read_only_groups=["Staff"], read_write_groups=["Lab Admins"])
-    assert m.resolve(["staff", "lab admins"]) is Role.READ_WRITE
+    m = RoleMapping(read_only_groups=["Staff"], administrator_groups=["Lab Admins"])
+    assert m.resolve(["staff", "lab admins"]) is Role.ADMINISTRATOR
     assert m.resolve(["STAFF"]) is Role.READ_ONLY
     assert m.resolve(["guests"]) is Role.NONE
     assert m.resolve([]) is Role.NONE
 
 
+def test_operator_is_between_the_others() -> None:
+    m = RoleMapping(
+        read_only_groups=["staff"], operator_groups=["ops"], administrator_groups=["admins"]
+    )
+    assert m.resolve(["staff", "ops"]) is Role.OPERATOR
+    assert m.resolve(["ops", "admins"]) is Role.ADMINISTRATOR
+
+
+def test_mapping_saved_as_read_write_is_for_administrators() -> None:
+    m = RoleMapping.model_validate({"read_only_groups": [], "read_write_groups": ["admins"]})
+    assert m.resolve(["admins"]) is Role.ADMINISTRATOR
+    assert "read_write_groups" not in m.model_dump()
+    assert Role(20) is Role.ADMINISTRATOR  # what the database has for read-write
+
+
 def test_group_dn_or_cn_matches() -> None:
-    m = RoleMapping(read_write_groups=["CN=Lab Admins,OU=Groups,DC=example,DC=lan"])
-    assert m.resolve(["cn=lab admins,ou=groups,dc=example,dc=lan"]) is Role.READ_WRITE
+    m = RoleMapping(administrator_groups=["CN=Lab Admins,OU=Groups,DC=example,DC=lan"])
+    assert m.resolve(["cn=lab admins,ou=groups,dc=example,dc=lan"]) is Role.ADMINISTRATOR
 
 
 def test_principal_permissions() -> None:
     ro = Principal(username="a", role=Role.READ_ONLY, provider="local")
-    rw = Principal(username="b", role=Role.READ_WRITE, provider="local")
+    rw = Principal(username="b", role=Role.ADMINISTRATOR, provider="local")
     assert ro.can_read() and not ro.can_write()
-    assert rw.can_read() and rw.can_write("apt")
+    assert rw.can_read() and rw.can_write("apt") and rw.can_administer()
+    op = Principal(username="c", role=Role.OPERATOR, provider="local")
+    assert op.can_read() and op.can_write("apt") and not op.can_administer()
 
 
 # ------------------------------------------------------------------ passwords

@@ -20,15 +20,20 @@ when the IdP is down.
 | Role | Can |
 |---|---|
 | **read-only** | View everything: dashboard, hosts, workflows, jobs, activity log, plugins, the API's `GET` endpoints. Not the audit log or sign-in settings |
-| **read-write** | Everything above, plus start jobs, change and run workflows, change settings, manage sign-in and users, and see the audit log |
+| **operator** | Everything above, plus the day-to-day work: add and change hosts and their logins, start jobs, change and run workflows, and use the buttons and forms of plugins. Not the audit log |
+| **administrator** | Everything above, plus what changes Majakka itself or something for all users: enable, disable and set up plugins, show or hide them in the sidebar, change settings, manage sign-in and users, and see the audit log |
+
+Operators see the settings of plugins, but cannot change them. Under **Settings** they only have
+**Host credentials**, the Windows domain accounts that Majakka signs in to hosts with.
+
+Before 0.2.1, administrator was called *read-write*. Users and groups with that role are administrators now.
 
 For LDAP, OIDC and SAML users, the role comes from **group membership**. Each
-login method has two lists: *read-only groups* and *read-write groups*.
+login method has three lists: *read-only groups*, *operator groups* and *administrator groups*.
 
-- A user in a group from either list gets that role.
-- A user in groups from **both** lists gets **read-write**, because the higher
-  role wins.
-- A user in neither list **cannot sign in**.
+- A user in a group from one of the lists gets that role.
+- A user in groups from **several** lists gets the highest of those roles.
+- A user in none of the lists **cannot sign in**.
 
 Group names match case-insensitively. For LDAP you can use a group's name
 (`Lab Admins`) or its full DN (`CN=Lab Admins,OU=Groups,DC=example,DC=lan`).
@@ -51,7 +56,7 @@ rechecked on every request, so disabling or deleting one takes effect at once.
    (or set `MAJAKKA_SETUP_TOKEN` yourself).
 2. Open Majakka. Every page redirects to `/setup` until setup is complete.
 3. Enter the token, then create the **local administrator**. This account
-   always has read-write access and is flagged *break-glass*.
+   is an administrator, and is flagged *break-glass*.
 4. Choose how people sign in (LDAP, OIDC or SAML), then your provider. Where
    Majakka can do most of the work, it does: a
    [blueprint](#authentik-guided-setup) for Authentik, and [discovery](#discover)
@@ -60,7 +65,7 @@ rechecked on every request, so disabling or deleting one takes effect at once.
    UI will keep recommending that you connect a directory or provider.
 5. Finish, then sign in.
 
-You can change all of this later under **Settings → Authentication** (read-write users only).
+You can change all of this later under **Settings → Authentication** (administrators only).
 
 ## Majakka's address
 
@@ -224,7 +229,7 @@ Majakka's address changes.
 
 - Passwords are at least 12 characters and stored as Argon2id hashes.
 - **Break-glass** accounts are for emergencies. Majakka always keeps at least
-  one enabled read-write break-glass account, so a broken IdP can never lock
+  one enabled administrator break-glass account, so a broken IdP can never lock
   everyone out.
 - Once a login method is enabled, you can set **Local sign-in** to *Only
   break-glass accounts*. Day-to-day users then have to come through your
