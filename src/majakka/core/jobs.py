@@ -292,7 +292,11 @@ class JobEngine:
                             result = await provider.apply(host, options)
                         if held and result.reboot_required:
                             result = result.model_copy(update={"reboot_held": True})
-                        outcome = {"ok": result.success, "result": result.model_dump()}
+                        outcome = {
+                            "ok": result.success,
+                            "result": result.model_dump(),
+                            "plugin": provider.manifest.id,
+                        }
                         if result.error:
                             detail["reason"] = result.error[:300]
             except Exception as exc:  # noqa: BLE001

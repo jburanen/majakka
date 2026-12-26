@@ -84,12 +84,13 @@ ACCOUNT = "/account"
 # The same, for the settings of the signed-in user, opened from their name in the sidebar. Every
 # user has them all, whatever their role.
 ACCOUNT_NAV = (
-    SettingsGroup("You", (SettingsItem("Profile", f"{ACCOUNT}/profile", Role.READ_ONLY),)),
     SettingsGroup(
-        "Look", (SettingsItem("Personalization", f"{ACCOUNT}/personalization", Role.READ_ONLY),)
-    ),
-    SettingsGroup(
-        "Alerts", (SettingsItem("Notifications", f"{ACCOUNT}/notifications", Role.READ_ONLY),)
+        "You",
+        (
+            SettingsItem("Profile", f"{ACCOUNT}/profile", Role.READ_ONLY),
+            SettingsItem("Personalization", f"{ACCOUNT}/personalization", Role.READ_ONLY),
+            SettingsItem("Notifications", f"{ACCOUNT}/notifications", Role.READ_ONLY),
+        ),
     ),
     SettingsGroup("Privacy", (SettingsItem("Your data", f"{ACCOUNT}/data", Role.READ_ONLY),)),
 )

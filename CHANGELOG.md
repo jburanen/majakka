@@ -10,6 +10,17 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.2.8] - 2026-12-26
+
+- **[core]** New dashboard panel **Last patched**: when each host last got updates through Majakka, for each plugin that
+  installs them, with the longest ago on top. Updates with apt, Windows updates and updates of Docker compose projects
+  all count, also in workflows. Simulations and failed updates do not.
+- **[core]** New dashboard panel **Failures**: what failed in the jobs of the last 7 days, on which host, and why.
+- **[core]** Plugin API 8.3: `ActionSpec.patches` for an action that installs updates.
+- **[modular:apt]** **[modular:docker]** **[modular:msft_wu]** They say which of their actions install updates.
+- **[core]** The settings of a user are in fewer groups: **You** has the profile, personalization and notifications.
+- **[core]** In the settings of a host, the end of the maintenance window is right beside its start.
+
 ## [0.2.7] - 2026-12-25
 
 - **[core]** Maintenance windows that apply to all jobs no longer stop those that only read, such as a check for

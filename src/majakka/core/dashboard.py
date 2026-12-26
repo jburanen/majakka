@@ -16,7 +16,7 @@ from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit
 
 from pydantic import AfterValidator, BaseModel, Field, ValidationError
-from sqlalchemy import func, select
+from sqlalchemy import String, and_, cast, func, or_, select
 
 from majakka.core.auth.models import Principal
 from majakka.core.db import (
@@ -26,12 +26,21 @@ from majakka.core.db import (
 )
 from majakka.core.host_use import HostUse
 from majakka.core.inventory import InventoryService
+from majakka.core.job_results import failures, patched
 from majakka.core.job_retention import JobRetention
-from majakka.core.jobs import PLUGIN_RUN, JobStatus, job_plugin, job_title
+from majakka.core.jobs import (
+    PLUGIN_RUN,
+    WORKFLOW_RUN,
+    JobKind,
+    JobStatus,
+    job_plugin,
+    job_title,
+)
 from majakka.core.links import MAX_LINKS, Link, LinkIcon, icon_tag, link_icon
 from majakka.core.logbook import ActivityLog, AuditLog
 from majakka.core.models import HealthStatus
 from majakka.core.os_types import check_value
+from majakka.core.plugins.actions import ActionSpec
 from majakka.core.plugins.fields import FieldType, InputField
 from majakka.core.plugins.manager import PluginManager
 from majakka.core.plugins.panels import (
@@ -64,6 +73,8 @@ DASHBOARD = "_dashboard"  # the page; others are in AvailablePanel.page
 HOSTS = "_hosts"  # the Hosts page
 JOBS = "_jobs"  # the Jobs page
 JOB_LIMIT = 1000  # the newest jobs that the Jobs page shows and counts
+FAILURE_DAYS = 7  # how far back the panel Failures goes
+FAILURE_LIMIT = 50  # the newest failed jobs that it reads
 PANEL_TIMEOUT = 10.0
 ACTION_TIMEOUT = 30.0
 MAX_PANELS = 100
@@ -116,6 +127,30 @@ CORE_PANELS = (
         width=4,
         height=5,
         actions=["refresh"],
+    ),
+    PanelSpec(
+        id="last_patched",
+        title="Last patched",
+        description="When each host last got updates through Majakka, for each plugin that "
+        "installs them, such as apt, Windows Update and Docker. The longest ago is on top.",
+        min_width=360,
+        width=6,
+        height=5,
+        refresh_seconds=60,
+        usual=False,
+        kind="table",
+    ),
+    PanelSpec(
+        id="failures",
+        title="Failures",
+        description=f"What failed in the jobs of the last {FAILURE_DAYS} days, on which host, "
+        "and why.",
+        min_width=360,
+        width=6,
+        height=5,
+        refresh_seconds=30,
+        usual=False,
+        kind="table",
     ),
 )
 # Numbers in the title bar of the dashboard, at first. See WidgetSpec.
@@ -994,6 +1029,10 @@ class DashboardService:
             return await self._overview()
         if panel_id == "jobs":
             return await self._recent_jobs()
+        if panel_id == "last_patched":
+            return await self._last_patched()
+        if panel_id == "failures":
+            return await self._failures()
         if panel_id in (LINKS_PANEL.id, MAP_PANEL.id):
             return PanelContent(blocks=[])  # drawn with the page
         if panel_id == "reachable":
@@ -1244,6 +1283,110 @@ class DashboardService:
             return len(hosts)
         host = self._inventory.get(hosts[0])
         return host.name if host else str(hosts[0])
+
+    def _action(self, plugin_id: str, action: str) -> ActionSpec | None:
+        plugin = self._plugins.get(plugin_id)
+        return plugin.manifest.action(action) if plugin else None
+
+    async def _last_patched(self) -> PanelContent:
+        """From the jobs that are kept, for each host and each of its plugins that installs
+        updates (ActionSpec.patches)."""
+        actions = {
+            i: names
+            for i, loaded in self._plugins.plugins.items()
+            if (names := [a.short_name for a in loaded.instance.manifest.actions if a.patches])
+        }
+        hosts = {h.id: h for h in self._inventory.all()}
+        missing = {
+            (h.id, i) for h in hosts.values() for i in self._host_use.plugins_for(h) if i in actions
+        }
+        if not missing:
+            return PanelContent(
+                blocks=[Text(text="No host is used by a plugin that installs updates yet.")]
+            )
+        # Most jobs only read. The database leaves out those that name none of the actions.
+        params = cast(JobRecord.params, String)
+        named = {f'"{name}"' for names in actions.values() for name in names}
+        query = (
+            select(JobRecord)
+            .where(
+                JobRecord.status.in_((JobStatus.SUCCEEDED, JobStatus.PARTIAL)),
+                or_(
+                    JobRecord.kind == JobKind.PATCH_APPLY,
+                    and_(
+                        JobRecord.kind.in_((PLUGIN_RUN, WORKFLOW_RUN)),
+                        or_(*(params.contains(n, autoescape=True) for n in sorted(named))),
+                    ),
+                ),
+            )
+            .order_by(JobRecord.finished_at.desc())
+            .limit(JOB_LIMIT)
+        )
+        rows: list[tuple[float, str, list[Any]]] = []
+
+        def add(host_id: str, plugin_id: str, at: datetime | None, update: Cell) -> None:
+            name = hosts[host_id].name
+            plugin = self._plugins.plugins[plugin_id].instance.manifest.long_name
+            rows.append((at.timestamp() if at else 0, name.lower(), [name, plugin, at, update]))
+
+        async with self._db.session() as s:
+            # The newest first, until each has one.
+            async for job in await s.stream_scalars(query.execution_options(yield_per=50)):
+                for host_id, plugin_id, what in patched(job, self._action):
+                    if (host_id, plugin_id) in missing:
+                        missing.remove((host_id, plugin_id))
+                        cell = Cell(text=what, href=f"/jobs/{job.id}?from=/")
+                        add(host_id, plugin_id, job.finished_at, cell)
+                if not missing:
+                    break
+        for host_id, plugin_id in missing:
+            add(host_id, plugin_id, None, Cell(text="No job on record", muted=True))
+        return PanelContent(
+            blocks=[
+                Table(
+                    columns=["Host", "Plugin", "Last patched", "Job"],
+                    fixed=["Last patched"],
+                    rows=[row for *_, row in sorted(rows, key=lambda r: r[:2])],
+                )
+            ]
+        )
+
+    async def _failures(self) -> PanelContent:
+        since = datetime.now(UTC) - timedelta(days=FAILURE_DAYS)
+        query = (
+            select(JobRecord)
+            .where(JobRecord.status.in_(UNSUCCESSFUL), JobRecord.created_at >= since)
+            .order_by(JobRecord.created_at.desc())
+            .limit(FAILURE_LIMIT)
+        )
+        async with self._db.session() as s:
+            jobs = list((await s.execute(query)).scalars())
+        rows = []
+        for job in jobs:
+            for host_id, plugin_id, what, reason in failures(job):
+                host = self._inventory.get(host_id) if host_id else None
+                loaded = self._plugins.plugins.get(plugin_id or "")
+                rows.append(
+                    [
+                        host.name if host else host_id or self._hosts_of(job) or NO_HOST,
+                        Cell(text=what, href=f"/jobs/{job.id}?from=/"),
+                        loaded.instance.manifest.long_name
+                        if loaded
+                        else plugin_id or self._plugin_name(job),
+                        reason or None,
+                        job.finished_at,
+                    ]
+                )
+        return PanelContent(
+            blocks=[
+                Table(
+                    columns=["Host", "Job", "Plugin", "Reason", "Finished"],
+                    fixed=["Host", "Finished"],
+                    rows=rows,
+                    empty=f"Nothing failed in the last {FAILURE_DAYS} days.",
+                )
+            ]
+        )
 
     async def _recent_jobs(self) -> PanelContent:
         async with self._db.session() as s:
