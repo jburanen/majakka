@@ -123,7 +123,7 @@ items are complete. Until then, changes are released as 0.2.x.
 
 - 📋 | core | Health-check framework, plus status history with retention limits. Basic checks: reachability, disk, service state, certificate expiry
 - 📋 | core | Patch policies per group/tag (security-only, auto-reboot, ordering, serial vs parallel)
-- 🚧 | core | Dashboard panels for: last patched (need to normalize the reporting or job type by various patching plugins), failures (so far: hosts, unreachable hosts, operating systems and plugin usage on the Hosts page; for apt: pending updates by type, size, host and OS version, reboot-required)
+- 🚧 | core | Dashboard panels for: last patched (need to normalize the reporting or job type by various patching plugins so docker compose project upgrades appear here with apt upgrades and windows updates), failures (so far: hosts, unreachable hosts, operating systems and plugin usage on the Hosts page; for apt: pending updates by type, size, host and OS version, reboot-required)
 - 📋 | core | Consolidate categories of user-level settings
 - 📋 | core | Add https support via import of TLS cert
 
