@@ -6,12 +6,39 @@ import argparse
 import asyncio
 import contextlib
 import json
+import socket
+import sys
 
 import uvicorn
+from fastapi import FastAPI
 from sqlalchemy.exc import SQLAlchemyError
 
 from majakka import __version__
 from majakka.config import get_settings
+
+
+class Server(uvicorn.Server):
+    """Ends the live updates of open pages when it stops: it would wait for them forever."""
+
+    app: FastAPI | None = None
+
+    async def shutdown(self, sockets: list[socket.socket] | None = None) -> None:
+        if self.app is not None:
+            self.app.state.runtime.live.close()
+        await super().shutdown(sockets)
+
+
+def make_server(host: str, port: int) -> Server:
+    def factory() -> FastAPI:
+        from majakka.main import create_app
+
+        server.app = create_app()
+        return server.app
+
+    # ForwardedClient does what proxy_headers would, set in the web UI.
+    config = uvicorn.Config(factory, factory=True, host=host, port=port, proxy_headers=False)
+    server = Server(config)
+    return server
 
 
 def main() -> None:
@@ -24,13 +51,11 @@ def main() -> None:
 
     settings = get_settings()
     if args.cmd == "serve":
-        uvicorn.run(
-            "majakka.main:create_app",
-            factory=True,
-            host=settings.host,
-            port=settings.port,
-            proxy_headers=False,  # ForwardedClient does this, set in the web UI
-        )
+        server = make_server(settings.host, settings.port)
+        with contextlib.suppress(KeyboardInterrupt):
+            server.run()
+        if not server.started:
+            sys.exit(3)  # as uvicorn.run() does
     elif args.cmd == "plugins":
         asyncio.run(_list_plugins())
 

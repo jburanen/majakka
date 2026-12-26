@@ -14,7 +14,7 @@ from majakka.core.auth.models import Principal, Role
 from majakka.core.bootstrap import DEFAULT_ACCOUNT, MAX_NAME, BootstrapRequest
 from majakka.core.host_keys import KeySource
 from majakka.core.inventory import HostError, HostSpec
-from majakka.core.models import Host
+from majakka.core.models import DAYS, Host, MaintenanceScope
 from majakka.core.os_types import is_login, same_login
 from majakka.core.plugins import DATA_POINTS
 from majakka.core.plugins.fields import FieldType
@@ -63,6 +63,27 @@ def _messages(exc: ValidationError) -> list[str]:
     return out
 
 
+# What the form starts with, when a host gets a window.
+NO_WINDOW: dict[str, Any] = {
+    "on": False,
+    "days": list(range(7)),
+    "start": "02:00",
+    "end": "04:00",
+    "applies_to": MaintenanceScope.REBOOTS.value,
+}
+
+
+def _window(form: FormData) -> dict[str, Any]:
+    """The maintenance window as entered, also if it is off: it is shown again after an error."""
+    return {
+        "on": form.get("window") == "yes",
+        "days": [int(d) for d in map(str, form.getlist("window_days")) if d.isdecimal()],
+        "start": str(form.get("window_start", "")),
+        "end": str(form.get("window_end", "")),
+        "applies_to": str(form.get("window_applies_to", "")),
+    }
+
+
 async def _form(
     request: Request,
     values: dict[str, Any],
@@ -94,6 +115,8 @@ async def _form(
         needs_credentials=host is None or rt.inventory.needs_credentials(host),
         host_keys=(await rt.host_keys.known(host))[0] if host else [],
         meanings=DATA_POINTS,
+        days=DAYS,
+        time_zone=rt.system.time_zone,
         reports=rt.host_data.reports(host) if host else [],
         plugin_names={i: f.manifest.long_name for i, f in rt.plugins.found.items()},
         errors=errors or [],
@@ -108,6 +131,7 @@ async def _save(request: Request, host: Host | None) -> Response:
         k: str(form.get(k, "")).strip()
         for k in ("name", "address", "os_type", "ping", "tags", "location")
     }
+    window = values["window"] = _window(form)
     values["plugins"] = [str(p) for p in form.getlist("plugins")]
     os_type = rt.inventory.os_types.get(values["os_type"])
     values["settings"] = _settings(form, os_type) if os_type else {}
@@ -126,8 +150,11 @@ async def _save(request: Request, host: Host | None) -> Response:
             settings = {**settings, "username": login.username, "password": login.setting}
         spec = HostSpec.model_validate(
             {
-                **{k: v for k, v in values.items() if k not in ("later", "same_as")},
+                **{k: v for k, v in values.items() if k not in ("later", "same_as", "window")},
                 "settings": settings,
+                "maintenance": {k: v for k, v in window.items() if k != "on"}
+                if window["on"]
+                else None,
                 "credentials_later": later,
                 "ping": {"yes": True, "no": False}.get(values["ping"]),
                 "tags": _labels(values["tags"]),
@@ -173,6 +200,7 @@ async def new_host(request: Request, _: Writer) -> Response:
         "ping": "yes",
         "tags": "",
         "location": "",
+        "window": NO_WINDOW,
     }
     return await _form(request, {**values, "plugins": [], "settings": {}, "later": False}, None)
 
@@ -192,6 +220,9 @@ async def edit_host(request: Request, host_id: str, _: Writer) -> Response:
         "ping": "yes" if host.ping else "no",
         "tags": ", ".join(host.tags),
         "location": host.location,
+        "window": {"on": True, **host.maintenance.model_dump(mode="json")}
+        if host.maintenance
+        else NO_WINDOW,
         "plugins": host.plugins,
         "settings": host.settings,
         "later": _rt(request).inventory.needs_credentials(host),

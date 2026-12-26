@@ -10,6 +10,40 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.2.6] - 2026-12-25
+
+- **[core]** The **Done jobs** and **Failed jobs** widgets say which time they count, such as `/7d`. It is the time
+  chosen on the Jobs page, now on the dashboard too, where they always counted the last 24 hours.
+- **[core]** Widgets can show a unit, small and grey right after the number (`WidgetValue.unit`, plugin API 8.1).
+
+## [0.2.5] - 2026-12-25
+
+- **[modular:ntfy]** New core plugin **ntfy**: notifications as push messages, through ntfy.sh or your own server, for
+  rules and for each user's own topics. Warnings and critical ones have a higher priority, and a tap opens Majakka.
+- **[core]** Settings of plugins: a trusted certificate can be **fetched** from the server, and **updated** after it got
+  a new one, as well as pasted. Majakka shows its fingerprint to compare, and saves nothing by itself.
+- **[modular:smtp]** Its trusted certificate can be fetched and updated that way too, also over STARTTLS.
+- **[core]** Plugin API 8.1: `ctx.transports.open_server_api()` for the HTTPS API of a server that is not a host, also
+  on the local network; `InputField.fetch_certificate`, `Plugin.certificate_source()`, `CertificateSource` and `pem()`.
+
+## [0.2.4] - 2026-12-25
+
+- **[core]** Hosts can have a **maintenance window**: days and times, in Majakka's time zone, when plugins may restart
+  them. It applies to **only restarts**, so that jobs run at any time but leave the host running, or to **all jobs**, so
+  that none runs on the host outside the window. The regular refresh then skips the host without a failed job.
+- **[core]** Plugin API 8.1: `ctx.may_reboot(host)`, `Host.maintenance` and `PatchResult.reboot_held`.
+- **[modular:apt]** **[modular:msft_wu]** They ask right before a restart, and say if it was held back.
+
+## [0.2.3] - 2026-12-25
+
+- **[core]** **Live updates**: the server tells open pages what changed (server-sent events), so toasts, the spinners in
+  the sidebar and the page of a job follow within a second. Only what changed is sent, never its contents. If the
+  updates do not get through, such as with a proxy that holds them back, pages ask regularly, as before.
+- **[core]** The page of a running job no longer reloads: only the parts that changed are replaced, and what was opened
+  stays open.
+- **[core]** Events `job.started` and `job.step` on the event bus. A plugin that subscribes to `job.` gets them too.
+- **[core]** Fixed: on pages without the sidebar, such as sign-in and setup, part of the page's script did not run.
+
 ## [0.2.2] - 2026-12-25
 
 - **[core]** Map: the hosts on a map, by their physical location, as numbered circles of the hosts at each place,

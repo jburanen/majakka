@@ -132,14 +132,14 @@ class MsftWuPlugin(Plugin):
         # A window in perspective with two round arrows, like the icon of Windows Update.
         icon='<path d="M3.5 6.5L20.5 3.5v17L3.5 17.5z"/><path d="M9 12a3.5 3.5 0 0 1 6.5-1.8'
         'M15.8 7.9l-.3 2.3-2.3-.4M16 12a3.5 3.5 0 0 1-6.5 1.8M9.2 16.1l.3-2.3 2.3.4"/>',
-        version="0.1.4",
+        version="0.1.5",
         author="Majakka contributors",
         capabilities=[Capability.PATCHING],
         source_url="https://github.com/jburanen/majakka/tree/main/src/majakka/plugins/msft_wu",
         description="Find and install the updates of Windows servers and desktops with Windows "
         "Update, over WinRM.",
         tier=PluginTier.CORE,
-        api_version="8.0",
+        api_version="8.1",
         uses_hosts=True,
         default_tag="msft-wu",
         refresh=RefreshSpec(action="list"),  # asks no server: that is up to the user
@@ -394,7 +394,9 @@ class MsftWuPlugin(Plugin):
             after = await self._read_after(host)
             reboot = outcome.reboot or bool(after and after.reboot_required)
             rebooted = False
-            if reboot and options.allow_reboot and outcome.ok:
+            wanted_reboot = reboot and options.allow_reboot and outcome.ok
+            held = wanted_reboot and not self.ctx.may_reboot(host)
+            if wanted_reboot and not held:
                 try:
                     async with await self.ctx.transports.open(host) as t:
                         await run(t, RESTART, 60)
@@ -408,6 +410,7 @@ class MsftWuPlugin(Plugin):
             applied=[u for u in chosen if u.metadata.get("id") in done],
             reboot_required=reboot,
             rebooted=rebooted,
+            reboot_held=held,
             output="\n".join(outcome.lines()),
             error=None if outcome.ok else outcome.error or "Not every update was installed.",
         )
@@ -500,6 +503,8 @@ class MsftWuPlugin(Plugin):
         message = f"{len(result.applied)} update(s) installed." if result.applied else result.output
         if result.reboot_required:
             message += " Restarting." if result.rebooted else " A restart is required."
+            if result.reboot_held:
+                message += " It was not done: outside the maintenance window of the host."
         return ActionResult(message=message, output=result.output)
 
     # ------------------------------------------------------------------ panels

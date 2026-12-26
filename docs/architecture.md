@@ -40,6 +40,8 @@ src/majakka/
 │   ├── schedule.py      The regular refresh of the hosts
 │   ├── plugin_refresh.py The same for what plugins know about their hosts
 │   ├── events.py        Async pub/sub event bus
+│   ├── live.py          Tells open pages what changed
+│   ├── maintenance.py   When hosts may be restarted, or worked on
 │   ├── secrets.py       SecretStore (Docker secrets / vault / env), encrypted vault
 │   ├── auth/            Login methods (LDAP, OIDC, SAML, local), RBAC, AuthService
 │   ├── dashboard.py     Dashboard panels: built-in and from plugins; each user's layout
@@ -52,6 +54,14 @@ src/majakka/
 ├── plugins/             Bundled plugins. Core: static_inventory, apt, msft_wu, msft_dns, msft_dhcp. Modular: proxmox
 └── web/                 UI: pages, first-run wizard, sign-in routes, sessions/CSRF, templates
 ```
+
+## Live updates
+
+Signed-in pages keep `/live` open, a stream of server-sent events (`core/live.py`, `web/live_routes.py`). It only says
+what changed: toasts, which jobs run, or that a job went on. `majakka.js` then asks for that as always, so permissions
+are checked in one place. Pages also ask regularly, more often while the stream is down. The stream checks the session
+every 20 seconds, and starts again after 10 minutes. Hidden tabs close theirs. It works within one process, as the event bus.
+A reverse proxy must not buffer it: Majakka sends `X-Accel-Buffering: no`, which nginx follows.
 
 ## Web UI
 
@@ -130,7 +140,7 @@ plugin is enabled, that it may use the host, and that the inputs are valid.
 | `InventorySource` | Supply extra, read-only hosts                | static_inventory, netbox |
 | `PatchProvider`   | List and apply updates on a type of host     | apt, dnf, windows_update |
 | `HealthChecker`   | Produce health checks for a host             | basic_checks, docker |
-| `Notifier`        | Deliver notifications that core addressed    | smtp, ntfy, webhook |
+| `Notifier`        | Deliver notifications that core addressed    | smtp, ntfy |
 | Plugin `actions`  | Offer steps for workflows, see [plugins.md](plugins.md#actions) | any |
 | Plugin `os_types` | Add OS types with their own settings         | proxmox |
 | Plugin `panels`   | Offer dashboard panels, see [plugins.md](plugins.md#dashboard-panels) | any |
@@ -201,6 +211,9 @@ by default. **Settings → General** has the schedule, as a crontab expression, 
 which is UTC until it is changed. Two runs are at least 15 minutes apart. Runs that were due while
 Majakka was not running are skipped. Then the plugins with a `refresh` in their manifest read
 their hosts again, as jobs, unless they have their own schedule (`core/plugin_refresh.py`).
+
+A host can have a **maintenance window** (`core/maintenance.py`), in the same time zone. Outside it, plugins may not
+restart the host (`ctx.may_reboot()`), or, if the window applies to all jobs, the job engine runs nothing on it.
 
 `InventorySource` plugins can supply more hosts. Those are read-only in
 Majakka, kept in memory and read again on every refresh. The bundled

@@ -19,7 +19,7 @@ Under **Plugins › Email (SMTP) › Settings**:
 |---|---|
 | Server | The name or address of the SMTP server |
 | Encryption | **STARTTLS** (usually port 587), **TLS** (usually 465) or **None**, only for a relay on the local network (usually 25). The server's certificate must be one that the system trusts, or the trusted certificate below |
-| Trusted certificate | For a mail server with a self-signed certificate: paste it, or the certificate of the authority that signed it, in PEM. Majakka then trusts only that certificate and does not check the server's name |
+| Trusted certificate | For a mail server with a self-signed certificate: paste it, or the certificate of the authority that signed it, in PEM. Or press **Fetch** and compare the fingerprint with the server's own; after the server gets a new one, press **Update**. Majakka then trusts only that certificate and does not check the server's name |
 | Port | Empty for the usual port of the encryption |
 | Username, Password | Empty if the server takes mail from Majakka without a login. The password is kept encrypted, and only ever sent encrypted |
 | From address, From name | Who the notifications come from |

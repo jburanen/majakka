@@ -68,7 +68,7 @@
     {% else %}
     <div class="setting">
       <div><label for="f-to">Send to</label>
-        <p class="help" id="h-to">Up to {{ max_to }} addresses, one on each line or separated by commas: email addresses for Email.
+        <p class="help" id="h-to">Up to {{ max_to }} addresses, one on each line or separated by commas: email addresses for Email{% for n in notifiers if n.spec.address.value == 'text' %}, {{ n.spec.address_label or 'address' }} for {{ n.spec.label }}{% endfor %}.
           Not needed by a notifier that has one place, such as a chat channel.</p></div>
       <textarea id="f-to" name="to" rows="3" spellcheck="false" placeholder="ops@example.lan" aria-describedby="h-to">{{ to }}</textarea>
     </div>

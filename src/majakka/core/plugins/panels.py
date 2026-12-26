@@ -184,6 +184,8 @@ class WidgetValue(_Strict):
     href: Href | None = None
     # Since plugin API 7.22: of how many, shown as "2 of 3", such as containers that run.
     total: int | None = Field(default=None, ge=0)
+    # Since plugin API 8.1: small and grey right after the number, such as "GB" or "/7d".
+    unit: str = Field(default="", max_length=12)
 
 
 class Stat(_Strict):

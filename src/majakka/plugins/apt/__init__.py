@@ -155,13 +155,13 @@ class AptPlugin(Plugin):
         short_name="apt",
         long_name="Apt Packages",
         icon='<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9"/>',
-        version="0.3.26",
+        version="0.3.27",
         author="Majakka contributors",
         capabilities=[Capability.PATCHING],
         source_url="https://github.com/jburanen/majakka/tree/main/src/majakka/plugins/apt",
         description="Find, install, update and remove packages with apt over SSH.",
         tier=PluginTier.CORE,
-        api_version="8.0",
+        api_version="8.1",
         uses_hosts=True,
         default_tag="apt",
         refresh=RefreshSpec(action="list"),  # no apt-get update: that is up to the user
@@ -499,7 +499,9 @@ class AptPlugin(Plugin):
             after = before if options.dry_run else await self._read_after(t, host)
             reboot = after is not None and after.reboot_required
             rebooted = False
-            if reboot and options.allow_reboot and not options.dry_run and res.ok:
+            wanted_reboot = reboot and options.allow_reboot and not options.dry_run and res.ok
+            held = wanted_reboot and not self.ctx.may_reboot(host)
+            if wanted_reboot and not held:
                 restart = await t.run("shutdown -r +1 'majakka: patch reboot'", sudo=True)
                 rebooted = restart.ok
         old, new = before.versions(), after.versions() if after else {}
@@ -509,6 +511,7 @@ class AptPlugin(Plugin):
             applied=[u for u in before.updates if new and new.get(u.package) != old.get(u.package)],
             reboot_required=reboot,
             rebooted=rebooted,
+            reboot_held=held,
             output=res.stdout[-_MAX_OUTPUT:],
             error=None if res.ok else res.stderr.strip()[-4000:] or "apt-get failed.",
         )
@@ -626,6 +629,8 @@ class AptPlugin(Plugin):
             message = f"Only simulated: {message}"
         elif result.reboot_required:
             message += " Restarting." if result.rebooted else " A restart is required."
+            if result.reboot_held:
+                message += " It was not done: outside the maintenance window of the host."
         return ActionResult(message=message, output=result.output)
 
     # ------------------------------------------------------------------ panels

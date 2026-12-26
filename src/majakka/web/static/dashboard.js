@@ -1450,8 +1450,8 @@
       const value = widget.querySelector(".widget-value");
       const title = widget.querySelector(".widget-title");
       try {
-        // Where it is: on the Jobs page and those of plugins, the job widgets of core count the
-        // jobs of the time the user chose on the Jobs page, and on those of plugins, of that plugin.
+        // Where it is: the job widgets of core count the jobs of the time the user chose on the
+        // Jobs page, and on the pages of plugins, of that plugin.
         // And what follows "?" in the address of the page, for a widget about it (WidgetSpec.page).
         const params = new URLSearchParams(strip?.dataset.query || "");
         if (strip?.dataset.page) params.set("page", strip.dataset.page);
@@ -1464,6 +1464,12 @@
           value.textContent = got.total == null
             ? got.value.toLocaleString()
             : `${got.value.toLocaleString()} of ${got.total.toLocaleString()}`;
+          if (got.unit) {
+            const unit = document.createElement("small");
+            unit.className = "widget-unit";
+            unit.textContent = got.unit;
+            value.append(unit);
+          }
           value.removeAttribute("title");
           if (got.href) title.href = got.href;
           else title.removeAttribute("href");

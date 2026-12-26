@@ -366,6 +366,7 @@ def test_readme_screenshots(
             # In UTC, and not in the time zone of whoever runs it.
             size = {"width": 1600, "height": 1000}
             page = browser.new_page(viewport=size, timezone_id="UTC", locale="en-US")
+            page.route("**/live", lambda route: route.abort())  # the network would never be idle
             page.goto(f"{base}/login")
             page.fill("input[name=username]", "admin")
             page.fill("input[name=password]", ADMIN_PASSWORD)

@@ -7,8 +7,6 @@ does, and checks the server's certificate.
 
 from __future__ import annotations
 
-import re
-import textwrap
 from collections.abc import Sequence
 from email.message import EmailMessage
 from email.utils import formataddr, formatdate, make_msgid
@@ -19,12 +17,14 @@ from majakka.core.plugins import (
     AddressKind,
     Capability,
     CertificateError,
+    CertificateSource,
     FieldType,
     InputField,
     NotifierSpec,
     Plugin,
     PluginManifest,
     PluginTier,
+    pem,
 )
 
 SECURITY = {
@@ -37,7 +37,6 @@ SERVER, SENDER = "Mail server", "Sender"
 # An envelope with a line across it.
 _ICON = '<path d="M3 6h18v12H3zM3 7l9 6 9-6"/>'
 _PREFIX = {Urgency.WARNING: "Warning: ", Urgency.CRITICAL: "Critical: "}
-_PEM = re.compile(r"-----BEGIN CERTIFICATE-----(.*?)-----END CERTIFICATE-----", re.S)
 
 
 class SmtpPlugin(Plugin):
@@ -46,13 +45,13 @@ class SmtpPlugin(Plugin):
         short_name="email",
         long_name="Email (SMTP)",
         icon=_ICON,
-        version="0.1.1",
+        version="0.1.2",
         author="Majakka contributors",
         capabilities=[Capability.MAJAKKA_NOTIFIER],
         source_url="https://github.com/jburanen/majakka/tree/main/src/majakka/plugins/smtp",
         description="Send Majakka's notifications by email, through your SMTP server.",
         tier=PluginTier.CORE,
-        api_version="8.0",
+        api_version="8.1",
         notifier=NotifierSpec(label="Email", address=AddressKind.EMAIL),
         settings=[
             InputField(
@@ -108,11 +107,11 @@ class SmtpPlugin(Plugin):
                 label="Trusted certificate",
                 lines=6,
                 max_length=20_000,
+                fetch_certificate=True,
                 placeholder="-----BEGIN CERTIFICATE-----",
                 help="Only for a server whose certificate the system does not trust, such as a "
-                "self-signed one: paste that certificate, in PEM. Then only exactly this "
-                "certificate is accepted, whatever name it has. Get it from the server itself, "
-                "or from whoever runs it, not by connecting to it over the network.",
+                "self-signed one: paste it, in PEM, or fetch it from the server. Then only "
+                "exactly this certificate is accepted, whatever name it has.",
             ),
             InputField(
                 name="sender",
@@ -161,6 +160,16 @@ class SmtpPlugin(Plugin):
             "sender_name": str(values.get("sender_name") or "Majakka"),
         }
 
+    async def certificate_source(self, field: str, values: dict[str, Any]) -> CertificateSource:
+        security = str(values.get("security") or "starttls")
+        host = str(values.get("server") or "").strip()
+        if not host:
+            raise ValueError("Enter the mail server first.")
+        if security == "none":
+            raise ValueError("Without encryption, the mail server shows no certificate.")
+        port = int(values.get("port") or PORTS[security])
+        return CertificateSource(host, port, starttls=security == "starttls")
+
     async def deliver(self, notification: Notification, to: Sequence[str]) -> None:
         settings = self._settings()
         sender = settings.pop("sender")
@@ -171,31 +180,12 @@ class SmtpPlugin(Plugin):
             if settings["certificate"]:
                 raise CertificateError(
                     f"{settings['host']} does not have the trusted certificate of the Email "
-                    "(SMTP) settings: it may have a new one."
+                    "(SMTP) settings: it may have a new one. Fetch it again there."
                 ) from exc
             raise CertificateError(
                 f"{exc} If it is self-signed, paste it under Trusted certificate in the settings "
                 "of Email (SMTP)."
             ) from exc
-
-
-def pem(text: str) -> str | None:
-    """The certificates in the text, as PEM, also if it was pasted on one line. None if there is
-    none. Raises ValueError if there is text but no certificate."""
-    if not text.strip():
-        return None
-    found = _PEM.findall(text)
-    if not found:
-        raise ValueError(
-            "The trusted certificate in the settings of Email (SMTP) is not a certificate in PEM: "
-            "it starts with -----BEGIN CERTIFICATE-----."
-        )
-    blocks = []
-    for body in found:
-        data = "".join(body.split())
-        lines = "\n".join(textwrap.wrap(data, 64))
-        blocks.append(f"-----BEGIN CERTIFICATE-----\n{lines}\n-----END CERTIFICATE-----\n")
-    return "".join(blocks)
 
 
 def compose(notification: Notification, sender: str, sender_name: str) -> EmailMessage:

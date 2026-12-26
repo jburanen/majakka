@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import ipaddress
 import re
+import ssl
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -18,6 +19,7 @@ if TYPE_CHECKING:
 
 
 SUPPORTED = frozenset({"ssh", "winrm"})  # what TransportFactory can open
+_SERVER = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,252}|[0-9A-Fa-f:.]{2,45}")
 _LABEL = re.compile(r"^(?!-)[a-z0-9-]{1,63}(?<!-)$")
 # Names that are only for local networks: hosts are reached with open_api(), not by name.
 LOCAL_SUFFIXES = (".local", ".lan", ".internal", ".localhost", ".localdomain", ".home.arpa")
@@ -139,6 +141,25 @@ class TransportFactory:
         if not 1 <= port <= 65535:
             raise ValueError("invalid port")
         return HttpsApi(public_name(name), port, headers)
+
+    def open_server_api(
+        self,
+        address: str,
+        *,
+        port: int = 443,
+        headers: Mapping[str, str] | None = None,
+        certificate: str | None = None,
+    ) -> HttpsApi:
+        """The HTTPS API of a server that is not a host of Majakka, by the name or address that
+        an administrator entered in the plugin's settings, also on the local network (since
+        plugin API 8.1). ``certificate`` is as for open_api(). Raises ValueError."""
+        address = address.strip()
+        if not _SERVER.fullmatch(address) or not 1 <= port <= 65535:
+            raise ValueError("Enter the name or address of the server, and a port up to 65535.")
+        try:
+            return HttpsApi(address, port, headers, certificate)
+        except ssl.SSLError as exc:
+            raise ValueError("The trusted certificate is not a certificate in PEM.") from exc
 
     async def send_mail(
         self,

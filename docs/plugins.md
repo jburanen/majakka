@@ -203,6 +203,7 @@ in the colour of the text, like its own icons. Allowed are the shapes `path`, `c
 | `ctx.secrets` | `get(name)` returns `SecretValue` (call `.reveal()` only at the point of use). For a host's secret: `get(host.secret_refs["password"])` |
 | `ctx.transports` | `await ctx.transports.open(host)` returns a `Transport`. Use it as `async with`, then `await t.run(cmd, sudo=True)`. On Windows hosts, `cmd` is PowerShell and `sudo` has no effect |
 | `ctx.transports.open_api()` | The HTTPS API of a host, see [HTTPS APIs](#https-apis) |
+| `ctx.transports.open_server_api()` | The HTTPS API of a server from the plugin's settings, also on the local network, see [HTTPS APIs](#https-apis) |
 | `ctx.transports.open_web_api()` | The HTTPS API of a public service, by its name, see [HTTPS APIs](#https-apis) |
 | `ctx.save_secret` | `await save_secret(host, name, value)` saves a secret that the plugin made on a host, see [HTTPS APIs](#https-apis) |
 | `ctx.hosts()` | The hosts this plugin is to use now, see [Using hosts](#using-hosts) |
@@ -218,6 +219,7 @@ in the colour of the text, like its own icons. Allowed are the shapes `path`, `c
 | `ctx.enrich` | `await enrich(host, {DataPoint.UPDATES: 12, ...})` reports data points about a host, see [Data enrichment](#data-enrichment) |
 | `ctx.events` | `subscribe(prefix, handler)`, `await publish(Event(...))` |
 | `ctx.toast` | `toast(message, level=ToastLevel.INFO, persistent=False)` shows a short message in the web UI, see [Toasts](#toasts) |
+| `ctx.may_reboot` | `may_reboot(host)` says whether the host may be restarted now, by its maintenance window. Ask right before restarting it: the window can close while a job runs. If not, leave the host running, and say so (`PatchResult.reboot_held`). Outside a window that applies to all jobs, core does not run actions on the host at all. Since plugin API 8.1 |
 | `ctx.logger` | structlog logger bound to the plugin id |
 | `ctx.time_zone()` | Majakka's time zone, such as `"Europe/Helsinki"`. For a schedule of the plugin's own, check the crontab expression that a user gives with `check_cron(value)`, which raises `ValueError` with a message for the user, and find when it next runs with `next_run(cron, ctx.time_zone(), after)`. Since plugin API 7.17 |
 
@@ -557,6 +559,21 @@ async with self.ctx.transports.open_web_api("api.example.com", headers=headers) 
 
 Keep its credentials as [secret settings](#secret-settings). The
 [Namecheap plugin](../src/majakka/plugins/namecheap/README.md) does this.
+
+For a server that an administrator enters in the settings of the plugin, which may be on the local network, use
+`open_server_api(address, port=, headers=, certificate=)` (since plugin API 8.1). For a self-signed certificate, add a
+setting for it, with `lines=6` and `fetch_certificate=True`: administrators paste the certificate, or fetch the one that
+the server shows and compare its fingerprint. Say where it comes from, and give it to `open_server_api()` through `pem()`:
+
+```python
+async def certificate_source(self, field, values):
+    return CertificateSource(host=values["server"], port=443)  # starttls=True for a mail server
+
+
+certificate = pem(self.ctx.settings().get("certificate", ""))  # None if there is none
+```
+
+The [ntfy plugin](../src/majakka/plugins/ntfy/README.md) does this.
 
 ## Notifications
 
@@ -948,6 +965,8 @@ class MyPlugin(Plugin):
 - **`usual=True`:** the widget is on the main page of the plugin at first, before Majakka's Active, Failed and Done
   jobs, which count the jobs of the plugin. The dashboard has Majakka's own at first:
   Hosts, Active jobs, Done jobs, Failed jobs and Plugins.
+- **`unit`** (since 8.1): what the number is in or of, up to 12 characters, such as "GB" or "/7d". It is shown small and
+  grey right after the number.
 - **`total`** (since 7.22): of how many, shown as "2 of 3", such as the containers that run.
 
 **A widget about one of the plugin's pages** (since plugin API 7.22): with `page`, the id of one of its `PageSpec`s,
@@ -978,8 +997,8 @@ long it stays:
 ```python
 from majakka.core.models import ToastLevel
 
-# Anywhere in the plugin, also in background work. Shown within about 10
-# seconds to every signed-in user who can see the plugin.
+# Anywhere in the plugin, also in background work. Shown at once to every
+# signed-in user who can see the plugin.
 self.ctx.toast("Scan finished.", level=ToastLevel.SUCCESS)
 self.ctx.toast("nas01 is almost full.", level=ToastLevel.WARNING, persistent=True)
 

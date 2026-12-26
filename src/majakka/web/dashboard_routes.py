@@ -152,8 +152,8 @@ async def job_range_of(request: Request, principal: Principal) -> str:
 async def widget_value(request: Request, source: str, widget: str, principal: Reader) -> Response:
     """The number of a widget in the title bar of a page, as JSON: value and href."""
     service = _rt(request).dashboard
-    # ``page``: where it is. On the Jobs page and those of plugins, the job widgets count the jobs
-    # of the time this user chose on the Jobs page, and on those of plugins, of that plugin.
+    # ``page``: where it is. The job widgets count the jobs of the time this user chose on the Jobs
+    # page, and on the pages of plugins, of that plugin. Elsewhere, active jobs are those of now.
     page = request.query_params.get("page", DASHBOARD)
     found = service.widgets_available(principal, page).get(f"{source}/{widget}")
     if found is None or found.spec == LINK_WIDGET:  # a link widget is drawn with the page
@@ -165,7 +165,8 @@ async def widget_value(request: Request, source: str, widget: str, principal: Re
     plugin = page.split("/")[0] if is_plugin_page(page) else ""
     if plugin not in _rt(request).plugins.plugins:
         plugin = ""
-    job_range = await job_range_of(request, principal) if page == JOBS or plugin else ""
+    here = page == JOBS or plugin or widget != "active_jobs"
+    job_range = await job_range_of(request, principal) if here else ""
     try:
         got = await service.widget_value(found, job_range, plugin, view)
     except PanelError as exc:
@@ -173,6 +174,8 @@ async def widget_value(request: Request, source: str, widget: str, principal: Re
     answer: dict[str, Any] = {"value": got.value, "href": got.href}
     if got.total is not None:  # WidgetValue.total: "2 of 3"
         answer["total"] = got.total
+    if got.unit:
+        answer["unit"] = got.unit
     return JSONResponse(answer)
 
 

@@ -125,14 +125,12 @@ CORE_WIDGETS = (
     WidgetSpec(
         id="done_jobs",
         title="Done jobs",
-        description="Jobs that succeeded in the last 24 hours, or on the Jobs page in the time "
-        "chosen there.",
+        description="Jobs that succeeded, in the time chosen on the Jobs page.",
     ),
     WidgetSpec(
         id="failed_jobs",
         title="Failed jobs",
-        description="Jobs that failed, or partly failed, in the last 24 hours, or on the Jobs "
-        "page in the time chosen there.",
+        description="Jobs that failed, or partly failed, in the time chosen on the Jobs page.",
     ),
     WidgetSpec(id="plugins", title="Plugins", description="How many plugins are loaded."),
 )
@@ -630,9 +628,9 @@ class DashboardService:
         plugin: str = "",
         view: dict[str, str] | None = None,
     ) -> WidgetValue:
-        """``job_range``: on the Jobs page and the pages of plugins, the time chosen on the Jobs
-        page, a key of JOB_RANGES. ``plugin``: on the page of a plugin, its id. The job widgets
-        of core count the jobs of that time, and of that plugin."""
+        """``job_range``: the time chosen on the Jobs page, a key of JOB_RANGES, or "" for active
+        jobs elsewhere, which count whenever they started. ``plugin``: on the page of a plugin, its
+        id. The job widgets of core count the jobs of that time, and of that plugin."""
 
         async def load() -> Any:
             if widget.source == CORE:
@@ -664,17 +662,15 @@ class DashboardService:
                 "failed_jobs": UNSUCCESSFUL,
             }[widget_id]
             where: list[Any] = [JobRecord.status.in_(statuses)]
-            if job_range in JOB_RANGES:
-                since = job_since(job_range)
-            else:  # elsewhere: what is active now, and what ended in the last 24 hours
-                since = None if widget_id == "active_jobs" else datetime.now(UTC) - timedelta(1)
-            if since is not None:
+            if (since := job_since(job_range)) is not None:
                 where.append(JobRecord.created_at >= since)
             if plugin:
                 count = await self._count_plugin_jobs(plugin, *where)
             else:
                 count = await self._count_jobs(*where)
-            return WidgetValue(value=count, href="/jobs")
+            # Of which time it is, such as "/7d": not for what is active now.
+            unit = f"/{job_range}" if job_range and widget_id != "active_jobs" else ""
+            return WidgetValue(value=count, href="/jobs", unit=unit)
         if widget_id == "plugins":
             return WidgetValue(value=len(self._plugins.plugins), href="/plugins")
         raise PanelError(f"no such widget: {widget_id}")

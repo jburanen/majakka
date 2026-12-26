@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
-from typing import Annotated
+from dataclasses import asdict
+from typing import Annotated, Any
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
+from starlette.datastructures import FormData
 
 from majakka.core.access import AccessState
 from majakka.core.auth.models import Principal, Role
@@ -26,6 +28,7 @@ from majakka.core.plugins import (
 )
 from majakka.core.runtime import Runtime
 from majakka.core.schedule import MIN_MINUTES
+from majakka.core.transport.certificate import fetch_certificate
 from majakka.web import render
 from majakka.web.dashboard_routes import job_range_of, layout_context
 from majakka.web.nav import Crumb
@@ -335,6 +338,39 @@ async def plugin_settings(request: Request, plugin_id: str, principal: Reader) -
     return await _settings_page(request, principal, plugin_id)
 
 
+def _options(form: FormData, manifest: PluginManifest) -> dict[str, str | bool]:
+    """The settings in the form, without the secrets."""
+    return {
+        f.name: name in form if f.type is FieldType.BOOL else str(form.get(name, ""))
+        for f in manifest.settings
+        if (name := f"option-{f.name}") and not f.is_secret
+    }
+
+
+@router.post("/plugins/{plugin_id}/settings/certificate/{field}")
+async def fetch_plugin_certificate(
+    request: Request, plugin_id: str, field: str, _: Admin
+) -> dict[str, Any]:
+    """The certificate that the server in the form shows now. It is not saved: the administrator
+    compares its fingerprint, and saves the form."""
+    await verify_csrf(request)
+    rt = _rt(request)
+    loaded = rt.plugins.plugins.get(plugin_id)
+    settings = loaded.instance.manifest.settings if loaded else []
+    if loaded is None or not any(f.name == field and f.fetch_certificate for f in settings):
+        raise HTTPException(404, "no such setting")
+    given = _options(await request.form(), loaded.instance.manifest)
+    try:
+        # What is in the field now may be the reason to fetch another one.
+        values = rt.plugin_options.check(plugin_id, {**given, field: ""})
+        source = await loaded.instance.certificate_source(field, values)
+        found = await fetch_certificate(source.host, source.port, starttls=source.starttls)
+    except (ValueError, ConnectionError) as exc:
+        return {"ok": False, "message": str(exc)}
+    same = "".join(str(given[field]).split()) == "".join(found.pem.split())
+    return {"ok": True, "same": same, **asdict(found)}
+
+
 @router.post("/plugins/{plugin_id}/settings")
 async def save_plugin_settings(request: Request, plugin_id: str, principal: Admin) -> Response:
     await verify_csrf(request)
@@ -352,11 +388,7 @@ async def save_plugin_settings(request: Request, plugin_id: str, principal: Admi
     if (
         loaded and "options" in form
     ):  # an unchecked box is not in the form, so this says that they are there
-        options = {
-            f.name: name in form if f.type is FieldType.BOOL else str(form.get(name, ""))
-            for f in manifest.settings
-            if (name := f"option-{f.name}") and not f.is_secret
-        }
+        options = _options(form, manifest)
         # Never shown again: empty keeps what is saved, and "clear" removes it.
         secrets = {
             f.name: str(form.get(f"option-{f.name}", ""))
