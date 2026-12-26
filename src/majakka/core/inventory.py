@@ -124,7 +124,7 @@ class InventoryService:
 
     async def refresh(self) -> None:
         hosts: dict[str, Host] = {}
-        for plugin in self._plugins.with_capability(Capability.INVENTORY_SOURCE):
+        for plugin in self._plugins.with_capability(Capability.MAJAKKA_HOSTS):
             assert isinstance(plugin, InventorySource)
             try:
                 for t in await plugin.discover():
@@ -377,7 +377,7 @@ class InventoryService:
     # ------------------------------------------------------------------ queries
     def has_sources(self) -> bool:
         """Whether a plugin provides hosts: without one there is nothing to refresh."""
-        return bool(self._plugins.with_capability(Capability.INVENTORY_SOURCE))
+        return bool(self._plugins.with_capability(Capability.MAJAKKA_HOSTS))
 
     def all(self) -> list[Host]:
         # Majakka's own definition wins over a plugin's with the same id.

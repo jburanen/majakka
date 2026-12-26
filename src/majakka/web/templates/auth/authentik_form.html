@@ -16,12 +16,15 @@
         <input id="f-host" name="authentik_host" value="{{ values.authentik_host }}" required
                placeholder="authentik.example.lan">
         <p class="help">Host name, with <code>:port</code> if it isn't the default. https is assumed.</p></div>
-      <div class="field"><label for="f-rw">Authentik groups with read-write access</label>
-        <textarea id="f-rw" name="read_write_groups" rows="3" placeholder="authentik Admins">{{ values.read_write_groups }}</textarea>
-        <p class="help">One per line, named exactly as in Authentik. Members can patch machines and change settings.</p></div>
+      <div class="field"><label for="f-rw">Authentik groups for administrators</label>
+        <textarea id="f-rw" name="administrator_groups" rows="3" placeholder="authentik Admins">{{ values.administrator_groups }}</textarea>
+        <p class="help">One per line, named exactly as in Authentik. Members can do everything, also change settings, plugins and sign-in.</p></div>
+      <div class="field"><label for="f-op">Authentik groups for operators</label>
+        <textarea id="f-op" name="operator_groups" rows="3">{{ values.operator_groups }}</textarea>
+        <p class="help">Members can manage hosts, patch machines and run workflows, but not change Majakka itself.</p></div>
       <div class="field"><label for="f-ro">Authentik groups with read-only access</label>
         <textarea id="f-ro" name="read_only_groups" rows="3">{{ values.read_only_groups }}</textarea>
-        <p class="help">Fill in at least one of the two group lists. Anyone in neither can't sign in.</p></div>
+        <p class="help">Fill in at least one of the three group lists. Anyone in none of them can't sign in.</p></div>
     </div>
     <p class="actions"><button type="submit">Create blueprint</button> <a href="{{ urls.back }}">Back</a></p>
   </form>

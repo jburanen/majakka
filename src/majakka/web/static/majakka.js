@@ -902,6 +902,16 @@
     fit();
   }
 
+  // A row can be hidden by a tag and by the search box: it shows if neither hides it.
+  const hideRow = (row, why, on) => {
+    row.toggleAttribute(`data-hidden-by-${why}`, on);
+    row.hidden = row.matches("[data-hidden-by-tag], [data-hidden-by-search]");
+  };
+  const tellNoRows = (card) => {
+    const note = card?.querySelector("[data-no-rows]");
+    if (note) note.hidden = [...card.querySelectorAll("tbody > tr")].some((r) => !r.hidden);
+  };
+
   // button.tag[data-tag] in a table: a click shows only the rows with that tag, and highlights it.
   // A click on a highlighted tag shows all rows again.
   for (const table of document.querySelectorAll("table:has(button.tag[data-tag])")) {
@@ -912,9 +922,10 @@
       chosen = chosen === tag.dataset.tag ? null : tag.dataset.tag;
       for (const row of table.querySelectorAll("tbody > tr")) {
         const tags = [...row.querySelectorAll("button.tag[data-tag]")];
-        row.hidden = chosen !== null && !tags.some((t) => t.dataset.tag === chosen);
+        hideRow(row, "tag", chosen !== null && !tags.some((t) => t.dataset.tag === chosen));
         for (const t of tags) t.setAttribute("aria-pressed", String(t.dataset.tag === chosen));
       }
+      tellNoRows(table.closest(".card"));
     });
   }
 
@@ -923,12 +934,11 @@
     const card = box.closest(".card");
     const search = () => {
       const words = box.value.toLowerCase().split(/\s+/).filter(Boolean);
-      const rows = [...card.querySelectorAll("tbody > tr")];
-      for (const row of rows) {
+      for (const row of card.querySelectorAll("tbody > tr")) {
         const text = row.textContent.toLowerCase();
-        row.hidden = !words.every((w) => text.includes(w));
+        hideRow(row, "search", !words.every((w) => text.includes(w)));
       }
-      card.querySelector("[data-no-rows]").hidden = rows.some((r) => !r.hidden);
+      tellNoRows(card);
     };
     box.addEventListener("input", search);
     search(); // the browser may have kept what was there before a reload

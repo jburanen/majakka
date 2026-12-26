@@ -25,8 +25,10 @@ class EventSpec(BaseModel):
     label: str = Field(min_length=1, max_length=80)  # such as "Updates are available"
     description: str = ""
     urgency: Urgency = Urgency.INFO
-    # Only users who can change things get it, as for failed sign-ins.
+    # Only operators and administrators get it: those who can change things.
     writers_only: bool = False
+    # Only administrators get it, as for failed sign-ins (since 8.0).
+    admin_only: bool = False
     # Not more often than this for the same key: 0 for always.
     throttle_seconds: int = Field(default=0, ge=0, le=86_400)
 

@@ -14,7 +14,7 @@
   {% for log, s in stats.items() %}
   <div class="tile" title="{{ hints[log] }}"><span>{{ titles[log] }} log: size on disk</span><strong>{{ s.size | filesizeformat(true) }}</strong>
     <small>{% if not s.size_exact %}estimated; {% endif %}{{ '{:,}'.format(s.entries) }} entries{% if s.oldest %}, oldest: {{ s.oldest | local_time }}{% endif %}</small>
-    <small>{% if kept[log] %}kept for {{ kept[log] }} days{% else %}kept forever{% endif %}{% if writer %} (<a href="/settings/logging">change</a>){% endif %}</small></div>
+    <small>{% if kept[log] %}kept for {{ kept[log] }} days{% else %}kept forever{% endif %}{% if principal.can_administer() %} (<a href="/settings/logging">change</a>){% endif %}</small></div>
   {% endfor %}
   <div class="tile"><span>Whole database</span><strong>{{ (stats.values() | first).database_size | filesizeformat(true) }}</strong></div>
 </div>
@@ -33,13 +33,13 @@
     {% if q or area or host or chosen or paged %}<a href="/logs">Newest, unfiltered</a>{% endif %}
   </form>
   {% if rows %}
-  <div class="table-wrap">{{ table_head('logs', ['Time'] + (['Log'] if writer else []) + ['User', 'Action', 'Subject', 'Details', 'Job']
+  <div class="table-wrap">{{ table_head('logs', ['Time'] + (['Log'] if stats | length > 1 else []) + ['User', 'Action', 'Subject', 'Details', 'Job']
       + (['Address'] if writer else []), sort='-Time') }}
     <tbody>
     {% for log, e, on in rows %}
       <tr>
         <td class="nowrap">{{ e.at | local_time }}</td>
-        {% if writer %}<td><span class="tag" title="{{ hints[log] }}">{{ titles[log] }}</span></td>{% endif %}
+        {% if stats | length > 1 %}<td><span class="tag" title="{{ hints[log] }}">{{ titles[log] }}</span></td>{% endif %}
         <td>{{ e.actor }}</td>
         <td><span class="status {{ 'succeeded' if e.outcome == 'success' else 'failed' }}" title="{{ 'Worked' if e.outcome == 'success' else 'Failed' }}">{{ icon('check' if e.outcome == 'success' else 'x') }}<code>{{ e.action }}</code></span>
           {%- if e.action in actions %}<br><small class="muted">{{ actions[e.action] }}</small>{% endif %}</td>

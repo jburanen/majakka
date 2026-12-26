@@ -16,7 +16,14 @@ from majakka.core.host_keys import KeySource
 from majakka.core.links import icon_sources
 from majakka.core.models import Host
 from majakka.core.plugin_size import plugin_sizes
-from majakka.core.plugins import DATA_POINTS, FieldType, InputField, PluginManifest, PluginTier
+from majakka.core.plugins import (
+    CAPABILITIES,
+    DATA_POINTS,
+    FieldType,
+    InputField,
+    PluginManifest,
+    PluginTier,
+)
 from majakka.core.runtime import Runtime
 from majakka.core.schedule import MIN_MINUTES
 from majakka.web import render
@@ -26,7 +33,8 @@ from majakka.web.security import flash, require_page, verify_csrf
 
 router = APIRouter(include_in_schema=False)
 Reader = Annotated[Principal, Depends(require_page(Role.READ_ONLY))]
-Writer = Annotated[Principal, Depends(require_page(Role.READ_WRITE))]
+Operator = Annotated[Principal, Depends(require_page(Role.OPERATOR))]
+Admin = Annotated[Principal, Depends(require_page(Role.ADMINISTRATOR))]
 
 MAX_ABOUT = 253  # characters in the title of a page, from its address
 NOT_APPLICABLE = AccessState.NOT_APPLICABLE
@@ -76,7 +84,7 @@ async def hosts(request: Request, principal: Reader) -> Response:
 
 
 @router.post("/hosts/refresh")
-async def refresh_hosts(request: Request, _: Writer) -> Response:
+async def refresh_hosts(request: Request, _: Operator) -> Response:
     await verify_csrf(request)
     inventory = _rt(request).inventory
     await inventory.refresh()
@@ -86,7 +94,7 @@ async def refresh_hosts(request: Request, _: Writer) -> Response:
 
 
 @router.post("/hosts/{host_id}/test-access")
-async def test_access(request: Request, host_id: str, _: Writer) -> Response:
+async def test_access(request: Request, host_id: str, _: Operator) -> Response:
     await verify_csrf(request)
     rt = _rt(request)
     host = rt.inventory.get(host_id)
@@ -164,13 +172,14 @@ async def plugins(request: Request, _: Reader) -> Response:
         plugin_errors=manager.errors,
         sizes=await plugin_sizes(rt.db, manager),
         disabled=manager.unwanted(),
+        meanings=CAPABILITIES,
         plugin_tag=rt.host_use.tag,
         in_sidebar=rt.plugin_switch.in_sidebar,
     )
 
 
 @router.post("/plugins/{plugin_id}/enabled")
-async def set_enabled(request: Request, plugin_id: str, _: Writer) -> Response:
+async def set_enabled(request: Request, plugin_id: str, _: Admin) -> Response:
     await verify_csrf(request)
     rt = _rt(request)
     found = rt.plugins.found.get(plugin_id)
@@ -187,7 +196,7 @@ async def set_enabled(request: Request, plugin_id: str, _: Writer) -> Response:
 
 
 @router.post("/plugins/{plugin_id}/sidebar")
-async def set_in_sidebar(request: Request, plugin_id: str, _: Writer) -> Response:
+async def set_in_sidebar(request: Request, plugin_id: str, _: Admin) -> Response:
     await verify_csrf(request)
     rt = _rt(request)
     found = rt.plugins.found.get(plugin_id)
@@ -294,7 +303,7 @@ async def _settings_page(
         "plugin.html",
         status_code=400 if error else 200,
         m=found.manifest,
-        can_write=principal.can_write(plugin_id),
+        can_edit=principal.can_administer(plugin_id),
         back=_plugin_page(request, plugin_id),
         categories=list(categories.items()),
         icon_name=given.get("icon", rt.plugin_icons.name(plugin_id)),
@@ -327,7 +336,7 @@ async def plugin_settings(request: Request, plugin_id: str, principal: Reader) -
 
 
 @router.post("/plugins/{plugin_id}/settings")
-async def save_plugin_settings(request: Request, plugin_id: str, principal: Writer) -> Response:
+async def save_plugin_settings(request: Request, plugin_id: str, principal: Admin) -> Response:
     await verify_csrf(request)
     rt = _rt(request)
     found = rt.plugins.found.get(plugin_id)

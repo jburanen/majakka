@@ -26,7 +26,7 @@ from majakka.web.host_key_routes import confirm_host_key
 from majakka.web.security import flash, require_page, verify_csrf
 
 router = APIRouter(include_in_schema=False)
-Writer = Annotated[Principal, Depends(require_page(Role.READ_WRITE))]
+Writer = Annotated[Principal, Depends(require_page(Role.OPERATOR))]
 
 
 def _rt(request: Request) -> Runtime:

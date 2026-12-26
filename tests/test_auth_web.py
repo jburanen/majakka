@@ -77,7 +77,7 @@ def test_first_run_wizard(fresh_client: TestClient) -> None:
     assert _auth(c).setup_complete
     login(c, "admin", ADMIN_PASSWORD)  # username was lower-cased
     users = c.portal.call(_auth(c).list_local_users)  # type: ignore[union-attr]
-    assert users[0].break_glass and users[0].role == Role.READ_WRITE
+    assert users[0].break_glass and users[0].role == Role.ADMINISTRATOR
     # The wizard is closed for good.
     assert c.get("/setup", follow_redirects=False).headers["location"] == "/"
 
@@ -100,7 +100,7 @@ def test_read_only_user(reader_client: TestClient) -> None:
     assert c.get("/settings/auth").status_code == 403
 
 
-def test_read_write_user(client: TestClient) -> None:
+def test_administrator(client: TestClient) -> None:
     assert client.post("/api/hosts/refresh").status_code == 200
     assert client.get("/settings/auth").status_code == 200
     # The "use an identity provider" nudge shows while only local accounts exist.
@@ -178,7 +178,7 @@ def ldap_client(
         "bind_dn": SERVICE_DN,
         "bind_password": "service-password",
         "read_only_groups": "staff",
-        "read_write_groups": "lab-admins",
+        "administrator_groups": "lab-admins",
     }
     r = _post(
         client, "/settings/auth/providers/new", "/settings/auth/providers/new?type=ldap", data
@@ -204,7 +204,7 @@ def test_provider_secret_is_vaulted(ldap_client: TestClient) -> None:
         "bind_dn": SERVICE_DN,
         **{k: v for k, v in GENERIC.values.items() if isinstance(v, str) and k != "encryption"},
         "read_only_groups": "staff",
-        "read_write_groups": "lab-admins",
+        "administrator_groups": "lab-admins",
     }
     r = _post(c, f"/settings/auth/providers/{rec.id}", f"/settings/auth/providers/{rec.id}", data)
     assert r.status_code == 303
@@ -226,7 +226,7 @@ def test_ldap_test_button(ldap_client: TestClient) -> None:
         "servers": "ldap://mock",
         "bind_password": "",
         "read_only_groups": "staff",
-        "read_write_groups": "lab-admins",
+        "administrator_groups": "lab-admins",
     }
     page = _post(
         c, f"/settings/auth/providers/{rec.id}", f"/settings/auth/providers/{rec.id}", data
@@ -238,7 +238,7 @@ def test_ldap_test_button(ldap_client: TestClient) -> None:
 @pytest.mark.parametrize(
     ("username", "password", "role"),
     [
-        ("alice", "alice-password-1", "read-write"),  # staff + lab-admins: higher wins
+        ("alice", "alice-password-1", "administrator"),  # staff + lab-admins: higher wins
         ("bob", "bob-password-123", "read-only"),
     ],
 )
@@ -364,7 +364,7 @@ def _save_oidc(client: TestClient, preset: str) -> int:
                 "client_id": "majakka",
             },
             new_secrets={},
-            mapping=RoleMapping(read_write_groups=["lab-admins"]),
+            mapping=RoleMapping(administrator_groups=["lab-admins"]),
         )
     )
     return int(rec.id)
@@ -386,7 +386,7 @@ def test_authentik_blueprint_download(client: TestClient) -> None:
     assert client.get(f"/settings/auth/providers/{other}/authentik-blueprint").status_code == 404
 
 
-def test_authentik_blueprint_needs_read_write(reader_client: TestClient) -> None:
+def test_authentik_blueprint_needs_administrator(reader_client: TestClient) -> None:
     r = reader_client.get("/settings/auth/providers/1/authentik-blueprint", follow_redirects=False)
     assert r.status_code == 403
 
@@ -411,7 +411,7 @@ def test_authentik_blueprint_in_setup(fresh_client: TestClient) -> None:
         c,
         "/setup/provider",
         page,
-        {"type": "oidc", "preset": "authentik", "name": "A", "read_write_groups": "x"},
+        {"type": "oidc", "preset": "authentik", "name": "A", "administrator_groups": "x"},
     )
     assert missing.status_code == 400 and "Authentik host" in missing.text
     r = _post(
@@ -425,7 +425,7 @@ def test_authentik_blueprint_in_setup(fresh_client: TestClient) -> None:
             "enabled": "on",
             "authentik_host": "auth.example.lan:9443",
             **OIDC_AUTHENTIK.values,
-            "read_write_groups": "lab-admins",
+            "administrator_groups": "lab-admins",
         },
     )
     assert r.headers["location"] == "/setup/finish"
@@ -485,7 +485,7 @@ def test_guided_ldap_from_domain_to_connected(
         "action": "connect",
         "bind_dn": SERVICE_DN,
         "bind_password": "service-password",
-        "read_write_groups": "lab-admin",  # typo
+        "administrator_groups": "lab-admin",  # typo
         "test_username": "alice",
     }
     typo = c.post(LDAP_NEW, data=answers)
@@ -497,7 +497,7 @@ def test_guided_ldap_from_domain_to_connected(
     full = c.post(LDAP_NEW, data={**answers, "action": "edit"}).text
     assert "User filter" in full and SERVICE_DN in full and "ldap://mock" in full
 
-    answers["read_write_groups"] = "lab-admins"
+    answers["administrator_groups"] = "lab-admins"
     r = c.post(LDAP_NEW, data=answers, follow_redirects=False)
     assert r.status_code == 303
     rec = c.portal.call(_auth(c).list_providers)[0]  # type: ignore[union-attr]

@@ -17,6 +17,7 @@ from typing import Any
 from majakka.core.models import Notification, Urgency
 from majakka.core.plugins import (
     AddressKind,
+    Capability,
     CertificateError,
     FieldType,
     InputField,
@@ -45,12 +46,13 @@ class SmtpPlugin(Plugin):
         short_name="email",
         long_name="Email (SMTP)",
         icon=_ICON,
-        version="0.1.0",
+        version="0.1.1",
         author="Majakka contributors",
+        capabilities=[Capability.MAJAKKA_NOTIFIER],
         source_url="https://github.com/jburanen/majakka/tree/main/src/majakka/plugins/smtp",
         description="Send Majakka's notifications by email, through your SMTP server.",
         tier=PluginTier.CORE,
-        api_version="7.25",
+        api_version="8.0",
         notifier=NotifierSpec(label="Email", address=AddressKind.EMAIL),
         settings=[
             InputField(

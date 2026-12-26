@@ -207,7 +207,8 @@ def module_for_path(path: str) -> str | None:
 
 
 async def authorize_api(request: Request) -> Principal:
-    """Router dependency: reads need read-only, everything else read-write.
+    """Router dependency: reads need read-only, everything else operator.
+    Routes that change Majakka itself add ``require_admin_api``.
 
     The module (plugin id) is passed to the role check so per-module RBAC can
     be added later without touching every route.
@@ -215,9 +216,17 @@ async def authorize_api(request: Request) -> Principal:
     principal = await current_principal(request)
     if principal is None:
         raise HTTPException(401, "authentication required")
-    needed = Role.READ_ONLY if request.method in READ_METHODS else Role.READ_WRITE
+    needed = Role.READ_ONLY if request.method in READ_METHODS else Role.OPERATOR
     if principal.role_for(module_for_path(request.url.path)) < needed:
         raise HTTPException(403, f"{needed.label} access required")
+    return principal
+
+
+async def require_admin_api(request: Request) -> Principal:
+    """Route dependency, on top of authorize_api: for what changes Majakka for all users."""
+    principal = await authorize_api(request)
+    if not principal.can_administer(module_for_path(request.url.path)):
+        raise HTTPException(403, f"{Role.ADMINISTRATOR.label} access required")
     return principal
 
 

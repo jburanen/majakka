@@ -114,6 +114,7 @@ def test_order_of_plugin_pages(client: TestClient) -> None:
             long_name=plugin_id,
             version="1",
             icon="<path d='M4 4h16'/>",
+            capabilities=["networking"],
             sidebar=True,
             panels=[PanelSpec(id="a", title="A")],
         )

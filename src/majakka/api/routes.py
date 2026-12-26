@@ -38,15 +38,17 @@ from majakka.core.workflows import (
     WorkflowNotFoundError,
     WorkflowSpec,
 )
-from majakka.web.security import authorize_api
+from majakka.web.security import authorize_api, require_admin_api
 
 # Unauthenticated: container health checks only.
 public_router = APIRouter(prefix="/api")
-# Everything else: GET needs read-only, other methods need read-write.
+# Everything else: GET needs read-only, other methods need operator, and those with
+# ADMIN need administrator.
 router = APIRouter(prefix="/api", dependencies=[Depends(authorize_api)])
 RuntimeDep = Annotated[Runtime, Depends(get_runtime)]
 ActorDep = Annotated[str, Depends(current_actor)]
 PrincipalDep = Annotated[Principal, Depends(authorize_api)]
+ADMIN = [Depends(require_admin_api)]
 
 
 @public_router.get("/health")
@@ -88,6 +90,7 @@ async def list_plugins(rt: RuntimeDep) -> dict[str, Any]:
                 "version": f.manifest.version,
                 "tier": f.tier,
                 "source": f.source,
+                "capabilities": sorted(f.manifest.capabilities),
                 "author": f.manifest.author,
                 "source_url": f.manifest.source_url,
             }
@@ -102,7 +105,7 @@ class TagRequest(BaseModel):
     tag: str | None  # null: claim no hosts
 
 
-@router.put("/plugins/{plugin_id}/tag")
+@router.put("/plugins/{plugin_id}/tag", dependencies=ADMIN)
 async def set_plugin_tag(plugin_id: str, body: TagRequest, rt: RuntimeDep) -> dict[str, Any]:
     """The tag that claims hosts: those with it are used by the plugin."""
     if plugin_id not in rt.plugins.host_users():
@@ -118,7 +121,7 @@ class RefreshRequest(BaseModel):
     schedule: str | None  # crontab; null: along with the refresh of the hosts
 
 
-@router.put("/plugins/{plugin_id}/refresh")
+@router.put("/plugins/{plugin_id}/refresh", dependencies=ADMIN)
 async def set_plugin_refresh(
     plugin_id: str, body: RefreshRequest, rt: RuntimeDep
 ) -> dict[str, Any]:
@@ -136,7 +139,7 @@ class IconRequest(BaseModel):
     icon: str | None  # such as mdi-router; null: the icon of the plugin itself
 
 
-@router.put("/plugins/{plugin_id}/icon")
+@router.put("/plugins/{plugin_id}/icon", dependencies=ADMIN)
 async def set_plugin_icon(plugin_id: str, body: IconRequest, rt: RuntimeDep) -> dict[str, Any]:
     """The icon of a plugin, for all users."""
     if plugin_id not in rt.plugins.found:
@@ -152,7 +155,7 @@ class PluginSettingsRequest(BaseModel):
     settings: dict[str, str | int | bool]  # those that are left out get their default
 
 
-@router.put("/plugins/{plugin_id}/settings")
+@router.put("/plugins/{plugin_id}/settings", dependencies=ADMIN)
 async def set_plugin_settings(
     plugin_id: str, body: PluginSettingsRequest, rt: RuntimeDep
 ) -> dict[str, Any]:
@@ -171,7 +174,7 @@ class EnabledRequest(BaseModel):
     enabled: bool
 
 
-@router.put("/plugins/{plugin_id}/enabled")
+@router.put("/plugins/{plugin_id}/enabled", dependencies=ADMIN)
 async def set_plugin_enabled(
     plugin_id: str, body: EnabledRequest, rt: RuntimeDep
 ) -> dict[str, bool]:
@@ -189,7 +192,7 @@ class SidebarRequest(BaseModel):
     shown: bool
 
 
-@router.put("/plugins/{plugin_id}/sidebar")
+@router.put("/plugins/{plugin_id}/sidebar", dependencies=ADMIN)
 async def set_plugin_in_sidebar(
     plugin_id: str, body: SidebarRequest, rt: RuntimeDep
 ) -> dict[str, bool]:
@@ -527,7 +530,7 @@ async def list_activity(
     host: str = "",
 ) -> dict[str, Any]:
     """What was done to hosts. Newest first; pass the last ``id`` as ``before`` for the
-    next page. ``host`` is a host's id. Client addresses need read-write."""
+    next page. ``host`` is a host's id. Client addresses need operator."""
     rows = await rt.activity.entries(
         limit=limit,
         before=before,
@@ -554,10 +557,10 @@ async def list_audit(
     """Changes to Majakka, and sign-ins. Newest first; pass the last ``id`` as ``before``
     for the next page.
 
-    Needs read-write: entries show usernames, addresses and failed sign-ins.
+    Needs administrator: entries show usernames, addresses and failed sign-ins.
     """
-    if principal.role_for() < Role.READ_WRITE:
-        raise HTTPException(403, f"{Role.READ_WRITE.label} access required")
+    if not principal.can_administer():
+        raise HTTPException(403, f"{Role.ADMINISTRATOR.label} access required")
     rows = await rt.audit.entries(limit=limit, before=before, area=area, search=q)
     return await _log_page(rt.audit, [_entry(r) for r in rows])
 

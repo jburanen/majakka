@@ -49,7 +49,7 @@
 <fieldset class="icon-chunk" id="icons">
 <legend>Icons</legend>
 <p class="help hint">Import SVG or PNG icons that anyone can choose wherever an icon is asked for, such as for links and plugins, by the name shown when you point at one.
-  {%- if principal.can_write() %} Deleting one that is in use brings back the usual icon wherever it was.{% endif %}</p>
+  {%- if principal.can_administer() %} Deleting one that is in use brings back the usual icon wherever it was.{% endif %}</p>
 <form method="post" action="/settings/general/icons" enctype="multipart/form-data" class="icon-add">
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <div class="setting">
@@ -76,7 +76,7 @@
     <span class="link-icon my-icon{% if i.mono %} mono{% endif %}" role="img" aria-label="my-{{ name }}"
       {%- if i.mono %} style="--icon: url('/icons/my/{{ name }}.svg?v={{ i.version }}')"{% endif %}>
       {%- if not i.mono %}<img src="/icons/my/{{ name }}.svg?v={{ i.version }}" alt="">{% endif %}</span>
-    {%- if principal.can_write() %}
+    {%- if principal.can_administer() %}
     <form method="post" action="/settings/general/icons/{{ name }}/delete" data-confirm="Delete the icon my-{{ name }}? Wherever it is used, the usual icon is shown again.">
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <button type="submit" class="icon-button my-icon-delete" title="Delete my-{{ name }}" aria-label="Delete my-{{ name }}">{{ icon('delete') }}</button>

@@ -538,7 +538,14 @@ def test_hosts_that_stop_answering_are_events(client: TestClient) -> None:
 
 # ------------------------------------------------------------------ the plugin API
 def test_plugins_declare_their_events_and_notifiers() -> None:
-    base = {"author": "Someone", "icon": ICON, "version": "1", "id": "demo", "long_name": "Demo"}
+    base: dict[str, Any] = {
+        "author": "Someone",
+        "icon": ICON,
+        "version": "1",
+        "id": "demo",
+        "long_name": "Demo",
+    }
+    base["capabilities"] = ["dns"]
     PluginManifest(
         **base,
         short_name="demo",

@@ -65,13 +65,15 @@
 
     <fieldset class="fields">
       <legend>Role mapping</legend>
-      <p class="help hint">One group per line. A user in groups for both roles gets <strong>read-write</strong>
-        (the higher role wins). Users in neither cannot sign in.
+      <p class="help hint">One group per line. A user in groups for several roles gets the highest:
+        <strong>administrator</strong>, then <strong>operator</strong>, then <strong>read-only</strong>. Users in none cannot sign in.
         {% if spec.type.value == 'ldap' %}Use the group's name (CN) or full DN.{% endif %}</p>
       <div class="field lines"><label for="f-ro">Read-only groups</label>
         <textarea id="f-ro" name="read_only_groups" rows="3">{{ mapping.read_only_groups | join('\n') }}</textarea></div>
-      <div class="field lines"><label for="f-rw">Read-write groups</label>
-        <textarea id="f-rw" name="read_write_groups" rows="3">{{ mapping.read_write_groups | join('\n') }}</textarea></div>
+      <div class="field lines"><label for="f-op">Operator groups</label>
+        <textarea id="f-op" name="operator_groups" rows="3">{{ mapping.operator_groups | join('\n') }}</textarea></div>
+      <div class="field lines"><label for="f-rw">Administrator groups</label>
+        <textarea id="f-rw" name="administrator_groups" rows="3">{{ mapping.administrator_groups | join('\n') }}</textarea></div>
     </fieldset>
 
     {% if spec.type.value == 'ldap' %}

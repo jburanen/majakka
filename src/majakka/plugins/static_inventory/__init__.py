@@ -13,7 +13,7 @@ from typing import Any
 import yaml
 
 from majakka.core.models import Host
-from majakka.core.plugins import Plugin, PluginManifest, PluginTier
+from majakka.core.plugins import Capability, Plugin, PluginManifest, PluginTier
 
 # Values of "kind" from before 0.1.8. "kind" itself is what "os_type" was before 0.1.11.
 OLD_KINDS = {"host", "hypervisor", "appliance", "container_host", "service"}
@@ -25,8 +25,9 @@ class StaticInventoryPlugin(Plugin):
         short_name="inventory-file",
         long_name="Static inventory",
         icon='<path d="M5 4h14v16H5zM9 9h.01M12 9h4M9 12.5h.01M12 12.5h4M9 16h.01M12 16h4"/>',
-        version="0.1.6",
+        version="0.1.7",
         author="Majakka contributors",
+        capabilities=[Capability.MAJAKKA_HOSTS],
         source_url="https://github.com/jburanen/majakka/tree/main/src/majakka/plugins/static_inventory",
         description="Optional: extra, read-only hosts from a YAML file.",
         tier=PluginTier.CORE,

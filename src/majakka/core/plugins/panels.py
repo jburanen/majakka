@@ -84,6 +84,10 @@ class PanelSpec(_Strict):
     refresh_seconds: int | None = Field(default=None, ge=5)
     # Every action a button in this panel may trigger, from PluginManifest.actions.
     actions: list[Id] = Field(default_factory=list)
+    # Since plugin API 8.0: only administrators can use its buttons and forms, and operators see
+    # what read-only users see. For a panel that changes the plugin for all users, such as one
+    # that calls ctx.save_settings().
+    admin_only: bool = False
     # What a user can set on their dashboard for this panel, such as which hosts it is
     # about. panel_view() gets the values in ``view``, as text, or else the defaults.
     settings: list[InputField] = Field(default_factory=list)
@@ -353,7 +357,7 @@ class Button(_Strict):
     # Sent back to panel_action(). The browser can change it: check it there.
     params: dict[str, str] = Field(default_factory=dict)
     # For one that turns something on or off, such as with the icon "power": how it is now. On is
-    # green, off is gray. Users without read-write access see this too.
+    # green, off is gray. Read-only users see this too.
     on: bool | None = None
     disabled: bool = False  # it is there, but cannot be pressed: say why in the label
     # In the theme colour, for the one thing to do next, such as going to a setup. Not with danger
@@ -379,7 +383,7 @@ class Button(_Strict):
 
 class Stats(_Strict):
     """Headline numbers, side by side, and buttons to their right, such as those that change
-    what the numbers count. Only read-write users see the buttons."""
+    what the numbers count. Only operators and administrators see the buttons."""
 
     type: Literal["stats"] = "stats"
     items: list[Stat] = Field(min_length=1)
@@ -412,13 +416,13 @@ class Table(_Strict):
     # ["Major", "Minor"]}. Each group has a line on each side, and its title centred above its
     # columns. Put the columns of a group next to each other.
     groups: dict[str, list[str]] = Field(default_factory=dict)
-    # A Button in a row is about that row. Users without read-write access do not see it.
+    # A Button in a row is about that row. Read-only users do not see it.
     rows: Sequence[Sequence[Cell | Links | Button | str | int | float | datetime | None]]
     empty: str = "Nothing to show."
     search: bool = False  # a search box, for the text in all columns
     # Buttons about the whole table, such as one that reads it again, next to the search box.
-    # One with ``last`` says when that was, in the browser's time zone, next to it. Users
-    # without read-write access see that time, but not the button.
+    # One with ``last`` says when that was, in the browser's time zone, next to it.
+    # Read-only users see that time, but not the button.
     tools: list[Button] = Field(default_factory=list)
     # A short hint after the search box and the tools, such as how long the rows are kept.
     note: str = Field(default="", max_length=200)
@@ -428,7 +432,7 @@ class Table(_Strict):
     favorites: bool = False
     page_size: int | None = Field(default=None, ge=1, le=500)  # None = all on one page
     # Buttons for the rows a user ticked. panel_action() gets the keys of those rows as
-    # params["selected"], one per line. Users without read-write access see none of it.
+    # params["selected"], one per line. Read-only users see none of it.
     select: list[Button] = Field(default_factory=list)
     keys: Sequence[str] | None = None  # for select: what each row stands for
     picks: list[Pick] = Field(default_factory=list)  # to select certain rows at once
@@ -607,7 +611,7 @@ class Diagram(_Strict):
 
 
 class Buttons(_Strict):
-    """Only users who may make changes (read-write) see these."""
+    """Only users who may make changes (operators and administrators) see these."""
 
     type: Literal["buttons"] = "buttons"
     items: list[Button] = Field(min_length=1)
@@ -647,9 +651,9 @@ class Filters(_Strict):
 class Form(_Strict):
     """Fields with a button. panel_action() gets the values as text, with "true" or
     "false" for BOOL, next to ``params``. Those that are hidden by ``when`` are left out. BOOL
-    fields at the end are next to the button. Only read-write users see it. A SECRET field is
-    empty each time, and its value is never logged: save it with ctx.save_setting_secret, and
-    never put it in a message."""
+    fields at the end are next to the button. Only operators and administrators see it. A SECRET
+    field is empty each time, and its value is never logged: save it with
+    ctx.save_setting_secret, and never put it in a message."""
 
     type: Literal["form"] = "form"
     fields: list[InputField] = Field(min_length=1)

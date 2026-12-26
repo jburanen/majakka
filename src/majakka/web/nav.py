@@ -43,7 +43,7 @@ Order = Mapping[str, list[str]]  # the key of a section -> the addresses in it
 class SettingsItem:
     label: str
     href: str  # this page and those below it belong to the section
-    role: Role = Role.READ_WRITE
+    role: Role = Role.ADMINISTRATOR
 
 
 @dataclass(frozen=True)
@@ -62,16 +62,21 @@ SETTINGS_NAV = (
             SettingsItem("Organization", "/settings/organization"),
         ),
     ),
-    SettingsGroup("Logging", (SettingsItem("Logs and jobs", "/settings/logging"),)),
-    SettingsGroup("Alerts", (SettingsItem("Notifications", "/settings/notifications"),)),
+    SettingsGroup(
+        "Logging",
+        (
+            SettingsItem("Logs and jobs", "/settings/logging"),
+            SettingsItem("Notifications", "/settings/notifications"),
+        ),
+    ),
     SettingsGroup(
         "Security",
         (
             SettingsItem("Authentication", "/settings/auth"),
-            SettingsItem("Domain accounts", "/settings/domain-accounts"),
+            SettingsItem("Host credentials", "/settings/domain-accounts", Role.OPERATOR),
+            SettingsItem("Reverse proxy", "/settings/proxy"),
         ),
     ),
-    SettingsGroup("Network", (SettingsItem("Reverse proxy", "/settings/proxy"),)),
 )
 ACCOUNT = "/account"
 # The same, for the settings of the signed-in user, opened from their name in the sidebar. Every
@@ -103,7 +108,7 @@ NAV = (
         "System",
         (
             NavItem("Plugins", "/plugins", "plugin"),
-            NavItem("Settings", "/settings", "settings", Role.READ_WRITE),
+            NavItem("Settings", "/settings", "settings", Role.OPERATOR),
         ),
     ),
 )
@@ -135,7 +140,9 @@ def nav_for(
             hidden=m.id in hidden,
         )
         for m in sorted(manifests, key=lambda m: m.long_name.lower())
-        if m.sidebar and principal.can_read(m.id) and (m.id not in hidden or principal.can_write())
+        if m.sidebar
+        and principal.can_read(m.id)
+        and (m.id not in hidden or principal.can_administer())
     )
     home = tuple(i for i in first.entries if i.href == HOME)
     rest_of_first = [

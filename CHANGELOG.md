@@ -10,6 +10,32 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.2.1] - 2026-12-25
+
+- **[core]** **Operators**, a new role for the day-to-day work: hosts and their logins, jobs, workflows, the activity
+  log, and the buttons and forms of plugins. They cannot change Majakka itself, or anything for all users: enabling,
+  disabling and setting up plugins, showing them in the sidebar, settings, login methods and users, and they
+  do not see the audit log or get notifications of failed sign-ins. Login methods have a list of groups for them.
+- **[core]** The read-write role is now called **administrator**. Users and mapped groups keep their access. In the API,
+  `GET /api/auth/me` says `administrator` instead of `read-write`, and changes to plugins need that role.
+- **[core]** **Plugins** page: click a capability to show only the plugins that have it, and again to show all, as with
+  tags on the Hosts page. It works together with the search. Descriptions are shown by default.
+- **[core]** Plugin API 8.0, a **breaking change**: plugins have to declare `PluginManifest.capabilities`, at least one
+  from a fixed list in [docs/plugins.md](docs/plugins.md#capabilities). `patching`, `majakka.notifier` and
+  `majakka.hosts` replace `patch_provider`, `notifier` and `inventory_source`, also in the API. Plugins for API 7 do not
+  load until they are updated.
+- **[modular:apt]** 0.3.26, **[modular:docker]** 0.1.15, **[modular:msft_dhcp]** 0.1.7, **[modular:msft_dns]** 0.1.13,
+  **[modular:msft_wu]** 0.1.4, **[modular:npm]** 0.1.1, **[modular:proxmox]** 0.1.14, **[modular:smtp]** 0.1.1,
+  **[modular:static_inventory]** 0.1.7: they declare their capabilities.
+- **[core]** Plugins can only publish the events that their manifest declares, and only in their own name: before, one
+  could send notifications as another plugin or as Majakka. `EventSpec.admin_only` is for events that only administrators
+  may get.
+- **[core]** Plugin API 8.0 also has `PanelSpec.admin_only`, for a panel with buttons and forms that only administrators can
+  use, such as one that saves the settings of the plugin.
+- **[core]** A shorter Settings menu: **Notifications** is under Logging, **Reverse proxy** is under Security, and
+  **Domain accounts** is now called **Host credentials**. Their addresses stay the same.
+- **[modular:namecheap]** 0.1.6: only administrators can change the credentials on the setup page. It declares its capability.
+
 ## [0.2.0] - 2026-12-25
 
 The v0.2 milestone: Notifications are complete. Its other items, workflows, the scheduler, health checks

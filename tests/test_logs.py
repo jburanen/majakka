@@ -66,7 +66,7 @@ def test_sign_ins_are_recorded(setup_client: TestClient) -> None:
     newest, logout, first, failed = _entries(c, area="auth")
     assert newest["action"] == "auth.login" and newest["actor"] == "admin"
     assert logout["action"] == "auth.logout" and logout["actor"] == "admin"
-    assert first["detail"] == {"role": "read-write"} and first["client"] == "testclient"
+    assert first["detail"] == {"role": "administrator"} and first["client"] == "testclient"
     # The name typed at a failed sign-in is unproven, so it is not the actor.
     assert (failed["actor"], failed["subject"]) == ("anonymous", "mallory")
     assert failed["outcome"] == "failure"
@@ -77,7 +77,7 @@ def test_account_changes_name_the_user_and_hide_passwords(client: TestClient) ->
     c = client
     new = {"username": "bob", "password": "bob-password-123", "role": "read-only"}
     _post(c, "/settings/auth/users", "/settings/auth", new)
-    change = {"role": "read-write", "password": "new-password-456"}
+    change = {"role": "administrator", "password": "new-password-456"}
     _post(c, "/settings/auth/users/bob", "/settings/auth/users/bob", change)
     _post(c, "/settings/auth/users/bob/delete", "/settings/auth", {})
     deleted, updated, created = _entries(c, q="bob")
@@ -87,7 +87,7 @@ def test_account_changes_name_the_user_and_hide_passwords(client: TestClient) ->
         "user.add",
     ]
     assert {e["actor"] for e in (deleted, updated, created)} == {"admin"}
-    assert updated["detail"] == {"password": "changed", "role": "read-write"}
+    assert updated["detail"] == {"password": "changed", "role": "administrator"}
     assert "password-" not in str([updated, created])
 
 
@@ -104,14 +104,14 @@ def test_login_method_changes_never_show_secrets(client: TestClient) -> None:
                 enabled=True,
                 config={"discovery_url": "https://idp.example.lan/x", "client_id": "majakka"},
                 new_secrets={"client_secret": secret},
-                mapping=RoleMapping(read_write_groups=["lab-admins"]),
+                mapping=RoleMapping(administrator_groups=["lab-admins"]),
             )
         )
 
     rec = save(None, "first-secret")
     save(rec.id, "second-secret")
     updated, created = _entries(c, area="provider")
-    assert created["detail"]["read_write_groups"] == ["lab-admins"]
+    assert created["detail"]["administrator_groups"] == ["lab-admins"]
     assert updated["detail"]["changed_settings"] == ["client_secret"]
     assert "-secret" not in str([created, updated])
     assert updated["actor"] == "system"  # not made through a request
@@ -281,7 +281,7 @@ def test_activity_has_its_own_retention(client: TestClient) -> None:
     assert entry["subject"] == "Activity log retention (days)"
 
 
-def test_page_needs_read_write(reader_client: TestClient) -> None:
+def test_page_needs_administrator(reader_client: TestClient) -> None:
     c = reader_client
     assert c.get("/api/audit").status_code == 403
     assert c.post("/settings/logging", data={"audit_days": "1"}).status_code == 403

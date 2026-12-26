@@ -36,8 +36,8 @@ async def save_sidebar(request: Request, principal: Reader) -> Response:
         raise HTTPException(400, "the order is not valid") from exc
     switch = rt.plugin_switch
     plugins = {f"/plugins/{m.id}": m.id for m in switch.loaded() if m.sidebar}
-    if shown.keys() & plugins.keys() and not principal.can_write():
-        raise HTTPException(403, "only read-write users can show or hide plugins")
+    if shown.keys() & plugins.keys() and not principal.can_administer():
+        raise HTTPException(403, "only administrators can show or hide plugins")
     async with rt.db.session() as s:
         rec = await s.get(SidebarRecord, principal.key)
         if wanted:

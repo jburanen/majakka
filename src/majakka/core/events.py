@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import defaultdict
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterable
 
 from majakka.core.models import Event
 from majakka.log import get_logger
@@ -39,11 +39,14 @@ class EventBus:
 
 
 class PluginEvents(EventBus):
-    """The bus as one plugin gets it: its subscriptions end when it is disabled."""
+    """The bus as one plugin gets it: its subscriptions end when it is disabled, and it can only
+    publish the events that its manifest declares, in its own name."""
 
-    def __init__(self, bus: EventBus) -> None:
+    def __init__(self, bus: EventBus, plugin_id: str) -> None:
         super().__init__()
         self._bus = bus
+        self._plugin_id = plugin_id
+        self._declared: frozenset[str] = frozenset()
         self._mine: list[tuple[str, Handler]] = []
 
     def subscribe(self, prefix: str, handler: Handler) -> None:
@@ -54,8 +57,18 @@ class PluginEvents(EventBus):
         self._mine.remove((prefix, handler))
         self._bus.unsubscribe(prefix, handler)
 
+    def declare(self, types: Iterable[str]) -> None:
+        """The types in PluginManifest.events: called by the loader, before setup()."""
+        self._declared = frozenset(types)
+
     async def publish(self, event: Event) -> None:
-        await self._bus.publish(event)
+        """Raises ValueError for an event that the manifest does not declare."""
+        if event.type not in self._declared:
+            raise ValueError(f"{event.type!r} is not in PluginManifest.events")
+        # Rules choose events by where they come from, so a plugin cannot name another one.
+        data = {k: v for k, v in event.data.items() if k != "plugins"}
+        own = event.model_copy(update={"source": self._plugin_id, "data": data})
+        await self._bus.publish(own)
 
     def close(self) -> None:
         for prefix, handler in list(self._mine):

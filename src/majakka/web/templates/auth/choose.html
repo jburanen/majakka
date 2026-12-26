@@ -10,8 +10,8 @@
 {% if not spec %}
 <div class="page-head"><h1>How should people sign in?</h1></div>
 <section class="card">
-  <p>People use the accounts they already have, and their groups decide who gets <em>read-only</em> or
-    <em>read-write</em> access.</p>
+  <p>People use the accounts they already have, and their groups decide who is
+    <em>read-only</em>, an <em>operator</em> or an <em>administrator</em>.</p>
   <div class="choices">
     {% for s in specs %}
     <div class="choice {% if not s.available %}disabled{% endif %}">

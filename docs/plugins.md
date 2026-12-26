@@ -1,13 +1,12 @@
 # Writing plugins
 
 A plugin is a subclass of `majakka.core.plugins.Plugin`. It has a `manifest`
-and implements one or more **capability** protocols. Core finds out what a
-plugin can do with structural `isinstance` checks, so there is nothing to
+that says what it is, with the [capabilities](#capabilities) it has. There is nothing to
 register beyond the plugin itself.
 
 ```python
 from majakka.core.models import Host, PendingUpdate, PatchOptions, PatchResult
-from majakka.core.plugins import ActionSpec, Plugin, PluginManifest, PluginTier
+from majakka.core.plugins import ActionSpec, Capability, Plugin, PluginManifest, PluginTier
 
 
 class MyPlugin(Plugin):
@@ -17,10 +16,11 @@ class MyPlugin(Plugin):
         long_name="My plugin",  # everywhere else; may be the same
         icon='<path d="M4 12h16M12 4v16"/>',  # see "The icon"
         version="0.1.0",
+        capabilities=[Capability.PATCHING],  # required, see "Capabilities"
         author="Your name",  # required, shown on the Plugins page
         source_url="https://github.com/example/my-plugin",  # optional, see "README and source"
         tier=PluginTier.MODULAR,  # CORE is only for plugins that ship with Majakka
-        api_version="7.5",  # PLUGIN_API_VERSION this was written for
+        api_version="8.0",  # PLUGIN_API_VERSION this was written for
         requires=[],  # other plugin ids that must load first
         uses_hosts=True,  # only if it works with hosts
         default_tag="my-tag",  # optional, see "Using hosts"
@@ -41,7 +41,7 @@ class MyPlugin(Plugin):
     # Actions that workflows can use: only if the manifest has some
     async def run_action(self, action, host, inputs) -> ActionResult: ...
 
-    # PatchProvider capability
+    # PatchProvider, for Capability.PATCHING
     async def supports(self, host: Host) -> bool: ...
     async def check(self, host: Host) -> list[PendingUpdate]: ...
     async def apply(self, host: Host, options: PatchOptions) -> PatchResult: ...
@@ -66,6 +66,44 @@ the Plugins page.
 - The same `default_tag` is fine. Both then claim the same hosts, so if both are enabled,
   both work on them.
 - Workflows refer to plugins by id. Those that use the other plugin need to be edited.
+
+## Capabilities
+
+`PluginManifest.capabilities` says what the plugin is for (since plugin API 8.0). It is required: name at least one, and
+all that fit. Users see them on the Plugins page, and click one to show only the plugins that have it too.
+
+| Capability | `Capability.` | For a plugin that | It implements |
+|---|---|---|---|
+| `patching` | `PATCHING` | finds and installs updates on hosts | `PatchProvider` |
+| `dhcp` | `DHCP` | manages DHCP servers, scopes or reservations |  |
+| `dns` | `DNS` | manages DNS zones or records, also at a registrar |  |
+| `proxy` | `PROXY` | manages proxies and reverse proxies |  |
+| `virtualization` | `VIRTUALIZATION` | manages hypervisors and virtual machines |  |
+| `containers` | `CONTAINERS` | manages containers |  |
+| `web server` | `WEB_SERVER` | manages web servers and the sites on them |  |
+| `networking` | `NETWORKING` | manages switches, routers or other parts of the network |  |
+| `backup` | `BACKUP` | makes, checks or restores backups |  |
+| `authentication` | `AUTHENTICATION` | manages directories or identity providers, not sign-in to Majakka |  |
+| `monitoring` | `MONITORING` | checks the health or state of systems, also through `HealthChecker` |  |
+| `storage` | `STORAGE` | manages storage, such as a NAS, pools or shares |  |
+| `firewall` | `FIREWALL` | manages firewalls and their rules |  |
+| `secrets` | `SECRETS` | manages or reads password and secret stores |  |
+| `home automation` | `HOME_AUTOMATION` | manages smart home systems |  |
+| `source control` | `SOURCE_CONTROL` | manages code repositories and their hosts |  |
+| `certificates` | `CERTIFICATES` | manages TLS certificates, or watches when they expire |  |
+| `majakka.auth` | `MAJAKKA_AUTH` | adds ways to sign in to Majakka | nothing yet, see below |
+| `majakka.notifier` | `MAJAKKA_NOTIFIER` | delivers Majakka's notifications, see [Notifiers](#notifiers) | `Notifier` |
+| `majakka.hosts` | `MAJAKKA_HOSTS` | adds hosts to Majakka's inventory | `InventorySource` |
+
+Those that start with `majakka.` add something to Majakka itself. Majakka calls the plugin through the protocol in the last column.
+A plugin that declares such a capability without implementing its protocol does not load, and neither does one that
+implements the protocol without declaring it.
+
+`majakka.auth` is reserved: login methods are part of core, and there is no protocol for plugins to add one yet.
+Majakka does not use `HealthChecker` until the health-check framework is there, so `monitoring` does not require it.
+
+The list is fixed, so that plugins for the same thing have the same name for it. If none fits, propose another one: it is
+added to `core/plugins/capabilities.py`, and to this table.
 
 ## The settings page
 
@@ -109,7 +147,8 @@ Majakka draws the fields, checks the input, saves it and logs changes in the aud
 under [OS types](#os-types), without SSH keys and `when`. A setting without a value or default is left out of
 `ctx.settings()`. Call it each time you need it, since users can change settings at any moment. In the API they are at
 `PUT /api/plugins/<id>/settings`. To change some of them from a page of the plugin, such as a setup, use
-`await self.ctx.save_settings({"username": "..."})`: the others stay as they are.
+`await self.ctx.save_settings({"username": "..."})`: the others stay as they are. Give that panel
+`admin_only=True`, since only administrators may change settings.
 
 ### Secret settings
 
@@ -552,13 +591,13 @@ await self.ctx.events.publish(
 ```
 
 `EventSpec` also has `urgency` (`Urgency.INFO`, `WARNING` or `CRITICAL`), a `description` and `writers_only`,
-for events that only users who can change things may get. Events that no rule or user asked for cost nothing.
+for events that only operators and administrators may get, or `admin_only`, for administrators alone. Events that no rule or user asked for cost nothing.
 
 ### Notifiers
 
 A notifier delivers notifications: by email, to a chat, as a push message. It implements `Notifier` and declares
 `PluginManifest.notifier`. Core hands it a `Notification` (title, body, urgency, link as a full address) and the
-addresses to deliver to:
+addresses to deliver to. Its capabilities include `majakka.notifier`:
 
 ```python
 class ChatPlugin(Plugin):
@@ -581,8 +620,11 @@ Send through `ctx.transports`: email with `send_mail()`, which checks the server
 [Email (SMTP) plugin](../src/majakka/plugins/smtp/README.md) does this, with a `TEXT` setting of `lines=6` for the
 certificate: a box of lines that keeps the line breaks.
 
+A plugin can only publish the events in its manifest: any other raises `ValueError`. Majakka sets the `source` to the
+plugin itself, whatever the event says, so no plugin can publish in the name of another one or of Majakka.
+
 Users and rules choose the plugins they want events from. A job counts for the plugins whose actions it ran, and an
-event a plugin publishes for that plugin: to say otherwise, put the ids in `data["plugins"]`. Users can also take only
+event a plugin publishes for that plugin. Users can also take only
 the events they caused: put the username of whoever did in `data["by"]`, or leave it out if no one did, and the event
 goes to them either way.
 
@@ -696,7 +738,7 @@ sorts them: the plugin does nothing else.
 
 **Tools of a table:** `tools=[Button(action="read", label="Read again", icon="refresh", last=read_at)]` puts buttons
 about the whole table next to its search box. One with `last` says when, in the browser's time zone, next to it:
-"Refreshed 90 minutes ago, at" and the time, for a button with the icon `refresh`. Users without read-write access see the time, but not
+"Refreshed 90 minutes ago, at" and the time, for a button with the icon `refresh`. Read-only users see the time, but not
 the button.
 
 **Note of a table:** `note="Kept for 30 days."` shows a short hint after the search box and the tools, up to 200
@@ -859,8 +901,10 @@ change: see `core/plugins/panels.py`.
 
 - `panel()` runs every time someone's dashboard loads the panel, with a 10
   second limit. Return data you already have instead of contacting hosts.
-- Only read-write users see buttons and can trigger actions. Each press goes in
+- Only operators and administrators see buttons and can trigger actions. Each press goes in
   the activity log, with the names of its `params` but not their values.
+- `PanelSpec(admin_only=True)` keeps the buttons and forms of a panel for administrators. Use it for a
+  panel that changes the plugin for all users, such as a setup that calls `ctx.save_settings()`.
 - `params` comes from the browser, so check it before use.
 - `panel_action()` has a 30 second limit. Start longer work in the background.
 - If a panel fails, only that panel shows an error.

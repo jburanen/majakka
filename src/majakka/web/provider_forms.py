@@ -222,7 +222,8 @@ async def handle_provider_post(
     enabled = "enabled" in form
     mapping = RoleMapping(
         read_only_groups=lines(str(form.get("read_only_groups", ""))),
-        read_write_groups=lines(str(form.get("read_write_groups", ""))),
+        operator_groups=lines(str(form.get("operator_groups", ""))),
+        administrator_groups=lines(str(form.get("administrator_groups", ""))),
     )
     config, new_secrets = parse_form(spec.config_model, form)
     again: dict[str, Any] = {
