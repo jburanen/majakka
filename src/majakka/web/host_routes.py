@@ -193,13 +193,23 @@ async def _save(request: Request, host: Host | None) -> Response:
 
 
 @router.get("/hosts/new", response_class=HTMLResponse)
-async def new_host(request: Request, _: Writer) -> Response:
+async def new_host(
+    request: Request,
+    _: Writer,
+    name: str = "",
+    address: str = "",
+    os_type: str = LINUX.id,
+    tags: str = "",
+) -> Response:
+    """A link can fill in the form, such as that of a plugin that found a system that is not a host
+    yet. Nothing is saved before the user does."""
+    known = os_type in _rt(request).inventory.os_types.all()
     values = {
-        "name": "",
-        "address": "",
-        "os_type": LINUX.id,
+        "name": name[:128],
+        "address": address[:253],
+        "os_type": os_type if known else LINUX.id,
         "ping": "yes",
-        "tags": "",
+        "tags": tags[:1000],
         "location": "",
         "window": NO_WINDOW,
     }

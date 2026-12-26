@@ -122,8 +122,6 @@ items are complete. Until then, changes are released as 0.3.x.
 ### v0.4: Core Plugins
 
 - 📋 | core | Plugins advertising backup capability should offer enrichment to indicate that host has a backup regime in place and make invoking that backup a task available to future workflows
-- 🚧 | core | Proxmox: VE API inventory source (nodes, VMs, LXCs), snapshot-before-patch hook for host entries who are also guests on proxmox. Treat the snapshot hook as a backup hook for the purposes of the backup capability enrichment (so far: see and start, stop and restart guests, storage, networking)
-- 🚧 | core | Docker: Add button/job to relocate a project to the host's perferred storage location
 - 📋 | core | Nginx: Manage sites, Lets Encrypt cert creation, ip-based and basic auth access lists.
 - 📋 | core | Restic: List and manage snaps, show schedule, trigger manual backup, show last successful/failed
 - 📋 | core | Oxidized: List and manage nodes and templates, show last success/fail per node, reload list, fetch/display/diff revisions

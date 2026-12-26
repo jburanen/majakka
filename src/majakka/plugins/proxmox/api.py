@@ -16,9 +16,10 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 
 USER = "majakka@pve"  # for the API only: it has no password
 ROLE = "Majakka"
-# See everything, start and stop guests, and change the disc in their CD drives. Nothing else.
+# See everything, start and stop guests, change the disc in their CD drives, and make and delete
+# snapshots. Nothing else: it cannot roll back to one.
 # Without SDN.Audit, the API leaves out bridges, and does not say so.
-PRIVILEGES = "Datastore.Audit SDN.Audit Sys.Audit VM.Audit VM.Config.CDROM VM.PowerMgmt"
+PRIVILEGES = "Datastore.Audit SDN.Audit Sys.Audit VM.Audit VM.Config.CDROM VM.PowerMgmt VM.Snapshot"
 # To ask the QEMU guest agent for the addresses of a guest. Proxmox VE 9 has the first, and
 # Proxmox VE 8 only the second.
 AGENT_PRIVILEGES = ("VM.GuestAgent.Audit", "VM.Monitor")
@@ -125,6 +126,8 @@ class Setup(BaseModel):
     agent: bool = False  # whether the QEMU guest agent is turned on
     sockets: int = 0  # of a virtual machine; 0 = not known
     cores: int = 0  # in each socket
+    fixed: list[str] = []  # addresses that Proxmox VE gives it, also if it does not run
+    os: str = ""  # as Proxmox VE names it, such as l26, win11 or debian
     addresses: list[str] = []  # that the guest has now, as the agent or Proxmox VE says
 
 
@@ -143,12 +146,29 @@ class Image(BaseModel):
         return self.volid.partition(":")[0]
 
 
+# Those that Majakka made before updates: only these are deleted again. Others that it made, for a
+# job or workflow, have another name.
+AUTOMATIC = re.compile(r"majakka-\d{8}-\d{6}")
+
+
+def snapshot_name(now: datetime, automatic: bool) -> str:
+    return f"majakka-{'' if automatic else 'manual-'}{now:%Y%m%d-%H%M%S}"
+
+
 IMAGE = re.compile(r"[A-Za-z][\w.-]*:iso/[^\s,;=]+")
 STORAGE = re.compile(r"[A-Za-z][\w.-]*")
 
 
 def _number(text: str) -> int:
     return int(text) if text.isdecimal() else 0
+
+
+def _fixed(parts: Mapping[str, str]) -> list[str]:
+    """The IPv4 address in ip=192.0.2.5/24. Not in ip=dhcp."""
+    try:
+        return [str(ipaddress.IPv4Interface(parts["ip"]).ip)]
+    except (KeyError, ValueError):
+        return []
 
 
 def setup_of(config: Mapping[str, Any]) -> Setup:
@@ -160,6 +180,9 @@ def setup_of(config: Mapping[str, Any]) -> Setup:
         parts = dict(v.partition("=")[::2] for v in values)
         if re.fullmatch(r"net\d+", key) and parts.get("bridge"):
             found.nics.append(Nic(bridge=parts["bridge"], vlan=parts.get("tag", "")))
+            found.fixed += _fixed(parts)
+        elif re.fullmatch(r"ipconfig\d+", key):  # for cloud-init
+            found.fixed += _fixed(parts)
         elif re.fullmatch(r"(ide|sata|scsi)\d+", key) and parts.get("media") == "cdrom":
             disc = first.removeprefix("file=")
             found.cd_drives[key] = disc
@@ -169,6 +192,8 @@ def setup_of(config: Mapping[str, Any]) -> Setup:
                 found.iso = ", ".join(filter(None, (found.iso, name)))
         elif key == "agent":  # such as "1", or "enabled=1,fstrim_cloned_disks=1"
             found.agent = "1" in (first, parts.get("enabled"))
+        elif key == "ostype":
+            found.os = first
         elif key in ("sockets", "cores"):
             setattr(found, key, _number(first))
     if found.cores and not found.sockets:
@@ -367,7 +392,32 @@ class Api:
     async def power(self, node: str, guest: Guest, verb: str) -> None:
         """Start, shutdown, stop or reboot a guest, and wait until that is done."""
         path = f"/nodes/{node}/{guest.kind}/{guest.vmid}/status/{verb}"
-        task = str(await self._call("POST", path, data={}))
+        await self._wait(node, await self._call("POST", path, data={}))
+
+    async def can_snapshot(self, node: str, guest: Guest) -> bool:
+        """Not with every type of storage."""
+        path = f"/nodes/{node}/{guest.kind}/{guest.vmid}/feature?feature=snapshot"
+        found = await self.get(path)
+        return isinstance(found, dict) and str(found.get("hasFeature") or "0") != "0"
+
+    async def snapshot(self, node: str, guest: Guest, name: str, description: str) -> None:
+        """Of its disks, without its memory. Waits until it is there."""
+        path = f"/nodes/{node}/{guest.kind}/{guest.vmid}/snapshot"
+        data = {"snapname": name, "description": description}
+        await self._wait(node, await self._call("POST", path, data=data))
+
+    async def delete_old_snapshots(self, node: str, guest: Guest, keep: int) -> int:
+        """Of those that Majakka made before updates, keep the newest. Returns how many went."""
+        path = f"/nodes/{node}/{guest.kind}/{guest.vmid}/snapshot"
+        names = [str(s.get("name", "")) for s in await self.get(path)]
+        old = sorted((n for n in names if AUTOMATIC.fullmatch(n)), reverse=True)[keep:]
+        for name in old:
+            await self._wait(node, await self._call("DELETE", f"{path}/{name}"))
+        return len(old)
+
+    async def _wait(self, node: str, started: Any) -> None:
+        """Until a task is done. Raises ApiError if it failed."""
+        task = str(started)
         # It becomes a part of the next path.
         if not re.fullmatch(r"UPID:[\w:.@!-]+", task, re.ASCII):
             raise ApiError("Proxmox VE did not say which task it started.")

@@ -116,6 +116,22 @@
     return field;
   };
 
+  // Whether to back up the hosts before updates: at first as the settings of the plugins say.
+  const makeBackup = (chosen) => {
+    const el = html("div", "field");
+    const label = html("label", "", "Backup before the updates, such as a snapshot");
+    const input = html("select");
+    input.id = label.htmlFor = `w-${++ids}`;
+    input.append(
+      new Option(`As in the plugin settings (now: ${data.backs_up ? "yes" : "no"})`, ""),
+      new Option("Yes", "yes"),
+      new Option("No", "no"),
+    );
+    input.value = chosen;
+    el.append(label, input, html("p", "help", "If it fails, nothing is installed on that host."));
+    return { el, get: () => input.value };
+  };
+
   // ---------------------------------------------------------------- filling in
   const isShown = (step, field) =>
     Object.entries(field.def.when).every(([name, value]) =>
@@ -197,6 +213,11 @@
         if (saved) field.set(saved.inputs?.[def.name]);
         step.fields.push(field);
         body.append(field.el);
+      }
+      // Without a plugin that can make backups, what was chosen before stays.
+      if (spec.patches && data.backs_up !== null) {
+        step.backup = makeBackup(saved?.backup ?? "");
+        body.append(step.backup.el);
       }
       if (body.children.length) li.append(body);
     }
@@ -282,7 +303,7 @@
 
   form.addEventListener("submit", () => {
     form.elements.steps.value = JSON.stringify(
-      inOrder().map(({ spec, saved, fields, hosts }) => {
+      inOrder().map(({ spec, saved, fields, hosts, backup }) => {
         if (!spec) return saved;
         const given = fields.filter((f) => !f.el.hidden && f.get() !== "").map((f) => [f.def.name, f.get()]);
         return {
@@ -290,6 +311,7 @@
           action: spec.short_name,
           hosts: hosts?.get() ?? [],
           inputs: Object.fromEntries(given),
+          backup: backup?.get() ?? saved?.backup ?? "",
         };
       }),
     );

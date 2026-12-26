@@ -1,8 +1,8 @@
 # Proxmox VE
 
 Shows the virtual machines, LXC containers, storage and networks of Proxmox VE, starts, stops
-and restarts guests, opens their consoles, and changes the ISO images in their CD drives. It uses the
-Proxmox VE API.
+and restarts guests, opens their consoles, changes the ISO images in their CD drives, and takes snapshots of
+them before updates. It uses the Proxmox VE API.
 
 ## What you need
 
@@ -27,7 +27,7 @@ Majakka signs in over SSH and creates with `pveum`:
 
 | What | Name | Why |
 |---|---|---|
-| Role | `Majakka` | `Datastore.Audit`, `SDN.Audit`, `Sys.Audit`, `VM.Audit`, `VM.Config.CDROM`, `VM.PowerMgmt`, and `VM.GuestAgent.Audit` (`VM.Monitor` before Proxmox VE 9): see everything, start and stop guests, change the disc in their CD drives, and ask their guest agents for their addresses |
+| Role | `Majakka` | `Datastore.Audit`, `SDN.Audit`, `Sys.Audit`, `VM.Audit`, `VM.Config.CDROM`, `VM.PowerMgmt`, `VM.Snapshot`, and `VM.GuestAgent.Audit` (`VM.Monitor` before Proxmox VE 9): see everything, start and stop guests, change the disc in their CD drives, make and delete snapshots (but not go back to one), and ask their guest agents for their addresses |
 | User | `majakka@pve` | Has that role on `/`. It has no password, so nobody can sign in with it |
 | API token | `majakka-<id of the host>` | What Majakka uses. Has the same role, and no more |
 
@@ -59,7 +59,7 @@ host on the Hosts page.
 |---|---|
 | Virtual machines, Containers | Rings with how many are running (green) and stopped (red) on the chosen host, without templates. Click a part to see only those guests in the table, and again to see all. With a part chosen in both rings, the table shows both |
 | Proxmox hosts | Click a host to choose it: the other panels on the same page are about that one, the first one at first. Version (the one on the Hosts page), uptime, and how many virtual machines and containers run on each host, such as 17 (of 27), and why it could not be read if that failed. Buttons refresh it, and create a new API token |
-| Virtual machines and containers | The guests of the chosen host. **State**: a green check is running, a red X is stopped, and a clock means that it is starting or stopping now. **CPUs** of a virtual machine are all of them, then sockets and cores, such as 12(2,6). **ISO** is a green disc if an ISO image or a CD is in its drive (point at it for the name), and a grey one if not: see below. **Agent** says whether the QEMU guest agent is turned on in a virtual machine. **IP address** is what a running guest has: virtual machines say it with their guest agent. **Network** (hidden at first) is what its network cards are on, with their VLAN. With buttons to open the console, and to start, shut down, restart and force stop each one. Or select several. **Force stop** is for guests that do not react: it is like pulling the plug |
+| Virtual machines and containers | The guests of the chosen host. **State**: a green check is running, a red X is stopped, and a clock means that it is starting or stopping now. **CPUs** of a virtual machine are all of them, then sockets and cores, such as 12(2,6). **ISO** is a green disc if an ISO image or a CD is in its drive (point at it for the name), and a grey one if not: see below. **Agent** says whether the QEMU guest agent is turned on in a virtual machine. **IP address** is what a running guest has: virtual machines say it with their guest agent. **Network** (hidden at first) is what its network cards are on, with their VLAN. **Majakka host** is the host in Majakka that a guest is, or a button to add it, see below. With buttons to open the console, and to start, shut down, restart and force stop each one. Or select several. **Force stop** is for guests that do not react: it is like pulling the plug |
 | Storage | The storage of the chosen host: a bar of how full it is, yellow from 75% and red from 95%, and how much is used of its size, in whole GB. Host, Type, Status and Shared are hidden columns |
 | Networking | The bridges, bonds and other interfaces of the chosen host, and the VMs and LXC containers with a network card on them. The buttons **Active** (on at first), **With IP** and **Assigned to VM** show only the interfaces that fit all of those that are on. Addresses, gateways and ports are hidden columns |
 
@@ -86,6 +86,23 @@ xterm.js for a container. It is the console of the web interface of Proxmox VE, 
 so your browser has to reach that, and it asks you to sign in there with your own account. Majakka's API token is not
 used for it.
 
+### Adding guests as hosts
+
+The plus in the row of a guest opens the form for a new host, with its name, address, OS type (Linux or Windows) and tags
+filled in. Check them and enter its login: nothing is saved before you do. Guests that are hosts already
+show the name of the host in place of the plus. Without an address, the name of the guest is filled in instead.
+
+Majakka finds out which host a guest is in this order. The names may differ:
+
+1. By address: one of the guest is that of the host, or what the name of the host has in DNS. The guest agent or Proxmox VE
+   says the addresses of a guest that runs. Otherwise those count that are set in Proxmox VE, for a container or with
+   cloud-init.
+2. Without any address of the guest: by what its name has in DNS.
+3. By name, if the addresses that are known do not say otherwise.
+
+If more than one host fits, it takes none. A virtual machine without a guest agent, with an address from DHCP and a name
+that DNS does not know, can only be found by name: install the guest agent in it. DNS is asked at most every ten minutes.
+
 ### ISO images
 
 A click on a green disc ejects the ISO image, after asking. A click on a grey one goes to a page with the ISO images on
@@ -103,7 +120,7 @@ In a cluster, each host only shows its own node. Add every node as a host to see
 
 ## Actions
 
-They run as jobs, and wait until Proxmox VE is done. All but `pve.connect` and `pve.images` can be steps in workflows.
+They run as jobs, and wait until Proxmox VE is done. All but `pve.connect`, `pve.images`, `pve.add_host` and `pve.backup` can be steps in workflows.
 
 | Action | What it does |
 |---|---|
@@ -112,18 +129,39 @@ They run as jobs, and wait until Proxmox VE is done. All but `pve.connect` and `
 | `pve.start` | Start guests |
 | `pve.stop` | Shut guests down, or stop them at once |
 | `pve.restart` | Shut guests down and start them again |
+| `pve.snapshot` | Take snapshots of guests. They are called `majakka-manual-` and the time, and Majakka does not delete them |
 | `pve.iso` | Put an ISO image in the CD drive of a virtual machine, such as `local:iso/debian-13.iso`, or eject it |
 | `pve.images` | Go to the ISO images that a virtual machine can use. Only for the button in the table |
+| `pve.add_host` | Go to the form for a new host, filled in for a guest. Only for the button in the table |
+| `pve.backup` | In the activity log: the snapshot that Majakka took before updates |
 
 A guest that does not shut down in time, usually because it has no guest agent and ignores the power
 button, keeps running, and the job says so.
+
+## Snapshots before updates
+
+Under **Plugins → Settings**, **Take a snapshot before installing updates** (off at first) makes Majakka take a snapshot
+of a guest before a job installs updates on it: packages, Windows updates, or new images of its containers. That is for
+guests that are hosts in Majakka too, on a Proxmox host that this plugin uses.
+
+- That is the usual choice. For each job you can choose otherwise, in the question of the button that installs updates, and
+  in each step of a workflow that does so.
+- It is of the disks, without the memory, and once for each job. The job says which one was taken. With a guest agent,
+  Proxmox VE has the guest write everything to its disks first.
+- If it fails, nothing is installed on that host.
+- A guest that cannot have snapshots, because of its storage, is updated without one, and the job says so.
+- They are called `majakka-` and the time in UTC. Majakka keeps the newest three, or as many as you set, and deletes its
+  older ones after a new one. It never deletes others, nor those of `pve.snapshot`.
+- To go back to one, use Proxmox VE.
+- Tokens that Majakka created before version 0.1.17 of this plugin lack the privilege for it, `VM.Snapshot`. The key in
+  the row of the host creates a new one.
 
 ## When a host restarts
 
 The plugin tells Majakka which virtual machines and containers run on a host. So Majakka can say what else stops when
 that host restarts, such as after updates: before a workflow runs, in the job, and under **Linked Items** in the settings
-of the host. If a guest is a host in Majakka too, what runs on it counts as well. Majakka recognizes it by its address,
-or else by its name. For the address, a virtual machine needs the QEMU guest agent.
+of the host. If a guest is a host in Majakka too, what runs on it counts as well. How Majakka
+recognizes it is under [Adding guests as hosts](#adding-guests-as-hosts).
 
 ## What it keeps
 

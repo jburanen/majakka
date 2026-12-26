@@ -15,6 +15,7 @@ import contextlib
 import uuid
 from collections import Counter
 from collections.abc import Callable, Coroutine, Iterable, Iterator
+from contextvars import ContextVar
 from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Any
@@ -31,11 +32,11 @@ from majakka.core.maintenance import Maintenance
 from majakka.core.models import Event, Host, PatchOptions
 from majakka.core.os_types import check
 from majakka.core.plugins.base import Plugin
-from majakka.core.plugins.capabilities import Capability, PatchProvider
+from majakka.core.plugins.capabilities import BackupProvider, Capability, PatchProvider
 from majakka.core.plugins.linked import Impact
 from majakka.core.plugins.manager import PluginManager
 from majakka.core.plugins.panels import ActionResult
-from majakka.core.workflows import StepSpec, Workflow
+from majakka.core.workflows import BackupChoice, StepSpec, Workflow
 from majakka.log import get_logger
 
 log = get_logger(__name__)
@@ -46,9 +47,13 @@ NO_PROVIDER = (
 )
 WORKFLOW_RUN = "workflow.run"  # JobRecord.kind of workflows
 PLUGIN_RUN = "plugin.run"  # JobRecord.kind of actions that plugins started
+BACKUP_TIMEOUT = 1800  # seconds for one backup before updates
 MAX_OUTPUT = 20_000  # characters kept per action and host
 INTERRUPTED = "Majakka restarted while it ran"
 Outcome = dict[str, Any]
+# What the user chose in the question of a button that installs updates, for the jobs that the
+# plugin then starts: see BackupChoice.
+backup_choice: ContextVar[BackupChoice] = ContextVar("backup_choice", default="")
 
 
 class JobStatus(StrEnum):
@@ -121,6 +126,8 @@ class JobEngine:
         self._sem = asyncio.Semaphore(max_concurrency)
         self._tasks: set[asyncio.Task[None]] = set()
         self._working: Counter[str] = Counter()  # plugin id -> running actions
+        # Job id -> the hosts that were backed up for it: once is enough for all of its steps.
+        self._backed_up: dict[str, set[str]] = {}
         # Called when busy() or working() may have changed.
         self.on_busy_change: Callable[[], None] = lambda: None
 
@@ -177,7 +184,13 @@ class JobEngine:
         checked = check(spec.inputs, spec.name, inputs or {}, [])
         if checked.errors:
             raise ValueError(" ".join(checked.errors))
-        step = StepSpec(plugin=plugin_id, action=action, hosts=host_ids, inputs=checked.settings)
+        step = StepSpec(
+            plugin=plugin_id,
+            action=action,
+            hosts=host_ids,
+            inputs=checked.settings,
+            backup=backup_choice.get() if spec.patches else "",
+        )
         actor = current_actor()
         params = {"title": spec.name, "hosts": host_ids, "steps": [step.model_dump()]}
         job_id = await self._create(PLUGIN_RUN, params, actor)
@@ -257,6 +270,61 @@ class JobEngine:
         self._tasks.discard(task)
         self.on_busy_change()
 
+    # ------------------------------------------------------------------ backups
+    def backs_up(self) -> bool | None:
+        """Whether hosts are backed up before updates if the user does not choose otherwise, or None
+        if no plugin with hosts can."""
+        found = [
+            plugin.backs_up_before_updates()
+            for plugin_id, loaded in self._plugins.plugins.items()
+            if isinstance(plugin := loaded.instance, BackupProvider)
+            and self._host_use.hosts_for(plugin_id)
+        ]
+        return any(found) if found else None
+
+    async def _back_up(self, job_id: str, host: Host, choice: BackupChoice) -> str:
+        """Before updates: a backup by each plugin that makes them of this host, such as a snapshot
+        of the virtual machine that it is. Returns what to say about it. Raises _NotPossible if one
+        failed: then nothing is to be installed."""
+        done = self._backed_up.setdefault(job_id, set())
+        if host.id in done or choice == "no" or (not choice and not self.backs_up()):
+            return ""
+        notes: list[str] = []
+        for place, known in await self._impact.places_of(host):
+            plugin, item = self._plugins.get(known.plugin_id), known.item.id
+            if not isinstance(plugin, BackupProvider):
+                continue
+            if not choice and not plugin.backs_up_before_updates():
+                continue
+            manifest = self._plugins.plugins[known.plugin_id].instance.manifest
+            try:
+                with self._work(known.plugin_id):
+                    async with asyncio.timeout(BACKUP_TIMEOUT):
+                        result = await plugin.back_up(place, item)
+                ok, message = result.ok, result.message
+            except TimeoutError:
+                ok, message = False, "It took too long."
+            except Exception as exc:  # noqa: BLE001 - a reason not to install anything
+                ok, message = False, repr(exc)
+            await self._activity.record(
+                manifest.log_name("backup"),
+                place,
+                job=job_id,
+                success=ok,
+                detail={"of": host.name, "result": message[:300]},
+            )
+            if not ok:
+                raise _NotPossible(
+                    f"Nothing was installed, as {manifest.long_name} could not make a backup "
+                    f"first: {message}"
+                )
+            notes.append(message)
+        if notes:
+            done.add(host.id)
+        elif choice == "yes":
+            return f"No backup was made: no plugin that makes them knows what {host.name} runs on."
+        return " ".join(notes)
+
     # ------------------------------------------------------------------ updates
     async def _provider_for(self, host: Host) -> PatchProvider | None:
         chosen = self._host_use.plugins_for(host)
@@ -294,6 +362,12 @@ class JobEngine:
                             options = options.model_copy(update={"allow_reboot": False})
                         # Before: afterwards, plugins may have read that it is all stopped.
                         affected = await self._impact.of(host) if options.allow_reboot else None
+                        choice = params.get("backup", "")
+                        if choice not in ("", "yes", "no"):
+                            raise _NotPossible('backup must be "yes" or "no".')
+                        backup = (
+                            "" if options.dry_run else await self._back_up(job_id, host, choice)
+                        )
                         with self._work(provider.manifest.id):
                             result = await provider.apply(host, options)
                         if held and result.reboot_required:
@@ -303,10 +377,14 @@ class JobEngine:
                             "result": result.model_dump(),
                             "plugin": provider.manifest.id,
                         }
+                        if backup:
+                            outcome["backup"] = backup
                         if result.rebooted and affected:
                             outcome["stopped"] = affected.lines()
                         if result.error:
                             detail["reason"] = result.error[:300]
+            except _NotPossible as exc:
+                outcome = {"ok": False, "error": str(exc)}
             except Exception as exc:  # noqa: BLE001
                 outcome = {"ok": False, "error": repr(exc)}
         if "error" in outcome:
@@ -383,12 +461,14 @@ class JobEngine:
         async with self._sem:
             try:
                 affected = await self._affected(step, host)
-                result = await self._run_action(kind, step, host_id, host)
+                result, backup = await self._run_action(job_id, kind, step, host_id, host)
                 outcome: Outcome = {
                     "ok": result.ok,
                     "message": result.message,
                     "output": result.output[-MAX_OUTPUT:],
                 }
+                if backup:
+                    outcome["backup"] = backup
                 if result.restarted and affected:
                     outcome["stopped"] = affected.lines()
             except TimeoutError:
@@ -418,8 +498,9 @@ class JobEngine:
         return await self._impact.of(host)
 
     async def _run_action(
-        self, kind: str, step: StepSpec, host_id: str | None, host: Host | None
-    ) -> ActionResult:
+        self, job_id: str, kind: str, step: StepSpec, host_id: str | None, host: Host | None
+    ) -> tuple[ActionResult, str]:
+        """And what to say about the backup before it, if there was one."""
         # Everything may have changed since the workflow was saved or the job started.
         plugin = self._plugins.get(step.plugin)
         spec = plugin.manifest.action(step.action) if plugin else None
@@ -443,17 +524,20 @@ class JobEngine:
         )
         if host is not None and not reads and (refusal := self._maintenance.refusal(host)):
             raise _NotPossible(refusal)
+        patches = host is not None and spec.patches and not reads
+        backup = await self._back_up(job_id, host, step.backup) if patches and host else ""
         with self._work(step.plugin):
             async with asyncio.timeout(spec.timeout_seconds):
                 result: Any = await plugin.run_action(spec.short_name, host, checked.settings)
         if not isinstance(result, ActionResult):
             raise TypeError(f"returned {type(result).__name__}, not ActionResult")
-        return result
+        return result, backup
 
     # ------------------------------------------------------------------ records
     async def _finish(
         self, job_id: str, kind: str, status: JobStatus, results: dict[str, Any]
     ) -> None:
+        self._backed_up.pop(job_id, None)
         await self._update(job_id, status=status, results=results, finished_at=datetime.now(UTC))
         async with self._db.session() as s:
             rec = await s.get(JobRecord, job_id)

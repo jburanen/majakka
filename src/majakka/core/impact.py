@@ -4,10 +4,10 @@ plugins/linked.py. Nothing is stored: plugins answer from what they last read.""
 from __future__ import annotations
 
 import asyncio
-import ipaddress
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 
+from majakka.core.lookups import Addresses, Lookups, address
 from majakka.core.models import Host
 from majakka.core.plugins.base import Plugin
 from majakka.core.plugins.linked import AffectedItem, Impact, LinkedItem
@@ -16,6 +16,7 @@ from majakka.log import get_logger
 log = get_logger(__name__)
 
 TIMEOUT = 3  # seconds for one plugin: it is to answer from what it has
+WAIT, WAIT_LONG = 2, 10  # seconds for DNS: for a page, and for a job
 
 
 @dataclass(frozen=True)
@@ -39,14 +40,16 @@ class ImpactService:
         self._users = users
         self._plugin = plugin
         self._hosts = hosts
+        self._lookups = Lookups()
 
-    async def items(self, host: Host) -> list[Known]:
+    async def items(self, host: Host, wait: float = WAIT) -> list[Known]:
         """All that runs on the host itself, also what is stopped now, each followed by its
         parts."""
         found: list[Known] = []
         hosts = [h for h in self._hosts() if h.id != host.id]
-        for plugin_id in self._users(host):
-            items = await self._ask(plugin_id, host)
+        all_items = {i: await self._ask(i, host) for i in self._users(host)}
+        ips = await self._addresses([i for its in all_items.values() for i in its], hosts, wait)
+        for plugin_id, items in all_items.items():
             ids = {i.id for i in items}
             parts: dict[str, list[LinkedItem]] = {}
             for i in items:
@@ -54,9 +57,41 @@ class ImpactService:
             waiting = [(i, 0) for i in reversed(parts.pop("", []))]
             while waiting:
                 item, depth = waiting.pop()
-                found.append(Known(plugin_id, item, _host_of(item, hosts), depth))
+                found.append(Known(plugin_id, item, _host_of(item, hosts, ips), depth))
                 waiting += [(p, depth + 1) for p in reversed(parts.pop(item.id, []))]
         return found
+
+    async def host_of(self, item: LinkedItem) -> str:
+        """The name of the host that an item is itself, or ""."""
+        hosts = self._hosts()
+        host = _host_of(item, hosts, await self._addresses([item], hosts, WAIT))
+        return host.name if host else ""
+
+    async def places_of(self, host: Host) -> list[tuple[Host, Known]]:
+        """The items that are this host, each with the host that it runs on: such as the virtual
+        machine that it is, on a hypervisor."""
+        return [
+            (place, k)
+            for place in self._hosts()
+            if place.id != host.id
+            for k in await self.items(place, WAIT_LONG)
+            if k.host and k.host.id == host.id
+        ]
+
+    async def _addresses(
+        self, items: list[LinkedItem], hosts: list[Host], wait: float
+    ) -> dict[str, Addresses]:
+        """What DNS says about the addresses of the hosts, and the names of items that have no
+        address."""
+        if not any(i.names or i.addresses for i in items):
+            return {}
+        names = {n for i in items if not i.addresses for n in i.names}
+        probes = {n: _probe(n) for n in names}
+        found = await self._lookups.find(
+            {*names, *probes.values(), *(h.connection.address for h in hosts)}, wait
+        )
+        # A domain can have an address for every name that is not there. That says nothing.
+        return found | {n: frozenset() for n, p in probes.items() if found[n] == found[p]}
 
     async def _ask(self, plugin_id: str, host: Host) -> list[LinkedItem]:
         plugin = self._plugin(plugin_id)
@@ -99,28 +134,39 @@ class ImpactService:
                 await self._add(k.host, depth + k.depth + 1, seen, found)
 
 
-def _host_of(item: LinkedItem, hosts: Iterable[Host]) -> Host | None:
-    """The host that the item is itself: with one of its addresses, or else its name. None if that
-    fits more than one."""
-    addresses = {a.strip().lower() for a in item.addresses}
+def _probe(name: str) -> str:
+    """A name in the same domain that nobody has."""
+    _, dot, domain = name.partition(".")
+    return f"majakka-no-such-name{dot}{domain}"
+
+
+def _host_of(item: LinkedItem, hosts: Iterable[Host], ips: Mapping[str, Addresses]) -> Host | None:
+    """The host that the item is itself, or None if that is not certain. ``ips``: by name, what
+    DNS says. In this order:
+
+    - an address of the item is that of the host, or what the name of the host has in DNS;
+    - without an address, the same for what the name of the item has in DNS;
+    - they have the same name, and their addresses do not say otherwise.
+    """
+    own = {address(a) for a in item.addresses} - {""}
+    in_dns = {ip for n in item.names for ip in ips.get(n, ())}
     hosts = list(hosts)
-    same = [h for h in hosts if h.connection.address.lower() in addresses]
-    if not same:
-        same = [h for h in hosts if any(_same_name(n, o) for n in item.names for o in _names(h))]
+
+    def of(host: Host) -> Addresses:
+        return ips.get(host.connection.address, frozenset())
+
+    named = [h for h in hosts if any(_same_name(n, o) for n in item.names for o in _names(h))]
+    same = [h for h in hosts if of(h) & (own or in_dns)]
+    if len(same) > 1:  # such as one address with two ports: the name may tell
+        same = [h for h in same if h in named]
+    elif not same:
+        same = [h for h in named if not (own and of(h))]
     return same[0] if len(same) == 1 else None
 
 
 def _names(host: Host) -> list[str]:
-    address = host.connection.address
-    return [host.name] if _is_ip(address) else [host.name, address]
-
-
-def _is_ip(text: str) -> bool:
-    try:
-        ipaddress.ip_address(text)
-    except ValueError:
-        return False
-    return True
+    where = host.connection.address
+    return [host.name] if address(where) else [host.name, where]
 
 
 def _same_name(a: str, b: str) -> bool:

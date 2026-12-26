@@ -244,7 +244,7 @@ def test_says_that_a_proxy_serves_https(client: TestClient) -> None:
     assert already in page and untrusted in page
     client.portal.call(_save_proxies, client)  # type: ignore[union-attr]
     page = client.get(PAGE, headers=proxied | {"Host": "majakka.example.lan"}).text
-    assert f"{already}, at https://majakka.example.lan" in page and untrusted not in page
+    assert f"{already}</span>, at https://majakka.example.lan" in page and untrusted not in page
 
 
 async def _save_proxies(c: TestClient) -> None:

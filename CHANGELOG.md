@@ -10,6 +10,41 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.3.5] - 2026-12-26
+
+- **[core]** **A backup before updates can be chosen for each job**: the question of every button that installs updates has
+  a box for it, and each step of a workflow that does so has a choice. Both start as the settings of the plugins say. In
+  the API, a step has `backup`, and so do the params of `patch.apply`: `"yes"` or `"no"`.
+- **[core]** Linked items are matched with hosts by what **DNS** says too: a host that is entered by name is found by the
+  address of the virtual machine, and one without a known address by what its name has in DNS. An item is no longer taken
+  for a host with the same name if their addresses differ.
+- **[modular:proxmox]** The table of guests has the column **Majakka host**: which host a guest is, or the button to add it.
+- **[modular:proxmox]** Addresses that are set in Proxmox VE, for containers and with cloud-init, count for guests that do
+  not run or have no guest agent.
+- **[modular:docker]** Choose the **name of the new folder** when you move a project. If the project was named after its
+  folder, the move writes that name to its compose file, so that it keeps its volumes.
+
+## [0.3.4] - 2026-12-26
+
+- **[core]** **Backups before updates**: before a job installs updates on a host, Majakka asks the plugins that know that
+  host as an item of another one, such as a virtual machine, for a backup. If it fails, nothing is installed. Once for
+  each job, and the job says what was made.
+- **[core]** Plugin API 8.6: `BackupProvider` and `ctx.host_of(item)`.
+- **[core]** A link to the form for a new host can fill in its name, address, OS type and tags.
+- **[modular:proxmox]** **Snapshots before updates**, of guests that are hosts in Majakka too: turn it on under
+  **Plugins → Settings**. Majakka keeps the newest three of those it made, or as many as you set. Create a new API token
+  with the key in the row of the Proxmox host first: older ones may not make snapshots.
+- **[modular:proxmox]** The action `pve.snapshot` takes snapshots of guests, also in workflows.
+- **[modular:proxmox]** **Add as host**: a button in the row of each guest that is not a host in Majakka yet opens the form
+  for a new host, with what Proxmox VE knows of it filled in.
+
+## [0.3.3] - 2026-12-26
+
+- **[modular:docker]** **Move a project** to the preferred project folder of its host, with a button on its page or the
+  action `docker.relocate`. It stops the project, moves its folder, checks that compose reads the same configuration
+  there, and starts it again. If anything fails, the project goes back to where it was.
+- **[modular:docker]** Majakka looks for projects in the preferred project folder too.
+
 ## [0.3.2] - 2026-12-26
 
 - **[core]** Plugin API 8.5: `Group`, a titled box in a panel around settings that belong together.

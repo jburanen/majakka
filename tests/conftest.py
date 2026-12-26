@@ -61,6 +61,19 @@ def no_real_ping(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def no_real_dns(monkeypatch: pytest.MonkeyPatch) -> dict[str, set[str]]:
+    """The addresses that linked items and hosts have in DNS, by name: none, until a test adds
+    some."""
+    names: dict[str, set[str]] = {}
+
+    async def resolve(name: str) -> frozenset[str]:
+        return frozenset(names.get(name, ()))
+
+    monkeypatch.setattr("majakka.core.lookups.resolve", resolve)
+    return names
+
+
+@pytest.fixture(autouse=True)
 def scan_only_this_machine(monkeypatch: pytest.MonkeyPatch) -> None:
     """Adding a host fetches its key. Tests only do that from their own servers."""
     real = HostKeyService._scan

@@ -63,8 +63,7 @@ class HostSettings(BaseModel):
 
     folders: str = FOLDERS  # with compose projects, separated by commas
     skip_hidden: bool = True  # leave out folders whose names start with a dot
-    # Where the projects of the host should be. Not used yet: one day, projects elsewhere can be
-    # moved there.
+    # Where the projects of the host should be. Those elsewhere can be moved there: relocate.py.
     preferred: str = ""
     scan: bool = True  # Majakka may run Trivy in a container on the host, to find CVEs
     schedule: str = SCHEDULE  # when, as in crontab, in Majakka's time zone
@@ -72,6 +71,13 @@ class HostSettings(BaseModel):
     @property
     def folder_list(self) -> list[str]:
         return [f.strip().rstrip("/") or "/" for f in self.folders.split(",") if f.strip()]
+
+    @property
+    def folders_to_read(self) -> list[str]:
+        """Also the preferred one: a project that was moved there and does not run is only found
+        by its file."""
+        more = [self.preferred.rstrip("/") or "/"] if self.preferred else []
+        return list(dict.fromkeys([*self.folder_list, *more]))
 
 
 def check_settings(

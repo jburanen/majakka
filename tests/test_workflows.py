@@ -263,7 +263,7 @@ def test_editor(client: TestClient, lab: LabPlugin) -> None:
     assert "Saved Nightly." in post("/workflows/new", json.dumps([_step()])).text
     made = c.get("/api/workflows").json()[0]["id"]
     edit = f"/workflows/{made}/edit"
-    assert _data(c.get(edit).text)["steps"] == [_step()]
+    assert _data(c.get(edit).text)["steps"] == [{**_step(), "backup": ""}]
     assert "Saved Nightly." in post(edit, json.dumps([_step("announce")])).text
     assert c.post(f"/workflows/{made}/run").status_code == 400  # no CSRF
     token = {"csrf": csrf_from(c, "/workflows/new")}

@@ -221,6 +221,7 @@ in the colour of the text, like its own icons. Allowed are the shapes `path`, `c
 | `ctx.toast` | `toast(message, level=ToastLevel.INFO, persistent=False)` shows a short message in the web UI, see [Toasts](#toasts) |
 | `ctx.may_reboot` | `may_reboot(host)` says whether the host may be restarted now, by its maintenance window. Ask right before restarting it: the window can close while a job runs. If not, leave the host running, and say so (`PatchResult.reboot_held`). Outside a window that applies to all jobs, core only runs actions that change nothing: set `reads_only=True` on those in the manifest, and `simulates_with="dry_run"` on one that only simulates with that input (both since 8.2). Since plugin API 8.1 |
 | `ctx.impact` | `await impact(host)` says what else stops when the host restarts, see [Linked items](#linked-items). Since plugin API 8.4 |
+| `ctx.host_of` | `await host_of(item)` is the name of the host in Majakka that a `LinkedItem` is itself, or `""`. Since plugin API 8.6 |
 | `ctx.logger` | structlog logger bound to the plugin id |
 | `ctx.time_zone()` | Majakka's time zone, such as `"Europe/Helsinki"`. For a schedule of the plugin's own, check the crontab expression that a user gives with `check_cron(value)`, which raises `ValueError` with a message for the user, and find when it next runs with `next_run(cron, ctx.time_zone(), after)`. Since plugin API 7.17 |
 
@@ -333,13 +334,37 @@ async def linked_items(self, host: Host) -> list[LinkedItem]:
 - `kind` is for people, in the singular. `parent` is the id of the item it is part of.
 - Include what is stopped, with `running=False`. It is shown in the settings of the host, but a restart does not
   affect it, nor its parts.
-- Give `names` and `addresses` only to what has an OS of its own. Core looks for the host with one of these addresses, or
-  else one of these names, and goes on with what runs on that host. If several hosts fit, it takes none.
+- Give `names` and `addresses` only to what has an OS of its own. Core looks for the host with one of these addresses,
+  also in DNS, or else by the names, and goes on with what runs on that host. If several hosts fit, it takes none.
 
 `await self.ctx.impact(host)` has all that runs now, also on the hosts among it: `summary`, such as "2 Docker projects, 1
 Docker container", `lines()`, and `items`. An action that may restart its hosts names the input that allows it in
 `ActionSpec.restarts_with`, and returns `ActionResult(..., restarted=True)` if it did. Core then says what stops before a
 workflow runs, and in the job.
+
+### Backups before updates
+
+A plugin that can make a backup of its linked items, such as a snapshot of a virtual machine, implements
+`BackupProvider` (since plugin API 8.6). Before a job installs updates on a host (a patch provider, or an action with
+`patches=True`), core finds the linked items that are that host, and asks their plugins:
+
+```python
+def backs_up_before_updates(self) -> bool:
+    return self.ctx.settings().get("backup_first") is True
+
+
+async def back_up(self, host: Host, item: str) -> ActionResult:
+    await self._snapshot(host, item)
+    return ActionResult(message=f"Took a snapshot of {item}.")
+```
+
+- `host` is the one that the item runs on, which the plugin uses, and `item` is the `LinkedItem.id`.
+- Let users turn it on, in the settings of the plugin. That is only the usual choice: core lets them choose for each job,
+  and each step of a workflow, and may then ask for a backup although it is off.
+- Wait until the backup is there. With `ok=False`, or an exception, nothing is installed. For an item that cannot have a
+  backup at all, return `ok=True` and say so in the message, which the job shows.
+- Core asks once for each job and host, not when updates are only simulated, and records it as `<short name>.backup`.
+- A plugin with the capability `backup` does not have to implement it.
 
 ### Keeping data about hosts up to date
 

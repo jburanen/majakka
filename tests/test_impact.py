@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import html
 from datetime import UTC, datetime
 from typing import Any, cast
@@ -11,6 +12,7 @@ from fastapi.testclient import TestClient
 
 from majakka.core.impact import ImpactService
 from majakka.core.jobs import JobKind
+from majakka.core.lookups import Lookups
 from majakka.core.models import Connection, Host
 from majakka.core.plugins import ActionSpec, FieldType, InputField, LinkedItem, Plugin
 from majakka.core.workflows import StepSpec, WorkflowSpec
@@ -107,6 +109,56 @@ async def test_misleading_names_and_broken_plugins() -> None:
     assert (await _service([a], boxes=odd).of(a)).lines() == ["container lost"]
     broken = _host("broken", "192.0.2.5")
     assert not await _service([broken], boxes=Fake()).of(broken)
+
+
+async def test_items_are_matched_by_dns_and_addresses(no_real_dns: dict[str, set[str]]) -> None:
+    node = _host("node", "192.0.2.1")
+    hosts = [
+        node,
+        _host("shop", "shop.example.lan"),  # by its name in DNS
+        _host("files", "192.0.2.12"),
+        _host("mail", "192.0.2.13"),
+    ]
+    no_real_dns |= {"shop.example.lan": {"192.0.2.11"}, "vm-nas": {"192.0.2.12"}}
+    service = _service(hosts)
+
+    async def match(*names: str, addresses: tuple[str, ...] = ()) -> str:
+        return await service.host_of(_vm("x", names=names, addresses=addresses))
+
+    assert await match("vm-107", addresses=("192.0.2.11",)) == "shop"
+    assert await match("vm-nas") == "files"  # no address: what its name has in DNS
+    assert await match("mail") == "mail"
+    # The same name, but another address: it is not that host.
+    assert await match("mail", addresses=("192.0.2.99",)) == ""
+    # The address counts more than the name.
+    assert await match("mail", addresses=("192.0.2.12",)) == "files"
+    # Two hosts with one address: the name decides, or nothing does.
+    hosts.append(_host("files-admin", "192.0.2.12"))
+    assert await match("files-admin", addresses=("192.0.2.12",)) == "files-admin"
+    assert await match("other", addresses=("192.0.2.12",)) == ""
+    # A domain that has an address for every name.
+    every = {"192.0.2.13"}
+    no_real_dns |= {"a.wild.lan": every, "majakka-no-such-name.wild.lan": every}
+    assert await match("a.wild.lan") == ""
+
+
+async def test_dns_is_not_waited_for_too_long(monkeypatch: pytest.MonkeyPatch) -> None:
+    asked = []
+
+    async def slow(name: str) -> frozenset[str]:
+        asked.append(name)
+        await asyncio.sleep(0.05)
+        return frozenset({"192.0.2.7"})
+
+    monkeypatch.setattr("majakka.core.lookups.resolve", slow)
+    lookups = Lookups()
+    names = ["web.example.lan", "192.0.2.8", "not a name"]
+    nothing: frozenset[str] = frozenset()
+    found = await lookups.find(names, 0.001)
+    assert found == dict(zip(names, [nothing, {"192.0.2.8"}, nothing], strict=True))
+    assert (await lookups.find(names, 5))["web.example.lan"] == {"192.0.2.7"}
+    assert (await lookups.find(names, 5))["web.example.lan"] == {"192.0.2.7"}
+    assert asked == ["web.example.lan"]
 
 
 def test_restarts_with_needs_a_switch() -> None:

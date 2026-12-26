@@ -19,7 +19,7 @@
 </dl>
 {% elif not tls.error %}<p class="muted">None: Majakka itself only serves plain HTTP.</p>{% endif %}
 {% if proxied %}
-<p>You already use Majakka over HTTPS{% if address %}, at {{ address }}{% endif %}: a reverse proxy serves it, with a certificate of its own.
+<p><span class="accent">You already use Majakka over HTTPS</span>{% if address %}, at {{ address }}{% endif %}: a reverse proxy serves it, with a certificate of its own.
   {%- if not cert and not tls.error %} You do not need one here.{% endif %}</p>
 {% if not proxy_trusted %}<p class="warn">Majakka does not trust that proxy, so it ignores what the proxy says. Add it in <a href="/settings/proxy">Reverse proxy</a>.</p>{% endif %}
 {% endif %}

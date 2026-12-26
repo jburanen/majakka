@@ -114,8 +114,8 @@ def host_storage(host: Host, settings: HostSettings) -> Group:
             default=settings.preferred,
             placeholder="/opt/stacks",
             max_length=500,
-            help="Where the projects of this host should be. Kept for now: later, Majakka can move "
-            "projects that are elsewhere into it.",
+            help="Where the projects of this host should be. Majakka looks for projects here too, "
+            "and the page of a project that is elsewhere has a button to move it here.",
         ),
     ]
     return Group(
@@ -954,9 +954,11 @@ def projects(
 
 
 # ------------------------------------------------------------------ the page of a project
-def summary(host: Host, project: Project, view: ProjectView, state: HostState) -> PanelContent:
-    """Its buttons in a row, and its name. How much of it runs, and its CVEs, are widgets in
-    the title bar of the page."""
+def summary(
+    host: Host, project: Project, view: ProjectView, state: HostState, move_to: str = ""
+) -> PanelContent:
+    """Its buttons in a row, and its name. ``move_to``: the folder it should be in, if it is not.
+    How much of it runs, and its CVEs, are widgets in the title bar of the page."""
     params = {"host": host.id, "path": project.path}
     up_label = f"{START}, and recreate what changed"
     buttons = [
@@ -1025,6 +1027,34 @@ def summary(host: Host, project: Project, view: ProjectView, state: HostState) -
             blocks.append(
                 Text(text="Set a project name - it will be added to the compose file.", hint=True)
             )
+    if move_to:
+        into, _, folder = move_to.rpartition("/")
+        runs = any(c.running for c in state.containers_of(project))
+        stops = " It stops while it is moved, and starts again after that." if runs else ""
+        blocks += [
+            Divider(),
+            Form(
+                inline=True,
+                fields=[
+                    InputField(
+                        name="folder",
+                        label=f"Move to {into}/",
+                        default=folder,
+                        max_length=255,
+                        required=True,
+                    )
+                ],
+                button=Button(
+                    action="relocate",
+                    label="Move",
+                    primary=True,
+                    params=params,
+                    confirm=f"Move {project.title} from {project.directory} into {into}, with "
+                    f"everything in its folder?{stops} Workflows and scripts that name the old "
+                    "folder need the new one.",
+                ),
+            ),
+        ]
     return PanelContent(blocks=blocks)
 
 

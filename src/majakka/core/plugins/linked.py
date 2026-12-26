@@ -78,3 +78,8 @@ class Impact(BaseModel):
 async def _no_impact(host: object) -> Impact:
     """Used where there is no core, such as in a plugin's own tests."""
     return Impact()
+
+
+async def _no_host(item: LinkedItem) -> str:
+    """The same."""
+    return ""
