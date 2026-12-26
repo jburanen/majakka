@@ -1,5 +1,6 @@
-"""The sections of Settings: general, logging, domain accounts and reverse proxy. Read-write
-only. What each user chooses for themselves is in account_routes.py."""
+"""The sections of Settings: general, logging, host credentials and reverse proxy. For
+administrators, except host credentials: those are logins of hosts, which operators manage.
+What each user chooses for themselves is in account_routes.py."""
 
 from __future__ import annotations
 
@@ -40,7 +41,8 @@ from majakka.web.security import (
 )
 
 router = APIRouter(include_in_schema=False)
-Writer = Annotated[Principal, Depends(require_page(Role.READ_WRITE))]
+Admin = Annotated[Principal, Depends(require_page(Role.ADMINISTRATOR))]
+Operator = Annotated[Principal, Depends(require_page(Role.OPERATOR))]
 Reader = Annotated[Principal, Depends(require_page(Role.READ_ONLY))]
 
 
@@ -59,7 +61,7 @@ async def _section(request: Request, template: str, error: str = "", **values: A
 
 
 @router.get("/settings")
-async def settings(principal: Writer) -> Response:
+async def settings(principal: Operator) -> Response:
     """The first section that this user can open."""
     return RedirectResponse(settings_for(principal)[0].entries[0].href, 303)
 
@@ -117,7 +119,7 @@ GENERAL = ("title", "subtitle", "host_refresh", "time_zone", "ping_interval")
 
 
 @router.get("/settings/general", response_class=HTMLResponse)
-async def general(request: Request, _: Writer) -> Response:
+async def general(request: Request, _: Admin) -> Response:
     system = _rt(request).system
     return await _general(
         request,
@@ -132,7 +134,7 @@ async def general(request: Request, _: Writer) -> Response:
 
 
 @router.post("/settings/general")
-async def save_general(request: Request, _: Writer) -> Response:
+async def save_general(request: Request, _: Admin) -> Response:
     await verify_csrf(request)
     form = await request.form()
     values = {name: str(form.get(name, "")) for name in GENERAL}
@@ -167,7 +169,7 @@ async def _organization(request: Request, values: dict[str, str], error: str = "
 
 
 @router.get(ORGANIZATION, response_class=HTMLResponse)
-async def organization(request: Request, _: Writer) -> Response:
+async def organization(request: Request, _: Admin) -> Response:
     rt = _rt(request)
     org = rt.organization
     return await _organization(
@@ -182,7 +184,7 @@ async def organization(request: Request, _: Writer) -> Response:
 
 
 @router.post(ORGANIZATION)
-async def save_organization(request: Request, principal: Writer) -> Response:
+async def save_organization(request: Request, principal: Admin) -> Response:
     await verify_csrf(request)
     form = await request.form()
     rt = _rt(request)
@@ -207,7 +209,7 @@ async def save_organization(request: Request, principal: Writer) -> Response:
 
 
 @router.post(ORGANIZATION + "/logo")
-async def upload_logo(request: Request, principal: Writer) -> Response:
+async def upload_logo(request: Request, principal: Admin) -> Response:
     await verify_csrf(request)
     form = await request.form()
     upload = form.get("file")
@@ -222,7 +224,7 @@ async def upload_logo(request: Request, principal: Writer) -> Response:
 
 
 @router.post(ORGANIZATION + "/logo/delete")
-async def delete_logo(request: Request, principal: Writer) -> Response:
+async def delete_logo(request: Request, principal: Admin) -> Response:
     await verify_csrf(request)
     await _rt(request).organization.delete_logo(principal.username)
     flash(request, "Logo deleted.", "success")
@@ -266,14 +268,14 @@ async def _logging(request: Request, values: dict[str, str], error: str = "") ->
 
 
 @router.get("/settings/logging", response_class=HTMLResponse)
-async def logging_settings(request: Request, _: Writer) -> Response:
+async def logging_settings(request: Request, _: Admin) -> Response:
     rt = _rt(request)
     values = {name: str(await book.retention_days()) for name, book in _books(rt).items()}
     return await _logging(request, values | {"log_level": rt.system.log_level})
 
 
 @router.post("/settings/logging")
-async def save_logging(request: Request, _: Writer) -> Response:
+async def save_logging(request: Request, _: Admin) -> Response:
     await verify_csrf(request)
     form = await request.form()
     rt = _rt(request)
@@ -306,7 +308,7 @@ async def save_logging(request: Request, _: Writer) -> Response:
 
 # ------------------------------------------------------------------ session length
 @router.post("/settings/auth/session")
-async def save_session(request: Request, _: Writer) -> Response:
+async def save_session(request: Request, _: Admin) -> Response:
     """The Save of the Authentication page, see pages.py: the session length, and which local
     accounts may sign in."""
     await verify_csrf(request)
@@ -323,15 +325,15 @@ async def save_session(request: Request, _: Writer) -> Response:
     return RedirectResponse("/settings/auth", 303)
 
 
-# ------------------------------------------------------------------ domain accounts
+# ------------------------------------------------------------------ host credentials
 @router.get("/settings/domain-accounts", response_class=HTMLResponse)
-async def domain_accounts(request: Request, _: Writer) -> Response:
+async def domain_accounts(request: Request, _: Operator) -> Response:
     accounts = _rt(request).domains.all()
     return await _section(request, "settings/domain_accounts.html", accounts=accounts)
 
 
 @router.post("/settings/domain-accounts")
-async def change_domain_password(request: Request, _: Writer) -> Response:
+async def change_domain_password(request: Request, _: Operator) -> Response:
     await verify_csrf(request)
     form = await request.form()
     domains = _rt(request).domains
@@ -370,13 +372,13 @@ async def _proxy(request: Request, mode: str, listed: str, error: str = "") -> R
 
 
 @router.get("/settings/proxy", response_class=HTMLResponse)
-async def proxy(request: Request, _: Writer) -> Response:
+async def proxy(request: Request, _: Admin) -> Response:
     proxies = _rt(request).proxies
     return await _proxy(request, proxies.mode.value, "\n".join(proxies.listed))
 
 
 @router.post("/settings/proxy")
-async def save_proxies(request: Request, _: Writer) -> Response:
+async def save_proxies(request: Request, _: Admin) -> Response:
     await verify_csrf(request)
     form = await request.form()
     mode, listed = str(form.get("mode", "")), str(form.get("proxies", ""))

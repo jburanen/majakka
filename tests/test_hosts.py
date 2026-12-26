@@ -338,6 +338,7 @@ class NasPlugin(Plugin):
     manifest = PluginManifest(
         author="Someone",
         icon=ICON,
+        capabilities=["networking"],
         id="nas",
         short_name="nas",
         long_name="NAS",
@@ -364,7 +365,7 @@ def test_os_type_from_a_plugin(client: TestClient) -> None:
         "proxmox",
         "nginx_proxy_manager",
     }
-    rt.plugins.plugins["nas"] = LoadedPlugin(NasPlugin(None), "test", set())  # type: ignore[arg-type]
+    rt.plugins.plugins["nas"] = LoadedPlugin(NasPlugin(None), "test")  # type: ignore[arg-type]
     form = c.get("/hosts/new").text
     assert "Storage box settings" in form and 'name="nas.token"' in form
     data = {"name": "nas01", "address": "192.0.2.30", "os_type": "nas", "ping": "no"}

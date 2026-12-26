@@ -4,19 +4,24 @@ import time
 from collections.abc import Iterable
 from enum import IntEnum
 
-from pydantic import BaseModel, Field
+from pydantic import AliasChoices, BaseModel, Field
 
 
 class Role(IntEnum):
-    """Global roles, ordered: a higher value includes every lower permission."""
+    """Global roles, ordered: a higher value includes every lower permission.
+
+    The numbers are stored, for local users and in sessions. ADMINISTRATOR was called
+    read-write before there were operators, and kept its number.
+    """
 
     NONE = 0
     READ_ONLY = 10
-    READ_WRITE = 20
+    OPERATOR = 15  # day-to-day work: nothing that changes Majakka itself, or for all users
+    ADMINISTRATOR = 20
 
     @property
     def label(self) -> str:
-        return {0: "none", 10: "read-only", 20: "read-write"}[int(self)]
+        return self.name.lower().replace("_", "-")
 
     @classmethod
     def from_label(cls, label: str) -> Role:
@@ -38,7 +43,12 @@ class RoleMapping(BaseModel):
     """
 
     read_only_groups: list[str] = Field(default_factory=list)
-    read_write_groups: list[str] = Field(default_factory=list)
+    operator_groups: list[str] = Field(default_factory=list)
+    # Login methods saved before 0.2.1 have the old name.
+    administrator_groups: list[str] = Field(
+        default_factory=list,
+        validation_alias=AliasChoices("administrator_groups", "read_write_groups"),
+    )
     # Reserved for per-module RBAC (roadmap): {"<plugin id>": RoleMapping-like}.
 
     def resolve(self, groups: Iterable[str]) -> Role:
@@ -46,8 +56,10 @@ class RoleMapping(BaseModel):
         role = Role.NONE
         if member_of & {_norm(g) for g in self.read_only_groups}:
             role = max(role, Role.READ_ONLY)
-        if member_of & {_norm(g) for g in self.read_write_groups}:
-            role = max(role, Role.READ_WRITE)
+        if member_of & {_norm(g) for g in self.operator_groups}:
+            role = max(role, Role.OPERATOR)
+        if member_of & {_norm(g) for g in self.administrator_groups}:
+            role = max(role, Role.ADMINISTRATOR)
         return role
 
 
@@ -101,4 +113,9 @@ class Principal(BaseModel):
         return self.role_for(module) >= Role.READ_ONLY
 
     def can_write(self, module: str | None = None) -> bool:
-        return self.role_for(module) >= Role.READ_WRITE
+        """Day-to-day work: hosts, jobs, workflows and what plugins do."""
+        return self.role_for(module) >= Role.OPERATOR
+
+    def can_administer(self, module: str | None = None) -> bool:
+        """Change Majakka itself, or something for all users: settings, plugins, sign-in."""
+        return self.role_for(module) >= Role.ADMINISTRATOR

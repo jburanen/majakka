@@ -125,7 +125,7 @@ async def render(
     rt = request.app.state.runtime
     principal = await current_principal(request) if rt.auth.setup_complete else None
     show_idp_nudge = bool(
-        principal and principal.can_write() and not await rt.auth.has_external_provider()
+        principal and principal.can_administer() and not await rt.auth.has_external_provider()
     )
     nav = []
     if principal:

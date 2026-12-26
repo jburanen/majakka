@@ -641,7 +641,8 @@ def test_secret_fields_only_in_forms_and_settings() -> None:
     long = InputField(name="cert", label="Cert", type=FieldType.SECRET_TEXT)
     with pytest.raises(ValueError, match="secrets"):
         Form(fields=[long], button=Button(action="x", label="Save"))
-    base = {"id": "demo", "short_name": "demo", "long_name": "Demo", "version": "1"}
+    base: dict[str, Any] = {"id": "demo", "short_name": "demo", "long_name": "Demo", "version": "1"}
+    base["capabilities"] = ["dns"]
     base["icon"] = '<path d="M4 4h16"/>'
     PluginManifest(**base, author="Someone", settings=[secret])
     key_ = InputField(name="ssh", label="Key", type=FieldType.SSH_KEY)

@@ -18,7 +18,7 @@ router = APIRouter(include_in_schema=False)
 # Read-only users can add one too, for the links on their own dashboard. Icons are only added,
 # never changed, so that changes nothing that others see.
 Reader = Annotated[Principal, Depends(require_page(Role.READ_ONLY))]
-Writer = Annotated[Principal, Depends(require_page(Role.READ_WRITE))]
+Admin = Annotated[Principal, Depends(require_page(Role.ADMINISTRATOR))]
 PAGE = "/settings/general"
 # Shown in <img> and CSS masks, where an SVG runs nothing. Opened on its own, it runs nothing
 # either, nor loads anything: only the pictures in it, such as the PNG of one that was uploaded
@@ -82,7 +82,7 @@ async def add_icon_here(request: Request, principal: Reader) -> Response:
 
 
 @router.post(PAGE + "/icons/{name}/delete")
-async def delete_icon(request: Request, name: str, principal: Writer) -> Response:
+async def delete_icon(request: Request, name: str, principal: Admin) -> Response:
     """Wherever it is used, the usual icon is shown again."""
     await verify_csrf(request)
     rt: Runtime = request.app.state.runtime

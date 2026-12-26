@@ -15,6 +15,7 @@ from majakka.main import create_app
 
 ADMIN_PASSWORD = "correct-horse-battery"
 READER_PASSWORD = "read-only-reader-pw"
+OPERATOR_PASSWORD = "day-to-day-operator-pw"
 _CSRF_RE = re.compile(r'name="csrf" value="([^"]+)"')
 
 
@@ -99,12 +100,13 @@ def fresh_client(settings: Settings) -> Iterator[TestClient]:
 
 @pytest.fixture
 def setup_client(fresh_client: TestClient) -> TestClient:
-    """Set up (break-glass admin + a read-only local user), not signed in."""
+    """Set up (break-glass admin, and a local operator and read-only user), not signed in."""
     auth = fresh_client.app.state.runtime.auth  # type: ignore[attr-defined]
 
     async def prepare() -> None:
-        await auth.create_local_user("admin", ADMIN_PASSWORD, Role.READ_WRITE, break_glass=True)
+        await auth.create_local_user("admin", ADMIN_PASSWORD, Role.ADMINISTRATOR, break_glass=True)
         await auth.create_local_user("reader", READER_PASSWORD, Role.READ_ONLY)
+        await auth.create_local_user("operator", OPERATOR_PASSWORD, Role.OPERATOR)
         await auth.complete_setup()
 
     fresh_client.portal.call(prepare)  # type: ignore[union-attr]
@@ -113,7 +115,7 @@ def setup_client(fresh_client: TestClient) -> TestClient:
 
 @pytest.fixture
 def client(setup_client: TestClient) -> TestClient:
-    """Signed in as the read-write admin."""
+    """Signed in as the administrator."""
     login(setup_client, "admin", ADMIN_PASSWORD)
     return setup_client
 
@@ -121,6 +123,12 @@ def client(setup_client: TestClient) -> TestClient:
 @pytest.fixture
 def reader_client(setup_client: TestClient) -> TestClient:
     login(setup_client, "reader", READER_PASSWORD)
+    return setup_client
+
+
+@pytest.fixture
+def operator_client(setup_client: TestClient) -> TestClient:
+    login(setup_client, "operator", OPERATOR_PASSWORD)
     return setup_client
 
 

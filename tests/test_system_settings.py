@@ -131,7 +131,7 @@ def test_bad_input(client: TestClient) -> None:
     assert (_system(client).session_hours, _system(client).log_level) == (8, "INFO")
 
 
-def test_needs_read_write(reader_client: TestClient) -> None:
+def test_needs_administrator(reader_client: TestClient) -> None:
     for page in ("/settings/general", "/settings/logging", "/settings/auth/session"):
         assert reader_client.post(page).status_code == 403
 

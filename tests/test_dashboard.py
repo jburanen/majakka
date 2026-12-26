@@ -58,6 +58,7 @@ class DemoPlugin(Plugin):
     manifest = PluginManifest(
         author="Someone",
         icon=ICON,
+        capabilities=["networking"],
         id="demo",
         short_name="demo",
         long_name="Demo plugin",
@@ -365,9 +366,7 @@ def test_a_failing_panel_only_fails_itself(
     assert "<b>html" not in r.text
 
 
-def test_error_details_are_for_read_write_users(
-    reader_client: TestClient, demo: DemoPlugin
-) -> None:
+def test_error_details_are_for_operators(reader_client: TestClient, demo: DemoPlugin) -> None:
     r = reader_client.get("/dashboard/panels/demo/broken")
     assert "could not be loaded" in r.text and "nas.example.lan" not in r.text
 
@@ -668,6 +667,7 @@ def _ring(values: list[float] | None = None, **changed: Any) -> Chart:
 def _with_pages(pages: list[PageSpec], page: str | None) -> PluginManifest:
     panels = [PanelSpec(id="a", title="A"), PanelSpec(id="c", title="C", page=page)]
     about: dict[str, Any] = {"author": "Someone", "icon": ICON, "version": "1", "sidebar": True}
+    about["capabilities"] = ["dns"]
     names = {"id": "demo", "short_name": "demo", "long_name": "Demo"}
     return PluginManifest(**about, **names, panels=panels, pages=pages)
 
@@ -704,6 +704,7 @@ async def test_declared_panels_must_be_implemented() -> None:
         manifest = PluginManifest(
             author="Someone",
             icon=ICON,
+            capabilities=["networking"],
             id="no_panel",
             short_name="xx",
             long_name="x",
@@ -715,6 +716,7 @@ async def test_declared_panels_must_be_implemented() -> None:
         manifest = PluginManifest(
             author="Someone",
             icon=ICON,
+            capabilities=["networking"],
             id="no_action",
             short_name="xx",
             long_name="x",
@@ -750,6 +752,7 @@ async def test_declared_panels_must_be_implemented() -> None:
         lambda: PluginManifest(
             author="Someone",
             icon=ICON,
+            capabilities=["networking"],
             id="xx",
             short_name="xx",
             long_name="x",
@@ -759,6 +762,7 @@ async def test_declared_panels_must_be_implemented() -> None:
         lambda: PluginManifest(  # the button's action is not declared
             author="Someone",
             icon=ICON,
+            capabilities=["networking"],
             id="xx",
             short_name="xx",
             long_name="x",
@@ -768,6 +772,7 @@ async def test_declared_panels_must_be_implemented() -> None:
         lambda: PluginManifest(  # a page needs panels
             author="Someone",
             icon=ICON,
+            capabilities=["networking"],
             id="xx",
             short_name="xx",
             long_name="x",
@@ -775,7 +780,13 @@ async def test_declared_panels_must_be_implemented() -> None:
             sidebar=True,
         ),
         lambda: PluginManifest(
-            author="Someone", icon=ICON, id="xx", short_name="a.b", long_name="x", version="1"
+            author="Someone",
+            icon=ICON,
+            capabilities=["dns"],
+            id="xx",
+            short_name="a.b",
+            long_name="x",
+            version="1",
         ),
         lambda: Stat(label="x", value=1, href="javascript:alert(1)"),
         lambda: Stat(label="x", value=1, href="//evil.example"),
@@ -790,6 +801,7 @@ async def test_declared_panels_must_be_implemented() -> None:
         lambda: PluginManifest(  # a panel that would be nowhere
             author="Someone",
             icon=ICON,
+            capabilities=["networking"],
             id="xx",
             short_name="xx",
             long_name="x",
@@ -802,6 +814,7 @@ async def test_declared_panels_must_be_implemented() -> None:
         lambda: PluginManifest(  # its own page needs a panel too
             author="Someone",
             icon=ICON,
+            capabilities=["networking"],
             id="xx",
             short_name="xx",
             long_name="x",
@@ -813,6 +826,7 @@ async def test_declared_panels_must_be_implemented() -> None:
         lambda: PluginManifest(  # without hosts there is nothing to show
             author="Someone",
             icon=ICON,
+            capabilities=["networking"],
             id="xx",
             short_name="xx",
             long_name="x",

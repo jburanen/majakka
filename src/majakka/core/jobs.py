@@ -244,7 +244,7 @@ class JobEngine:
     # ------------------------------------------------------------------ updates
     async def _provider_for(self, host: Host) -> PatchProvider | None:
         chosen = self._host_use.plugins_for(host)
-        for p in self._plugins.with_capability(Capability.PATCH_PROVIDER):
+        for p in self._plugins.with_capability(Capability.PATCHING):
             chosen_here = p.manifest.id in chosen
             assert isinstance(p, PatchProvider)
             if chosen_here and await p.supports(host):

@@ -176,10 +176,17 @@ async def widget_value(request: Request, source: str, widget: str, principal: Re
     return JSONResponse(answer)
 
 
+def _can_use(principal: Principal, source: str, panel: AvailablePanel) -> bool:
+    """Whether this user gets the buttons and forms of the panel."""
+    if panel.spec.admin_only:
+        return principal.can_administer(source)
+    return principal.can_write(source)
+
+
 @router.get("/dashboard/panels/{source}/{panel}", response_class=HTMLResponse)
 async def panel_content(request: Request, source: str, panel: str, principal: Reader) -> Response:
     found = _panel(request, principal, source, panel)
-    can_write = principal.can_write(source)
+    can_write = _can_use(principal, source, found)
     view = dict(request.query_params)
     if len(view) > MAX_VIEW or any(len(k) + len(v) > MAX_VIEW_TEXT for k, v in view.items()):
         raise HTTPException(400, "too many or too long values")
@@ -213,7 +220,7 @@ async def panel_action(
     await verify_csrf(request)
     rt = _rt(request)
     found = _panel(request, principal, source, panel)
-    if not principal.can_write(source):
+    if not _can_use(principal, source, found):
         raise Forbidden
     if action not in found.spec.actions:
         raise HTTPException(404, "action not found")

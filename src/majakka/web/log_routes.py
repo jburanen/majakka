@@ -1,8 +1,8 @@
 """The page with both logs: the activity log (what was done to hosts) and the audit log (changes to
 Majakka, and sign-ins).
 
-They are stored apart and shown together. The audit log is read-write only: it shows usernames,
-addresses and failed sign-ins.
+They are stored apart and shown together. The audit log is only for
+administrators: it shows usernames, addresses and failed sign-ins.
 """
 
 from __future__ import annotations
@@ -85,9 +85,8 @@ async def logs(
     """``log``: which of the two to show, or none for both. ``..._before``: the entry of that log
     to go on from, as each has its own ids."""
     rt, q = _rt(request), q.strip()
-    writer = principal.can_write()
     books: dict[str, ActivityLog | AuditLog] = {ACTIVITY: rt.activity}
-    if writer:
+    if principal.can_administer():
         books[AUDIT] = rt.audit
     chosen = [name for name in books if name in (log or [])]
     # Only the activity log knows about hosts.

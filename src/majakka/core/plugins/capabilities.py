@@ -1,8 +1,8 @@
-"""Capability interfaces a plugin can implement.
+"""What plugins are for, and the interfaces they can implement.
 
-Core discovers what a plugin can do by checking ``isinstance(plugin, Protocol)``
-against these runtime-checkable protocols. New capability types are added here
-(a core change); implementations live in plugins (modular).
+Each plugin declares its capabilities in its manifest. Some come with a protocol, through which
+core uses the plugin. New capabilities and protocols are added here (a core change);
+implementations live in plugins (modular).
 """
 
 from __future__ import annotations
@@ -22,10 +22,55 @@ from majakka.core.models import (
 
 
 class Capability(StrEnum):
-    INVENTORY_SOURCE = "inventory_source"
-    PATCH_PROVIDER = "patch_provider"
-    HEALTH_CHECKER = "health_checker"
-    NOTIFIER = "notifier"
+    """What a plugin is for: ``PluginManifest.capabilities`` names at least one. Users see them
+    on the Plugins page, and can show only the plugins with the same one."""
+
+    PATCHING = "patching"
+    DHCP = "dhcp"
+    DNS = "dns"
+    PROXY = "proxy"
+    VIRTUALIZATION = "virtualization"
+    CONTAINERS = "containers"
+    WEB_SERVER = "web server"
+    NETWORKING = "networking"
+    BACKUP = "backup"
+    AUTHENTICATION = "authentication"
+    MONITORING = "monitoring"
+    STORAGE = "storage"
+    FIREWALL = "firewall"
+    SECRETS = "secrets"
+    HOME_AUTOMATION = "home automation"
+    SOURCE_CONTROL = "source control"
+    CERTIFICATES = "certificates"
+    # Those that add something to Majakka itself.
+    MAJAKKA_AUTH = "majakka.auth"
+    MAJAKKA_NOTIFIER = "majakka.notifier"
+    MAJAKKA_HOSTS = "majakka.hosts"
+
+
+# For the hints on the Plugins page. docs/plugins.md lists them too: a test compares the names.
+CAPABILITIES: dict[Capability, str] = {
+    Capability.PATCHING: "Finds and installs updates on hosts",
+    Capability.DHCP: "Manages DHCP servers, scopes or reservations",
+    Capability.DNS: "Manages DNS zones or records",
+    Capability.PROXY: "Manages proxies and reverse proxies",
+    Capability.VIRTUALIZATION: "Manages hypervisors and virtual machines",
+    Capability.CONTAINERS: "Manages containers",
+    Capability.WEB_SERVER: "Manages web servers and the sites on them",
+    Capability.NETWORKING: "Manages switches, routers or other parts of the network",
+    Capability.BACKUP: "Makes, checks or restores backups",
+    Capability.AUTHENTICATION: "Manages directories or identity providers",
+    Capability.MONITORING: "Checks the health or state of systems",
+    Capability.STORAGE: "Manages storage, such as a NAS, pools or shares",
+    Capability.FIREWALL: "Manages firewalls and their rules",
+    Capability.SECRETS: "Manages or reads password and secret stores",
+    Capability.HOME_AUTOMATION: "Manages smart home systems",
+    Capability.SOURCE_CONTROL: "Manages code repositories and their hosts",
+    Capability.CERTIFICATES: "Manages TLS certificates, or watches when they expire",
+    Capability.MAJAKKA_AUTH: "Adds ways to sign in to Majakka",
+    Capability.MAJAKKA_NOTIFIER: "Delivers Majakka's notifications",
+    Capability.MAJAKKA_HOSTS: "Adds hosts to Majakka's inventory",
+}
 
 
 @runtime_checkable
@@ -67,9 +112,10 @@ class Notifier(Protocol):
         ...
 
 
+# Core uses plugins with these through a protocol, so a plugin that declares one implements its
+# protocol, and the other way around. The others only say what the plugin is for.
 CAPABILITY_PROTOCOLS: dict[Capability, type] = {
-    Capability.INVENTORY_SOURCE: InventorySource,
-    Capability.PATCH_PROVIDER: PatchProvider,
-    Capability.HEALTH_CHECKER: HealthChecker,
-    Capability.NOTIFIER: Notifier,
+    Capability.PATCHING: PatchProvider,
+    Capability.MAJAKKA_NOTIFIER: Notifier,
+    Capability.MAJAKKA_HOSTS: InventorySource,
 }

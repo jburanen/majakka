@@ -1,13 +1,15 @@
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any
 
 import pytest
 from pydantic import ValidationError
 
-from majakka.core.events import EventBus
-from majakka.core.plugins import Capability, PluginContext, PluginManifest
+from majakka.core.events import EventBus, PluginEvents
+from majakka.core.models import Event
+from majakka.core.plugins import CAPABILITIES, Capability, PluginContext, PluginManifest
 from majakka.core.plugins.manager import PluginManager
 from majakka.core.secrets import SecretStore
 from majakka.core.transport import TransportFactory
@@ -25,6 +27,7 @@ class P(Plugin):
     manifest = PluginManifest(
         author="Someone",
         icon="<path d='M4 4h16'/>",
+        capabilities=["majakka.notifier"],
         id="dropin_test", short_name="dropin", long_name="Drop-in", version="0.0.1",
         notifier=NotifierSpec(label="Drop-in"),
     )
@@ -41,6 +44,7 @@ class P(Plugin):
     manifest = PluginManifest(
         author="Someone",
         icon="<path d='M4 4h16'/>",
+        capabilities=["networking"],
         id="future", short_name="future", long_name="Future", version="1", api_version="99.0"
     )
 
@@ -69,7 +73,7 @@ async def test_dropin_directory_and_api_check(tmp_path: Path) -> None:
     await pm.load_all()
 
     assert "dropin_test" in pm.plugins
-    assert Capability.NOTIFIER in pm.plugins["dropin_test"].capabilities
+    assert Capability.MAJAKKA_NOTIFIER in pm.plugins["dropin_test"].capabilities
     assert "future" not in pm.plugins
     assert any(e.name == "future" for e in pm.errors)
 
@@ -88,6 +92,7 @@ class P(Plugin):
     manifest = PluginManifest(
         author="Someone",
         icon="<path d='M4 4h16'/>",
+        capabilities=["networking"],
         id="clash", short_name="clash", long_name="Clash", version="1",
         os_types=[OSTypeSpec(id="linux", label="Other Linux")],
     )
@@ -113,6 +118,7 @@ def test_short_names_are_letters_and_hyphens(name: str) -> None:
         "long_name": "x",
         "version": "1",
         "author": "Someone",
+        "capabilities": ["dns"],
     }
     assert PluginManifest(**given, short_name="my-plugin").log_name("go") == ("my-plugin.go")
     with pytest.raises(ValidationError, match="short_name"):
@@ -143,7 +149,7 @@ async def test_mistakes_in_names_and_actions(tmp_path: Path, problem: str) -> No
     (tmp_path / "other" / "__init__.py").write_text(
         "from majakka.core.plugins import ActionSpec, InputField, Plugin, PluginManifest\n"
         "class P(Plugin):\n    manifest = PluginManifest(author='Someone', "
-        f"icon={ICON!r}, {MISTAKES[problem]})\n"
+        f"icon={ICON!r}, capabilities=['dns'], {MISTAKES[problem]})\n"
         "PLUGIN = P\n"
     )
     pm = PluginManager(_factory(tmp_path), directory=tmp_path, enabled=["other"])
@@ -158,6 +164,7 @@ class P(Plugin):
     manifest = PluginManifest(
         author="Someone",
         icon="<path d='M4 4h16'/>",
+        capabilities=["networking"],
         id="checker", short_name="checker", long_name="Checker", version="1",
     )
     async def run_checks(self, host):
@@ -173,6 +180,80 @@ async def test_using_hosts_must_be_declared(tmp_path: Path) -> None:
     pm = PluginManager(_factory(tmp_path), directory=tmp_path, enabled=["checker"])
     await pm.load_all()
     assert "uses_hosts" in pm.errors[0].error
+
+
+@pytest.mark.parametrize(
+    ("given", "body", "problem"),
+    [
+        ("", "", "capabilities"),
+        ("capabilities=[], ", "", "at least 1"),
+        ("capabilities=['nope'], ", "", "capabilities"),
+        ("capabilities=['dns', 'dns'], ", "", "name each one once"),
+        ("capabilities=['patching'], ", "", "does not implement PatchProvider"),
+        ("capabilities=['majakka.hosts'], ", "", "does not implement InventorySource"),
+        (
+            "capabilities=['dns'], ",
+            "    async def discover(self):\n        return []\n",
+            "does not declare majakka.hosts",
+        ),
+    ],
+)
+async def test_capabilities_are_required(
+    tmp_path: Path, given: str, body: str, problem: str
+) -> None:
+    (tmp_path / "other").mkdir()
+    (tmp_path / "other" / "__init__.py").write_text(
+        "from majakka.core.plugins import Plugin, PluginManifest\n"
+        "class P(Plugin):\n    manifest = PluginManifest(author='Someone', "
+        f"icon={ICON!r}, {given}id='other', short_name='other', long_name='x', version='1')\n"
+        f"{body}PLUGIN = P\n"
+    )
+    pm = PluginManager(_factory(tmp_path), directory=tmp_path, enabled=["other"])
+    await pm.load_all()
+    assert pm.plugins == {} and problem in pm.errors[0].error
+
+
+PUBLISHER = DROPIN.replace(
+    "from majakka.core.plugins import", "from majakka.core.plugins import EventSpec,"
+).replace(
+    "notifier=NotifierSpec",
+    'events=[EventSpec(type="dropin.done", label="Done")],\n        notifier=NotifierSpec',
+)
+
+
+async def test_plugins_publish_only_their_own_events(tmp_path: Path) -> None:
+    (tmp_path / "dropin_test").mkdir()
+    (tmp_path / "dropin_test" / "__init__.py").write_text(PUBLISHER)
+    bus, seen = EventBus(), []
+
+    async def note(event: Event) -> None:
+        seen.append(event)
+
+    bus.subscribe("", note)
+    secrets = SecretStore(tmp_path)
+
+    def factory(pid: str, cfg: dict[str, Any]) -> PluginContext:
+        events = PluginEvents(bus, pid)
+        return PluginContext(pid, cfg, secrets, events, TransportFactory(secrets), get_logger(pid))
+
+    pm = PluginManager(factory, directory=tmp_path, enabled=["dropin_test"])
+    await pm.load_all()
+    assert not pm.errors
+    publish = pm.plugins["dropin_test"].instance.ctx.events.publish
+    for other in ("auth.failed", "apt.done", "dropin.other"):
+        with pytest.raises(ValueError, match="is not in PluginManifest"):
+            await publish(Event(type=other, source="core"))
+    assert seen == []
+    faked = {"title": "x", "plugins": ["core"]}
+    await publish(Event(type="dropin.done", source="core", data=faked))
+    assert [(e.source, e.data) for e in seen] == [("dropin_test", {"title": "x"})]
+
+
+def test_every_capability_is_documented() -> None:
+    docs = (REPO / "docs" / "plugins.md").read_text(encoding="utf-8")
+    table = docs.partition("## Capabilities\n")[2].partition("\n## ")[0]
+    assert re.findall(r"^\| `([^`]+)` \|", table, re.MULTILINE) == [c.value for c in Capability]
+    assert CAPABILITIES.keys() == set(Capability)
 
 
 async def test_example_plugin(tmp_path: Path) -> None:
@@ -219,7 +300,7 @@ async def test_inventory_files_with_old_and_new_names(tmp_path: Path) -> None:
 )
 async def test_an_icon_is_required(tmp_path: Path, icon: str | None, problem: str) -> None:
     given = "" if icon is None else f"icon={icon!r}, "
-    names = "id='o1', short_name='o1', long_name='x', version='1'"
+    names = "capabilities=['dns'], id='o1', short_name='o1', long_name='x', version='1'"
     (tmp_path / "other").mkdir()
     (tmp_path / "other" / "__init__.py").write_text(
         "from majakka.core.plugins import Plugin, PluginManifest\n"

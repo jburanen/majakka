@@ -20,6 +20,7 @@ from majakka.core.models import Host as InventoryHost
 from majakka.core.plugins import (
     ActionResult,
     ActionSpec,
+    Capability,
     FieldType,
     InputField,
     PageSpec,
@@ -162,14 +163,15 @@ class NamecheapPlugin(Plugin):
         short_name="namecheap",
         long_name="Namecheap DNS",
         icon=_ICON,
-        version="0.1.5",
+        version="0.1.6",
         author="Majakka contributors",
+        capabilities=[Capability.DNS],
         source_url="https://github.com/jburanen/majakka/tree/main/src/majakka/plugins/namecheap",
         description="View, add, change and remove the public DNS records of the domains in a "
         "Namecheap account, over the Namecheap API, with a setup that walks you through the "
         "credentials.",
         tier=PluginTier.CORE,
-        api_version="7.16",
+        api_version="8.0",
         sidebar=True,
         settings=[
             InputField(
@@ -362,6 +364,7 @@ class NamecheapPlugin(Plugin):
                 height=6,
                 fit="height",
                 actions=["connect", "test", "use_ip"],
+                admin_only=True,
             ),
             _panel(
                 "records",

@@ -198,14 +198,14 @@ def test_a_plugin_defines_the_defaults() -> None:
             Table(columns=columns, rows=[], hidden=hidden)
 
 
-def test_descriptions_and_actions_of_plugins_are_hidden(client: TestClient) -> None:
+def test_actions_of_plugins_are_hidden(client: TestClient) -> None:
     page = client.get("/plugins").text
-    assert _classes(page, "plugins") == "hide-4 hide-8"
+    assert _classes(page, "plugins") == "hide-8"
     assert "with apt over SSH" in page and "apt.check" in page
-    assert _save(client, "plugins", {"Description": True, "Version": False}).status_code == 204
-    assert _classes(client.get("/plugins").text, "plugins") == "hide-5 hide-8"
+    assert _save(client, "plugins", {"Actions": True, "Version": False}).status_code == 204
+    assert _classes(client.get("/plugins").text, "plugins") == "hide-5"
     assert _save(client, "plugins", {}).status_code == 204
-    assert _classes(client.get("/plugins").text, "plugins") == "hide-4 hide-8"
+    assert _classes(client.get("/plugins").text, "plugins") == "hide-8"
 
 
 def test_tables_of_panels(client: TestClient) -> None:

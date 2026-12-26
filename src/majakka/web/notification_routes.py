@@ -1,4 +1,4 @@
-"""Notifications: the rules on Settings > Notifications (read-write), and each user's own rules
+"""Notifications: the rules on Settings > Notifications (administrators), and each user's own rules
 in their own settings (every role). Both edit on the same page. See core/notifications.py."""
 
 from __future__ import annotations
@@ -23,7 +23,7 @@ from majakka.web.nav import ACCOUNT
 from majakka.web.security import flash, require_page, verify_csrf
 
 router = APIRouter(include_in_schema=False)
-Writer = Annotated[Principal, Depends(require_page(Role.READ_WRITE))]
+Admin = Annotated[Principal, Depends(require_page(Role.ADMINISTRATOR))]
 Reader = Annotated[Principal, Depends(require_page(Role.READ_ONLY))]
 SETTINGS = "/settings/notifications"
 RULES = f"{SETTINGS}/rules"
@@ -73,12 +73,12 @@ async def _settings(request: Request, error: str = "", **values: Any) -> Respons
 
 
 @router.get(SETTINGS, response_class=HTMLResponse)
-async def notifications(request: Request, _: Writer) -> Response:
+async def notifications(request: Request, _: Admin) -> Response:
     return await _settings(request)
 
 
 @router.post(f"{SETTINGS}/test")
-async def send_test(request: Request, principal: Writer) -> Response:
+async def send_test(request: Request, principal: Admin) -> Response:
     await verify_csrf(request)
     form = await request.form()
     plugin_id, to = str(form.get("notifier", "")), str(form.get("to", ""))
@@ -131,12 +131,12 @@ def _plugins(form: Any) -> list[str] | None:
 
 
 @router.get(f"{RULES}/new", response_class=HTMLResponse)
-async def new_rule(request: Request, _: Writer) -> Response:
+async def new_rule(request: Request, _: Admin) -> Response:
     return await _rule_page(request, None, _values(None))
 
 
 @router.get(RULES + "/{rule_id}", response_class=HTMLResponse)
-async def edit_rule(request: Request, rule_id: str, _: Writer) -> Response:
+async def edit_rule(request: Request, rule_id: str, _: Admin) -> Response:
     rule = _service(request).rule(rule_id)
     if rule is None:
         flash(request, "That rule is no longer there.", "error")
@@ -145,7 +145,7 @@ async def edit_rule(request: Request, rule_id: str, _: Writer) -> Response:
 
 
 @router.post(RULES + "/{rule_id}")
-async def save_rule(request: Request, rule_id: str, _: Writer) -> Response:
+async def save_rule(request: Request, rule_id: str, _: Admin) -> Response:
     await verify_csrf(request)
     form = await request.form()
     service = _service(request)
@@ -167,7 +167,7 @@ async def save_rule(request: Request, rule_id: str, _: Writer) -> Response:
 
 
 @router.post(RULES + "/{rule_id}/enabled")
-async def enable_rule(request: Request, rule_id: str, _: Writer) -> Response:
+async def enable_rule(request: Request, rule_id: str, _: Admin) -> Response:
     """The Enabled box in the list of rules, which sends it at once."""
     await verify_csrf(request)
     form = await request.form()
@@ -182,7 +182,7 @@ async def enable_rule(request: Request, rule_id: str, _: Writer) -> Response:
 
 
 @router.post(RULES + "/{rule_id}/delete")
-async def delete_rule(request: Request, rule_id: str, _: Writer) -> Response:
+async def delete_rule(request: Request, rule_id: str, _: Admin) -> Response:
     await verify_csrf(request)
     await _service(request).delete_rule(rule_id)
     flash(request, "Rule deleted.", "success")

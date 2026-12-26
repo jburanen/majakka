@@ -34,7 +34,7 @@
   </div>
   <div class="setting">
     <div><span class="label">Role</span>
-      <p class="help">{% if principal.provider == 'local' %}Set on the local account, by a read-write user.{% else %}From the groups {{ method }} tells, as Settings › Authentication maps them.{% endif %}</p></div>
+      <p class="help">{% if principal.provider == 'local' %}Set on the local account, by an administrator.{% else %}From the groups {{ method }} tells, as Settings › Authentication maps them.{% endif %}</p></div>
     <span>{{ principal.role.label | capitalize }}</span>
   </div>
   <div class="setting">

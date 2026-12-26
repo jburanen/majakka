@@ -13,11 +13,11 @@
     {% if f.help %}<p class="help" id="h-{{ name }}">{{ f.help }}</p>{% endif %}</div>
   {% set attrs %}id="f-{{ name }}" name="{{ name }}"{% if f.help %} aria-describedby="h-{{ name }}"{% endif %}{% endset %}
   {% if f.is_secret %}{% set is_set = f.name in secrets_set %}
-    {% if not can_write %}<span>{% if is_set %}set{% else %}<span class="muted">not set</span>{% endif %}</span>
+    {% if not can_edit %}<span>{% if is_set %}set{% else %}<span class="muted">not set</span>{% endif %}</span>
     {% else %}<div><input type="password" {{ attrs }} value="" autocomplete="new-password" maxlength="{{ f.max_length }}" placeholder="{{ 'Set. Leave empty to keep it' if is_set else f.placeholder }}">
       {%- if is_set %}<label class="inline"><input type="checkbox" name="clear-{{ f.name }}"> Clear</label>{% endif %}
       <p class="help">Stored encrypted, and only this plugin can read it. It is never shown again.</p></div>{% endif %}
-  {% elif not can_write %}<span>{% if f.type == 'bool' %}{{ 'yes' if value else 'no' }}{% elif value is none or value == '' %}<span class="muted">none</span>{% else %}{{ f.choices.get(value, value) }}{% endif %}</span>
+  {% elif not can_edit %}<span>{% if f.type == 'bool' %}{{ 'yes' if value else 'no' }}{% elif value is none or value == '' %}<span class="muted">none</span>{% else %}{{ f.choices.get(value, value) }}{% endif %}</span>
   {% elif f.type == 'bool' %}<input type="checkbox" {{ attrs }}{% if value %} checked{% endif %}>
   {% elif f.type == 'select' %}<select {{ attrs }}>{% for key, label in f.choices.items() %}<option value="{{ key }}"{% if key == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select>
   {% elif f.lines > 1 %}<textarea {{ attrs }} rows="{{ f.lines }}" maxlength="{{ f.max_length }}" placeholder="{{ f.placeholder }}" spellcheck="false" autocomplete="off">{{ '' if value is none else value }}</textarea>
@@ -34,7 +34,7 @@
     <div><dt>Author</dt><dd>{{ m.author }}{% if core %} <span class="tag">core</span>{% endif %}
       {%- if m.source_url %}<br><a href="{{ m.source_url }}" target="_blank" rel="noopener">{{ m.source_url }}</a>{% endif %}</dd></div>
   </dl>
-  {% if can_write %}
+  {% if can_edit %}
   <fieldset>
   <legend>Appearance</legend>
   <p class="help hint">How this plugin is shown, in the sidebar and on its pages, for all users.</p>
@@ -61,7 +61,7 @@
     <div><label for="f-tag">Tag that claims hosts</label>
       <p class="help" id="h-tag">The plugin may use every host with this tag. Leave it empty to only choose hosts one by one, on the host.
         {%- if m.default_tag %} Default: <code>{{ m.default_tag }}</code>.{% endif %}</p></div>
-    {% if can_write %}<input id="f-tag" type="text" name="tag" value="{{ tag }}" maxlength="64" placeholder="{{ m.default_tag or '' }}" aria-describedby="h-tag">
+    {% if can_edit %}<input id="f-tag" type="text" name="tag" value="{{ tag }}" maxlength="64" placeholder="{{ m.default_tag or '' }}" aria-describedby="h-tag">
     {% elif tag %}<span><span class="tag">{{ tag }}</span></span>{% else %}<span class="muted">none</span>{% endif %}
   </div>
   <h3>Hosts in use ({{ hosts | length }})</h3>
@@ -74,11 +74,11 @@
   <p class="help hint">When Majakka reads its hosts again, so that what the plugin shows stays current.</p>
   <div class="setting">
     <div><label for="f-refresh">Refresh</label>
-      <p class="help" id="h-refresh">When to run <code>{{ m.log_name(m.refresh.action) }}</code> on its hosts. {% if can_write %}Leave it empty to do so along with the
-        {% if principal.can_write() %}<a href="/settings/general">host refresh</a>{% else %}host refresh{% endif %}. Or give it its own schedule, as in crontab: <code class="nowrap">minute hour day month weekday</code>.
+      <p class="help" id="h-refresh">When to run <code>{{ m.log_name(m.refresh.action) }}</code> on its hosts. {% if can_edit %}Leave it empty to do so along with the
+        {% if can_edit %}<a href="/settings/general">host refresh</a>{% else %}host refresh{% endif %}. Or give it its own schedule, as in crontab: <code class="nowrap">minute hour day month weekday</code>.
         <code class="nowrap">0 */6 * * *</code> is every 6 hours, in the time zone {{ time_zone }}. At least {{ min_minutes }} minutes apart.{% endif %}
         {% if not errors %}Next: {{ next_refresh | local_time }}.{% endif %}</p></div>
-    {% if can_write %}<input id="f-refresh" type="text" name="refresh" value="{{ refresh }}" placeholder="With the hosts ({{ host_refresh }})" autocomplete="off" spellcheck="false" aria-describedby="h-refresh">
+    {% if can_edit %}<input id="f-refresh" type="text" name="refresh" value="{{ refresh }}" placeholder="With the hosts ({{ host_refresh }})" autocomplete="off" spellcheck="false" aria-describedby="h-refresh">
     {% else %}<span>{% if refresh %}<code>{{ refresh }}</code> ({{ time_zone }}){% else %}with the hosts{% endif %}</span>{% endif %}
   </div>
   </fieldset>
@@ -103,15 +103,15 @@
   {% set (any_of_it, points) = data_used %}
   <p class="help">What this plugin adds to what is known about its hosts. Majakka adds up what all plugins report, so that
     the same numbers can be put together for every OS. What is not used is still kept, and counts again once it is used.</p>
-  {% if can_write %}<input type="hidden" name="data" value="yes">{% endif %}
+  {% if can_edit %}<input type="hidden" name="data" value="yes">{% endif %}
   <div class="setting">
     <div><label for="f-data-all">Use the data of this plugin</label></div>
-    {% if can_write %}<input type="checkbox" id="f-data-all" name="data-all"{% if any_of_it %} checked{% endif %}>
+    {% if can_edit %}<input type="checkbox" id="f-data-all" name="data-all"{% if any_of_it %} checked{% endif %}>
     {% else %}<span>{{ 'yes' if any_of_it else 'no' }}</span>{% endif %}
   </div>
   <div class="table-wrap">{{ table_head('plugin/data', ['Data point', 'Meaning', 'Hosts', 'Total', 'Use'], looks=['', '', 'fixed', 'fixed', 'fixed']) }}
     <tbody>{% for point, (count, total) in data.items() %}<tr><td><code>{{ point.value }}</code></td><td>{{ meanings[point] }}</td><td class="fixed">{{ count }}</td><td class="fixed">{{ total if count else '-' }}</td>
-      <td class="fixed">{% if can_write %}<input type="checkbox" name="data-{{ point.value }}" aria-label="Use {{ point.value }}"{% if point in points %} checked{% endif %}>{% else %}{{ 'yes' if point in points else 'no' }}{% endif %}</td></tr>{% endfor %}</tbody>
+      <td class="fixed">{% if can_edit %}<input type="checkbox" name="data-{{ point.value }}" aria-label="Use {{ point.value }}"{% if point in points %} checked{% endif %}>{% else %}{{ 'yes' if point in points else 'no' }}{% endif %}</td></tr>{% endfor %}</tbody>
   </table></div>
   {% else %}<p class="muted">This plugin adds no data to hosts.</p>{% endif %}
 </section>
@@ -143,7 +143,7 @@
     {%- for title, _ in categories %}<a href="#own-{{ loop.index }}">{{ title }}</a>{% endfor %}
   </div></nav>
   <div class="settings-body">
-  {% if can_write %}
+  {% if can_edit %}
   <form method="post" id="plugin-form" action="/plugins/{{ m.id }}/settings{% if back %}?from={{ back.href | urlencode }}{% endif %}" data-icon-sources="{{ sources | tojson | forceescape }}">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     {% if categories %}<input type="hidden" name="options" value="yes">{% endif %}
@@ -151,7 +151,7 @@
   </form>
   {% else %}{{ parts() }}{% endif %}
   </div>
-  {% if can_write %}<p class="actions settings-foot"><button type="submit" form="plugin-form">Save</button>
+  {% if can_edit %}<p class="actions settings-foot"><button type="submit" form="plugin-form">Save</button>
     <a href="{{ back.href if back else '/plugins' }}">Cancel</a></p>{% endif %}
 </div>
 {% endblock %}

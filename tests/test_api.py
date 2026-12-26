@@ -12,9 +12,15 @@ def test_bundled_plugins_load(client: TestClient) -> None:
     ids = {p["id"] for p in body["loaded"]}
     assert {"static_inventory", "apt"} <= ids
     caps = {p["id"]: set(p["capabilities"]) for p in body["loaded"]}
-    assert "inventory_source" in caps["static_inventory"]
-    assert "patch_provider" in caps["apt"]
+    assert "majakka.hosts" in caps["static_inventory"]
+    assert "patching" in caps["apt"]
     assert body["errors"] == []
+
+
+def test_capabilities_on_the_plugins_page(client: TestClient) -> None:
+    page = client.get("/plugins").text
+    assert page.count('data-tag="dns" aria-pressed="false"') == 2  # Windows DNS and Namecheap
+    assert "Show only the plugins with majakka.hosts" in page
 
 
 def test_static_inventory(client: TestClient) -> None:

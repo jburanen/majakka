@@ -11,6 +11,7 @@ from majakka.core.plugins.base import (
 )
 from majakka.core.plugins.cache import CacheEntry, PluginCache, PluginStore
 from majakka.core.plugins.capabilities import (
+    CAPABILITIES,
     Capability,
     HealthChecker,
     InventorySource,
@@ -58,6 +59,7 @@ from majakka.core.schedule import check_cron, next_run
 from majakka.core.transport.https import CertificateError
 
 __all__ = [
+    "CAPABILITIES",
     "DATA_POINTS",
     "LINUX",
     "PLUGIN_API_VERSION",

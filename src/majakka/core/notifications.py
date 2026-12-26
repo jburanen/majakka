@@ -83,7 +83,7 @@ CORE_EVENTS = (
         label="A sign-in failed",
         description="At most every ten minutes for each address it came from.",
         urgency=Urgency.WARNING,
-        writers_only=True,
+        admin_only=True,
         throttle_seconds=600,
     ),
 )
@@ -233,7 +233,7 @@ class Notifications:
 
     def notifiers(self) -> list[NotifierInfo]:
         found = []
-        for plugin in self._plugins.with_capability(Capability.NOTIFIER):
+        for plugin in self._plugins.with_capability(Capability.MAJAKKA_NOTIFIER):
             manifest = plugin.manifest
             if manifest.notifier is not None:
                 found.append(NotifierInfo(manifest.id, manifest.long_name, manifest.notifier))
@@ -660,4 +660,6 @@ def _origins(event: Event) -> set[str]:
 
 
 def _audience(spec: EventSpec) -> Role:
-    return Role.READ_WRITE if spec.writers_only else Role.READ_ONLY
+    if spec.admin_only:
+        return Role.ADMINISTRATOR
+    return Role.OPERATOR if spec.writers_only else Role.READ_ONLY

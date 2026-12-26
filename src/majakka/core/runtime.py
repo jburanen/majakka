@@ -149,7 +149,7 @@ class Runtime:
                 plugin_id=plugin_id,
                 config=config,
                 secrets=secrets,
-                events=PluginEvents(events),
+                events=PluginEvents(events, plugin_id),
                 transports=transports,
                 logger=get_logger(f"majakka.plugin.{plugin_id}"),
                 toast=partial(toasts.add, plugin_id),

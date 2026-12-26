@@ -8,7 +8,7 @@
     <div class="grid">
     <div class="field"><label>Role</label>
       <select name="role">
-        {% for r in ('read-only', 'read-write') %}
+        {% for r in ('read-only', 'operator', 'administrator') %}
         <option {% if Role(user.role).label == r %}selected{% endif %}>{{ r }}</option>
         {% endfor %}
       </select></div>

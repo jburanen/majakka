@@ -18,6 +18,7 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 from majakka.core.models import Host, ToastLevel
 from majakka.core.plugins.actions import ActionSpec
 from majakka.core.plugins.cache import MemoryCache, PluginCache, PluginStore
+from majakka.core.plugins.capabilities import Capability
 from majakka.core.plugins.data import DataPoint, Enricher, _no_data
 from majakka.core.plugins.fields import FieldType, InputField, check_fields
 from majakka.core.plugins.icons import Icon
@@ -44,7 +45,7 @@ if TYPE_CHECKING:
 # Bump the major number on any breaking change to the plugin-facing API
 # (this package except manager.py, core/models.py, and PluginContext),
 # and the minor number when something is added.
-PLUGIN_API_VERSION = "7.25"
+PLUGIN_API_VERSION = "8.0"
 
 
 class PluginTier(StrEnum):
@@ -79,6 +80,8 @@ class PluginManifest(BaseModel):
     icon: Icon
     version: str
     description: str = ""
+    # What the plugin is for (since 8.0): at least one, see capabilities.py.
+    capabilities: list[Capability] = Field(min_length=1)
     tier: PluginTier = PluginTier.MODULAR
     # Major.minor of PLUGIN_API_VERSION this plugin was written against.
     api_version: str = PLUGIN_API_VERSION
@@ -132,6 +135,8 @@ class PluginManifest(BaseModel):
     def _consistent(self) -> PluginManifest:
         if self.author.strip().casefold() in ("", "core"):
             raise ValueError("author needs a name, and 'core' is for plugins of Majakka itself")
+        if len(set(self.capabilities)) != len(self.capabilities):
+            raise ValueError("capabilities: name each one once")
         check_fields(self.settings)
         if any(f.type is FieldType.SSH_KEY for f in self.settings):
             raise ValueError("settings cannot be SSH keys: use the credentials of the host")
@@ -383,7 +388,7 @@ class Plugin:
     async def panel_action(
         self, panel_id: str, action: str, params: dict[str, str]
     ) -> ActionResult:
-        """A user with read-write access pressed a button in a panel.
+        """An operator or administrator pressed a button in a panel.
 
         ``action`` is one the panel declared. ``params`` comes from the
         browser: check it. Start long work in the background and return.
