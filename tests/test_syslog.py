@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import datetime as dt
 import ipaddress
 import json
@@ -111,6 +112,9 @@ class Server:
             return  # a client that does not trust the certificate
 
     def close(self) -> None:
+        # Linux keeps listening after close() for as long as a thread waits in accept().
+        with contextlib.suppress(OSError):  # Windows has no shutdown() for such a socket
+            self.socket.shutdown(socket.SHUT_RDWR)
         self.socket.close()
 
 
