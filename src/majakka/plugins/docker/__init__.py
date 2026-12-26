@@ -47,7 +47,7 @@ from majakka.core.plugins import (
     utc_text,
 )
 
-from . import daemon, pages, registry
+from . import daemon, pages, registry, relocate
 from .compose import Compose, ComposeError, check_project_name, join_image, split_image
 from .cves import (
     SCAN_TIMEOUT,
@@ -160,7 +160,7 @@ def _panel(id: str, title: str, description: str, *actions: str, **more: Any) ->
 
 IMAGE_ID = re.compile(r"(sha256:)?[0-9a-f]{12,64}")  # an image without a name
 
-_PROJECT_ACTIONS = ("up", "down", "restart", "pull", "read_project", "rename")
+_PROJECT_ACTIONS = ("up", "down", "restart", "pull", "read_project", "rename", "relocate")
 _CONTAINER_ACTIONS = ("start", "stop", "restart_container", "remove", "logs")
 
 
@@ -170,7 +170,7 @@ class DockerPlugin(Plugin):
         short_name="docker",
         long_name="Docker",
         icon=ICON,
-        version="0.1.20",
+        version="0.1.22",
         author="Majakka contributors",
         capabilities=[Capability.CONTAINERS],
         source_url="https://github.com/jburanen/majakka/tree/main/src/majakka/plugins/docker",
@@ -243,6 +243,21 @@ class DockerPlugin(Plugin):
                     default=True,
                 ),
                 timeout=1800,
+            ),
+            _action(
+                "relocate",
+                "Move a compose project",
+                "Move the folder of a compose project to the preferred project folder of the host, "
+                "as its Docker settings say. A project that runs is stopped, and started again.",
+                _PROJECT,
+                InputField(
+                    name="folder",
+                    label="New folder name",
+                    placeholder="web",
+                    max_length=255,
+                    help="In the preferred project folder. Leave empty to keep the name it has.",
+                ),
+                timeout=4 * 3600,
             ),
             _action("start", "Start Docker containers", "docker start.", _CONTAINERS),
             _action("stop", "Stop Docker containers", "docker stop.", _CONTAINERS),
@@ -737,7 +752,7 @@ class DockerPlugin(Plugin):
             return ActionResult(ok=False, message=str(exc))
         saved[host.id] = new
         await self.ctx.store.set("hosts", {k: v.model_dump() for k, v in saved.items()})
-        if (new.folders, new.skip_hidden) == (now.folders, now.skip_hidden):
+        if (new.folders_to_read, new.skip_hidden) == (now.folders_to_read, now.skip_hidden):
             return ActionResult(message="Saved.")
         job = await self.ctx.start_job("read", [host], {})
         return ActionResult(message=f"Saved. Reading {host.name} again…", job_id=job)
@@ -1040,7 +1055,7 @@ class DockerPlugin(Plugin):
     async def _read(self, host: Host) -> HostState:
         added = (await self._added()).get(host.id, [])
         settings = await self._settings_of(host)
-        command = read_command(settings.folder_list, added, settings.skip_hidden)
+        command = read_command(settings.folders_to_read, added, settings.skip_hidden)
         async with self._connect(host) as t:
             result = await self._run(t, host, command, timeout=180)
             state = parse(result.stdout, host.connection.address, datetime.now(UTC))
@@ -1309,7 +1324,7 @@ class DockerPlugin(Plugin):
                     message=f"{len(state.containers)} container(s), {running} running, "
                     f"{len(state.projects)} compose project(s)."
                 )
-            if action in ("up", "down", "restart", "pull", "rename"):
+            if action in ("up", "down", "restart", "pull", "rename", "relocate"):
                 return await self._project_job(action, host, inputs)
             if action in ("start", "stop", "restart_container", "remove"):
                 return await self._containers_job(action, host, inputs)
@@ -1461,6 +1476,8 @@ class DockerPlugin(Plugin):
             command = f"{compose} pull && {compose} up -d"
             result = await self._docker(host, command, f"Updated {project.title}.", 3600)
             return await self._scan_after(result, host, project.path)
+        if action == "relocate":
+            return await self._relocate(host, project.path, str(inputs.get("folder") or ""))
         return await self._rename(
             host, project, str(inputs.get("name", "")), bool(inputs.get("recreate"))
         )
@@ -1493,6 +1510,130 @@ class DockerPlugin(Plugin):
         await self._read(host)
         note = f" It runs as {project.docker_name} until it is recreated." if running else ""
         return ActionResult(message=f"Renamed {project.title} to {name}.{note}")
+
+    async def _relocate(self, host: Host, path: str, folder: str) -> ActionResult:
+        """Move the folder of a project to the preferred one. Whatever goes wrong on the way, the
+        project is put back and started again as it was."""
+        state = await self._read(host)  # as it is now: it is about to be stopped
+        project = state.project(path)
+        if project is None:
+            raise ComposeError(f"{path} is not one of the projects of {host.name}.")
+        settings = await self._settings_of(host)
+        new = relocate.check(project, state, settings, folder)
+        old, after = project.directory, relocate.moved(project, new)
+        containers = state.containers_of(project)
+        if any(c.id.startswith(platform.node()) for c in containers) and self._runs_majakka(host):
+            raise ComposeError("Majakka itself runs in this project, and would stop halfway.")
+        running = any(c.running for c in containers)
+        compose = f"docker compose {project.compose_args()}"
+        now = f"docker compose {after.compose_args()}"
+        start = "up -d" if running else "up --no-start"  # stopped containers are made again too
+        original = ""  # the compose file, if its name was written to it
+        in_new = False  # whether the new folder is there, and Majakka made it
+        output: list[str] = []
+
+        async def docker(command: str, timeout: float = 1800) -> bool:
+            result = await self._run(t, host, f"{command} 2>&1", timeout=timeout)
+            output.append(result.stdout.strip())
+            return bool(result.ok)
+
+        async def root(command: str, timeout: float = 600) -> bool:
+            result = await t.run(command, timeout=timeout, sudo=True)
+            output.append(f"{result.stdout}\n{result.stderr}".strip())
+            return bool(result.ok)
+
+        async def read(command: str) -> Any:
+            return relocate.config((await self._run(t, host, command)).stdout)
+
+        async def problem() -> str:
+            """Do it. Returns what went wrong, or "" if nothing did."""
+            nonlocal in_new, original
+            if containers and not await docker(f"{compose} down"):
+                return "Its containers could not be stopped"
+            if not await root(relocate.move_command(old, new), 3 * 3600):
+                return "The folder could not be moved"
+            in_new = True
+            # Compose names a project after its folder if nothing else does. With another name it
+            # would get new, empty volumes the next time it is created: so the file says it.
+            named = relocate.name_in(await read(relocate.config_command(after, False)))
+            if usual and named != usual:
+                original = await self._cat(t, host, after.path) or ""
+                file = Compose(original)
+                file.set_name(keep)
+                await self._write(t, host, after.path, file.dump(), check=after)
+            found = await read(relocate.config_command(after))
+            if found != relocate.as_moved(config, old, new):
+                return (
+                    "The project names files outside its folder with a relative path, or in it "
+                    f"with a full one, such as {old}/data. Change that in the compose file first"
+                )
+            if containers and not await docker(f"{now} {start}"):
+                return "It did not start in the new folder"
+            return ""
+
+        async def back() -> str:
+            """Undo it. Returns what is left to do for the user, if that failed too."""
+            if containers and in_new:  # what may have started there
+                await docker(f"{now} down")
+            if original:
+                await self._write(t, host, after.path, original)
+            undo = relocate.undo_command if in_new else relocate.return_command
+            if not await root(undo(old, new), 3600):
+                return f"It could not be put back either: look at {old} and {new} on the host"
+            if containers and not await docker(f"{compose} {start}"):
+                return f"It is in {old} again, but did not start"
+            return ""
+
+        async with self._connect(host) as t:
+            users = await self._run(t, host, relocate.users_command())
+            if not users.ok:
+                raise ComposeError("Docker did not say which containers use the folder.")
+            if others := relocate.other_users(users.stdout, project):
+                raise ComposeError(f"The container {others[0]} uses the folder {old} too.")
+            config = await read(relocate.config_command(project))
+            if not isinstance(config, dict):
+                raise ComposeError("Compose does not accept the file as it is. Fix that first.")
+            usual = relocate.name_in(await read(relocate.config_command(project, False)))
+            keep = project.docker_name or usual
+            checked = await t.run(relocate.check_command(old, new), timeout=600, sudo=True)
+            said = next(iter(re.findall(r"^@@(\w+)$", checked.stdout, re.MULTILINE)), "")
+            if said in relocate.PROBLEMS:
+                raise ComposeError(relocate.PROBLEMS[said].format(old=old, new=new))
+            if not checked.ok or said != "ok":
+                raise ComposeError(
+                    f"Cannot look at the folder as root: {checked.stderr.strip()[:300]}"
+                )
+            try:
+                wrong = await problem()
+            except (ComposeError, TimeoutError, OSError, RuntimeError) as exc:  # it may be down
+                wrong = _text(exc).rstrip(".")
+            except asyncio.CancelledError:  # the job took too long, or Majakka stops
+                await asyncio.shield(back())
+                raise
+            if wrong:
+                try:
+                    left = await back()
+                except (ComposeError, TimeoutError, OSError, RuntimeError) as exc:
+                    left = (
+                        f"It could not be put back ({_text(exc).rstrip('.')}): look at {old} "
+                        f"and {new} on the host, and start the project"
+                    )
+            elif not await root(relocate.finish_command(old, new), 3600):
+                output.append(f"The old folder is still there: {old}")
+        for key in [k for k in self._views if k[0] == host.id]:
+            del self._views[key]
+        try:
+            await self._read(host)
+        except Exception as exc:  # noqa: BLE001 - what was done still counts
+            self.ctx.logger.info("docker.not_read", host=host.id, error=_text(exc))
+        text = "\n".join(filter(None, output))[-MAX_OUTPUT:]
+        if wrong:
+            left = left or f"{project.title} is in {old} again, as it was"
+            return ActionResult(ok=False, message=f"{wrong}. {left}.", output=text)
+        note = f" Its compose file now has the name {keep}, so it keeps its volumes."
+        return ActionResult(
+            message=f"Moved {project.title} to {new}." + (note if original else ""), output=text
+        )
 
     async def _containers_job(
         self, action: str, host: Host, inputs: dict[str, Any]
@@ -1592,7 +1733,8 @@ class DockerPlugin(Plugin):
         service = view.get("service", "")
         scan = self._scans.get(host.id)
         if panel_id == "project":
-            return pages.summary(host, project, project_view, state)
+            move_to = relocate.destination(project, await self._settings_of(host))
+            return pages.summary(host, project, project_view, state, move_to)
         picked = view.get(pages.SERVICE_PICK, "")
         if panel_id == "services":
             return pages.services(
@@ -1701,6 +1843,17 @@ class DockerPlugin(Plugin):
             }
             job = await self.ctx.start_job("rename", [host], inputs)
             return ActionResult(message=f"Renaming {project.title} to {name}…", job_id=job)
+        if action == "relocate":
+            state = self._state(host)
+            assert state is not None  # _find() found the project in it
+            folder = params.get("folder", "").strip()
+            new = relocate.check(project, state, await self._settings_of(host), folder)
+            inputs = {"project": project.path, "folder": folder}
+            job = await self.ctx.start_job("relocate", [host], inputs)
+            # The page of the project is about its old path, so not back to that one.
+            return ActionResult(
+                message=f"Moving {project.title} to {new}…", job_id=job, href="/plugins/docker"
+            )
         if action == "read_project":
             await self._read_project(host, project)
             return ActionResult(message=f"Read {project.title} again.")

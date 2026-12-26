@@ -78,6 +78,7 @@ async def _editor(
             "hosts": hosts,  # those each plugin uses
             "names": {h.id: h.name for h in rt.inventory.all()},
             "steps": values["steps"],
+            "backs_up": rt.jobs.backs_up(),
         },
         plugins=sorted({(a["plugin"], a["plugin_name"]) for a in actions}, key=lambda p: p[1]),
         errors=errors or [],

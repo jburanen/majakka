@@ -169,6 +169,15 @@ def _buttons(host: Host, g: Guest) -> list[Button | str]:
     ]
 
 
+def _add_host(host: Host, g: Guest) -> Button:
+    return Button(
+        action="add_host",
+        label="Add as host in Majakka",
+        icon="add",
+        params={"host": host.id, "guest": str(g.vmid)},
+    )
+
+
 def _state_mark(g: Guest, doing: str | None) -> Cell | str:
     if doing:
         return Cell(text=doing, status=UNKNOWN, icon=True)  # a clock, as wide as the others
@@ -257,10 +266,16 @@ def _agent(setup: Setup | None, g: Guest) -> str | None:
 
 
 def guests(
-    known: Known, view: Mapping[str, str], doing: Doing, busy: bool, here: Host
+    known: Known,
+    view: Mapping[str, str],
+    doing: Doing,
+    busy: bool,
+    here: Host,
+    hosts_too: Mapping[int, str] | None = None,
 ) -> PanelContent:
     """The guests of ``here``: all, or those in the parts that were chosen in the rings. Each
-    ring is about other guests, so with a part chosen in both, the guests of both are shown."""
+    ring is about other guests, so with a part chosen in both, the guests of both are shown.
+    ``hosts_too``: by id, the names of those that are hosts in Majakka."""
     chosen = {(kind, view[by]) for by, kind in RINGS.items() if view.get(by) in STATES}
     rows: list[list[Cell | Button | str | int | float | None]] = []
     keys = []
@@ -295,6 +310,7 @@ def guests(
                     _iso(host, state, g),
                     _agent(setup, g),
                     ", ".join(setup.addresses) if setup else None,
+                    None if g.template else (hosts_too or {}).get(g.vmid) or _add_host(host, g),
                     ", ".join(f"{bridge}{vlans}" for bridge, vlans in _bridges(state, g).items()),
                     g.tags.replace(";", ", "),
                     _console(host, state, g),
@@ -305,7 +321,7 @@ def guests(
     table = Table(
         columns=[
             *("ID", "State", "Name", "Type", "Host", "Uptime", "CPUs", "RAM", "ISO", "Agent"),
-            *("IP address", "Network", "Tags", "", "", "", ""),
+            *("IP address", "Majakka host", "Network", "Tags", "", "", "", ""),
         ],
         hidden=_hidden("CPUs", "Network", "Tags"),
         fixed=["ID", "State", "Name", "Type", "Uptime", "CPUs", "RAM", "ISO", "Agent"],

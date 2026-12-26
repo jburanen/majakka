@@ -38,7 +38,26 @@ These are settings of each host, on its page of the plugin: click the name of a 
 
 | Panel | What it does |
 |---|---|
-| Settings | In groups, each with its own Save. **Project storage**: **Folders with compose files**, separated by commas; **Ignore hidden folders**; and **Preferred project folder**, where the projects of the host should be. That one is only kept for now: later, Majakka can move projects that are elsewhere into it. Saving other folders reads the host again. **CVE scanning**: **Scan images for CVEs** (on at first) lets Majakka run Trivy in a container on the host, and **When to scan** says when, as in crontab, in Majakka's time zone: at first `0 1 * * 0`, Sundays at 01:00. Below a line: when the last scan was, when the next is, and **Scan for CVEs now**. **Syslog**: whether Docker sends the logs of containers to a syslog server, see below |
+| Settings | In groups, each with its own Save. **Project storage**: **Folders with compose files**, separated by commas; **Ignore hidden folders**; and **Preferred project folder**, where the projects of the host should be. Majakka looks for projects there too, and can move those that are elsewhere into it, see [Moving a project](#moving-a-project). Saving other folders reads the host again. **CVE scanning**: **Scan images for CVEs** (on at first) lets Majakka run Trivy in a container on the host, and **When to scan** says when, as in crontab, in Majakka's time zone: at first `0 1 * * 0`, Sundays at 01:00. Below a line: when the last scan was, when the next is, and **Scan for CVEs now**. **Syslog**: whether Docker sends the logs of containers to a syslog server, see below |
+
+### Moving a project
+
+The page of a project that is not in the **Preferred project folder** has **Move to**, with the name of the
+new folder, at first the one it has: `/opt/web` becomes `/srv/stacks/web`. Everything in its folder moves along. It needs root or sudo. A project that runs is stopped
+(`docker compose down`), and started again in the new folder under the same name, so it keeps its named volumes. One that
+does not run stays stopped.
+
+- Before anything stops, the plugin checks that the folder can be moved: that it holds only this project, that no other
+  container uses it, that it is not the home folder of a user, that nothing is mounted in it, that nothing is at the new
+  place yet, and that there is enough space.
+- After the move, compose has to read the same configuration as before, with the new folder in place of the old one. A
+  path such as `../shared`, or `/opt/web/data` written in full, does not move along: change it in the file first.
+- Compose names a project after its folder if its file has no `name:`. If the new folder has another name, the plugin writes
+  the old name of the project to the file, so that it keeps its volumes.
+- If that or anything else fails, the plugin puts the folder back and starts the project again.
+- To another file system, the folder is copied, and the old one is only removed once the project started.
+- A project that Majakka itself runs in is not moved.
+- Steps of workflows, and scripts and timers on the host, that name the old folder need the new one.
 
 ### Container logs to syslog
 
@@ -185,6 +204,7 @@ Most run as jobs, and can be steps in workflows.
 | `docker.pull` | `docker compose pull`, and then `up -d`, which recreates the containers whose image changed |
 | `docker.update` | On one host: `docker compose pull` and `up -d` for every running compose project, one after the other, and `docker pull` for the images of running containers outside projects. Those keep the older image until they are created again, as Docker cannot recreate them without the options they were started with. One that fails does not stop the others |
 | `docker.rename` | Write a new name to a compose file, and optionally recreate its containers under it |
+| `docker.relocate` | Move the folder of a project to the preferred project folder of the host, see [Moving a project](#moving-a-project) |
 | `docker.start`, `docker.stop`, `docker.restart_container`, `docker.remove` | `docker rm -f` for containers by name. Start, stop and restart use `docker compose start`, `stop` and `restart` with the service for a container of a compose project, so that compose knows, and `docker start`, `stop` and `restart` for the others |
 | `docker.logs` | The last lines of the log of a container, in the output of the job |
 | `docker.prune` | `docker image prune`: remove unused images, optionally also tagged ones |

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
@@ -34,6 +34,11 @@ class WorkflowNotFoundError(WorkflowError):
     pass
 
 
+# Whether to back up hosts before a step that installs updates on them: "" is as in the settings of
+# the plugins that can, see BackupProvider.
+BackupChoice = Literal["", "yes", "no"]
+
+
 class StepSpec(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -41,6 +46,7 @@ class StepSpec(BaseModel):
     action: str = Field(max_length=32)  # ActionSpec.short_name
     hosts: list[str] = Field(default_factory=list, max_length=1000)  # ids
     inputs: dict[str, str | int | bool | None] = Field(default_factory=dict)
+    backup: BackupChoice = ""  # only for actions with ActionSpec.patches
 
 
 class WorkflowSpec(BaseModel):
@@ -150,6 +156,7 @@ class WorkflowService:
         as they are, also if their plugin is off or a host is gone at the moment."""
         errors: list[str] = []
         steps = []
+        saved = [StepSpec.model_validate(s).model_dump() for s in saved]  # also older ones
         for number, step in enumerate(spec.steps, 1):
             if step.model_dump() not in saved:
                 step, found = self._check_step(step)
@@ -182,7 +189,12 @@ class WorkflowService:
             errors.append("this action does not use hosts.")
         checked = check(action.inputs, action.name, step.inputs, [])
         errors += checked.errors
-        return step.model_copy(update={"hosts": hosts, "inputs": checked.settings}), errors
+        update = {
+            "hosts": hosts,
+            "inputs": checked.settings,
+            "backup": step.backup if action.patches else "",
+        }
+        return step.model_copy(update=update), errors
 
 
 def _workflow(rec: WorkflowRecord) -> Workflow:

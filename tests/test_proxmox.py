@@ -24,10 +24,19 @@ from httpx import Response
 from conftest import csrf_from
 from majakka.config import Settings
 from majakka.core.access import READ_FACTS
-from majakka.core.plugins import LINUX, CertificateError, OSTypeSpec
+from majakka.core.plugins import (
+    LINUX,
+    ActionResult,
+    Button,
+    Buttons,
+    CertificateError,
+    OSTypeSpec,
+    PanelContent,
+)
 from majakka.core.runtime import Runtime
 from majakka.core.transport import CommandResult
 from majakka.core.transport.https import HttpsApi
+from majakka.core.workflows import StepSpec, WorkflowSpec
 from majakka.plugins import proxmox
 from majakka.plugins.proxmox import ProxmoxPlugin, api, guest_ids
 
@@ -80,6 +89,8 @@ class Pve:
         self.os = CommandResult(0, 'NAME="Proxmox VE"\nVERSION_ID="9.1.2"\n', "")
         self.task_result = "OK"
         self.privileges = {"Sys.Audit", "SDN.Audit", "VM.Config.CDROM", "VM.GuestAgent.Audit"}
+        self.snapshots: dict[int, list[str]] = {101: ["mine", "majakka-manual-20200101-000000"]}
+        self.no_snapshots: set[int] = set()
         self.form: dict[str, str] = {}  # what the last request sent
         self.images = [
             {"volid": "local:iso/debian-13.iso", "size": 700 * 1024**2, "format": "iso"},
@@ -255,6 +266,20 @@ class Pve:
             if self.task_result == "OK":
                 guest["status"] = "running" if m[3] in ("start", "reboot") else "stopped"
             return 200, "OK", f"UPID:pve-a:0001:0002:0003:{m[3]}:{m[2]}:majakka@pve!majakka-pve1:"
+        if m := re.fullmatch(f"{node}/(?:qemu|lxc)/(\\d+)/(feature|snapshot)(.*)", path):
+            vmid = int(m[1])
+            if m[2] == "feature":
+                return 200, "OK", {"hasFeature": 0 if vmid in self.no_snapshots else 1}
+            if "VM.Snapshot" not in self.privileges:
+                return 403, "Permission check failed", None
+            names = self.snapshots.setdefault(vmid, [])
+            if method == "GET":
+                return 200, "OK", [{"name": n} for n in [*names, "current"]]
+            if self.task_result == "OK" and method == "POST":
+                names.append(self.form["snapname"])
+            elif self.task_result == "OK":
+                names.remove(m[3].removeprefix("/"))
+            return 200, "OK", f"UPID:pve-a:0001:0002:0003:qmsnapshot:{vmid}:majakka@pve!m:"
         if m := re.fullmatch(f"{node}/tasks/UPID:.+/status", path):
             return 200, "OK", {"status": "stopped", "exitstatus": self.task_result}
         return 501, "Method not implemented", None
@@ -398,6 +423,7 @@ def test_creates_and_stores_a_token(
     assert (result.ok, result.message) == (True, "4 guest(s), 2 running, 3 storage(s).")
     (script,) = pve.scripts
     privileges = "Datastore.Audit SDN.Audit Sys.Audit VM.Audit VM.Config.CDROM VM.PowerMgmt"
+    privileges += " VM.Snapshot"
     assert f"privileges='{privileges}'\n" in script
     assert "agent=VM.GuestAgent.Audit\nagent_before=VM.Monitor\n" in script
     assert "token=majakka-pve1\n" in script and "--privsep 1" in script
@@ -993,3 +1019,191 @@ def test_a_service_account_needs_the_fields_of_a_login() -> None:
         OSTypeSpec(id="x", label="X", service_account="linux", fields=LINUX.fields)
     with pytest.raises(ValueError, match="read_os needs"):
         OSTypeSpec(id="x", label="X", read_os="true")
+
+
+# ------------------------------------------------------------------ guests that are hosts
+def _guest_host(client: TestClient, address: str = "192.0.2.21") -> None:
+    settings = {"username": "root", "auth": "password", "password": "pw"}
+    body = {"name": "web", "address": address, "os_type": "linux", "ping": False}
+    r = client.post("/api/hosts", json={**body, "plugins": ["apt"], "settings": settings})
+    assert r.status_code == 201, r.text
+
+
+def _patch(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, backup: Any = "", **inputs: Any
+) -> dict[str, Any]:
+    """Install updates on the host web with a workflow of two steps that do so."""
+    rt = _rt(client)
+    apt: Any = rt.plugins.get("apt")
+
+    async def run_action(action: str, host: Any, inputs: dict[str, Any]) -> ActionResult:
+        installed.append(host.id)
+        return ActionResult(message="Installed.")
+
+    installed: list[str] = []
+    monkeypatch.setattr(apt, "run_action", run_action)
+    step = StepSpec(plugin="apt", action="apply", hosts=["web"], inputs=inputs, backup=backup)
+    name = f"Patch {datetime.now(UTC).timestamp()}"
+    workflow = _call(client, rt.workflows.create, WorkflowSpec(name=name, steps=[step, step]))
+    job = _call(client, rt.jobs.run_workflow, workflow, "admin")
+
+    async def settle() -> None:
+        for task in list(rt.jobs._tasks):
+            await task
+
+    _call(client, settle)
+    steps = client.get(f"/api/jobs/{job}").json()["results"]["steps"]
+    return {"installed": installed, "steps": steps, "job": job}
+
+
+def test_a_snapshot_before_updates(
+    client: TestClient, pve: Pve, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    c = client
+    _add(c, pve)
+    assert _run(c, "list").ok
+    _guest_host(c)
+    before = list(pve.snapshots[101])
+    # Off at first.
+    done = _patch(c, monkeypatch)
+    assert len(done["installed"]) == 2 and pve.snapshots[101] == before
+    save = _plugin(c).ctx.save_settings
+    _call(c, save, {"snapshot_before_updates": True, "snapshots_kept": 2})
+    _patch(c, monkeypatch, dry_run=True)
+    assert pve.snapshots[101] == before  # nothing is installed
+
+    old = ["majakka-20200101-000000", "majakka-20200102-000000", "majakka-20200103-000000"]
+    pve.snapshots[101] += old
+    done = _patch(c, monkeypatch)
+    assert len(done["installed"]) == 2
+    # One for the whole job. Only those from before updates are deleted, and the newest stay.
+    *kept, new = pve.snapshots[101]
+    assert kept == [*before, old[2]] and re.fullmatch(r"majakka-\d{8}-\d{6}", new)
+    first, second = (s["hosts"]["web"] for s in done["steps"])
+    assert first["backup"] == f"web<b> (101): took the snapshot {new}." and "backup" not in second
+    assert f"took the snapshot {new}" in c.get(f"/jobs/{done['job']}").text
+    assert "pve.backup" in c.get("/api/activity").text
+
+    # Each step can have its own choice, whatever the setting is.
+    count = len(pve.snapshots[101])
+    done = _patch(c, monkeypatch, backup="no")
+    assert len(done["installed"]) == 2 and pve.snapshots[101][-1] == new
+    _call(c, save, {"snapshot_before_updates": False})
+    pve.snapshots[101].remove(new)
+    done = _patch(c, monkeypatch, backup="yes")
+    assert "took the snapshot" in done["steps"][0]["hosts"]["web"]["backup"]
+    assert len(pve.snapshots[101]) == count
+    _call(c, save, {"snapshot_before_updates": True})
+
+    # Where there cannot be one, updates go on, and the job says so.
+    pve.no_snapshots.add(101)
+    done = _patch(c, monkeypatch)
+    assert (
+        len(done["installed"]) == 2 and "no snapshot" in done["steps"][0]["hosts"]["web"]["backup"]
+    )
+    pve.no_snapshots.clear()
+
+    # If it fails, nothing is installed.
+    pve.task_result = "snapshot feature is locked"
+    done = _patch(c, monkeypatch)
+    said = done["steps"][0]["hosts"]["web"]["message"]
+    assert not done["installed"] and "Nothing was installed" in said and "is locked" in said
+    pve.task_result = "OK"
+    pve.privileges.discard("VM.Snapshot")
+    done = _patch(c, monkeypatch)
+    assert not done["installed"]
+    assert "Create a new API token" in done["steps"][0]["hosts"]["web"]["message"]
+
+
+def test_snapshots_as_an_action(client: TestClient, pve: Pve) -> None:
+    _add(client, pve)
+    result = _run(client, "snapshot", guests="101, 103")
+    assert result.ok and result.message == "2 of 2 done."
+    assert pve.snapshots[103][0].startswith("majakka-manual-")
+    assert not _run(client, "snapshot", guests="900").ok  # a template
+    pve.no_snapshots.add(103)
+    assert not _run(client, "snapshot", guests="103").ok  # asked for, so it is a problem
+
+
+def test_a_guest_can_be_added_as_a_host(client: TestClient, pve: Pve) -> None:
+    c = client
+    pve.nets[101]["ostype"] = "win11"
+    pve.guests[101]["tags"] = "prod;web"
+    _add(c, pve)
+    assert _run(c, "list").ok
+
+    def offered() -> set[str]:
+        rows = _panel(c, "guests").split("<tr>")
+        found = (re.search(r'data-key="(\d+) on', r) for r in rows if "Add as host" in r)
+        return {m[1] for m in found if m}
+
+    assert offered() == {"101", "102", "103"}  # not the template
+    body = _press(c, "guests", "add_host", host="pve1", guest="101").json()
+    assert body["ok"], body
+    href = next(v for v in _strings(body) if v.startswith("/hosts/new?"))
+    page = c.get(href).text
+    assert 'value="web&lt;b&gt;"' in page and 'value="192.0.2.21"' in page
+    assert 'value="prod, web"' in page
+    assert re.search(r'<option value="windows" selected', page)
+    assert not _press(c, "guests", "add_host", host="pve1", guest="900").json()["ok"]
+    _guest_host(c)
+    assert offered() == {"102", "103"}
+    assert "<td>web</td>" in _panel(c, "guests")  # the host that it is
+    # What a link fills in is checked.
+    assert re.search(r'<option value="linux" selected', c.get("/hosts/new?os_type=nope").text)
+
+
+def test_the_question_before_updates_asks_about_a_backup(
+    client: TestClient, pve: Pve, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    c = client
+    rt = _rt(c)
+    assert rt.jobs.backs_up() is None  # no Proxmox host: nothing to choose
+    _add(c, pve)
+    assert rt.jobs.backs_up() is False
+    _guest_host(c)
+    apt: Any = rt.plugins.get("apt")
+
+    async def view(*_: Any) -> PanelContent:
+        def button(action: str, **params: str) -> Button:
+            return Button(action=action, label="Go", confirm="Sure?", params=params)
+
+        buttons = [button("apply"), button("apply", dry_run="true"), button("autoremove")]
+        return PanelContent(blocks=[Buttons(items=buttons)])
+
+    async def panel_action(*_: Any) -> ActionResult:
+        host = rt.inventory.get("web")
+        return ActionResult(message="", job_id=await apt.ctx.start_job("apply", [host], {}))
+
+    started: list[Any] = []
+
+    async def steps(job_id: str, kind: str, steps: Any) -> None:
+        started.extend(s.backup for s in steps)
+
+    monkeypatch.setattr(apt, "panel_view", view)
+    monkeypatch.setattr(apt, "panel_action", panel_action)
+    monkeypatch.setattr(rt.jobs, "_run_steps", steps)
+    url = "/dashboard/panels/apt/updates"
+    assert re.findall(r'data-backup="(\w+)"', c.get(url).text) == ["no"]
+    _call(c, _plugin(c).ctx.save_settings, {"snapshot_before_updates": True})
+    assert re.findall(r'data-backup="(\w+)"', c.get(url).text) == ["yes"]
+    for chosen in ("no", "yes", ""):
+        data = {"csrf": csrf_from(c, "/hosts"), "params": "{}", "backup": chosen}
+        assert c.post(f"{url}/actions/apply", data=data).json()["ok"]
+    data["backup"] = "maybe"
+    assert c.post(f"{url}/actions/apply", data=data).status_code == 400
+    assert started == ["no", "yes", ""]
+    assert '"backs_up": true' in c.get("/workflows/new").text
+
+
+def test_addresses_that_are_set_in_proxmox() -> None:
+    found = api.setup_of({"net0": "name=eth0,bridge=vmbr0,ip=192.0.2.5/24", "ostype": "debian"})
+    assert found.fixed == ["192.0.2.5"] and found.os == "debian"
+    found = api.setup_of({"ipconfig0": "ip=192.0.2.6/24,gw=192.0.2.1", "ipconfig1": "ip=dhcp"})
+    assert found.fixed == ["192.0.2.6"]
+
+
+def _strings(value: Any) -> list[str]:
+    if isinstance(value, dict):
+        return [s for v in value.values() for s in _strings(v)]
+    return [value] if isinstance(value, str) else []

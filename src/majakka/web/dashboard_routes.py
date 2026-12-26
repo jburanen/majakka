@@ -6,7 +6,7 @@ the form."""
 from __future__ import annotations
 
 import json
-from typing import Annotated, Any
+from typing import Annotated, Any, cast
 from urllib.parse import parse_qsl, quote, urlencode
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -32,10 +32,12 @@ from majakka.core.dashboard import (
     Placement,
     is_plugin_page,
 )
+from majakka.core.jobs import backup_choice
 from majakka.core.links import MAX_LINKS, Link, icon_sources, icon_tag
 from majakka.core.models import ToastLevel
 from majakka.core.plugins import ActionResult
 from majakka.core.runtime import Runtime
+from majakka.core.workflows import BackupChoice
 from majakka.web import column_choices, render, templates
 from majakka.web.diagram import layout as diagram_layout
 from majakka.web.diff import diff_rows
@@ -200,6 +202,10 @@ async def panel_content(request: Request, source: str, panel: str, principal: Re
         content = await _rt(request).dashboard.content(found, own)
     except PanelError as exc:
         error = str(exc)
+    rt = _rt(request)
+    plugin = rt.plugins.get(source) if can_write else None
+    updates = [a.short_name for a in plugin.manifest.actions if a.patches] if plugin else []
+    backs_up = rt.jobs.backs_up() if updates else None
     # Not render(): that would use up messages meant for the next full page.
     return templates.TemplateResponse(
         request,
@@ -208,6 +214,9 @@ async def panel_content(request: Request, source: str, panel: str, principal: Re
             "content": content,
             "error": error,
             "can_write": can_write,
+            # The buttons whose question also asks whether to make a backup first.
+            "backup_actions": updates if backs_up is not None else [],
+            "backs_up": backs_up,
             "os_logo": _rt(request).inventory.os_logo,
             "view": view,
             "panel_key": found.key,
@@ -232,10 +241,16 @@ async def panel_action(
         params = TypeAdapter(dict[str, str]).validate_json(str(form.get("params", "{}")))
     except ValidationError as exc:
         raise HTTPException(400, "invalid parameters") from exc
+    backup = str(form.get("backup", ""))
+    if backup not in ("", "yes", "no"):
+        raise HTTPException(400, "invalid backup")
+    chosen = backup_choice.set(cast(BackupChoice, backup))
     try:
         result = await rt.dashboard.run_action(found, action, params)
     except PanelError as exc:
         result = ActionResult(ok=False, message=f"This didn't work: {exc}", persistent=True)
+    finally:
+        backup_choice.reset(chosen)
     level = ToastLevel.SUCCESS if result.ok else ToastLevel.ERROR
     # For the user who pressed the button; a persistent one follows them to other pages.
     toast = rt.toasts.add(

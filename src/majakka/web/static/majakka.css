@@ -199,6 +199,7 @@ main { padding: 1.25rem 1.5rem; }
 .crumbs span { color: var(--muted); font-weight: 400; }
 .crumbs .crumb-title { color: inherit; font-weight: inherit; overflow-wrap: anywhere; }
 h1 .name, .crumbs .name { color: var(--accent); font-weight: inherit; }
+.accent { color: var(--accent); }
 .card-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .5rem; }
 
 /* ---- sign-in and first-run setup: no sidebar ---- */
@@ -1049,6 +1050,10 @@ pre { background: var(--bg); padding: .5rem; border-radius: 6px; overflow-x: aut
    name above it. majakka.js crops it to that. */
 .sidebar .org-logo { --gap: .6rem; display: block; width: calc(100% - 2 * var(--gap)); height: auto; max-height: var(--who-height, 3.4rem); margin: .25rem var(--gap) .5rem; object-fit: contain; object-position: left center; }
 /* Cut out the part of a picture to show, see majakka.js. */
+/* A question before something is done, with a choice. */
+.ask { width: min(30rem, 92vw); max-height: 90vh; margin: auto; color: var(--fg); }
+.ask::backdrop { background: var(--shadow); }
+.ask-text { margin-top: 0; white-space: pre-line; overflow-wrap: anywhere; }
 .crop-dialog { width: min(48rem, 94vw); max-height: 94vh; margin: auto; color: var(--fg); }
 .crop-dialog::backdrop { background: var(--shadow); }
 .crop-dialog h2 { margin-top: 0; }

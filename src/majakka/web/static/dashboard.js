@@ -1001,6 +1001,40 @@
     load(panel);
   };
 
+  // The question before updates, with whether to make a backup first. Returns "yes" or "no" for
+  // that, or null if the user does not go on.
+  const askWithBackup = (question, usual) =>
+    new Promise((answer) => {
+      const dialog = html("dialog", "card ask");
+      const text = html("p", "ask-text", question);
+      text.id = "ask-text";
+      dialog.setAttribute("aria-labelledby", text.id);
+      const label = html("label", "toggle");
+      const backup = html("input");
+      backup.type = "checkbox";
+      backup.checked = usual === "yes";
+      label.append(backup, "Make a backup first, such as a snapshot");
+      const help = html("p", "help", "Of hosts that a plugin can back up. If it fails, nothing is installed on that host.");
+      const form = html("form");
+      form.method = "dialog";
+      const go = html("button", "", "OK");
+      go.value = "go";
+      const cancel = html("button", "secondary", "Cancel");
+      cancel.type = "button";
+      cancel.addEventListener("click", () => dialog.close());
+      const actions = html("p", "actions");
+      actions.append(go, cancel);
+      form.append(text, label, help, actions);
+      dialog.append(form);
+      dialog.addEventListener("close", () => {
+        dialog.remove();
+        answer(dialog.returnValue !== "go" ? null : backup.checked ? "yes" : "no");
+      });
+      document.body.append(dialog);
+      dialog.showModal();
+      go.focus();
+    });
+
   const press = async (button, extra = {}) => {
     const panel = button.closest(".panel");
     const params = { ...JSON.parse(button.dataset.params), ...extra };
@@ -1018,8 +1052,12 @@
       const more = keys.length > 20 ? `\nand ${keys.length - 20} more` : "";
       if (question) question += `\n\n${keys.slice(0, 20).join("\n")}${more}`;
     }
-    if (question && !window.confirm(question)) return;
     const form = new FormData();
+    if (question && button.dataset.backup) {
+      const chosen = await askWithBackup(question, button.dataset.backup);
+      if (chosen === null) return;
+      if (chosen !== button.dataset.backup) form.set("backup", chosen);
+    } else if (question && !window.confirm(question)) return;
     form.set("csrf", csrf);
     form.set("params", JSON.stringify(params));
     const buttons = panel.querySelectorAll("[data-action]:enabled"); // the others stay as they are

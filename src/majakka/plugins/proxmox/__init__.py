@@ -48,11 +48,13 @@ from .api import (
     Guest,
     Image,
     NodeState,
+    Setup,
     TokenRefusedError,
     check_token,
     create_token,
     read_certificate,
     setup_of,
+    snapshot_name,
 )
 
 # The symbol of Proxmox, from Simple Icons (CC0). Its black part has the colour of the text.
@@ -129,16 +131,45 @@ class ProxmoxPlugin(Plugin):
         long_name="Proxmox VE",
         icon='<path d="M4 6l5.5 6L4 18M20 6l-5.5 6L20 18M8.5 5L12 8.8 15.5 5M8.5 19l3.5-3.8 '
         '3.5 3.8"/>',
-        version="0.1.16",
+        version="0.1.18",
         author="Majakka contributors",
-        capabilities=[Capability.VIRTUALIZATION, Capability.CONTAINERS],
+        capabilities=[Capability.VIRTUALIZATION, Capability.CONTAINERS, Capability.BACKUP],
         source_url="https://github.com/jburanen/majakka/tree/main/src/majakka/plugins/proxmox",
         description="See the virtual machines, containers, storage and networks of Proxmox VE, "
-        "start, stop and restart guests, open their consoles, and change their ISO images.",
+        "start, stop, restart and snapshot guests, open their consoles, and change their ISO "
+        "images.",
         tier=PluginTier.CORE,
-        api_version="8.4",
+        api_version="8.6",
         uses_hosts=True,
         refresh=RefreshSpec(action="list"),
+        group_help={
+            "Snapshots": "For virtual machines and containers that are hosts in Majakka too. "
+            "Tokens that Majakka created before version 0.1.17 of this plugin may not make "
+            "snapshots: create a new one with the key in the row of the Proxmox host."
+        },
+        settings=[
+            InputField(
+                name="snapshot_before_updates",
+                group="Snapshots",
+                label="Take a snapshot before installing updates",
+                type=FieldType.BOOL,
+                default=False,
+                help="You can choose otherwise for each job and each step of a workflow. If it "
+                "fails, the updates are not installed. Guests on storage without "
+                "snapshots are updated without one, and the job says so.",
+            ),
+            InputField(
+                name="snapshots_kept",
+                group="Snapshots",
+                label="Snapshots to keep of each guest",
+                type=FieldType.NUMBER,
+                default=3,
+                min=1,
+                max=20,
+                help="After a new one, Majakka deletes its older ones from before updates. It "
+                "never deletes others.",
+            ),
+        ],
         sidebar=True,
         os_types=[
             OSTypeSpec(
@@ -208,6 +239,24 @@ class ProxmoxPlugin(Plugin):
                 "restart",
                 "Restart virtual machines and containers",
                 "Shut guests down and start them again.",
+            ),
+            _power(
+                "snapshot",
+                "Take snapshots of virtual machines and containers",
+                "Take a snapshot of the disks of guests, without their memory. Majakka does not "
+                "delete these.",
+            ),
+            ActionSpec(
+                short_name="backup",
+                name="Take a snapshot before updates",
+                description="Majakka does this itself before it installs updates, if the settings "
+                "of the plugin say so.",
+                uses_hosts=True,
+            ),
+            ActionSpec(
+                short_name="add_host",
+                name="Add a guest as a host",
+                description="Go to the form to add a host, filled in for a guest.",
             ),
             ActionSpec(
                 short_name="iso",
@@ -283,7 +332,7 @@ class ProxmoxPlugin(Plugin):
                 min_width=480,
                 width=12,
                 height=6,
-                actions=[*POWER, "iso", "images"],
+                actions=[*POWER, "iso", "images", "add_host"],
                 kind="table",
             ),
             _panel(
@@ -365,23 +414,57 @@ class ProxmoxPlugin(Plugin):
         state = self._state(host)
         if state is None:
             return []
-        items = []
-        for g in sorted(state.guests, key=lambda g: g.vmid):
-            if g.template:
-                continue
-            setup = state.setups.get(g.vmid)
-            items.append(
-                LinkedItem(
-                    id=str(g.vmid),
-                    kind="LXC container" if g.kind == "lxc" else "virtual machine",
-                    name=(g.name or str(g.vmid))[:200],
-                    running=g.running,
-                    href="/plugins/proxmox",
-                    names=(g.name,) if g.name else (),
-                    addresses=tuple(setup.addresses) if setup else (),
-                )
-            )
-        return items
+        guests = sorted(state.guests, key=lambda g: g.vmid)
+        return [_item(state, g) for g in guests if not g.template]
+
+    # ------------------------------------------------------------------ snapshots
+    def backs_up_before_updates(self) -> bool:
+        return self.ctx.settings().get("snapshot_before_updates") is True
+
+    async def back_up(self, host: Host, item: str) -> ActionResult:
+        """Core calls this before it installs updates on a host that is one of the guests."""
+        try:
+            async with self._api(host) as api:
+                state = await self._read(api, host)
+                g = next((g for g in state.guests if str(g.vmid) == item), None)
+                if g is None:
+                    raise ApiError(f"There is no guest {item} on {host.name} any more.")
+                ok, message = await _snapshot(api, state.node, g, automatic=True)
+                if not ok:
+                    return ActionResult(ok=False, message=message)
+                keep = int(self.ctx.settings().get("snapshots_kept") or 3)
+                try:
+                    await api.delete_old_snapshots(state.node, g, keep)
+                except (ApiError, OSError) as exc:  # the new one is there: that is what counts
+                    message += f" Older ones could not be deleted: {exc}"
+                return ActionResult(message=message)
+        except Exception as exc:  # noqa: BLE001 - core shows it with the job
+            return ActionResult(ok=False, message=_text(exc))
+
+    async def _snapshots(self, host: Host, inputs: dict[str, Any]) -> ActionResult:
+        try:
+            wanted = guest_ids(inputs["guests"])
+        except ValueError as exc:
+            return ActionResult(ok=False, message=str(exc))
+        async with self._api(host) as api:
+            state = await self._read(api, host)
+            guests = {g.vmid: g for g in state.guests if not g.template}
+            if unknown := [str(i) for i in wanted if i not in guests]:
+                return _no_such(host, unknown)
+            limit = asyncio.Semaphore(AT_ONCE)
+
+            async def one(g: Guest) -> tuple[bool, str]:
+                async with limit:
+                    try:
+                        return await _snapshot(api, state.node, g, automatic=False)
+                    except (ApiError, OSError) as exc:
+                        return False, f"{g.name or 'Guest'} ({g.vmid}): {exc}"
+
+            results = await asyncio.gather(*(one(guests[i]) for i in wanted))
+        done = sum(ok for ok, _ in results)
+        message = results[0][1] if len(results) == 1 else f"{done} of {len(results)} done."
+        output = "\n".join(text for _, text in results)
+        return ActionResult(ok=done == len(results), message=message, output=output)
 
     # ------------------------------------------------------------------ connecting
     async def _create_token(self, host: Host) -> Host:
@@ -498,6 +581,8 @@ class ProxmoxPlugin(Plugin):
         try:
             if action in POWER:
                 return await self._change(action, host, inputs)
+            if action == "snapshot":
+                return await self._snapshots(host, inputs)
             if action == "iso":
                 return await self._iso(host, inputs)
             return await self._list(host, renew=action == "connect")
@@ -528,11 +613,7 @@ class ProxmoxPlugin(Plugin):
             state = await self._read(api, host)
             guests = {g.vmid: g for g in state.guests if not g.template}
             if unknown := [str(i) for i in wanted if i not in guests]:
-                return ActionResult(
-                    ok=False,
-                    message=f"No such virtual machine or container on {host.name}: "
-                    f"{', '.join(unknown)}. Nothing was done.",
-                )
+                return _no_such(host, unknown)
             limit = asyncio.Semaphore(AT_ONCE)
             other = {i: now for i in wanted if (now := self._doing.get((host.id, i)))}
             mine = {(host.id, i): doing for i in wanted if i not in other}
@@ -658,7 +739,13 @@ class ProxmoxPlugin(Plugin):
         if panel_id in pages.RINGS:
             return pages.ring(known, panel_id, chosen)
         if panel_id == "guests":
-            return pages.guests(known, view, self._doing, busy, chosen)
+            state = self._state(chosen)
+            guests = [g for g in state.guests if not g.template] if state else []
+            names = await asyncio.gather(
+                *(self.ctx.host_of(_item(state, g)) for g in guests if state)
+            )
+            hosts_too = {g.vmid: name for g, name in zip(guests, names, strict=True) if name}
+            return pages.guests(known, view, self._doing, busy, chosen, hosts_too)
         if panel_id == "storage":
             return pages.storage(known, chosen)
         return pages.networks(known, view, chosen)
@@ -670,6 +757,8 @@ class ProxmoxPlugin(Plugin):
         assert spec is not None  # core only passes on what a panel declares
         inputs = {"force": True} if action == "stop" and params.get("force") == "true" else {}
         hosts = self._hosts()
+        if action == "add_host":
+            return self._add_host(hosts, params)
         if action in ("iso", "images"):
             return await self._iso_step(hosts, panel_id, action, params)
         try:
@@ -693,6 +782,28 @@ class ProxmoxPlugin(Plugin):
             message = f"{spec.name}: started on {chosen[0][0].name}."
             return ActionResult(message=message, job_id=jobs[0])
         return ActionResult(message=f"{spec.name}: started on {len(jobs)} hosts.")
+
+    def _add_host(self, hosts: list[Host], params: dict[str, str]) -> ActionResult:
+        """To the form for a new host, with what Proxmox VE knows of the guest filled in."""
+        host = next((h for h in hosts if h.id == params.get("host")), None)
+        state = self._state(host) if host else None
+        found = state.guests if state else []
+        g = next((g for g in found if str(g.vmid) == params.get("guest") and not g.template), None)
+        if state is None or g is None:
+            return ActionResult(ok=False, message="No such guest. Reload the page.")
+        setup = state.setups.get(g.vmid)
+        about = {
+            "name": g.name or str(g.vmid),
+            # Without an address, its name may be one that DNS knows.
+            "address": next(iter(_addresses(setup)), g.name),
+            # Proxmox VE calls them win11, w2k8, wxp and wvista, and nothing else starts with a w.
+            "os_type": "windows" if setup and setup.os.startswith("w") else LINUX.id,
+            "tags": ", ".join(filter(None, g.tags.split(";"))),
+        }
+        return ActionResult(
+            message=f"Adding {about['name']}: check it, and enter its login.",
+            href=f"/hosts/new?{urlencode(about)}",
+        )
 
     async def _iso_step(
         self, hosts: list[Host], panel_id: str, action: str, params: dict[str, str]
@@ -721,6 +832,44 @@ class ProxmoxPlugin(Plugin):
         message = f"{doing} of {g.name or g.vmid}: started."
         back = "/plugins/proxmox" if panel_id == "iso" else None
         return ActionResult(message=message, job_id=job, href=back)
+
+
+def _item(state: NodeState, g: Guest) -> LinkedItem:
+    setup = state.setups.get(g.vmid)
+    return LinkedItem(
+        id=str(g.vmid),
+        kind="LXC container" if g.kind == "lxc" else "virtual machine",
+        name=(g.name or str(g.vmid))[:200],
+        running=g.running,
+        href="/plugins/proxmox",
+        names=(g.name,) if g.name else (),
+        addresses=tuple(_addresses(setup)),
+    )
+
+
+def _addresses(setup: Setup | None) -> list[str]:
+    """Those that it has now, or else those that Proxmox VE gives it."""
+    return (setup.addresses or setup.fixed) if setup else []
+
+
+def _no_such(host: Host, ids: list[str]) -> ActionResult:
+    return ActionResult(
+        ok=False,
+        message=f"No such virtual machine or container on {host.name}: {', '.join(ids)}. Nothing "
+        "was done.",
+    )
+
+
+async def _snapshot(api: Api, node: str, g: Guest, *, automatic: bool) -> tuple[bool, str]:
+    """Whether it went well, and what to say. A guest that cannot have snapshots is only a problem
+    if the user asked for one."""
+    what = f"{g.name or 'Guest'} ({g.vmid})"
+    if not await api.can_snapshot(node, g):
+        return automatic, f"{what}: no snapshot, as its storage or setup does not allow any."
+    name = snapshot_name(datetime.now(UTC), automatic)
+    about = "Made by Majakka" + (" before it installed updates" if automatic else "")
+    await api.snapshot(node, g, name, about)
+    return True, f"{what}: took the snapshot {name}."
 
 
 def _place(host: Host) -> str:

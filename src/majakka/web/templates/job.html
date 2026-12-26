@@ -33,7 +33,10 @@
 {% macro stopped(r) %}
   {% if r.stopped %}<details><summary>The restart also stopped {{ r.stopped | length }} {{ 'item' if r.stopped | length == 1 else 'items' }}</summary><pre>{{ r.stopped | join('\n') }}</pre></details>{% endif %}
 {% endmacro %}
+{# Made before updates, see core/jobs.py. #}
+{% macro backup(r) %}{% if r.backup %}<p class="help">{{ r.backup }}</p>{% endif %}{% endmacro %}
 {% macro outcome(r) %}
+  {{ backup(r) }}
   <p>{{ r.message }}</p>
   {{ stopped(r) }}
   {% if r.output %}<details><summary>Output</summary><pre>{{ r.output }}</pre></details>{% endif %}
@@ -61,6 +64,7 @@
     {% else %}<p class="muted">Up to date.</p>{% endif %}
   {% endif %}
   {% if r.result is defined %}
+    {{ backup(r) }}
     {% if r.result.error %}<pre>{{ r.result.error }}</pre>{% endif %}
     {% if r.result.reboot_required %}<p class="warn">Reboot {{ 'scheduled' if r.result.rebooted else 'required' }}.{% if r.result.reboot_held %} It was not done: outside the maintenance window of the host.{% endif %}</p>{% endif %}
     {{ stopped(r) }}

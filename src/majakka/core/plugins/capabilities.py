@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from enum import StrEnum
-from typing import Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Protocol, runtime_checkable
 
 from majakka.core.models import (
     HealthCheck,
@@ -19,6 +19,9 @@ from majakka.core.models import (
     PatchResult,
     PendingUpdate,
 )
+
+if TYPE_CHECKING:
+    from majakka.core.plugins.panels import ActionResult
 
 
 class Capability(StrEnum):
@@ -109,6 +112,24 @@ class Notifier(Protocol):
         """Deliver it to these addresses, of the kind that the manifest says: empty for a
         notifier with AddressKind.NONE. Raises ValueError, or ConnectionError, with a message
         for the user if it could not be delivered."""
+        ...
+
+
+@runtime_checkable
+class BackupProvider(Protocol):
+    """Makes backups that core can ask for, such as snapshots of virtual machines (since plugin API
+    8.6). Before a job installs updates on a host, core asks for one of each linked item that is
+    that host, see linked.py. Not required of plugins with Capability.BACKUP."""
+
+    def backs_up_before_updates(self) -> bool:
+        """Whether to do that, by the settings of the plugin. Users can choose otherwise for each
+        job, and each step of a workflow. Return quickly."""
+        ...
+
+    async def back_up(self, host: Host, item: str) -> ActionResult:
+        """Make one, and wait until it is there. ``item`` is the id of a LinkedItem that the plugin
+        gave for ``host``. If it fails, the updates are not installed. If
+        this item cannot have one at all, return ``ok=True`` and say so in the message."""
         ...
 
 

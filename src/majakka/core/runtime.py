@@ -182,6 +182,7 @@ class Runtime:
                 time_zone=lambda: system.time_zone,  # made further on
                 may_reboot=lambda host: maintenance.may_reboot(host),
                 impact=lambda host: impact.of(host),
+                host_of=lambda item: impact.host_of(item),
             )
 
         plugins = PluginManager(

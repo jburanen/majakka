@@ -23,7 +23,7 @@ from majakka.core.plugins.certificates import CertificateSource
 from majakka.core.plugins.data import DataPoint, Enricher, _no_data
 from majakka.core.plugins.fields import FieldType, InputField, check_fields
 from majakka.core.plugins.icons import Icon
-from majakka.core.plugins.linked import Impact, LinkedItem, _no_impact
+from majakka.core.plugins.linked import Impact, LinkedItem, _no_host, _no_impact
 from majakka.core.plugins.notify import EventSpec, NotifierSpec
 from majakka.core.plugins.os_types import OSTypeSpec
 from majakka.core.plugins.panels import (
@@ -47,7 +47,7 @@ if TYPE_CHECKING:
 # Bump the major number on any breaking change to the plugin-facing API
 # (this package except manager.py, core/models.py, and PluginContext),
 # and the minor number when something is added.
-PLUGIN_API_VERSION = "8.5"
+PLUGIN_API_VERSION = "8.6"
 
 
 class PluginTier(StrEnum):
@@ -342,6 +342,9 @@ class PluginContext:
     # What else stops when the host restarts, as far as the plugins that use it know: to say so
     # before or after a restart. See linked.py. Since plugin API 8.4.
     impact: Callable[[Host], Awaitable[Impact]] = _no_impact
+    # The name of the host in Majakka that an item is itself, by its addresses and names, also in
+    # DNS, or "" if there is none. See linked.py. Since plugin API 8.6.
+    host_of: Callable[[LinkedItem], Awaitable[str]] = _no_host
 
 
 class Plugin:

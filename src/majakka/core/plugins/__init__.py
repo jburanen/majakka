@@ -12,6 +12,7 @@ from majakka.core.plugins.base import (
 from majakka.core.plugins.cache import CacheEntry, PluginCache, PluginStore
 from majakka.core.plugins.capabilities import (
     CAPABILITIES,
+    BackupProvider,
     Capability,
     HealthChecker,
     InventorySource,
@@ -70,6 +71,7 @@ __all__ = [
     "ActionSpec",
     "AddressKind",
     "AffectedItem",
+    "BackupProvider",
     "Block",
     "Button",
     "Buttons",
