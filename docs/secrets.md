@@ -22,7 +22,7 @@ name up in this order:
 1. The file `/run/secrets/<name>`. Docker Compose secrets are mounted here
    read-only from `./secrets/<name>` next to your `docker-compose.yml`.
 2. An **encrypted vault**, for secrets typed into the web UI or sent to the API.
-   Each one is encrypted with a key derived from the master key. There are three:
+   Each one is encrypted with a key derived from the master key. There are four:
    - `/data/vault/` holds those of login methods, such as an OIDC client
      secret. Only the auth service can read it. Plugins can't.
    - `/data/host-vault/` holds the SSH keys and passwords of hosts. Plugins
@@ -33,6 +33,8 @@ name up in this order:
      not other plugins, and not through any secret name, Docker secret or
      variable. A plugin that is removed leaves its folder behind; delete it by
      hand if you want.
+   - `/data/tls-vault/` holds the certificate for HTTPS and its private key, if they
+     were imported in the web UI. Only core reads it, and no secret name leads to it.
 3. The environment variable `MAJAKKA_SECRET_<NAME>`.
 
 Secret values are wrapped in `SecretValue`, which redacts itself when printed.
@@ -61,6 +63,7 @@ vault secrets can't be decrypted and everyone has to sign in again.
 | Secret name         | Contents |
 |---------------------|----------|
 | `majakka_secret_key` | Master key: session signing and vault encryption |
+| `majakka_tls_cert`, `majakka_tls_key` | Optional: HTTPS by Majakka itself, with `MAJAKKA_TLS_CERT_FILE` and `MAJAKKA_TLS_KEY_FILE` set to their paths in `/run/secrets/` |
 | `ssh_key_lab`       | Optional: an SSH key for hosts, entered there as `secret:ssh_key_lab` |
 | `postgres_password` | Only needed with the `postgres` compose profile |
 | `proxmox_api_token` | Optional: an API token for a Proxmox host, entered there as `secret:proxmox_api_token`. Without it, [the plugin](../src/majakka/plugins/proxmox/README.md) creates one |

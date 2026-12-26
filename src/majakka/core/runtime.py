@@ -20,6 +20,7 @@ from majakka.core.facts import known_facts
 from majakka.core.host_data import HostData
 from majakka.core.host_keys import HostKeyService, endpoint
 from majakka.core.host_use import HostUse
+from majakka.core.impact import ImpactService
 from majakka.core.inventory import InventoryService
 from majakka.core.job_retention import JobRetention
 from majakka.core.jobs import JobEngine
@@ -51,7 +52,9 @@ from majakka.core.secrets import (
     load_master_key,
     move_old_vault,
 )
+from majakka.core.syslog import SyslogExport
 from majakka.core.system import SystemSettings
+from majakka.core.tls import TLS_VAULT, TlsService
 from majakka.core.toasts import ToastService
 from majakka.core.transport import TransportFactory
 from majakka.core.workflows import WorkflowService
@@ -96,6 +99,9 @@ class Runtime:
     notifications: Notifications
     live: LiveUpdates
     maintenance: Maintenance
+    syslog: SyslogExport
+    tls: TlsService
+    impact: ImpactService
 
     @classmethod
     def build(cls, settings: Settings) -> Runtime:
@@ -175,6 +181,7 @@ class Runtime:
                 enrich=partial(_enrich, plugin_id),
                 time_zone=lambda: system.time_zone,  # made further on
                 may_reboot=lambda host: maintenance.may_reboot(host),
+                impact=lambda host: impact.of(host),
             )
 
         plugins = PluginManager(
@@ -188,6 +195,7 @@ class Runtime:
         inventory = InventoryService(plugins, db, audit, secrets)
         pings = PingMonitor(inventory, interval=lambda: system.ping_interval, events=events)
         host_use = HostUse(db, audit, plugins, inventory)
+        impact = ImpactService(host_use.plugins_for, plugins.get, inventory.all)
         inventory.on_change = pings.check_soon
         access = AccessMonitor(db, inventory, transports, activity)
         host_data = HostData(
@@ -224,6 +232,7 @@ class Runtime:
             host_use,
             activity,
             maintenance,
+            impact,
             settings.max_concurrency,
         )
         jobs.on_busy_change = live.busy_changed
@@ -292,13 +301,21 @@ class Runtime:
             notifications,
             live,
             maintenance,
+            SyslogExport(db, audit, activity),
+            TlsService(
+                db, audit, SecretVault(settings.data_dir / TLS_VAULT, master_key, "tls"), settings
+            ),
+            impact,
         )
 
     async def start(self) -> None:
         await self.db.init()
         move_old_vault(self.settings.data_dir)
         await self.system.load()
+        await self.syslog.load()
+        self.syslog.start()
         await self.proxies.load()
+        await self.tls.load()
         await self.auth.init()
         await self.organization.load()
         await self.notifications.load()
@@ -321,9 +338,11 @@ class Runtime:
         self.pings.start()
         self.host_refresh.start()
         self.plugin_refresh.start()
+        self.tls.start()
 
     async def stop(self) -> None:
         self.live.close()
+        await self.tls.stop()
         await self.plugin_refresh.stop()
         await self.host_refresh.stop()
         await self.pings.stop()
@@ -334,4 +353,5 @@ class Runtime:
         await self.plugins.unload_all()
         await self.access.stop()
         await self.host_data.stop()
+        await self.syslog.stop()  # late: what the others log on their way out is sent too
         await self.db.close()

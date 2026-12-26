@@ -25,6 +25,8 @@ services:
       MAJAKKA_PORT: "8080"   # port inside the container; publish elsewhere via MAJAKKA_PUBLISH_PORT
     ports:
       - "${MAJAKKA_PUBLISH_ADDR:-127.0.0.1}:${MAJAKKA_PUBLISH_PORT:-8080}:8080"
+      # HTTPS by Majakka itself, once it has a certificate (Settings > HTTPS, or .env):
+      # - "${MAJAKKA_PUBLISH_TLS_ADDR:-0.0.0.0}:${MAJAKKA_PUBLISH_TLS_PORT:-8443}:8443"
     volumes:
       - majakka-data:/data
       - ./config:/config:ro            # majakka.yaml
@@ -32,6 +34,8 @@ services:
     secrets:
       - majakka_secret_key   # master key: signs sessions, encrypts the secret vault
       - ssh_key_lab
+      # - majakka_tls_cert  # optional: HTTPS, see MAJAKKA_TLS_CERT_FILE in .env
+      # - majakka_tls_key
       # - ldap_bind_password  # optional: reference as secret:ldap_bind_password in the UI
     read_only: true
     tmpfs:
@@ -69,5 +73,9 @@ secrets:
     file: ./secrets/ssh_key_lab
   postgres_password:
     file: ./secrets/postgres_password
+  # majakka_tls_cert:
+  #   file: ./secrets/majakka_tls_cert
+  # majakka_tls_key:
+  #   file: ./secrets/majakka_tls_key
   # ldap_bind_password:
   #   file: ./secrets/ldap_bind_password

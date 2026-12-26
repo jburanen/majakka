@@ -47,6 +47,7 @@ from majakka.core.plugins.panels import (
     GRID_COLUMNS,
     MAX_ROWS,
     ActionResult,
+    Block,
     Button,
     Buttons,
     Cell,
@@ -410,7 +411,10 @@ class AvailableWidget:
 def kind_of(content: PanelContent) -> str:
     """What the content mostly shows, from its first block that is not buttons, filters or a
     line. Empty for text, which may only be a message, such as that nothing was read yet."""
-    for block in content.blocks:
+    blocks: list[Block] = []
+    for part in content.blocks:
+        blocks += part.blocks if part.type == "group" else [part]
+    for block in blocks:
         if block.type in ("buttons", "filters", "divider"):
             continue
         if block.type == "chart":

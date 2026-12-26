@@ -8,7 +8,7 @@
 {% block head %}<script src="/static/icons.js?v={{ asset_version }}" defer></script>{% endblock %}
 {% macro option(f) %}
 {% set name = 'option-' ~ f.name %}{% set value = options.get(f.name) %}
-<div class="setting">
+<div class="setting{% if f.fetch_certificate and can_edit %} wide{% endif %}">
   <div><label for="f-{{ name }}">{{ f.label }}{% if f.required %} <span class="req">*</span>{% endif %}</label>
     {% if f.help %}<p class="help" id="h-{{ name }}">{{ f.help }}</p>{% endif %}</div>
   {% set attrs %}id="f-{{ name }}" name="{{ name }}"{% if f.help %} aria-describedby="h-{{ name }}"{% endif %}{% endset %}

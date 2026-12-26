@@ -28,6 +28,7 @@ src/majakka/
 │   ├── inventory.py     Hosts: defined in the web UI or API, plus those from plugins
 │   ├── os_types.py      OS types: Linux, Windows and those from plugins
 │   ├── host_use.py      Which plugins use which hosts: ticked, or claimed by tag or OS type
+│   ├── impact.py        What else stops when a host restarts, from what plugins know to run on it
 │   ├── host_data.py     The data points that plugins report about hosts, and their sums
 │   ├── bootstrap.py     Creates service accounts on hosts
 │   ├── host_keys.py     Trusted SSH host keys: stored, imported, known_hosts file
@@ -48,6 +49,8 @@ src/majakka/
 │   ├── dashboard.py     Dashboard panels: built-in and from plugins; each user's layout
 │   ├── toasts.py        Short messages from plugins, shown in the web UI
 │   ├── logbook.py       Audit log and activity log: entries, retention, size
+│   ├── tls.py           The certificate for HTTPS: from the web UI, or files
+│   ├── syslog.py        Sends both to a syslog server as well
 │   ├── job_retention.py How long finished jobs are kept
 │   ├── migrations/      Alembic database migrations
 │   ├── transport/       SSH, WinRM and HTTPS transports
@@ -207,6 +210,11 @@ that plugins report (`core/host_data.py`). Core defines these in `core/plugins/d
 the updates of a host and its security updates by CVSS severity. Plugins can only report those, and only those they
 name in their manifest. A new one is a core change.
 
+**Linked items** (`core/impact.py`): plugins say what runs on a host (`Plugin.linked_items()`). Core finds the items that
+are hosts in Majakka themselves, by address or else by name, and goes on with those. So the impact of a restart reaches
+from a hypervisor to the containers in its virtual machines. Nothing is stored: plugins answer from what they last read,
+so the impact is as current as that.
+
 **Refresh** (`core/schedule.py`) does the same for all hosts that have a login on a schedule, daily at 1:00
 by default. **Settings → General** has the schedule, as a crontab expression, and its time zone,
 which is UTC until it is changed. Two runs are at least 15 minutes apart. Runs that were due while
@@ -253,6 +261,15 @@ Logging**, 0 = forever) are deleted at startup and every six hours. Finished job
 their own there, which keeps them forever by default (`core/job_retention.py`). With SQLite the
 freed space is reused, but the database file itself does not shrink.
 
+**Syslog** (`core/syslog.py`): **Settings → Syslog** sends each new entry of one or both logs to a syslog server as
+well, over UDP, TCP or TLS. Messages follow RFC 5424: `MSGID` is the name of the action, and the structured data
+`majakka@32473` has `log`, `action`, `actor`, `outcome` and, where known, `subject`, `client`, `host`, `job` and `detail`
+(JSON, without values that are too long). TCP and TLS put the length before each message (RFC 6587, RFC 5425). Failures
+have the severity warning, other audit entries notice, and other activity info. TLS trusts the authorities of the system,
+or the certificate in the settings: that of the server itself, whatever its name, or that of an authority, and then the
+name has to match. Up to 10,000 entries wait in memory while the server cannot be reached. They are lost if Majakka
+restarts, but are still in its own logs. A syslog server confirms nothing, so a few can be lost when a connection breaks.
+
 Times are stored in UTC, and the API returns UTC. The web UI shows all times in the
 browser's time zone: templates use the `local_time` filter, or `utc` in the title of an
 element with `data-local-title`, and `majakka.js` converts them. Plugins put a `datetime`
@@ -271,6 +288,19 @@ proxies are trusted to send it:
 The page also shows where your own request came from. Versions before 0.1.5 used
 the environment variable `FORWARDED_ALLOW_IPS`. Its value is taken over at the
 first start, and the variable is not read after that.
+
+## HTTPS
+
+Majakka always listens for plain HTTP on port 8080, for a reverse proxy, the health check of the container, and as the
+way in if a certificate is wrong. With a certificate it also serves HTTPS on port 8443 (`web/https.py`), without a
+restart. The certificate (`core/tls.py`) is imported under **Settings → HTTPS**, or comes from the files in
+`MAJAKKA_TLS_CERT_FILE` and `MAJAKKA_TLS_KEY_FILE`. Those win, and are read again every five minutes: if a new file is
+wrong, the last good certificate stays in use.
+
+Plain requests can be sent on to HTTPS. An administrator can only turn that on over HTTPS, and the address they use then
+is where people are sent, so it is known to work. Requests from the container itself are left alone, and it stops when
+HTTPS does. Session cookies are marked Secure over HTTPS: a browser that has one does not send it to the plain port of
+the same host name, so sign in over HTTPS there.
 
 ## Persistence
 

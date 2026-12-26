@@ -21,6 +21,7 @@ from majakka.core.plugins import (
     FieldType,
     Filters,
     Form,
+    Group,
     InputField,
     Link,
     Links,
@@ -34,6 +35,7 @@ from majakka.core.plugins import (
     chosen_keys,
 )
 
+from . import daemon
 from .compose import RESTART, split_image
 from .cves import HostScan, ImageScan, Severity, Vulnerability
 from .envfile import EnvFile, interpolate, is_secret, mask_secrets, masked
@@ -83,9 +85,11 @@ def _host(host: Host) -> Cell:
     return Cell(text=host.name, href=host_href(host))
 
 
-def host_settings(
-    host: Host, settings: HostSettings, zone: str = "UTC", scanned: str = "", next_scan: str = ""
-) -> PanelContent:
+def _save(host: Host) -> Button:
+    return Button(action="host_settings", label="Save", params={"host": host.id})
+
+
+def host_storage(host: Host, settings: HostSettings) -> Group:
     fields = [
         InputField(
             name="folders",
@@ -98,6 +102,13 @@ def host_settings(
             "to the projects that Docker knows.",
         ),
         InputField(
+            name="skip_hidden",
+            label="Ignore hidden folders",
+            type=FieldType.BOOL,
+            default=settings.skip_hidden,
+            help="Leave out folders whose names start with a dot, such as .git or .trash.",
+        ),
+        InputField(
             name="preferred",
             label="Preferred project folder",
             default=settings.preferred,
@@ -106,13 +117,18 @@ def host_settings(
             help="Where the projects of this host should be. Kept for now: later, Majakka can move "
             "projects that are elsewhere into it.",
         ),
-        InputField(
-            name="skip_hidden",
-            label="Ignore hidden folders",
-            type=FieldType.BOOL,
-            default=settings.skip_hidden,
-            help="Leave out folders whose names start with a dot, such as .git or .trash.",
-        ),
+    ]
+    return Group(
+        title="Project storage",
+        hint="Where the compose projects of this host are.",
+        blocks=[Form(fields=fields, button=_save(host))],
+    )
+
+
+def host_scans(
+    host: Host, settings: HostSettings, zone: str = "UTC", scanned: str = "", next_scan: str = ""
+) -> Group:
+    fields = [
         InputField(
             name="scan",
             label="Scan images for CVEs",
@@ -132,8 +148,9 @@ def host_settings(
             f"{zone}. 0 1 * * 0 is Sundays at 01:00.",
         ),
     ]
-    button = Button(action="host_settings", label="Save", params={"host": host.id})
-    blocks: list[Block] = [Form(fields=fields, button=button)]
+    blocks: list[Text | Stats | Buttons | Form | Divider] = [
+        Form(fields=fields, button=_save(host))
+    ]
     if settings.scan:
         about = f"Last scan: {scanned or 'never'}." + (f" Next: {next_scan}." if next_scan else "")
         blocks += [
@@ -151,7 +168,133 @@ def host_settings(
                 ]
             ),
         ]
-    return PanelContent(blocks=blocks)
+    return Group(
+        title="CVE scanning",
+        hint="Look for known vulnerabilities in the images of the containers.",
+        blocks=blocks,
+    )
+
+
+def logging_fields(now: daemon.Logging) -> list[InputField]:
+    """The form for the logs of containers, and the inputs of the action behind it."""
+    on = {"logs": daemon.SYSLOG}
+    return [
+        InputField(
+            name="logs",
+            label="Container logs",
+            type=FieldType.SELECT,
+            choices={daemon.OFF: "Not to syslog", daemon.SYSLOG: "To a syslog server"},
+            default=daemon.SYSLOG if now.file_driver == daemon.SYSLOG else daemon.OFF,
+        ),
+        InputField(
+            name="protocol",
+            label="Protocol",
+            type=FieldType.SELECT,
+            choices=daemon.PROTOCOLS,
+            default=now.protocol,
+            when=on,
+            help="With TCP and TLS, containers cannot start while the server cannot be reached. "
+            "Only TLS is encrypted, with a certificate that the host trusts.",
+        ),
+        InputField(
+            name="server",
+            label="Server",
+            default=now.server,
+            placeholder="syslog.example.lan",
+            max_length=253,
+            when=on,
+            help="Its name or address, as the host reaches it.",
+        ),
+        InputField(
+            name="port",
+            label="Port",
+            type=FieldType.NUMBER,
+            default=now.port,
+            min=1,
+            max=65535,
+            when=on,
+            help="Usually 514, or 6514 for TLS.",
+        ),
+        InputField(
+            name="facility",
+            label="Facility",
+            type=FieldType.SELECT,
+            choices={f: f for f in daemon.FACILITIES},
+            default=now.facility,
+            when=on,
+            help="By which the server can sort the messages.",
+        ),
+        InputField(
+            name="format",
+            label="Format",
+            type=FieldType.SELECT,
+            choices=daemon.FORMATS,
+            default=now.format,
+            when=on,
+        ),
+        InputField(
+            name="tag",
+            label="Tag",
+            default=now.tag,
+            placeholder=daemon.TAG,
+            max_length=200,
+            when=on,
+            help="What each message is marked with. {{.Name}} is the name of the container.",
+        ),
+        InputField(
+            name="restart",
+            label="Restart Docker now",
+            type=FieldType.BOOL,
+            default=False,
+        ),
+    ]
+
+
+def host_logging(host: Host, now: daemon.Logging | None, runs_majakka: bool) -> Group:
+    about = (
+        "Docker itself can send what containers write to a syslog server. This changes "
+        f"{daemon.PATH} on the host. It applies once Docker restarts, and only to containers "
+        "created after that: restart a project here to create its containers again."
+    )
+    blocks: list[Text | Buttons | Form] = []
+
+    def group(*last: Text | Buttons | Form) -> Group:
+        return Group(title="Syslog", hint=about, blocks=[*blocks, *last])
+
+    if now is None:
+        read = Button(action="read", label="Read now")
+        return group(
+            Text(text="What Docker on this host does now is not known yet.", hint=True),
+            Buttons(items=[read]),
+        )
+    if now.blocked:
+        return group(Text(text=now.blocked, status=WARNING))
+    if now.pending:
+        text = f"Docker has not restarted since the change: it still uses {now.driver}."
+        blocks.append(Text(text=text, status=WARNING))
+    elif now.driver:
+        blocks.append(Text(text=f"Log driver in use: {now.driver}.", hint=True))
+    if not now.known:
+        text = f"{daemon.PATH} can only be read with sudo, so the form does not show what it says."
+        blocks.append(Text(text=text, hint=True))
+    fields = logging_fields(now)
+    if runs_majakka:
+        fields = [f for f in fields if f.name != "restart"]
+        text = (
+            "Majakka runs in Docker on this host, so it cannot restart Docker here. After saving, "
+            "do it on the host: sudo systemctl restart docker"
+        )
+        blocks.append(Text(text=text, hint=True))
+    stops = (
+        "Containers go on while it does (live restore)."
+        if now.live_restore
+        else "That stops every container on the host. Only those with a restart policy start again."
+    )
+    confirm = f"Change where Docker on {host.name} sends container logs?" + (
+        "" if runs_majakka else f" If you chose to restart Docker now: {stops}"
+    )
+    button = Button(action="logging", label="Save", params={"host": host.id}, confirm=confirm)
+    return group(Form(fields=fields, button=button))
 
 
 def no_hosts() -> PanelContent:

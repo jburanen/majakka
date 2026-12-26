@@ -21,6 +21,7 @@ from majakka.core.plugins.capabilities import (
 from majakka.core.plugins.certificates import CertificateSource, pem
 from majakka.core.plugins.data import DATA_POINTS, DataPoint
 from majakka.core.plugins.fields import FieldType, InputField
+from majakka.core.plugins.linked import AffectedItem, Impact, LinkedItem
 from majakka.core.plugins.notify import AddressKind, EventSpec, NotifierSpec
 from majakka.core.plugins.os_types import LINUX, OSTypeSpec
 from majakka.core.plugins.panels import (
@@ -37,6 +38,7 @@ from majakka.core.plugins.panels import (
     Edge,
     Filters,
     Form,
+    Group,
     Link,
     Links,
     Node,
@@ -67,6 +69,7 @@ __all__ = [
     "ActionResult",
     "ActionSpec",
     "AddressKind",
+    "AffectedItem",
     "Block",
     "Button",
     "Buttons",
@@ -86,10 +89,13 @@ __all__ = [
     "FieldType",
     "Filters",
     "Form",
+    "Group",
     "HealthChecker",
+    "Impact",
     "InputField",
     "InventorySource",
     "Link",
+    "LinkedItem",
     "Links",
     "Node",
     "Notifier",

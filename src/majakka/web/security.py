@@ -17,6 +17,7 @@ from majakka.core.proxies import ProxyService
 
 SESSION_KEY = "principal"
 PEER_KEY = "majakka.peer"  # in the ASGI scope: who connected, such as the proxy
+TLS_KEY = "majakka.tls"  # and whether they did so over HTTPS, to Majakka itself
 SESSION_COOKIE = "majakka_session"
 READ_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 
@@ -32,6 +33,7 @@ class ForwardedClient:
         if scope["type"] in ("http", "websocket") and scope.get("client"):
             peer = scope["client"][0]
             scope[PEER_KEY] = peer
+            scope[TLS_KEY] = scope.get("scheme") == "https"
             if self.proxies.trusts(peer):
                 self._apply(scope)
         await self.app(scope, receive, send)
@@ -74,7 +76,8 @@ class Sessions(SessionMiddleware):
 
 
 class SecureSessionCookie:
-    """Mark the session cookie Secure on requests for Majakka's https address.
+    """Mark the session cookie Secure on requests for Majakka's https address, and on those that
+    reach Majakka itself over HTTPS.
 
     That address can be saved in the web UI, after the session middleware was
     built. Other addresses, such as the container's plain-http port, keep
@@ -101,6 +104,8 @@ class SecureSessionCookie:
         await self.app(scope, receive, send_secure)
 
     def _is_public_https(self, scope: Scope) -> bool:
+        if scope.get(TLS_KEY):
+            return True
         scheme, _, netloc = self.base_url().partition("://")
         host = dict(scope["headers"]).get(b"host", b"").decode("latin-1").lower()
         return scheme == "https" and host.removesuffix(":443") == netloc

@@ -10,6 +10,54 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.3.2] - 2026-12-26
+
+- **[core]** Plugin API 8.5: `Group`, a titled box in a panel around settings that belong together.
+- **[core]** A panel with only forms and text is as high as they are, however long, and no longer scrolls inside.
+- **[modular:docker]** The settings of a host are one panel again, with a group for each subject: project storage, CVE
+  scanning and syslog. Syslog has a button to read the host if that was not done yet.
+
+## [0.3.1] - 2026-12-26
+
+- **[core]** Every upload takes a file that is **dragged and dropped** too: certificates, keys, icons, pictures, logos and
+  host keys. The button to choose a file looks like the others, and the name of the chosen file has a button to undo it.
+- **[core]** The boxes for certificates and keys are as wide as their group, in the settings of plugins too.
+- **[core]** **Settings → HTTPS** says whether a reverse proxy already serves Majakka over HTTPS.
+- **[modular:docker]** The settings of a host can send the logs of its containers to a **syslog server**, through the log
+  driver of Docker, and restart Docker to apply it.
+- **[modular:docker]** The settings of a host are in groups, each a panel: project storage, CVE scanning and syslog. If
+  you changed the panels of that page, add the new ones there with the pencil.
+
+## [0.3.0] - 2026-12-26
+
+This completes the milestone v0.3: syslog export, HTTPS, and linked items.
+
+- **[core]** **Linked items**: plugins say what runs on a host, and Majakka shows **what else a restart stops**. It finds
+  the items that are hosts themselves, by address or name, and goes on with what runs on those: a Proxmox host, its
+  virtual machine, and the Docker projects in it.
+  - Before a workflow runs, the question to confirm names the hosts that it may restart, and what that stops.
+  - A job that restarted a host lists what the restart stopped.
+  - The settings of a host have **Linked Items**, and the API `GET /api/hosts/{id}/impact`.
+- **[core]** Plugin API 8.4: `Plugin.linked_items()`, `LinkedItem`, `ctx.impact(host)`, `ActionSpec.restarts_with` and
+  `ActionResult.restarted`.
+- **[modular:docker]** Links its projects and containers to their host.
+- **[modular:proxmox]** Links its virtual machines and containers to their host.
+- **[modular:apt]** **[modular:msft_wu]** Where a restart is needed, its tooltip says what else that stops.
+
+## [0.2.10] - 2026-12-26
+
+- **[core]** Majakka can serve **HTTPS** itself, on port 8443 of its container next to plain HTTP on 8080. Administrators
+  import a certificate under **Settings → HTTPS**, as PEM or PKCS#12 (.pfx), and can replace it without a restart. The
+  private key is stored encrypted. Or set `MAJAKKA_TLS_CERT_FILE` and `MAJAKKA_TLS_KEY_FILE` in `.env`: Majakka then
+  uses these files, and reads them again after a renewal. To use it, publish port 8443 in your compose file.
+- **[core]** Optionally, requests to the plain port are sent on to HTTPS. This can only be turned on over HTTPS.
+
+## [0.2.9] - 2026-12-26
+
+- **[core]** **Syslog export**: the audit log and the activity log can go to a syslog server too, over UDP, TCP or TLS,
+  in the format of RFC 5424. **Settings → Syslog** has the server, which logs to send, and whether it works, for
+  administrators. While the server cannot be reached, up to 10,000 entries wait in memory.
+
 ## [0.2.8] - 2026-12-26
 
 - **[core]** New dashboard panel **Last patched**: when each host last got updates through Majakka, for each plugin that

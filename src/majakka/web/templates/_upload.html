@@ -1,0 +1,12 @@
+{# Design standard: every upload can be chosen or dragged and dropped, and says so. The element around it that
+   takes the drop has data-drop, see majakka.js. Where there is text to paste too, the box for it comes first, as wide
+   as the group (.setting.wide), and this goes below it. `what` is said to screen readers: "certificate". #}
+{% from "_icons.html" import icon, icon_button %}
+{% macro upload(id, name, what, accept='') %}
+<div class="upload">
+  <input id="{{ id }}" class="upload-file" type="file" name="{{ name }}"{% if accept %} accept="{{ accept }}"{% endif %} aria-label="Choose a file: {{ what }}">
+  <label class="button secondary with-icon" for="{{ id }}">{{ icon('upload') }} Choose a file</label>
+  <span class="muted">or drag and drop it here</span>
+  <span class="upload-chosen" hidden><span class="upload-name" role="status"></span>{{ icon_button('x', 'Do not use this file', 'quiet', 'button') }}</span>
+</div>
+{% endmacro %}

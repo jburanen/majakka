@@ -1110,6 +1110,63 @@
     });
   }
 
+  // Every upload takes files that are dragged and dropped too: onto the element with data-drop
+  // around the file field, or onto the field for an icon. It is then as if the file was chosen.
+  // On the document, because the fields of links and widgets come and go.
+  const dropZone = (e) => {
+    const zone = e.target instanceof Element ? e.target.closest("[data-drop], .icon-field") : null;
+    const input = zone?.querySelector("input[type=file]");
+    return input && !input.disabled ? { zone, input } : null;
+  };
+  const hasFiles = (e) => e.dataTransfer?.types.includes("Files");
+  const showDropping = (zone) => {
+    for (const other of document.querySelectorAll(".dropping")) if (other !== zone) other.classList.remove("dropping");
+    zone?.classList.add("dropping");
+  };
+  document.addEventListener("dragover", (e) => {
+    if (!hasFiles(e)) return;
+    const found = dropZone(e);
+    showDropping(found?.zone);
+    // Next to the place for it, the browser would open the file and leave the page.
+    if (!found && !document.querySelector("[data-drop], .icon-field input[type=file]")) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = found ? "copy" : "none";
+  });
+  document.addEventListener("dragleave", (e) => {
+    if (!e.relatedTarget) showDropping(null); // out of the window
+  });
+  document.addEventListener("drop", (e) => {
+    showDropping(null);
+    const found = hasFiles(e) && dropZone(e);
+    if (!found) return;
+    e.preventDefault();
+    const { files, items } = e.dataTransfer;
+    if (files.length !== 1 || items[0]?.webkitGetAsEntry?.()?.isDirectory) {
+      window.alert("Drop one file here.");
+      return;
+    }
+    found.input.files = files;
+    found.input.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  // See _upload.html: the name of the chosen file, and a button to not use it after all.
+  const showChosen = (input) => {
+    const chosen = input.closest(".upload").querySelector(".upload-chosen");
+    chosen.querySelector(".upload-name").textContent = input.files[0]?.name ?? "";
+    chosen.hidden = !input.files.length;
+  };
+  document.addEventListener("change", (e) => {
+    if (e.target.matches(".upload-file")) showChosen(e.target);
+  });
+  document.addEventListener("click", (e) => {
+    const input = e.target.closest(".upload-chosen button")?.closest(".upload").querySelector(".upload-file");
+    if (!input) return;
+    input.value = "";
+    showChosen(input);
+    input.focus();
+  });
+  // Back to this page: the browser may still have the file.
+  window.addEventListener("pageshow", () => document.querySelectorAll(".upload-file").forEach(showChosen));
+
   // <form data-crop="square|logo">: a picture to upload, saved as soon as it is chosen, after the
   // user cut out the part to show: a square for their own picture, the shape of the place below
   // the user in the sidebar for the logo of the organization. The button is for browsers without

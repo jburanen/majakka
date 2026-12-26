@@ -30,6 +30,7 @@ from majakka.core.logbook import ActivityLog, AuditLog
 from majakka.core.models import Host
 from majakka.core.ping import PingStatus
 from majakka.core.plugins.base import PLUGIN_API_VERSION
+from majakka.core.plugins.linked import Impact
 from majakka.core.plugins.os_types import OSTypeSpec
 from majakka.core.runtime import Runtime
 from majakka.core.workflows import (
@@ -286,6 +287,15 @@ async def get_host(host_id: str, rt: RuntimeDep) -> HostInfo:
     if host is None:
         raise HTTPException(404, "host not found")
     return _info(rt, host)
+
+
+@router.get("/hosts/{host_id}/impact")
+async def host_impact(host_id: str, rt: RuntimeDep) -> Impact:
+    """What else stops when the host restarts, as far as plugins know."""
+    host = rt.inventory.get(host_id)
+    if host is None:
+        raise HTTPException(404, "host not found")
+    return await rt.impact.of(host)
 
 
 @router.put("/hosts/{host_id}")

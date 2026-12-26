@@ -703,8 +703,18 @@ class Diff(_Strict):
     context: int | None = Field(default=None, ge=0, le=50)
 
 
+class Group(_Strict):
+    """A titled box around parts of the panel that belong together, as on the pages of Settings,
+    such as the settings for one subject with a form of their own. Since plugin API 8.5."""
+
+    type: Literal["group"] = "group"
+    title: str = Field(min_length=1, max_length=80)
+    hint: str = Field(default="", max_length=500)  # what it is for, small below the title
+    blocks: list[Annotated[Text | Stats | Buttons | Form | Divider, Field(discriminator="type")]]
+
+
 Block = Annotated[
-    Text | Stats | Table | Chart | Diagram | Buttons | Filters | Form | Divider | Diff,
+    Text | Stats | Table | Chart | Diagram | Buttons | Filters | Form | Divider | Diff | Group,
     Field(discriminator="type"),
 ]
 
@@ -723,7 +733,8 @@ class PanelContent(_Strict):
     def buttons(self) -> list[Button]:
         """Every button in it, wherever it is."""
         found: list[Button] = []
-        for b in self.blocks:
+        blocks = [part for b in self.blocks for part in (b.blocks if isinstance(b, Group) else [b])]
+        for b in blocks:
             if isinstance(b, Buttons):
                 found += b.items
             elif isinstance(b, Table):
@@ -748,6 +759,9 @@ class ActionResult(_Strict):
     view: dict[str, str] | None = None
     # For panel_action(): go to this page of Majakka, such as "/plugins/apt/pages/install?id=1".
     href: Href | None = None
+    # For run_action(): it restarted the host. The job then shows what else that stopped, see
+    # linked.py (since API 8.4).
+    restarted: bool = False
 
     @model_validator(mode="after")
     def _stays_here(self) -> ActionResult:

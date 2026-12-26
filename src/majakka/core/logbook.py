@@ -142,16 +142,20 @@ class Logbook[R: LogRecord]:
         self._table = model.__tablename__
         self._title = title
         self._task: asyncio.Task[None] | None = None
+        # Told of each entry, also if it could not be saved. See syslog.py.
+        self.on_entry: Callable[[LogRecord], None] = lambda entry: None
 
     async def _add(self, entry: R) -> None:
         """Call it after the change is committed. A failure here is logged, not
         raised: the change has already happened."""
+        entry.at = datetime.now(UTC)
         try:
             async with self._db.session() as s:
                 s.add(entry)
                 await s.commit()
         except Exception as exc:  # noqa: BLE001
             log.error(f"{self._table}.write_failed", action=entry.action, error=repr(exc))
+        self.on_entry(entry)
 
     def _searched(self) -> list[Any]:
         return [self._model.actor, self._model.action, self._model.subject, self._model.client]

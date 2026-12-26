@@ -1,0 +1,80 @@
+"""What runs on a host, such as virtual machines and containers. Part of the public plugin API
+(since 8.4).
+
+A plugin says what it knows to run on a host with ``Plugin.linked_items()``. Core puts that
+together, and finds the items that are hosts in Majakka themselves. So any plugin can ask with
+``ctx.impact(host)`` what else stops when the host restarts, whichever plugins know of it.
+"""
+
+from __future__ import annotations
+
+from collections import Counter
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from majakka.core.plugins.panels import Href
+
+MAX_LINES = 200  # of Impact.lines()
+
+
+class LinkedItem(BaseModel):
+    """Something that runs on a host, and stops while the host restarts."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    id: str = Field(min_length=1, max_length=500)  # the plugin's own, unique on the host
+    kind: str = Field(min_length=1, max_length=40)  # for people, one of them: "Docker project"
+    name: str = Field(min_length=1, max_length=200)
+    running: bool = True  # one that does not run now is not affected
+    parent: str = ""  # the id of the item it is part of, such as the project of a container
+    href: Href | None = None  # its page in Majakka
+    # Only for what has an OS of its own, so that it may be a host in Majakka too: the names and
+    # addresses that it has. Core looks for the host.
+    names: tuple[str, ...] = ()
+    addresses: tuple[str, ...] = ()
+
+
+class AffectedItem(BaseModel):
+    """An item in the impact of a restart."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    kind: str
+    name: str
+    plugin: str  # the id of the plugin that knows of it
+    href: Href | None = None
+    host: str = ""  # the id of the host that it is itself, if Majakka has it
+    host_name: str = ""
+    depth: int = 0  # 0: on the host itself. More: part of, or on, the last one with one less
+
+
+class Impact(BaseModel):
+    """What else stops when a host restarts: all that runs on it, also on the hosts among that."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    items: tuple[AffectedItem, ...] = ()
+
+    def __bool__(self) -> bool:
+        return bool(self.items)
+
+    @property
+    def summary(self) -> str:
+        """Such as "2 Docker projects, 1 Docker container", or "" if nothing is known."""
+        kinds = Counter(i.kind for i in self.items)
+        return ", ".join(f"{n} {kind}{'' if n == 1 else 's'}" for kind, n in kinds.items())
+
+    def lines(self, longest: int = MAX_LINES) -> list[str]:
+        """One for each item, indented below what it is on."""
+        found = []
+        for i in self.items[:longest]:
+            itself = f" (host {i.host_name})" if i.host else ""
+            found.append(f"{'  ' * i.depth}{i.kind} {i.name}{itself}")
+        if len(self.items) > longest:
+            found.append(f"and {len(self.items) - longest} more")
+        return found
+
+
+async def _no_impact(host: object) -> Impact:
+    """Used where there is no core, such as in a plugin's own tests."""
+    return Impact()

@@ -69,6 +69,7 @@ SETTINGS_NAV = (
         (
             SettingsItem("Logs and jobs", "/settings/logging"),
             SettingsItem("Notifications", "/settings/notifications"),
+            SettingsItem("Syslog", "/settings/syslog"),
         ),
     ),
     SettingsGroup(
@@ -76,6 +77,7 @@ SETTINGS_NAV = (
         (
             SettingsItem("Authentication", "/settings/auth"),
             SettingsItem("Host credentials", "/settings/domain-accounts", Role.OPERATOR),
+            SettingsItem("HTTPS", "/settings/https"),
             SettingsItem("Reverse proxy", "/settings/proxy"),
         ),
     ),

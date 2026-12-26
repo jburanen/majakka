@@ -1,5 +1,6 @@
 {% extends "settings/_layout.html" %}
 {% from "_icons.html" import icon %}
+{% from "_upload.html" import upload %}
 {% block section %}
 <form method="post" action="/settings/general" id="settings-form">
   <input type="hidden" name="csrf" value="{{ csrf }}">
@@ -70,15 +71,11 @@
   {%- if principal.can_administer() %} Deleting one that is in use brings back the usual icon wherever it was.{% endif %}</p>
 <form method="post" action="/settings/general/icons" enctype="multipart/form-data" class="icon-add">
   <input type="hidden" name="csrf" value="{{ csrf }}">
-  <div class="setting">
-    <div><label for="f-icon-file">Upload</label>
-      <p class="help">An .svg file of up to 100 kB, or a .png of up to 74 kB.</p></div>
-    <input id="f-icon-file" type="file" name="file" accept=".svg,.png,image/svg+xml,image/png">
-  </div>
-  <div class="setting">
-    <div><label for="f-icon-svg">Or paste</label>
-      <p class="help">The text of an SVG, starting with <code>&lt;svg</code>.</p></div>
-    <textarea id="f-icon-svg" name="svg" rows="3" spellcheck="false" placeholder="<svg ...>"></textarea>
+  <div class="setting wide" data-drop>
+    <div><label for="f-icon-svg">Icon</label>
+      <p class="help" id="h-icon-svg">Paste the text of an SVG, starting with <code>&lt;svg</code>, or upload an .svg file of up to 100 kB or a .png of up to 74 kB. If you do both, the file is used.</p></div>
+    <div><textarea id="f-icon-svg" name="svg" rows="4" spellcheck="false" placeholder="<svg ...>" aria-describedby="h-icon-svg"></textarea>
+      {{ upload('f-icon-file', 'file', 'icon', '.svg,.png,image/svg+xml,image/png') }}</div>
   </div>
   <div class="setting">
     <div><label for="f-icon-name">Name</label>

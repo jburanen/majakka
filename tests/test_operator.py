@@ -88,7 +88,16 @@ def test_plugins_cannot_be_changed_on_pages(operator_client: TestClient) -> None
 def test_settings_menu_has_only_what_they_can_open(operator_client: TestClient) -> None:
     r = operator_client.get("/settings")
     assert r.url.path == "/settings/domain-accounts"
-    for section in ("general", "organization", "logging", "notifications", "auth", "proxy"):
+    for section in (
+        "general",
+        "organization",
+        "logging",
+        "notifications",
+        "syslog",
+        "auth",
+        "https",
+        "proxy",
+    ):
         assert f'href="/settings/{section}"' not in r.text
 
 
@@ -96,8 +105,8 @@ def test_settings_menu_of_administrators() -> None:
     groups = {g.label: [i.label for i in g.entries] for g in SETTINGS_NAV}
     assert groups == {
         "Basics": ["General", "Organization"],
-        "Logging": ["Logs and jobs", "Notifications"],
-        "Security": ["Authentication", "Host credentials", "Reverse proxy"],
+        "Logging": ["Logs and jobs", "Notifications", "Syslog"],
+        "Security": ["Authentication", "Host credentials", "HTTPS", "Reverse proxy"],
     }
 
 

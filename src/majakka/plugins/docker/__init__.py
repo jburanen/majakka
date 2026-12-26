@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import hashlib
+import platform
 import posixpath
 import re
 import shlex
@@ -31,6 +32,7 @@ from majakka.core.plugins import (
     Capability,
     FieldType,
     InputField,
+    LinkedItem,
     PageSpec,
     PanelContent,
     PanelSpec,
@@ -45,7 +47,7 @@ from majakka.core.plugins import (
     utc_text,
 )
 
-from . import pages, registry
+from . import daemon, pages, registry
 from .compose import Compose, ComposeError, check_project_name, join_image, split_image
 from .cves import (
     SCAN_TIMEOUT,
@@ -76,6 +78,7 @@ from .state import (
     project_command,
     read_command,
     resolve,
+    sections,
 )
 
 # The Docker logo: a whale that carries containers. Outlines, in the colour of the text.
@@ -87,6 +90,7 @@ ICON = (
 )
 MAX_WRITE = 96 * 1024  # bytes: a file goes to the host inside the command, which has a limit
 MAX_OUTPUT = 20_000
+RESTART_TIMEOUT = 600  # seconds: Docker first stops every container
 SCHEDULER_SECONDS = 60  # how often to look for hosts whose scan for CVEs is due
 BACKUP = ".majakka-backup"  # after the name of a file that Majakka changed: the old one
 VIEW_AGE = timedelta(minutes=10)  # read a project again when its page is opened after this
@@ -110,6 +114,8 @@ _CONTAINERS = InputField(
     max_length=4000,
     help="Names, separated by commas.",
 )
+
+LOGGING_INPUTS = pages.logging_fields(daemon.Logging())
 
 
 def _action(
@@ -164,13 +170,13 @@ class DockerPlugin(Plugin):
         short_name="docker",
         long_name="Docker",
         icon=ICON,
-        version="0.1.17",
+        version="0.1.20",
         author="Majakka contributors",
         capabilities=[Capability.CONTAINERS],
         source_url="https://github.com/jburanen/majakka/tree/main/src/majakka/plugins/docker",
         description="Control containers, and manage compose projects and their files, over SSH.",
         tier=PluginTier.CORE,
-        api_version="8.3",
+        api_version="8.5",
         uses_hosts=True,
         default_tag="docker",
         refresh=RefreshSpec(action="read"),
@@ -293,6 +299,15 @@ class DockerPlugin(Plugin):
                     type=FieldType.BOOL,
                     default=False,
                 ),
+            ),
+            _action(
+                "logging",
+                "Change where Docker sends container logs",
+                "Send the logs of containers to a syslog server, or no longer, in Docker's "
+                "settings on the host, and optionally restart Docker.",
+                *LOGGING_INPUTS,
+                workflow=False,
+                timeout=RESTART_TIMEOUT * 2,
             ),
             _inline("read_project", "Read a compose project again"),
             _inline("host_settings", "Change the Docker settings of a host"),
@@ -569,12 +584,12 @@ class DockerPlugin(Plugin):
             PanelSpec(
                 id="host_settings",
                 title="Settings",
-                description="Where the compose projects of this host are.",
+                description="Where its compose projects are, scans for CVEs, and syslog.",
                 width=6,
                 height=4,
                 fit="height",
                 per_host=True,
-                actions=["host_settings", "scan"],
+                actions=["host_settings", "scan", "logging", "read"],
             ),
             _panel(
                 "layout",
@@ -650,6 +665,37 @@ class DockerPlugin(Plugin):
     def _known(self) -> list[tuple[Host, HostState | None]]:
         return [(h, self._state(h)) for h in self._hosts()]
 
+    async def linked_items(self, host: Host) -> list[LinkedItem]:
+        """The projects and containers on the host, as they were last read."""
+        state = self._state(host)
+        if state is None:
+            return []
+        items = []
+        projects = {p.docker_name: p for p in state.projects if p.docker_name}
+        for name in sorted({c.project for c in state.containers if c.project}):
+            p = projects.get(name)
+            items.append(
+                LinkedItem(
+                    id=f"project:{name}",
+                    kind="Docker project",
+                    name=(p.title if p else name)[:200],
+                    running=any(c.running for c in state.containers if c.project == name),
+                    href=pages.project_href(host, p) if p else pages.host_href(host),
+                )
+            )
+        items += [
+            LinkedItem(
+                id=c.id,
+                kind="Docker container",
+                name=c.name[:200],
+                running=c.running,
+                parent=f"project:{c.project}" if c.project else "",
+                href=pages.host_href(host),
+            )
+            for c in sorted(state.containers, key=lambda c: c.name)
+        ]
+        return items
+
     async def _host_settings(self) -> dict[str, HostSettings]:
         entry = await self.ctx.store.get("hosts")
         found: dict[str, HostSettings] = {}
@@ -669,21 +715,131 @@ class DockerPlugin(Plugin):
         host = self._host(host_id)
         if host is None:
             return ActionResult(ok=False, message="No such host. Reload the page.")
+        saved = await self._host_settings()
+        now = saved.get(host.id, HostSettings())
+        # Each group has a form of its own, which sends only its own fields.
+        given = {
+            "folders": now.folders,
+            "preferred": now.preferred,
+            "schedule": now.schedule,
+            "skip_hidden": str(now.skip_hidden).lower(),
+            "scan": str(now.scan).lower(),
+        } | params
         try:
             new = check_settings(
-                params.get("folders", ""),
-                params.get("skip_hidden") == "true",
-                params.get("preferred", ""),
-                params.get("scan") == "true",
-                params.get("schedule", ""),
+                given["folders"],
+                given["skip_hidden"] == "true",
+                given["preferred"],
+                given["scan"] == "true",
+                given["schedule"],
             )
         except ValueError as exc:
             return ActionResult(ok=False, message=str(exc))
-        saved = await self._host_settings()
         saved[host.id] = new
         await self.ctx.store.set("hosts", {k: v.model_dump() for k, v in saved.items()})
+        if (new.folders, new.skip_hidden) == (now.folders, now.skip_hidden):
+            return ActionResult(message="Saved.")
         job = await self.ctx.start_job("read", [host], {})
         return ActionResult(message=f"Saved. Reading {host.name} again…", job_id=job)
+
+    # ------------------------------------------------------------------ the logs of containers
+    def _runs_majakka(self, host: Host) -> bool:
+        """Whether Majakka is in a container on this host: its host name is then, unless it was
+        given another, the start of the id of that container."""
+        name = platform.node()
+        state = self._state(host)
+        return bool(
+            re.fullmatch(r"[0-9a-f]{12}", name)
+            and state
+            and any(c.id.startswith(name) for c in state.containers)
+        )
+
+    async def _start_logging(self, host_id: str, params: dict[str, str]) -> ActionResult:
+        host = self._host(host_id)
+        if host is None:
+            return ActionResult(ok=False, message="No such host. Reload the page.")
+        names = {f.name for f in LOGGING_INPUTS}
+        inputs: dict[str, Any] = {k: v for k, v in params.items() if k in names}
+        inputs["restart"] = params.get("restart") == "true"
+        try:
+            daemon.check(inputs)
+            job = await self.ctx.start_job("logging", [host], inputs)
+        except ValueError as exc:
+            return ActionResult(ok=False, message=str(exc))
+        return ActionResult(message=f"Changing where {host.name} logs…", job_id=job)
+
+    async def _logging(self, host: Host, inputs: dict[str, Any]) -> ActionResult:
+        """Change the log driver in Docker's own settings on the host, and restart Docker if
+        asked to."""
+        try:
+            wanted = daemon.check(inputs)
+        except ValueError as exc:
+            return ActionResult(ok=False, message=str(exc))
+        restart = inputs.get("restart") is True
+        if restart and self._runs_majakka(host):
+            return ActionResult(
+                ok=False,
+                message="Majakka runs in Docker on this host, and would stop halfway. Nothing was "
+                "changed. Save without the restart, and then restart Docker on the host yourself: "
+                "sudo systemctl restart docker",
+            )
+        if restart and host.id in self._scanning:
+            return ActionResult(ok=False, message="A scan of this host runs. Try again after it.")
+        async with self._connect(host) as t:
+            result = await t.run(f"{daemon.READ}echo @@end", timeout=60, sudo=True)
+            parts = sections(result.stdout)
+            now = daemon.parse(parts)
+            if not result.ok or "end" not in parts or now is None:
+                said = result.stderr.strip()[:300] or "no answer"
+                return ActionResult(ok=False, message=f"Cannot read Docker's settings: {said}")
+            if now.blocked:
+                return ActionResult(ok=False, message=now.blocked)
+            entry = await self.ctx.store.get("logging")
+            kept = dict(entry.value) if entry and isinstance(entry.value, dict) else {}
+            try:
+                text = daemon.content(parts)
+                new, dropped = daemon.change(text, wanted, kept.get(host.id, {}))
+            except ValueError as exc:
+                return ActionResult(ok=False, message=str(exc))
+            written = new != text
+            if written:
+                if wanted.on and now.file_driver != daemon.SYSLOG:
+                    kept[host.id] = daemon.before(text)  # to go back to
+                    await self.ctx.store.set("logging", kept)
+                result = await t.run(daemon.write_command(new), timeout=60, sudo=True)
+                if "@@invalid" in result.stdout:
+                    said = result.stdout.replace("@@invalid", "").strip()[:300]
+                    return ActionResult(
+                        ok=False, message=f"Docker does not accept this, nothing changed: {said}"
+                    )
+                if not result.ok:
+                    said = result.stderr.strip()[:300]
+                    return ActionResult(ok=False, message=f"Cannot write {daemon.PATH}: {said}")
+            if restart:
+                command = daemon.restart_command(undo=written)
+                result = await t.run(command, timeout=RESTART_TIMEOUT, sudo=True)
+        if restart and not result.ok:
+            if "@@restored" in result.stdout:
+                message = "Docker did not start with this, so the old settings are back."
+            else:
+                message = f"Docker did not start. Look at {daemon.PATH} on the host" + (
+                    f", and the old one, {daemon.BACKUP}." if written else "."
+                )
+            return ActionResult(ok=False, message=message, output=result.stderr[-MAX_OUTPUT:])
+        await self._read(host)
+        if not written and not restart:
+            return ActionResult(message="Nothing to change.")
+        done = [f"Saved in {daemon.PATH}." if written else "Nothing to change in the file."]
+        if dropped:
+            done.append(
+                f"Syslog does not have these options, so they are gone: {', '.join(dropped)}."
+            )
+        done.append(
+            "Docker restarted. Containers log the new way once they are created again."
+            if restart
+            else "It applies once Docker restarts, to containers created after that."
+        )
+        return ActionResult(message=" ".join(done))
 
     async def _added(self) -> dict[str, list[str]]:
         entry = await self.ctx.store.get("paths")
@@ -1163,6 +1319,8 @@ class DockerPlugin(Plugin):
                 return await self._scan(host, str(inputs.get("project") or ""))
             if action == "update":
                 return await self._update(host)
+            if action == "logging":
+                return await self._logging(host, inputs)
             if action == "prune":
                 flag = " -a" if inputs.get("all") else ""
                 return await self._docker(
@@ -1378,9 +1536,10 @@ class DockerPlugin(Plugin):
             if host is None:
                 return pages.no_hosts()
             settings = await self._settings_of(host)
+            state = self._state(host)
             scan = self._scans.get(host.id)
             next_scan = self._next_scan(host, settings)
-            return pages.host_settings(
+            scans = pages.host_scans(
                 host,
                 settings,
                 self.ctx.time_zone(),
@@ -1389,6 +1548,10 @@ class DockerPlugin(Plugin):
                 if next_scan
                 else "",
             )
+            logging = pages.host_logging(
+                host, state.logging if state else None, self._runs_majakka(host)
+            )
+            return PanelContent(blocks=[pages.host_storage(host, settings), scans, logging])
         # All panels of the main page follow all filters, but those that they set themselves:
         # they still show all to choose from.
         if panel_id == "fixable_by_project":
@@ -1494,6 +1657,8 @@ class DockerPlugin(Plugin):
     async def _panel_action(self, action: str, params: dict[str, str]) -> ActionResult:
         if action == "host_settings":
             return await self._save_host_settings(params.get("host", ""), params)
+        if action == "logging":
+            return await self._start_logging(params.get("host", ""), params)
         if action == "scan":
             host_ = self._host(params.get("host", ""))
             if host_ is None:

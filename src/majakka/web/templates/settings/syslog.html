@@ -1,0 +1,76 @@
+{% extends "settings/_layout.html" %}
+{% from "_icons.html" import icon_button %}
+{% block section %}
+<p class="help">Majakka can send each entry of its logs to a syslog server as well, as it is made. Entries from before are not sent.</p>
+{% if saved.enabled %}
+<fieldset>
+  <legend>Status</legend>
+  <form method="post" action="/settings/syslog/test" class="setting">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <div><span class="label">Sending to {{ saved.host }}</span>
+      <p class="help">{% if status.error %}<span class="warn">{{ status.error }}</span> Majakka keeps trying.
+        {% elif status.sent_at %}Last sent {{ status.sent_at | local_time }}.{% else %}Nothing sent yet.{% endif %}
+        {%- if status.waiting %} {{ status.waiting }} {{ 'entry waits' if status.waiting == 1 else 'entries wait' }}.{% endif %}
+        {%- if status.dropped %} <span class="warn">{{ status.dropped }} dropped since Majakka started, because too many waited.</span>{% endif %}</p></div>
+    <div class="inline-send">{{ icon_button('send', 'Send a test message') }}</div>
+  </form>
+</fieldset>
+{% endif %}
+<form method="post" action="/settings/syslog" id="settings-form">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <fieldset>
+  <legend>Server</legend>
+  <p class="help hint">Messages are in the format of RFC 5424. If the server cannot be reached, they wait until it can, or until Majakka restarts.</p>
+  <div class="setting">
+    <div><label for="f-enabled">Send logs to a syslog server</label></div>
+    <input id="f-enabled" type="checkbox" name="enabled"{% if values.enabled %} checked{% endif %}>
+  </div>
+  <div class="setting">
+    <div><label for="f-host">Server</label>
+      <p class="help" id="h-host">Its name or address.</p></div>
+    <input id="f-host" type="text" name="host" value="{{ values.host }}" maxlength="253" placeholder="syslog.example.lan" autocomplete="off" spellcheck="false" aria-describedby="h-host">
+  </div>
+  <div class="setting">
+    <div><label for="f-protocol">Protocol</label>
+      <p class="help" id="h-protocol">Only TLS is encrypted. The logs have usernames and the names and addresses of hosts, so use it if the server can.</p></div>
+    <select id="f-protocol" name="protocol" aria-describedby="h-protocol">
+      {% for p, label in protocols.items() %}<option value="{{ p.value }}"{% if p == values.protocol %} selected{% endif %}>{{ label }}</option>{% endfor %}
+    </select>
+  </div>
+  <div class="setting">
+    <div><label for="f-port">Port</label>
+      <p class="help" id="h-port">Leave it empty for the usual one:{% for p, port in ports.items() %} {{ port }} for {{ p.value | upper }}{{ '.' if loop.last else ',' }}{% endfor %}</p></div>
+    <input id="f-port" type="number" name="port" min="1" max="65535" value="{{ values.port }}" aria-describedby="h-port">
+  </div>
+  <div class="setting wide">
+    <div><label for="f-certificate">Trusted certificate</label>
+      <p class="help" id="h-certificate">For TLS, if the system does not trust the server: its own certificate, or that of the authority that signed it, in PEM.</p></div>
+    <div><textarea id="f-certificate" name="certificate" rows="8" maxlength="20000" placeholder="-----BEGIN CERTIFICATE-----" spellcheck="false" autocomplete="off" aria-describedby="h-certificate">{{ values.certificate }}</textarea>
+      <p><button type="button" class="secondary" data-fetch-certificate="certificate" data-into="f-certificate" title="Get the certificate that the server shows now">{{ 'Update' if values.certificate else 'Fetch' }}</button></p>
+      <div class="help" role="status"></div></div>
+  </div>
+  </fieldset>
+  <fieldset>
+  <legend>What to send</legend>
+  <p class="help hint">Majakka's container log is not sent: Docker can do that itself, with its syslog logging driver.</p>
+  <div class="setting">
+    <div><label for="f-audit">Audit log</label>
+      <p class="help" id="h-audit">Changes to Majakka itself, and sign-ins.</p></div>
+    <input id="f-audit" type="checkbox" name="audit" aria-describedby="h-audit"{% if values.audit %} checked{% endif %}>
+  </div>
+  <div class="setting">
+    <div><label for="f-activity">Activity log</label>
+      <p class="help" id="h-activity">What Majakka and its plugins did to your hosts.</p></div>
+    <input id="f-activity" type="checkbox" name="activity" aria-describedby="h-activity"{% if values.activity %} checked{% endif %}>
+  </div>
+  <div class="setting">
+    <div><label for="f-facility">Facility</label>
+      <p class="help" id="h-facility">By which the server can sort the messages.</p></div>
+    <select id="f-facility" name="facility" aria-describedby="h-facility">
+      {% for n, label in facilities.items() %}<option value="{{ n }}"{% if n | string == values.facility | string %} selected{% endif %}>{{ label }}</option>{% endfor %}
+    </select>
+  </div>
+  </fieldset>
+</form>
+{% endblock %}
+{% block settings_foot %}<p class="actions settings-foot"><button type="submit" form="settings-form">Save</button> <a href="/settings/syslog">Cancel</a></p>{% endblock %}

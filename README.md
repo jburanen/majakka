@@ -117,14 +117,7 @@ Each item reads `status | tier | feature`. Status key: 🚧 in progress · 📋 
 Completed items move to [CHANGELOG.md](CHANGELOG.md).
 
 Each version below is a milestone: Majakka moves to that version once all of its
-items are complete. Until then, changes are released as 0.2.x.
-
-### v0.3: Core Enhancements
-
-- 📋 | core | Health-check framework, plus status history with retention limits. Basic checks: reachability, disk, service state, certificate expiry
-- 📋 | core | Add https support via import of TLS cert
-- 📋 | core | Syslog export support
-- 📋 | core | Add concept of linking so plugins can associate entries with host objects and enrich with that link data for the purpose of determining full impact of patching operations. If the apt plugin will reboot a host, then also indicate the docker projects and containers that will be impacted.
+items are complete. Until then, changes are released as 0.3.x.
 
 ### v0.4: Core Plugins
 
@@ -137,16 +130,16 @@ items are complete. Until then, changes are released as 0.2.x.
 
 ### v0.5: Workflows and Initial Beta
 
-- 📋 | core | Workflows: implement workflow concept with input data and visual flow design and triggers
-- 📋 | core | Scheduler for recurring jobs and workflows
-- 📋 | core | Pre/post hooks per job (snapshot, drain, health gate)
-- 📋 | core | Live command output on job pages while a job runs, kept with the job for a set time, with download
+- 📋 | core | Workflows: implement workflow concept with input data and visual flow design, triggers, and scheduled/recurring flows
 - 📋 | core | Agentic independent code security review
 - 📋 | core | Update hint text throughout project
 
 ### Later / ideas
 
 - 💡 | modular | More notifiers: Gotify, Discord and Slack webhooks
+- 💡 | core | Health-check framework, plus status history with retention limits. Basic checks: reachability, disk, service state, certificate expiry
+- 📋 | core | Pre/post hooks per job (snapshot, drain, health gate)
+- 📋 | core | Live command output on job pages while a job runs, kept with the job for a set time, with download
 - 💡 | core | Incoming webhooks: verified endpoints that plugins can subscribe to
 - 💡 | core | Authentication: API tokens for automation and scripts, scoped to a role
 - 💡 | core | Authentication: optional role per plugin, still mapped from groups

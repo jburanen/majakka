@@ -100,6 +100,7 @@ def _action(short_name: str, name: str, description: str, *inputs: InputField) -
         reads_only=not inputs,  # those that change something ask how
         simulates_with="dry_run" if inputs else "",
         patches=short_name == "apply",
+        restarts_with="allow_reboot" if short_name == "apply" else "",
         timeout_seconds=7200 if inputs else 1200,
     )
 
@@ -158,13 +159,13 @@ class AptPlugin(Plugin):
         short_name="apt",
         long_name="Apt Packages",
         icon='<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9"/>',
-        version="0.3.29",
+        version="0.3.30",
         author="Majakka contributors",
         capabilities=[Capability.PATCHING],
         source_url="https://github.com/jburanen/majakka/tree/main/src/majakka/plugins/apt",
         description="Find, install, update and remove packages with apt over SSH.",
         tier=PluginTier.CORE,
-        api_version="8.3",
+        api_version="8.4",
         uses_hosts=True,
         default_tag="apt",
         refresh=RefreshSpec(action="list"),  # no apt-get update: that is up to the user
@@ -647,7 +648,7 @@ class AptPlugin(Plugin):
             message += " Restarting." if result.rebooted else " A restart is required."
             if result.reboot_held:
                 message += " It was not done: outside the maintenance window of the host."
-        return ActionResult(message=message, output=result.output)
+        return ActionResult(message=message, output=result.output, restarted=result.rebooted)
 
     # ------------------------------------------------------------------ panels
     def _in_progress(self, hosts: Iterable[Host]) -> list[Text]:
@@ -681,7 +682,12 @@ class AptPlugin(Plugin):
             states = [(h, self._state(h)) for h in hosts]
             if panel_id == "pending":
                 busy = {h.id: self._working[h.id] for h in hosts if h.id in self._working}
-                return pages.overview(states, view, busy, names, cves)
+                stops = {
+                    h.id: (await self.ctx.impact(h)).summary
+                    for h, s in states
+                    if s and s.reboot_required
+                }
+                return pages.overview(states, view, busy, names, cves, stops)
             return pages.ring(states, _RING_OF[panel_id], cves)
         known = [(h, self._state(h)) for h in hosts]
         return pages.updates(known, view, self._in_progress(hosts), cves)

@@ -44,6 +44,11 @@ class Settings(BaseSettings):
     env: str = "production"
     host: str = "0.0.0.0"  # noqa: S104 - container listens on all interfaces
     port: int = 8080
+    # HTTPS, with a certificate from Settings -> HTTPS or from these PEM files, which then win.
+    # The key can be in the same file as the certificate. See core/tls.py.
+    tls_port: int = 8443
+    tls_cert_file: str = ""
+    tls_key_file: str = ""
     base_url: str = "http://localhost:8080"
 
     config_file: Path = Path("/config/majakka.yaml")

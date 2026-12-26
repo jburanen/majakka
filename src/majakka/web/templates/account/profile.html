@@ -56,11 +56,11 @@
 <p class="help hint">Shown with your name in the sidebar. Without one, the first letter of your name.</p>
 <form method="post" action="/account/avatar" enctype="multipart/form-data" data-crop="square">
   <input type="hidden" name="csrf" value="{{ csrf }}">
-  <div class="setting">
+  <div class="setting" data-drop>
     <div><label for="f-avatar">Your picture</label>
-      <p class="help" id="h-avatar">Click it to choose a PNG, JPEG, GIF or WebP file of up to {{ max_avatar // 1000 }} kB, then cut out the square to show.</p></div>
+      <p class="help" id="h-avatar">Click it to choose a PNG, JPEG, GIF or WebP file of up to {{ max_avatar // 1000 }} kB, or drag and drop one here. Then cut out the square to show.</p></div>
     <div class="avatar-pick">
-      <label class="avatar-choose" for="f-avatar" title="Choose a picture">
+      <label class="avatar-choose" for="f-avatar" title="Choose a picture, or drag and drop one here">
         {%- if profile.avatar_version %}<img class="avatar big" src="/account/avatar?v={{ profile.avatar_version }}" alt="">
         {%- else %}<span class="avatar big" aria-hidden="true">{{ profile.initial }}</span>{% endif %}
         <span class="avatar-over" aria-hidden="true">{{ icon('upload') }}</span></label>

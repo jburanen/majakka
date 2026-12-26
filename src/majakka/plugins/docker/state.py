@@ -26,6 +26,7 @@ from pydantic import BaseModel, Field
 
 from majakka.core.plugins import check_cron
 
+from . import daemon
 from .compose import Compose, ComposeError
 from .cves import SCHEDULE
 from .envfile import EnvFile, interpolate, masked
@@ -126,6 +127,7 @@ def read_command(folders: Sequence[str], added: Sequence[str], skip_hidden: bool
         "[ -n \"$iids\" ] && docker image inspect --format '{{.Id}} {{json .RepoDigests}}' $iids"
         " 2>/dev/null; "
         "echo @@projects; docker compose ls -a --format json 2>/dev/null; "
+        f"{daemon.READ}"
         f"echo @@files; {find}{extra}"
         "echo @@end"
     )
@@ -248,6 +250,7 @@ class HostState(BaseModel):
     compose: str = ""  # of the compose plugin; empty if it is missing
     containers: list[Container] = Field(default_factory=list)
     projects: list[Project] = Field(default_factory=list)
+    logging: daemon.Logging | None = None  # where the logs of its containers go
 
     def project(self, path: str) -> Project | None:
         return next((p for p in self.projects if p.path == path), None)
@@ -417,6 +420,7 @@ def parse(text: str, address: str, now: datetime) -> HostState:
             parts.get("digests", ""),
         ),
         projects=sorted(projects.values(), key=lambda p: p.path)[:MAX_FILES],
+        logging=daemon.parse(parts),
     )
 
 

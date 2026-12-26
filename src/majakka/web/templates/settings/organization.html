@@ -35,11 +35,11 @@
 <p class="help hint">The logo of your organization, shown in the sidebar below the user's name.</p>
 <form method="post" action="/settings/organization/logo" enctype="multipart/form-data" data-crop="logo">
   <input type="hidden" name="csrf" value="{{ csrf }}">
-  <div class="setting">
+  <div class="setting" data-drop>
     <div><label for="f-logo">Organization logo</label>
-      <p class="help" id="h-logo">Click it to choose an SVG, PNG, JPEG, GIF or WebP file of up to {{ max_logo // 1000 }} kB. Then cut out what to show: as wide as the sidebar, and as tall as the user's name above it. Or use the whole picture, made to fit.</p></div>
+      <p class="help" id="h-logo">Click it to choose an SVG, PNG, JPEG, GIF or WebP file of up to {{ max_logo // 1000 }} kB, or drag and drop one here. Then cut out what to show: as wide as the sidebar, and as tall as the user's name above it. Or use the whole picture, made to fit.</p></div>
     <div class="avatar-pick">
-      <label class="logo-choose" for="f-logo" title="Choose a logo">
+      <label class="logo-choose" for="f-logo" title="Choose a logo, or drag and drop one here">
         {%- if logo %}<img class="org-logo" src="/org/logo?v={{ logo.version }}" alt="">
         {%- else %}<span class="logo-empty">No logo</span>{% endif %}
         <span class="avatar-over" aria-hidden="true">{{ icon('upload') }}</span></label>
