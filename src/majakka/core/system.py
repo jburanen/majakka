@@ -1,5 +1,6 @@
 """General settings edited on the Settings page: title, session length, log level, when the
-hosts are refreshed and pinged, and the look of Majakka for all users."""
+hosts are refreshed and pinged, where maps get their tiles, and the look of Majakka for all
+users."""
 
 from __future__ import annotations
 
@@ -33,6 +34,15 @@ PING_KEY = "ping_interval"
 # Seconds between pings of the hosts that ask for them, and how the choice is shown. 0: none.
 PING_INTERVALS = {60: "1m", 300: "5m", 3600: "1h", 0: "Disabled for all hosts"}
 DEFAULT_PING = 60
+STYLE_KEY = "map_style"
+# What maps show below the hosts: the pictures of a tile server, or outlines of countries and
+# states that come with Majakka (web/static/map/outlines.json), which need no internet.
+MAP_STYLES = {"tiles": "Tile server", "outlines": "Outlines"}
+DEFAULT_STYLE = "tiles"
+TILES_KEY = "map_tiles"
+# Where the browser gets the pictures of the map: OpenStreetMap, unless one of the user's own.
+DEFAULT_TILES = "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
+MAX_TILES = 300
 MODE_KEY = "theme"  # dark or light
 ACCENT_KEY = "accent"  # the theme colour, as #rrggbb
 MODES = {"dark": "Dark", "light": "Light"}
@@ -90,6 +100,8 @@ class SystemSettings:
         self.host_refresh = DEFAULT_CRON  # crontab, in time_zone
         self.time_zone = DEFAULT_ZONE
         self.ping_interval = DEFAULT_PING  # seconds, 0: no host is pinged
+        self.map_style = DEFAULT_STYLE
+        self.map_tiles = DEFAULT_TILES
         self.mode = DEFAULT_MODE
         self.accent = DEFAULT_ACCENT
         self.on_reschedule: Callable[[], None] = lambda: None
@@ -193,6 +205,8 @@ class SystemSettings:
         self.time_zone = await self._checked(ZONE_KEY, DEFAULT_ZONE, check_zone)
         ping = await self._checked(PING_KEY, str(DEFAULT_PING), lambda v: str(check_ping(v)))
         self.ping_interval = int(ping)
+        self.map_style = await self._checked(STYLE_KEY, DEFAULT_STYLE, check_style)
+        self.map_tiles = await self._checked(TILES_KEY, DEFAULT_TILES, check_tiles)
         self.mode = await self._checked(MODE_KEY, DEFAULT_MODE, check_mode)
         self.accent = await self._checked(ACCENT_KEY, DEFAULT_ACCENT, check_accent)
 
@@ -213,6 +227,8 @@ class SystemSettings:
         host_refresh: str = "",
         time_zone: str = "",
         ping_interval: int | str = DEFAULT_PING,
+        map_tiles: str = "",
+        map_style: str = DEFAULT_STYLE,
     ) -> None:
         """Takes effect at once, for existing sessions too. What is empty gets its default."""
         title, subtitle = _line("title", title), _line("subtitle", subtitle)
@@ -223,6 +239,8 @@ class SystemSettings:
         host_refresh = check_cron(host_refresh if host_refresh.strip() else DEFAULT_CRON)
         time_zone = check_zone(time_zone or DEFAULT_ZONE)
         ping_interval = check_ping(ping_interval)
+        map_style = check_style(map_style or DEFAULT_STYLE)
+        map_tiles = check_tiles(map_tiles.strip() or DEFAULT_TILES)
         old_hours, old_level = self.session_hours, self.log_level
         await self._db.set_setting(SESSION_KEY, session_hours)
         await self._db.set_setting(LOG_KEY, log_level)
@@ -231,6 +249,8 @@ class SystemSettings:
         await self._db.set_setting(REFRESH_KEY, host_refresh)
         await self._db.set_setting(ZONE_KEY, time_zone)
         await self._db.set_setting(PING_KEY, ping_interval)
+        await self._db.set_setting(STYLE_KEY, map_style)
+        await self._db.set_setting(TILES_KEY, map_tiles)
         old_ping, self.ping_interval = self.ping_interval, ping_interval
         if ping_interval != old_ping:
             self.on_ping_change()
@@ -244,6 +264,8 @@ class SystemSettings:
         self.host_refresh, self.time_zone = host_refresh, time_zone
         if (host_refresh, time_zone) != (old_refresh, old_zone):
             self.on_reschedule()
+        old_style, self.map_style = self.map_style, map_style
+        old_tiles, self.map_tiles = self.map_tiles, map_tiles
         old_title, old_subtitle = self.title, self.subtitle
         self.own_title, self.own_subtitle = title, subtitle
         self.session_hours, self.log_level = session_hours, log_level
@@ -259,9 +281,34 @@ class SystemSettings:
             ("Subtitle", old_subtitle, self.subtitle),
             ("Host refresh", old_refresh, host_refresh),
             ("Time zone", old_zone, time_zone),
+            ("Map", MAP_STYLES[old_style], MAP_STYLES[map_style]),
+            ("Map tiles", old_tiles, map_tiles),
         ):
             if new != old:
                 await self._audit.record("settings.edit", name, old=old, new=new)
+
+
+def check_style(value: str) -> str:
+    """One of MAP_STYLES. Raises ValueError."""
+    if value not in MAP_STYLES:
+        raise ValueError("Choose what maps show: a tile server or outlines.")
+    return value
+
+
+def check_tiles(value: str) -> str:
+    """The address of a map's tiles, with {z}, {x} and {y} in it. Raises ValueError."""
+    value = value.strip()
+    if (
+        len(value) > MAX_TILES
+        or not value.isprintable()
+        or not re.fullmatch(r"https?://[^\s\"'<>]+", value)
+        or not all(part in value for part in ("{z}", "{x}", "{y}"))
+    ):
+        raise ValueError(
+            "Enter the address of the map tiles, starting with https:// and with {z}, {x} and "
+            "{y} in it."
+        )
+    return value
 
 
 def check_ping(value: int | str) -> int:

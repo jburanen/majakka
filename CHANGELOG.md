@@ -10,6 +10,29 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.2.2] - 2026-12-25
+
+- **[core]** Map: the hosts on a map, by their physical location, as numbered circles of the hosts at each place,
+  green if they answer to a ping, red if one does not, grey if none is pinged. A click lists them, linked to their
+  settings for those who can edit. On a new **Map** page between Hosts and Workflows, only the map, as large as the
+  window, hidden in the sidebar until a user shows it; and as a panel that can be added to the dashboard. Maps show
+  regions, not streets: they open at about the size of a state, and zoom in to a city at most. The map
+  keeps the user's view while the places refresh every minute.
+- **[core]** Locations are placed offline, from public-domain tables of US places (US Census Bureau) and airports
+  (OurAirports) built by `scripts/build_geodata.py`, and plus codes are decoded, short ones near the place after them.
+  Nothing about a host leaves Majakka.
+- **[core]** Settings › General › Map: what maps show below the hosts. A **tile server**, OpenStreetMap unless one
+  of your own, drawn by Leaflet 1.9.4, now bundled; tile requests send Majakka's origin, never the path, as
+  OpenStreetMap's tile policy asks, while other requests still send no referrer elsewhere, and maps keep one ring of
+  tiles around the view. Or **outlines** of countries, US states and Canadian provinces that come with Majakka
+  (Natural Earth, public domain, built by `scripts/build_outlines.py`), in the colours of the theme, with no
+  internet needed. The attribution of each is always shown and cannot be changed.
+- **[core]** Locations ignore case: `minneapolis, mn`, `msp`, `xphp+42`. A state must be one of the US states, DC
+  or the territories, and an airport code in lower case must be a known one, so `lab` is Lab Lab Airport but
+  `qqq` is free text.
+- **[core]** Host settings: a small map of the physical location in the space beside it, as tall as the fields, and the line of the
+  recognized format in the theme colour, both as you type.
+
 ## [0.2.1] - 2026-12-25
 
 - **[core]** **Operators**, a new role for the day-to-day work: hosts and their logins, jobs, workflows, the activity

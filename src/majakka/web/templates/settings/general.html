@@ -44,6 +44,24 @@
     </select>
   </div>
   </fieldset>
+  <fieldset>
+  <legend>Map</legend>
+  <p class="help hint">What the maps of hosts show below them. Your browser loads the tiles of a tile server, which then sees which areas you look at and the address of Majakka, but never your hosts.</p>
+  <div class="setting">
+    <div><span class="label" id="l-map-style">Basemap</span>
+      <p class="help" id="h-map-style">A tile server's map, or outlines of countries and of US states and Canadian provinces that come with Majakka and need no internet.</p></div>
+    <div class="segmented" role="radiogroup" aria-labelledby="l-map-style" aria-describedby="h-map-style">
+      {%- for value, label in map_styles.items() %}
+      <label><input type="radio" name="map_style" value="{{ value }}"{% if value == map_style %} checked{% endif %}>{{ label }}</label>
+      {%- endfor %}
+    </div>
+  </div>
+  <div class="setting">
+    <div><label for="f-tiles">Tile server</label>
+      <p class="help" id="h-tiles">The address of the tiles, with <code>{z}</code>, <code>{x}</code> and <code>{y}</code> in it, as for <a href="https://leafletjs.com/reference.html#tilelayer" target="_blank" rel="noopener noreferrer">Leaflet</a>. Leave it empty for <a href="https://www.openstreetmap.org/" target="_blank" rel="noopener noreferrer">OpenStreetMap</a>.</p></div>
+    <input id="f-tiles" type="text" name="map_tiles" value="{{ map_tiles if map_tiles != default_tiles }}" maxlength="{{ max_tiles }}" placeholder="{{ default_tiles }}" autocomplete="off" spellcheck="false" aria-describedby="h-tiles">
+  </div>
+  </fieldset>
 </form>
 
 <fieldset class="icon-chunk" id="icons">

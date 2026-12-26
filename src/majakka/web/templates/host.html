@@ -3,6 +3,7 @@
 {% from "_macros.html" import errors as error_list %}
 {% set title = 'Host ' ~ host.name if host else 'Add a host' %}
 {% block title %}{{ title }} · Majakka{% endblock %}
+{% block head %}<script src="/static/map.js?v={{ asset_version }}" defer></script>{% endblock %}
 {% block content %}
 {# One setting of an OS type. majakka.js shows the fields of the chosen type, and those with data-when. #}
 {% macro type_field(type, f) %}
@@ -84,19 +85,20 @@
       <div class="field"><label for="f-tags">Tags</label>
         <input id="f-tags" type="text" name="tags" value="{{ v.tags }}" placeholder="lab, web"></div>
       <div class="field"><label for="f-location">Physical location</label>
-        <input id="f-location" type="text" name="location" value="{{ v.location }}" maxlength="200" placeholder="Minneapolis, MN" autocomplete="off" aria-describedby="h-location">
-        {# A list, as the examples have commas of their own. #}
+        <input id="f-location" type="text" name="location" value="{{ v.location }}" maxlength="200" placeholder="Minneapolis, MN" autocomplete="off" aria-describedby="h-location" data-locate>
+        {# A list, as the examples have commas of their own. The format of what is entered is in the theme colour:
+           map.js follows the typing. #}
+        {% set kind = place.kind.value if place else '' %}
         <div class="help" id="h-location">Optional, any text. Recognized formats:
           <ul class="help-list">
-            <li>City and state: Minneapolis, MN</li>
-            <li>Latitude and longitude: 44.98, -93.27</li>
-            <li>Airport code: MSP</li>
-            <li>Plus code: 86P8XPHP+42</li>
-          </ul>
-          {%- if place %}This one: {{ place.label | lower }}.{% endif %}</div></div>
+            {%- for k, text in [('city', 'City and state: Minneapolis, MN'), ('coordinates', 'Latitude and longitude: 44.98, -93.27'),
+                ('airport', 'Airport code: MSP'), ('plus_code', 'Plus code: 86P8XPHP+42')] %}
+            <li data-kind="{{ k }}"{% if k == kind %} class="match"{% endif %}>{{ text }}</li>
+            {%- endfor %}
+          </ul></div></div>
       </div>
-      {# The map of a location that can be on one goes here (not free text). For now a placeholder. #}
-      <div class="location-map">{% if place and place.kind.name != 'TEXT' %}<div class="map-placeholder" role="img" aria-label="Map of {{ place.text }}">Map of {{ place.text }}</div>{% endif %}</div>
+      {# A small map of the location, if Majakka can place it: drawn by map.js. #}
+      <div class="location-map" data-location-map></div>
       </div>
       </fieldset>
     </section>

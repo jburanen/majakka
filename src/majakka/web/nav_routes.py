@@ -11,7 +11,7 @@ from pydantic import Field, TypeAdapter, ValidationError
 from majakka.core.auth.models import Principal, Role
 from majakka.core.db import SidebarRecord
 from majakka.core.runtime import Runtime
-from majakka.web.nav import HIDDEN, nav_for, new_hidden, new_order
+from majakka.web.nav import nav_for, new_order, new_visibility
 from majakka.web.security import require_page, verify_csrf
 
 router = APIRouter(include_in_schema=False)
@@ -44,7 +44,7 @@ async def save_sidebar(request: Request, principal: Reader) -> Response:
             saved = rec.entries if rec else {}
             nav = nav_for(principal, switch.loaded(), hidden=switch.hidden)
             entries = new_order(nav, wanted, saved)
-            entries[HIDDEN] = new_hidden(nav, shown, saved)
+            entries.update(new_visibility(nav, shown, saved))
             await s.merge(SidebarRecord(owner=principal.key, entries=entries))
         elif rec:
             await s.delete(rec)

@@ -21,7 +21,10 @@ from majakka.core.schedule import DEFAULT_CRON, MIN_MINUTES, time_zones
 from majakka.core.system import (
     ACCENTS,
     DEFAULT_SUBTITLE,
+    DEFAULT_TILES,
     DEFAULT_TITLE,
+    MAP_STYLES,
+    MAX_TILES,
     MAX_TITLE,
     MODES,
     PING_INTERVALS,
@@ -84,6 +87,8 @@ async def _save_system(rt: Runtime, **changes: Any) -> None:
         "host_refresh": system.host_refresh,
         "time_zone": system.time_zone,
         "ping_interval": system.ping_interval,
+        "map_tiles": system.map_tiles,
+        "map_style": system.map_style,
     }
     await system.save(**(now | changes))
 
@@ -103,6 +108,9 @@ async def _general(request: Request, values: dict[str, str], error: str = "") ->
         next_refresh=_rt(request).system.next_host_refresh(),
         time_zones=time_zones(),
         ping_intervals=PING_INTERVALS,
+        default_tiles=DEFAULT_TILES,
+        max_tiles=MAX_TILES,
+        map_styles=MAP_STYLES,
         icons=sorted(_rt(request).my_icons.all().items()),
     )
 
@@ -115,7 +123,15 @@ def _default_look(form: Any) -> Look:
     return Look(check_mode(str(form.get("default_mode", ""))), check_accent(accent))
 
 
-GENERAL = ("title", "subtitle", "host_refresh", "time_zone", "ping_interval")
+GENERAL = (
+    "title",
+    "subtitle",
+    "host_refresh",
+    "time_zone",
+    "ping_interval",
+    "map_tiles",
+    "map_style",
+)
 
 
 @router.get("/settings/general", response_class=HTMLResponse)
@@ -129,6 +145,8 @@ async def general(request: Request, _: Admin) -> Response:
             "host_refresh": system.host_refresh,
             "time_zone": system.time_zone,
             "ping_interval": str(system.ping_interval),
+            "map_tiles": system.map_tiles,
+            "map_style": system.map_style,
         },
     )
 
@@ -140,6 +158,7 @@ async def save_general(request: Request, _: Admin) -> Response:
     values = {name: str(form.get(name, "")) for name in GENERAL}
     # The buttons always send one. Without: as it is.
     values["ping_interval"] = values["ping_interval"] or str(_rt(request).system.ping_interval)
+    values["map_style"] = values["map_style"] or _rt(request).system.map_style
     try:
         await _save_system(_rt(request), **values)
     except ValueError as exc:
