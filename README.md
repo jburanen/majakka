@@ -104,7 +104,7 @@ Majakka create its own service account with an administrator's login that it use
 
 Each feature is either **core** or **modular**:
 
-- **Core** ships with Majakka: in `majakka.core`, or as a core plugin such as `apt`, `msft_wu`, `msft_dns` or `msft_dhcp`.
+- **Core** ships with Majakka: in `majakka.core`, or as a core plugin such as `apt`, `msft_wu`, `msft_dns`, `msft_dhcp` or `restic`.
   Core plugins can be disabled, but not removed. They use the same
   plugin API as any other plugin.
 - **Modular** ships as an optional plugin. It can be bundled in
@@ -121,9 +121,9 @@ items are complete. Until then, changes are released as 0.3.x.
 
 ### v0.4: Core Plugins
 
-- 📋 | core | Plugins advertising backup capability should offer enrichment to indicate that host has a backup regime in place and make invoking that backup a task available to future workflows
+- 🚧 | core | Plugins advertising backup capability should offer enrichment to indicate that host has a backup regime in place and make invoking that backup a task available to future workflows
 - 📋 | core | Nginx: Manage sites, Lets Encrypt cert creation, ip-based and basic auth access lists.
-- 📋 | core | Restic: List and manage snaps, show schedule, trigger manual backup, show last successful/failed
+- 🚧 | core | Restic: List and manage snaps, show schedule, trigger manual backup, show last successful/failed
 - 📋 | core | Oxidized: List and manage nodes and templates, show last success/fail per node, reload list, fetch/display/diff revisions
 
 ### v0.5: Workflows and Initial Beta

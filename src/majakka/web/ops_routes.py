@@ -21,6 +21,7 @@ from majakka.core.plugin_size import plugin_sizes
 from majakka.core.plugins import (
     CAPABILITIES,
     DATA_POINTS,
+    DataPoint,
     FieldType,
     InputField,
     PluginManifest,
@@ -59,6 +60,9 @@ async def hosts(request: Request, principal: Reader) -> Response:
     # The user's favorites first, by name too. majakka.js keeps them first in any sort.
     found = sorted(inventory.all(), key=lambda t: (t.id not in favorites, t.name.lower()))
     keys = await rt.host_keys.known_for(found)
+    data_points = rt.host_data.in_use(plugins)
+    if not any(DataPoint.BACKUPS in rt.host_data.values(h) for h in found):
+        data_points.discard(DataPoint.BACKUPS)  # no column while no host uses such a plugin
     return await render(
         request,
         "hosts.html",
@@ -76,7 +80,7 @@ async def hosts(request: Request, principal: Reader) -> Response:
         os_name=rt.access.os,
         can_test=rt.access.can_test,
         used_by=lambda t: [plugins[i] for i in rt.host_use.plugins_for(t)],
-        data_points=rt.host_data.in_use(plugins),
+        data_points=data_points,
         data=rt.host_data.reports,
         manifests=plugins,
         host_key_status=lambda t: rt.access.host_key_status(

@@ -47,7 +47,7 @@ if TYPE_CHECKING:
 # Bump the major number on any breaking change to the plugin-facing API
 # (this package except manager.py, core/models.py, and PluginContext),
 # and the minor number when something is added.
-PLUGIN_API_VERSION = "8.6"
+PLUGIN_API_VERSION = "8.7"
 
 
 class PluginTier(StrEnum):
@@ -160,6 +160,9 @@ class PluginManifest(BaseModel):
             raise ValueError("OS type ids must be unique within a plugin")
         if self.enriches and not self.uses_hosts:
             raise ValueError("enriches needs uses_hosts")
+        # Not checked for DataPoint.BACKUPS: plugins from before 8.7 may declare all data points.
+        if Capability.BACKUP not in self.capabilities and any(a.backs_up for a in self.actions):
+            raise ValueError("actions with backs_up need the capability backup")
         if self.default_tag and not self.uses_hosts:
             raise ValueError("default_tag needs uses_hosts")
         actions = {a.short_name for a in self.actions}

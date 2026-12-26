@@ -42,6 +42,9 @@ class ActionSpec(BaseModel):
     # of containers. Core shows when each host last had one that worked, without a simulation
     # (since plugin API 8.3).
     patches: bool = False
+    # True: it makes a backup of the host it runs on, and waits until that is there. Workflows
+    # offer it, so it needs ``workflow`` (since plugin API 8.7).
+    backs_up: bool = False
 
     # The BOOL input that allows it to restart the host, such as "allow_reboot": core then says
     # beforehand what else that stops (since plugin API 8.4). Return ActionResult.restarted too.
@@ -72,4 +75,8 @@ class ActionSpec(BaseModel):
             raise ValueError("restarts_with needs one of the inputs, of the type BOOL, and hosts")
         if self.patches and (self.reads_only or not self.uses_hosts):
             raise ValueError("patches is for an action that changes hosts")
+        if self.backs_up and not (self.uses_hosts and self.workflow):
+            raise ValueError("backs_up is for an action on hosts that workflows can use")
+        if self.backs_up and any(f.required and f.default is None for f in self.inputs):
+            raise ValueError("an action with backs_up cannot have inputs that are required")
         return self

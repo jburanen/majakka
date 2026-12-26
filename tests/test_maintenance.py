@@ -224,6 +224,7 @@ def test_which_actions_only_read(client: TestClient) -> None:
         "msft_wu": {"check", "list"},
         "npm": {"check"},
         "proxmox": {"list"},
+        "restic": {"list"},
     }
 
 

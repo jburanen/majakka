@@ -82,7 +82,7 @@ all that fit. Users see them on the Plugins page, and click one to show only the
 | `containers` | `CONTAINERS` | manages containers |  |
 | `web server` | `WEB_SERVER` | manages web servers and the sites on them |  |
 | `networking` | `NETWORKING` | manages switches, routers or other parts of the network |  |
-| `backup` | `BACKUP` | makes, checks or restores backups |  |
+| `backup` | `BACKUP` | makes, checks or restores backups, see [Backups of hosts](#backups-of-hosts) |  |
 | `authentication` | `AUTHENTICATION` | manages directories or identity providers, not sign-in to Majakka |  |
 | `monitoring` | `MONITORING` | checks the health or state of systems, also through `HealthChecker` |  |
 | `storage` | `STORAGE` | manages storage, such as a NAS, pools or shares |  |
@@ -277,6 +277,7 @@ A plugin cannot add others, or choose names of its own: one that is needed for m
 | `security.medium` | `SECURITY_MEDIUM` | The same, from 4 to 6.9 |
 | `security.low` | `SECURITY_LOW` | The same, below 4 |
 | `security.unknown` | `SECURITY_UNKNOWN` | Security updates without a score: the update is labeled as security, but no CVE or score is known |
+| `backups` | `BACKUPS` | Backups of the host that run on a schedule: 0 if it has none. Only for plugins with the capability `backup`. Since plugin API 8.7 |
 
 Count an update once: as security if it is labeled so or resolves a CVE, under the score of the worst CVE it resolves.
 So the security points add up to the security updates, and are part of `updates`. `DATA_POINTS` has these meanings as
@@ -307,8 +308,8 @@ await self.ctx.enrich(
 - The settings page of each plugin has the category **Data Enrichment**, with its data points, on how many hosts it has
   them and their totals. Users can turn off all data of a plugin there, or single data points. Those are then left out of
   the sums, but still kept, so keep reporting them. The settings of each host have Data Enrichment too: what each plugin
-  reported for it. The Hosts table shows the sums as the columns Patches (`updates`), Crit (`security.critical`) and
-  High (`security.high`), while a plugin provides them.
+  reported for it. The Hosts table shows the sums as the columns Patches (`updates`), Crit (`security.critical`),
+  High (`security.high`), while a plugin provides them, and Backups (`backups`) once it is known for a host.
 
 ### Linked items
 
@@ -365,6 +366,28 @@ async def back_up(self, host: Host, item: str) -> ActionResult:
   backup at all, return `ok=True` and say so in the message, which the job shows.
 - Core asks once for each job and host, not when updates are only simulated, and records it as `<short name>.backup`.
 - A plugin with the capability `backup` does not have to implement it.
+
+### Backups of hosts
+
+A plugin with the capability `backup` that backs up the hosts it uses should do two things (since plugin API 8.7):
+
+- **Say whether a host has backups:** report the data point `DataPoint.BACKUPS`, with how many backups of the host run on
+  a schedule. Leave out those that are turned off, and report 0 if there are none: the Hosts page then warns. Everyone
+  can read it in `host.facts["data"]`. Without a report, nothing is known.
+- **Offer to make one:** set `backs_up=True` on the action that makes a backup of its host now. It needs
+  `uses_hosts=True` and `workflow=True`, so that every workflow can use it, and has no required inputs: what to back up is
+  set up beforehand. Return once the backup is there, and `ok=False` if it failed or is incomplete.
+
+```python
+enriches = [DataPoint.BACKUPS]
+actions = [
+    ActionSpec(short_name="backup", name="Back up", uses_hosts=True, workflow=True, backs_up=True),
+]
+```
+
+A plugin with `backs_up` and without the capability `backup` does not load. A plugin whose backups are of something else,
+such as the virtual machines on its hosts, leaves them out: see [Backups before updates](#backups-before-updates).
+The [Restic plugin](../src/majakka/plugins/restic/README.md) does both.
 
 ### Keeping data about hosts up to date
 

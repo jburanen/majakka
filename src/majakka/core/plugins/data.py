@@ -21,6 +21,7 @@ class DataPoint(StrEnum):
     SECURITY_MEDIUM = "security.medium"
     SECURITY_LOW = "security.low"
     SECURITY_UNKNOWN = "security.unknown"
+    BACKUPS = "backups"  # since plugin API 8.7
 
 
 # What each one counts, for users and for plugins that report it.
@@ -31,6 +32,7 @@ DATA_POINTS: dict[DataPoint, str] = {
     DataPoint.SECURITY_MEDIUM: "Security updates whose worst CVE has a CVSS score from 4 to 6.9",
     DataPoint.SECURITY_LOW: "Security updates whose worst CVE has a CVSS score below 4",
     DataPoint.SECURITY_UNKNOWN: "Security updates without a CVSS score: no CVE or score is known",
+    DataPoint.BACKUPS: "Backups of the host that run on a schedule: 0 if it has none",
 }
 
 

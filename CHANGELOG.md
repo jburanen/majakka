@@ -10,6 +10,16 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.3.6] - 2026-12-26
+
+- **[core]** The Hosts page has the column **Backups**: how many backups of each host run on a schedule, in yellow if there
+  are none. It is there once a plugin reported this for a host.
+- **[core]** Plugin API 8.7: the data point `DataPoint.BACKUPS`, and `ActionSpec.backs_up` for an action that makes a backup
+  of its host, which workflows can use.
+- **[modular:restic]** New core plugin **Restic**, for Linux hosts over SSH: the snapshots in the repository of each host,
+  the timers and crontab lines that make backups, and the last backup that worked or failed. Make a backup now, also in
+  workflows, and remove snapshots. The password of the repository stays on the host.
+
 ## [0.3.5] - 2026-12-26
 
 - **[core]** **A backup before updates can be chosen for each job**: the question of every button that installs updates has

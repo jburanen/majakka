@@ -1,0 +1,390 @@
+"""What restic did on a host: the commands that read it, and how their output is understood.
+
+A service, timer or crontab line may have the password of a repository in it. The commands so only
+print when something runs and how it went, never the line itself.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import shlex
+from datetime import UTC, datetime
+from typing import Any
+
+from pydantic import BaseModel, Field, ValidationError
+
+MAX_SNAPSHOTS = 3000  # the newest ones; the cache takes 4 MB for each host
+MAX_FORGET = 300  # at once
+TAG = "majakka"  # of the snapshots that Majakka makes
+NOT_SET_UP = 64  # exit status: the environment file cannot be used
+INCOMPLETE = 3  # exit status of restic: a snapshot, but some files could not be read
+
+_UNIT = re.compile(r"[A-Za-z0-9][A-Za-z0-9:_.@\\-]{0,200}\.service")
+_PATH = re.compile(r"/[^\x00-\x1f\x7f]{1,500}")
+_ID = re.compile(r"[0-9a-f]{64}")
+_LOGIN = re.compile(r"(?<=://)[^/\s@]+@")
+_CALENDAR = re.compile(r"OnCalendar=([^;]*?)\s*;")
+_MONOTONIC = re.compile(r"(On\w+)=([^;]*?)\s*;")
+_FILES = re.compile(r"(/.+?) \(ignore_errors=(?:yes|no)\)")
+
+# The messages that systemd logs when a service ends, by their ids in its catalog.
+_SUCCEEDED = "7ad2d189f7e94e70a38c781354912448"
+_FAILED = "d9b373ed55a64feb8242e02dbe79a49c"
+
+# sudo may leave out the folder where restic is.
+_ENV = 'export LC_ALL=C TZ=UTC PATH="$PATH:/usr/local/bin:/usr/bin:/snap/bin"; '
+
+READ_COMMAND = (
+    _ENV
+    + r"""
+echo @@hostname; uname -n
+echo @@version; restic version 2>/dev/null | head -n 1
+backs() { tr '\n' ' ' | grep restic | grep backup >/dev/null 2>&1; }
+if command -v systemctl >/dev/null 2>&1; then
+  for d in /etc/systemd/system /run/systemd/system /usr/local/lib/systemd/system \
+    /usr/lib/systemd/system /lib/systemd/system; do
+    for f in "$d"/*.service; do
+      [ -f "$f" ] || continue
+      u=${f##*/}
+      case $u in *@.service) continue;; esac
+      { echo "$u"; grep -E '^ExecStart' "$f"; } | backs && echo "$u"
+    done
+  done | sort -u | while IFS= read -r u; do
+    echo "@@unit $u"
+    systemctl show -p Result -p ExecMainStatus -p ExecMainExitTimestamp -p ActiveState \
+      -p EnvironmentFiles -- "$u"
+    if command -v journalctl >/dev/null 2>&1; then
+      for m in ok:SUCCEEDED failed:FAILED; do
+        at=$(journalctl -q --no-pager -r -n 1 -o short-unix "UNIT=$u" "MESSAGE_ID=${m#*:}" \
+          2>/dev/null | cut -d ' ' -f 1)
+        echo "Last_${m%%:*}=$at"
+      done
+    fi
+    for t in $(systemctl show -p TriggeredBy --value -- "$u"); do
+      case $t in *.timer) ;; *) continue;; esac
+      echo "@@timer $u $t"
+      systemctl show -p ActiveState -p NextElapseUSecRealtime -p TimersCalendar \
+        -p TimersMonotonic -- "$t"
+    done
+  done
+fi
+echo @@cron
+for f in /etc/crontab /etc/cron.d/* /var/spool/cron/crontabs/* /var/spool/cron/*; do
+  [ -f "$f" ] || continue
+  awk '/^[ \t]*#/ || !/restic/ { next }
+    !/backup/ && /forget|prune|check|unlock/ { next }
+    $1 ~ /^@[a-z]+$/ { print FILENAME "\t" $1; next }
+    $1 ~ /^[0-9*]/ && NF > 5 { print FILENAME "\t" $1 " " $2 " " $3 " " $4 " " $5 }' "$f"
+done
+for p in hourly daily weekly monthly; do
+  for f in /etc/cron.$p/*; do
+    [ -x "$f" ] && [ -f "$f" ] || continue
+    { echo "$f"; cat "$f"; } | backs && printf '%s\t@%s\n' "$f" "$p"
+  done
+done
+echo @@end
+""".replace("SUCCEEDED", _SUCCEEDED).replace(":FAILED", f":{_FAILED}")
+)
+
+
+class Schedule(BaseModel):
+    """A timer or crontab line that makes backups."""
+
+    source: str  # the timer, or the file
+    when: str  # as it says there, such as "*-*-* 02:00:00" or "0 2 * * *"
+    active: bool = True
+    next_at: datetime | None = None
+    unit: str = ""  # the service that a timer starts
+
+
+class Unit(BaseModel):
+    """A systemd service that makes backups."""
+
+    name: str
+    running: bool = False
+    ok_at: datetime | None = None
+    failed_at: datetime | None = None
+    env_file: str = ""
+
+
+class Snapshot(BaseModel):
+    id: str
+    time: datetime
+    hostname: str = ""
+    username: str = ""
+    paths: list[str] = Field(default_factory=list)
+    tags: list[str] = Field(default_factory=list)
+    size: int | None = None  # bytes; restic keeps these two since 0.17
+    added: int | None = None
+
+
+class HostState(BaseModel):
+    address: str
+    read_at: datetime
+    hostname: str = ""
+    version: str = ""  # empty: restic is not installed
+    units: list[Unit] = Field(default_factory=list)
+    schedules: list[Schedule] = Field(default_factory=list)
+    # None: they were never read. ``problem``: why the last try did not work.
+    snapshots: list[Snapshot] | None = None
+    total: int = 0  # with those beyond MAX_SNAPSHOTS
+    problem: str = ""
+
+    @property
+    def active(self) -> list[Schedule]:
+        return [s for s in self.schedules if s.active]
+
+    @property
+    def next_at(self) -> datetime | None:
+        return min((s.next_at for s in self.active if s.next_at), default=None)
+
+    def own(self) -> list[Snapshot]:
+        """Those of this host: others may use the same repository."""
+        return [s for s in self.snapshots or [] if s.hostname == self.hostname]
+
+
+class HostSettings(BaseModel):
+    """What users chose for a host. Empty: what was found there is used."""
+
+    env_file: str = ""
+    how: str = ""  # "service" or "paths"
+    unit: str = ""
+    paths: list[str] = Field(default_factory=list)
+    excludes: list[str] = Field(default_factory=list)
+
+
+class Runs(BaseModel):
+    """The backups that Majakka started, which the host may not remember."""
+
+    ok_at: datetime | None = None
+    failed_at: datetime | None = None
+    error: str = ""
+
+
+def clean(text: str) -> str:
+    """Output of restic without a login in the address of a repository."""
+    return _LOGIN.sub("***@", text)
+
+
+def check_settings(params: dict[str, str]) -> HostSettings:
+    """From the form. Raises ValueError with a message for the user."""
+    env_file = params.get("env_file", "").strip()
+    if env_file and (not _PATH.fullmatch(env_file) or ".." in env_file.split("/")):
+        raise ValueError("The environment file is a full path, such as /etc/restic/env.")
+    how = params.get("how", "")
+    if how not in ("", "service", "paths"):
+        raise ValueError("Choose how to make a backup from the list.")
+    unit = params.get("unit", "").strip()
+    if unit and "." not in unit:
+        unit += ".service"
+    if how == "service" and not _UNIT.fullmatch(unit):
+        raise ValueError("Give the name of a systemd service, such as restic-backup.service.")
+    paths = _lines(params.get("paths", ""))
+    if how == "paths":
+        if not paths:
+            raise ValueError("Give at least one folder to back up.")
+        if not env_file:
+            raise ValueError("To back up folders, give the environment file of the repository too.")
+        for p in paths:
+            if not _PATH.fullmatch(p) or not p.strip("/"):
+                raise ValueError(f"Not the full path of a folder, such as /etc: {p[:80]}")
+    excludes = _lines(params.get("excludes", ""))
+    if any(len(e) > 500 or not e.isprintable() for e in excludes):
+        raise ValueError("A pattern to leave out is up to 500 plain characters.")
+    return HostSettings(
+        env_file=env_file,
+        how=how,
+        unit=unit if how == "service" else "",
+        paths=paths if how == "paths" else [],
+        excludes=excludes if how == "paths" else [],
+    )
+
+
+def _lines(text: str) -> list[str]:
+    return list(dict.fromkeys(x.strip() for x in re.split(r"[,\n]", text) if x.strip()))
+
+
+def snapshot_ids(text: str) -> list[str]:
+    """Raises ValueError with a message for the user."""
+    ids = list(dict.fromkeys(re.split(r"[\s,]+", text.strip())))
+    if not ids or not all(_ID.fullmatch(i) for i in ids):
+        raise ValueError("Choose the snapshots again: these are not the ids of snapshots.")
+    if len(ids) > MAX_FORGET:
+        raise ValueError(f"Choose no more than {MAX_FORGET} snapshots at once.")
+    return ids
+
+
+# ------------------------------------------------------------------ commands
+def restic(env_file: str, arguments: str) -> str:
+    """Run restic as root with the variables in a file on the host. The file is a script to the
+    shell, so only root may be able to change it. Its errors could show a password."""
+    file = shlex.quote(env_file)
+    return (
+        f"{_ENV}f={file}; "
+        f'[ -f "$f" ] || {{ echo "There is no file $f." >&2; exit {NOT_SET_UP}; }}; '
+        '[ -n "$(find -L "$f" -maxdepth 0 -user 0 ! -perm -020 ! -perm -002)" ] || '
+        '{ echo "$f must belong to root, and only root may be able to change it." >&2; '
+        f"exit {NOT_SET_UP}; }}; "
+        "command -v restic >/dev/null 2>&1 || "
+        f'{{ echo "restic is not installed." >&2; exit {NOT_SET_UP}; }}; '
+        f'set -a; . "$f" >/dev/null 2>&1; set +a; restic {arguments}'
+    )
+
+
+def snapshots_command(env_file: str) -> str:
+    return restic(env_file, "snapshots --json --no-lock")
+
+
+def backup_command(settings: HostSettings) -> str:
+    excludes = "".join(f" --exclude={shlex.quote(e)}" for e in settings.excludes)
+    return restic(
+        settings.env_file, f"backup --tag {TAG}{excludes} -- {shlex.join(settings.paths)}"
+    )
+
+
+def service_command(unit: str) -> str:
+    """Start a service and wait until it is done, and print what it logged meanwhile."""
+    return (
+        f"{_ENV}u={shlex.quote(unit)}; since=$(date +%s); "
+        'systemctl start --wait -- "$u"; code=$?; '
+        'journalctl -q --no-pager -o cat -u "$u" --since "@$since" 2>/dev/null | tail -n 200; '
+        "exit $code"
+    )
+
+
+def forget_command(env_file: str, ids: list[str], prune: bool) -> str:
+    return restic(env_file, f"forget {'--prune ' if prune else ''}-- {shlex.join(ids)}")
+
+
+# ------------------------------------------------------------------ parsing
+def parse(output: str, address: str, now: datetime) -> HostState:
+    """What READ_COMMAND printed. Raises ValueError if it was cut off."""
+    state = HostState(address=address, read_at=now)
+    section, words = "", [""]
+    units: dict[str, Unit] = {}
+    values: dict[str, list[str]] = {}
+
+    def close() -> None:
+        if section == "unit":
+            units[words[0]] = _unit(words[0], values)
+        elif section == "timer" and len(words) == 2:
+            state.schedules.append(_timer(words[1], words[0], values))
+
+    for line in output.splitlines():
+        if line.startswith("@@"):
+            close()
+            values = {}
+            section, *rest = line[2:].split(" ")
+            words = rest or [""]
+        elif section == "hostname":
+            state.hostname = state.hostname or line.strip()
+        elif section == "version" and line.startswith("restic "):
+            state.version = line.split()[1][:40]
+        elif section == "cron" and "\t" in line:
+            file, _, when = line.partition("\t")
+            state.schedules.append(Schedule(source=file, when=when))
+        elif section in ("unit", "timer"):
+            key, _, value = line.partition("=")
+            values.setdefault(key, []).append(value.strip())
+    if section != "end":
+        raise ValueError("The host did not answer as expected.")
+    state.units = list(units.values())
+    return state
+
+
+def _unit(name: str, values: dict[str, list[str]]) -> Unit:
+    ended = _time(_first(values, "ExecMainExitTimestamp"))
+    failed = _first(values, "Result") != "success"
+    # systemctl reset-failed also resets the result, but not the status.
+    good = not failed and _first(values, "ExecMainStatus") == "0"
+    files = _FILES.findall(" ".join(values.get("EnvironmentFiles", [])))
+    return Unit(
+        name=name,
+        running=_first(values, "ActiveState") in ("activating", "active", "reloading"),
+        ok_at=_newest(_epoch(_first(values, "Last_ok")), ended if good else None),
+        failed_at=_newest(_epoch(_first(values, "Last_failed")), ended if failed else None),
+        env_file=files[0] if len(files) == 1 else "",
+    )
+
+
+def _timer(name: str, unit: str, values: dict[str, list[str]]) -> Schedule:
+    text = " ".join([*values.get("TimersCalendar", []), *values.get("TimersMonotonic", [])])
+    when = _CALENDAR.findall(text) or [
+        f"{k.removesuffix('USec')} {v}" for k, v in _MONOTONIC.findall(text)
+    ]
+    return Schedule(
+        source=name,
+        when=", ".join(when)[:200],
+        active=_first(values, "ActiveState") == "active",
+        next_at=_time(_first(values, "NextElapseUSecRealtime")),
+        unit=unit,
+    )
+
+
+def _first(values: dict[str, list[str]], key: str) -> str:
+    return next(iter(values.get(key, [])), "")
+
+
+def _newest(*times: datetime | None) -> datetime | None:
+    return max((t for t in times if t), default=None)
+
+
+def _time(text: str) -> datetime | None:
+    """As systemctl writes it: "Sat 2026-12-26 02:00:05 UTC". Empty or "n/a" if there is none."""
+    try:
+        return datetime.strptime(text, "%a %Y-%m-%d %H:%M:%S UTC").replace(tzinfo=UTC)
+    except ValueError:
+        return None
+
+
+def _epoch(text: str) -> datetime | None:
+    try:
+        return datetime.fromtimestamp(float(text), UTC).replace(microsecond=0)
+    except (ValueError, OverflowError, OSError):
+        return None
+
+
+def parse_snapshots(output: str) -> tuple[list[Snapshot], int]:
+    """The newest snapshots, newest first, and how many there are. Raises ValueError."""
+    try:
+        data = json.loads(output)
+    except ValueError:
+        data = ""
+    if data is None:  # what older versions print for an empty repository
+        data = []
+    if not isinstance(data, list):
+        raise ValueError("restic did not list the snapshots as expected.")
+    found = [s for s in map(_snapshot, data) if s]
+    found.sort(key=lambda s: s.time, reverse=True)
+    return found[:MAX_SNAPSHOTS], len(found)
+
+
+def _snapshot(raw: Any) -> Snapshot | None:
+    try:
+        time = datetime.fromisoformat(raw["time"])
+        summary = raw.get("summary") or {}
+        return Snapshot(
+            id=raw["id"],
+            time=time.astimezone(UTC),
+            hostname=raw.get("hostname") or "",
+            username=raw.get("username") or "",
+            paths=[str(p)[:300] for p in raw.get("paths") or []][:50],
+            tags=[str(t)[:100] for t in raw.get("tags") or []][:20],
+            size=summary.get("total_bytes_processed"),
+            added=summary.get("data_added"),
+        )
+    except (AttributeError, KeyError, TypeError, ValueError, ValidationError):
+        return None
+
+
+def last_ok(state: HostState | None, runs: Runs) -> datetime | None:
+    """A snapshot of this host counts, whoever made it."""
+    if state is None:
+        return runs.ok_at
+    newest = max((s.time for s in state.own()), default=None)
+    return _newest(runs.ok_at, newest, *(u.ok_at for u in state.units))
+
+
+def last_failed(state: HostState | None, runs: Runs) -> datetime | None:
+    return _newest(runs.failed_at, *(u.failed_at for u in (state.units if state else [])))

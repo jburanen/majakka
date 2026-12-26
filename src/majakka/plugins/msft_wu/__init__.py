@@ -148,7 +148,7 @@ class MsftWuPlugin(Plugin):
         default_tag="msft-wu",
         refresh=RefreshSpec(action="list"),  # asks no server: that is up to the user
         sidebar=True,
-        enriches=list(DataPoint),
+        enriches=[p for p in DataPoint if p is not DataPoint.BACKUPS],
         group_help={
             "Drivers": "Updates for the hardware of a host, next to those of Windows.",
             "CVE scores": "How serious the security holes are that updates close.",
