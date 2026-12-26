@@ -160,7 +160,7 @@
           <label><input type="radio" name="window_applies_to" value="reboots" {% if v.window.applies_to != 'all' %}checked{% endif %}>Only restarts</label>
           <label><input type="radio" name="window_applies_to" value="all" {% if v.window.applies_to == 'all' %}checked{% endif %}>All jobs</label>
         </div>
-        <p class="help" id="h-window-for"><strong>Only restarts</strong>: jobs run at any time, but outside the window they leave the host running and say that a restart is required. <strong>All jobs</strong>: outside the window, no job runs on this host, not even one that only reads, such as a check for updates.</p></div>
+        <p class="help" id="h-window-for"><strong>Only restarts</strong>: jobs run at any time, but outside the window they leave the host running and say that a restart is required. <strong>All jobs</strong>: outside the window, no job changes this host. Those that only read, such as a check for updates, always run.</p></div>
       </div>
       </fieldset>
     </section>

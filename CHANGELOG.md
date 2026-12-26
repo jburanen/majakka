@@ -10,6 +10,16 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.2.7] - 2026-12-25
+
+- **[core]** Maintenance windows that apply to all jobs no longer stop those that only read, such as a check for
+  updates, the regular refresh or a simulated upgrade: these run at any time.
+- **[core]** Plugin API 8.2: `ActionSpec.reads_only`, and `ActionSpec.simulates_with` for the input with which an action
+  only simulates. An action without them counts as one that changes the host, except the one for the regular refresh.
+- **[modular:apt]** **[modular:docker]** **[modular:msft_dhcp]** **[modular:msft_dns]** **[modular:msft_wu]**
+  **[modular:npm]** **[modular:proxmox]** They say which of their actions only read. For Docker, that includes reading
+  logs and scanning images for CVEs.
+
 ## [0.2.6] - 2026-12-25
 
 - **[core]** The **Done jobs** and **Failed jobs** widgets say which time they count, such as `/ 7d`. It is the time

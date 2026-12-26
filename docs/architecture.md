@@ -213,7 +213,8 @@ Majakka was not running are skipped. Then the plugins with a `refresh` in their 
 their hosts again, as jobs, unless they have their own schedule (`core/plugin_refresh.py`).
 
 A host can have a **maintenance window** (`core/maintenance.py`), in the same time zone. Outside it, plugins may not
-restart the host (`ctx.may_reboot()`), or, if the window applies to all jobs, the job engine runs nothing on it.
+restart the host (`ctx.may_reboot()`), or, if the window applies to all jobs, the job engine
+only runs what changes nothing on it: actions with `reads_only`, simulations, and the regular refresh.
 
 `InventorySource` plugins can supply more hosts. Those are read-only in
 Majakka, kept in memory and read again on every refresh. The bundled

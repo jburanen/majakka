@@ -128,14 +128,14 @@ class ProxmoxPlugin(Plugin):
         long_name="Proxmox VE",
         icon='<path d="M4 6l5.5 6L4 18M20 6l-5.5 6L20 18M8.5 5L12 8.8 15.5 5M8.5 19l3.5-3.8 '
         '3.5 3.8"/>',
-        version="0.1.14",
+        version="0.1.15",
         author="Majakka contributors",
         capabilities=[Capability.VIRTUALIZATION, Capability.CONTAINERS],
         source_url="https://github.com/jburanen/majakka/tree/main/src/majakka/plugins/proxmox",
         description="See the virtual machines, containers, storage and networks of Proxmox VE, "
         "start, stop and restart guests, open their consoles, and change their ISO images.",
         tier=PluginTier.CORE,
-        api_version="8.0",
+        api_version="8.2",
         uses_hosts=True,
         refresh=RefreshSpec(action="list"),
         sidebar=True,
@@ -176,6 +176,7 @@ class ProxmoxPlugin(Plugin):
                 "creates an API token.",
                 uses_hosts=True,
                 workflow=True,
+                reads_only=True,
                 timeout_seconds=300,
             ),
             ActionSpec(

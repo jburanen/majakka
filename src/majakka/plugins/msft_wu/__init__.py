@@ -72,6 +72,8 @@ def _action(short_name: str, name: str, description: str, *inputs: InputField) -
         uses_hosts=True,
         workflow=True,
         inputs=list(inputs),
+        reads_only=not inputs,  # those that change something ask how
+        simulates_with="dry_run" if inputs else "",
         timeout_seconds=INSTALL_TIMEOUT + 900 if inputs else 1200,
     )
 
@@ -132,14 +134,14 @@ class MsftWuPlugin(Plugin):
         # A window in perspective with two round arrows, like the icon of Windows Update.
         icon='<path d="M3.5 6.5L20.5 3.5v17L3.5 17.5z"/><path d="M9 12a3.5 3.5 0 0 1 6.5-1.8'
         'M15.8 7.9l-.3 2.3-2.3-.4M16 12a3.5 3.5 0 0 1-6.5 1.8M9.2 16.1l.3-2.3 2.3.4"/>',
-        version="0.1.5",
+        version="0.1.6",
         author="Majakka contributors",
         capabilities=[Capability.PATCHING],
         source_url="https://github.com/jburanen/majakka/tree/main/src/majakka/plugins/msft_wu",
         description="Find and install the updates of Windows servers and desktops with Windows "
         "Update, over WinRM.",
         tier=PluginTier.CORE,
-        api_version="8.1",
+        api_version="8.2",
         uses_hosts=True,
         default_tag="msft-wu",
         refresh=RefreshSpec(action="list"),  # asks no server: that is up to the user

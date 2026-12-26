@@ -6,9 +6,12 @@ each one ``<plugin short name>.<action short name>``, such as ``apt.check``.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from typing import Any
+
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from majakka.core.plugins.fields import InputField, check_fields
+from majakka.core.plugins.fields import FieldType, InputField, check_fields
 
 
 class ActionSpec(BaseModel):
@@ -30,10 +33,24 @@ class ActionSpec(BaseModel):
     # Jobs give up on one run (on one host) after this long.
     timeout_seconds: int = Field(default=3600, ge=1, le=86_400)
 
+    # True: it changes nothing on the host, so it may run outside the maintenance window (since
+    # plugin API 8.2). The action of PluginManifest.refresh always may.
+    reads_only: bool = False
+    # The BOOL input with which it only simulates, such as "dry_run": then the same goes for it.
+    simulates_with: str = ""
+
+    def only_reads(self, inputs: Mapping[str, Any]) -> bool:
+        return self.reads_only or (
+            bool(self.simulates_with) and inputs.get(self.simulates_with) is True
+        )
+
     @model_validator(mode="after")
     def _consistent(self) -> ActionSpec:
         check_fields(self.inputs)
         if any(f.is_secret for f in self.inputs):
             # Workflows and jobs are stored in the database, which never holds secrets.
             raise ValueError("inputs cannot be secrets: use the credentials of the host")
+        switches = {f.name for f in self.inputs if f.type is FieldType.BOOL}
+        if self.simulates_with and self.simulates_with not in switches:
+            raise ValueError("simulates_with needs one of the inputs, of the type BOOL")
         return self

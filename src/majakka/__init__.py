@@ -1,3 +1,3 @@
 """Majakka - modular oversight, monitoring and patch orchestration for lab environments."""
 
-__version__ = "0.2.6"
+__version__ = "0.2.7"

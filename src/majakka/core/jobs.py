@@ -269,7 +269,8 @@ class JobEngine:
         async with self._sem:
             try:
                 provider = await self._provider_for(host)
-                if refusal := self._maintenance.refusal(host):
+                reads = kind is JobKind.PATCH_CHECK or params.get("dry_run") is True
+                if not reads and (refusal := self._maintenance.refusal(host)):
                     outcome: Outcome = {"ok": False, "error": refusal}
                 elif provider is None:
                     outcome = {"ok": False, "error": NO_PROVIDER}
@@ -409,11 +410,15 @@ class JobEngine:
                 raise _NotPossible(
                     f"The plugin {plugin.manifest.short_name} is not set to use this host."
                 )
-            if refusal := self._maintenance.refusal(host):
-                raise _NotPossible(refusal)
         checked = check(spec.inputs, spec.name, step.inputs, [])
         if checked.errors:
             raise _NotPossible(" ".join(checked.errors))
+        refresh = plugin.manifest.refresh
+        reads = spec.only_reads(checked.settings) or (
+            refresh is not None and refresh.action == spec.short_name
+        )
+        if host is not None and not reads and (refusal := self._maintenance.refusal(host)):
+            raise _NotPossible(refusal)
         with self._work(step.plugin):
             async with asyncio.timeout(spec.timeout_seconds):
                 result: Any = await plugin.run_action(spec.short_name, host, checked.settings)
