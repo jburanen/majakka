@@ -12,7 +12,7 @@ Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
 ## [0.2.6] - 2026-12-25
 
-- **[core]** The **Done jobs** and **Failed jobs** widgets say which time they count, such as `/7d`. It is the time
+- **[core]** The **Done jobs** and **Failed jobs** widgets say which time they count, such as `/ 7d`. It is the time
   chosen on the Jobs page, now on the dashboard too, where they always counted the last 24 hours.
 - **[core]** Widgets can show a unit, small and grey right after the number (`WidgetValue.unit`, plugin API 8.1).
 

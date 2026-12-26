@@ -965,7 +965,7 @@ class MyPlugin(Plugin):
 - **`usual=True`:** the widget is on the main page of the plugin at first, before Majakka's Active, Failed and Done
   jobs, which count the jobs of the plugin. The dashboard has Majakka's own at first:
   Hosts, Active jobs, Done jobs, Failed jobs and Plugins.
-- **`unit`** (since 8.1): what the number is in or of, up to 12 characters, such as "GB" or "/7d". It is shown small and
+- **`unit`** (since 8.1): what the number is in or of, up to 12 characters, such as "GB" or "/ 7d". It is shown small and
   grey right after the number.
 - **`total`** (since 7.22): of how many, shown as "2 of 3", such as the containers that run.
 

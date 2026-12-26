@@ -463,7 +463,7 @@ def test_the_jobs_page_shows_the_jobs_of_a_time(client: TestClient) -> None:
         return client.get(f"/dashboard/widgets/_core/{name}", params=query).json()
 
     # The time stays the user's own: chosen in the address above, or with the buttons.
-    assert widget("done_jobs", "_jobs") == {"value": 1, "href": "/jobs", "unit": "/7d"}
+    assert widget("done_jobs", "_jobs") == {"value": 1, "href": "/jobs", "unit": "/ 7d"}
     assert widget("failed_jobs", "_jobs")["value"] == 1
     assert 'value="7d" aria-pressed="true"' not in client.get("/jobs").text  # drawn by the panel
     assert 'data-settings="{&#34;range&#34;: &#34;7d&#34;}"' in client.get("/jobs").text
@@ -481,10 +481,10 @@ def test_the_jobs_page_shows_the_jobs_of_a_time(client: TestClient) -> None:
     _age_job(client, "a", 2)
     assert widget("done_jobs", "apt")["value"] == 0
     # On the dashboard too, those of all plugins. The unit says which time it is.
-    assert widget("done_jobs") == {"value": 0, "href": "/jobs", "unit": "/1d"}
+    assert widget("done_jobs") == {"value": 0, "href": "/jobs", "unit": "/ 1d"}
     assert widget("failed_jobs")["value"] == 0
     client.post("/jobs/range", data={"csrf": csrf, "range": "all"})
-    assert widget("done_jobs") == {"value": 2, "href": "/jobs", "unit": "/all"}
+    assert widget("done_jobs") == {"value": 2, "href": "/jobs", "unit": "/ all"}
     assert widget("active_jobs") == {"value": 0, "href": "/jobs"}  # now, whatever the time
 
 
@@ -528,15 +528,15 @@ def test_each_user_keeps_their_own_time_of_jobs(
         assert c.post("/jobs/range", data=data).status_code == 204
 
     login(setup_client, "reader", READER_PASSWORD)
-    assert unit(setup_client) == "/all"
+    assert unit(setup_client) == "/ all"
     choose(setup_client, "7d")
     setup_client.cookies.clear()
     login(setup_client, "admin", ADMIN_PASSWORD)
-    assert unit(setup_client) == "/all"  # not what another user chose
+    assert unit(setup_client) == "/ all"  # not what another user chose
     choose(setup_client, "30d")
     with TestClient(create_app(settings)) as again:
         login(again, "reader", READER_PASSWORD)
-        assert unit(again) == "/7d"
+        assert unit(again) == "/ 7d"
         again.cookies.clear()
         login(again, "admin", ADMIN_PASSWORD)
-        assert unit(again) == "/30d"
+        assert unit(again) == "/ 30d"

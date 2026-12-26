@@ -668,8 +668,8 @@ class DashboardService:
                 count = await self._count_plugin_jobs(plugin, *where)
             else:
                 count = await self._count_jobs(*where)
-            # Of which time it is, such as "/7d": not for what is active now.
-            unit = f"/{job_range}" if job_range and widget_id != "active_jobs" else ""
+            # Of which time it is, such as "/ 7d": not for what is active now.
+            unit = f"/ {job_range}" if job_range and widget_id != "active_jobs" else ""
             return WidgetValue(value=count, href="/jobs", unit=unit)
         if widget_id == "plugins":
             return WidgetValue(value=len(self._plugins.plugins), href="/plugins")
