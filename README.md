@@ -136,12 +136,13 @@ items are complete. Until then, changes are released as 0.3.x.
 
 - 💡 | modular | More notifiers: Gotify, Discord and Slack webhooks
 - 💡 | core | Health-check framework, plus status history with retention limits. Basic checks: reachability, disk, service state, certificate expiry
-- 📋 | core | Pre/post hooks per job (snapshot, drain, health gate)
-- 📋 | core | Live command output on job pages while a job runs, kept with the job for a set time, with download
+- 💡 | core | Pre/post hooks per job (snapshot, drain, health gate)
+- 💡 | core | Live command output on job pages while a job runs, kept with the job for a set time, with download
 - 💡 | core | Incoming webhooks: verified endpoints that plugins can subscribe to
 - 💡 | core | Authentication: API tokens for automation and scripts, scoped to a role
 - 💡 | core | Authentication: optional role per plugin, still mapped from groups
 - 💡 | core | Patch policies per group/tag (security-only, auto-reboot, ordering, serial vs parallel)
+- 🚧 | core | Proxmox VE: revisit authentication options to resolve the 403 error when launching console without an active session already established
 - 💡 | modular | `dnf` / `yum` patch provider (RHEL, Rocky, Alma, Fedora)
 - 💡 | modular | Authentik
 - 💡 | modular | Ubuntu
