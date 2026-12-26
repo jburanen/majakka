@@ -121,29 +121,38 @@ items are complete. Until then, changes are released as 0.2.x.
 
 ### v0.3: Core Enhancements
 
-- 📋 | core | Workflows: implement workflow concept with input data and visual flow design
-- 📋 | core | Scheduler for recurring jobs, workflows and maintenance windows
-- 📋 | core | Health-check framework, plus status history with retention limits
-- 📋 | core | Live UI updates (SSE/WebSocket)
-- 📋 | modular | `dnf` / `yum` patch provider (RHEL, Rocky, Alma, Fedora)
+- 📋 | core | Health-check framework, plus status history with retention limits. Basic checks: reachability, disk, service state, certificate expiry
 - 📋 | core | Patch policies per group/tag (security-only, auto-reboot, ordering, serial vs parallel)
+- 🚧 | core | Dashboard panels for: last patched (need to normalize the reporting or job type by various patching plugins so docker compose project upgrades appear here with apt upgrades and windows updates), failures (so far: hosts, unreachable hosts, operating systems and plugin usage on the Hosts page; for apt: pending updates by type, size, host and OS version, reboot-required)
+- 📋 | core | Consolidate categories of user-level settings
+- 📋 | core | Add https support via import of TLS cert
+
+### v0.4: Core Plugins
+
+- 📋 | modular | `dnf` / `yum` patch provider (RHEL, Rocky, Alma, Fedora)
+- 🚧 | core | Proxmox: VE API inventory source (nodes, VMs, LXCs), snapshot-before-patch hook (so far: see and start, stop and restart guests, storage, networking)
+- 🚧 | core | Docker: Add button/job to relocate a project to the host's perferred storage location
+- 📋 | modular | Nginx UI: Manage sites, Lets Encrypt cert creation, ip-based and htpasswd-based access lists.
+- 📋 | modular | Authentik
+- 📋 | modular | Restic
+
+### v0.5: Workflows and Initial Beta
+
+- 📋 | core | Workflows: implement workflow concept with input data and visual flow design and triggers
+- 📋 | core | Scheduler for recurring jobs and workflows
 - 📋 | core | Pre/post hooks per job (snapshot, drain, health gate)
-- 🚧 | core | Dashboard panels for: last patched, failures (so far: hosts, unreachable hosts, operating systems and plugin usage on the Hosts page; for apt: pending updates by type, size, host and OS version, reboot-required)
-- 🚧 | modular | Notifiers: email (SMTP), ntfy, Gotify, Discord/Slack webhooks (so far: email)
-
-### v0.4: Monitoring and oversight
-
-- 📋 | modular | Basic checks: reachability, disk, memory, load, service state, certificate expiry
+- 📋 | core | Live command output on job pages while a job runs, kept with the job for a set time, with download
+- 📋 | core | Agentic independent code security review
+- 📋 | core | Update hint text throughout project
+- 📋 | core | Plugins advertising backup capability should do enrichment to indicate that host has a backup regime in place and make invoking that backup a task available to workflows
 
 ### Later / ideas
 
-- 🚧 | core | Proxmox: VE API inventory source (nodes, VMs, LXCs), snapshot-before-patch hook (so far: see and start, stop and restart guests, storage, networking)
+- 💡 | modular | More notifiers: Gotify, Discord and Slack webhooks
 - 💡 | core | Incoming webhooks: verified endpoints that plugins can subscribe to
 - 💡 | core | Authentication: API tokens for automation and scripts, scoped to a role
 - 💡 | core | Authentication: optional role per plugin, still mapped from groups
-- 💡 | modular | Nginx UI
 - 💡 | modular | Ubuntu
-- 💡 | modular | Authentik
 - 💡 | modular | Home Assistant
 - 💡 | modular | GitHub
 - 💡 | modular | Windows Server
@@ -154,7 +163,7 @@ items are complete. Until then, changes are released as 0.2.x.
 - 💡 | modular | Secret backends: HashiCorp Vault, 1Password, Bitwarden
 - 💡 | modular | Inventory sources: NetBox, DHCP leases, Tailscale
 - 💡 | core | Separate worker container + queue for large fleets
-- 💡 | core | Prometheus `/metrics` endpoint
+- 💡 | core | Prometheus `/metrics` endpoint, and publish a Grafana dashboard
 - 💡 | core | Plugin marketplace / registry listing
 - 💡 | core | UI themes and custom colors
 

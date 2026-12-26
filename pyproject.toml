@@ -73,6 +73,7 @@ npm = "majakka.plugins.npm:NpmPlugin"
 namecheap = "majakka.plugins.namecheap:NamecheapPlugin"
 docker = "majakka.plugins.docker:DockerPlugin"
 smtp = "majakka.plugins.smtp:SmtpPlugin"
+ntfy = "majakka.plugins.ntfy:NtfyPlugin"
 
 [tool.hatch.version]
 path = "src/majakka/__init__.py"

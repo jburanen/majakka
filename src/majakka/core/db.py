@@ -141,6 +141,8 @@ class HostRecord(Base):
     tags: Mapped[list[str]] = mapped_column(JSON, default=list)
     plugins: Mapped[list[str]] = mapped_column(JSON, default=list)
     location: Mapped[str] = mapped_column(String(200), default="", server_default="")
+    # A models.MaintenanceWindow.
+    maintenance: Mapped[dict[str, Any] | None] = mapped_column(JSON(none_as_null=True))
     settings: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
     # Field name -> secret reference name. Never a secret.
     secret_refs: Mapped[dict[str, str]] = mapped_column(JSON, default=dict)

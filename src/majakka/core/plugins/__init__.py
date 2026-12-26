@@ -18,6 +18,7 @@ from majakka.core.plugins.capabilities import (
     Notifier,
     PatchProvider,
 )
+from majakka.core.plugins.certificates import CertificateSource, pem
 from majakka.core.plugins.data import DATA_POINTS, DataPoint
 from majakka.core.plugins.fields import FieldType, InputField
 from majakka.core.plugins.notify import AddressKind, EventSpec, NotifierSpec
@@ -73,6 +74,7 @@ __all__ = [
     "Capability",
     "Cell",
     "CertificateError",
+    "CertificateSource",
     "Chart",
     "ChartColor",
     "DataPoint",
@@ -117,5 +119,6 @@ __all__ = [
     "check_cron",
     "chosen_keys",
     "next_run",
+    "pem",
     "utc_text",
 ]

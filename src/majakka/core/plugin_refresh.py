@@ -20,6 +20,7 @@ from majakka.core.host_use import HostUse
 from majakka.core.inventory import InventoryService
 from majakka.core.jobs import JobEngine
 from majakka.core.logbook import AuditLog
+from majakka.core.maintenance import Maintenance
 from majakka.core.models import Host
 from majakka.core.plugins.base import PluginManifest
 from majakka.core.plugins.manager import PluginManager
@@ -44,6 +45,7 @@ class PluginRefresh:
         inventory: InventoryService,
         jobs: JobEngine,
         system: SystemSettings,
+        maintenance: Maintenance,
     ) -> None:
         self._db = db
         self._audit = audit
@@ -52,6 +54,7 @@ class PluginRefresh:
         self._inventory = inventory
         self._jobs = jobs
         self._system = system
+        self._maintenance = maintenance
         self._saved: dict[str, str] = {}
         self._task: asyncio.Task[None] | None = None
 
@@ -123,7 +126,12 @@ class PluginRefresh:
     async def _start(self, plugin_id: str, hosts: Iterable[Host]) -> None:
         refresh = self.users()[plugin_id].refresh
         assert refresh is not None
-        ready = [h for h in hosts if not self._inventory.needs_credentials(h)]
+        ready = [
+            h
+            for h in hosts
+            # Not a failed job each time for one that is outside its maintenance window.
+            if not self._inventory.needs_credentials(h) and self._maintenance.may_work(h)
+        ]
         if not ready:
             return
         try:

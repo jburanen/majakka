@@ -14,7 +14,7 @@ import asyncio
 import contextlib
 import uuid
 from collections import Counter
-from collections.abc import Coroutine, Iterable, Iterator
+from collections.abc import Callable, Coroutine, Iterable, Iterator
 from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Any
@@ -26,6 +26,7 @@ from majakka.core.events import EventBus
 from majakka.core.host_use import HostUse
 from majakka.core.inventory import InventoryService
 from majakka.core.logbook import ActivityLog, current_actor
+from majakka.core.maintenance import Maintenance
 from majakka.core.models import Event, Host, PatchOptions
 from majakka.core.os_types import check
 from majakka.core.plugins.base import Plugin
@@ -103,6 +104,7 @@ class JobEngine:
         plugins: PluginManager,
         host_use: HostUse,
         activity: ActivityLog,
+        maintenance: Maintenance,
         max_concurrency: int = 5,
     ) -> None:
         self._db = db
@@ -111,9 +113,12 @@ class JobEngine:
         self._plugins = plugins
         self._host_use = host_use
         self._activity = activity
+        self._maintenance = maintenance
         self._sem = asyncio.Semaphore(max_concurrency)
         self._tasks: set[asyncio.Task[None]] = set()
         self._working: Counter[str] = Counter()  # plugin id -> running actions
+        # Called when busy() or working() may have changed.
+        self.on_busy_change: Callable[[], None] = lambda: None
 
     async def submit(
         self, kind: JobKind, host_ids: list[str], params: dict[str, Any], actor: str
@@ -193,10 +198,12 @@ class JobEngine:
     @contextlib.contextmanager
     def _work(self, plugin_id: str) -> Iterator[None]:
         self._working[plugin_id] += 1
+        self.on_busy_change()
         try:
             yield
         finally:
             self._working[plugin_id] -= 1
+            self.on_busy_change()
 
     async def _create(self, kind: str, params: dict[str, Any], actor: str) -> str:
         job_id = str(uuid.uuid4())
@@ -239,7 +246,12 @@ class JobEngine:
         # The task inherits the log context: its entries name the same user.
         task = asyncio.create_task(run)
         self._tasks.add(task)
-        task.add_done_callback(self._tasks.discard)
+        task.add_done_callback(self._ended)
+        self.on_busy_change()
+
+    def _ended(self, task: asyncio.Task[None]) -> None:
+        self._tasks.discard(task)
+        self.on_busy_change()
 
     # ------------------------------------------------------------------ updates
     async def _provider_for(self, host: Host) -> PatchProvider | None:
@@ -257,8 +269,10 @@ class JobEngine:
         async with self._sem:
             try:
                 provider = await self._provider_for(host)
-                if provider is None:
-                    outcome: Outcome = {"ok": False, "error": NO_PROVIDER}
+                if refusal := self._maintenance.refusal(host):
+                    outcome: Outcome = {"ok": False, "error": refusal}
+                elif provider is None:
+                    outcome = {"ok": False, "error": NO_PROVIDER}
                 else:
                     assert hasattr(provider, "manifest")
                     label = provider.manifest.log_name(kind.split(".")[1])
@@ -268,8 +282,15 @@ class JobEngine:
                         detail["updates"] = len(updates)
                         outcome = {"ok": True, "pending": [u.model_dump() for u in updates]}
                     else:
+                        options = PatchOptions(**params)
+                        # Also for a plugin that does not ask ctx.may_reboot() itself.
+                        held = options.allow_reboot and not self._maintenance.may_reboot(host)
+                        if held:
+                            options = options.model_copy(update={"allow_reboot": False})
                         with self._work(provider.manifest.id):
-                            result = await provider.apply(host, PatchOptions(**params))
+                            result = await provider.apply(host, options)
+                        if held and result.reboot_required:
+                            result = result.model_copy(update={"reboot_held": True})
                         outcome = {"ok": result.success, "result": result.model_dump()}
                         if result.error:
                             detail["reason"] = result.error[:300]
@@ -284,6 +305,7 @@ class JobEngine:
         self, job_id: str, kind: JobKind, host_ids: list[str], params: dict[str, Any]
     ) -> None:
         await self._update(job_id, status=JobStatus.RUNNING, started_at=datetime.now(UTC))
+        await self._publish("job.started", job_id, kind)
         hosts = self._inventory.select(ids=host_ids)
         outcomes = await asyncio.gather(*(self._one(job_id, kind, h, params) for h in hosts))
         results = {h.id: o for h, o in zip(hosts, outcomes, strict=True)}
@@ -301,6 +323,7 @@ class JobEngine:
         await self._update(
             job_id, status=JobStatus.RUNNING, started_at=datetime.now(UTC), results={"steps": done}
         )
+        await self._publish("job.started", job_id, kind)
         failed = False
         for number, step in enumerate(steps):
             if failed:
@@ -308,6 +331,9 @@ class JobEngine:
                 continue
             done[number] = {**done[number], "status": "running"}
             await self._update(job_id, results={"steps": done})
+            await self._publish(
+                "job.step", job_id, kind, step=number + 1, steps=len(steps), name=self._name(step)
+            )
             if step.hosts:
                 outcomes = await asyncio.gather(
                     *(self._act(job_id, kind, step, h) for h in step.hosts)
@@ -383,6 +409,8 @@ class JobEngine:
                 raise _NotPossible(
                     f"The plugin {plugin.manifest.short_name} is not set to use this host."
                 )
+            if refusal := self._maintenance.refusal(host):
+                raise _NotPossible(refusal)
         checked = check(spec.inputs, spec.name, step.inputs, [])
         if checked.errors:
             raise _NotPossible(" ".join(checked.errors))
@@ -420,6 +448,11 @@ class JobEngine:
             )
         )
         log.info("job.finished", job=job_id, kind=kind, status=status)
+
+    async def _publish(self, event_type: str, job_id: str, kind: str, **data: Any) -> None:
+        """How a job goes on, for live updates. No one is notified of these."""
+        data = {"job_id": job_id, "kind": kind, **data}
+        await self._events.publish(Event(type=event_type, source="core", data=data))
 
     async def _update(self, job_id: str, **fields: Any) -> None:
         async with self._db.session() as s:

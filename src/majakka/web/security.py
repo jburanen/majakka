@@ -124,7 +124,12 @@ class BackgroundRequests:
         background = (
             scope["type"] == "http"
             and scope["method"] == "GET"
-            and (scope["path"] == "/toasts" or scope["path"].startswith("/dashboard/panels/"))
+            and (
+                scope["path"] in ("/toasts", "/live")
+                or scope["path"].startswith("/dashboard/panels/")
+                # A page that reads itself again: see the job page in majakka.js.
+                or any(k == b"x-majakka-background" for k, _ in scope["headers"])
+            )
         )
         if not background:
             await self.app(scope, receive, send)

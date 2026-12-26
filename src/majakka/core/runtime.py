@@ -23,7 +23,9 @@ from majakka.core.host_use import HostUse
 from majakka.core.inventory import InventoryService
 from majakka.core.job_retention import JobRetention
 from majakka.core.jobs import JobEngine
+from majakka.core.live import LiveUpdates
 from majakka.core.logbook import ActivityLog, AuditLog
+from majakka.core.maintenance import Maintenance
 from majakka.core.models import Host
 from majakka.core.my_icons import MyIcons
 from majakka.core.notifications import Notifications
@@ -92,6 +94,8 @@ class Runtime:
     profiles: Profiles
     organization: Organization
     notifications: Notifications
+    live: LiveUpdates
+    maintenance: Maintenance
 
     @classmethod
     def build(cls, settings: Settings) -> Runtime:
@@ -100,6 +104,8 @@ class Runtime:
         activity = ActivityLog(db, audit)
         events = EventBus()
         toasts = ToastService()
+        live = LiveUpdates(events)
+        toasts.on_change = live.toasts_changed
         master_key = load_master_key(settings.secrets_dir, settings.data_dir)
         vault = SecretVault(settings.data_dir / "vault", master_key)
         # Plugins and transports get the credentials of hosts. The vault with
@@ -168,6 +174,7 @@ class Runtime:
                 ping=plugin_pings.ping,
                 enrich=partial(_enrich, plugin_id),
                 time_zone=lambda: system.time_zone,  # made further on
+                may_reboot=lambda host: maintenance.may_reboot(host),
             )
 
         plugins = PluginManager(
@@ -208,14 +215,25 @@ class Runtime:
                 await host_keys.forget(*at)
 
         inventory.on_moved = forget_keys
+        maintenance = Maintenance(inventory.get, lambda: system.time_zone)
         jobs = JobEngine(
-            db, events, inventory, plugins, host_use, activity, settings.max_concurrency
+            db,
+            events,
+            inventory,
+            plugins,
+            host_use,
+            activity,
+            maintenance,
+            settings.max_concurrency,
         )
+        jobs.on_busy_change = live.busy_changed
         system = SystemSettings(db, audit, settings)
         host_refresh = HostRefresh(system, access)
         system.on_reschedule = host_refresh.rescheduled
         system.on_ping_change = pings.check_soon
-        plugin_refresh = PluginRefresh(db, audit, plugins, host_use, inventory, jobs, system)
+        plugin_refresh = PluginRefresh(
+            db, audit, plugins, host_use, inventory, jobs, system, maintenance
+        )
         host_refresh.after = plugin_refresh.with_hosts
         domains = DomainAccounts(inventory, access, transports, secrets)
         bootstrap = BootstrapService(inventory, transports, host_keys, activity, access, domains)
@@ -274,6 +292,8 @@ class Runtime:
             profiles,
             organization,
             notifications,
+            live,
+            maintenance,
         )
 
     async def start(self) -> None:
@@ -305,6 +325,7 @@ class Runtime:
         self.plugin_refresh.start()
 
     async def stop(self) -> None:
+        self.live.close()
         await self.plugin_refresh.stop()
         await self.host_refresh.stop()
         await self.pings.stop()

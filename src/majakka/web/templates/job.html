@@ -10,11 +10,12 @@
   {% endfor %}</tbody>
 </table></div>
 {% endmacro %}
-{% block head %}{% if active %}<meta http-equiv="refresh" content="4">{% endif %}{% endblock %}
+{% block head %}{% if active %}<noscript><meta http-equiv="refresh" content="4"></noscript>{% endif %}{% endblock %}
 {% block title %}{{ job_title(job) }} · Majakka{% endblock %}
 {% block content %}
 <div class="page-head">{{ crumbs('Job', '/jobs', 'Jobs', name=job_title(job)) }}{{ status(job.status) }}</div>
-<section class="card">
+{# majakka.js reads the page again while there is a data-live-job, when the job goes on. #}
+<section class="card"{% if active %} data-live-job="{{ job.id }}"{% endif %}>
   <dl class="facts">
     <div><dt>Job</dt><dd><code>{{ job.id }}</code></dd></div>
     <div><dt>Hosts</dt><dd>{% for h in job.params.get('hosts', []) %}<span class="tag">{{ names.get(h, h) }}</span>{% else %}-{% endfor %}</dd></div>
@@ -26,7 +27,7 @@
   {% set options = job.params | dictsort | rejectattr(0, 'in', ['hosts', 'steps', 'workflow', 'title']) | list %}
   {% if options %}<p class="detail">{{ details(dict(options)) }}</p>{% endif %}
   {% if job.error %}<div class="flash error">{{ job.error }}</div>{% endif %}
-  {% if active %}<p class="help">This page reloads until the job finishes.</p>{% endif %}
+  {% if active %}<p class="help">This page follows the job until it finishes.</p>{% endif %}
 </section>
 {% macro outcome(r) %}
   <p>{{ r.message }}</p>
@@ -56,7 +57,7 @@
   {% endif %}
   {% if r.result is defined %}
     {% if r.result.error %}<pre>{{ r.result.error }}</pre>{% endif %}
-    {% if r.result.reboot_required %}<p class="warn">Reboot {{ 'scheduled' if r.result.rebooted else 'required' }}.</p>{% endif %}
+    {% if r.result.reboot_required %}<p class="warn">Reboot {{ 'scheduled' if r.result.rebooted else 'required' }}.{% if r.result.reboot_held %} It was not done: outside the maintenance window of the host.{% endif %}</p>{% endif %}
     {% if r.result.applied %}{{ updates(r.result.applied) }}{% endif %}
     {% if r.result.output %}<details><summary>Output</summary><pre>{{ r.result.output }}</pre></details>{% endif %}
   {% endif %}

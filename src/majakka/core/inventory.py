@@ -20,7 +20,7 @@ from sqlalchemy import select
 from majakka.core.db import Database, HostRecord
 from majakka.core.location import check_location
 from majakka.core.logbook import AuditLog
-from majakka.core.models import Host
+from majakka.core.models import Host, MaintenanceWindow
 from majakka.core.os_types import (
     Checked,
     OSTypeRegistry,
@@ -75,6 +75,7 @@ class HostSpec(BaseModel):
     tags: list[Label] = Field(default_factory=list)
     plugins: list[str] = Field(default_factory=list)  # ids of plugins that are to use it
     location: str = ""  # free text, see location.py
+    maintenance: MaintenanceWindow | None = None  # see maintenance.py
     # The settings of the OS type, secrets included. A saved secret may be left out.
     settings: dict[str, str | int | bool | None] = Field(default_factory=dict)
     # Allow missing credentials: Majakka creates an account afterwards.
@@ -157,6 +158,7 @@ class InventoryService:
             tags=r.tags,
             plugins=r.plugins,
             location=r.location or "",
+            maintenance=MaintenanceWindow.model_validate(r.maintenance) if r.maintenance else None,
             settings=r.settings,
             secret_refs=r.secret_refs,
             source=OWN_SOURCE,
@@ -217,7 +219,7 @@ class InventoryService:
                 rec.secret_refs = self._store(host_id, checked, saved)
                 await s.commit()
             self._forget(set(old_refs.values()) - set(rec.secret_refs.values()))
-            if set(changed) - {"name", "ping", "tags", "plugins", "location"}:
+            if set(changed) - {"name", "ping", "tags", "plugins", "location", "maintenance"}:
                 self.on_login_change(host_id)
             before = self._own[host_id]
             await self._load_own()
@@ -247,6 +249,7 @@ class InventoryService:
             tags=t.tags,
             plugins=t.plugins,
             location=t.location,
+            maintenance=t.maintenance,
             settings=settings,
         )
         return await self.update(host_id, spec)
@@ -437,7 +440,7 @@ def _id_from(name: str) -> str:
 
 
 def _columns(spec: HostSpec) -> dict[str, Any]:
-    return spec.model_dump(exclude={"id", "settings", "credentials_later"})
+    return spec.model_dump(mode="json", exclude={"id", "settings", "credentials_later"})
 
 
 def _host_key_checking(old: dict[str, Any], new: dict[str, Any]) -> dict[str, Any]:

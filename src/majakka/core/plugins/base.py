@@ -19,6 +19,7 @@ from majakka.core.models import Host, ToastLevel
 from majakka.core.plugins.actions import ActionSpec
 from majakka.core.plugins.cache import MemoryCache, PluginCache, PluginStore
 from majakka.core.plugins.capabilities import Capability
+from majakka.core.plugins.certificates import CertificateSource
 from majakka.core.plugins.data import DataPoint, Enricher, _no_data
 from majakka.core.plugins.fields import FieldType, InputField, check_fields
 from majakka.core.plugins.icons import Icon
@@ -45,7 +46,7 @@ if TYPE_CHECKING:
 # Bump the major number on any breaking change to the plugin-facing API
 # (this package except manager.py, core/models.py, and PluginContext),
 # and the minor number when something is added.
-PLUGIN_API_VERSION = "8.0"
+PLUGIN_API_VERSION = "8.1"
 
 
 class PluginTier(StrEnum):
@@ -334,6 +335,9 @@ class PluginContext:
     # The time zone of Majakka, from its settings, such as "Europe/Helsinki": read crontab
     # expressions in it, with next_run(cron, ctx.time_zone(), after).
     time_zone: Callable[[], str] = lambda: "UTC"
+    # Whether the host may be restarted now, by its maintenance window: ask right before
+    # restarting it, as the window can close while a job runs. Since plugin API 8.1.
+    may_reboot: Callable[[Host], bool] = lambda host: True
 
 
 class Plugin:
@@ -404,6 +408,12 @@ class Plugin:
         hosts. ``inputs`` was checked against the action's input fields; optional
         ones without a value are left out. Raise, or return ``ok=False``, if it failed.
         """
+        raise NotImplementedError
+
+    async def certificate_source(self, field: str, values: dict[str, Any]) -> CertificateSource:
+        """For a setting with ``fetch_certificate``: the server whose certificate it is for.
+        ``values`` are the settings as in the form, also if they are not saved yet. Raise
+        ValueError with a message for the user. Since plugin API 8.1."""
         raise NotImplementedError
 
     async def health(self) -> dict[str, Any]:

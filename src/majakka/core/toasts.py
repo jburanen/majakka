@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import time
 from collections import deque
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from majakka.core.auth.models import Principal
@@ -35,6 +36,8 @@ class ToastService:
     def __init__(self) -> None:
         self._toasts: dict[str, deque[Toast]] = {}
         self._last_id = 0
+        # Called with the source and the owner of toasts that came or were dismissed.
+        self.on_change: Callable[[str, str | None], None] = lambda source, owner: None
 
     def add(
         self,
@@ -51,6 +54,7 @@ class ToastService:
         text = message if len(message) <= MAX_LENGTH else f"{message[: MAX_LENGTH - 1]}…"
         toast = Toast(self._last_id, source, text, ToastLevel(level), persistent, owner, job_id)
         self._toasts.setdefault(source, deque(maxlen=PER_SOURCE)).append(toast)
+        self.on_change(source, owner)
         return toast
 
     def _visible(self, principal: Principal) -> list[Toast]:
@@ -76,3 +80,4 @@ class ToastService:
         for t in self._visible(principal):
             if t.id == toast_id:
                 t.dismissed.add(principal.key)
+                self.on_change(t.source, principal.key)  # it may be shown in other tabs

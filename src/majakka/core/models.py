@@ -10,7 +10,7 @@ from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class Connection(BaseModel):
@@ -28,6 +28,35 @@ class Connection(BaseModel):
     options: dict[str, Any] = Field(default_factory=dict)
 
 
+DAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+
+
+class MaintenanceScope(StrEnum):
+    REBOOTS = "reboots"  # only restarts of the host wait for the window
+    ALL = "all"  # every job on the host does
+
+
+class MaintenanceWindow(BaseModel):
+    """When a host may be restarted, or worked on, in Majakka's time zone. See
+    core/maintenance.py, and ctx.may_reboot() for plugins (since plugin API 8.1)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    days: list[int]  # that it starts on: 0 for Monday to 6 for Sunday
+    start: str = Field(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")  # "02:00"
+    end: str = Field(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")  # before start: on the next day
+    applies_to: MaintenanceScope = MaintenanceScope.REBOOTS
+
+    @field_validator("days")
+    @classmethod
+    def _days(cls, value: list[int]) -> list[int]:
+        if not value:
+            raise ValueError("choose at least one for the maintenance window")
+        if any(d not in range(7) for d in value):
+            raise ValueError("0 for Monday to 6 for Sunday")
+        return sorted(set(value))
+
+
 class Host(BaseModel):
     """A system with an OS that Majakka connects to."""
 
@@ -43,6 +72,8 @@ class Host(BaseModel):
     # Where it is, as entered: free text, such as "Springfield, IL", "37.77, -122.42", an airport
     # code or a plus code (since plugin API 7.19). Empty if not given.
     location: str = ""
+    # None: no limits. Ask ctx.may_reboot() instead of reading it (since plugin API 8.1).
+    maintenance: MaintenanceWindow | None = None
     # The values of the OS type's fields. Secret fields are in secret_refs instead:
     # field name -> the name to pass to ctx.secrets.get().
     settings: dict[str, Any] = Field(default_factory=dict)
@@ -82,6 +113,8 @@ class PatchResult(BaseModel):
     applied: list[PendingUpdate] = Field(default_factory=list)
     reboot_required: bool = False
     rebooted: bool = False
+    # It was to be restarted, but its maintenance window is closed (since plugin API 8.1).
+    reboot_held: bool = False
     output: str = ""
     error: str | None = None
 

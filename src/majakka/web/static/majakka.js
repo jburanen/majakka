@@ -58,7 +58,7 @@
 
   // The entries between the brand and the user scroll when they are taller than the window. A
   // shade with an arrow at the top or bottom says that there is more that way.
-  const scroller = sidebar.querySelector(".nav-scroll");
+  const scroller = sidebar?.querySelector(".nav-scroll");
   if (scroller) {
     const mark = () => {
       const { scrollTop, scrollHeight, clientHeight } = scroller;
@@ -182,10 +182,14 @@
   // Toasts. Transient ones fade, unless someone is reading them; persistent ones
   // stay until dismissed. Those with an id come from the server, which remembers
   // who dismissed them.
+  let live = false; // whether the server says what changes, see connect()
   const toasts = document.getElementById("toasts");
   if (toasts) {
     const FADE_AFTER = 6000;
+    // How often to ask, in case the live updates do not get through, such as with a proxy that
+    // holds them back; and while they do, in case one got lost.
     const POLL_EVERY = 10000;
+    const POLL_LIVE = 60000;
     const SEEN = "majakka_toast_seen"; // per tab: newest transient toast shown
     const seen = () => Number(sessionStorage.getItem(SEEN) ?? 0);
 
@@ -280,12 +284,23 @@
     };
 
     let timer;
+    let polling = false;
+    let again = false; // something changed while it was asking
     const poll = async () => {
       clearTimeout(timer);
       if (document.hidden) return; // resumes when the tab is shown again
+      if (polling) {
+        again = true;
+        return;
+      }
+      polling = true;
+      again = false;
       try {
         const response = await fetch(`/toasts?after=${seen()}`);
-        if (response.redirected) return; // signed out
+        if (response.redirected) { // signed out
+          disconnect();
+          return;
+        }
         busy = Number(response.headers.get("X-Majakka-Jobs") ?? 0);
         showJobs(busy);
         showPlugins((response.headers.get("X-Majakka-Plugins") ?? "").split(",").filter(Boolean));
@@ -300,11 +315,73 @@
         }
       } catch {
         // Majakka may be restarting: try again later.
+      } finally {
+        polling = false;
       }
       // Sooner while jobs run, so that the spinner stops soon after they end.
-      timer = setTimeout(poll, busy ? POLL_BUSY : POLL_EVERY);
+      timer = setTimeout(poll, again ? 0 : live ? POLL_LIVE : busy ? POLL_BUSY : POLL_EVERY);
     };
-    document.addEventListener("visibilitychange", poll);
+
+    // Live updates: the server says what changed (web/live_routes.py), and the page asks for it.
+    const SILENT_AFTER = 45000; // the server says something every 20 seconds
+    const RETRY = 60000; // after the browser gave up
+    let source = null;
+    let silence;
+    let retry;
+    const tell = (topic, id = "") => {
+      if (topic === "busy" || topic === "toasts" || topic === "ready") poll();
+      document.dispatchEvent(new CustomEvent("majakka:live", { detail: { topic, id } }));
+    };
+    const lost = () => {
+      clearTimeout(silence);
+      if (!live) return;
+      live = false;
+      poll(); // from now on it asks more often
+      document.dispatchEvent(new CustomEvent("majakka:live", { detail: { topic: "lost", id: "" } }));
+    };
+    const heard = () => {
+      live = true;
+      clearTimeout(silence);
+      silence = setTimeout(lost, SILENT_AFTER);
+    };
+    const disconnect = () => {
+      clearTimeout(silence);
+      clearTimeout(retry);
+      source?.close();
+      source = null;
+      live = false;
+    };
+    const connect = () => {
+      disconnect();
+      // Not for hidden tabs: over HTTP/1.1 a browser has only six connections for all of them.
+      if (document.hidden) return;
+      const stream = source = new EventSource("/live");
+      for (const topic of ["ready", "ping", "job", "busy", "toasts"]) {
+        stream.addEventListener(topic, (e) => {
+          if (stream !== source) return;
+          heard();
+          if (topic !== "ping") tell(topic, JSON.parse(e.data).id);
+        });
+      }
+      stream.addEventListener("error", () => {
+        if (stream !== source) return;
+        lost();
+        // Usually the browser connects again by itself, but not after an error status.
+        if (stream.readyState === EventSource.CLOSED) retry = setTimeout(connect, RETRY);
+      });
+    };
+    document.addEventListener("visibilitychange", () => {
+      connect();
+      poll();
+    });
+    // Back to a page that the browser kept: its connection is gone.
+    window.addEventListener("pagehide", disconnect);
+    window.addEventListener("pageshow", (e) => {
+      if (!e.persisted) return;
+      connect();
+      poll();
+    });
+    connect();
     poll();
   }
 
@@ -978,6 +1055,45 @@
     for (const type of ["input", "change"]) field.dispatchEvent(new Event(type, { bubbles: true }));
   });
 
+  // The settings of a plugin: fill in the certificate that the server in the form shows. Saving it
+  // is up to the user, after a look at the fingerprint.
+  document.addEventListener("click", async (e) => {
+    const button = e.target.closest("[data-fetch-certificate]");
+    if (!button) return;
+    const field = document.getElementById(button.dataset.into);
+    const status = button.closest("p").nextElementSibling;
+    const say = (...lines) => status.replaceChildren(...lines.map((line) => {
+      const p = document.createElement("p");
+      p.textContent = line; // as text: a certificate can say anything
+      return p;
+    }));
+    button.disabled = true;
+    say("Asking the server…");
+    try {
+      const address = new URL(field.form.action);
+      const response = await fetch(`${address.pathname}/certificate/${button.dataset.fetchCertificate}`,
+        { method: "POST", body: new FormData(field.form) });
+      if (response.redirected) {
+        location.reload();
+        return;
+      }
+      const found = response.ok ? await response.json() : { message: "This did not work. Reload the page and try again." };
+      const about = [`SHA-256: ${found.sha256}`, `For ${found.subject}, issued by ${found.issuer}, until ${found.until}.`];
+      if (!found.ok) say(found.message);
+      else if (found.trusted) say("The system trusts the certificate of this server already: leave this field empty.", ...about);
+      else if (found.same) say("The server still has this certificate.", ...about);
+      else {
+        field.value = found.pem;
+        for (const type of ["input", "change"]) field.dispatchEvent(new Event(type, { bubbles: true }));
+        say("Not saved yet. Compare this fingerprint with that of the certificate on the server itself, then save.", ...about);
+      }
+    } catch {
+      say("Majakka did not answer. Try again.");
+    } finally {
+      button.disabled = false;
+    }
+  });
+
   // <input data-confirm-less="question">: asks it if the number is now lower than it was. 0 is no limit.
   for (const field of document.querySelectorAll("[data-confirm-less]")) {
     const limit = (value) => Number(value) || Infinity;
@@ -1143,5 +1259,73 @@
       URL.revokeObjectURL(url);
       form.submit();
     });
+  }
+
+  // The page of a job that is not finished: read it again when the job goes on, and regularly,
+  // seldom while the live updates come. Only the parts that changed are replaced.
+  const jobPage = document.querySelector("[data-live-job]");
+  if (jobPage) {
+    const JOB_EVERY = 4000;
+    const JOB_LIVE = 30000;
+    const id = jobPage.dataset.liveJob;
+    const main = document.getElementById("main");
+    let shown = []; // the HTML of the parts, as the server sent it
+    let timer;
+    let reading = false;
+    let again = false;
+    let active = true;
+
+    const show = (fresh) => {
+      const parts = [...fresh.children];
+      const next = parts.map((part) => part.outerHTML);
+      const old = [...main.children];
+      parts.forEach((part, i) => {
+        if (old[i] && next[i] === shown[i]) return;
+        // What the user opened stays open.
+        const open = old[i] ? [...old[i].querySelectorAll("details")].map((d) => d.open) : [];
+        part.querySelectorAll("details").forEach((d, n) => { d.open = open[n] ?? d.open; });
+        if (old[i]) old[i].replaceWith(part);
+        else main.append(part);
+        window.majakka.arrangeTables?.(part);
+        localTimes(part);
+      });
+      old.slice(parts.length).forEach((part) => part.remove());
+      shown = next;
+    };
+
+    const read = async () => {
+      clearTimeout(timer);
+      if (!active || document.hidden) return; // goes on when the tab is shown again
+      if (reading) {
+        again = true;
+        return;
+      }
+      reading = true;
+      again = false;
+      try {
+        const response = await fetch(location.href, { headers: { "X-Majakka-Background": "1" } });
+        if (response.redirected || response.status === 404) { // signed out, or deleted
+          active = false;
+          location.reload();
+          return;
+        }
+        if (response.ok) {
+          const page = new DOMParser().parseFromString(await response.text(), "text/html");
+          active = Boolean(page.querySelector("[data-live-job]"));
+          show(page.getElementById("main"));
+        }
+      } catch {
+        // Majakka may be restarting: try again later.
+      } finally {
+        reading = false;
+      }
+      if (active) timer = setTimeout(read, again ? 0 : live ? JOB_LIVE : JOB_EVERY);
+    };
+    document.addEventListener("majakka:live", ({ detail }) => {
+      if (detail.topic === "ready" || detail.topic === "lost" || detail.id === id) read();
+    });
+    document.addEventListener("visibilitychange", read);
+    window.addEventListener("pageshow", (e) => e.persisted && read());
+    timer = setTimeout(read, JOB_EVERY);
   }
 })();
