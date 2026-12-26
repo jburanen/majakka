@@ -122,18 +122,18 @@ items are complete. Until then, changes are released as 0.2.x.
 ### v0.3: Core Enhancements
 
 - 📋 | core | Health-check framework, plus status history with retention limits. Basic checks: reachability, disk, service state, certificate expiry
-- 📋 | core | Patch policies per group/tag (security-only, auto-reboot, ordering, serial vs parallel)
 - 📋 | core | Add https support via import of TLS cert
+- 📋 | core | Syslog export support
+- 📋 | core | Add concept of linking so plugins can associate entries with host objects and enrich with that link data for the purpose of determining full impact of patching operations. If the apt plugin will reboot a host, then also indicate the docker projects and containers that will be impacted.
 
 ### v0.4: Core Plugins
 
-- 📋 | modular | `dnf` / `yum` patch provider (RHEL, Rocky, Alma, Fedora)
-- 📋 | core | Plugins advertising backup capability should do enrichment to indicate that host has a backup regime in place and make invoking that backup a task available to workflows
-- 🚧 | core | Proxmox: VE API inventory source (nodes, VMs, LXCs), snapshot-before-patch hook. Treat the snapshot hook as a backup hook for the purposes of the backup capability enrichment (so far: see and start, stop and restart guests, storage, networking)
+- 📋 | core | Plugins advertising backup capability should offer enrichment to indicate that host has a backup regime in place and make invoking that backup a task available to future workflows
+- 🚧 | core | Proxmox: VE API inventory source (nodes, VMs, LXCs), snapshot-before-patch hook for host entries who are also guests on proxmox. Treat the snapshot hook as a backup hook for the purposes of the backup capability enrichment (so far: see and start, stop and restart guests, storage, networking)
 - 🚧 | core | Docker: Add button/job to relocate a project to the host's perferred storage location
-- 📋 | modular | Nginx UI: Manage sites, Lets Encrypt cert creation, ip-based and htpasswd-based access lists.
-- 📋 | modular | Authentik
-- 📋 | modular | Restic
+- 📋 | core | Nginx: Manage sites, Lets Encrypt cert creation, ip-based and basic auth access lists.
+- 📋 | core | Restic: List and manage snaps, show schedule, trigger manual backup, show last successful/failed
+- 📋 | core | Oxidized: List and manage nodes and templates, show last success/fail per node, reload list, fetch/display/diff revisions
 
 ### v0.5: Workflows and Initial Beta
 
@@ -150,6 +150,9 @@ items are complete. Until then, changes are released as 0.2.x.
 - 💡 | core | Incoming webhooks: verified endpoints that plugins can subscribe to
 - 💡 | core | Authentication: API tokens for automation and scripts, scoped to a role
 - 💡 | core | Authentication: optional role per plugin, still mapped from groups
+- 💡 | core | Patch policies per group/tag (security-only, auto-reboot, ordering, serial vs parallel)
+- 💡 | modular | `dnf` / `yum` patch provider (RHEL, Rocky, Alma, Fedora)
+- 💡 | modular | Authentik
 - 💡 | modular | Ubuntu
 - 💡 | modular | Home Assistant
 - 💡 | modular | GitHub
