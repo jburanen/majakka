@@ -40,7 +40,7 @@
 {% if content.title %}<span hidden data-own-name="{{ content.title }}"></span>{% endif %}
 {% if content.subtitle %}<span hidden data-own-subtitle="{{ content.subtitle }}"></span>{% endif %}
 {% set tables = namespace(seen=0) %}
-{% for b in content.blocks %}
+{% for b in content.blocks recursive %}
 {% if b.type == 'text' and b.code %}
 <div class="block">{% if b.heading %}<h3>{{ b.heading }}</h3>{% endif %}<pre class="code">{{ b.text }}</pre></div>
 {% elif b.type == 'text' %}
@@ -114,6 +114,10 @@
   <thead><tr><th colspan="2">{{ b.before_title }}</th><th colspan="2">{{ b.after_title }}</th></tr></thead>
   <tbody>{% for r in diff_rows(b.before, b.after, b.context) %}{% if r.kind == 'gap' %}<tr class="gap"><td colspan="4">{{ r.hidden }} unchanged line{{ 's' if r.hidden != 1 }}</td></tr>{% else %}<tr class="{{ r.kind }}"><td class="no">{{ r.left_no or '' }}</td><td class="left">{{ r.left }}</td><td class="no">{{ r.right_no or '' }}</td><td class="right">{{ r.right }}</td></tr>{% endif %}{% endfor %}</tbody>
 </table></div>
+{% elif b.type == 'group' %}
+<fieldset class="block group"><legend>{{ b.title }}</legend>
+  {% if b.hint %}<p class="help hint">{{ b.hint }}</p>{% endif %}
+  {{ loop(b.blocks) }}</fieldset>
 {% elif b.type == 'divider' %}
 <hr class="block divider">
 {% elif b.type == 'buttons' and can_write %}

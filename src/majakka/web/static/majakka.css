@@ -632,6 +632,11 @@ button:disabled { opacity: .55; }
 .ring .legend .count { margin-left: auto; color: var(--muted); font-variant-numeric: tabular-nums; }
 .ring button:hover, .ring button[aria-pressed=true] { background: var(--hover); }
 .ring button[aria-pressed=true] { box-shadow: inset 0 0 0 1px var(--muted); }
+/* Group: a titled box in a panel, see the design standard at fieldset. A setting that is on or off has a
+   line of its own there, with what it does below it. */
+.group .field:not(.bool) label { display: block; } /* the name above its field, as in other panels */
+.group .field.bool:has(.help) { flex: 0 0 100%; max-width: none; }
+.group .field.bool .help { max-width: 40rem; }
 hr.divider { border: 0; border-top: 1px solid var(--line); margin-left: 0; margin-right: 0; }
 /* Diff: two versions side by side. Red on the left for what goes, green on the right for what
    comes. */

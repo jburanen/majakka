@@ -1331,19 +1331,19 @@ def test_new_images_are_scanned_after_a_pull(client: TestClient, docker: FakeDoc
 
 
 def test_scans_can_be_turned_off_and_started_now(client: TestClient, docker: FakeDocker) -> None:
-    settings = _panel(client, "host_scans", host="t1")
+    settings = _panel(client, "host_settings", host="t1")
     assert "Scan images for CVEs" in settings and "0 1 * * 0" in settings
     assert "Scan for CVEs now" in settings and re.search(
         r"Next: 20\d\d-\d\d-\d\d \d\d:\d\d:00 UTC", settings
     )
-    started = _press(client, "host_scans", "scan", host="t1")
+    started = _press(client, "host_settings", "scan", host="t1")
     assert started["ok"] and "Scanning" in started["toast"]["message"]
     _settle(client)
     saved = _press(
         client, "host_settings", "host_settings", host="t1", folders="/opt", scan="false"
     )
     assert saved["ok"], saved
-    assert "Scan for CVEs now" not in _panel(client, "host_scans", host="t1")
+    assert "Scan for CVEs now" not in _panel(client, "host_settings", host="t1")
     result = client.portal.call(_plugin(client).run_action, "scan", _t1(client), {})
     assert not result.ok and "turned off" in result.message
     _open_project(client)

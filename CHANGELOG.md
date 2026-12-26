@@ -10,6 +10,13 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.3.2] - 2026-12-26
+
+- **[core]** Plugin API 8.5: `Group`, a titled box in a panel around settings that belong together.
+- **[core]** A panel with only forms and text is as high as they are, however long, and no longer scrolls inside.
+- **[modular:docker]** The settings of a host are one panel again, with a group for each subject: project storage, CVE
+  scanning and syslog. Syslog has a button to read the host if that was not done yet.
+
 ## [0.3.1] - 2026-12-26
 
 - **[core]** Every upload takes a file that is **dragged and dropped** too: certificates, keys, icons, pictures, logos and

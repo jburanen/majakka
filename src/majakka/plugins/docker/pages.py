@@ -21,6 +21,7 @@ from majakka.core.plugins import (
     FieldType,
     Filters,
     Form,
+    Group,
     InputField,
     Link,
     Links,
@@ -88,7 +89,7 @@ def _save(host: Host) -> Button:
     return Button(action="host_settings", label="Save", params={"host": host.id})
 
 
-def host_storage(host: Host, settings: HostSettings) -> PanelContent:
+def host_storage(host: Host, settings: HostSettings) -> Group:
     fields = [
         InputField(
             name="folders",
@@ -117,12 +118,16 @@ def host_storage(host: Host, settings: HostSettings) -> PanelContent:
             "projects that are elsewhere into it.",
         ),
     ]
-    return PanelContent(blocks=[Form(fields=fields, button=_save(host))])
+    return Group(
+        title="Project storage",
+        hint="Where the compose projects of this host are.",
+        blocks=[Form(fields=fields, button=_save(host))],
+    )
 
 
 def host_scans(
     host: Host, settings: HostSettings, zone: str = "UTC", scanned: str = "", next_scan: str = ""
-) -> PanelContent:
+) -> Group:
     fields = [
         InputField(
             name="scan",
@@ -143,7 +148,9 @@ def host_scans(
             f"{zone}. 0 1 * * 0 is Sundays at 01:00.",
         ),
     ]
-    blocks: list[Block] = [Form(fields=fields, button=_save(host))]
+    blocks: list[Text | Stats | Buttons | Form | Divider] = [
+        Form(fields=fields, button=_save(host))
+    ]
     if settings.scan:
         about = f"Last scan: {scanned or 'never'}." + (f" Next: {next_scan}." if next_scan else "")
         blocks += [
@@ -161,7 +168,11 @@ def host_scans(
                 ]
             ),
         ]
-    return PanelContent(blocks=blocks)
+    return Group(
+        title="CVE scanning",
+        hint="Look for known vulnerabilities in the images of the containers.",
+        blocks=blocks,
+    )
 
 
 def logging_fields(now: daemon.Logging) -> list[InputField]:
@@ -239,19 +250,25 @@ def logging_fields(now: daemon.Logging) -> list[InputField]:
     ]
 
 
-def host_logging(host: Host, now: daemon.Logging | None, runs_majakka: bool) -> PanelContent:
+def host_logging(host: Host, now: daemon.Logging | None, runs_majakka: bool) -> Group:
     about = (
         "Docker itself can send what containers write to a syslog server. This changes "
         f"{daemon.PATH} on the host. It applies once Docker restarts, and only to containers "
         "created after that: restart a project here to create its containers again."
     )
-    blocks: list[Block] = [Text(text=about, hint=True)]
+    blocks: list[Text | Buttons | Form] = []
+
+    def group(*last: Text | Buttons | Form) -> Group:
+        return Group(title="Syslog", hint=about, blocks=[*blocks, *last])
+
     if now is None:
-        return PanelContent(
-            blocks=[*blocks, Text(text="Not read yet: refresh Docker first.", hint=True)]
+        read = Button(action="read", label="Read now")
+        return group(
+            Text(text="What Docker on this host does now is not known yet.", hint=True),
+            Buttons(items=[read]),
         )
     if now.blocked:
-        return PanelContent(blocks=[*blocks, Text(text=now.blocked, status=WARNING)])
+        return group(Text(text=now.blocked, status=WARNING))
     if now.pending:
         text = f"Docker has not restarted since the change: it still uses {now.driver}."
         blocks.append(Text(text=text, status=WARNING))
@@ -277,7 +294,7 @@ def host_logging(host: Host, now: daemon.Logging | None, runs_majakka: bool) -> 
         "" if runs_majakka else f" If you chose to restart Docker now: {stops}"
     )
     button = Button(action="logging", label="Save", params={"host": host.id}, confirm=confirm)
-    return PanelContent(blocks=[*blocks, Form(fields=fields, button=button)])
+    return group(Form(fields=fields, button=button))
 
 
 def no_hosts() -> PanelContent:

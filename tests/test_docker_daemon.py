@@ -123,20 +123,21 @@ def _run(client: TestClient, **inputs: Any) -> Any:
 
 def test_the_form_changes_the_host(client: TestClient, host: Host) -> None:
     plugin = _plugin(client)
-    page = client.get("/plugins/docker/hosts/t1").text
+    page = _panel(client, "host_settings", host="t1")
     for group in ("Project storage", "CVE scanning", "Syslog"):
-        assert group in page
-    page = _panel(client, "host_syslog", host="t1")
-    assert "Not read yet" in page  # the state in the test has nothing about it
+        assert f"<legend>{group}</legend>" in page
+    assert (
+        "not known yet" in page and "Read now" in page
+    )  # the state in the test has nothing about it
     state = plugin._state(_t1(client))
     assert state
     state.logging = daemon.parse(_parts(host.text))
-    page = _panel(client, "host_syslog", host="t1")
+    page = _panel(client, "host_settings", host="t1")
     assert "Log driver in use: json-file" in page and "Restart Docker now" in page
     assert "hunter2" not in page and "hunter2" not in state.model_dump_json()
-    refused = _press(client, "host_syslog", "logging", host="t1", logs="syslog", server="")
+    refused = _press(client, "host_settings", "logging", host="t1", logs="syslog", server="")
     assert not refused["ok"] and "syslog server" in refused["toast"]["message"]
-    done = _press(client, "host_syslog", "logging", host="t1", restart="false", **SYSLOG)
+    done = _press(client, "host_settings", "logging", host="t1", restart="false", **SYSLOG)
     assert done["ok"], done
     _settle(client)
     assert json.loads(host.text)["log-opts"]["syslog-address"] == "tcp://syslog.example.lan:1514"

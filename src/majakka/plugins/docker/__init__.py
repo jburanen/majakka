@@ -158,20 +158,6 @@ def _panel(id: str, title: str, description: str, *actions: str, **more: Any) ->
     return PanelSpec(id=id, title=title, description=description, actions=list(actions), **spec)
 
 
-def _host_panel(id: str, title: str, description: str, *actions: str) -> PanelSpec:
-    """A group of settings on the page of a host."""
-    return PanelSpec(
-        id=id,
-        title=title,
-        description=description,
-        width=6,
-        height=4,
-        fit="height",
-        per_host=True,
-        actions=list(actions),
-    )
-
-
 IMAGE_ID = re.compile(r"(sha256:)?[0-9a-f]{12,64}")  # an image without a name
 
 _PROJECT_ACTIONS = ("up", "down", "restart", "pull", "read_project", "rename")
@@ -184,13 +170,13 @@ class DockerPlugin(Plugin):
         short_name="docker",
         long_name="Docker",
         icon=ICON,
-        version="0.1.19",
+        version="0.1.20",
         author="Majakka contributors",
         capabilities=[Capability.CONTAINERS],
         source_url="https://github.com/jburanen/majakka/tree/main/src/majakka/plugins/docker",
         description="Control containers, and manage compose projects and their files, over SSH.",
         tier=PluginTier.CORE,
-        api_version="8.4",
+        api_version="8.5",
         uses_hosts=True,
         default_tag="docker",
         refresh=RefreshSpec(action="read"),
@@ -595,24 +581,15 @@ class DockerPlugin(Plugin):
                 height=4,
                 fit="height",
             ),
-            _host_panel(
-                "host_settings",
-                "Project storage",
-                "Where the compose projects of this host are.",
-                "host_settings",
-            ),
-            _host_panel(
-                "host_scans",
-                "CVE scanning",
-                "Whether and when to look for CVEs in the images on this host.",
-                "host_settings",
-                "scan",
-            ),
-            _host_panel(
-                "host_syslog",
-                "Syslog",
-                "Whether Docker on this host sends the logs of containers to a syslog server.",
-                "logging",
+            PanelSpec(
+                id="host_settings",
+                title="Settings",
+                description="Where its compose projects are, scans for CVEs, and syslog.",
+                width=6,
+                height=4,
+                fit="height",
+                per_host=True,
+                actions=["host_settings", "scan", "logging", "read"],
             ),
             _panel(
                 "layout",
@@ -1554,20 +1531,15 @@ class DockerPlugin(Plugin):
         known = self._known()
         if not known:
             return pages.no_hosts()
-        if panel_id in ("host_settings", "host_scans", "host_syslog"):
+        if panel_id == "host_settings":
             host = self._host(view.get("host", ""))
             if host is None:
                 return pages.no_hosts()
-            if panel_id == "host_syslog":
-                state = self._state(host)
-                logging = state.logging if state else None
-                return pages.host_logging(host, logging, self._runs_majakka(host))
             settings = await self._settings_of(host)
-            if panel_id == "host_settings":
-                return pages.host_storage(host, settings)
+            state = self._state(host)
             scan = self._scans.get(host.id)
             next_scan = self._next_scan(host, settings)
-            return pages.host_scans(
+            scans = pages.host_scans(
                 host,
                 settings,
                 self.ctx.time_zone(),
@@ -1576,6 +1548,10 @@ class DockerPlugin(Plugin):
                 if next_scan
                 else "",
             )
+            logging = pages.host_logging(
+                host, state.logging if state else None, self._runs_majakka(host)
+            )
+            return PanelContent(blocks=[pages.host_storage(host, settings), scans, logging])
         # All panels of the main page follow all filters, but those that they set themselves:
         # they still show all to choose from.
         if panel_id == "fixable_by_project":

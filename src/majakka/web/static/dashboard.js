@@ -70,7 +70,9 @@
     const rows = new Map();
     for (const p of low) {
       p.classList.add("measuring-height");
-      rows.set(p, Math.min(rowsFor(p.getBoundingClientRect().height, m), MAX_ROWS));
+      const rowsNeeded = rowsFor(p.getBoundingClientRect().height, m);
+      // A long table scrolls in its panel; forms and text never do.
+      rows.set(p, p.querySelector("table") ? Math.min(rowsNeeded, MAX_ROWS) : rowsNeeded);
       p.classList.remove("measuring-height");
     }
     for (const [p, height] of rows) p.style.setProperty("--h", tracks(height));

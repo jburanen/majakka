@@ -38,9 +38,7 @@ These are settings of each host, on its page of the plugin: click the name of a 
 
 | Panel | What it does |
 |---|---|
-| Project storage | **Folders with compose files**, separated by commas; **Ignore hidden folders**; and **Preferred project folder**, where the projects of the host should be. That one is only kept for now: later, Majakka can move projects that are elsewhere into it. Saving other folders reads the host again |
-| CVE scanning | **Scan images for CVEs** (on at first) lets Majakka run Trivy in a container on the host, and **When to scan** says when, as in crontab, in Majakka's time zone: at first `0 1 * * 0`, Sundays at 01:00. Below a line: when the last scan was, when the next is, and **Scan for CVEs now** |
-| Syslog | Whether Docker sends the logs of containers to a syslog server, see below |
+| Settings | In groups, each with its own Save. **Project storage**: **Folders with compose files**, separated by commas; **Ignore hidden folders**; and **Preferred project folder**, where the projects of the host should be. That one is only kept for now: later, Majakka can move projects that are elsewhere into it. Saving other folders reads the host again. **CVE scanning**: **Scan images for CVEs** (on at first) lets Majakka run Trivy in a container on the host, and **When to scan** says when, as in crontab, in Majakka's time zone: at first `0 1 * * 0`, Sundays at 01:00. Below a line: when the last scan was, when the next is, and **Scan for CVEs now**. **Syslog**: whether Docker sends the logs of containers to a syslog server, see below |
 
 ### Container logs to syslog
 
