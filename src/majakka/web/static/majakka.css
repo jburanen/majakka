@@ -930,6 +930,9 @@ label:has(input[type=checkbox], input[type=radio]), input[type=checkbox], input[
 .grid, .fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 0 1.25rem; align-items: end; }
 .fields { grid-template-columns: repeat(auto-fit, minmax(min(22rem, 100%), 1fr)); align-items: start; }
 .fields > .help { grid-column: 1 / -1; }
+/* A start and an end time side by side, and one hint below both. */
+.time-range { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 0 1rem; }
+.time-range > .help { flex: 0 0 100%; }
 /* A host's location on a map, beside its field: until it is wired in, a box that says so. */
 /* As tall as the fields beside it, with room above and below. */
 .location-map { display: flex; align-self: stretch; margin: .75rem 0 .5rem; }

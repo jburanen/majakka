@@ -34,6 +34,7 @@ src/majakka/
 │   ├── links.py         The links in the Links panels of the dashboard
 │   ├── workflows.py     Workflows: stored steps, and the actions plugins offer
 │   ├── jobs.py          Job engine: patch jobs, workflow runs, actions plugins start
+│   ├── job_results.py   What finished jobs updated, and what failed in them
 │   ├── plugin_switch.py Enabling and disabling plugins
 │   ├── plugin_cache.py  The caches and stores of plugins, in the database
 │   ├── plugin_options.py The settings that plugins declare themselves

@@ -150,11 +150,13 @@
           {% for day in days %}<label><input type="checkbox" name="window_days" value="{{ loop.index0 }}" {% if loop.index0 in v.window.days %}checked{% endif %}> {{ day }}</label>{% endfor %}
         </div>
         <p class="help" id="h-window-days">The days that the window starts on.</p></div>
+      <div class="time-range">
       <div class="field"><label for="f-window-start">From <span class="req">*</span></label>
         <input id="f-window-start" type="time" name="window_start" value="{{ v.window.start }}" aria-describedby="h-window-time"></div>
       <div class="field"><label for="f-window-end">Until <span class="req">*</span></label>
-        <input id="f-window-end" type="time" name="window_end" value="{{ v.window.end }}" aria-describedby="h-window-time">
-        <p class="help" id="h-window-time">In Majakka's time zone, {{ time_zone }}. A window that ends before it starts goes on into the next day.</p></div>
+        <input id="f-window-end" type="time" name="window_end" value="{{ v.window.end }}" aria-describedby="h-window-time"></div>
+      <p class="help" id="h-window-time">In Majakka's time zone, {{ time_zone }}. A window that ends before it starts goes on into the next day.</p>
+      </div>
       <div class="field wide"><span class="label" id="l-window-for">Applies to</span>
         <div class="segmented" role="radiogroup" aria-labelledby="l-window-for" aria-describedby="h-window-for">
           <label><input type="radio" name="window_applies_to" value="reboots" {% if v.window.applies_to != 'all' %}checked{% endif %}>Only restarts</label>

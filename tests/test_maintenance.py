@@ -227,6 +227,19 @@ def test_which_actions_only_read(client: TestClient) -> None:
     }
 
 
+def test_which_actions_install_updates(client: TestClient) -> None:
+    """They count for the panel Last patched."""
+    found = {
+        i: {a.short_name for a in p.instance.manifest.actions if a.patches}
+        for i, p in _runtime(client).plugins.plugins.items()
+    }
+    assert {i: names for i, names in found.items() if names} == {
+        "apt": {"apply"},
+        "docker": {"pull", "update"},
+        "msft_wu": {"apply"},
+    }
+
+
 def test_a_plugin_that_does_not_ask_cannot_restart_either(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:

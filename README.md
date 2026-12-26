@@ -123,14 +123,13 @@ items are complete. Until then, changes are released as 0.2.x.
 
 - 📋 | core | Health-check framework, plus status history with retention limits. Basic checks: reachability, disk, service state, certificate expiry
 - 📋 | core | Patch policies per group/tag (security-only, auto-reboot, ordering, serial vs parallel)
-- 🚧 | core | Dashboard panels for: last patched (need to normalize the reporting or job type by various patching plugins so docker compose project upgrades appear here with apt upgrades and windows updates), failures (so far: hosts, unreachable hosts, operating systems and plugin usage on the Hosts page; for apt: pending updates by type, size, host and OS version, reboot-required)
-- 📋 | core | Consolidate categories of user-level settings
 - 📋 | core | Add https support via import of TLS cert
 
 ### v0.4: Core Plugins
 
 - 📋 | modular | `dnf` / `yum` patch provider (RHEL, Rocky, Alma, Fedora)
-- 🚧 | core | Proxmox: VE API inventory source (nodes, VMs, LXCs), snapshot-before-patch hook (so far: see and start, stop and restart guests, storage, networking)
+- 📋 | core | Plugins advertising backup capability should do enrichment to indicate that host has a backup regime in place and make invoking that backup a task available to workflows
+- 🚧 | core | Proxmox: VE API inventory source (nodes, VMs, LXCs), snapshot-before-patch hook. Treat the snapshot hook as a backup hook for the purposes of the backup capability enrichment (so far: see and start, stop and restart guests, storage, networking)
 - 🚧 | core | Docker: Add button/job to relocate a project to the host's perferred storage location
 - 📋 | modular | Nginx UI: Manage sites, Lets Encrypt cert creation, ip-based and htpasswd-based access lists.
 - 📋 | modular | Authentik
@@ -144,7 +143,6 @@ items are complete. Until then, changes are released as 0.2.x.
 - 📋 | core | Live command output on job pages while a job runs, kept with the job for a set time, with download
 - 📋 | core | Agentic independent code security review
 - 📋 | core | Update hint text throughout project
-- 📋 | core | Plugins advertising backup capability should do enrichment to indicate that host has a backup regime in place and make invoking that backup a task available to workflows
 
 ### Later / ideas
 

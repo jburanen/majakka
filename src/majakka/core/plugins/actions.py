@@ -38,6 +38,10 @@ class ActionSpec(BaseModel):
     reads_only: bool = False
     # The BOOL input with which it only simulates, such as "dry_run": then the same goes for it.
     simulates_with: str = ""
+    # True: it installs updates on the host, whatever they are of: packages, Windows, or the images
+    # of containers. Core shows when each host last had one that worked, without a simulation
+    # (since plugin API 8.3).
+    patches: bool = False
 
     def only_reads(self, inputs: Mapping[str, Any]) -> bool:
         return self.reads_only or (
@@ -53,4 +57,6 @@ class ActionSpec(BaseModel):
         switches = {f.name for f in self.inputs if f.type is FieldType.BOOL}
         if self.simulates_with and self.simulates_with not in switches:
             raise ValueError("simulates_with needs one of the inputs, of the type BOOL")
+        if self.patches and (self.reads_only or not self.uses_hosts):
+            raise ValueError("patches is for an action that changes hosts")
         return self

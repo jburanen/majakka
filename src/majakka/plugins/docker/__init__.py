@@ -120,6 +120,7 @@ def _action(
     workflow: bool = True,
     timeout: int = 600,
     reads_only: bool = False,
+    patches: bool = False,
 ) -> ActionSpec:
     return ActionSpec(
         short_name=short_name,
@@ -130,6 +131,7 @@ def _action(
         inputs=list(inputs),
         timeout_seconds=timeout,
         reads_only=reads_only,
+        patches=patches,
     )
 
 
@@ -162,13 +164,13 @@ class DockerPlugin(Plugin):
         short_name="docker",
         long_name="Docker",
         icon=ICON,
-        version="0.1.16",
+        version="0.1.17",
         author="Majakka contributors",
         capabilities=[Capability.CONTAINERS],
         source_url="https://github.com/jburanen/majakka/tree/main/src/majakka/plugins/docker",
         description="Control containers, and manage compose projects and their files, over SSH.",
         tier=PluginTier.CORE,
-        api_version="8.2",
+        api_version="8.3",
         uses_hosts=True,
         default_tag="docker",
         refresh=RefreshSpec(action="read"),
@@ -210,6 +212,7 @@ class DockerPlugin(Plugin):
                 "Pull the images of its services, and recreate the containers whose image changed.",
                 _PROJECT,
                 timeout=3600,
+                patches=True,
             ),
             _action(
                 "update",
@@ -218,6 +221,7 @@ class DockerPlugin(Plugin):
                 "whose image changed, and pull new images for the running containers outside "
                 "projects. Those get them only when they are created again.",
                 timeout=7200,
+                patches=True,
             ),
             _action(
                 "rename",

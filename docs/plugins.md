@@ -364,6 +364,9 @@ async def run_action(self, action, host, inputs):
   event. The action must be in the manifest. Inputs and messages are
   logged, so never put secrets in them.
 - A patch provider must list the actions `check` and `apply`.
+- **Updates:** set `patches=True` (since plugin API 8.3) on each action that installs updates, whatever they are of:
+  packages, Windows, or the images of containers. The dashboard panel **Last patched** shows when each host last had one
+  that worked. Runs that only simulate, by `simulates_with`, do not count.
 
 ## Jobs
 
