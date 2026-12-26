@@ -13,7 +13,7 @@ from majakka.core.auth.models import Principal, Role
 from majakka.core.auth.urls import parse_origin
 from majakka.core.tls import MAX_FILE, WARN_DAYS, TlsService, read_identity
 from majakka.web import render
-from majakka.web.security import flash, require_page, verify_csrf
+from majakka.web.security import PEER_KEY, flash, require_page, verify_csrf
 
 router = APIRouter(include_in_schema=False)
 Admin = Annotated[Principal, Depends(require_page(Role.ADMINISTRATOR))]
@@ -31,6 +31,14 @@ def _https_address(request: Request) -> str:
     return parse_origin(f"https://{request.headers.get('host', '')}") or ""
 
 
+def _through_proxy(request: Request) -> bool:
+    """Whether a reverse proxy says that it got this request over https. Only to show, as anyone
+    can send this header."""
+    return ",".join(request.headers.getlist("x-forwarded-proto")).rpartition(",")[2].strip() == (
+        "https"
+    )
+
+
 async def _page(request: Request, error: str = "") -> Response:
     return await render(
         request,
@@ -40,6 +48,8 @@ async def _page(request: Request, error: str = "") -> Response:
         tls=_service(request),
         warn_days=WARN_DAYS,
         address=_https_address(request),
+        proxied=_through_proxy(request),
+        proxy_trusted=request.app.state.runtime.proxies.trusts(request.scope.get(PEER_KEY) or ""),
     )
 
 

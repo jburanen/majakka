@@ -38,7 +38,27 @@ These are settings of each host, on its page of the plugin: click the name of a 
 
 | Panel | What it does |
 |---|---|
-| Settings | **Folders with compose files**, separated by commas; **Ignore hidden folders**; and **Preferred project folder**, where the projects of the host should be. That one is only kept for now: later, Majakka can move projects that are elsewhere into it. **Scan images for CVEs** (on at first) lets Majakka run Trivy in a container on the host, and **When to scan** says when, as in crontab, in Majakka's time zone: at first `0 1 * * 0`, Sundays at 01:00. Below a line: when the last scan was, when the next is, and **Scan for CVEs now**. Saving reads the host again |
+| Project storage | **Folders with compose files**, separated by commas; **Ignore hidden folders**; and **Preferred project folder**, where the projects of the host should be. That one is only kept for now: later, Majakka can move projects that are elsewhere into it. Saving other folders reads the host again |
+| CVE scanning | **Scan images for CVEs** (on at first) lets Majakka run Trivy in a container on the host, and **When to scan** says when, as in crontab, in Majakka's time zone: at first `0 1 * * 0`, Sundays at 01:00. Below a line: when the last scan was, when the next is, and **Scan for CVEs now** |
+| Syslog | Whether Docker sends the logs of containers to a syslog server, see below |
+
+### Container logs to syslog
+
+**Syslog** sets the log driver of Docker itself, in `/etc/docker/daemon.json` on the host: the server, protocol, port,
+facility, format and tag. It needs root or sudo. Only `log-driver` and `log-opts` change, and the rest of the file stays.
+
+- Docker checks the new file before it is written (version 23 and newer). The old one is kept as
+  `/etc/docker/daemon.json.majakka-backup`.
+- It applies once **Docker restarts**, and only to containers created after that. **Restart Docker now** does the first:
+  it stops every container, unless Docker has live restore, and only those with a restart policy start again. If Docker
+  does not start with the new file, the plugin puts the old one back. Restart a project to create its containers again.
+- Where Majakka itself runs in Docker on the host, it does not restart Docker, as it would stop halfway: do that on the
+  host.
+- With TCP and TLS, Docker cannot start a container while the server cannot be reached. UDP does not have that problem.
+- Options that syslog does not know, such as `max-size`, are taken out, as containers could not be created with them.
+  When you turn syslog off again, those of the drivers `json-file` and `local` come back.
+- It is not possible where Docker runs without root, reads another file, or is started with `--log-driver` or
+  `--log-opt`: the panel then says so.
 
 **The name of a project** is the `name:` in its compose file. If the file has none, the plugin
 calls it after its first service, and an info icon after the name says that it should get one.
@@ -170,6 +190,7 @@ Most run as jobs, and can be steps in workflows.
 | `docker.start`, `docker.stop`, `docker.restart_container`, `docker.remove` | `docker rm -f` for containers by name. Start, stop and restart use `docker compose start`, `stop` and `restart` with the service for a container of a compose project, so that compose knows, and `docker start`, `stop` and `restart` for the others |
 | `docker.logs` | The last lines of the log of a container, in the output of the job |
 | `docker.prune` | `docker image prune`: remove unused images, optionally also tagged ones |
+| `docker.logging` | Send the logs of containers to a syslog server, or no longer, in Docker's settings on the host, and optionally restart Docker |
 | `docker.scan` | Run Trivy (`aquasec/trivy`) in a container on the host, with the Docker socket, to find CVEs in the image of each container, the packages of its system and the libraries of its programs. Only where the host's Docker settings allow it. With **Compose file**, only the images of that project's containers. It also runs, for all images, on the host's schedule, and in a job of its own after `docker.pull` (that project's images) or `docker.update` (the whole host) worked |
 
 Changes to files are not jobs: `docker.edit`, `docker.env_set`, `docker.env_remove`,
@@ -185,7 +206,7 @@ host. It is as current as the last time the host was read.
 ## What it keeps
 
 The cache has what the lists show: the containers of each host, and the path, name and services of
-each project, the tags of images from registries and the digest that each tag has there, and the CVEs found in each image. It holds no file contents and no variables:
+each project, the tags of images from registries and the digest that each tag has there, and the CVEs found in each image. Of Docker's own settings it has only where logs go. It holds no file contents and no variables:
 those are kept in memory while the pages of a project are open, and read again after ten minutes or
 a change. Nothing is sent to a
 registry but the name of an image.

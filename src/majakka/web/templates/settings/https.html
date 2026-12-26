@@ -1,5 +1,6 @@
 {% extends "settings/_layout.html" %}
 {% from "_icons.html" import icon_button %}
+{% from "_upload.html" import upload %}
 {% block section %}
 <p class="help">With a certificate, Majakka serves HTTPS itself, on port {{ tls.port }} of its container: publish that port in your compose file.
   Behind a reverse proxy that has a certificate, you do not need this.</p>
@@ -16,7 +17,12 @@
   <div><dt>Valid until</dt><dd>{% if cert.days_left < warn_days %}<span class="warn">{{ cert.until | local_time }}</span>{% else %}{{ cert.until | local_time }}{% endif %}</dd></div>
   <div><dt>SHA-256</dt><dd><code>{{ cert.sha256 }}</code></dd></div>
 </dl>
-{% elif not tls.error %}<p class="muted">None: Majakka only serves plain HTTP.</p>{% endif %}
+{% elif not tls.error %}<p class="muted">None: Majakka itself only serves plain HTTP.</p>{% endif %}
+{% if proxied %}
+<p>You already use Majakka over HTTPS{% if address %}, at {{ address }}{% endif %}: a reverse proxy serves it, with a certificate of its own.
+  {%- if not cert and not tls.error %} You do not need one here.{% endif %}</p>
+{% if not proxy_trusted %}<p class="warn">Majakka does not trust that proxy, so it ignores what the proxy says. Add it in <a href="/settings/proxy">Reverse proxy</a>.</p>{% endif %}
+{% endif %}
 {% if not tls.from_files and (cert or tls.error) %}
 <form method="post" action="/settings/https/delete" data-confirm="Delete the certificate and its private key? Majakka then stops serving HTTPS.">
   <input type="hidden" name="csrf" value="{{ csrf }}">
@@ -47,17 +53,17 @@
   <fieldset>
   <legend>{{ 'Replace the certificate' if tls.identity else 'Import a certificate' }}</legend>
   <p class="help hint">A PEM file with the certificate, followed by those of the authorities in between, and its private key. Or a PKCS#12 file (.pfx) with all of it. New connections use it at once.</p>
-  <div class="setting">
-    <div><label for="f-certificate-file">Certificate</label>
-      <p class="help">Choose a file, or paste PEM.</p></div>
-    <div><input id="f-certificate-file" type="file" name="certificate_file" accept=".pem,.crt,.cer,.pfx,.p12">
-      <textarea name="certificate" rows="3" aria-label="Certificate in PEM" placeholder="-----BEGIN CERTIFICATE-----" spellcheck="false" autocomplete="off"></textarea></div>
+  <div class="setting wide" data-drop>
+    <div><label for="f-certificate">Certificate</label>
+      <p class="help" id="h-certificate">Paste PEM, or upload a file. If you do both, the file is used.</p></div>
+    <div><textarea id="f-certificate" name="certificate" rows="8" aria-describedby="h-certificate" placeholder="-----BEGIN CERTIFICATE-----" spellcheck="false" autocomplete="off"></textarea>
+      {{ upload('f-certificate-file', 'certificate_file', 'certificate', '.pem,.crt,.cer,.pfx,.p12') }}</div>
   </div>
-  <div class="setting">
-    <div><label for="f-key-file">Private key</label>
-      <p class="help">Not needed if it is in the same file. Stored encrypted, and never shown again.</p></div>
-    <div><input id="f-key-file" type="file" name="key_file" accept=".pem,.key">
-      <textarea name="key" rows="3" aria-label="Private key in PEM" spellcheck="false" autocomplete="off"></textarea></div>
+  <div class="setting wide" data-drop>
+    <div><label for="f-key">Private key</label>
+      <p class="help" id="h-key">Not needed if it is in the same file. Stored encrypted, and never shown again.</p></div>
+    <div><textarea id="f-key" name="key" rows="8" aria-describedby="h-key" placeholder="In PEM" spellcheck="false" autocomplete="off"></textarea>
+      {{ upload('f-key-file', 'key_file', 'private key', '.pem,.key') }}</div>
   </div>
   <div class="setting">
     <div><label for="f-passphrase">Passphrase</label>

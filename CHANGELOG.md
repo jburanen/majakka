@@ -10,6 +10,17 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.3.1] - 2026-12-26
+
+- **[core]** Every upload takes a file that is **dragged and dropped** too: certificates, keys, icons, pictures, logos and
+  host keys. The button to choose a file looks like the others, and the name of the chosen file has a button to undo it.
+- **[core]** The boxes for certificates and keys are as wide as their group, in the settings of plugins too.
+- **[core]** **Settings → HTTPS** says whether a reverse proxy already serves Majakka over HTTPS.
+- **[modular:docker]** The settings of a host can send the logs of its containers to a **syslog server**, through the log
+  driver of Docker, and restart Docker to apply it.
+- **[modular:docker]** The settings of a host are in groups, each a panel: project storage, CVE scanning and syslog. If
+  you changed the panels of that page, add the new ones there with the pencil.
+
 ## [0.3.0] - 2026-12-26
 
 This completes the milestone v0.3: syslog export, HTTPS, and linked items.

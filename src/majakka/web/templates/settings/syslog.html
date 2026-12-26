@@ -42,10 +42,10 @@
       <p class="help" id="h-port">Leave it empty for the usual one:{% for p, port in ports.items() %} {{ port }} for {{ p.value | upper }}{{ '.' if loop.last else ',' }}{% endfor %}</p></div>
     <input id="f-port" type="number" name="port" min="1" max="65535" value="{{ values.port }}" aria-describedby="h-port">
   </div>
-  <div class="setting">
+  <div class="setting wide">
     <div><label for="f-certificate">Trusted certificate</label>
       <p class="help" id="h-certificate">For TLS, if the system does not trust the server: its own certificate, or that of the authority that signed it, in PEM.</p></div>
-    <div><textarea id="f-certificate" name="certificate" rows="4" maxlength="20000" placeholder="-----BEGIN CERTIFICATE-----" spellcheck="false" autocomplete="off" aria-describedby="h-certificate">{{ values.certificate }}</textarea>
+    <div><textarea id="f-certificate" name="certificate" rows="8" maxlength="20000" placeholder="-----BEGIN CERTIFICATE-----" spellcheck="false" autocomplete="off" aria-describedby="h-certificate">{{ values.certificate }}</textarea>
       <p><button type="button" class="secondary" data-fetch-certificate="certificate" data-into="f-certificate" title="Get the certificate that the server shows now">{{ 'Update' if values.certificate else 'Fetch' }}</button></p>
       <div class="help" role="status"></div></div>
   </div>

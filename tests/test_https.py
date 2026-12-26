@@ -236,6 +236,17 @@ def test_send_people_on_to_https(client: TestClient, browser: httpx.Client) -> N
     assert client.get("/login", follow_redirects=False).status_code != 308
 
 
+def test_says_that_a_proxy_serves_https(client: TestClient) -> None:
+    proxied = {"X-Forwarded-Proto": "https", "X-Forwarded-For": "192.0.2.5"}
+    already, untrusted = "You already use Majakka over HTTPS", "does not trust that proxy"
+    assert already not in client.get(PAGE).text
+    page = client.get(PAGE, headers=proxied).text
+    assert already in page and untrusted in page
+    client.portal.call(_save_proxies, client)  # type: ignore[union-attr]
+    page = client.get(PAGE, headers=proxied | {"Host": "majakka.example.lan"}).text
+    assert f"{already}, at https://majakka.example.lan" in page and untrusted not in page
+
+
 async def _save_proxies(c: TestClient) -> None:
     proxies = c.app.state.runtime.proxies  # type: ignore[attr-defined]
     proxies.trusts = lambda peer: True  # "testclient" is no address
