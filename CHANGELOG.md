@@ -10,6 +10,11 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.3.12] - 2026-12-26
+
+- **[modular:restic]** The schedule in the list of hosts has two lines: when backups run, and when `restic forget` does.
+  The rings of sizes are now called **Backup size by host** and **Backup size by path**.
+
 ## [0.3.11] - 2026-12-26
 
 - **[modular:restic]** The page of a host has a **link to the documentation** for its version of restic in the title bar.

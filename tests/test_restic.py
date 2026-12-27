@@ -499,7 +499,7 @@ def test_the_pages(client: TestClient, host: FakeHost) -> None:
     result = _run(client, "list")
     assert result.ok and result.message == "2 active schedules, 1 snapshots of this host."
     page = _panel(client, "hosts")
-    assert "The last backup worked" in page and "*-*-* 02:00:00, 0 4 * * 0" in page
+    assert "The last backup worked" in page and "Backups at *-*-* 02:00:00 and at 0 4 * * 0" in page
     assert "restic-backup.timer" in _panel(client, "schedule", host="t1")
     page = _panel(client, "schedule", host="t1")
     assert "restic backup /etc" in page and ">Status<" in page and "The last run worked" in page
@@ -828,6 +828,28 @@ def _host_with(snapshots: list[Snapshot], *lines: tuple[str, str]) -> state.Host
     found.snapshots = sorted(snapshots, key=lambda s: s.time, reverse=True)
     found.checks, found.notes = retention.check(found)
     return found
+
+
+def test_the_list_says_when_backups_and_forget_run() -> None:
+    def said(*lines: tuple[str, str]) -> tuple[str, str]:
+        cell = pages._schedule(_host_with([], *lines))
+        assert not isinstance(cell, str)
+        return cell.text, cell.below
+
+    a, b, c = "backup\t/a", "backup\t/b", "backup\t/c"
+    assert said(("@daily", a), ("@daily", b), ("@daily", KEEP)) == (
+        "Backups @Daily",
+        "Forget @Daily",
+    )
+    assert said(("@daily", a), ("0 1 * * *", b), ("0 5 * * *", KEEP)) == (
+        "Backups @Daily and at 0 1 * * *",
+        "Forget at 0 5 * * *",
+    )
+    assert said(("@daily", a), ("0 1 * * *", b), ("0 2 * * *", c)) == (
+        "Backups @Daily, at 0 1 * * * and at 0 2 * * *",
+        "",
+    )
+    assert said(("@weekly", KEEP)) == ("No backups", "Forget @Weekly")
 
 
 def _days(first: date, last: date) -> list[date]:

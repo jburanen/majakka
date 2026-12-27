@@ -55,11 +55,11 @@ repository without a login.
 
 | Panel | What it does |
 |---|---|
-| Backups | The hosts, with their version of restic, last successful and last failed backup, schedule, next run, snapshots, and how much its snapshots take in the repository. The run button makes a backup now |
-| Size by host | The same sizes as a ring |
+| Backups | The hosts, with their version of restic, last successful and last failed backup, when backups and `restic forget` run, next run, snapshots, and how much its snapshots take in the repository. The run button makes a backup now |
+| Backup size by host | The same sizes as a ring |
 | Schedule (page of a host) | The timers that make backups and the crontab lines with restic, with their commands, and how the last backups went. A button runs one of them now, and **Run all** runs all that are active |
 | Issue resolution (page of a host) | For each set of folders, what the rules on the host keep, the snapshots that are missing, and old ones that were not removed: a row for each issue, to accept or not |
-| Size by path (page of a host) | How much the snapshots of each path take in the repository |
+| Backup size by path (page of a host) | How much the snapshots of each path take in the repository |
 | Setup (page of a host) | What Majakka found: what schedules the backups, and where they go. The version of restic is beside the title. **Change this** has the settings: where the variables of restic are, and what a backup from Majakka runs. It is open if something is not clear, such as with two kinds of scheduling, until you save it. Only for administrators |
 | Snapshots (page of a host) | The snapshots of the host. A button shows those of other hosts in the same repository too. Select rows to forget them |
 
@@ -98,7 +98,7 @@ within 6 hours, and forget if old snapshots are left. A run from Majakka counts 
 
 ### Sizes
 
-**Total size**, **Size by host** and **Size by path** are what the snapshots take in the repository: after restic compressed
+**Total size**, **Backup size by host** and **Backup size by path** are what the snapshots take in the repository: after restic compressed
 them, and with data that several of them have in common counted once (`restic stats --mode raw-data`).
 
 - Paths or hosts can have data in common. It counts for each of them, so together they can be more than the repository has.

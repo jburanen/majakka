@@ -125,6 +125,7 @@ items are complete. Until then, changes are released as 0.3.x.
 - 🚧 | core | Plugins advertising backup capability should offer enrichment to indicate that host has a backup regime in place and make invoking that backup a task available to future workflows
 - 📋 | core | Nginx: Manage sites, Lets Encrypt cert creation, ip-based and basic auth access lists.
 - 📋 | core | Oxidized: List and manage nodes and templates, show last success/fail per node, reload list, fetch/display/diff revisions
+- 📋 | core | In any instance where a schedule is being input in crontab format, once focus is removed from the input box, add hint text in theme color below it with a human-readable format of the cron schedule as input
 
 ### v0.5: Workflows and Initial Beta
 
@@ -145,6 +146,7 @@ items are complete. Until then, changes are released as 0.3.x.
 - 💡 | core | Authentication: optional role per plugin, still mapped from groups
 - 💡 | core | Patch policies per group/tag (security-only, auto-reboot, ordering, serial vs parallel)
 - 🚧 | core | Proxmox VE: revisit authentication options to resolve the 403 error when launching console without an active session already established
+- 🚧 | core | Restic: add restore capability, or command building for manual pasting
 - 💡 | modular | `dnf` / `yum` patch provider (RHEL, Rocky, Alma, Fedora)
 - 💡 | modular | Authentik
 - 💡 | modular | Ubuntu

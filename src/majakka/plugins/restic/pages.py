@@ -89,12 +89,27 @@ def href(host: Host) -> str:
 
 
 def _schedule(state: HostState | None) -> str | Cell:
+    """When it makes backups, and below that when it removes old snapshots."""
     if state is None:
         return ""
+    forgets = [s for s in state.schedules if s.active and s.forgets]
+    below = f"Forget {_times(forgets)}"[:300] if forgets else ""
     if not state.active:
-        return Cell(text="None", status=HealthStatus.WARNING)
-    text = ", ".join(dict.fromkeys(s.when or s.source for s in state.active))
-    return Cell(text=text, tooltip=", ".join(s.source for s in state.active))
+        return Cell(text="No backups", status=HealthStatus.WARNING, below=below)
+    sources = dict.fromkeys(s.source for s in [*state.active, *forgets])
+    return Cell(text=f"Backups {_times(state.active)}", tooltip=", ".join(sources), below=below)
+
+
+def _times(lines: Sequence[Schedule]) -> str:
+    """Such as "@Daily and at 0 1 * * *"."""
+
+    def one(s: Schedule) -> str:
+        if s.when.startswith("@"):
+            return f"@{s.when[1:].capitalize()}"
+        return f"at {s.when}" if s.when else f"by {s.source}"
+
+    *first, last = dict.fromkeys(one(s) for s in lines)
+    return f"{', '.join(first)} and {last}" if first else last
 
 
 def _run(host: Host, blocked: str) -> Button:
@@ -174,6 +189,7 @@ def overview(
         rows=cells,
         search=True,
         sort="+Host",
+        lines=2,
         tools=[
             Button(
                 action="list",
@@ -389,7 +405,6 @@ def _ring(found: dict[str, int], note: str = "") -> PanelContent:
             ),
             *([Text(text=note, hint=True)] if note else []),
         ],
-        title_hint="In the repository",
     )
 
 
