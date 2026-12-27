@@ -4,7 +4,9 @@ digest that a tag has there now, to see if a tag such as latest has moved on to 
 Tags: Docker Hub, GitHub (ghcr.io, also lscr.io, which serves the same images) and Quay. Others,
 such as a registry in the lab, have no list: users type the tag. Digests: any public registry,
 with the API that Docker uses, by a HEAD request, so that nothing is downloaded, and Docker Hub
-does not count it as a pull. Only public images: nothing is sent but the name of the image.
+does not count it as a pull. Versions: what the image says itself, for which its manifest is read;
+Docker Hub can count that as a pull, so it is only done for images that are about to change. Only
+public images: nothing is sent but the name of the image.
 """
 
 from __future__ import annotations
@@ -216,9 +218,7 @@ async def digest(open_web_api: Callable[..., Any], image: str) -> str:
         raise ValueError("It is pinned to a digest.")
     registry, path = where(image)
     tag = key.rpartition(":")[2]
-    server = "registry-1.docker.io" if registry == "docker.io" else registry
-    name, _, port = server.partition(":")
-    url = f"https://{name}:{port or 443}/v2/{path}/manifests/{tag}"
+    url = f"{_server(registry)}/v2/{path}/manifests/{tag}"
     try:
         for _ in range(3):
             r = await _manifest(open_web_api, url)
@@ -237,6 +237,86 @@ async def digest(open_web_api: Callable[..., Any], image: str) -> str:
     if not found.startswith("sha256:"):
         raise ValueError(f"{registry} gives no digest.")
     return found
+
+
+def _server(registry: str) -> str:
+    name, _, port = registry.partition(":")
+    return f"https://{'registry-1.docker.io' if registry == 'docker.io' else name}:{port or 443}"
+
+
+VERSION = "org.opencontainers.image.version"
+_BASE = "org.opencontainers.image.ref.name"
+
+
+def version_in(labels: Any, image: str) -> str:
+    """The version that the labels or annotations of an image say, or "". Not that of the Ubuntu
+    it is built on, whose labels it has too if it sets none of its own."""
+    if not isinstance(labels, dict):
+        return ""
+    found = str(labels.get(VERSION) or "").strip()
+    if not re.fullmatch(r"[\w.+~:-]{1,60}", found) or not re.search(r"\d", found):
+        return ""  # none, or such as "main"
+    of_ubuntu = labels.get(_BASE) == "ubuntu" and re.fullmatch(r"\d\d\.\d\d", found)
+    return "" if of_ubuntu and where(image)[1] != "library/ubuntu" else found
+
+
+async def version(open_web_api: Callable[..., Any], image: str, digest: str) -> str:
+    """The version that the image with this digest says it has, or "" if it says none: in the list
+    of its images for each platform, as official images do, or else in its labels. Raises
+    ConnectionError or ValueError if the registry does not answer that."""
+    registry, path = where(image)
+    base = f"{_server(registry)}/v2/{path}"
+    auth: dict[str, str] = {}
+    try:
+        manifest = await _json(open_web_api, f"{base}/manifests/{digest}", auth)
+        if entries := manifest.get("manifests"):
+            # Those of all platforms are of one version. Not the attestations, of no platform.
+            linux = [
+                e
+                for e in entries
+                if isinstance(e, dict) and (e.get("platform") or {}).get("os") == "linux"
+            ]
+            linux.sort(key=lambda e: e["platform"].get("architecture") != "amd64")
+            if not linux:
+                return ""
+            for notes in (linux[0].get("annotations"), manifest.get("annotations")):
+                if found := version_in(notes, image):
+                    return found
+            manifest = await _json(open_web_api, f"{base}/manifests/{linux[0]['digest']}", auth)
+        if found := version_in(manifest.get("annotations"), image):
+            return found
+        config = await _json(open_web_api, f"{base}/blobs/{manifest['config']['digest']}", auth)
+        return version_in((config.get("config") or {}).get("Labels"), image)
+    except CertificateError as exc:
+        raise ConnectionError(str(exc)) from exc
+    except (AttributeError, KeyError, TypeError) as exc:
+        raise ValueError(f"{registry} gave an answer that cannot be read.") from exc
+
+
+async def _json(open_web_api: Callable[..., Any], url: str, auth: dict[str, str]) -> dict[str, Any]:
+    """``auth``: the header with the anonymous token, once the registry wanted one. It is only for
+    the registry itself, and not for where it sends on to, such as the storage of its blobs."""
+    home = urlsplit(url).netloc
+    for _ in range(5):
+        at = urlsplit(url)
+        if at.scheme != "https" or not at.hostname:
+            raise ValueError("The registry sends elsewhere than to HTTPS.")
+        headers = {"Accept": f"{MANIFESTS}, */*"} | (auth if at.netloc == home else {})
+        async with open_web_api(at.hostname, port=at.port or 443, headers=headers) as api:
+            r = await api.request("GET", f"{at.path}?{at.query}" if at.query else at.path)
+        if r.status == 401 and at.netloc == home and not auth:
+            token = await _token(open_web_api, str(r.headers.get("www-authenticate", "")))
+            auth["Authorization"] = f"Bearer {token}"
+        elif r.status in _REDIRECTS:
+            url = urljoin(url, str(r.headers.get("location", "")))
+        elif not r.ok:
+            raise ValueError(f"The registry answered {r.status}.")
+        else:
+            found = r.json()
+            if not isinstance(found, dict):
+                raise ValueError("The registry gave an answer that cannot be read.")
+            return found
+    raise ValueError("The registry sends on too often.")
 
 
 async def _manifest(open_web_api: Callable[..., Any], url: str) -> Any:

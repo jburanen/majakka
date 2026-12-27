@@ -21,6 +21,7 @@ from majakka.core.plugins import Cell, Links
 from majakka.core.transport.base import CommandResult
 from majakka.core.transport.https import ApiResponse
 from majakka.plugins.docker import DockerPlugin, pages, registry
+from majakka.plugins.docker.changes import images_command, parse_images
 from majakka.plugins.docker.compose import Compose, ComposeError, split_image
 from majakka.plugins.docker.cves import Severity, parse_scan, scan_command
 from majakka.plugins.docker.envfile import HIDDEN, EnvFile, interpolate, mask_secrets, masked
@@ -39,6 +40,7 @@ from majakka.plugins.docker.state import (
 
 NOW = datetime(2026, 12, 22, tzinfo=UTC)
 REAL_DIGEST = registry.digest
+REAL_VERSION = registry.version
 
 
 @pytest.fixture(autouse=True)
@@ -48,7 +50,11 @@ def no_registry(monkeypatch: pytest.MonkeyPatch) -> None:
     async def digest(_open: Any, image: str) -> str:
         raise ValueError("no registry in tests")
 
+    async def version(_open: Any, image: str, digest: str) -> str:
+        raise ValueError("no registry in tests")
+
     monkeypatch.setattr(registry, "digest", digest)
+    monkeypatch.setattr(registry, "version", version)
 
 
 WEB = """# The web stack
@@ -493,6 +499,53 @@ def test_the_digest_of_a_tag_comes_from_a_head_request(client: TestClient) -> No
     assert again[1] == "HEAD" and again[3]["Authorization"] == "Bearer t0ken"
     with pytest.raises(ValueError, match="pinned"):
         client.portal.call(REAL_DIGEST, fake, f"nginx@{NGINX_DIGEST}")  # type: ignore[union-attr]
+
+
+class VersionRegistry(FakeRegistry):
+    """Has a list for each platform, an image, and its labels, which it keeps elsewhere."""
+
+    def __init__(self, notes: dict[str, str], labels: dict[str, str]) -> None:
+        super().__init__()
+        self.notes, self.labels = notes, labels
+
+    async def request(self, method: str, path: str, **kw: Any) -> ApiResponse:
+        if self.name == "cdn.example.com":
+            self.asked.append((self.name, method, path, self.headers))
+            return ApiResponse(200, "OK", json.dumps({"config": {"Labels": self.labels}}))
+        r = await super().request(method, path, **kw)
+        if r.status != 200 or self.name == "auth.docker.io":
+            return r
+        if "/blobs/" in path:
+            return ApiResponse(307, "Moved", "", {"location": "https://cdn.example.com/x?sig=1"})
+        if path.endswith("sha256:amd"):
+            return ApiResponse(200, "OK", json.dumps({"config": {"digest": "sha256:cfg"}}))
+        entries = [
+            {"digest": "sha256:proof", "platform": {"os": "unknown", "architecture": "unknown"}},
+            {"digest": "sha256:arm", "platform": {"os": "linux", "architecture": "arm64"}},
+            {
+                "digest": "sha256:amd",
+                "platform": {"os": "linux", "architecture": "amd64"},
+                "annotations": self.notes,
+            },
+        ]
+        return ApiResponse(200, "OK", json.dumps({"manifests": entries}))
+
+
+def test_the_version_of_an_image_comes_from_its_registry(client: TestClient) -> None:
+    def version(fake: FakeRegistry) -> str:
+        return client.portal.call(REAL_VERSION, fake, "nginx", NGINX_DIGEST)  # type: ignore[union-attr]
+
+    fake = VersionRegistry({registry.VERSION: "1.31.11"}, {})
+    assert version(fake) == "1.31.11"
+    assert len(fake.asked) == 3 and fake.asked[-1][2].endswith(f"/manifests/{NGINX_DIGEST}")
+    fake = VersionRegistry({}, {registry.VERSION: "2.0.1"})
+    assert version(fake) == "2.0.1"
+    # The token is not for the storage that the registry sends on to.
+    assert fake.asked[-1][0] == "cdn.example.com" and "Authorization" not in fake.asked[-1][3]
+    # None, the name of a branch, and the version of the Ubuntu below it.
+    of_ubuntu = {registry.VERSION: "24.04", "org.opencontainers.image.ref.name": "ubuntu"}
+    for labels in ({}, {registry.VERSION: "main"}, of_ubuntu):
+        assert version(VersionRegistry({}, labels)) == ""
 
 
 class MovingRegistry(FakeRegistry):
@@ -1553,9 +1606,37 @@ def test_version_changes_are_confirmed_first(
     mine = NGINX_DIGEST.removeprefix("sha256:")[:12]
     assert found["web"] == (f"1.25 ({mine})", f"1.25 ({'9' * 12})") and note == ""
     assert "web" not in changes("project", "restart", **WHERE)[0]  # it does not pull
+
+    # With what the images say is their version: the digests are not needed then.
+    async def version(_open: Any, image: str, digest: str) -> str:
+        return {other: "1.25.9", NGINX_DIGEST: "1.25.3"}.get(digest, "")
+
+    monkeypatch.setattr(registry, "version", version)
+    assert changes("project", "pull", **WHERE)[0]["web"] == ("1.25 (1.25.3)", "1.25 (1.25.9)")
+    # The label of the container comes before the registry. Of the same version, but built again.
+    mine_too = {**INSPECT[0]["Config"]["Labels"], registry.VERSION: "1.25.9"}  # type: ignore[index]
+    monkeypatch.setitem(INSPECT[0], "Id", "a" * 64)
+    monkeypatch.setitem(INSPECT[0]["Config"], "Labels", mine_too)  # type: ignore[arg-type]
+    assert changes("project", "pull", **WHERE)[0]["web"] == (
+        f"1.25 (1.25.9, {mine})",
+        f"1.25 (1.25.9, {'9' * 12})",
+    )
     # Nothing changes: start does not ask, and the others say so.
     monkeypatch.delitem(CONFIG["services"], "db")
     assert "toast" in _press_once(client, "project", "up", **WHERE)
     ask = _press_once(client, "project", "restart", **WHERE)["ask"]
     assert ask["changes"] == [] and "No version changes." in ask["text"]
     _settle(client)
+
+
+def test_versions_of_images_on_the_host() -> None:
+    names = ["postgres", "missing:1"]
+    assert "docker image inspect" in images_command(names)
+    out = (
+        '@@image postgres\n{"org.opencontainers.image.version":"19.0"}\n'
+        f'["postgres@{POSTGRES_DIGEST}"]\n\n@@image missing:1\n'
+    )
+    assert parse_images(out) == {
+        "postgres": ({"org.opencontainers.image.version": "19.0"}, POSTGRES_DIGEST)
+    }
+    assert parse_images("@@image x\nnull\nnull\n") == {"x": ({}, "")}

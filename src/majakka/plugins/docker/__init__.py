@@ -49,7 +49,7 @@ from majakka.core.plugins import (
 )
 
 from . import daemon, pages, registry, relocate
-from .changes import Changes, compare
+from .changes import Changes, Image, compare, images_command, parse_images, versions
 from .compose import Compose, ComposeError, check_project_name, join_image, split_image
 from .cves import (
     SCAN_TIMEOUT,
@@ -94,7 +94,8 @@ ICON = (
 )
 MAX_WRITE = 96 * 1024  # bytes: a file goes to the host inside the command, which has a limit
 MAX_OUTPUT = 20_000
-COMPARE_TIMEOUT = 22  # seconds, to see what changes before asking: a button has 30 in all
+COMPARE_TIMEOUT = 20  # seconds, to see what changes before asking: a button has 30 in all
+VERSIONS_TIMEOUT = 7  # seconds after that, for the versions: without them, there are digests
 REGISTRY_TIMEOUT = 8
 RESTART_TIMEOUT = 600  # seconds: Docker first stops every container
 SCHEDULER_SECONDS = 60  # how often to look for hosts whose scan for CVEs is due
@@ -192,7 +193,7 @@ class DockerPlugin(Plugin):
         short_name="docker",
         long_name="Docker",
         icon=ICON,
-        version="0.1.23",
+        version="0.1.24",
         author="Majakka contributors",
         capabilities=[Capability.CONTAINERS],
         source_url="https://github.com/jburanen/majakka/tree/main/src/majakka/plugins/docker",
@@ -656,6 +657,8 @@ class DockerPlugin(Plugin):
         # The digest of each tag in its registry, by registry.ref(); "" if it could not be had.
         self._digests: dict[str, tuple[str, datetime]] = {}
         self._asking: dict[str, asyncio.Task[None]] = {}
+        # What an image says is its version, by its repository and digest: that never changes.
+        self._versions: dict[str, str] = {}
         self._sudo: dict[str, bool] = {}  # host id -> docker needs sudo there
         self._locks: dict[str, asyncio.Lock] = {}
         self._errors: dict[str, str] = {}  # host id -> why it could not be read
@@ -1231,6 +1234,44 @@ class DockerPlugin(Plugin):
         self._digests[key] = (digest, datetime.now(UTC))
         return digest
 
+    async def _version_of(self, image: str, digest: str) -> str:
+        """What the image with this digest says is its version, or "" if that is not known."""
+        key = f"{'/'.join(registry.where(image))}@{digest}"
+        if key not in self._versions:
+            try:
+                self._versions[key] = await registry.version(
+                    self.ctx.transports.open_web_api, image, digest
+                )
+            except (ConnectionError, OSError, TimeoutError, ValueError) as exc:
+                self.ctx.logger.info("docker.no_version", image=key, error=_text(exc))
+                return ""
+        return self._versions[key]
+
+    async def _find_versions(self, host: Host, found: list[Changes]) -> None:
+        """Fill in the versions of the images that change, as far as they are known in time."""
+        images = [i for c in found for i in c.images]
+        if not images:
+            return
+        there: dict[str, tuple[dict[str, Any], str]] = {}
+        few = asyncio.Semaphore(6)
+
+        async def on_host(name: str) -> tuple[dict[str, Any], str] | None:
+            return there.get(name)
+
+        async def one(image: Image) -> None:
+            async with few:
+                await versions(image, on_host, self._fresh_digest, self._version_of)
+
+        try:
+            async with asyncio.timeout(VERSIONS_TIMEOUT):
+                if names := sorted({i.name for i in images if i.on_host}):
+                    async with self._connect(host) as t:
+                        result = await self._run(t, host, images_command(names))
+                    there = parse_images(result.stdout)
+                await asyncio.gather(*map(one, images))
+        except Exception as exc:  # noqa: BLE001 - then the digests have to do
+            self.ctx.logger.info("docker.no_versions", host=host.id, error=_text(exc))
+
     async def _question(
         self, action: str, host: Host, project: Project | None = None, text: str = ""
     ) -> Question | None:
@@ -1262,6 +1303,7 @@ class DockerPlugin(Plugin):
             while isinstance(exc, ExceptionGroup):
                 exc = exc.exceptions[0]
             problem = _text(exc)
+        await self._find_versions(host, list(done.values()))
         found = [(p, done.get(p.path) or Changes(error=problem)) for p in chosen]
         return pages.question(action, host, found, text)
 

@@ -176,9 +176,15 @@ the services whose version changes, from the old one to the new one:
 
 - another tag or image in the compose file than the one that runs, such as `1.25` to `1.27`;
 - the same tag, but another image: a newer one that is already on the host or, when pulling, in the registry. The
-  start of the digest tells them apart, such as `latest (3f2a91c0b7de)`;
+  version tells them apart, such as `latest (1.31.10)` to `latest (1.31.11)`, or the start of the digest if the
+  version is not known or did not change, such as `latest (3f2a91c0b7de)`;
 - a service that builds its image: `new build`;
 - a service of the file that is not deployed yet.
+
+The version is what the publisher put in the image (`org.opencontainers.image.version`). Many do, but not all. For
+the image that runs, it comes from its container, and for a new one from the host or the registry. Reading it from
+the registry can count as a pull at Docker Hub, so the plugin only does so for images that are about to change, and
+remembers it until Majakka restarts. Images that are built on the host show no version.
 
 Below the table is what could not be checked, such as a private registry. Start asks only if a version changes, or
 if the project builds its images. Workflows and the API do not ask.

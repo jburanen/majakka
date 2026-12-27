@@ -3,6 +3,9 @@ containers run now, next to what they would run after it."""
 
 from __future__ import annotations
 
+import json
+import re
+import shlex
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
@@ -14,27 +17,104 @@ from .compose import split_image
 from .state import Container, HostState, Project, ProjectView
 
 NEW_BUILD = "new build"
+_FULL = re.compile(r"v?\d+\.\d+\.\d+")  # a tag that says all of the version
+
+
+@dataclass(slots=True)
+class Image:
+    """An image that runs, or that would run."""
+
+    name: str
+    digest: str = ""
+    labels: dict[str, Any] = field(default_factory=dict)
+    on_host: bool = False  # Docker uses the one on the host, if it is there, and pulls none
+    version: str = ""  # what it says itself, see versions()
+
+    def text(self, tag: bool, digest: bool) -> str:
+        """Such as "latest (1.27.3)". ``tag``: only that, and not the whole name. ``digest``: add
+        the start of it, too."""
+        _repo, own, pinned = split_image(self.name)
+        name = (own or ("" if pinned else "latest")) if tag else self.name
+        more = [self.version] if self.version and not _says(own, self.version) else []
+        if (digest or not name) and (known := self.digest or pinned):
+            more.append(_short(known))
+        return f"{name} ({', '.join(more)})" if name and more else name or ", ".join(more)
+
+
+@dataclass(slots=True)
+class Pair:
+    service: str
+    before: Image
+    after: Image
+
+    def change(self) -> Change:
+        moved = registry.where(self.before.name) != registry.where(self.after.name)
+        same = _same(self.before.name, self.after.name)
+
+        def text(image: Image, digest: bool) -> str:
+            return image.text(not moved, digest)
+
+        # The digest only tells apart what has the same tag, and no version that differs.
+        old = text(self.before, same and not self.before.version)
+        new = text(self.after, same and not self.after.version)
+        if old == new:
+            old, new = text(self.before, True), text(self.after, True)
+        if same and not self.after.digest and not self.after.version:
+            new = f"{new} (newer image)"
+        detail = "" if moved else _repo(self.after.name)
+        return Change(name=self.service, detail=detail, before=old, after=new)
 
 
 @dataclass(slots=True)
 class Changes:
-    found: list[Change] = field(default_factory=list)
+    rows: list[Change | Pair] = field(default_factory=list)
     unknown: list[str] = field(default_factory=list)  # services of which it could not be seen
     error: str = ""  # why nothing could be compared
     deployed: bool = False  # it has containers now
+
+    @property
+    def found(self) -> list[Change]:
+        """Each once: containers of one service usually change in the same way."""
+        found = [r.change() if isinstance(r, Pair) else r for r in self.rows]
+        return [c for i, c in enumerate(found) if c not in found[:i]]
+
+    @property
+    def images(self) -> list[Image]:
+        return [i for r in self.rows if isinstance(r, Pair) for i in (r.before, r.after)]
+
+
+async def versions(
+    image: Image,
+    on_host: Callable[[str], Awaitable[tuple[dict[str, Any], str] | None]],
+    remote: Callable[[str], Awaitable[str | None]],
+    version: Callable[[str, str], Awaitable[str]],
+) -> None:
+    """Fill in what is not known of an image yet. ``on_host``: the labels and the digest of an
+    image that Docker has there, or None. ``remote``: as for compare(). ``version``: what the
+    image with this digest says in its registry."""
+    if image.on_host and (there := await on_host(image.name)):
+        image.labels, image.digest = there
+    elif not image.digest:
+        pinned = split_image(image.name)[2]
+        if pinned or not _FULL.match(split_image(image.name)[1]):
+            image.digest = pinned or await remote(image.name) or ""
+    if _FULL.match(split_image(image.name)[1]):
+        return
+    image.version = registry.version_in(image.labels, image.name)
+    if not image.version and image.digest:
+        image.version = await version(image.name, image.digest)
+
+
+def _says(tag: str, version: str) -> bool:
+    return tag.removeprefix("v") == version.removeprefix("v")
 
 
 def _short(digest: str) -> str:
     return digest.removeprefix("sha256:")[:12]
 
 
-def _version(image: str, digest: str = "") -> str:
-    """Its tag, and the start of its digest if that is known: "latest (3f2a91c0b7de)"."""
-    _repo, tag, pinned = split_image(image)
-    digest = pinned or digest
-    if not tag and pinned:
-        return _short(pinned)
-    return f"{tag or 'latest'} ({_short(digest)})" if digest else tag or "latest"
+def _tag(image: str) -> str:
+    return Image(image).text(True, False)
 
 
 def _same(one: str, other: str) -> bool:
@@ -81,63 +161,88 @@ async def compare(
         image = str(wanted.get("image") or "")
         running = [c for c in containers if c.service == name]
         if not running:
-            after = _version(image) if image else NEW_BUILD
-            result.found.append(
+            after = _tag(image) if image and not built else NEW_BUILD
+            result.rows.append(
                 Change(name=name, detail=_repo(image), before="not deployed", after=after)
             )
             continue
         pulls = not built and (pull or wanted.get("pull_policy") == "always")
-        seen: set[tuple[str, str]] = set()
         for c in running:
-            change = None
             if built:
-                before = _version(c.image) if image else "current build"
-                tag = _version(image) if image else ""
-                after = f"{tag} ({NEW_BUILD})" if tag else NEW_BUILD
-                change = Change(name=name, detail=_repo(image), before=before, after=after)
-            elif image and not _same(c.image, image):
-                moved = registry.where(c.image) != registry.where(image)
-                change = Change(
-                    name=name,
-                    detail="" if moved else _repo(image),
-                    before=c.image if moved else _version(c.image),
-                    after=image if moved else _version(image),
+                before = _tag(c.image) if image else "current build"
+                after = f"{_tag(image)} ({NEW_BUILD})" if image else NEW_BUILD
+                result.rows.append(
+                    Change(name=name, detail=_repo(image), before=before, after=after)
                 )
-            elif image:
-                change = await _same_tag(name, image, c, pulls, remote, result)
-            if change and (change.before, change.after) not in seen:
-                seen.add((change.before, change.after))
-                result.found.append(change)
+                continue
+            if not image:
+                continue
+            old = Image(c.image, _digest_of(c), _labels_of(view, c))
+            new = Image(image, on_host=not pulls)
+            if _same(c.image, image) and not await _same_tag(name, old, new, c, remote, result):
+                continue
+            result.rows.append(Pair(name, old, new))
     return result
 
 
 async def _same_tag(
     name: str,
-    image: str,
+    old: Image,
+    new: Image,
     c: Container,
-    pulls: bool,
     remote: Callable[[str], Awaitable[str | None]],
     result: Changes,
-) -> Change | None:
-    """The tag stays, but may be another image: one that is on the host already, or in the
-    registry."""
-    mine = _digest_of(c)
-    before = _version(image, mine)
-    if pulls and registry.ref(image) is not None:
-        now = await remote(image)
-        if now is not None and mine:
-            if registry.same_image(image, c.digests, now):
-                return None
-            return Change(name=name, detail=_repo(image), before=before, after=_version(image, now))
+) -> bool:
+    """Whether the tag, which stays, is another image now: one that is on the host already, or in
+    the registry."""
+    if not new.on_host and registry.ref(new.name) is not None:
+        now = await remote(new.name)
+        if now is not None and old.digest:
+            new.digest = now
+            return not registry.same_image(new.name, c.digests, now)
         if not c.outdated:
             if name not in result.unknown:
                 result.unknown.append(name)
-            return None
-    if c.outdated:
-        after = f"{_version(image)} (newer image)"
-        return Change(name=name, detail=_repo(image), before=before, after=after)
-    return None
+            return False
+    new.on_host = True
+    return c.outdated
+
+
+def _labels_of(view: ProjectView, container: Container) -> dict[str, Any]:
+    """Of the container, which has those of its image."""
+    for c in view.containers:
+        if str(c.get("Id", "")).startswith(container.id):
+            return dict((c.get("Config") or {}).get("Labels") or {})
+    return {}
 
 
 def _repo(image: str) -> str:
     return split_image(image)[0] if image else ""
+
+
+def images_command(names: list[str]) -> str:
+    """What Docker has of these images on the host. It says nothing of those that it has not."""
+    return "; ".join(
+        f"echo {shlex.quote(f'@@image {n}')}; docker image inspect --format "
+        f"'{{{{json .Config.Labels}}}}{{{{println}}}}{{{{json .RepoDigests}}}}' {shlex.quote(n)} "
+        "2>/dev/null"
+        for n in names
+    )
+
+
+def parse_images(text: str) -> dict[str, tuple[dict[str, Any], str]]:
+    """The labels and the digest of each, by its name."""
+    found = {}
+    for part in text.split("@@image ")[1:]:
+        name, *lines = part.splitlines()
+        try:
+            labels, digests = (json.loads(line) for line in lines[:2])
+        except ValueError:  # it is not there
+            continue
+        mine = [
+            d
+            for repo, _, d in (str(x).rpartition("@") for x in digests or [])
+            if repo and registry.where(repo) == registry.where(name)
+        ]
+        found[name] = (labels or {}, mine[0] if mine else "")
+    return found
