@@ -1,0 +1,400 @@
+"""The variables that restic gets on a host, taken from where its backups get them, and the
+commands in its crontabs.
+
+A program for awk reads the service, the crontab line, the script or the profile of root that sets
+them, and the files that those load. It runs none of them. It works on the host, as root, each time
+that restic is needed: Majakka itself only ever learns the names of the variables, not the values.
+Only files that belong to root, and that nobody else may change, are read: what is in them decides
+what restic does as root.
+"""
+
+from __future__ import annotations
+
+import re
+import shlex
+
+from pydantic import BaseModel, Field
+
+_SOURCE = re.compile(
+    r"unit [A-Za-z0-9][A-Za-z0-9:_.@\\-]{0,200}\.service"
+    r"|cron /[^\s\x00-\x1f\x7f]{1,300} [1-9][0-9]{0,2}"
+    r"|script /[^\s\x00-\x1f\x7f]{1,300}"
+    r"|login"
+)
+_NAME = re.compile(r"\??[A-Z][A-Z0-9_]{1,80}")
+_REPOSITORY = {"RESTIC_REPOSITORY", "RESTIC_REPOSITORY_FILE"}
+
+# Without a single quote, as it is between those in the shell. For mawk, gawk and busybox.
+_AWK = r"""
+function sq(s,  p, n, i, r) {
+  n = split(s, p, /\047/); r = p[1]
+  for (i = 2; i <= n; i++) r = r "\047\\\047\047" p[i]
+  return "\047" r "\047"
+}
+function first(c,  l) { l = ""; c | getline l; close(c); return l }
+function slurp(f,  l, t) {
+  if (f !~ /^\// || files++ > 300) return ""
+  t = " -maxdepth 0 -type f -user 0 ! -perm -020 ! -perm -002 -size -256 2>/dev/null"
+  if (first("find -L " sq(f) t) == "") return ""
+  t = ""
+  while ((getline l < f) > 0) t = t l "\n"
+  close(f)
+  return t
+}
+function put(n, v, b) { val[n] = v; bad[n] = b }
+function look(n) {
+  X = ""; XB = 0
+  if (n in val) { X = val[n]; XB = bad[n] }
+  else if (n == "HOME") X = home
+  else if (n == "USER" || n == "LOGNAME") X = "root"
+  else XB = 1
+}
+# Only what is as good as a constant. Anything else would have to be run.
+function command(s) {
+  X = ""; XB = 0
+  gsub(/^[ \t]+|[ \t]+$/, "", s)
+  if (s == "hostname" || s == "uname -n" || s == "hostname -s") {
+    X = first(s " 2>/dev/null"); return
+  }
+  if (s ~ /^(cat[ \t]+|<[ \t]*)["\047]?\/[^ \t"\047$`|;&<>()*?]+["\047]?$/) {
+    sub(/^(cat|<)[ \t]*/, "", s); gsub(/["\047]/, "", s)
+    X = slurp(s); sub(/\n+$/, "", X)
+    if (X == "") XB = 1
+    return
+  }
+  XB = 1
+}
+# What starts with a dollar sign or a backquote at i: sets X, and XB if it is not known.
+function expand(t, i,  c, j, n, s) {
+  X = ""; XB = 0; n = length(t)
+  if (substr(t, i, 1) == "`") {
+    j = index(substr(t, i + 1), "`")
+    if (!j) { XB = 1; return n + 1 }
+    command(substr(t, i + 1, j - 1)); return i + j + 1
+  }
+  c = substr(t, i + 1, 1)
+  if (c == "(") {
+    s = 0
+    for (j = i + 1; j <= n; j++) {
+      c = substr(t, j, 1)
+      if (c == "(") s++
+      else if (c == ")" && --s == 0) break
+    }
+    command(substr(t, i + 2, j - i - 2)); return j + 1
+  }
+  if (c == "{") {
+    j = index(substr(t, i), "}")
+    if (!j) { XB = 1; return n + 1 }
+    s = substr(t, i + 2, j - 3)
+    if (s ~ /^[A-Za-z_][A-Za-z0-9_]*$/) look(s); else XB = 1
+    return i + j
+  }
+  if (c ~ /[A-Za-z_]/) {
+    match(substr(t, i + 1, 200), /^[A-Za-z0-9_]+/); s = substr(t, i + 1, RLENGTH)
+    j = i + 1 + RLENGTH; look(s); return j
+  }
+  if (c ~ /[0-9?#@*$!-]/) { XB = 1; return i + 2 }
+  X = "$"; return i + 1
+}
+function assign(w, b,  j) {
+  if (w !~ /^[A-Za-z_][A-Za-z0-9_]*=/) return 0
+  j = index(w, "="); put(substr(w, 1, j - 1), substr(w, j + 1), b); return 1
+}
+function path(w) {
+  if (w ~ /^\//) return w
+  if (w ~ /^\.\// && cwd != "") return cwd substr(w, 2)
+  return ""
+}
+function option(W, B, j, k,  w, v, b, e, n) {
+  w = W[j]; e = index(w, "=")
+  if (w ~ /^--/ && e) { v = substr(w, e + 1); b = B[j]; w = substr(w, 1, e - 1) }
+  else if (w ~ /^-[rp]./) { v = substr(w, 3); b = B[j]; w = substr(w, 1, 2) }
+  else if (j < k) { v = W[j + 1]; b = B[j + 1] }
+  else return
+  if (w == "-r" || w == "--repo") n = "REPOSITORY"
+  else if (w == "-p" || w == "--password-file") n = "PASSWORD_FILE"
+  else if (w ~ /^--(repository-file|password-command|cacert|key-hint)$/) {
+    n = toupper(substr(w, 3)); gsub(/-/, "_", n)
+  } else n = ""
+  if (n != "") put("RESTIC_" n, v, b)
+}
+# One command: only those that set variables, load a file, or make the backup matter.
+function statement(W, B, k, d,  i, j, r, m, c, t) {
+  i = 1
+  while (i <= k && W[i] ~ /^(then|do|else|if|elif|while|until|time|!|\{)$/) i++
+  if (i > k) return
+  r = m = 0
+  for (j = i; j <= k; j++) {
+    if (!r && W[j] ~ /(^|\/)restic$/) r = j
+    else if (r && W[j] == "backup") m = 1
+  }
+  if (r) {
+    if (!m) return
+    for (j = i; j < r; j++) assign(W[j], B[j])
+    for (j = r + 1; j <= k; j++) option(W, B, j, k)
+    done = 1; return
+  }
+  for (j = i; j <= k && W[j] ~ /^[A-Za-z_][A-Za-z0-9_]*=/; j++);
+  c = j > k ? "" : W[j]
+  if (c == "" || c ~ /^(export|declare|typeset|readonly|local)$/) {
+    for (j = i; j <= k; j++) assign(W[j], B[j])
+    return
+  }
+  if (c == "cd") { cwd = W[j + 1] ~ /^\// ? W[j + 1] : ""; sub(/\/+$/, "", cwd); return }
+  if (d > 4) return
+  if (c == "." || c == "source") { shell(slurp(path(W[j + 1])), d + 1); return }
+  for (r = j; r <= k && !done; r++) {
+    if (r > j && W[r - 1] == "-c" && W[r] ~ /restic/) { shell(W[r], d + 1); continue }
+    if (path(W[r]) == "") continue
+    t = slurp(path(W[r]))
+    if (t !~ /restic|RESTIC/) continue
+    if (t !~ /^#![^\n]*sh/ && !(r > j && W[r - 1] ~ /(^|\/)(ba|da|z|k)?sh$/)) continue
+    for (m = i; m < j; m++) assign(W[m], B[m])
+    shell(t, d + 1)
+  }
+}
+# The words of a script, up to the first backup in it. plain: only a list of variables.
+function shell(t, d, plain,  i, n, c, x, j, w, h, b, k, W, B) {
+  n = length(t); i = 1; k = h = b = 0; w = ""
+  while (i <= n && !done) {
+    c = substr(t, i, 1)
+    if (c == "\\") {
+      x = substr(t, i + 1, 1)
+      if (x != "\n") { w = w x; h = 1 }
+      i += 2
+    } else if (c == "\047") {
+      j = index(substr(t, i + 1), "\047")
+      if (!j) return
+      w = w substr(t, i + 1, j - 1); h = 1; i += j + 1
+    } else if (c == "\"") {
+      h = 1; i++
+      while (i <= n && (c = substr(t, i, 1)) != "\"") {
+        if (c == "\\") {
+          x = substr(t, i + 1, 1)
+          if (x != "\n") w = w (index("\"\\$`", x) ? "" : c) x
+          i += 2
+        } else if (!plain && (c == "$" || c == "`")) { i = expand(t, i); w = w X; if (XB) b = 1 }
+        else { w = w c; i++ }
+      }
+      i++
+    } else if (!plain && (c == "$" || c == "`")) { i = expand(t, i); w = w X; h = 1; if (XB) b = 1 }
+    else if (!plain && c == "#" && !h) {
+      j = index(substr(t, i), "\n")
+      if (!j) break
+      i += j - 1
+    } else if (c == " " || c == "\t" || c == "\n" || (!plain && index(";&|()", c))) {
+      if (h) { W[++k] = w; B[k] = b; w = ""; h = b = 0 }
+      if (c != " " && c != "\t") { statement(W, B, k, d); k = 0 }
+      i++
+    } else if (!plain && c == "~" && (!h || w ~ /^[A-Za-z_][A-Za-z0-9_]*=$/) && \
+               substr(t, i + 1, 1) ~ /^[\/ \t\n]?$/) {
+      w = w home; h = 1; i++
+    } else { w = w c; h = 1; i++ }
+  }
+  if (done) return
+  if (h) { W[++k] = w; B[k] = b }
+  statement(W, B, k, d)
+}
+# A line of a crontab, or of a file for systemd or PAM: the value goes on to its end.
+function line(l,  j, n, v, q) {
+  if (l !~ /^[ \t]*(export[ \t]+)?[A-Za-z_][A-Za-z0-9_]*[ \t]*=/) return 0
+  j = index(l, "="); n = substr(l, 1, j - 1); v = substr(l, j + 1)
+  sub(/^[ \t]*(export[ \t]+)?/, "", n); sub(/[ \t]+$/, "", n)
+  gsub(/^[ \t]+|[ \t\r]+$/, "", v); q = substr(v, 1, 1)
+  if ((q == "\"" || q == "\047") && length(v) > 1 && substr(v, length(v)) == q)
+    v = substr(v, 2, length(v) - 2)
+  put(n, v, 0); return 1
+}
+function lines(t,  L, n, i) { n = split(t, L, /\n/); for (i = 1; i <= n; i++) line(L[i]) }
+function unit(u,  c, l, t, E, n, i) {
+  c = "systemctl show -p Environment --value -- " sq(u) " 2>/dev/null"
+  while ((c | getline l) > 0) shell(l, 9, 1)
+  close(c)
+  c = "systemctl show -p EnvironmentFiles --value -- " sq(u) " 2>/dev/null"; n = 0
+  while ((c | getline l) > 0) if (sub(/ \(ignore_errors=(yes|no)\)$/, "", l)) E[++n] = l
+  close(c)
+  for (i = 1; i <= n; i++) lines(slurp(E[i]))
+  c = "systemctl cat -- " sq(u) " 2>/dev/null"; n = 0; t = ""
+  while ((c | getline l) > 0) {
+    if (l ~ /\\$/) { t = t substr(l, 1, length(l) - 1) " "; continue }
+    l = t l; t = ""
+    if (l !~ /^ExecStart[ \t]*=/) continue
+    sub(/^ExecStart[ \t]*=[ \t]*[-@:+!|]*/, "", l)
+    if (l == "") n = 0; else E[++n] = l
+  }
+  close(c)
+  for (i = 1; i <= n && !done; i++) shell(E[i], 0)
+}
+# The command of a crontab line. Those outside of the spool have the user before it.
+function after(f, l,  m, k) {
+  m = (l ~ /^@/ ? 1 : 5) + (f ~ /\/spool\/cron\// ? 0 : 1)
+  for (k = 0; k < m; k++) sub(/^[^ \t]+[ \t]+/, "", l)
+  return l
+}
+# How long the word is that a command starts with, with its quotes.
+function span(s,  n, i, c, q, p) {
+  n = length(s); q = ""; p = 0
+  for (i = 1; i <= n; i++) {
+    c = substr(s, i, 1)
+    if (q != "\047" && c == "\\") i++
+    else if (q != "") { if (c == q) q = "" }
+    else if (c == "\"" || c == "\047" || c == "`") q = c
+    else if (c == "(" && (p || substr(s, i - 1, 1) == "$")) p++
+    else if (c == ")" && p) p--
+    else if (!p && index(" \t;&|()<>", c)) break
+  }
+  return i - 1 > n ? n : i - 1
+}
+# A command without the secrets in it. Rather too much is left out than too little.
+function mask(s,  out, n, w, u, c, q, start, said, hide, name, old, last) {
+  out = last = ""; start = 1; said = hide = 0
+  while (s != "") {
+    n = span(s)
+    if (!n) {
+      if (substr(s, 1, 3) == "<<<") { out = out "<<<"; s = substr(s, 4); hide = 1; continue }
+      c = substr(s, 1, 1); out = out c; s = substr(s, 2)
+      if (index(";&|()", c)) { start = 1; said = hide = 0 }
+      continue
+    }
+    w = substr(s, 1, n); s = substr(s, n + 1); u = w; gsub(/["\047\\]/, "", u); q = substr(w, 1, 1)
+    if (hide == 1 || said || (hide == 2 && u ~ /:/)) { out = out "***"; hide = 0; continue }
+    hide = 0; old = last; last = u
+    if (old == "-c" && u ~ /[ \t]/) {
+      # A command of its own.
+    } else if (u ~ /^[A-Za-z_][A-Za-z0-9_]*=/) {
+      name = substr(u, 1, index(u, "=") - 1)
+      if (name !~ /(_FILE|_DIR|_REPOSITORY)$/ && name !~ /^(PATH|HOME|SHELL|LANG|LC_ALL|TZ)$/) {
+        out = out name "=***"; continue
+      }
+    } else if (start) {
+      start = 0
+      if (u ~ /(^|\/)(echo|printf)$/) said = 1
+    }
+    if (u ~ /^-p./) { out = out "-p***"; continue }
+    if (u ~ /^-/ && tolower(u) ~ /^--?[a-z0-9-]*(pass|secret|token|key|auth|header|user|cred)/ && \
+        u !~ /^-[^=]*-(file|hint)(=|$)/) {
+      n = index(u, "=")
+      if (n) { out = out substr(u, 1, n) "***"; continue }
+      hide = 1
+    } else if (u == "-H") hide = 1
+    else if (u == "-u") hide = 2
+    if ((q == "\"" || q == "\047") && substr(w, length(w)) == q && u ~ /[ \t]/)
+      w = q mask(substr(w, 2, length(w) - 2)) q
+    else if (w ~ /[$`].*[ \t]/ && tolower(w) ~ /echo|printf|pass|secret|token|key/) w = "***"
+    gsub(/:\/\/[^ \t]*@/, "://***@", w)
+    if (w ~ /:\/\//) sub(/\?.*/, "?***", w)
+    out = out w
+  }
+  return out
+}
+# For Majakka: the file, when, 1 if it makes a backup, and the command. Also of other users.
+function crontab(f,  l, F, n, when, b) {
+  while ((getline l < f) > 0) {
+    sub(/^[ \t]+/, "", l); n = split(l, F, /[ \t]+/)
+    if (l !~ /restic/) continue
+    if (F[1] ~ /^@[a-z]+$/) when = F[1]
+    else if (F[1] ~ /^[0-9*]/ && n > 5) when = F[1] " " F[2] " " F[3] " " F[4] " " F[5]
+    else continue
+    b = l ~ /backup/ || l !~ /forget|prune|check|unlock/
+    l = mask(after(f, l)); gsub(/[\t\r]/, " ", l)
+    print f "\t" when "\t" b "\t" substr(l, 1, 500)
+  }
+}
+# Each line for restic is a source of its own: "want" is its number, or 0 to show all.
+function cron(f, want,  L, n, i, l, c, k, m, V, G) {
+  n = split(slurp(f), L, /\n/); c = 0
+  for (i = 1; i <= n; i++) {
+    l = L[i]; sub(/^[ \t]+/, "", l)
+    if (l ~ /^#/ || (l !~ /^[0-9*@]/ && line(l))) continue
+    if (l !~ /restic/ || (l !~ /backup/ && l ~ /forget|prune|check|unlock/)) continue
+    l = after(f, l)
+    if (++c != want && want) continue
+    gsub(/\\%/, "%", l)
+    split("", V); split("", G)
+    for (k in val) { V[k] = val[k]; G[k] = bad[k] }
+    cwd = home; done = 0; shell(l, 0)
+    if (want) return
+    print "@@env cron " f " " c; show()
+    split("", val); split("", bad)
+    for (k in V) { val[k] = V[k]; bad[k] = G[k] }
+  }
+}
+function show(  n) {
+  for (n in val) {
+    if (n !~ /^(RESTIC|AWS|B2|AZURE|GOOGLE|OS|ST|RCLONE)_[A-Z0-9_]+$/) continue
+    if (names) print (bad[n] ? "?" : "") n
+    else if (!bad[n]) print "export " n "=" sq(val[n])
+  }
+}
+BEGIN {
+  if (ARGV[3] == "crontab") { crontab(ARGV[4]); exit }
+  names = ARGV[1] == "names"; home = ARGV[2]; kind = ARGV[3]; cwd = home
+  if (kind == "cron") { cron(ARGV[4], ARGV[5] + 0); if (!names) show(); exit }
+  if (kind == "unit") unit(ARGV[4])
+  else if (kind == "script") shell(slurp(ARGV[4]), 0)
+  else for (i = 4; i < ARGC; i++) {
+    if (ARGV[i] ~ /\/environment$/) lines(slurp(ARGV[i]))
+    else { t = slurp(ARGV[i]); done = 0; if (t ~ /restic|RESTIC/) shell(t, 0) }
+  }
+  if (names) print "@@env " kind (kind == "login" ? "" : " " ARGV[4])
+  show(); exit
+}
+"""
+
+# live names|values <source>: the names to show to Majakka, or lines for the shell with the values.
+# live names crontab <file>: the lines for restic in it.
+DEFINE = (
+    "HOME=~root; export HOME; live() { m=$1; shift; "
+    '[ "$1" != login ] || set -- login /etc/environment /etc/profile /etc/profile.d/*.sh '
+    '"$HOME/.profile" "$HOME/.bash_profile" "$HOME/.bash_login" "$HOME/.bashrc" '
+    '"$HOME/.zshenv" "$HOME/.zshrc"; '
+    f'awk \'{_AWK}\' "$m" "$HOME" "$@" 2>/dev/null; }}; '
+)
+
+
+class Source(BaseModel):
+    """Something on the host that sets variables for restic."""
+
+    id: str  # "unit <service>", "cron <file> <number of the line>", "script <file>" or "login"
+    names: list[str] = Field(default_factory=list)
+    unknown: list[str] = Field(default_factory=list)  # only running it would tell their values
+
+    @property
+    def usable(self) -> bool:
+        return bool(_REPOSITORY & set(self.names))
+
+    @property
+    def label(self) -> str:
+        return label(self.id)
+
+
+def label(source: str) -> str:
+    kind, _, rest = source.partition(" ")
+    if kind == "cron":
+        file, _, number = rest.rpartition(" ")
+        return f"{file}, restic line {number}"
+    return rest or "The login profile of root"
+
+
+def is_source(text: str) -> bool:
+    return _SOURCE.fullmatch(text) is not None
+
+
+def source(id_: str, lines: list[str]) -> Source | None:
+    """From what ``live names`` printed."""
+    if not is_source(id_):
+        return None
+    found = sorted({x for x in lines if _NAME.fullmatch(x)})
+    return Source(
+        id=id_,
+        names=[x for x in found if x[0] != "?"],
+        unknown=[x[1:] for x in found if x[0] == "?"],
+    )
+
+
+def load(source: str) -> str:
+    """Shell commands that set the variables. The values stay in that shell: they are not in the
+    arguments of a program, where other users of the host could see them."""
+    if not is_source(source):
+        raise ValueError("not a source of variables")
+    return f'{DEFINE}v=$(live values {shlex.join(source.split(" "))}); eval "$v"; unset v; '

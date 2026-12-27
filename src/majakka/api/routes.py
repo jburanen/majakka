@@ -24,6 +24,7 @@ from majakka.core.inventory import (
     HostError,
     HostNotFoundError,
     HostSpec,
+    TagChange,
 )
 from majakka.core.jobs import JobKind
 from majakka.core.logbook import ActivityLog, AuditLog
@@ -277,6 +278,16 @@ async def create_host(spec: HostSpec, rt: RuntimeDep) -> HostInfo:
     """Define a host. Without an ``id``, one is made from the name."""
     try:
         return _info(rt, await rt.inventory.create(spec))
+    except HostError as exc:
+        raise _host_failure(exc) from exc
+
+
+@router.post("/hosts/tags")
+async def change_tags(change: TagChange, rt: RuntimeDep) -> list[HostInfo]:
+    """Add tags to several hosts, or remove them. If one of the hosts cannot be changed, none is.
+    Returns the hosts whose tags changed."""
+    try:
+        return [_info(rt, h) for h in await rt.inventory.change_tags(change)]
     except HostError as exc:
         raise _host_failure(exc) from exc
 

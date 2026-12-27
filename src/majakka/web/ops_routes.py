@@ -69,6 +69,10 @@ async def hosts(request: Request, principal: Reader) -> Response:
         hosts=found,
         favorites=favorites,
         is_own=inventory.is_own,
+        own_tags=sorted(
+            {g for h in found if inventory.is_own(h.id) for g in h.tags}, key=str.lower
+        ),
+        any_own=any(inventory.is_own(h.id) for h in found),
         has_sources=inventory.has_sources(),
         os_label=inventory.os_types.label,
         os_logo=inventory.os_logo,

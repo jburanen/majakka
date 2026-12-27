@@ -52,6 +52,16 @@ from .state import (
     snapshots_command,
 )
 
+# The gopher of restic, simplified: its face, ears and striped cap.
+_ICON = (
+    '<g stroke-width="1.4"><path d="M7.3 6.3C4.7 7.8 3.5 10.3 3.5 13.5c0 5 3.3 8 8.5 8'
+    "s8.5-3 8.5-8c0-3.2-1.2-5.7-3.8-7.2M7.3 6.5C7.3.8 16.7.8 16.7 6.5zM12 2.3v4"
+    'M4.5 9.2C1.3 8.5 2 4.3 5.9 6.1M19.5 9.2C22.7 8.5 22 4.3 18.1 6.1"/>'
+    '<circle cx="8.4" cy="12.3" r="3"/><circle cx="15.6" cy="12.3" r="3"/>'
+    '<path d="M11.2 17h1.6"/></g>'
+    '<g fill="currentColor" stroke="none"><circle cx="9.3" cy="12.3" r="1.2"/>'
+    '<circle cx="14.7" cy="12.3" r="1.2"/></g>'
+)
 _BACKUP_TIMEOUT = 12 * 3600
 _FORGET_TIMEOUT = 6 * 3600
 _MAX_OUTPUT = 20_000
@@ -62,9 +72,8 @@ class ResticPlugin(Plugin):
         id="restic",
         short_name="restic",
         long_name="Restic",
-        # A box with an arrow into it.
-        icon='<path d="M3 14v6h18v-6M3 14l3-4M21 14l-3-4M12 3v12M8 11l4 4 4-4"/>',
-        version="0.1.0",
+        icon=_ICON,
+        version="0.1.1",
         author="Majakka contributors",
         capabilities=[Capability.BACKUP],
         source_url="https://github.com/jburanen/majakka/tree/main/src/majakka/plugins/restic",
@@ -113,7 +122,8 @@ class ResticPlugin(Plugin):
             ActionSpec(
                 short_name="setup",
                 name="Choose how a host is backed up",
-                description="Save the environment file, and what a backup from Majakka does.",
+                description="Save where restic gets its variables, and what a backup from "
+                "Majakka does.",
             ),
         ],
         widgets=[
@@ -223,13 +233,14 @@ class ResticPlugin(Plugin):
         chosen = self._settings.get(host.id) or HostSettings()
         state = self._state(host)
         units = state.units if state else []
-        env_file, how, unit = chosen.env_file, chosen.how, chosen.unit
+        source, how, unit = chosen.source, chosen.how, chosen.unit
         if not how and len(units) == 1:
             how, unit = "service", units[0].name
-        if not env_file:
-            files = {u.env_file for u in units if u.env_file}
-            env_file = files.pop() if len(files) == 1 else ""
-        return chosen.model_copy(update={"env_file": env_file, "how": how, "unit": unit})
+        if not chosen.env and state:
+            # First those of the service that makes the backups, then in the order they were found.
+            usable = [s.id for s in state.sources if s.usable]
+            source = f"unit {unit}" if f"unit {unit}" in usable else next(iter(usable), "")
+        return chosen.model_copy(update={"source": source, "how": how, "unit": unit})
 
     def _blocked(self, host: Host) -> str:
         """Why a backup cannot be started now, or an empty text."""
@@ -275,12 +286,12 @@ class ResticPlugin(Plugin):
         if not state.version:
             state.problem = "restic is not installed on this host."
             return
-        env_file = self._used(host).env_file
-        if not env_file:
-            state.problem = "Name the environment file of the repository on the page of this host."
+        env = self._used(host).env
+        if not env:
+            state.problem = pages.no_variables(state)
             return
         try:
-            result = await t.run(snapshots_command(env_file), sudo=True, timeout=300)
+            result = await t.run(snapshots_command(env), sudo=True, timeout=300)
             if not result.ok:
                 raise ValueError(_reason(result))
             state.snapshots, state.total = parse_snapshots(result.stdout)
@@ -365,14 +376,14 @@ class ResticPlugin(Plugin):
             ids = snapshot_ids(str(inputs.get("ids", "")))
         except ValueError as exc:
             return ActionResult(ok=False, message=str(exc))
-        state, env_file = self._state(host), self._used(host).env_file
+        state, env = self._state(host), self._used(host).env
         known = {s.id for s in (state.snapshots if state else None) or []}
-        if not env_file or not set(ids) <= known:
+        if not env or not set(ids) <= known:
             return ActionResult(ok=False, message="Some snapshots are gone. Reload the page.")
         prune = inputs.get("prune") is True
         async with self._connect(host, "removing snapshots") as t:
             result = await t.run(
-                forget_command(env_file, ids, prune), sudo=True, timeout=_FORGET_TIMEOUT
+                forget_command(env, ids, prune), sudo=True, timeout=_FORGET_TIMEOUT
             )
             await self._read_after(t, host)
         if not result.ok:
@@ -409,7 +420,7 @@ class ResticPlugin(Plugin):
             return pages.schedules(host, state, self._runs_of(host), self._blocked(host), doing)
         if panel_id == "setup":
             chosen = self._settings.get(host.id) or HostSettings()
-            return pages.setup(host, chosen, self._used(host))
+            return pages.setup(host, state, chosen, self._used(host))
         return pages.snapshots(host, state, view.get("others") == "true")
 
     async def panel_action(

@@ -32,6 +32,7 @@
 {% else %}<span class="muted" title="Not read yet.">?</span>{% endif %}
 {% endmacro %}
 {% set writer = principal.can_write() %}
+{% set select = writer and any_own %}
 {# Data that plugins provide: only if one of them does. #}
 {% set show_patches = 'updates' in data_points %}
 {% set show_crit = 'security.critical' in data_points %}
@@ -67,6 +68,18 @@
 {% if hosts %}{% include "_panels.html" %}{% endif %}
 <section class="card{% if hosts %} fit-screen" data-fit-screen="hosts{% endif %}">
   {% if hosts %}
+  {% if select %}
+  {# For the ticked rows: their boxes belong to this form. See [data-row-selection] in majakka.js. #}
+  <form method="post" action="/hosts/tags" id="host-tags" class="table-tools" data-row-selection>
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <div class="field"><label><span>Tags</span>
+      <input type="text" name="tags" list="own-tags" required maxlength="1000" placeholder="Separated by commas" autocomplete="off" spellcheck="false"></label></div>
+    <datalist id="own-tags">{% for g in own_tags %}<option value="{{ g }}"></option>{% endfor %}</datalist>
+    {% call icon_button('add', 'Add the tags to the selected hosts') %} name="do" value="add" data-selection{% endcall %}
+    {% call icon_button('minus', 'Remove the tags from the selected hosts') %} name="do" value="remove" data-selection{% endcall %}
+    <span class="muted" data-count role="status"></span><button type="button" class="link" data-clear hidden>Clear selection</button>
+  </form>
+  {% endif %}
   <div class="table-wrap">{{ table_head('hosts', ['Name']
       + ([['Patches', 'mark', 'Updates available to install']] if show_patches else [])
       + ([['Crit', 'mark', 'Security updates available that are Critical: CVSS 9 or more']] if show_crit else [])
@@ -74,11 +87,13 @@
       + ([['Backups', 'mark', 'Backups that run on a schedule. Yellow: the host has none']] if show_backups else [])
       + [['Ping', 'mark'], ['Login', 'mark', 'Yellow: it works, but without sudo or administrator rights'],
       ['Host key', 'mark'],
-      'Uptime', 'OS', 'Address', 'Tags', 'Plugins', 'Source'] + ([''] if writer else []), sort='+Name', star=true) }}
+      'Uptime', 'OS', 'Address', 'Tags', 'Plugins', 'Source'] + ([''] if writer else []), ticks=select, sort='+Name', star=true) }}
     <tbody>
     {% for t in hosts %}
       <tr{% if t.id in favorites %} data-favorite{% endif %}>
         <td class="star">{{ star(t.id, t.id in favorites) }}</td>
+        {% if select %}<td class="tick">{% if is_own(t.id) %}<input type="checkbox" form="host-tags" name="host" value="{{ t.id }}" data-key="{{ t.id }}" autocomplete="off" aria-label="Select {{ t.name }}">
+          {%- else %}<input type="checkbox" disabled aria-label="Select {{ t.name }}" title="It comes from {{ t.source }}: change its tags there.">{% endif %}</td>{% endif %}
         <td>{% if writer and is_own(t.id) %}<a href="/hosts/{{ t.id }}/edit">{{ t.name }}</a>{% else %}{{ t.name }}{% endif %}
           {%- if needs_credentials(t) %}<br>{% if writer %}<a href="/hosts/{{ t.id }}/bootstrap"><small>create its account</small></a>{% else %}<small class="muted">no account yet</small>{% endif %}{% endif %}</td>
         {% if show_patches or show_crit or show_high or show_backups %}{% set reports = data(t) %}{% endif %}

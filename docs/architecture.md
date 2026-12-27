@@ -164,6 +164,7 @@ A host has a name, an address, an OS type, a choice whether to ping it, and opti
 tags. The **OS type** decides which other settings it takes. Core has `linux` (SSH
 username, and a key or password) and `windows` (username and password for WinRM). Plugins add more in their manifest, see
 [plugins.md](plugins.md#os-types). `GET /api/os-types` lists them all.
+`POST /api/hosts/tags` adds tags to several hosts or removes them, as the tick boxes on the Hosts page do.
 If a plugin is not loaded, hosts with its OS types stay, but cannot be connected to.
 
 The database holds the settings, and for secrets only a reference name. The values

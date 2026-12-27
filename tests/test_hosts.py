@@ -259,6 +259,73 @@ def test_readers_cannot_change_hosts(reader_client: TestClient) -> None:
     assert "/hosts/new" not in c.get("/hosts").text
 
 
+# ------------------------------------------------------------------ tags of several hosts
+def _tags(c: TestClient, host_id: str) -> list[str]:
+    return c.get(f"/api/hosts/{host_id}").json()["tags"]  # type: ignore[no-any-return]
+
+
+def test_tags_of_several_hosts(client: TestClient) -> None:
+    c = client
+    for name, tags in (("a1", ["lab", "apt"]), ("a2", ["Lab"]), ("a3", [])):
+        assert c.post("/api/hosts", json={**WEB01, "name": name, "tags": tags}).status_code == 201
+    before = len(_audit(c))
+    data = {"hosts": ["a1", "a2", "a2"], "add": ["LAB", "new"], "remove": ["APT"]}
+    changed = c.post("/api/hosts/tags", json=data).json()
+    assert [h["id"] for h in changed] == ["a1", "a2"]
+    # Case does not matter, and what a host has stays as it was written.
+    assert (_tags(c, "a1"), _tags(c, "a2"), _tags(c, "a3")) == (["lab", "new"], ["Lab", "new"], [])
+    entries = _audit(c)
+    assert len(entries) == before + 2
+    assert entries[0] == ("host.edit", "a2", {"changed_settings": ["tags"]})
+    assert c.post("/api/hosts/tags", json=data).json() == []  # nothing left to do
+    assert len(_audit(c)) == before + 2
+
+
+def test_tags_of_several_hosts_all_or_none(client: TestClient) -> None:
+    c = client
+    c.post("/api/hosts", json={**WEB01, "name": "a1", "tags": ["lab"]})
+    for hosts, status in ((["a1", "t1"], 409), (["a1", "gone"], 404), ([], 422)):
+        r = c.post("/api/hosts/tags", json={"hosts": hosts, "add": ["x"]})
+        assert r.status_code == status
+    for wrong in ({}, {"add": ["a,b"]}, {"add": [" "]}, {"add": ["x"], "remove": ["X"]}):
+        assert c.post("/api/hosts/tags", json={"hosts": ["a1"], **wrong}).status_code == 422
+    assert _tags(c, "a1") == ["lab"]
+
+
+def test_tags_of_ticked_hosts(client: TestClient) -> None:
+    c = client
+    assert "data-select-all" not in c.get("/hosts").text  # only hosts of a plugin
+    for name in ("a1", "a2"):
+        c.post("/api/hosts", json={**WEB01, "name": name, "tags": ["lab"]})
+    page = c.get("/hosts").text
+    assert "data-select-all" in page and 'name="host" value="a1"' in page
+    assert 'name="host" value="t1"' not in page and "change its tags there" in page
+
+    def send(do: str, tags: str, *hosts: str) -> str:
+        data = {"csrf": csrf_from(c, "/hosts"), "do": do, "tags": tags, "host": list(hosts)}
+        return c.post("/hosts/tags", data=data).text
+
+    assert "Added new, web to 2 hosts." in send("add", "new, web,", "a1", "a2")
+    assert _tags(c, "a1") == _tags(c, "a2") == ["lab", "new", "web"]
+    assert "Removed new from 1 host." in send("remove", "NEW", "a1").replace("NEW", "new")
+    assert _tags(c, "a1") == ["lab", "web"]
+    assert "None of the selected hosts has new." in send("remove", "new", "a1")
+    assert "The selected hosts all have web already." in send("add", "web", "a1", "a2")
+    assert "enter a tag" in send("add", " , ", "a1")
+    assert "Hosts:" in send("add", "x")  # none ticked
+    assert "comes from" in send("add", "x", "a1", "t1")
+    assert _tags(c, "a1") == ["lab", "web"]
+    assert c.post("/hosts/tags", data={"host": "a1", "tags": "x"}).status_code == 400  # no CSRF
+
+
+def test_readers_cannot_change_tags(reader_client: TestClient) -> None:
+    c = reader_client
+    data = {"csrf": csrf_from(c, "/hosts"), "do": "add", "tags": "x", "host": "t1"}
+    assert c.post("/hosts/tags", data=data).status_code == 403
+    assert c.post("/api/hosts/tags", json={"hosts": ["t1"], "add": ["x"]}).status_code == 403
+    assert "data-select-all" not in c.get("/hosts").text
+
+
 # ------------------------------------------------------------------ used by
 def _used_by(c: TestClient, host_id: str = "web-01") -> list[str]:
     return c.get(f"/api/hosts/{host_id}").json()["used_by"]  # type: ignore[no-any-return]

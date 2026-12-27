@@ -10,6 +10,16 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.3.7] - 2026-12-26
+
+- **[core]** Tags of several hosts at once: tick hosts on the Hosts page, and add tags to all of them or remove them. In the
+  API: `POST /api/hosts/tags`. Hosts that a plugin supplies cannot be ticked, as their tags are not kept in Majakka.
+- **[modular:restic]** Majakka finds **the variables of restic on the host**: those of the service, crontab line or script
+  that makes the backups, or of the login profile of root. They are read there each time and stay there, with the
+  password. An environment file is only needed if there are none.
+- **[modular:restic]** The schedule shows the **command** of each crontab line with restic, without the secrets in it, and
+  lists the lines that only remove snapshots or check the repository too.
+
 ## [0.3.6] - 2026-12-26
 
 - **[core]** The Hosts page has the column **Backups**: how many backups of each host run on a schedule, in yellow if there

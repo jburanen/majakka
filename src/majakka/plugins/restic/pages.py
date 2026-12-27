@@ -22,7 +22,8 @@ from majakka.core.plugins import (
     utc_text,
 )
 
-from .state import HostSettings, HostState, Runs, Snapshot, last_failed, last_ok
+from .live import label
+from .state import FILE, HostSettings, HostState, Runs, Snapshot, last_failed, last_ok
 
 HOW = {
     "": "Not chosen",
@@ -163,23 +164,28 @@ def schedules(
     found = state.schedules if state else []
     blocks.append(
         Table(
-            columns=["Active", "Schedule", "Next", "Found in", "Service"],
+            columns=["Active", "Schedule", "Next", "Command", "Found in", "Service"],
             fixed=["Active", "Next"],
             rows=[
                 [
                     Cell(
-                        text="Active" if s.active else "Not active: it starts no backups",
+                        text="Not active: it starts no backups"
+                        if not s.active
+                        else "Active"
+                        if s.backs_up
+                        else "Active, but it makes no backups",
                         status=HealthStatus.OK if s.active else HealthStatus.WARNING,
                         dot=True,
                     ),
                     s.when,
                     s.next_at,
+                    Cell(text=s.command, tooltip=s.command),
                     s.source,
                     s.unit,
                 ]
                 for s in found
             ],
-            empty="No timer or crontab line on this host makes backups with restic.",
+            empty="No timer or crontab line on this host uses restic.",
             tools=[
                 Button(
                     action="list",
@@ -269,15 +275,58 @@ def _row(s: Snapshot) -> list[str | datetime | Cell]:
     ]
 
 
-def setup(host: Host, chosen: HostSettings, used: HostSettings) -> PanelContent:
+def no_variables(state: HostState) -> str:
+    """Why restic cannot be run: nothing on the host says which repository to use."""
+    for s in state.sources:
+        if unknown := [x for x in s.unknown if x.startswith("RESTIC_REPOSITORY")]:
+            return (
+                f"{s.label}: a command works out {unknown[0]}, and Majakka does not run it. Name "
+                "an environment file on the page of this host."
+            )
+    return (
+        "No RESTIC_REPOSITORY was found where backups run on this host. Name an environment file "
+        "on its page."
+    )
+
+
+def _found(state: HostState | None, used: HostSettings) -> str:
+    """The names of the variables that restic gets. Majakka does not know more than these."""
+    if used.env_file:
+        return ""
+    now = next((s for s in state.sources if s.id == used.source), None) if state else None
+    if now is None:
+        return " None were found yet."
+    text = f" Found now: {', '.join(now.names) or 'none'}."
+    if now.unknown:
+        text += f" Not used, as a command works them out: {', '.join(now.unknown)}."
+    return text
+
+
+def setup(
+    host: Host, state: HostState | None, chosen: HostSettings, used: HostSettings
+) -> PanelContent:
     """``chosen``: what was saved. ``used``: the same, with what was found on the host."""
+    places = {s.id: s.label for s in state.sources if s.usable} if state else {}
+    if chosen.source:
+        places.setdefault(chosen.source, f"{label(chosen.source)} (not found)")
+    auto = "Find them" + (f": {label(used.source)}" if used.source and not chosen.env else "")
     fields = [
+        InputField(
+            name="source",
+            label="Variables of restic",
+            type=FieldType.SELECT,
+            choices={"": auto, **places, FILE: "An environment file"},
+            default=FILE if chosen.env_file else chosen.source,
+            help="Where on the host RESTIC_REPOSITORY, the password and the others are set. They "
+            f"are read there each time: Majakka only knows their names.{_found(state, used)}",
+        ),
         InputField(
             name="env_file",
             label="Environment file on the host",
             default=used.env_file,
             placeholder="/etc/restic/env",
             max_length=500,
+            when={"source": FILE},
             help="It sets RESTIC_REPOSITORY, RESTIC_PASSWORD_FILE and what else restic needs. "
             "Only root may be able to change it. Majakka never reads its contents.",
         ),

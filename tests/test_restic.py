@@ -23,8 +23,9 @@ from majakka.plugins.restic.state import HostSettings, Runs, check_settings, par
 
 NOW = datetime(2025, 12, 26, 12, tzinfo=UTC)
 ENV = "/etc/restic/env"
+UNIT = "unit restic-backup.service"
 OURS, OTHERS = "a" * 64, "b" * 64
-READ = f"""@@hostname
+READ = """@@hostname
 web
 @@version
 restic 0.18.0 compiled with go1.24.1 on linux/amd64
@@ -33,15 +34,22 @@ Result=success
 ExecMainStatus=0
 ExecMainExitTimestamp=Sat 2025-12-26 02:03:00 UTC
 ActiveState=inactive
-EnvironmentFiles={ENV} (ignore_errors=no)
 Last_ok=1766714580.123456
 Last_failed=1766628180.5
 @@timer restic-backup.service restic-backup.timer
 ActiveState=active
 NextElapseUSecRealtime=Sun 2025-12-27 02:00:00 UTC
-TimersCalendar={{ OnCalendar=*-*-* 02:00:00 ; next_elapse=Sun 2025-12-27 02:00:00 UTC }}
+TimersCalendar={ OnCalendar=*-*-* 02:00:00 ; next_elapse=Sun 2025-12-27 02:00:00 UTC }
 @@cron
-/etc/cron.d/restic\t0 4 * * 0
+/etc/cron.d/restic\t0 4 * * 0\t1\trestic backup /etc
+/etc/cron.d/restic\t0 5 * * 0\t0\trestic forget --prune
+@@env unit restic-backup.service
+RESTIC_REPOSITORY
+RESTIC_PASSWORD
+@@env cron /etc/cron.d/restic 1
+RESTIC_REPOSITORY
+?RESTIC_PASSWORD
+@@env login
 @@end
 """
 
@@ -82,9 +90,12 @@ def test_what_an_action_that_backs_up_needs() -> None:
 def test_what_a_host_says() -> None:
     found = parse(READ, "192.0.2.1", NOW)
     (unit,) = found.units
-    assert (found.hostname, found.version, unit.env_file) == ("web", "0.18.0", ENV)
+    assert (found.hostname, found.version) == ("web", "0.18.0")
+    assert [s.id for s in found.sources if s.usable] == [UNIT, "cron /etc/cron.d/restic 1"]
+    assert found.sources[1].unknown == ["RESTIC_PASSWORD"]
     assert unit.ok_at and unit.failed_at and unit.ok_at > unit.failed_at
-    timer, cron = found.schedules
+    timer, cron, prune = found.schedules
+    assert (cron.command, prune.backs_up, len(found.active)) == ("restic backup /etc", False, 2)
     assert (timer.when, timer.active) == ("*-*-* 02:00:00", True)
     assert found.next_at == datetime(2025, 12, 27, 2, tzinfo=UTC)
     assert (cron.source, cron.when) == ("/etc/cron.d/restic", "0 4 * * 0")
@@ -118,7 +129,7 @@ def test_how_the_backups_are_doing() -> None:
     assert pages.status(None, Runs())[0] is HealthStatus.UNKNOWN
     found.schedules[0].active = False
     assert pages.status(found, Runs())[0] is HealthStatus.OK  # crontab is left
-    found.schedules.pop()
+    del found.schedules[1]  # what only removes snapshots does not count
     assert pages.status(found, Runs())[0] is HealthStatus.WARNING
 
 
@@ -131,7 +142,10 @@ def test_how_the_backups_are_doing() -> None:
         {"how": "service", "unit": "a b"},
         {"how": "service", "unit": "--now.service"},
         {"how": "paths", "env_file": ENV},
-        {"how": "paths", "paths": "/etc"},  # no repository
+        {"source": "file"},
+        {"source": "unit x.service; reboot"},
+        {"source": "cron /etc/crontab 0"},
+        {"source": "cron /etc/cron tab 1"},
         {"how": "paths", "env_file": ENV, "paths": "/"},
         {"how": "paths", "env_file": ENV, "paths": "/etc, home"},
     ],
@@ -148,6 +162,7 @@ def test_settings_and_commands() -> None:
     )
     command = state.backup_command(chosen)
     assert command.endswith("""backup --tag majakka --exclude='*.tmp' -- /etc '/srv/it'"'"'s'""")
+    assert check_settings({"env_file": ENV, "source": "login"}).env == "login"
     assert state.forget_command(ENV, [OURS], True).endswith(f"forget --prune -- {OURS}")
     assert state.clean("open rest:https://me:pw@nas.example.lan/") == (
         "open rest:https://***@nas.example.lan/"
@@ -163,6 +178,12 @@ def test_settings_and_commands() -> None:
 needs_shell = pytest.mark.skipif(shutil.which("sh") is None, reason="needs a shell")
 
 
+def _root(tmp_path: Path) -> str:
+    """As the shell writes it, also on Windows: /c/Users in place of C:/Users."""
+    drive = tmp_path.drive.rstrip(":").lower()
+    return (f"/{drive}" if drive else "") + tmp_path.as_posix()[len(tmp_path.drive) :]
+
+
 def _sh(command: str, tmp_path: Path, stubs: dict[str, str]) -> subprocess.CompletedProcess[str]:
     """Run it with everything below tmp_path in place of /, and stubs for the programs."""
     bin_ = tmp_path / "bin"
@@ -170,14 +191,15 @@ def _sh(command: str, tmp_path: Path, stubs: dict[str, str]) -> subprocess.Compl
     for name, body in stubs.items():
         (bin_ / name).write_text(f"#!/bin/sh\n{body}\n", newline="\n")
         (bin_ / name).chmod(0o755)
-    root = tmp_path.as_posix()
+    root = _root(tmp_path)
     for folder in ("etc", "run/systemd", "var/spool", "usr/local/lib", "usr/lib", "lib/systemd"):
         command = command.replace(f" /{folder}", f" {root}/{folder}")
         command = command.replace(f"f=/{folder}", f"f={root}/{folder}")
+    # In a file: Windows would change the quotes in an argument this long.
+    script = tmp_path / "script"
+    script.write_text(command, encoding="utf-8", newline="\n")
     env = os.environ | {"PATH": f"{bin_}{os.pathsep}{os.environ['PATH']}"}
-    return subprocess.run(
-        ["sh", "-c", command], env=env, capture_output=True, text=True, timeout=60
-    )
+    return subprocess.run(["sh", str(script)], env=env, capture_output=True, text=True, timeout=60)
 
 
 @needs_shell
@@ -217,7 +239,129 @@ def test_the_script_finds_backups_and_shows_no_secrets(tmp_path: Path) -> None:
     timers = {s.source: s for s in found.schedules if s.unit}
     assert set(timers) == {"restic-backup.timer", "nas.timer"}
     assert timers["nas.timer"].when == "OnUnitActive 1d"
-    assert [s.when for s in found.schedules if not s.unit] == ["0 2 * * *", "@daily"]
+    assert [(s.when, s.command, s.backs_up) for s in found.schedules if not s.unit] == [
+        ("0 2 * * *", "RESTIC_PASSWORD=*** restic backup /etc", True),
+        ("0 3 * * *", "restic forget --prune", False),
+        ("@daily", "/opt/restic.sh", True),
+    ]
+
+
+LIVE = {
+    # Variables of the crontab, and options of the command, which win.
+    "etc/crontab": """RESTIC_PASSWORD = "it's hunter2"
+0 1 * * * root restic forget --prune
+0 2 * * * root RESTIC_COMPRESSION=max restic -r /srv/one backup /etc >/dev/null 2>&1
+@daily root . @/etc/restic/env && restic backup /srv | logger
+@daily root @/etc/restic/backup.sh
+""",
+    "etc/restic/env": "# mine\nexport RESTIC_REPOSITORY='/srv/$two' "
+    "RESTIC_PASSWORD=$(cat @/etc/restic/pw)\nPATH=/evil\n",
+    "etc/restic/pw": 'a\\b"c $d\n',
+    "etc/restic/backup.sh": """#!/bin/bash
+set -euo pipefail
+touch @/etc/ran  # nothing may run
+BASE=/srv/three  # restic backup
+if ! mountpoint -q /mnt; then export RESTIC_REPOSITORY="${BASE}/r"; fi
+export RESTIC_PASSWORD="$(vault read pw)"
+restic unlock || true
+restic \\
+  --password-file=~/pw backup /etc
+export RESTIC_REPOSITORY=/srv/after
+""",
+    "etc/environment": 'RESTIC_REPOSITORY="/srv/pam repo"\nLANG=C\n',
+}
+
+
+def _live(tmp_path: Path, command: str, **stubs: str) -> str:
+    for name, text in LIVE.items():
+        file = tmp_path / name
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(text.replace("@/etc", f"{_root(tmp_path)}/etc"), newline="\n")
+        file.chmod(0o644)
+    # In a test the files cannot belong to root.
+    done = _sh(command.replace("-user 0 ", ""), tmp_path, stubs)
+    assert not (tmp_path / "etc/ran").exists()
+    return done.stdout + done.stderr
+
+
+SHOW = 'printf "%s|" "$RESTIC_REPOSITORY" "$RESTIC_PASSWORD" "$RESTIC_PASSWORD_FILE" "$1"'
+
+
+@needs_shell
+def test_restic_gets_the_variables_that_are_live_on_the_host(tmp_path: Path) -> None:
+    def run(source: str, **stubs: str) -> list[str]:
+        command = state.snapshots_command(source)
+        return _live(tmp_path, command, restic=SHOW, **stubs).split("|")[:4]
+
+    assert run("cron /etc/crontab 1") == ["/srv/one", "it's hunter2", "", "snapshots"]
+    assert run("cron /etc/crontab 2") == ["/srv/$two", 'a\\b"c $d', "", "snapshots"]
+    repository, password, file, _ = run("cron /etc/crontab 3")
+    # A command is not run: what the crontab says is not what the script would use either.
+    assert (repository, password) == ("/srv/three/r", "") and file.endswith("/pw")
+    assert run("script /etc/restic/backup.sh")[0] == "/srv/three/r"
+    assert run("login")[0] == "/srv/pam repo"
+    assert "variables are gone from: /etc/crontab, restic line 9" in run("cron /etc/crontab 9")[0]
+    systemctl = (
+        'case "$*" in *"Environment "*) '
+        "echo 'RESTIC_PASSWORD=a$b \"RESTIC_REPOSITORY=/srv/x y\"';; "
+        f'*EnvironmentFiles*) echo "{_root(tmp_path)}/etc/environment (ignore_errors=no)";; '
+        '*cat*) printf "%s\\n" "ExecStart=/bin/old" "ExecStart=" '
+        '"ExecStart=-/usr/bin/restic backup \\\\" "  -p /root/pw /etc";; esac'
+    )
+    assert run(UNIT, systemctl=systemctl) == ["/srv/pam repo", "a$b", "/root/pw", "snapshots"]
+
+
+@needs_shell
+def test_majakka_learns_the_names_of_variables_only(tmp_path: Path) -> None:
+    said = _live(tmp_path, state.READ_COMMAND, restic="echo restic 0.18.0 x", systemctl=":")
+    assert "hunter2" not in said and "/srv/three" not in said and "a\\b" not in said
+    found = {s.id.replace(_root(tmp_path), ""): s for s in parse(said, "x", NOW).sources}
+    assert found["cron /etc/crontab 1"].names == [
+        "RESTIC_COMPRESSION",
+        "RESTIC_PASSWORD",
+        "RESTIC_REPOSITORY",
+    ]
+    assert found["cron /etc/crontab 3"].unknown == ["RESTIC_PASSWORD"]
+    assert found["login"].names == ["RESTIC_REPOSITORY"]
+
+
+@needs_shell
+@pytest.mark.skipif(not hasattr(os, "getuid") or os.getuid() == 0, reason="needs another user")
+def test_files_that_others_can_change_are_not_used(tmp_path: Path) -> None:
+    _live(tmp_path, ":")
+    done = _sh(state.snapshots_command("cron /etc/crontab 1"), tmp_path, {"restic": SHOW})
+    assert done.returncode == state.NOT_SET_UP and not done.stdout
+
+
+@needs_shell
+@pytest.mark.parametrize(
+    ("line", "shown"),
+    [
+        ("restic -r sftp:me@nas:/r -p /root/pw backup /etc", None),
+        ("cd /opt && ./restic.sh >> /var/log/x.log 2>&1", None),
+        ("RESTIC_PASSWORD_FILE=/root/pw restic backup --tag $(date +%F) /", None),
+        ("RESTIC_PASSWORD='my hunter2' restic backup", "RESTIC_PASSWORD=*** restic backup"),
+        ('env "AWS_X=my hunter2" restic backup', "env AWS_X=*** restic backup"),
+        ("restic -r rest:https://me:hun/ter2@nas/", "restic -r rest:https://***@nas/"),
+        ("echo hunter2 | restic backup", "echo *** | restic backup"),
+        ("restic backup <<< hunter2", "restic backup <<< ***"),
+        ("restic --password-command 'echo hunter2' backup", "restic --password-command *** backup"),
+        ("restic --password-command='echo hunter2' backup", "restic --password-command=*** backup"),
+        ("sh -c 'RESTIC_PASSWORD=hunter2 restic'", "sh -c 'RESTIC_PASSWORD=*** restic'"),
+        ("mysqldump -phunter2 db; restic backup", "mysqldump -p*** db; restic backup"),
+        ("fetch -u me:hunter2 http://x?t=hunter2; restic", "fetch -u *** http://x?***; restic"),
+        ("sudo -u backup restic backup", None),
+        ("restic backup --tag \"$(echo hunter2)\" /", 'restic backup --tag "***" /'),
+    ],
+)  # fmt: skip
+def test_commands_are_shown_without_secrets(tmp_path: Path, line: str, shown: str | None) -> None:
+    file = tmp_path / "etc/crontab"
+    file.parent.mkdir()
+    file.write_text(f"0 2 * * * root {line}\n", newline="\n")
+    done = _sh(state.READ_COMMAND, tmp_path, {"systemctl": ":", "restic": ":"})
+    assert "hunter2" not in done.stdout + done.stderr and "hun/ter2" not in done.stdout
+    (found,) = parse(done.stdout, "x", NOW).schedules
+    assert found.command == (shown or line)
 
 
 @needs_shell
@@ -332,8 +476,16 @@ def test_the_pages(client: TestClient, host: FakeHost) -> None:
     page = _panel(client, "hosts")
     assert "The last backup worked" in page and "*-*-* 02:00:00, 0 4 * * 0" in page
     assert "restic-backup.timer" in _panel(client, "schedule", host="t1")
+    page = _panel(client, "schedule", host="t1")
+    assert "restic backup /etc" in page and "it makes no backups" in page
     # What was found on the host is used until something else is saved.
-    assert ENV in _panel(client, "setup", host="t1")
+    page = _panel(client, "setup", host="t1")
+    assert "Find them: restic-backup.service" in page
+    assert "Found now: RESTIC_PASSWORD, RESTIC_REPOSITORY." in page
+    assert "live values unit restic-backup.service" in host.ran[0]
+    assert _press(client, "setup", "setup", host="t1", source="cron /etc/cron.d/restic 1")["ok"]
+    assert "live values cron /etc/cron.d/restic 1" in host.ran[-1]
+    assert "a command works them out: RESTIC_PASSWORD" in _panel(client, "setup", host="t1")
     page = _panel(client, "snapshots", host="t1")
     assert OURS in page and OTHERS not in page and "Also 1 of other hosts" in page
     assert OTHERS in _panel(client, "snapshots", host="t1", others="true")
@@ -396,6 +548,14 @@ def test_a_backup_starts_the_service_or_restic(client: TestClient, host: FakeHos
     assert again._settings["t1"].how == "paths" and again._runs["t1"].failed_at
 
 
+def test_a_host_without_variables_says_so(client: TestClient, host: FakeHost) -> None:
+    host.read = "@@hostname\nweb\n@@version\nrestic 0.18.0 x\n@@env login\n@@end\n"
+    assert "No RESTIC_REPOSITORY was found" in _run(client, "list").message
+    host.read = host.read.replace("login\n", "login\n?RESTIC_REPOSITORY\n")
+    assert "a command works out RESTIC_REPOSITORY" in _run(client, "list").message
+    assert not host.ran
+
+
 def test_workflows_can_back_up(client: TestClient, host: FakeHost) -> None:
     offered = client.app.state.runtime.workflows.actions()  # type: ignore[attr-defined]
     assert [a.label for a in offered if a.spec.backs_up] == ["restic.backup"]
@@ -405,7 +565,7 @@ def test_snapshots_are_forgotten_by_their_full_id(client: TestClient, host: Fake
     assert _run(client, "list").ok
     assert not _press(client, "snapshots", "forget", host="t1", selected="latest")["ok"]
     unknown = _run(client, "forget", ids="c" * 64)
-    assert not unknown.ok and not any("forget" in c for c in host.ran)
+    assert not unknown.ok and not any("restic forget" in c for c in host.ran)
     done = _press(client, "snapshots", "forget", host="t1", selected=OURS, prune="true")
     assert done["ok"], done
     assert any(c.endswith(f"restic forget --prune -- {OURS}") for c in host.ran)
