@@ -506,7 +506,7 @@ def test_the_pages(client: TestClient, host: FakeHost) -> None:
     # What was found on the host is used until something else is saved.
     page = _panel(client, "setup", host="t1")
     assert "Find them: restic-backup.service" in page
-    assert "Set in restic-backup.service: RESTIC_PASSWORD, RESTIC_REPOSITORY." in page
+    assert "Find them: restic-backup.service" in page
     assert (
         "Both crontab and systemd scheduling detected" in page
         and '<details class="block group" open>' in page
@@ -515,7 +515,6 @@ def test_the_pages(client: TestClient, host: FakeHost) -> None:
     assert _press(client, "setup", "setup", host="t1", source="cron /etc/cron.d/restic 1")["ok"]
     assert "live values cron /etc/cron.d/restic 1" in host.ran[-1]
     page = _panel(client, "setup", host="t1")
-    assert "a command works them out: RESTIC_PASSWORD" in page
     assert '<details class="block group">' in page  # it was decided
     page = _panel(client, "snapshots", host="t1")
     assert OURS in page and OTHERS not in page and "Also 1 of other hosts" in page
@@ -598,7 +597,7 @@ def test_restic_is_just_run_if_nothing_was_found(client: TestClient, host: FakeH
     assert _run(client, "list").message == "0 active schedules, 1 snapshots of this host."
     assert _plugin(client)._states["t1"].shell == "shell root"
     page = _panel(client, "setup", host="t1")
-    assert "finds them itself in the shell of root" in page
+    assert "Find them: The shell of root" in page
     assert "found no backup that it can run" in page and "No crontab line or systemd timer" in page
     # The same way is used to remove them.
     assert _press(client, "snapshots", "forget", host="t1", selected=OURS)["ok"]
@@ -767,13 +766,18 @@ def test_what_the_setup_says() -> None:
         *texts, group = pages.setup(host, found, None, used).blocks
         return [t.text for t in texts], group.open  # type: ignore[union-attr]
 
-    (scheduling, repository, backup), is_open = said()
+    (scheduling,), is_open = said()
     assert scheduling == (
         "Crontab-based job scheduling detected, using the crontab of root: 2 backups and 1 cleanup "
         "or check. Its times are in America/Chicago."
     )
-    assert repository.startswith("Set in the login profile of root: RESTIC_REPOSITORY.")
-    assert backup == "Runs what is scheduled now: 2 backups." and not is_open
+    assert not is_open
+    # If the repository cannot be read, it says what may be the reason.
+    found.problem, found.sources[0].unknown = "Cannot read the repository", ["RESTIC_PASSWORD"]
+    group = pages.setup(host, found, None, used).blocks[-1]
+    assert group.type == "group" and group.open
+    assert "a command works them out: RESTIC_PASSWORD." in group.hint
+    found.problem, found.sources[0].unknown = "", []
     found.sources.append(_source("script /etc/cron.daily/restic"))
     assert said()[1]  # which repository?
     found.sources.pop()
@@ -1190,7 +1194,8 @@ def test_accepting_issues_is_logged_apart_and_can_be_undone(
 
     client.app.state.runtime.events.subscribe("exception.", hear)  # type: ignore[attr-defined]
     page = _panel(client, "retention", host="t1")
-    assert "Missing: 2026-12-20" in page and "Accept this" in page
+    assert "Missing: 2026-12-20" in page and "Dismiss this warning" in page
+    assert "Dismiss the selected warning(s)</button>" in page
     first, second, third = (i.id for _, own in retention.issues(known, {}) for i in own)
     chosen = "\n".join([f"0-{first}", f"0-{third}", "0"])  # with their numbers, as the table has it
     done = _press(client, "retention", "accept", host="t1", selected=chosen, reason=" Disk  full ")

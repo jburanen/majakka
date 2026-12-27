@@ -33,7 +33,7 @@ place that sets a repository is used. Choose another one, or an environment file
 - **The values stay on the host.** They are read there each time restic runs, and Majakka only learns the names of the
   variables, and the address in `RESTIC_REPOSITORY`, without a login in it, to show where the backups go. So the password that is in place is used, and a new one works at once.
 - Majakka reads these files, and **runs nothing in them**, other than the profile when it uses a login shell. It understands plain values, other variables, `$(cat /file)`
-  and `$(hostname)`. A value from another command, such as `$(vault read …)`, is not used, and the settings say so.
+  and `$(hostname)`. A value from another command, such as `$(vault read …)`, is not used, and the settings say so if the repository cannot be read.
 - Files that do not belong to root, or that others may change, are skipped, as they would decide what root runs. So are
   those over 128 KB.
 - Options that have no variable, such as `-o sftp.command=…`, are not used.
@@ -60,7 +60,7 @@ repository without a login.
 | Schedule (page of a host) | The timers that make backups and the crontab lines with restic, with their commands, and how the last backups went. A button runs one of them now, and **Run all** runs all that are active |
 | Expected snapshots (page of a host) | For each set of folders, what the rules on the host keep, the snapshots that are missing, and old ones that were not removed: a row for each issue, to accept or not |
 | Size by path (page of a host) | How much the snapshots of each path take in the repository |
-| Setup (page of a host) | What Majakka found: what schedules the backups, where they go, where the variables of restic are, and what a backup from Majakka runs. The version of restic is beside the title. **Change this** has the settings. It is open if something is not clear, such as with two kinds of scheduling, until you save it. Only for administrators |
+| Setup (page of a host) | What Majakka found: what schedules the backups, and where they go. The version of restic is beside the title. **Change this** has the settings: where the variables of restic are, and what a backup from Majakka runs. It is open if something is not clear, such as with two kinds of scheduling, until you save it. Only for administrators |
 | Links (page of a host) | The documentation of restic, for the version on the host |
 | Snapshots (page of a host) | The snapshots of the host. A button shows those of other hosts in the same repository too. Select rows to forget them |
 
@@ -110,7 +110,8 @@ The **Size** of a single snapshot is that of its files, as if you restored it.
 
 ### Accepting an issue
 
-A backup that was missed cannot be made later. **Accept** such an issue in its row, or select several and give a reason.
+A backup that was missed cannot be made later. Dismiss such a warning in its row, or select several and give a
+reason: the issue is then accepted.
 From then on it does not count: not for the status of the host, nor for that of the line that caused it.
 
 - Only what you accept: the next missing day, or the next old snapshot that stays, is a new issue.

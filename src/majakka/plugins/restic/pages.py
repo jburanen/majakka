@@ -400,10 +400,10 @@ def _accept(host: Host, issue: Issue) -> Button:
         return Button(action="withdraw", label="Stop accepting this", icon="undo", params=params)
     return Button(
         action="accept",
-        label="Accept this",
+        label="Dismiss this warning",
         icon="check",
         params=params,
-        confirm=f"Accept this on {host.name}? It will not count as a warning any more.\n\n"
+        confirm=f"Dismiss this warning on {host.name}? It will not count as a warning any more.\n\n"
         f"{', '.join(issue.paths)[:300]}: {issue.text}\n\n"
         "To give a reason, select it and use the button above the table.",
     )
@@ -461,7 +461,13 @@ def retention(host: Host, state: HostState | None, runs: Runs) -> PanelContent:
             rows=rows,
             keys=keys,
             select=[
-                Button(action="accept", label="Accept the selected", icon="check", params=params),
+                Button(
+                    action="accept",
+                    label="Dismiss the selected warning(s)",
+                    icon="check",
+                    with_label=True,
+                    params=params,
+                ),
                 Button(
                     action="withdraw",
                     label="Stop accepting the selected",
@@ -648,44 +654,13 @@ def _destination(state: HostState, used: HostSettings) -> list[Text]:
     return [Text(heading=heading, text="; ".join(parts))]
 
 
-def _repository(state: HostState, used: HostSettings) -> Text:
-    """Where restic gets its variables. Majakka does not know more than their names."""
-    heading, stays = "Repository and password", "They are read there each time, and not kept here."
-    if used.source in SHELLS:
-        shell = SHELLS[used.source]
-        text = f"restic finds them itself in {shell[0].lower()}{shell[1:]}."
-        return Text(heading=heading, text=text)
-    if used.env_file:
-        return Text(heading=heading, text=f"Set in {used.env_file}. {stays}")
-    now = next((s for s in state.sources if s.id == used.source), None)
-    if now is None:
-        text = "The variables of restic were not found."
-        return Text(heading=heading, text=text, status=HealthStatus.WARNING)
-    place = f"{now.label[0].lower()}{now.label[1:]}"
-    text = f"Set in {place}: {', '.join(now.names) or 'none'}. {stays}"
-    if now.unknown:
-        text += f" Not used, as a command works them out: {', '.join(now.unknown)}."
-    return Text(heading=heading, text=text)
-
-
-def _from_majakka(state: HostState, used: HostSettings) -> Text:
-    heading = "A backup from Majakka"
-    if used.how == "schedule":
-        text = f"Runs what is scheduled now: {_count(len(state.runnable(backups=True)), 'backup')}."
-    elif used.how == "service":
-        text = f"Starts {used.unit}."
-    elif used.how == "paths":
-        text = f"Runs restic on {', '.join(used.paths)}."
-    else:
-        text = "Not possible yet: choose below how to make one."
-        return Text(heading=heading, text=text, status=HealthStatus.WARNING)
-    return Text(heading=heading, text=text)
-
-
 def _question(state: HostState, saved: bool, used: HostSettings) -> str:
     """What the user should decide, or an empty text if all is clear."""
     if state.problem:
-        return "Majakka cannot read the repository. Where are the variables of restic?"
+        now = next((s for s in state.sources if s.id == used.source), None)
+        unknown = ", ".join(now.unknown) if now else ""
+        why = f" Not used, as a command works them out: {unknown}." if unknown else ""
+        return f"Majakka cannot read the repository.{why} Where are the variables of restic?"
     if not used.how:
         return "Majakka found no backup that it can run. How should it make one?"
     if saved:
@@ -780,8 +755,6 @@ def setup(
     blocks: list[Block] = [
         _scheduling(state),
         *_destination(state, used),
-        _repository(state, used),
-        _from_majakka(state, used),
         Group(
             title="Change this",
             hint=question or "Nothing is needed here. It is only to use something else.",

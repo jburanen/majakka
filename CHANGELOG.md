@@ -13,7 +13,7 @@ Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 ## [0.3.10] - 2026-12-27
 
 - **[modular:restic]** The settings of a host became the panel **Setup**. It says what Majakka found there: what schedules the
-  backups, such as the crontab of root, where the repository and password come from, and what a backup from Majakka runs.
+  backups, such as the crontab of root, and where they go.
   The settings are folded away below, and open only if something is not clear.
 - **[modular:restic]** **Change or remove a crontab line** with the pencil in the schedule, for administrators. The host
   changes only that line, refuses if it is not as shown any more, and keeps a copy of the crontab from before.

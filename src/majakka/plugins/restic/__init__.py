@@ -229,8 +229,8 @@ class ResticPlugin(Plugin):
             PanelSpec(
                 id="setup",
                 title="Setup",
-                description="How the backups of one host are scheduled, where its repository is "
-                "set, and what a backup from Majakka runs.",
+                description="How the backups of one host are scheduled and where they go, with the "
+                "settings.",
                 min_width=240,
                 width=3,
                 height=4,
