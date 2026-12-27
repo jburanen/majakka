@@ -14,8 +14,10 @@ from zoneinfo import ZoneInfo
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 
 from conftest import csrf_from
+from majakka.core.db import LayoutRecord
 from majakka.core.models import HealthStatus, Host
 from majakka.core.plugins import ActionSpec, PluginManifest
 from majakka.core.transport.base import CommandResult
@@ -1003,17 +1005,71 @@ def test_days_that_follow_each_other_are_one_issue() -> None:
     ]
 
 
-def test_the_docs_are_for_the_version_of_the_host(client: TestClient, host: FakeHost) -> None:
+def test_the_rings_of_sizes_have_whole_numbers() -> None:
+    def ring(**found: int) -> tuple[str, list[float | None]]:
+        chart = pages._ring(found).blocks[0]
+        return chart.unit, chart.series[0].values  # type: ignore[union-attr]
+
+    assert ring(a=340_300_000_000, b=71_400_000_000) == ("GB", [340, 71])
+    assert ring(a=1_400_000_000_000, b=200_000_000) == ("GB", [1400, 1])  # a small one stays
+    assert ring(a=5) == ("B", [5])
+
+
+def test_the_docs_are_for_the_version_of_the_host() -> None:
     def link(version: str) -> tuple[str, str]:
-        item = pages.docs(version).blocks[0].items[0]  # type: ignore[union-attr]
-        return item.text, item.href  # type: ignore[union-attr]
+        found = pages.docs(version)
+        return found.text, found.href
 
     base = "https://restic.readthedocs.io/en"
     assert link("0.12.1") == ("Restic docs for 0.12.1", f"{base}/v0.12.1/")
     assert link("0.18.0-dev") == ("Restic docs for 0.18.0", f"{base}/v0.18.0/")
     assert link("") == ("Restic docs", f"{base}/stable/")
-    page = _panel(client, "docs", host="t1")
-    assert "/png/restic.png" in page and f"{base}/" in page
+
+
+def _bar(client: TestClient, path: str = "/plugins/restic/hosts/t1") -> str:
+    return client.get(path).text.split('id="widgets"')[1].split("</div>\n</div>")[0]
+
+
+def _save_bar(client: TestClient, *widgets: str) -> None:
+    data = {
+        "csrf": csrf_from(client, "/"),
+        "page": "restic/hosts",
+        "host": "t1",
+        "layout": "[]",
+        "widgets": json.dumps(widgets),
+    }
+    assert "Page saved." in client.post("/dashboard/layout", data=data).text
+
+
+def test_the_page_of_a_host_has_a_link_to_the_docs(client: TestClient, host: FakeHost) -> None:
+    key = 'data-widget="restic/docs"'
+    bar = _bar(client)
+    assert key in bar and "<span>Restic docs" in bar and "/png/restic.png" in bar
+    assert 'href="https://restic.readthedocs.io/en/' in bar and 'target="_blank"' in bar
+    # The plugin says what it shows, so it cannot be edited, and is saved by its key.
+    assert "data-link=" not in bar and "widget-edit" not in bar and "widget-remove" in bar
+    assert key not in _bar(client, "/plugins/restic")
+    assert client.get("/dashboard/widgets/restic/docs?page=restic/hosts").status_code == 404
+    # Removed, it stays away, also after another change to the page. It can come back.
+    _save_bar(client, "restic/failed")
+    assert key not in _bar(client) and "restic/failed" in _bar(client)
+    _save_bar(client, "restic/docs", "restic/failed")
+    assert key in _bar(client)
+
+
+def test_who_changed_the_page_before_gets_the_link_too(client: TestClient, host: FakeHost) -> None:
+    _save_bar(client, "restic/failed")
+    database = client.app.state.runtime.db  # type: ignore[attr-defined]
+
+    async def before() -> None:
+        async with database.session() as s:
+            for rec in await s.scalars(select(LayoutRecord)):
+                rec.removed = []
+            await s.commit()
+
+    client.portal.call(before)  # type: ignore[union-attr]
+    bar = _bar(client)
+    assert bar.index("restic/failed") < bar.index("restic/docs")
 
 
 def test_what_can_be_entered_for_a_crontab_line() -> None:

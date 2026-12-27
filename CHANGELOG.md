@@ -10,6 +10,14 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.3.11] - 2026-12-26
+
+- **[modular:restic]** The page of a host has a **link to the documentation** for its version of restic in the title bar.
+- **[core]** Plugins can put a link in the title bar of their pages of hosts, as the Link widget: `WidgetSpec.host_link` and
+  `Plugin.host_link()`, in plugin API 8.9.
+- **[modular:restic]** The panel Expected snapshots is now called **Issue resolution**, and the rings of sizes show
+  whole numbers.
+
 ## [0.3.10] - 2026-12-27
 
 - **[modular:restic]** The settings of a host became the panel **Setup**. It says what Majakka found there: what schedules the
@@ -24,8 +32,7 @@ Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
   missed: they no longer turn the host yellow or a line red. New ones still do. Each issue has a row of its own.
 - **[modular:restic]** The hosts have a **Total size**, with a ring **Size by host** below the table. These, and Size by path,
   are now what the snapshots take in the repository, and not the size of the newest backup. Setup shows the **destination** of the backups, without a login in it.
-- **[modular:restic]** The page of a host has a **link to the documentation** for its version of restic.
-- **[core]** Plugin API 8.9: groups in a panel that fold (`Group.collapsible`), links with icons (`LinkList`),
+- **[core]** Plugin API 8.9: groups in a panel that fold (`Group.collapsible`),
   `ctx.record_exception()`, `ctx.record(by_user=True)`, and the button icons `check` and `undo`.
 
 ## [0.3.9] - 2026-12-27

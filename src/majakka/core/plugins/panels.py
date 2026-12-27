@@ -14,7 +14,7 @@ from typing import Annotated, Literal
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, FiniteFloat, model_validator
 
-from majakka.core.links import LinkIcon, icon_tag, link_icon
+from majakka.core.links import icon_tag, web_address
 from majakka.core.models import HealthStatus
 from majakka.core.plugins.fields import FieldType, InputField, check_fields
 
@@ -176,6 +176,26 @@ class WidgetSpec(_Strict):
     # about, such as the page of one project. It is only on that page, and widget_view() gets
     # what follows "?" in its address. ``usual`` then puts it there at first.
     page: Id | None = None
+    # Since plugin API 8.9: a link, not a number, in the title bar of the plugin's pages of hosts,
+    # such as to the documentation for the version on that host. See Plugin.host_link().
+    # ``usual`` puts it there at first, also for users who changed that page before.
+    host_link: bool = False
+
+    @model_validator(mode="after")
+    def _one_place(self) -> WidgetSpec:
+        if self.host_link and self.page:
+            raise ValueError("a widget with host_link is on the pages of hosts, not on a page")
+        return self
+
+
+class WidgetLink(_Strict):
+    """What host_link() returns: a text, with an icon if it has one, that opens an address in a
+    new tab. Since plugin API 8.9."""
+
+    text: str = Field(min_length=1, max_length=100)
+    href: Annotated[str, Field(max_length=2000), AfterValidator(web_address)]
+    # As users choose them for their own links: sh-restic, si-github, mdi-book or none.
+    icon: Annotated[str, Field(max_length=100), AfterValidator(icon_tag)] = ""
 
 
 class WidgetValue(_Strict):
@@ -694,26 +714,6 @@ class Form(_Strict):
         return self
 
 
-class LinkItem(_Strict):
-    text: str = Field(min_length=1, max_length=100)
-    href: Href
-    note: str = Field(default="", max_length=200)  # small, below the text
-    # As users choose them for their own links: sh-restic, si-github, mdi-book or none.
-    icon: Annotated[str, Field(max_length=100), AfterValidator(icon_tag)] = ""
-
-    @property
-    def image(self) -> LinkIcon | None:
-        return link_icon(self.icon)
-
-
-class LinkList(_Strict):
-    """Links with an icon each, as in the Links panel of the dashboard, such as to the
-    documentation of what the panel is about. Since plugin API 8.9."""
-
-    type: Literal["link_list"] = "link_list"
-    items: list[LinkItem] = Field(min_length=1, max_length=50)
-
-
 class Divider(_Strict):
     """A line across the panel between the parts of it, such as between a status and a form,
     which then need no panels of their own."""
@@ -750,18 +750,7 @@ class Group(_Strict):
 
 
 Block = Annotated[
-    Text
-    | Stats
-    | Table
-    | Chart
-    | Diagram
-    | Buttons
-    | Filters
-    | Form
-    | LinkList
-    | Divider
-    | Diff
-    | Group,
+    Text | Stats | Table | Chart | Diagram | Buttons | Filters | Form | Divider | Diff | Group,
     Field(discriminator="type"),
 ]
 

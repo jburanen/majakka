@@ -1004,8 +1004,6 @@ small text after the buttons, `Form(stacked=True)` puts each field below the one
 
 **Since plugin API 8.9:** `Group(collapsible=True)` is closed until the user clicks its title, or open at first with
 `open=True`. Use it for settings that are seldom needed.
-`LinkList(items=[LinkItem(text=..., href=..., icon="sh-restic")])` shows links with icons, as the Links panel of the
-dashboard does. The browser of the user loads these icons from a public CDN.
 
 **After a job:** when the actions of a plugin that ran in a job have ended, all of its panels on open pages load again.
 
@@ -1079,6 +1077,23 @@ async def widget_view(self, widget_id: str, view: dict[str, str]) -> WidgetValue
     if project is None:
         raise LookupError("There is no such project.")
     return WidgetValue(value=project.running, total=project.containers)
+```
+
+**A link on the pages of hosts** (since plugin API 8.9): with `host_link=True`, the widget is a link in place of a number,
+in the title bar of the page that the plugin has for each host. It looks like the Link widget that users can add.
+`usual=True` puts it there at first, also for users who changed that page before; they can remove it. Implement
+`host_link()`, which returns quickly from what the plugin has. The icon is a name such as `sh-restic`, `si-github` or
+`mdi-book`, which the browser of the user loads from a public CDN. The link opens in a new tab.
+
+```python
+WidgetSpec(id="docs", title="Restic docs", usual=True, host_link=True)
+
+
+async def host_link(self, widget_id: str, host_id: str) -> WidgetLink:
+    version = self._version(host_id)
+    return WidgetLink(
+        text=f"Docs for {version}", href=f"https://example.com/{version}/", icon="mdi-book"
+    )
 ```
 
 ## Toasts

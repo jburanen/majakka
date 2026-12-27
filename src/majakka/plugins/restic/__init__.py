@@ -32,6 +32,7 @@ from majakka.core.plugins import (
     PluginManifest,
     PluginTier,
     RefreshSpec,
+    WidgetLink,
     WidgetSpec,
     WidgetValue,
 )
@@ -82,7 +83,7 @@ class ResticPlugin(Plugin):
         short_name="restic",
         long_name="Restic",
         icon=_ICON,
-        version="0.1.4",
+        version="0.1.5",
         author="Majakka contributors",
         capabilities=[Capability.BACKUP],
         source_url="https://github.com/jburanen/majakka/tree/main/src/majakka/plugins/restic",
@@ -176,7 +177,14 @@ class ResticPlugin(Plugin):
                 title="Failed backups",
                 description="Hosts whose last restic backup failed.",
                 usual=True,
-            )
+            ),
+            WidgetSpec(
+                id="docs",
+                title="Restic docs",
+                description="The documentation for the version of restic on this host.",
+                usual=True,
+                host_link=True,
+            ),
         ],
         panels=[
             PanelSpec(
@@ -242,7 +250,7 @@ class ResticPlugin(Plugin):
             ),
             PanelSpec(
                 id="retention",
-                title="Expected snapshots",
+                title="Issue resolution",
                 description="Whether one host has the snapshots that its schedule and the rules of "
                 "restic forget say: gaps, and old ones that were not removed.",
                 width=12,
@@ -274,17 +282,6 @@ class ResticPlugin(Plugin):
                 height=4,
                 per_host=True,
                 kind="ring",
-            ),
-            PanelSpec(
-                id="docs",
-                title="Links",
-                description="The documentation for the version of restic on one host.",
-                min_width=200,
-                width=4,
-                height=3,
-                fit="height",
-                per_host=True,
-                kind="links",
             ),
         ],
     )
@@ -622,6 +619,11 @@ class ResticPlugin(Plugin):
         ]
         return WidgetValue(value=len(failed), href="/plugins/restic")
 
+    async def host_link(self, widget_id: str, host_id: str) -> WidgetLink:
+        host = next((h for h in self._hosts() if h.id == host_id), None)
+        state = self._state(host) if host else None
+        return pages.docs(state.version if state else "")
+
     async def panel_view(self, panel_id: str, view: dict[str, str]) -> PanelContent:
         if panel_id == "hosts":
             hosts = self._hosts()
@@ -639,8 +641,6 @@ class ResticPlugin(Plugin):
         if panel_id == "schedule":
             doing = self._working.get(host.id, "")
             return pages.schedules(host, state, self._runs_of(host), doing)
-        if panel_id == "docs":
-            return pages.docs(state.version if state else "")
         if panel_id == "line":
             found = self._line(host, view)
             if state is None or found is None:

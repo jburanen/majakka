@@ -31,6 +31,7 @@ from majakka.core.plugins.panels import (
     PageSpec,
     PanelContent,
     PanelSpec,
+    WidgetLink,
     WidgetSpec,
     WidgetValue,
 )
@@ -190,6 +191,8 @@ class PluginManifest(BaseModel):
             raise ValueError("pages need sidebar")
         if self.sidebar and all(p.per_host or p.page for p in self.panels):
             raise ValueError("sidebar needs panels: they are what its page shows")
+        if any(w.host_link for w in self.widgets) and not any(p.per_host for p in self.panels):
+            raise ValueError("widgets with host_link need a panel with per_host")
         if any(p.per_host for p in self.panels) and not (self.sidebar and self.uses_hosts):
             raise ValueError("panels with per_host need sidebar and uses_hosts")
         types = [e.type for e in self.events]
@@ -419,6 +422,11 @@ class Plugin:
         ``view`` is what follows "?" in the address of the page, such as which project it is
         about. It comes from the browser: check it. Since plugin API 7.22."""
         return await self.widget_value(widget_id)
+
+    async def host_link(self, widget_id: str, host_id: str) -> WidgetLink:
+        """Where a widget with WidgetSpec.host_link goes on the page of this host. Called each time
+        the page loads: return quickly, from what the plugin has. Since plugin API 8.9."""
+        raise NotImplementedError
 
     async def panel_view(self, panel_id: str, view: dict[str, str]) -> PanelContent:
         """Like panel(), for panels with ``Filters``: implement this one instead.

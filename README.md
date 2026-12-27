@@ -124,7 +124,6 @@ items are complete. Until then, changes are released as 0.3.x.
 
 - 🚧 | core | Plugins advertising backup capability should offer enrichment to indicate that host has a backup regime in place and make invoking that backup a task available to future workflows
 - 📋 | core | Nginx: Manage sites, Lets Encrypt cert creation, ip-based and basic auth access lists.
-- 🚧 | core | Restic: List and manage snaps, show schedule, trigger manual backup, show last successful/failed, compare snaps list to scheduled backup and cleanup tasks and make sure they are compliant
 - 📋 | core | Oxidized: List and manage nodes and templates, show last success/fail per node, reload list, fetch/display/diff revisions
 
 ### v0.5: Workflows and Initial Beta

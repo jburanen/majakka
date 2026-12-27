@@ -21,13 +21,12 @@ from majakka.core.plugins import (
     Group,
     InputField,
     Link,
-    LinkItem,
-    LinkList,
     Links,
     PanelContent,
     Series,
     Table,
     Text,
+    WidgetLink,
     utc_text,
 )
 
@@ -284,14 +283,13 @@ def line(host: Host, state: HostState, s: Schedule) -> PanelContent:
     return PanelContent(blocks=[*blocks, form, Text(text=text, hint=True)])
 
 
-def docs(version: str) -> PanelContent:
+def docs(version: str) -> WidgetLink:
     """A link to the documentation of the version on the host, which is there for each release."""
     found = re.match(r"\d+\.\d+\.\d+", version)
     part, text = (
         (f"v{found[0]}", f"Restic docs for {found[0]}") if found else ("stable", "Restic docs")
     )
-    href = f"https://restic.readthedocs.io/en/{part}/"
-    return PanelContent(blocks=[LinkList(items=[LinkItem(text=text, href=href, icon="sh-restic")])])
+    return WidgetLink(text=text, href=f"https://restic.readthedocs.io/en/{part}/", icon="sh-restic")
 
 
 def _run_all(host: Host, lines: list[Schedule], doing: str) -> Button:
@@ -377,7 +375,8 @@ def host_sizes(rows: Sequence[tuple[Host, HostState | None]]) -> PanelContent:
 def _ring(found: dict[str, int], note: str = "") -> PanelContent:
     if not found:
         return message("The sizes are not known yet. They are read along with the snapshots.")
-    unit, one = next(u for u in _UNITS if max(found.values()) >= u[1])
+    # In whole numbers, so in a unit that the largest has at least ten of: 1400 GB, not 1 TB.
+    unit, one = next((u for u in _UNITS if max(found.values()) >= 10 * u[1]), _UNITS[-1])
     parts = sorted(found.items(), key=lambda x: -x[1])
     return PanelContent(
         blocks=[
@@ -386,7 +385,7 @@ def _ring(found: dict[str, int], note: str = "") -> PanelContent:
                 title="",
                 unit=unit,
                 labels=[name for name, _ in parts],
-                series=[Series(name="Size", values=[round(n / one, 1) for _, n in parts])],
+                series=[Series(name="Size", values=[max(1, round(n / one)) for _, n in parts])],
             ),
             *([Text(text=note, hint=True)] if note else []),
         ],
