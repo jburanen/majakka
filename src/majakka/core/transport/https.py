@@ -1,8 +1,10 @@
 """HTTPS, for hosts with a management API, and for public services such as that of a registrar.
 
-The certificate is always checked: against the certificate authorities that the system trusts,
-or, for the self-signed ones that appliances have, against the one certificate that the caller
-knows. Nothing is sent before that. Redirects are not followed, and proxies are not used.
+Plain HTTP is only for a server that an administrator entered in the settings of a plugin, and that
+has nothing else. With HTTPS, the certificate is always checked: against the certificate
+authorities that the system trusts, or, for the self-signed ones that appliances have, against the
+one certificate that the caller knows. Nothing is sent before that. Redirects are not followed, and
+proxies are not used.
 """
 
 from __future__ import annotations
@@ -62,13 +64,16 @@ class HttpsApi:
         port: int,
         headers: Mapping[str, str] | None = None,
         certificate: str | None = None,
+        *,
+        tls: bool = True,
     ) -> None:
+        """``tls=False``: plain HTTP, which nothing protects on the way."""
         name = f"[{address}]" if ":" in address and not address.startswith("[") else address
         self._where = f"{name}:{port}"
         self._client = httpx.AsyncClient(
-            base_url=f"https://{self._where}",
+            base_url=f"{'https' if tls else 'http'}://{self._where}",
             headers=dict(headers or {}),
-            verify=tls_context(certificate),
+            verify=tls_context(certificate) if tls else True,
             timeout=TIMEOUT,
             trust_env=False,
             follow_redirects=False,

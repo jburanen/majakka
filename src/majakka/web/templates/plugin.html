@@ -17,9 +17,10 @@
     {% else %}<div><input type="password" {{ attrs }} value="" autocomplete="new-password" maxlength="{{ f.max_length }}" placeholder="{{ 'Set. Leave empty to keep it' if is_set else f.placeholder }}">
       {%- if is_set %}<label class="inline"><input type="checkbox" name="clear-{{ f.name }}"> Clear</label>{% endif %}
       <p class="help">Stored encrypted, and only this plugin can read it. It is never shown again.</p></div>{% endif %}
-  {% elif not can_edit %}<span>{% if f.type == 'bool' %}{{ 'yes' if value else 'no' }}{% elif value is none or value == '' %}<span class="muted">none</span>{% else %}{{ f.choices.get(value, value) }}{% endif %}</span>
+  {% elif not can_edit %}<span>{% if f.type == 'bool' %}{{ 'yes' if value else 'no' }}{% elif value is none or value == '' %}<span class="muted">none</span>{% elif f.type == 'host' %}{{ all_hosts.get(value, 'a host that no longer exists') }}{% else %}{{ f.choices.get(value, value) }}{% endif %}</span>
   {% elif f.type == 'bool' %}<input type="checkbox" {{ attrs }}{% if value %} checked{% endif %}>
   {% elif f.type == 'select' %}<select {{ attrs }}>{% for key, label in f.choices.items() %}<option value="{{ key }}"{% if key == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select>
+  {% elif f.type == 'host' %}<select {{ attrs }}{% if f.required %} required{% endif %}><option value="">None</option>{% if value and value not in all_hosts %}<option value="{{ value }}" selected>A host that no longer exists</option>{% endif %}{% for id, name in all_hosts.items() %}<option value="{{ id }}"{% if id == value %} selected{% endif %}>{{ name }}</option>{% endfor %}</select>
   {% elif f.lines > 1 %}{% if f.fetch_certificate %}<div>{% endif %}<textarea {{ attrs }} rows="{{ f.lines }}" maxlength="{{ f.max_length }}" placeholder="{{ f.placeholder }}" spellcheck="false" autocomplete="off">{{ '' if value is none else value }}</textarea>
     {%- if f.fetch_certificate %}<p><button type="button" class="secondary" data-fetch-certificate="{{ f.name }}" data-into="f-{{ name }}" title="Get the certificate that the server shows now">{{ 'Update' if value else 'Fetch' }}</button></p>
       <div class="help" role="status"></div></div>{% endif %}
@@ -54,7 +55,8 @@
 <section id="hosts">
   <h2>Hosts and Refresh</h2>
   {% if not loaded %}<p class="muted">This plugin is not in use now. Its settings are here once it is enabled and loaded.</p>
-  {% elif not m.uses_hosts %}<p class="muted">This plugin does not use hosts.</p>
+  {% else %}
+  {% if not m.uses_hosts %}<p class="muted">This plugin does not use hosts.</p>
   {% else %}
   <fieldset>
   <legend>Hosts</legend>
@@ -70,13 +72,14 @@
   {% if hosts %}<p>{% for h in hosts %}<span class="tag">{{ h.name }}</span>{% endfor %}</p>
   {% else %}<p class="muted">None yet.</p>{% endif %}
   </fieldset>
+  {% endif %}
   {% if m.refresh %}
   <fieldset>
   <legend>Refresh</legend>
-  <p class="help hint">When Majakka reads its hosts again, so that what the plugin shows stays current.</p>
+  <p class="help hint">When Majakka reads {{ 'its hosts' if m.uses_hosts else 'its data' }} again, so that what the plugin shows stays current.</p>
   <div class="setting">
     <div><label for="f-refresh">Refresh</label>
-      <p class="help" id="h-refresh">When to run <code>{{ m.log_name(m.refresh.action) }}</code> on its hosts. {% if can_edit %}Leave it empty to do so along with the
+      <p class="help" id="h-refresh">When to run <code>{{ m.log_name(m.refresh.action) }}</code>{% if m.uses_hosts %} on its hosts{% endif %}. {% if can_edit %}Leave it empty to do so along with the
         {% if can_edit %}<a href="/settings/general">host refresh</a>{% else %}host refresh{% endif %}. Or give it its own schedule, as in crontab: <code class="nowrap">minute hour day month weekday</code>.
         <code class="nowrap">0 */6 * * *</code> is every 6 hours, in the time zone {{ time_zone }}. At least {{ min_minutes }} minutes apart.{% endif %}
         {% if not errors %}Next: {{ next_refresh | local_time }}.{% endif %}</p></div>

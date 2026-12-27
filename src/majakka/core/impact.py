@@ -32,7 +32,7 @@ class Known:
 @dataclass(frozen=True)
 class ItemBackups:
     plugin_id: str
-    place: Host  # where the item runs, such as a hypervisor
+    place: Host | None  # where the item runs, such as a hypervisor, if the plugin says so
     host_id: str  # the host that the item is
     count: int
 
@@ -43,8 +43,10 @@ class ImpactService:
         users: Callable[[Host], list[str]],
         plugin: Callable[[str], Plugin | None],
         hosts: Callable[[], list[Host]],
+        loaded: Callable[[], list[str]] = list,
     ) -> None:
-        """``users``: the ids of the plugins that use a host now."""
+        """``users``: the ids of the plugins that use a host now. ``loaded``: of all plugins."""
+        self._loaded = loaded
         self._users = users
         self._plugin = plugin
         self._hosts = hosts
@@ -87,13 +89,23 @@ class ImpactService:
         ]
 
     async def backups(self) -> list[ItemBackups]:
-        """The backups of items that are hosts, as the plugins of the hosts they run on know."""
-        return [
+        """The backups of items that are hosts, as the plugins of the hosts they run on know, and
+        those that look after them from elsewhere."""
+        found = [
             ItemBackups(k.plugin_id, place, k.host.id, k.item.backups)
             for place in self._hosts()
             for k in await self.items(place, WAIT_LONG)
             if k.host and k.item.backups is not None
         ]
+        hosts = self._hosts()
+        others = {i: await self._ask(i, None) for i in self._loaded()}
+        ips = await self._addresses([x for its in others.values() for x in its], hosts, WAIT_LONG)
+        for plugin_id, items in others.items():
+            for item in items:
+                host = _host_of(item, hosts, ips) if item.backups is not None else None
+                if host and item.backups is not None:
+                    found.append(ItemBackups(plugin_id, None, host.id, item.backups))
+        return found
 
     async def _addresses(
         self, items: list[LinkedItem], hosts: list[Host], wait: float
@@ -110,15 +122,18 @@ class ImpactService:
         # A domain can have an address for every name that is not there. That says nothing.
         return found | {n: frozenset() for n, p in probes.items() if found[n] == found[p]}
 
-    async def _ask(self, plugin_id: str, host: Host) -> list[LinkedItem]:
+    async def _ask(self, plugin_id: str, host: Host | None) -> list[LinkedItem]:
+        """Its items on the host, or without one, those that are on none."""
         plugin = self._plugin(plugin_id)
         if plugin is None:
             return []
         try:
             async with asyncio.timeout(TIMEOUT):
+                if host is None:
+                    return list(await plugin.other_items())
                 return list(await plugin.linked_items(host))
         except Exception as exc:  # noqa: BLE001 - what the other plugins know still counts
-            log.error("impact.plugin_failed", plugin=plugin_id, host=host.id, error=repr(exc))
+            log.error("impact.plugin_failed", plugin=plugin_id, host=_id(host), error=repr(exc))
             return []
 
     async def of(self, host: Host) -> Impact:
@@ -149,6 +164,10 @@ class ImpactService:
             if k.host and k.host.id not in seen:  # hosts can be on each other, if names mislead
                 seen.add(k.host.id)
                 await self._add(k.host, depth + k.depth + 1, seen, found)
+
+
+def _id(host: Host | None) -> str | None:
+    return host.id if host else None
 
 
 def _probe(name: str) -> str:

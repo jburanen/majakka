@@ -336,6 +336,7 @@ async def _settings_page(
         min_minutes=MIN_MINUTES,
         hosts=sorted(rt.host_use.hosts_for(plugin_id), key=lambda t: t.name.lower()),
         data=rt.host_data.of_plugin(plugin_id, rt.host_use.hosts_for(plugin_id)),
+        all_hosts={h.id: h.name for h in sorted(rt.inventory.all(), key=lambda h: h.name.lower())},
         meanings=DATA_POINTS,
         data_used=rt.host_data.used(plugin_id),
         errors=[error] if error else [],
@@ -392,7 +393,9 @@ async def save_plugin_settings(request: Request, plugin_id: str, principal: Admi
         raise HTTPException(404, "plugin not found")
     manifest, loaded = found.manifest, plugin_id in rt.plugins.plugins
     form = await request.form()
-    names = ("icon", "tag", "refresh") if loaded and manifest.uses_hosts else ("icon",)
+    names = ["icon"]
+    if loaded:
+        names += ["tag"] * manifest.uses_hosts + ["refresh"] * (manifest.refresh is not None)
     given = {k: str(form[k]) for k in names if k in form}
     options: dict[str, str | bool] | None = None
     secrets: dict[str, str] = {}
