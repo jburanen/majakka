@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import json
 import re
+from collections import Counter
 from datetime import UTC, datetime
 from html import unescape
+from time import monotonic
 from typing import Any
 
 import pytest
@@ -146,6 +148,28 @@ def test_a_diff_lines_up_both_texts() -> None:
     folded = diff_rows(before, after, 3)
     gap = next(r for r in folded if r.kind == "gap")
     assert gap.hidden == 5 and len(folded) < len(rows)
+
+
+def test_a_long_diff_is_quick_and_complete() -> None:
+    from majakka.web.diff import diff_rows
+
+    lines = [x for i in range(4000) for x in (f"interface {i}", " switchport", " no shutdown", "!")]
+    after = list(lines)
+    after[8001:8002] = [" switchport mode trunk", " mtu 9000"]
+    del after[12000:12004]
+    after.insert(0, "new")
+    start = monotonic()
+    rows = diff_rows("\n".join(lines), "\n".join(after), None)
+    assert monotonic() - start < 3  # compared line by line, it takes much longer
+    assert [r.left for r in rows if r.left_no] == lines
+    assert [r.right for r in rows if r.right_no] == after
+    assert all(r.left == r.right for r in rows if r.kind == "same")
+    assert Counter(r.kind for r in rows) == {"same": 15995, "added": 2, "changed": 1, "removed": 4}
+    # Without a line that is only there once, and with the order turned around.
+    for a, b in ((["x", "y"] * 1100, ["y", "x"] * 1100), (lines, lines[::-1][:2500])):
+        rows = diff_rows("\n".join(a), "\n".join(b), None)
+        assert [r.left for r in rows if r.left_no] == a
+        assert [r.right for r in rows if r.right_no] == b
 
 
 def test_sorting_comes_before_the_pages(client: TestClient) -> None:

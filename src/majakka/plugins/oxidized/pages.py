@@ -13,8 +13,10 @@ from majakka.core.plugins import (
     Buttons,
     Cell,
     Chart,
+    Diff,
     Divider,
     FieldType,
+    Filters,
     Form,
     InputField,
     PanelContent,
@@ -27,6 +29,8 @@ from majakka.core.plugins import (
     utc_text,
 )
 
+from .api import Version
+from .masking import mask
 from .source import Column, Row, Source
 from .state import Health, Node, State
 
@@ -44,6 +48,16 @@ ADD = f"{HOME}/pages/add"
 
 def node_href(full_name: str) -> str:
     return f"{HOME}/pages/node?{urlencode({'node': full_name})}"
+
+
+NONE, PREVIOUS = "none", "previous"  # in place of a version to compare with
+MAX_DIFF = 1_000_000  # characters, as a Diff can have
+
+
+def version_href(full_name: str, version: str = "", compare: str = NONE) -> str:
+    """Without a version, the newest."""
+    query = {"node": full_name, "version": version, "compare": compare}
+    return f"{HOME}/pages/version?{urlencode(query)}"
 
 
 def _seconds(value: float | None) -> str:
@@ -216,7 +230,11 @@ def about(state: State, node: Node) -> PanelContent:
     items = [
         last,
         Stat(label="First backup", value=_when(node.first, "not known")),
-        Stat(label="Last change", value=_when(node.newest, "not known")),
+        Stat(
+            label="Last change",
+            value=_when(node.newest, "not known"),
+            href=version_href(node.full_name, compare=PREVIOUS) if node.versions else None,
+        ),
         Stat(label="Versions", value="-" if node.versions is None else node.versions),
     ]
     more = [
@@ -252,6 +270,131 @@ def about(state: State, node: Node) -> PanelContent:
             ),
         ]
     )
+
+
+# ------------------------------------------------------------------ versions
+def versions(node: Node, found: list[Version]) -> PanelContent:
+    """``found``: newest first."""
+    if not found:
+        text = "Oxidized keeps no versions of this node: its output has none, or it was not "
+        text += "backed up yet."
+        last = Cell(text="Last configuration", href=version_href(node.full_name))
+        return PanelContent(
+            blocks=[Text(text=text), Table(columns=["Configuration"], rows=[[last]])]
+        )
+    rows: list[list[Any]] = []
+    for i, v in enumerate(found):
+        number = len(found) - i
+        changes = version_href(node.full_name, v.oid, PREVIOUS)
+        rows.append(
+            [
+                Cell(text=f"Version {number}", href=version_href(node.full_name, v.oid)),
+                v.at or "-",
+                Cell(text="Show changes", href=changes) if number > 1 else "First version",
+                v.author,
+                v.message,
+            ]
+        )
+    return PanelContent(
+        blocks=[
+            Table(
+                columns=["Version", "Saved", "Changes", "By", "Message"],
+                hidden=["Message"],
+                fixed=["Version", "Saved", "Changes"],
+                rows=rows,
+                search=True,
+                page_size=25,
+            )
+        ]
+    )
+
+
+def pick(found: list[Version], version: str, compare: str) -> tuple[Version, Version | None]:
+    """What the address asks for. It comes from the browser: only versions that are there."""
+    by_id = {v.oid: v for v in found}
+    chosen = by_id.get(version, found[0])
+    if compare == PREVIOUS:
+        after = found[found.index(chosen) + 1 :]
+        return chosen, after[0] if after else None
+    return chosen, by_id.get(compare)
+
+
+def _choices(found: list[Version]) -> dict[str, str]:
+    return {
+        v.oid: f"Version {len(found) - i}" + (f", {utc_text(v.at)}" if v.at else "")
+        for i, v in enumerate(found)
+    }
+
+
+_MASKED = "What looks like a secret is hidden. Majakka does not know the secrets of every device."
+
+
+def configuration(
+    found: list[Version], chosen: Version, other: Version | None, texts: list[str], whole: bool
+) -> PanelContent:
+    """``texts``: of the chosen version, and of the other one if there is one."""
+    names = _choices(found)
+    fields = [
+        InputField(
+            name="version",
+            label="Version",
+            type=FieldType.SELECT,
+            choices=names,
+            default=chosen.oid,
+            narrow=True,
+        ),
+        InputField(
+            name="compare",
+            label="Compare with",
+            type=FieldType.SELECT,
+            choices={NONE: "Nothing"} | names,
+            default=other.oid if other else NONE,
+            narrow=True,
+        ),
+    ]
+    if other:
+        fields.append(
+            InputField(name="whole", label="Whole file", type=FieldType.BOOL, default=whole)
+        )
+    blocks: list[Any] = [Filters(fields=fields)]
+    if other is None:
+        return PanelContent(blocks=[*blocks, *_text(texts[0])])
+    # The older one is on the left, whichever was chosen first.
+    pair = [(chosen, texts[0]), (other, texts[1])]
+    pair.sort(key=lambda p: found.index(p[0]), reverse=True)
+    (old, old_text), (new, new_text) = pair
+    before, secrets = mask(old_text)
+    after, _ = mask(new_text, secrets)
+    if old_text == new_text:
+        blocks.append(Text(text="The configuration is the same in both."))
+    elif before == after:
+        blocks.append(Text(text="Only the ends of lines differ."))
+    elif max(len(before), len(after)) > MAX_DIFF:
+        blocks.append(Text(text="The configuration is too long to compare here."))
+    else:
+        blocks.append(
+            Diff(
+                before=before,
+                after=after,
+                before_title=names[old.oid],
+                after_title=names[new.oid],
+                context=None if whole else 3,
+            )
+        )
+        blocks.append(Text(text=_MASKED, hint=True))
+    return PanelContent(blocks=blocks)
+
+
+def last_configuration(text: str) -> PanelContent:
+    """For an output without versions."""
+    hint = Text(text="Oxidized keeps no versions of this node, only this one.", hint=True)
+    return PanelContent(blocks=[hint, *_text(text)])
+
+
+def _text(text: str) -> list[Any]:
+    if not text.strip():
+        return [Text(text="The configuration is empty.")]
+    return [Text(text=mask(text)[0], code=True), Text(text=_MASKED, hint=True)]
 
 
 # ------------------------------------------------------------------ forms

@@ -123,7 +123,6 @@ items are complete. Until then, changes are released as 0.3.x.
 ### v0.4: Core Plugins
 
 - 📋 | core | Nginx: Manage sites, Lets Encrypt cert creation, ip-based and basic auth access lists.
-- 📋 | core | Oxidized: Manage templates, fetch/display/diff revisions
 
 ### v0.5: Workflows and Initial Beta
 
