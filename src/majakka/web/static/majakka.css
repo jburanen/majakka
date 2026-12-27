@@ -597,6 +597,11 @@ button.star .icon { width: 1.1rem; height: 1.1rem; vertical-align: -.2rem; }
 button.star[aria-pressed="true"] .icon { fill: currentColor; }
 .pager { display: flex; align-items: center; gap: .75rem; margin-top: .6rem; }
 button:disabled { opacity: .55; }
+/* Pressed, and waiting for the answer: a spinner in its place, of the same size. */
+:where(button[aria-busy="true"]) { position: relative; } /* unless it is placed otherwise */
+button[aria-busy][aria-busy="true"] { opacity: 1 !important; cursor: progress; background: none; border-color: transparent; box-shadow: none; color: transparent !important; }
+button[aria-busy][aria-busy="true"] > * { visibility: hidden; }
+button[aria-busy][aria-busy="true"]::after { content: ""; position: absolute; inset: 0; margin: auto; padding: 0; background: none; box-sizing: border-box; width: 1.1rem; height: 1.1rem; border: 2px solid var(--info); border-left-color: transparent; border-radius: 50%; animation: spin 1s linear infinite; }
 .plot { position: relative; }
 .plot svg { display: block; }
 .plot text { fill: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }

@@ -1100,6 +1100,7 @@
       return p;
     }));
     button.disabled = true;
+    button.ariaBusy = "true";
     say("Asking the server…");
     try {
       const address = new URL(field.form.action);
@@ -1123,6 +1124,7 @@
       say("Majakka did not answer. Try again.");
     } finally {
       button.disabled = false;
+      button.ariaBusy = null;
     }
   });
 
@@ -1176,6 +1178,20 @@
       if (!window.confirm(form.dataset.confirm)) e.preventDefault();
     });
   }
+
+  // A form that is sent: its button is a spinner until the next page is there. On the window, so
+  // that it comes after what else may stop the form, such as a question. The button is not
+  // disabled, because its name and value would then not be sent.
+  window.addEventListener("submit", (e) => {
+    const button = e.submitter;
+    if (e.defaultPrevented || !button || e.target.method !== "post") return;
+    if (button.ariaBusy === "true") e.preventDefault(); // not twice
+    else button.ariaBusy = "true";
+  });
+  // Back to a page that the browser kept as it was.
+  window.addEventListener("pageshow", (e) => {
+    if (e.persisted) for (const b of document.querySelectorAll("button[aria-busy]")) b.ariaBusy = null;
+  });
 
   // Every upload takes files that are dragged and dropped too: onto the element with data-drop
   // around the file field, or onto the field for an icon. It is then as if the file was chosen.
@@ -1381,6 +1397,10 @@
         }
       }
       URL.revokeObjectURL(url);
+      for (const send of form.querySelectorAll("[data-upload-send]")) {
+        send.hidden = false;
+        send.querySelector("button").ariaBusy = "true";
+      }
       form.submit();
     });
   }

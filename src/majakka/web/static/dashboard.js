@@ -838,7 +838,41 @@
       table.querySelector("[data-clear]").hidden = !keys.size;
       for (const b of table.querySelectorAll("[data-selection]")) b.disabled = !keys.size;
     }
+    showWaiting(panel);
   };
+  // While an action that was pressed has no answer yet, its button is a spinner and the others of
+  // the panel are off. Also after the panel loads again meanwhile, which replaces its buttons.
+  const unanswered = new Map(); // panel -> what identifies the button
+  const identity = (b) => JSON.stringify([b.dataset.action, b.dataset.params, b.dataset.selection]);
+  const showWaiting = (panel, pressed) => {
+    const which = unanswered.get(panel);
+    if (!which) return;
+    const buttons = [...panel.querySelectorAll("[data-action]")];
+    const spinning = pressed ?? buttons.find((b) => b.ariaBusy === "true") ?? buttons.find((b) => identity(b) === which);
+    if (spinning) spinning.ariaBusy = "true";
+    for (const b of buttons) {
+      if (b.disabled) continue; // stays as it is afterwards
+      b.disabled = true;
+      b.dataset.held = "";
+    }
+  };
+  const wait = (panel, button) => {
+    unanswered.set(panel, identity(button));
+    showWaiting(panel, button.isConnected ? button : undefined); // replaced while a question was open
+  };
+  const stopWaiting = (panel) => {
+    unanswered.delete(panel);
+    for (const b of panel.querySelectorAll("[data-action]")) {
+      b.ariaBusy = null;
+      if (!("held" in b.dataset)) continue;
+      b.disabled = false;
+      delete b.dataset.held;
+    }
+    showTicks(panel);
+  };
+  window.addEventListener("pageshow", (e) => {
+    if (e.persisted) for (const panel of [...unanswered.keys()]) stopWaiting(panel);
+  });
   // In a form: fields with ``when`` are only there for some choices, and so are placeholders.
   const showFields = (root) => {
     for (const form of root.querySelectorAll("form.panel-fields")) {
@@ -1122,11 +1156,10 @@
       if (chosen !== usual) form.set("backup", chosen);
     } else if (question && !window.confirm(question)) return;
     form.set("csrf", csrf);
-    let buttons, result;
+    let result;
     for (;;) {
       form.set("params", JSON.stringify(params));
-      buttons = panel.querySelectorAll("[data-action]:enabled"); // the others stay as they are
-      buttons.forEach((b) => (b.disabled = true));
+      wait(panel, button);
       result = {
         ok: false,
         toast: { message: "The request failed. Reload the page and try again.", level: "error", persistent: true },
@@ -1144,8 +1177,7 @@
       // ActionResult.ask: nothing was done yet. Ask, and send the same again with the answer. The
       // panel may load again meanwhile, so nothing below relies on the button being in it.
       if (!result.ask) break;
-      buttons.forEach((b) => (b.disabled = false));
-      showTicks(panel);
+      stopWaiting(panel);
       const { text, changes, note, options } = result.ask;
       const between = changes.length ? [changesTable(result.ask)] : [];
       if (note) between.push(html("p", "help", note));
@@ -1160,8 +1192,7 @@
       return;
     }
     window.majakka.toast(result.toast);
-    buttons.forEach((b) => (b.disabled = false));
-    showTicks(panel);
+    stopWaiting(panel);
     if (!result.ok) return;
     ticked.delete(panel);
     for (const field of panel.querySelectorAll("[data-field]")) delete field.dataset.touched;
@@ -1549,6 +1580,7 @@
     const button = e.target.closest(".panel-add");
     if (!button) return;
     button.disabled = true; // not twice
+    button.ariaBusy = "true";
     const form = new FormData();
     form.set("csrf", csrf);
     form.set("panel", button.closest(".panel").dataset.panel);
@@ -1560,6 +1592,7 @@
     } catch {
       // keep the result above
     }
+    button.ariaBusy = null;
     window.majakka.toast({ message: result.message, level: result.ok ? "success" : "error" });
     if (result.ok && !("multiple" in button.dataset)) {
       button.title = "On your dashboard";

@@ -217,6 +217,8 @@
   const csrf = root.querySelector("[name=csrf]")?.value ?? "";
   const keep = async (input, form) => {
     const note = input.closest(".field").querySelector(".icon-note");
+    const upload = input.closest(".field").querySelector(".icon-upload");
+    if (upload) upload.ariaBusy = "true";
     form.set("csrf", csrf);
     note.textContent = "Saving the icon...";
     try {
@@ -230,6 +232,8 @@
       preview(input);
     } catch (error) {
       note.textContent = error.message;
+    } finally {
+      if (upload) upload.ariaBusy = null;
     }
   };
   const isSvg = (text) => /^\s*(<\?xml[^>]*>\s*)?(<!--[\s\S]*?-->\s*)*<svg[\s>]/i.test(text);

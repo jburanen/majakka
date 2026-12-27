@@ -10,6 +10,12 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.3.15] - 2026-12-27
+
+- **[core]** A button that you press turns into a **spinner** until there is an answer: those of panels, such as while
+  Docker looks up which versions change before it asks, and those of forms, such as testing a connection, fetching a
+  host key, signing in, saving and uploading.
+
 ## [0.3.14] - 2026-12-27
 
 - **[modular:docker]** The question before versions change shows the **real version** behind a tag of a registry image,
