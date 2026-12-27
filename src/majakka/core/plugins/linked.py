@@ -32,6 +32,10 @@ class LinkedItem(BaseModel):
     # addresses that it has. Core looks for the host.
     names: tuple[str, ...] = ()
     addresses: tuple[str, ...] = ()
+    # How many backups or snapshots of it run on a schedule, as the plugin knows: 0 if none, and
+    # None if that is not known. If it is a host in Majakka, they count as its backups. For plugins
+    # with DataPoint.BACKUPS in their manifest's enriches (since plugin API 8.10).
+    backups: int | None = Field(default=None, ge=0)
 
 
 class AffectedItem(BaseModel):

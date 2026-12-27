@@ -68,6 +68,9 @@ class InputField(BaseModel):
     # Only for PluginManifest.settings, TEXT with lines: a certificate that the server shows can
     # be fetched into it. Needs Plugin.certificate_source() (since plugin API 8.1).
     fetch_certificate: bool = False
+    # TEXT, in the forms of panels: a schedule in crontab format. When the user leaves the field,
+    # it is shown in words below it (since plugin API 8.10). Check it with check_cron() yourself.
+    cron: bool = False
 
     @property
     def is_secret(self) -> bool:
@@ -95,6 +98,8 @@ class InputField(BaseModel):
                     raise ValueError(f"{self.name}: {value!r} is a preset that is not allowed")
         if self.lines > 1 and self.type is not FieldType.TEXT:
             raise ValueError(f"{self.name}: lines are for a text field")
+        if self.cron and self.type is not FieldType.TEXT:
+            raise ValueError(f"{self.name}: a schedule is a text field")
         if self.fetch_certificate and self.lines == 1:
             raise ValueError(f"{self.name}: a certificate needs lines")
         if self.is_secret and self.default is not None:

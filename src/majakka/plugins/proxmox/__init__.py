@@ -24,6 +24,7 @@ from majakka.core.plugins import (
     ActionSpec,
     Capability,
     CertificateError,
+    DataPoint,
     FieldType,
     InputField,
     LinkedItem,
@@ -131,7 +132,7 @@ class ProxmoxPlugin(Plugin):
         long_name="Proxmox VE",
         icon='<path d="M4 6l5.5 6L4 18M20 6l-5.5 6L20 18M8.5 5L12 8.8 15.5 5M8.5 19l3.5-3.8 '
         '3.5 3.8"/>',
-        version="0.1.18",
+        version="0.1.19",
         author="Majakka contributors",
         capabilities=[Capability.VIRTUALIZATION, Capability.CONTAINERS, Capability.BACKUP],
         source_url="https://github.com/jburanen/majakka/tree/main/src/majakka/plugins/proxmox",
@@ -139,8 +140,9 @@ class ProxmoxPlugin(Plugin):
         "start, stop, restart and snapshot guests, open their consoles, and change their ISO "
         "images.",
         tier=PluginTier.CORE,
-        api_version="8.6",
+        api_version="8.10",
         uses_hosts=True,
+        enriches=[DataPoint.BACKUPS],  # of its guests, for the hosts that they are
         refresh=RefreshSpec(action="list"),
         group_help={
             "Snapshots": "For virtual machines and containers that are hosts in Majakka too. "
@@ -844,6 +846,7 @@ def _item(state: NodeState, g: Guest) -> LinkedItem:
         href="/plugins/proxmox",
         names=(g.name,) if g.name else (),
         addresses=tuple(_addresses(setup)),
+        backups=None if state.backups is None else state.backups.get(g.vmid, 0),
     )
 
 

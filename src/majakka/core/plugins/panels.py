@@ -783,6 +783,34 @@ class PanelContent(_Strict):
         return found
 
 
+class Change(_Strict):
+    """What an action would replace, such as the version of an image. Since plugin API 8.10."""
+
+    name: str
+    detail: str = ""  # small and grey below the name
+    before: str
+    after: str  # on a line below it, after an arrow, as Cell.to
+
+
+class Question(_Strict):
+    """Ask this before the action is done, with what it would change. Since plugin API 8.10."""
+
+    text: str
+    # The titles of the columns of ``changes``: what changes, and from what to what.
+    columns: tuple[str, str] = ("Name", "Version")
+    changes: list[Change] = Field(default_factory=list)
+    note: str = ""  # small and grey below them, such as what could not be checked
+    # Checkboxes, of the type BOOL. panel_action() gets them as "true" or "false", by name.
+    options: list[InputField] = Field(default_factory=list, max_length=4)
+
+    @model_validator(mode="after")
+    def _only_checkboxes(self) -> Question:
+        _check_inputs(self.options)
+        if any(f.type is not FieldType.BOOL or f.name == "confirmed" for f in self.options):
+            raise ValueError("the options of a question are BOOL fields, not named confirmed")
+        return self
+
+
 class ActionResult(_Strict):
     """What to tell the user after a button was pressed or a workflow step ran."""
 
@@ -797,6 +825,10 @@ class ActionResult(_Strict):
     view: dict[str, str] | None = None
     # For panel_action(): go to this page of Majakka, such as "/plugins/apt/pages/install?id=1".
     href: Href | None = None
+    # For panel_action(): nothing was done yet. Majakka asks this, and if the user goes on, calls
+    # panel_action() again with the same ``params``, the options, and confirmed="true" (since
+    # plugin API 8.10).
+    ask: Question | None = None
     # For run_action(): it restarted the host. The job then shows what else that stopped, see
     # linked.py (since API 8.4).
     restarted: bool = False
@@ -805,4 +837,6 @@ class ActionResult(_Strict):
     def _stays_here(self) -> ActionResult:
         if self.href and not self.href.startswith("/"):
             raise ValueError("href is for pages of Majakka, and starts with /")
+        if self.ask and (not self.ok or self.job_id or self.href):
+            raise ValueError("a question comes before the action, not with its result")
         return self

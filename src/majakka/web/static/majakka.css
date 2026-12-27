@@ -760,6 +760,8 @@ fieldset .pick-list label { flex-wrap: wrap; align-items: baseline; gap: 0 .5rem
 /* ---- shared pieces ---- */
 .warn { color: var(--warn); }
 .help { color: var(--muted); font-size: .9rem; margin: .25rem 0; }
+.help.cron-says { color: var(--accent); }
+.help.cron-says.invalid { color: var(--muted); }
 .help-list { margin: .15rem 0 .25rem; padding-left: 1.2rem; }
 /* The format of what is entered in the field, see map.js. */
 .help-list li.match { color: var(--accent); }
@@ -1065,6 +1067,9 @@ pre { background: var(--bg); padding: .5rem; border-radius: 6px; overflow-x: aut
 .ask { width: min(30rem, 92vw); max-height: 90vh; margin: auto; color: var(--fg); }
 .ask::backdrop { background: var(--shadow); }
 .ask-text { margin-top: 0; white-space: pre-line; overflow-wrap: anywhere; }
+.ask-changes { max-height: 45vh; overflow: auto; margin-bottom: 1rem; }
+.ask-changes td { vertical-align: top; overflow-wrap: anywhere; }
+.ask-changes .help { margin: 0; }
 .crop-dialog { width: min(48rem, 94vw); max-height: 94vh; margin: auto; color: var(--fg); }
 .crop-dialog::backdrop { background: var(--shadow); }
 .crop-dialog h2 { margin-top: 0; }

@@ -11,6 +11,7 @@ import shlex
 from collections.abc import Mapping
 from datetime import datetime, timedelta
 from typing import Any
+from urllib.parse import quote
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
@@ -235,6 +236,8 @@ class NodeState(BaseModel):
     setups_at: datetime | None = None  # when all of those were read
     hides_bridges: bool = False  # the token may not see them
     hides_addresses: bool = False  # the token may not ask guest agents
+    # How many backup jobs that are turned on include each guest, by its id. None: not known.
+    backups: dict[int, int] | None = None
 
 
 class Api:
@@ -320,6 +323,27 @@ class Api:
         found = {p for path, ps in allowed.items() if path == "/" or path[:4] == "/sdn" for p in ps}
         return not found & {"SDN.Audit", "SDN.Use"}
 
+    async def _backups(self) -> dict[int, int] | None:
+        """How many backup jobs of the datacenter that are turned on include each guest. Proxmox VE
+        itself says which: a job can be for some guests, a pool, or all but a few. None if one of
+        them cannot be read: too few would look like a guest without backups."""
+        found: dict[int, int] = {}
+        try:
+            for job in await self.get("/cluster/backup"):
+                if str(job.get("enabled", 1)) in ("0", "False"):
+                    continue
+                path = f"/cluster/backup/{quote(str(job['id']), safe='')}/included_volumes"
+                for guest in (await self.get(path)).get("children") or []:
+                    # Its disks. One of which none is in the backup has only its settings there.
+                    disks = guest.get("children") or []
+                    if not disks or any(str(d.get("included")) in ("1", "True") for d in disks):
+                        found[int(guest["id"])] = found.get(int(guest["id"]), 0) + 1
+        except TokenRefusedError:
+            raise
+        except (ApiError, AttributeError, KeyError, TypeError, ValueError):
+            return None
+        return found
+
     async def read(self, address: str, now: datetime, before: NodeState | None = None) -> NodeState:
         """``before``: what was read earlier. The setups in it are used for a while."""
         state = await self._read(address, now)
@@ -328,9 +352,10 @@ class Api:
         if before and before.setups_at and now - before.setups_at < SETUPS_FRESH:
             known = {i: s for i, s in before.setups.items() if i in {g.vmid for g in state.guests}}
             state.setups_at, state.hides_bridges = before.setups_at, before.hides_bridges
-            state.hides_addresses = before.hides_addresses
+            state.hides_addresses, state.backups = before.hides_addresses, before.backups
         else:
             state.hides_bridges = await self._hides_bridges()
+            state.backups = await self._backups()
         new = [g for g in state.guests if g.vmid not in known]
         setups, refused = await self._setups(state.node, new)
         state.setups = known | setups

@@ -254,6 +254,7 @@ def line(host: Host, state: HostState, s: Schedule) -> PanelContent:
             required=True,
             max_length=200,
             placeholder="0 2 * * *",
+            cron=True,
             help=f"As in crontab: minute hour day month weekday, or @daily. In {state.zone}.",
         )
     ]

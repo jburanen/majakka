@@ -26,7 +26,7 @@
       <p class="help" id="h-refresh">When to update the access, uptime and OS version of all hosts, defined in <a href="https://crontab.guru/" target="_blank" rel="noopener noreferrer">crontab format</a>: <code>minute hour day month weekday</code>.
         <code>0 1 * * *</code> is daily at 1:00, <code>0 */6 * * *</code> every 6 hours. At least {{ min_minutes }} minutes apart.
         Next: {{ next_refresh | local_time }}.</p></div>
-    <input id="f-refresh" type="text" name="host_refresh" value="{{ host_refresh }}" placeholder="{{ default_refresh }}" autocomplete="off" spellcheck="false" aria-describedby="h-refresh">
+    <div><input id="f-refresh" type="text" name="host_refresh" value="{{ host_refresh }}" placeholder="{{ default_refresh }}" autocomplete="off" spellcheck="false" aria-describedby="h-refresh" data-cron></div>
   </div>
   <div class="setting">
     <div><span class="label" id="l-ping">Host ping interval</span>

@@ -34,6 +34,7 @@ from majakka.core.plugins import (
     PanelSpec,
     Plugin,
     PluginManifest,
+    Question,
     Series,
     Stat,
     Stats,
@@ -1063,3 +1064,16 @@ def test_panels_to_add_show_their_kind(client: TestClient) -> None:
     assert kind_of(PanelContent(blocks=[ring])) == "ring"
     assert kind_of(PanelContent(blocks=[Stats(items=[Stat(label="a", value="1")])])) == "glance"
     assert kind_of(PanelContent(blocks=[Text(text="Nothing read yet.")])) == ""
+
+
+def test_a_question_comes_before_the_action() -> None:
+    from pydantic import ValidationError
+
+    box = InputField(name="force", label="Force", type=FieldType.BOOL)
+    ask = Question(text="Go on?", options=[box])
+    assert ActionResult(message="", ask=ask).ask == ask
+    with pytest.raises(ValidationError):  # it has not done anything yet
+        ActionResult(message="", ask=ask, job_id="1")
+    for wrong in (InputField(name="x", label="X"), box.model_copy(update={"name": "confirmed"})):
+        with pytest.raises(ValidationError):
+            Question(text="Go on?", options=[wrong])

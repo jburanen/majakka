@@ -40,6 +40,7 @@ from majakka.core.plugins import (
     PluginContext,
     PluginManifest,
     PluginTier,
+    Question,
     RefreshSpec,
     WidgetSpec,
     WidgetValue,
@@ -48,6 +49,7 @@ from majakka.core.plugins import (
 )
 
 from . import daemon, pages, registry, relocate
+from .changes import Changes, compare
 from .compose import Compose, ComposeError, check_project_name, join_image, split_image
 from .cves import (
     SCAN_TIMEOUT,
@@ -62,7 +64,9 @@ from .cves import (
 from .envfile import EnvFile
 from .lint import findings, standardize
 from .state import (
+    BUILD,
     DENIED,
+    RELEASE,
     Container,
     HostSettings,
     HostState,
@@ -90,6 +94,8 @@ ICON = (
 )
 MAX_WRITE = 96 * 1024  # bytes: a file goes to the host inside the command, which has a limit
 MAX_OUTPUT = 20_000
+COMPARE_TIMEOUT = 22  # seconds, to see what changes before asking: a button has 30 in all
+REGISTRY_TIMEOUT = 8
 RESTART_TIMEOUT = 600  # seconds: Docker first stops every container
 SCHEDULER_SECONDS = 60  # how often to look for hosts whose scan for CVEs is due
 BACKUP = ".majakka-backup"  # after the name of a file that Majakka changed: the old one
@@ -105,6 +111,13 @@ _PROJECT = InputField(
     required=True,
     max_length=1000,
     help="The path of the compose file of the project on the host.",
+)
+_FORCE = InputField(
+    name="force_recreate",
+    label=pages.FORCE,
+    type=FieldType.BOOL,
+    default=False,
+    help=pages.FORCE_HELP,
 )
 _CONTAINERS = InputField(
     name="containers",
@@ -160,7 +173,16 @@ def _panel(id: str, title: str, description: str, *actions: str, **more: Any) ->
 
 IMAGE_ID = re.compile(r"(sha256:)?[0-9a-f]{12,64}")  # an image without a name
 
-_PROJECT_ACTIONS = ("up", "down", "restart", "pull", "read_project", "rename", "relocate")
+_PROJECT_ACTIONS = (
+    "up",
+    "down",
+    "restart",
+    "pull",
+    "read_project",
+    "rename",
+    "relocate",
+    "project_type",
+)
 _CONTAINER_ACTIONS = ("start", "stop", "restart_container", "remove", "logs")
 
 
@@ -170,13 +192,13 @@ class DockerPlugin(Plugin):
         short_name="docker",
         long_name="Docker",
         icon=ICON,
-        version="0.1.22",
+        version="0.1.23",
         author="Majakka contributors",
         capabilities=[Capability.CONTAINERS],
         source_url="https://github.com/jburanen/majakka/tree/main/src/majakka/plugins/docker",
         description="Control containers, and manage compose projects and their files, over SSH.",
         tier=PluginTier.CORE,
-        api_version="8.5",
+        api_version="8.10",
         uses_hosts=True,
         default_tag="docker",
         refresh=RefreshSpec(action="read"),
@@ -193,8 +215,9 @@ class DockerPlugin(Plugin):
                 "up",
                 "Start a compose project",
                 "docker compose up -d: create and start its containers in the background, and "
-                "recreate those that changed.",
+                "recreate those that changed. With --build if the project builds its images.",
                 _PROJECT,
+                _FORCE,
                 timeout=1800,
             ),
             _action(
@@ -208,15 +231,18 @@ class DockerPlugin(Plugin):
                 "Restart a compose project",
                 "docker compose down, then up -d: its containers are created again, as the "
                 "compose file now says, under the project name docker compose gives it at the "
-                "host.",
+                "host. With --build if the project builds its images.",
                 _PROJECT,
+                _FORCE,
                 timeout=1800,
             ),
             _action(
                 "pull",
                 "Update a compose project",
-                "Pull the images of its services, and recreate the containers whose image changed.",
+                "Pull the images of its services, build those that it builds itself, and recreate "
+                "the containers whose image changed.",
                 _PROJECT,
+                _FORCE,
                 timeout=3600,
                 patches=True,
             ),
@@ -325,6 +351,7 @@ class DockerPlugin(Plugin):
                 timeout=RESTART_TIMEOUT * 2,
             ),
             _inline("read_project", "Read a compose project again"),
+            _inline("project_type", "Say if a compose project builds its images"),
             _inline("host_settings", "Change the Docker settings of a host"),
             _inline("edit", "Change a compose file"),
             _inline("env_set", "Set a variable in an env file"),
@@ -658,6 +685,9 @@ class DockerPlugin(Plugin):
                     self._digests[rest] = (str(entry.value["digest"]), at)
             except (ValueError, KeyError, TypeError):  # from another version of this plugin
                 await self.ctx.cache.delete(key)
+        kinds = await self._kinds()  # the cache may be older
+        for host_id, state in self._states.items():
+            _set_kinds(state.projects, kinds.get(host_id, {}))
         self._scheduler = asyncio.create_task(self._schedule_scans())
 
     async def teardown(self) -> None:
@@ -725,6 +755,23 @@ class DockerPlugin(Plugin):
 
     async def _settings_of(self, host: Host) -> HostSettings:
         return (await self._host_settings()).get(host.id, HostSettings())
+
+    async def _kinds(self) -> dict[str, dict[str, str]]:
+        """BUILD or RELEASE for the projects of which a user said so: host id -> path -> which."""
+        entry = await self.ctx.store.get("kinds")
+        value = entry.value if entry and isinstance(entry.value, dict) else {}
+        return {str(k): dict(v) for k, v in value.items() if isinstance(v, dict)}
+
+    async def _save_kind(self, host: Host, path: str, kind: str) -> None:
+        """``kind``: BUILD, RELEASE, or empty to go by the compose file."""
+        kinds = await self._kinds()
+        of_host = kinds.setdefault(host.id, {})
+        of_host.pop(path, None)
+        if kind:
+            of_host[path] = kind
+        await self.ctx.store.set("kinds", {k: v for k, v in kinds.items() if v})
+        if state := self._state(host):
+            _set_kinds(state.projects, of_host)
 
     async def _save_host_settings(self, host_id: str, params: dict[str, str]) -> ActionResult:
         host = self._host(host_id)
@@ -1064,6 +1111,7 @@ class DockerPlugin(Plugin):
                 texts = files((await self._run(t, host, files_command(paths), 180)).stdout)
                 for p in state.projects:
                     describe(p, texts.get(p.path))
+        _set_kinds(state.projects, (await self._kinds()).get(host.id, {}))
         self._states[host.id] = state
         self._errors.pop(host.id, None)
         try:
@@ -1167,6 +1215,55 @@ class DockerPlugin(Plugin):
             await self.ctx.cache.set(f"digest:{key}", {"digest": digest, "at": now.isoformat()})
         except ValueError:
             pass
+
+    async def _fresh_digest(self, image: str) -> str | None:
+        """The digest of the image's tag in its registry at this moment, not from the cache. None
+        if the registry does not say."""
+        key = registry.ref(image)
+        if key is None:
+            return None
+        try:
+            async with asyncio.timeout(REGISTRY_TIMEOUT):
+                digest = await registry.digest(self.ctx.transports.open_web_api, image)
+        except Exception as exc:  # noqa: BLE001 - the question says that it is not known
+            self.ctx.logger.info("docker.no_digest", image=key, error=_text(exc))
+            return None
+        self._digests[key] = (digest, datetime.now(UTC))
+        return digest
+
+    async def _question(
+        self, action: str, host: Host, project: Project | None = None, text: str = ""
+    ) -> Question | None:
+        """What to ask before an action that creates containers again, with the versions that
+        change. The host is read now: its files may have changed since. Without ``project``, for
+        all that run."""
+        pull = action in ("pull", "update")
+        chosen = [project] if project else []
+        done: dict[str, Changes] = {}
+        problem = ""
+        try:
+            async with asyncio.timeout(COMPARE_TIMEOUT):
+                state = await self._read(host)
+                if project:
+                    chosen = [state.project(project.path) or project]
+                else:
+                    chosen = [p for p in state.projects if not p.error and _runs(state, p)]
+                few = asyncio.Semaphore(4)  # connections at a time
+
+                async def one(p: Project) -> None:
+                    async with few:
+                        view = await self._read_project(host, p)
+                        done[p.path] = await compare(p, view, state, pull, self._fresh_digest)
+
+                async with asyncio.TaskGroup() as group:
+                    for p in chosen:
+                        group.create_task(one(p))
+        except Exception as exc:  # noqa: BLE001 - then the question says so
+            while isinstance(exc, ExceptionGroup):
+                exc = exc.exceptions[0]
+            problem = _text(exc)
+        found = [(p, done.get(p.path) or Changes(error=problem)) for p in chosen]
+        return pages.question(action, host, found, text)
 
     def _newer_image(self, container: Container) -> bool:
         """Whether the registry has another image under the tag that the container runs, so that
@@ -1409,7 +1506,7 @@ class DockerPlugin(Plugin):
         async with self._connect(host) as t:
             for p in projects:
                 compose = f"docker compose {p.compose_args()}"
-                command = f"{compose} pull 2>&1 && {compose} up -d 2>&1"
+                command = f"{compose} {p.pull_command} 2>&1 && {compose} {p.up_command()} 2>&1"
                 result = await self._run(t, host, command, timeout=3600)
                 output.append(f"== {p.title}\n{result.stdout.strip()}")
                 if not result.ok:
@@ -1456,24 +1553,25 @@ class DockerPlugin(Plugin):
                 describe(project, await self._cat(t, host, path))
             if project.error:
                 raise ComposeError(f"{path}: {project.error}")
+            _set_kinds([project], (await self._kinds()).get(host.id, {}))
         return project
 
     async def _project_job(self, action: str, host: Host, inputs: dict[str, Any]) -> ActionResult:
         project = await self._project(host, str(inputs.get("project", "")))
         compose = f"docker compose {project.compose_args()}"
         self._views.pop((host.id, project.path), None)
-        # Always in the background: the containers keep running after the job.
+        up = project.up_command(bool(inputs.get("force_recreate")))
         if action == "up":
-            return await self._docker(host, f"{compose} up -d", f"Started {project.title}.", 1800)
+            return await self._docker(host, f"{compose} {up}", f"Started {project.title}.", 1800)
         if action == "down":
             return await self._docker(host, f"{compose} down", f"Stopped {project.title}.")
         if action == "restart":
             # Created again, so that it runs as the compose file now says, under the name compose
             # gives it on the command line too.
-            command = f"{compose} down && docker compose {project.compose_args(False)} up -d"
+            command = f"{compose} down && docker compose {project.compose_args(False)} {up}"
             return await self._docker(host, command, f"Restarted {project.title}.", 1800)
         if action == "pull":
-            command = f"{compose} pull && {compose} up -d"
+            command = f"{compose} {project.pull_command} && {compose} {up}"
             result = await self._docker(host, command, f"Updated {project.title}.", 3600)
             return await self._scan_after(result, host, project.path)
         if action == "relocate":
@@ -1504,7 +1602,7 @@ class DockerPlugin(Plugin):
         if recreate:
             new = f"docker compose {renamed.compose_args()}"
             started = await self._docker(
-                host, f"{new} up -d", f"Renamed {project.title} to {name}."
+                host, f"{new} {project.up_command()}", f"Renamed {project.title} to {name}."
             )
             return started
         await self._read(host)
@@ -1620,6 +1718,9 @@ class DockerPlugin(Plugin):
                     )
             elif not await root(relocate.finish_command(old, new), 3600):
                 output.append(f"The old folder is still there: {old}")
+        if not wrong and (kind := project.kind):  # it is kept by the path of the project
+            await self._save_kind(host, project.path, "")
+            await self._save_kind(host, after.path, kind)
         for key in [k for k in self._views if k[0] == host.id]:
             del self._views[key]
         try:
@@ -1721,7 +1822,8 @@ class DockerPlugin(Plugin):
             )
         if panel_id == "projects":
             scoped = pages.scope(known, view, pages.PROJECT)
-            return pages.projects(scoped, self._errors, view, self._scans)
+            settings_ = await self._host_settings()
+            return pages.projects(scoped, self._errors, view, self._scans, settings_)
         found = self._find(view.get("host", ""), view.get("path", ""))
         if found is None:
             return pages.message("There is no such project here. Go back to Docker and read again.")
@@ -1819,6 +1921,8 @@ class DockerPlugin(Plugin):
             host_ = self._host(params.get("host", ""))
             if host_ is None:
                 return ActionResult(ok=False, message="No such host. Reload the page.")
+            if params.get("confirmed") != "true" and (ask := await self._question(action, host_)):
+                return ActionResult(message=ask.text, ask=ask)
             job = await self.ctx.start_job("update", [host_], {})
             return ActionResult(message=f"Updating what runs on {host_.name}…", job_id=job)
         if action in _CONTAINER_ACTIONS:
@@ -1827,8 +1931,15 @@ class DockerPlugin(Plugin):
         if found is None:
             return ActionResult(ok=False, message="There is no such project. Reload the page.")
         host, project = found
+        confirmed = params.get("confirmed") == "true"
         if action in ("up", "down", "restart", "pull"):
+            if action != "down" and not confirmed:
+                ask = await self._question(action, host, project)
+                if ask:
+                    return ActionResult(message=ask.text, ask=ask)
             inputs: dict[str, Any] = {"project": project.path}
+            if params.get("force_recreate") == "true" and action != "down":
+                inputs["force_recreate"] = True
             job = await self.ctx.start_job(action, [host], inputs)
             verb = {"up": "Starting", "down": "Stopping", "restart": "Restarting"}
             return ActionResult(
@@ -1848,12 +1959,29 @@ class DockerPlugin(Plugin):
             assert state is not None  # _find() found the project in it
             folder = params.get("folder", "").strip()
             new = relocate.check(project, state, await self._settings_of(host), folder)
+            if not confirmed:
+                stops = " It stops while it is moved, and starts again after that."
+                text = (
+                    f"Move {project.title} from {project.directory} to {new}, with everything in "
+                    f"its folder?{stops if _runs(state, project) else ''} Workflows and scripts "
+                    "that name the old folder need the new one."
+                )
+                ask = await self._question(action, host, project, text)
+                if ask:
+                    return ActionResult(message=ask.text, ask=ask)
             inputs = {"project": project.path, "folder": folder}
             job = await self.ctx.start_job("relocate", [host], inputs)
             # The page of the project is about its old path, so not back to that one.
             return ActionResult(
                 message=f"Moving {project.title} to {new}…", job_id=job, href="/plugins/docker"
             )
+        if action == "project_type":
+            kind = params.get("type", "")
+            if kind not in ("", BUILD, RELEASE):
+                return ActionResult(ok=False, message="No such type. Reload the page.")
+            await self._save_kind(host, project.path, kind)
+            how = "builds its images" if project.built else "uses released images"
+            return ActionResult(message=f"Saved: {project.title} {how}.")
         if action == "read_project":
             await self._read_project(host, project)
             return ActionResult(message=f"Read {project.title} again.")
@@ -1978,6 +2106,15 @@ def _save_service(c: Compose, service: str, params: dict[str, str]) -> str:
         if key in params:
             c.set_value(service, key, params[key])
     return f"Saved {service}."
+
+
+def _runs(state: HostState, project: Project) -> bool:
+    return any(c.running for c in state.containers_of(project))
+
+
+def _set_kinds(projects: list[Project], kinds: dict[str, str]) -> None:
+    for p in projects:
+        p.kind = kinds.get(p.path, "")
 
 
 def _set_name(c: Compose, name: str) -> str:

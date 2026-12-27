@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 
 from majakka.core.db import Database
 from majakka.core.host_data import HostData
+from majakka.core.impact import ItemBackups
 from majakka.core.logbook import AuditLog
 from majakka.core.models import Connection, Host
 from majakka.core.plugins import DataPoint, PluginManifest
@@ -99,3 +100,28 @@ def test_on_the_settings_page(client: TestClient) -> None:
     assert "<h2>Actions Available</h2>" in page and "<h2>Data Enrichment</h2>" in page
     assert "<code>security.critical</code>" in page
     assert "This plugin adds no data to hosts." in client.get("/plugins/msft_dns/settings").text
+
+
+async def test_backups_of_items_that_are_hosts(db: Database) -> None:
+    node = Host(id="node", name="node", connection=Connection(address="192.0.2.9"))
+    users = {"h1": ["restic"], "node": ["vms", "other"]}
+    declared = {"vms": [DataPoint.BACKUPS], "restic": [DataPoint.BACKUPS]}
+    data = HostData(db, AuditLog(db), lambda p: declared.get(p, []), lambda h: users[h.id])
+
+    async def linked() -> list[ItemBackups]:
+        return [ItemBackups("vms", node, "h1", 2), ItemBackups("other", node, "h1", 5)]
+
+    data.linked_backups = linked
+    await data.report("restic", HOST, {DataPoint.BACKUPS: 0})
+    assert data.values(HOST) == {"backups": 0}
+    await data.look()
+    # Added to those of the plugins that use the host. "other" does not say that it reports them.
+    assert data.values(HOST) == {"backups": 2} and data.values(node) == {}
+    assert [(p, v) for _, p, v, _ in data.reports(HOST)] == [("restic", 0), ("vms", 2)]
+    assert data.of_plugin("vms", [node]) == {DataPoint.BACKUPS: (1, 2)}
+    users["node"] = []  # the plugin was disabled, or no longer uses the hypervisor
+    assert data.values(HOST) == {"backups": 0}
+    users["node"] = ["vms"]
+    await data.forget("node")
+    assert data.values(HOST) == {"backups": 0}
+    await data.stop()

@@ -80,7 +80,7 @@
         {% if can_edit %}<a href="/settings/general">host refresh</a>{% else %}host refresh{% endif %}. Or give it its own schedule, as in crontab: <code class="nowrap">minute hour day month weekday</code>.
         <code class="nowrap">0 */6 * * *</code> is every 6 hours, in the time zone {{ time_zone }}. At least {{ min_minutes }} minutes apart.{% endif %}
         {% if not errors %}Next: {{ next_refresh | local_time }}.{% endif %}</p></div>
-    {% if can_edit %}<input id="f-refresh" type="text" name="refresh" value="{{ refresh }}" placeholder="With the hosts ({{ host_refresh }})" autocomplete="off" spellcheck="false" aria-describedby="h-refresh">
+    {% if can_edit %}<div><input id="f-refresh" type="text" name="refresh" value="{{ refresh }}" placeholder="With the hosts ({{ host_refresh }})" autocomplete="off" spellcheck="false" aria-describedby="h-refresh" data-cron></div>
     {% else %}<span>{% if refresh %}<code>{{ refresh }}</code> ({{ time_zone }}){% else %}with the hosts{% endif %}</span>{% endif %}
   </div>
   </fieldset>

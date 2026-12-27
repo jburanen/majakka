@@ -870,6 +870,7 @@
         if (field.type === "checkbox") field.checked = value === "true";
         else if (field.tagName !== "SELECT" || [...field.options].some((o) => o.value === value)) field.value = value;
         field.dataset.touched = "1";
+        if ("cron" in field.dataset && field !== document.activeElement) window.majakka.explainCron(field);
       }
       const again = at && body.querySelector(at);
       if (!again) return;
@@ -1025,20 +1026,49 @@
     load(panel);
   };
 
-  // The question before updates, with whether to make a backup first. Returns "yes" or "no" for
-  // that, or null if the user does not go on.
-  const askWithBackup = (question, usual) =>
+  // Question.changes: a table with what each is now, and after an arrow below that, what it will be.
+  const changesTable = ({ columns, changes }) => {
+    const wrap = html("div", "ask-changes");
+    const table = html("table", "", null, wrap);
+    const head = html("tr", "", null, html("thead", "", null, table));
+    for (const title of columns) html("th", "", title, head).scope = "col";
+    const body = html("tbody", "", null, table);
+    for (const { name, detail, before, after } of changes) {
+      const row = html("tr", "", null, body);
+      const what = html("td", "", name, row);
+      if (detail) html("div", "help", detail, what);
+      const version = html("td", "", before, row);
+      const to = html("span", "cell-to", null, version);
+      const arrow = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      arrow.setAttribute("class", "icon");
+      arrow.setAttribute("viewBox", "0 0 24 24");
+      arrow.setAttribute("role", "img");
+      arrow.setAttribute("aria-label", "becomes");
+      const line = document.createElementNS("http://www.w3.org/2000/svg", "path");
+      line.setAttribute("d", "M6 4v5.5a5 5 0 0 0 5 5h8.5M15 10.5l4 4-4 4"); // "turn" in _icons.html
+      arrow.append(line);
+      to.append(arrow, after);
+    }
+    return wrap;
+  };
+  // A question with checkboxes below it, each { name, label, help, checked }, and what else is
+  // between them. Returns whether each is checked, by name, or null if the user does not go on.
+  const askWithOptions = (question, options, between = []) =>
     new Promise((answer) => {
       const dialog = html("dialog", "card ask");
       const text = html("p", "ask-text", question);
       text.id = "ask-text";
       dialog.setAttribute("aria-labelledby", text.id);
-      const label = html("label", "toggle");
-      const backup = html("input");
-      backup.type = "checkbox";
-      backup.checked = usual === "yes";
-      label.append(backup, "Make a backup first, such as a snapshot");
-      const help = html("p", "help", "Of hosts that a plugin can back up. If it fails, nothing is installed on that host.");
+      const boxes = new Map();
+      const fields = options.flatMap(({ name, label, help, checked }) => {
+        const toggle = html("label", "toggle");
+        const box = html("input");
+        box.type = "checkbox";
+        box.checked = checked;
+        boxes.set(name, box);
+        toggle.append(box, label);
+        return help ? [toggle, html("p", "help", help)] : [toggle];
+      });
       const form = html("form");
       form.method = "dialog";
       const go = html("button", "", "OK");
@@ -1048,11 +1078,12 @@
       cancel.addEventListener("click", () => dialog.close());
       const actions = html("p", "actions");
       actions.append(go, cancel);
-      form.append(text, label, help, actions);
+      form.append(text, ...between, ...fields, actions);
       dialog.append(form);
       dialog.addEventListener("close", () => {
         dialog.remove();
-        answer(dialog.returnValue !== "go" ? null : backup.checked ? "yes" : "no");
+        const chosen = Object.fromEntries([...boxes].map(([name, box]) => [name, box.checked]));
+        answer(dialog.returnValue === "go" ? chosen : null);
       });
       document.body.append(dialog);
       dialog.showModal();
@@ -1077,28 +1108,52 @@
       if (question) question += `\n\n${keys.slice(0, 20).join("\n")}${more}`;
     }
     const form = new FormData();
-    if (question && button.dataset.backup) {
-      const chosen = await askWithBackup(question, button.dataset.backup);
-      if (chosen === null) return;
-      if (chosen !== button.dataset.backup) form.set("backup", chosen);
+    const usual = button.dataset.backup; // before updates: "yes" or "no"
+    if (question && usual) {
+      const backup = {
+        name: "backup",
+        label: "Make a backup first, such as a snapshot",
+        help: "Of hosts that a plugin can back up. If it fails, nothing is installed on that host.",
+        checked: usual === "yes",
+      };
+      const answer = await askWithOptions(question, [backup]);
+      if (answer === null) return;
+      const chosen = answer.backup ? "yes" : "no";
+      if (chosen !== usual) form.set("backup", chosen);
     } else if (question && !window.confirm(question)) return;
     form.set("csrf", csrf);
-    form.set("params", JSON.stringify(params));
-    const buttons = panel.querySelectorAll("[data-action]:enabled"); // the others stay as they are
-    buttons.forEach((b) => (b.disabled = true));
-    let result = {
-      ok: false,
-      toast: { message: "The request failed. Reload the page and try again.", level: "error", persistent: true },
-    };
-    try {
-      const response = await fetch(`${url(panel)}/actions/${button.dataset.action}`, {
-        method: "POST",
-        body: form,
-      });
-      if (leftTheApp(response)) return;
-      if (response.ok) result = await response.json();
-    } catch {
-      // keep the result above
+    let buttons, result;
+    for (;;) {
+      form.set("params", JSON.stringify(params));
+      buttons = panel.querySelectorAll("[data-action]:enabled"); // the others stay as they are
+      buttons.forEach((b) => (b.disabled = true));
+      result = {
+        ok: false,
+        toast: { message: "The request failed. Reload the page and try again.", level: "error", persistent: true },
+      };
+      try {
+        const response = await fetch(`${url(panel)}/actions/${button.dataset.action}`, {
+          method: "POST",
+          body: form,
+        });
+        if (leftTheApp(response)) return;
+        if (response.ok) result = await response.json();
+      } catch {
+        // keep the result above
+      }
+      // ActionResult.ask: nothing was done yet. Ask, and send the same again with the answer. The
+      // panel may load again meanwhile, so nothing below relies on the button being in it.
+      if (!result.ask) break;
+      buttons.forEach((b) => (b.disabled = false));
+      showTicks(panel);
+      const { text, changes, note, options } = result.ask;
+      const between = changes.length ? [changesTable(result.ask)] : [];
+      if (note) between.push(html("p", "help", note));
+      const boxes = options.map((o) => ({ name: o.name, label: o.label, help: o.help, checked: o.default === true }));
+      const answer = await askWithOptions(text, boxes, between);
+      if (answer === null) return;
+      for (const [name, checked] of Object.entries(answer)) params[name] = String(checked);
+      params.confirmed = "true";
     }
     if (result.ok && result.href) {
       location.assign(result.href);
@@ -1207,6 +1262,14 @@
     const boxes = "key" in el.dataset ? [el] : table.querySelectorAll("[data-key]");
     for (const box of boxes) el.checked ? keys.add(box.dataset.key) : keys.delete(box.dataset.key);
     showTicks(panel);
+    // What to do with the selected rows is in the row above the table: show it if it is hidden.
+    // It stays until the page loads again or its button hides it, but is not saved as a choice.
+    if (el.checked && "hideTools" in panel.dataset) {
+      delete panel.dataset.hideTools;
+      panel.dataset.toolsShownFor = "selection";
+      showSearchButton(panel);
+      fit();
+    }
   });
 
   // ---------------------------------------------------------------- resize
@@ -1265,6 +1328,7 @@
   grid.addEventListener("click", (e) => {
     const panel = e.target.closest(".panel-search")?.closest(".panel");
     if (!panel) return;
+    delete panel.dataset.toolsShownFor; // from now on it is the user's choice
     if ("hideTools" in panel.dataset) delete panel.dataset.hideTools;
     else panel.dataset.hideTools = "";
     showSearchButton(panel);
@@ -1802,7 +1866,7 @@
       title: p.dataset.title,
       settings: settingsOf(p),
       legend: p.dataset.legend ?? "beside",
-      hide_tools: "hideTools" in p.dataset,
+      hide_tools: "hideTools" in p.dataset || "toolsShownFor" in p.dataset,
       id: p.dataset.id ?? "",
     })));
   });

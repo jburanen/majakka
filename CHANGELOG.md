@@ -10,6 +10,26 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.3.13] - 2026-12-27
+
+- **[modular:docker]** Compose projects that **build their images** are detected by `build` in their file, or set with
+  **Project type** in Project Controls. They always start with `--build`, and start, restart, and pull and recreate ask
+  whether to **force recreate**. In workflows, every project can have `--force-recreate`.
+- **[modular:docker]** Start, restart, pull and recreate, the update of a whole host, and moving a project first show
+  **which versions change**, service by service, and ask you to confirm. The host and the registries are read at that moment.
+- **[modular:docker]** In Compose projects, an info icon after the path of a project that is not in the preferred
+  project folder of its host.
+- **[core]** A schedule in crontab format is shown **in words** below its field when you leave it, such as "At 01:00 every
+  day": the host refresh, the refresh of a plugin, scans of Docker images and the crontab lines of Restic. Plugins get
+  it with `InputField(cron=True)`.
+- **[modular:proxmox]** The **backup jobs of Proxmox VE count as backups of the hosts** that its guests are, in the column
+  Backups of the Hosts page.
+- **[core]** Plugins for virtual machines can say how many backups of each run on a schedule, with `LinkedItem.backups` in
+  plugin API 8.10. They count for the host that the virtual machine is.
+- **[core]** Selecting a row of a table shows the row with its search and buttons, if that was hidden.
+- **[core]** Plugin API 8.10: a button can ask before it does anything, with a table of what changes and checkboxes
+  (`ActionResult.ask`, `Question`, `Change`).
+
 ## [0.3.12] - 2026-12-26
 
 - **[modular:restic]** The schedule in the list of hosts has two lines: when backups run, and when `restic forget` does.

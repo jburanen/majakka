@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -158,3 +159,15 @@ def test_theme(client: TestClient) -> None:
     assert 'data-theme="dark"' in client.get("/hosts").text
     assert (system.mode, system.accent) == ("light", "#44cc88")
     assert client.post("/settings/organization", data={**form, "csrf": csrf}).status_code == 403
+
+
+def test_a_schedule_is_explained_in_words(client: TestClient) -> None:
+    def explain(cron: str) -> tuple[bool, str]:
+        said = client.get("/schedule/explain", params={"cron": cron}).json()
+        return said["ok"], said["text"]
+
+    assert explain(" 0  1 * * * ") == (True, "At 01:00 every day")
+    assert explain("@daily") == (True, "At 00:00 every day")
+    assert explain("@reboot") == (True, "When the host starts")
+    assert not explain("0 1 * *")[0] and not explain("99 1 * * *")[0]
+    assert re.search(r'name="host_refresh"[^>]* data-cron>', client.get("/settings/general").text)
