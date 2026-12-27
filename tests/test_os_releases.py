@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 import httpx
@@ -10,7 +10,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from conftest import csrf_from
-from majakka.core.os_releases import KEY, newer, read_releases
+from majakka.core.access import os_edition
+from majakka.core.os_releases import KEY, end_of_support, newer, read_ends, read_releases
 
 
 def _entry(cycle: str, day: str, latest: str = "") -> dict[str, Any]:
@@ -83,6 +84,43 @@ def test_a_wrong_list_is_refused(wrong: Any) -> None:
         read_releases("debian", wrong)
 
 
+@pytest.mark.parametrize(
+    ("os", "edition", "end"),
+    [
+        ("Ubuntu 22.04", "", "2027-06-01"),
+        ("Ubuntu 24.04", "", None),
+        ("Windows 11 24H2", "Pro", "2026-10-13"),
+        ("Windows 11 24H2", "Enterprise", "2027-10-12"),
+        ("Windows 11 24H2", "Enterprise LTSC", None),
+        ("Windows 11 24H2", "", None),
+        ("Windows 10 22H2", "Home", "2025-10-14"),
+        ("Server 2012 R2", "Standard", "2023-10-10"),
+        ("Proxmox VE 9.3.1", "", None),
+        ("Arch Linux", "", None),
+    ],
+)
+def test_when_support_ends(os: str, edition: str, end: str | None) -> None:
+    lists: dict[str, list[dict[str, Any]]] = {
+        "ubuntu": [{"cycle": "22.04", "eol": "2027-06-01", "extendedSupport": "2032-04-21"}],
+        "windows": [
+            {"cycle": "11-24h2-e", "eol": "2027-10-12"},
+            {"cycle": "11-24h2-w", "eol": "2026-10-13"},
+            {"cycle": "11-24h2-e-lts", "eol": "2029-10-09"},
+            {"cycle": "10-22h2", "eol": "2025-10-14"},
+        ],
+        "windows-server": [{"cycle": "2012-r2", "eol": "2023-10-10"}],
+        "proxmox-ve": [{"cycle": "9", "eol": False}],
+    }
+    found = end_of_support(os, edition, {p: read_ends(p, e) for p, e in lists.items()})
+    assert (found and found.isoformat()) == end
+
+
+def test_editions_of_windows() -> None:
+    assert os_edition("CAPTION='Microsoft Windows 11 Pro'") == "Pro"
+    assert os_edition("CAPTION='Microsoft Windows Server 2012 R2 Standard'") == "Standard"
+    assert os_edition('NAME="Ubuntu"') == ""
+
+
 def test_hosts_page_and_setting(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     rt = client.app.state.runtime  # type: ignore[attr-defined]
     names = ["Ubuntu 24.04", "Debian 13", "Arch Linux"]
@@ -94,7 +132,10 @@ def test_hosts_page_and_setting(client: TestClient, monkeypatch: pytest.MonkeyPa
         asked.append(product)
         if product == "debian":
             raise httpx.ConnectError("no internet")
-        return LISTS[product]
+        ends = (datetime.now(UTC).date() + timedelta(days=300)).isoformat()
+        return [
+            e | {"eol": ends if e["cycle"] == "24.04" else "2099-01-01"} for e in LISTS[product]
+        ]
 
     monkeypatch.setattr("majakka.core.os_releases.fetch", fetch)
     assert "os-upgrade" not in client.get("/hosts").text
@@ -105,6 +146,17 @@ def test_hosts_page_and_setting(client: TestClient, monkeypatch: pytest.MonkeyPa
     assert list(kept) == ["ubuntu"]
     assert 'title="Ubuntu 26.04 LTS is available"' in client.get("/hosts").text
     assert client.get("/api/hosts").json()[0]["os_upgrade"] == "Ubuntu 26.04 LTS is available"
+
+    page = client.get("/hosts").text
+    soon = datetime.now(UTC).date() + timedelta(days=300)
+    assert f">EoS {soon:%y-%b}</small>" in page and "os-upgrade ending" in page
+    assert client.get("/api/hosts").json()[0]["os_support_ends"] == soon.isoformat()
+    monkeypatch.setattr(rt.access, "os", lambda host: "Ubuntu 22.04")
+    assert (
+        "os-upgrade ending" not in client.get("/hosts").text
+        and "EoS" not in client.get("/hosts").text
+    )
+    monkeypatch.setattr(rt.access, "os", lambda host: names[0])
 
     def save(value: str) -> int:
         data = {"os_releases": value, "csrf": csrf_from(client, "/settings/general")}

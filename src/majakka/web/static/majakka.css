@@ -813,6 +813,8 @@ button.outline { background: transparent; color: var(--accent); border: 1px soli
 button.with-icon, .button.with-icon { display: inline-flex; align-items: center; gap: .4rem; }
 .os { display: inline-flex; align-items: center; gap: .5rem; }
 .os-upgrade { display: inline-flex; color: var(--accent); }
+.os-upgrade.ending { color: var(--error); }
+.os-ends { display: block; color: var(--accent); font-size: .8rem; line-height: 1.2; }
 .os-upgrade svg { width: 1.125rem; height: 1.125rem; }
 .os-logo { width: 1.125rem; height: 1.125rem; flex: none; fill: currentColor; }
 /* Standard: every button fills on hover, so it is clear what a click hits. Filled ones get

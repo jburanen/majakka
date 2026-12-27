@@ -120,6 +120,69 @@ function option(W, B, j, k,  w, v, b, e, n) {
   } else n = ""
   if (n != "") put("RESTIC_" n, v, b)
 }
+# For Majakka: the folders and rules of a restic command. Only options from a list, as others may
+# have a secret, and a question mark for what is not known without running it.
+function tell(W, B, r, k,  N, K, P, n, j, c, w, v, b, e, out, rest, many) {
+  n = 0; many = 0
+  for (j = 1; j < r; j++) if (W[j] ~ /(^|\/)(docker|podman|ssh|nerdctl|lxc|chroot)$/) many = 1
+  for (j = r + 1; j <= k; j++) {
+    if (W[j] ~ /^-[^=]*[ \t]/ && !B[j]) {
+      e = split(W[j], P, /[ \t]+/)
+      for (v = 1; v <= e; v++) if (P[v] != "") { N[++n] = P[v]; K[n] = 0 }
+    } else { N[++n] = W[j]; K[n] = B[j] }
+  }
+  c = out = ""; rest = 0
+  for (j = 1; j <= n; j++) {
+    w = N[j]; b = K[j]
+    if (w ~ /^[0-9]*(>>?|<<?<?)$/) { j++; continue }
+    if (w ~ /^[0-9]*[<>]/) continue
+    if (!rest && w == "--") { rest = 1; continue }
+    if (!rest && w ~ /^-./) {
+      e = index(w, "="); v = ""
+      if (w ~ /^--/ && e) { v = substr(w, e + 1); w = substr(w, 1, e - 1) }
+      else if (valued(c, w)) { v = N[++j]; b = b || K[j] || j > n }
+      else if (w ~ /^-[A-Za-z]./) {
+        v = substr(w, 3); sub(/^=/, "", v)
+        if (valued(c, substr(w, 1, 2))) w = substr(w, 1, 2)
+        else if (w ~ /n/) w = "-n"
+      }
+      if (w == "-n") w = "--dry-run"
+      if (w == "-g") w = "--group-by"
+      if (c != "forget" && w == "-H" || w == "--hostname") w = "--host"
+      if (w ~ /^--(files-from|stdin)/) w = "--other-paths"
+      if (w == "--dry-run" && v == "false") continue
+      if (w ~ /^--(dry-run|other-paths|retry-lock)$/) out = out "\t" w
+      else if (w ~ /^--(host|tag|group-by)$/ || \
+               (c == "forget" && w ~ /^(-[lHdwmy]|--keep-[a-z-]+|--path)$/))
+        out = out "\t" w "=" (b ? "?" : clean(v))
+      continue
+    }
+    if (c == "") {
+      if (b || w !~ /^(backup|forget)$/) return
+      c = w; continue
+    }
+    if (c == "forget") { if (b) out = out "\t?"; continue }
+    if (w ~ /^\.\.?(\/|$)/ && cwd != "") w = cwd "/" w
+    out = out "\t" (b || many || w !~ /^\// || w ~ /[*?[{]/ ? "?" : clean(w))
+  }
+  if (c != "") print c out
+}
+function clean(s) { gsub(/[\t\r\n]/, " ", s); return substr(s, 1, 500) }
+# Whether the next word is the value of this option.
+function valued(c, w,  all) {
+  all = " -r -p -o -g --repo --repository-file --password-file --password-command --key-hint" \
+    " --option --cache-dir --cacert --tls-client-cert --limit-upload --limit-download" \
+    " --compression --pack-size --retry-lock --http-user-agent --stuck-request-timeout" \
+    " --host --hostname --tag --group-by "
+  if (c == "forget") {
+    if (w ~ /^(-[lHdwmy]|--keep-[a-z-]+)$/) return 1
+    all = all "--path --max-unused --max-repack-size "
+  } else
+    all = all "-e -H --exclude --iexclude --exclude-file --iexclude-file --exclude-if-present" \
+      " --exclude-larger-than --files-from --files-from-raw --files-from-verbatim --parent" \
+      " --time --stdin-filename --read-concurrency "
+  return index(all, " " w " ") > 0
+}
 # One command: only those that set variables, load a file, or make the backup matter.
 function statement(W, B, k, d,  i, j, r, m, c, t) {
   i = 1
@@ -130,6 +193,7 @@ function statement(W, B, k, d,  i, j, r, m, c, t) {
     if (!r && W[j] ~ /(^|\/)restic$/) r = j
     else if (r && W[j] == "backup") m = 1
   }
+  if (r && plan) { if (W[i] !~ /^(echo|printf|logger)$/) tell(W, B, r, k); return }
   if (r) {
     if (!m) return
     for (j = i; j < r; j++) assign(W[j], B[j])
@@ -220,8 +284,8 @@ function unit(u,  c, l, t, E, n, i) {
   while ((c | getline l) > 0) {
     if (l ~ /\\$/) { t = t substr(l, 1, length(l) - 1) " "; continue }
     l = t l; t = ""
-    if (l !~ /^ExecStart[ \t]*=/) continue
-    sub(/^ExecStart[ \t]*=[ \t]*[-@:+!|]*/, "", l)
+    if (l !~ (plan ? "^ExecStart(Pre|Post)?[ \t]*=" : "^ExecStart[ \t]*=")) continue
+    sub(/^ExecStart(Pre|Post)?[ \t]*=[ \t]*[-@:+!|]*/, "", l)
     if (l == "") n = 0; else E[++n] = l
   }
   close(c)
@@ -353,6 +417,22 @@ function cron(f, want,  L, n, i, l, c, k, m, V, G) {
     for (k in V) { val[k] = V[k]; bad[k] = G[k] }
   }
 }
+# The restic commands of each of the lines that crontab() shows, by the same number.
+function plans(f,  L, n, i, l, c, k, V, G) {
+  n = split(slurp(f), L, /\n/); c = 0
+  for (i = 1; i <= n; i++) {
+    l = L[i]; sub(/^[ \t]+/, "", l)
+    if (l ~ /^#/ || (l !~ /^[0-9*@]/ && line(l))) continue
+    if (!entry(f, l)) continue
+    print "@@plan cron " f " " (++c)
+    l = after(f, l); gsub(/\\%/, "%", l)
+    split("", V); split("", G)
+    for (k in val) { V[k] = val[k]; G[k] = bad[k] }
+    cwd = home; shell(l, 0)
+    split("", val); split("", bad)
+    for (k in V) { val[k] = V[k]; bad[k] = G[k] }
+  }
+}
 function show(  n) {
   for (n in val) {
     if (n !~ /^(RESTIC|AWS|B2|AZURE|GOOGLE|OS|ST|RCLONE)_[A-Z0-9_]+$/) continue
@@ -362,7 +442,13 @@ function show(  n) {
 }
 BEGIN {
   if (ARGV[3] == "crontab") { crontab(ARGV[4]); exit }
-  names = ARGV[1] == "names"; home = ARGV[2]; kind = ARGV[3]; cwd = home
+  names = ARGV[1] == "names"; plan = ARGV[1] == "plan"; home = ARGV[2]; kind = ARGV[3]; cwd = home
+  if (plan) {
+    if (kind == "cron") { plans(ARGV[4]); exit }
+    print "@@plan " kind " " ARGV[4]
+    if (kind == "unit") unit(ARGV[4]); else shell(slurp(ARGV[4]), 0)
+    exit
+  }
   if (kind == "line") { one(ARGV[4], ARGV[5] + 0, ARGV[6]); exit }
   if (kind == "cron") { cron(ARGV[4], ARGV[5] + 0); if (!names) show(); exit }
   if (kind == "unit") unit(ARGV[4])
@@ -378,7 +464,8 @@ BEGIN {
 
 # live names|values <source>: the names to show to Majakka, or lines for the shell with the values.
 # live names crontab <file>: the lines for restic in it. live values line <file> <number> <command
-# as shown>: for the shell, to run one.
+# as shown>: for the shell, to run one. live plan cron|unit|script <which>: what its restic commands
+# back up and keep, see tell() and retention.py.
 DEFINE = (
     "HOME=~root; export HOME; live() { m=$1; shift; "
     '[ "$1" != login ] || set -- login /etc/environment /etc/profile /etc/profile.d/*.sh '

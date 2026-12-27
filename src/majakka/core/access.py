@@ -99,6 +99,7 @@ class Known(BaseModel):
     key_problem: AccessStatus | None = None
     uptime: Uptime | None = None
     os: str = ""  # such as "Ubuntu 24.04"
+    os_edition: str = ""  # of Windows, such as "Pro": some have longer support
     os_type: str = ""  # that of the host when ``os`` was read, which decides how
     # Windows, if Majakka's account there is a domain account: its name as DOMAIN\\user, and the
     # DNS name of the machine's domain.
@@ -177,6 +178,10 @@ class AccessMonitor:
         # Read as another type of host. From before that was kept, it was read the usual way.
         same = known.os_type == host.os_type or (not known.os_type and not self._read_os(host))
         return known.os if same else ""
+
+    def os_edition(self, host: Host) -> str:
+        known = self._current(host)
+        return known.os_edition if known else ""
 
     def domain_account(self, host: Host) -> tuple[str, str]:
         """Its name and the domain of the host, if Majakka signs in with a domain account."""
@@ -376,7 +381,7 @@ async def _read_facts(transport: Transport, host: Host, read_os: str) -> dict[st
             return facts
         os = os_name(own.stdout) or os
     if os:
-        facts |= {"os": os, "os_type": host.os_type}
+        facts |= {"os": os, "os_type": host.os_type, "os_edition": os_edition(done.stdout)}
     return facts
 
 
@@ -407,6 +412,12 @@ def os_name(text: str) -> str:
         name = found.get("NAME", "").replace(" GNU/Linux", "")
         release = found.get("VERSION_ID", "")
     return f"{name} {release}".strip()[:MAX_OS] if name else ""
+
+
+def os_edition(text: str) -> str:
+    """Of Windows, such as "Pro" or "Enterprise LTSC". Empty for others."""
+    found = re.search(r"Windows (?:Server )?\d[\d.]*(?: R2)?(.*)", _pairs(text).get("CAPTION", ""))
+    return found[1].strip()[:MAX_OS] if found else ""
 
 
 async def _try_sudo(transport: Transport, host: Host) -> AccessStatus:

@@ -12,10 +12,12 @@ import re
 import shlex
 from datetime import UTC, datetime
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, Field, ValidationError
 
 from .live import ACCOUNT, DEFINE, SHELLS, Source, is_source, label, load, source
+from .retention import Backup, Check, Forget, Note, Outcome, read_command
 
 MAX_SNAPSHOTS = 3000  # the newest ones; the cache takes 4 MB for each host
 MAX_FORGET = 300  # at once
@@ -46,7 +48,23 @@ READ_COMMAND = (
     + r"""
 echo @@hostname; uname -n
 echo @@version; restic version 2>/dev/null | head -n 1
-backs() { tr '\n' ' ' | grep restic | grep backup >/dev/null 2>&1; }
+echo @@zone
+readlink -f /etc/localtime 2>/dev/null | sed -n 's,.*/zoneinfo/,,p'
+cat /etc/timezone 2>/dev/null
+# b: it makes backups. k: it only removes snapshots.
+kind() {
+  x=$(tr '\n' ' ')
+  case $x in *restic*) ;; *) return 1;; esac
+  case $x in *backup*) echo b;; *forget*|*prune*) echo k;; *) return 1;; esac
+}
+timers() {
+  for t in $(systemctl show -p TriggeredBy --value -- "$1"); do
+    case $t in *.timer) ;; *) continue;; esac
+    echo "@@$2 $1 $t"
+    systemctl show -p ActiveState -p NextElapseUSecRealtime -p TimersCalendar \
+      -p TimersMonotonic -- "$t"
+  done
+}
 if command -v systemctl >/dev/null 2>&1; then
   for d in /etc/systemd/system /run/systemd/system /usr/local/lib/systemd/system \
     /usr/lib/systemd/system /lib/systemd/system; do
@@ -54,9 +72,14 @@ if command -v systemctl >/dev/null 2>&1; then
       [ -f "$f" ] || continue
       u=${f##*/}
       case $u in *@.service) continue;; esac
-      { echo "$u"; grep -E '^ExecStart' "$f"; } | backs && echo "$u"
+      k=$({ echo "$u"; grep -E '^ExecStart' "$f"; } | kind) && echo "$k $u"
     done
-  done | sort -u | while IFS= read -r u; do
+  done | sort -u | while read -r k u; do
+    if [ "$k" = k ]; then
+      timers "$u" keeper
+      live plan unit "$u"
+      continue
+    fi
     echo "@@unit $u"
     systemctl show -p Result -p ExecMainStatus -p ExecMainExitTimestamp -p ActiveState \
       -- "$u"
@@ -67,13 +90,9 @@ if command -v systemctl >/dev/null 2>&1; then
         echo "Last_${m%%:*}=$at"
       done
     fi
-    for t in $(systemctl show -p TriggeredBy --value -- "$u"); do
-      case $t in *.timer) ;; *) continue;; esac
-      echo "@@timer $u $t"
-      systemctl show -p ActiveState -p NextElapseUSecRealtime -p TimersCalendar \
-        -p TimersMonotonic -- "$t"
-    done
+    timers "$u" timer
     live names unit "$u"
+    live plan unit "$u"
   done
 fi
 echo @@cron
@@ -81,14 +100,17 @@ for f in /etc/crontab /etc/cron.d/* /var/spool/cron/crontabs/* /var/spool/cron/*
   [ -f "$f" ] || continue
   live names crontab "$f"
   live names cron "$f" 0
+  live plan cron "$f"
   echo @@cron
 done
 for p in hourly daily weekly monthly; do
   for f in /etc/cron.$p/*; do
     [ -x "$f" ] && [ -f "$f" ] || continue
-    { echo "$f"; cat "$f"; } | backs || continue
-    printf '%s\t@%s\t1\t0\t1\t%s\n' "$f" "$p" "$f"
-    live names script "$f"
+    k=$({ echo "$f"; cat "$f"; } | kind 2>/dev/null) || continue
+    [ "$k" = b ] && b=1 || b=0
+    printf '%s\t@%s\t%s\t0\t1\t%s\n' "$f" "$p" "$b" "$f"
+    [ "$b" = 0 ] || live names script "$f"
+    live plan script "$f"
     echo @@cron
   done
 done
@@ -108,9 +130,22 @@ class Schedule(BaseModel):
     unit: str = ""  # the service that a timer starts
     command: str = ""  # of a crontab line, without secrets
     backs_up: bool = True  # not one that only removes snapshots, or checks the repository
+    backups: list[Backup] = Field(default_factory=list)  # what its restic commands do
+    forgets: list[Forget] = Field(default_factory=list)
+    outcome: Outcome | None = None  # of its last run, see retention.py
     # How Majakka runs it: "unit <service>", "script <file>", "cron <file> <number>", or an empty
     # text if it cannot, such as a line of another user than root.
     run: str = ""
+
+    @property
+    def key(self) -> str:
+        """For what Majakka remembers of it. Another command is another line."""
+        return f"{self.run} {self.command}"
+
+    def last(self, runs: Runs) -> Outcome | None:
+        """How its last run went, on schedule or from Majakka. None: not known."""
+        found = [o for o in (self.outcome, runs.lines.get(self.key)) if o]
+        return max(found, key=lambda o: o.at, default=None)
 
 
 class Unit(BaseModel):
@@ -138,6 +173,7 @@ class HostState(BaseModel):
     read_at: datetime
     hostname: str = ""
     version: str = ""  # empty: restic is not installed
+    zone: str = "UTC"  # the time zone of the host
     units: list[Unit] = Field(default_factory=list)
     schedules: list[Schedule] = Field(default_factory=list)
     sources: list[Source] = Field(default_factory=list)  # of the variables for restic
@@ -146,6 +182,25 @@ class HostState(BaseModel):
     snapshots: list[Snapshot] | None = None
     total: int = 0  # with those beyond MAX_SNAPSHOTS
     problem: str = ""
+    # What was found when the snapshots were read, see retention.py.
+    checks: list[Check] = Field(default_factory=list)
+    notes: list[Note] = Field(default_factory=list)
+
+    @property
+    def trouble(self) -> str:
+        """What is wrong with the snapshots, or an empty text."""
+        missing = sum(len(c.missing) for c in self.checks)
+        old = sum(len(c.overdue) for c in self.checks)
+        never = [c for c in self.checks if c.scheduled and not c.count]
+        parts = []
+        if never:
+            parts.append(f"no snapshots of {', '.join(never[0].paths)[:100]}")
+        if missing:
+            parts.append(f"{missing} snapshot{'' if missing == 1 else 's'} missing")
+        if old:
+            parts.append(f"{old} old one{'' if old == 1 else 's'} not removed")
+        text = ", ".join(parts)
+        return text[:1].upper() + text[1:]
 
     @property
     def active(self) -> list[Schedule]:
@@ -195,6 +250,7 @@ class Runs(BaseModel):
     ok_at: datetime | None = None
     failed_at: datetime | None = None
     error: str = ""
+    lines: dict[str, Outcome] = Field(default_factory=dict)  # Schedule.key -> its last run
 
 
 def clean(text: str) -> str:
@@ -372,12 +428,19 @@ def parse(output: str, address: str, now: datetime) -> HostState:
     units: dict[str, Unit] = {}
     values: dict[str, list[str]] = {}
     names: list[str] = []
+    plans: dict[str, list[Backup | Forget]] = {}
+    ids: list[str] = []  # of the schedules, as in the plans
 
     def close() -> None:
         if section == "unit":
             units[words[0]] = _unit(words[0], values)
         elif section == "timer" and len(words) == 2:
             state.schedules.append(_timer(words[1], words[0], values))
+            ids.append(f"unit {words[0]}")
+        elif section == "keeper" and len(words) == 2:
+            state.schedules.append(_timer(words[1], words[0], values))
+            state.schedules[-1].backs_up = False
+            ids.append(f"unit {words[0]}")
         elif section == "env" and (variables := source(" ".join(words), names)):
             state.sources.append(variables)
 
@@ -391,18 +454,38 @@ def parse(output: str, address: str, now: datetime) -> HostState:
             state.hostname = state.hostname or line.strip()
         elif section == "version" and line.startswith("restic "):
             state.version = line.split()[1][:40]
+        elif section == "zone" and state.zone == "UTC":
+            state.zone = _zone(line.strip())
         elif section == "cron" and "\t" in line:
-            if found := _crontab_line(line.split("\t", 5)):
+            parts = line.split("\t", 5)
+            if found := _crontab_line(parts):
                 state.schedules.append(found)
+                ids.append(
+                    f"script {parts[0]}" if parts[3] == "0" else f"cron {parts[0]} {parts[3]}"
+                )
+        elif section == "plan":
+            if command := read_command(line):
+                plans.setdefault(" ".join(words), []).append(command)
         elif section == "env":
             names.append(line)
-        elif section in ("unit", "timer"):
+        elif section in ("unit", "timer", "keeper"):
             key, _, value = line.partition("=")
             values.setdefault(key, []).append(value.strip())
     if section != "end":
         raise ValueError("The host did not answer as expected.")
     state.units = list(units.values())
+    for schedule, id_ in zip(state.schedules, ids, strict=True):
+        found_there = plans.get(id_, [])
+        schedule.backups = [p for p in found_there if isinstance(p, Backup)]
+        schedule.forgets = [p for p in found_there if isinstance(p, Forget)]
     return state
+
+
+def _zone(name: str) -> str:
+    try:
+        return ZoneInfo(name).key
+    except (OSError, ValueError):  # not a name of a zone
+        return "UTC"
 
 
 def _crontab_line(parts: list[str]) -> Schedule | None:

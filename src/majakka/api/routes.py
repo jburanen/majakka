@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import asdict
+from datetime import date
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -215,6 +216,7 @@ class HostInfo(Host):
     uptime: Uptime | None = None  # as last read, null: not read yet
     os: str | None = None  # name and version as last read, such as "Ubuntu 24.04"
     os_upgrade: str | None = None  # says which newer major version there is, null: none known
+    os_support_ends: date | None = None  # its free security updates; null: not known
     needs_credentials: bool
     used_by: list[str]  # plugin ids: chosen on the host, or claimed by tag
 
@@ -228,6 +230,7 @@ def _info(rt: Runtime, host: Host) -> HostInfo:
         uptime=rt.access.uptime(host),
         os=rt.access.os(host) or None,
         os_upgrade=rt.os_releases.upgrade(rt.access.os(host)) or None,
+        os_support_ends=rt.os_releases.ends(rt.access.os(host), rt.access.os_edition(host)),
         needs_credentials=rt.inventory.needs_credentials(host),
         used_by=rt.host_use.plugins_for(host),
     )

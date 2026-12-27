@@ -436,6 +436,17 @@ def entries(s: Server, z: Zone, pings: Pings, busy: bool) -> PanelContent:
     if can_ping:
         ping_columns.append("Last reply")
     select = []
+    if can_ping and zone_on:
+        select += [
+            Button(action="ping_on", label="Ping the selected", icon="power", on=True, params=here),
+            Button(
+                action="ping_off",
+                label="Don't ping the selected",
+                icon="power",
+                on=False,
+                params=here,
+            ),
+        ]
     if z.editable:
         select.append(
             Button(

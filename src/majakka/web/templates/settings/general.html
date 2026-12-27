@@ -39,7 +39,7 @@
   </div>
   <div class="setting">
     <div><span class="label" id="l-os-releases">Look for new OS versions</span>
-      <p class="help" id="h-os-releases">Marks hosts with a newer major version of their OS on the Hosts page. Majakka reads the releases from <a href="https://endoflife.date/" target="_blank" rel="noopener noreferrer">endoflife.date</a> once a day, which sees which operating systems you use, but nothing about your hosts.</p></div>
+      <p class="help" id="h-os-releases">Marks hosts with a newer major version of their OS on the Hosts page, and those whose version loses its support within a year. Majakka reads the releases from <a href="https://endoflife.date/" target="_blank" rel="noopener noreferrer">endoflife.date</a> once a day, which sees which operating systems you use, but nothing about your hosts.</p></div>
     <div class="segmented" role="radiogroup" aria-labelledby="l-os-releases" aria-describedby="h-os-releases">
       {%- for value, label in switch.items() %}
       <label><input type="radio" name="os_releases" value="{{ value }}"{% if value == os_releases %} checked{% endif %}>{{ label }}</label>

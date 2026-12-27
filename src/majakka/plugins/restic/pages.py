@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from typing import Any
 from urllib.parse import quote
 
@@ -48,6 +48,11 @@ def status(state: HostState | None, runs: Runs) -> tuple[HealthStatus, str]:
         return HealthStatus.WARNING, "No backup runs on a schedule"
     if good is None:
         return HealthStatus.WARNING, "No backup was found yet"
+    lasts = [s.last(runs) for s in state.active]
+    if failed := next((o for o in lasts if o and o.error), None):
+        return HealthStatus.CRITICAL, failed.error.rstrip(".")
+    if state.trouble:
+        return HealthStatus.WARNING, state.trouble
     return HealthStatus.OK, "The last backup worked"
 
 
@@ -148,6 +153,19 @@ def overview(
     return PanelContent(blocks=[table], reload_seconds=5 if working else None)
 
 
+def _line_status(s: Schedule, runs: Runs) -> Cell:
+    last = s.last(runs)
+    if last and last.error:
+        look, words = HealthStatus.CRITICAL, f"The last run failed: {last.error}"
+    elif not s.active:
+        look, words = HealthStatus.WARNING, "Not active: it does not run"
+    elif last:
+        look, words = HealthStatus.OK, "The last run worked"
+    else:
+        look, words = HealthStatus.UNKNOWN, "Active. How its last run went is not known"
+    return Cell(text=words, status=look, dot=True)
+
+
 def _run_line(host: Host, s: Schedule, doing: str) -> Button | str:
     if not s.run:
         return ""
@@ -179,38 +197,31 @@ def _run_all(host: Host, lines: list[Schedule], doing: str) -> Button:
 
 
 def schedules(host: Host, state: HostState | None, runs: Runs, doing: str) -> PanelContent:
-    look, words = status(state, runs)
     good, bad = last_ok(state, runs), last_failed(state, runs)
     found = state.schedules if state else []
-    blocks: list[Block] = [
-        Text(
-            text=f"{doing.capitalize()} now." if doing else f"{words.rstrip('.')}.",
-            status=None if doing else look,
-        ),
+    blocks: list[Block] = []
+    if doing:
+        blocks.append(Text(text=f"{doing.capitalize()} now."))
+    elif state is None or state.problem:
+        look, words = status(state, runs)
+        blocks.append(Text(text=f"{words.rstrip('.')}.", status=look))
+    blocks.append(
         Buttons(
             items=[_run_all(host, state.runnable() if state else [], doing)],
             hint=f"Last successful: {utc_text(good) if good else 'none known'}. "
             f"Last failed: {utc_text(bad) if bad else 'none known'}.",
-        ),
-    ]
+        )
+    )
     if runs.error and bad == runs.failed_at:
         blocks.append(Text(text=f"The last run from Majakka: {runs.error}", hint=True))
     blocks.append(
         Table(
-            columns=["Active", "Schedule", "Next", "Command", "Found in", "Service", ""],
+            columns=["Status", "Schedule", "Next", "Command", "Found in", "Service", ""],
             hidden=["Next", "Service"],
-            fixed=["Active", "Next"],
+            fixed=["Status", "Next"],
             rows=[
                 [
-                    Cell(
-                        text="Not active: it starts no backups"
-                        if not s.active
-                        else "Active"
-                        if s.backs_up
-                        else "Active, but it makes no backups",
-                        status=HealthStatus.OK if s.active else HealthStatus.WARNING,
-                        dot=True,
-                    ),
+                    _line_status(s, runs),
                     s.when,
                     s.next_at,
                     Cell(text=s.command, tooltip=s.command),
@@ -261,6 +272,67 @@ def sizes(state: HostState | None) -> PanelContent:
     )
 
 
+def _days(found: list[str], most: int = 5) -> str:
+    """``found``: newest first. Days that follow each other become one range."""
+    ranges: list[list[str]] = []
+    for text in found:
+        try:
+            after = str(date.fromisoformat(text) + timedelta(days=1))
+        except ValueError:  # a month, or a day with a time
+            after = ""
+        if ranges and after and ranges[-1][0] == after:
+            ranges[-1][0] = text
+        else:
+            ranges.append([text, text])
+    parts = [first if first == last else f"{first} to {last}" for first, last in ranges]
+    more = f" and {len(parts) - most} more" if len(parts) > most else ""
+    return ", ".join(parts[:most]) + more
+
+
+def retention(state: HostState | None) -> PanelContent:
+    """What there should be, by the schedule and rules on the host, and what is wrong."""
+    if state is None or state.snapshots is None:
+        return message((state and state.problem) or "The snapshots were not read yet.")
+    rows: list[list[Any]] = []
+    for c in state.checks:
+        if c.wrong:
+            look, words = HealthStatus.WARNING, "Not as expected"
+        elif not c.scheduled:
+            look, words = HealthStatus.UNKNOWN, "No schedule backs this up"
+        else:
+            look, words = HealthStatus.OK, "As expected"
+        folders = ", ".join(c.paths)
+        old = f"{len(c.overdue)}, from {' to '.join(dict.fromkeys(c.overdue_days))}"
+        gaps = _days(c.missing)
+        if c.scheduled and not c.count:
+            gaps = "All: there is none"
+        rows.append(
+            [
+                Cell(text=words, status=look, dot=True),
+                Cell(text=folders, tooltip=folders),
+                c.rule or Cell(text="Nothing is removed", muted=True),
+                c.count,
+                Cell(text=gaps, status=HealthStatus.WARNING, tooltip=", ".join(c.missing[:60]))
+                if gaps
+                else "",
+                Cell(text=old, status=HealthStatus.WARNING) if c.overdue else "",
+            ]
+        )
+    blocks: list[Block] = [
+        Text(text=n.text, status=HealthStatus.WARNING if n.warning else None, hint=not n.warning)
+        for n in state.notes
+    ]
+    blocks.append(
+        Table(
+            columns=["Status", "Folders", "Kept", "Snapshots", "Missing", "Not removed"],
+            fixed=["Status", "Snapshots"],
+            rows=rows,
+            empty="No snapshots of this host, and no schedule that names its folders.",
+        )
+    )
+    return PanelContent(blocks=blocks)
+
+
 def snapshots(host: Host, state: HostState | None, others: bool) -> PanelContent:
     if state is None:
         return message("This host was not read yet.")
@@ -271,6 +343,7 @@ def snapshots(host: Host, state: HostState | None, others: bool) -> PanelContent
         text = f"{state.problem} These are the snapshots from before."
         blocks.append(Text(text=text, status=HealthStatus.WARNING))
     own = state.own()
+    old = {id_ for c in state.checks for id_ in c.overdue}
     foreign = len(state.snapshots) - len(own)
     shown = state.snapshots if others else own
     note = (
@@ -283,7 +356,7 @@ def snapshots(host: Host, state: HostState | None, others: bool) -> PanelContent
             columns=["Time", "Host", "Folders", "Tags", "Size", "Added", "User", "Snapshot"],
             hidden=["Tags", "User"] if others else ["Host", "Tags", "User"],
             fixed=["Time", "Size", "Added", "Snapshot"],
-            rows=[_row(s) for s in shown],
+            rows=[_row(s, s.id in old) for s in shown],
             keys=[s.id for s in shown],
             search=True,
             page_size=50,
@@ -321,7 +394,7 @@ def snapshots(host: Host, state: HostState | None, others: bool) -> PanelContent
     return PanelContent(blocks=blocks)
 
 
-def _row(s: Snapshot) -> list[str | datetime | Cell]:
+def _row(s: Snapshot, old: bool) -> list[str | datetime | Cell]:
     folders = ", ".join(s.paths)
     return [
         s.time,
@@ -331,7 +404,13 @@ def _row(s: Snapshot) -> list[str | datetime | Cell]:
         size(s.size),
         size(s.added),
         s.username,
-        Cell(text=s.id[:8], tooltip=s.id),
+        Cell(
+            text=s.id[:8],
+            status=HealthStatus.WARNING,
+            tooltip=f"The rules on the host should have removed it. {s.id}",
+        )
+        if old
+        else Cell(text=s.id[:8], tooltip=s.id),
     ]
 
 

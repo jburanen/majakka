@@ -83,6 +83,9 @@ async def hosts(request: Request, principal: Reader) -> Response:
         uptime=rt.access.uptime,
         os_name=rt.access.os,
         os_upgrade=lambda host: rt.os_releases.upgrade(rt.access.os(host)),
+        os_ends_soon=lambda host: rt.os_releases.ends_soon(
+            rt.access.os(host), rt.access.os_edition(host)
+        ),
         can_test=rt.access.can_test,
         used_by=lambda t: [plugins[i] for i in rt.host_use.plugins_for(t)],
         data_points=data_points,

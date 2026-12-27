@@ -91,6 +91,7 @@ Pings are on by default. You can turn them off:
 - for everything, with **Ping addresses in use** in the settings of the plugin
 - for a scope, with the power button under Ping in its row in Scopes
 - for an address, with the power button in its row
+- for several addresses, by selecting them and pressing the green or gray power button above the table
 
 ## Actions
 

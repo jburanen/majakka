@@ -56,6 +56,7 @@ root. So put quotes around values with spaces or characters such as `$`. systemd
 |---|---|
 | Backups | The hosts, with their version of restic, last successful and last failed backup, schedule, next run and snapshots. The run button makes a backup now |
 | Schedule (page of a host) | The timers that make backups and the crontab lines with restic, with their commands, and how the last backups went. A button runs one of them now, and **Run all** runs all that are active |
+| Expected snapshots (page of a host) | For each set of folders, what the rules on the host keep, the snapshots that are missing, and old ones that were not removed |
 | Size by path (page of a host) | How large the newest backup of each path is: the size of its files, before restic compresses them and leaves out what it has already |
 | Settings (page of a host) | Where the variables of restic are, and what a backup from Majakka does. The version of restic is beside the title. Only for administrators |
 | Snapshots (page of a host) | The snapshots of the host. A button shows those of other hosts in the same repository too. Select rows to forget them |
@@ -74,6 +75,23 @@ The page of the plugin also has the widget **Failed backups**.
   usually look, so a password in an unusual place can still show: better keep passwords in files.
 - **A backup from Majakka** runs what makes backups on a schedule there: the crontab lines, scripts and services. Without
   any, it starts the only service that makes backups, if there is one. The settings can change that.
+
+### Which snapshots there should be
+
+Majakka reads the folders of each `restic backup` and the `--keep-...` options of each `restic forget`, also in the scripts
+and services that run them. It applies the rules as restic does, in the time zone of the host, and compares:
+
+- **Missing**: a run, or a day, week or month that the rules keep one snapshot of, without a snapshot. Without a rule, only
+  the last 7 days count, as something else may remove snapshots.
+- **Not removed**: what the rules did not keep any more when forget ran last. The table of snapshots marks them.
+- A warning if forget starts together with a backup: it needs the repository for itself, so one of them can fail.
+
+What only running a script would tell, such as a folder in a variable that a command sets, is not known. The panel then
+says so, and does not look for gaps there. After a change of the schedule or the rules, older snapshots can show as gaps
+until they are out of the range of the rules.
+
+**Status of a line**: a service tells it. Cron does not, so a backup counts as failed if its last run made no snapshot
+within 6 hours, and forget if old snapshots are left. A run from Majakka counts too, until the next one.
 
 ### Running a crontab line
 

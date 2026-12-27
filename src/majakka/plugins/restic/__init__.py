@@ -36,6 +36,7 @@ from majakka.core.plugins import (
 
 from . import pages
 from .live import ACCOUNT, ROOT
+from .retention import Outcome, check
 from .state import (
     INCOMPLETE,
     READ_COMMAND,
@@ -72,7 +73,7 @@ class ResticPlugin(Plugin):
         short_name="restic",
         long_name="Restic",
         icon=_ICON,
-        version="0.1.2",
+        version="0.1.3",
         author="Majakka contributors",
         capabilities=[Capability.BACKUP],
         source_url="https://github.com/jburanen/majakka/tree/main/src/majakka/plugins/restic",
@@ -180,6 +181,18 @@ class ResticPlugin(Plugin):
                 per_host=True,
                 admin_only=True,
                 kind="form",
+            ),
+            PanelSpec(
+                id="retention",
+                title="Expected snapshots",
+                description="Whether one host has the snapshots that its schedule and the rules of "
+                "restic forget say: gaps, and old ones that were not removed.",
+                width=12,
+                height=3,
+                fit="height",
+                refresh_seconds=60,
+                per_host=True,
+                kind="table",
             ),
             PanelSpec(
                 id="sizes",
@@ -322,7 +335,9 @@ class ResticPlugin(Plugin):
                     break
         if state.problem and old:
             state.snapshots, state.total = old.snapshots, old.total
+            state.checks, state.notes = old.checks, old.notes
         elif not state.problem:
+            state.checks, state.notes = check(state)
             await self._measure(t, state, old, self._used(host).env)
 
     async def _measure(self, t: Any, state: HostState, old: HostState | None, env: str) -> None:
@@ -427,6 +442,7 @@ class ResticPlugin(Plugin):
         outputs: list[str] = []
         failed: list[str] = []
         backups_failed, skipped = "", 0
+        went: dict[str, Outcome] = {}
         async with self._connect(host, "running what is scheduled") as t:
             for s in chosen:
                 if backups_failed and not s.backs_up:
@@ -440,10 +456,13 @@ class ResticPlugin(Plugin):
                         await self._note(host, f"The connection failed ({type(exc).__name__}).")
                     raise
                 outputs.append(f"# {name}\n{_output(result)}".strip())
+                error = "" if result.ok else _reason(result)[:500]
+                went[s.key] = Outcome(at=datetime.now(UTC), error=error)
                 if not result.ok:
                     failed.append(f"{name[:200]}: {_reason(result)}")
                     if s.backs_up:
                         backups_failed = "; ".join(failed)
+            await self._note_lines(host, went)
             if any(s.backs_up for s in chosen):
                 await self._note(host, error=backups_failed)
             await self._read_after(t, host)
@@ -455,6 +474,14 @@ class ResticPlugin(Plugin):
             return ActionResult(ok=False, message=text, output=output)
         what = "1 line" if len(chosen) == 1 else f"{len(chosen)} lines"
         return ActionResult(message=f"Ran {what} of the schedule.", output=output)
+
+    async def _note_lines(self, host: Host, went: dict[str, Outcome]) -> None:
+        """Remember how these lines of the schedule went, and forget those that are gone."""
+        state, old = self._state(host), self._runs_of(host)
+        now = {s.key for s in (state.schedules if state else [])}
+        lines = {key: o for key, o in (old.lines | went).items() if key in now}
+        self._runs[host.id] = runs = old.model_copy(update={"lines": lines})
+        await self.ctx.store.set(f"runs:{host.id}", runs.model_dump(mode="json"))
 
     async def _note(self, host: Host, error: str = "") -> None:
         """Remember how a backup from Majakka went."""
@@ -515,6 +542,8 @@ class ResticPlugin(Plugin):
         if panel_id == "schedule":
             doing = self._working.get(host.id, "")
             return pages.schedules(host, state, self._runs_of(host), doing)
+        if panel_id == "retention":
+            return pages.retention(state)
         if panel_id == "sizes":
             return pages.sizes(state)
         if panel_id == "setup":

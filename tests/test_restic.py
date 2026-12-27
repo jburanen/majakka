@@ -7,9 +7,10 @@ import json
 import os
 import shutil
 import subprocess
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import pytest
 from fastapi.testclient import TestClient
@@ -18,8 +19,15 @@ from conftest import csrf_from
 from majakka.core.models import HealthStatus, Host
 from majakka.core.plugins import ActionSpec, PluginManifest
 from majakka.core.transport.base import CommandResult
-from majakka.plugins.restic import ResticPlugin, pages, state
-from majakka.plugins.restic.state import HostSettings, Runs, check_settings, parse, parse_snapshots
+from majakka.plugins.restic import ResticPlugin, pages, retention, state
+from majakka.plugins.restic.state import (
+    HostSettings,
+    Runs,
+    Snapshot,
+    check_settings,
+    parse,
+    parse_snapshots,
+)
 
 NOW = datetime(2025, 12, 26, 12, tzinfo=UTC)
 ENV = "/etc/restic/env"
@@ -237,7 +245,8 @@ def test_the_script_finds_backups_and_shows_no_secrets(tmp_path: Path) -> None:
     assert {u.name for u in found.units} == {"restic-backup.service", "nas.service"}
     assert all(u.ok_at and u.failed_at for u in found.units)
     timers = {s.source: s for s in found.schedules if s.unit}
-    assert set(timers) == {"restic-backup.timer", "nas.timer"}
+    assert set(timers) == {"restic-backup.timer", "nas.timer", "restic-prune.timer"}
+    assert not timers["restic-prune.timer"].backs_up
     assert timers["nas.timer"].when == "OnUnitActive 1d"
     assert [(s.when, s.command, s.backs_up) for s in found.schedules if not s.unit] == [
         ("0 2 * * *", "RESTIC_PASSWORD=*** restic backup /etc", True),
@@ -482,7 +491,9 @@ def test_the_pages(client: TestClient, host: FakeHost) -> None:
     assert "The last backup worked" in page and "*-*-* 02:00:00, 0 4 * * 0" in page
     assert "restic-backup.timer" in _panel(client, "schedule", host="t1")
     page = _panel(client, "schedule", host="t1")
-    assert "restic backup /etc" in page and "it makes no backups" in page
+    assert "restic backup /etc" in page and ">Status<" in page and "The last run worked" in page
+    assert "How its last run went is not known" in page and "The last backup worked" not in page
+    assert "cannot tell which folders" in _panel(client, "retention", host="t1")
     # What was found on the host is used until something else is saved.
     page = _panel(client, "setup", host="t1")
     assert "Find them: restic-backup.service" in page
@@ -621,6 +632,7 @@ def test_lines_of_the_schedule_are_run(client: TestClient, host: FakeHost) -> No
     host.ran.clear()
     result = _run(client, "run", lines=f"cron /etc/cron.d/restic 2,{line}")
     assert not result.ok and "no space" in result.message and "did not run" in result.message
+    assert "The last run failed: " in _panel(client, "schedule", host="t1")
     assert not any("restic forget" in c for c in host.ran)
     assert _plugin(client)._runs["t1"].failed_at
     for wrong in ("cron /etc/cron.d/restic 9", "unit ssh.service", "x"):
@@ -705,3 +717,209 @@ def test_the_version_is_in_the_list_and_beside_the_title_of_the_settings() -> No
     used = state.HostSettings()
     assert pages.setup(host, known, used, used).title_hint == "restic 0.12.1"
     assert pages.setup(host, None, used, used).title_hint == ""
+
+
+# ------------------------------------------------------------------ which snapshots there should be
+KEEP = "forget\t--keep-within-daily=30d\t--keep-within-monthly=1y"
+CENTRAL = "America/Chicago"
+
+
+def _nightly(days: list[date], paths: list[str], host: str = "web") -> list[Snapshot]:
+    """Made at midnight in the time zone of the host."""
+    at = [datetime(d.year, d.month, d.day, 0, 0, 1, tzinfo=ZoneInfo(CENTRAL)) for d in days]
+    return [
+        Snapshot(id=f"{paths[0]}{t:%Y%m%d}", time=t.astimezone(UTC), hostname=host, paths=paths)
+        for t in at
+    ]
+
+
+def _host_with(snapshots: list[Snapshot], *lines: tuple[str, str]) -> state.HostState:
+    """``lines``: when they run, and the restic command as ``live plan`` prints it."""
+    found = state.HostState(
+        address="x", read_at=datetime(2026, 12, 27, 2, 50, tzinfo=UTC), hostname="web", zone=CENTRAL
+    )
+    for number, (when, line) in enumerate(lines):
+        command = retention.read_command(line)
+        found.schedules.append(
+            state.Schedule(
+                source="/etc/crontab",
+                when=when,
+                command=line,
+                backs_up=line.startswith("backup"),
+                backups=[command] if isinstance(command, retention.Backup) else [],
+                forgets=[command] if isinstance(command, retention.Forget) else [],
+                run=f"cron /etc/crontab {number + 1}",
+            )
+        )
+    found.snapshots = sorted(snapshots, key=lambda s: s.time, reverse=True)
+    found.checks, found.notes = retention.check(found)
+    return found
+
+
+def _days(first: date, last: date) -> list[date]:
+    return [first + timedelta(days=n) for n in range((last - first).days + 1)]
+
+
+MONTH_ENDS = [date(2026, m, 1) - timedelta(days=1) for m in range(2, 12)]
+
+
+def test_gaps_and_old_snapshots_are_found() -> None:
+    gone = {date(2026, 12, 21), date(2026, 12, 22)}
+    home = [d for d in _days(date(2026, 11, 18), date(2026, 12, 26)) if d not in gone]
+    good = _days(date(2026, 11, 25), date(2026, 12, 26))
+    found = _host_with(
+        _nightly([date(2025, 12, 31), *MONTH_ENDS, *home], ["/home"])
+        + _nightly([date(2025, 12, 31), *MONTH_ENDS, *good], ["/srv"]),
+        ("@daily", "backup\t/srv"),
+        ("@daily", "backup\t/home/"),
+        ("0 5 * * *", KEEP),
+    )
+    bad, fine = found.checks
+    assert (bad.paths, bad.rule) == (["/home"], "Daily for 30 days, monthly for 1 year")
+    assert bad.missing == ["2026-12-22", "2026-12-21"]
+    assert bad.overdue_days == ["2026-11-18", "2026-11-25"] and len(bad.overdue) == 8
+    assert fine.overdue_days == ["2026-11-25"] * 2 and not fine.missing
+    assert not found.notes
+    assert found.trouble == "2 snapshots missing, 9 old ones not removed"
+    lasts = [s.last(Runs()) for s in found.schedules]
+    assert [bool(o and o.error) for o in lasts] == [False, False, True]
+    assert pages.status(found, Runs())[0] is HealthStatus.WARNING
+
+
+def test_what_is_as_expected_is_not_reported() -> None:
+    kept = [date(2025, 12, 31), *MONTH_ENDS, *_days(date(2026, 11, 27), date(2026, 12, 26))]
+    kept.append(date(2026, 11, 30))
+    found = _host_with(
+        _nightly(sorted(set(kept)), ["/srv"]), ("@daily", "backup\t/srv"), ("0 5 * * *", KEEP)
+    )
+    assert not found.trouble and not found.notes
+    assert pages.status(found, Runs())[0] is HealthStatus.OK
+    # One month is gone, and the last run made none.
+    found = _host_with(
+        [s for s in found.snapshots or [] if s.id not in ("/srv20260630", "/srv20261226")],
+        ("@daily", "backup\t/srv"),
+        ("0 5 * * *", KEEP),
+    )
+    assert found.checks[0].missing == ["2026-12-26", "2026-06"]
+    last = found.schedules[0].last(Runs())
+    assert last and "2026-12-26 00:00 made no snapshot of /srv" in last.error
+    assert pages.status(found, Runs())[0] is HealthStatus.CRITICAL
+    # Then someone ran it from Majakka.
+    key = found.schedules[0].key
+    ran = Runs(lines={key: retention.Outcome(at=found.read_at)})
+    assert pages.status(found, ran)[0] is HealthStatus.WARNING
+
+
+def test_counted_rules_and_other_cases() -> None:
+    week = _days(date(2026, 12, 20), date(2026, 12, 26))
+    rule = "forget\t-d=7\t--keep-weekly=2"
+    done = _host_with(_nightly(week, ["/a"]), ("@daily", "backup\t/a"), ("0 5 * * *", rule))
+    assert done.checks[0].rule == "7 daily, 2 weekly" and not done.trouble
+    # Forget runs at the same time, unless both wait.
+    both = ("@daily", "backup\t/a"), ("0 0 * * *", rule)
+    assert [n.warning for n in _host_with(_nightly(week, ["/a"]), *both).notes] == [True]
+    both = ("@daily", "backup\t--retry-lock\t/a"), ("0 0 * * *", f"{rule}\t--retry-lock")
+    assert not _host_with(_nightly(week, ["/a"]), *both).notes
+    # No rule: only the last days count. Of folders that are not known, nothing is said.
+    old = _nightly([date(2026, 10, 1), *week], ["/a"])
+    lone = _host_with(old, ("@daily", "backup\t/a"))
+    assert not lone.trouble and "Nothing on this host removes" in lone.notes[0].text
+    unclear = _host_with(old, ("@daily", "backup\t?"))
+    assert not unclear.trouble and "cannot tell which folders" in unclear.notes[0].text
+    assert unclear.schedules[0].last(Runs()) is None
+    # A rule that is not known: only the newest snapshot has to be there.
+    guess = _host_with(old, ("@daily", "backup\t/a"), ("0 5 * * *", "forget\t--keep-daily=?"))
+    assert not guess.trouble and guess.checks[0].rule == "Could not be read"
+    never = _host_with(old, ("@daily", "backup\t/a"), ("@daily", "backup\t/b"))
+    assert never.trouble == "No snapshots of /b"
+    # Others in the repository, and folders that are not on the schedule any more.
+    others = _nightly(week[:1], ["/a"], "db") + _nightly(week[:1], ["/old"])
+    more = _host_with(old + others, ("@daily", "backup\t/a"))
+    assert [(c.paths, c.scheduled) for c in more.checks] == [(["/a"], True), (["/old"], False)]
+
+
+@pytest.mark.parametrize(
+    ("when", "crons"),
+    [
+        ("@daily", ["0 0 * * *"]),
+        ("0 2 * * 1-5", ["0 2 * * 1-5"]),
+        ("*-*-* 02:00:00", ["00 02 * * *"]),
+        ("Mon..Fri *-*-* 00/6:30:00", ["30 0-23/6 * * Mon-Fri"]),
+        ("*-*-01 00:00:00, *-*-15 00:00:00", ["00 00 01 * *", "00 00 15 * *"]),
+        ("Mon *-*-01 00:00:00", None),
+        ("OnUnitActive 1d", None),
+        ("@reboot", None),
+    ],
+)
+def test_when_something_runs(when: str, crons: list[str] | None) -> None:
+    assert retention.crons(when) == crons
+
+
+def test_commands_that_remove_nothing_are_no_rules() -> None:
+    read = retention.read_command
+    assert read("forget") is None and read("forget\t--dry-run\t-d=7") is None
+    assert read("forget\t--keep-last=0") is None and read("prune") is None
+    found = read(
+        "forget\t--keep-last=unlimited\t--keep-within=1y2m\t--keep-tag=a,b\t--group-by=host"
+    )
+    assert isinstance(found, retention.Forget) and found.group == ["host"]
+    text = "All newest, all for 1 year 2 months, those with the tag a,b"
+    assert retention.describe(found) == text
+    assert read("backup\t--other-paths\t/a") == retention.Backup()
+
+
+@needs_shell
+def test_the_script_finds_folders_and_rules(tmp_path: Path) -> None:
+    root = _root(tmp_path)
+    files = {
+        "etc/timezone": "America/Chicago\n",
+        "etc/crontab": f"""KEEP="--keep-daily 7 --keep-weekly 4"
+0 1 * * * root restic -r sftp:u:hunter2@nas:/r -p {root}/hunter2 backup /etc '/srv/my data' >/x 2>&1
+0 2 * * * root restic forget $KEEP --prune -o x=hunter2
+@daily root {root}/etc/restic.sh hunter2
+0 4 * * * root docker run restic/restic backup /data
+0 5 * * * root restic backup --files-from /list --tag $(date) && restic forget -d7 -y=1 -n
+""",
+        "etc/restic.sh": """#!/bin/sh
+DIR=/var/lib/x
+restic unlock
+restic backup --exclude hunter2 --host other "$DIR" --retry-lock=5m
+restic backup $1 --unheard-of hunter2
+echo restic backup /not/this
+restic forget --keep-within-daily 30d --keep-last "$2" --path "$DIR"
+""",
+        "etc/systemd/system/restic-prune.service": "[Service]\nExecStart=restic forget -l 5\n",
+    }
+    for name, text in files.items():
+        file = tmp_path / name
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(text, newline="\n")
+        file.chmod(0o755)
+    systemctl = (
+        'case "$*" in *TriggeredBy*) echo restic-prune.timer;; '
+        '*cat*) echo "ExecStart=restic forget -l 5";; *.timer) echo ActiveState=active;; esac'
+    )
+    command = state.READ_COMMAND.replace("-user 0 ", "").replace("readlink -f", "false")
+    done = _sh(command, tmp_path, {"systemctl": systemctl, "restic": ":", "journalctl": ":"})
+    plans = done.stdout.split("@@plan ")[1:]
+    assert len(plans) == 6 and not done.stderr, done.stderr
+    assert not any("hunter2" in p.split("@@")[0] for p in plans)
+    found = parse(done.stdout, "x", NOW)
+    assert found.zone == CENTRAL
+    prune, first, rules, script, docker, files_from = found.schedules
+    assert prune.forgets[0].keep == {"last": 5} and not prune.backs_up
+    assert [b.paths for b in first.backups] == [["/etc", "/srv/my data"]]
+    assert rules.forgets[0].keep == {"daily": 7, "weekly": 4} and not rules.forgets[0].unknown
+    known, unknown = script.backups
+    assert (known.paths, known.host, known.waits) == (["/var/lib/x"], "other", True)
+    assert unknown.paths == []
+    (rule,) = script.forgets
+    assert rule.unknown and rule.within == {"daily": "30d"} and rule.paths == ["/var/lib/x"]
+    assert docker.backups[0].paths == [] and files_from.backups[0].paths == []
+    assert not files_from.forgets
+
+
+def test_days_that_follow_each_other_are_one_range() -> None:
+    found = ["2026-12-26", "2026-12-24", "2026-12-23", "2026-12-22", "2026-06"]
+    assert pages._days(found) == "2026-12-26, 2026-12-22 to 2026-12-24, 2026-06"
+    assert pages._days([f"20{y}" for y in range(20, 29)]).endswith("2024 and 4 more")

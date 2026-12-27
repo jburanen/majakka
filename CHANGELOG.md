@@ -10,6 +10,19 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.3.9] - 2026-12-27
+
+- **[modular:msft_dns]** **[modular:msft_dhcp]** Turn pings on or off for **several entries or
+  addresses at once**: select them, and press one of the two power buttons above the table.
+- **[core]** The Hosts page shows when the **support of an OS version ends** in less than a year, such as `EoS 27-Jun`, and
+  the icon for a newer version is red then. That is the end of the free security updates. For Windows 10 and 11 it
+  depends on the edition, which is read with the next refresh of the hosts. In the API: `os_support_ends`.
+- **[modular:restic]** Majakka learns from the host **which snapshots there should be**: from the schedule, and the rules of
+  `restic forget` in crontabs, scripts and services. The new panel **Expected snapshots** shows gaps, and old snapshots
+  that were not removed, and warns if forget starts at the same time as a backup. The list of hosts shows it too.
+- **[modular:restic]** The schedule shows for each line **whether its last run worked**, in place of whether it is active
+  and of the text above it. Timers and scripts that only remove snapshots are listed too.
+
 ## [0.3.8] - 2026-12-26
 
 - **[core]** Fixed: after a job of a plugin, only the panel with the button that started it showed the result. Now **all

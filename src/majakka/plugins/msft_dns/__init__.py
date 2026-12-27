@@ -118,7 +118,7 @@ class MsftDnsPlugin(Plugin):
         icon='<circle cx="12" cy="6.5" r="5"/><path d="M7 6.5h10M12 1.5c2.6 2.8 2.6 7.2 0 10'
         'c-2.6-2.8-2.6-7.2 0-10z"/><path d="M6.5 14h11v4h-11zM12 14v4M2 18h20v4.5H2zM8.7 18v4.5'
         'M15.3 18v4.5"/>',
-        version="0.1.14",
+        version="0.1.15",
         author="Majakka contributors",
         capabilities=[Capability.DNS],
         source_url="https://github.com/jburanen/majakka/tree/main/src/majakka/plugins/msft_dns",
@@ -893,13 +893,21 @@ class MsftDnsPlugin(Plugin):
                 raise ValueError(f"{zone.name} has no A entries to ping.")
             await self._set_ping(server.host.id, on, zones=[zone.name])
             return ActionResult(message=f"{zone.name} {state}.")
-        e = self._entry(params, zone)
-        if self._address(server.host, zone, e) is None:
+        chosen = self._chosen(params, zone)
+        found = [e for e in chosen if self._address(server.host, zone, e) is not None]
+        if not found:
             raise ValueError("Only A entries are pinged, if their address can be.")
         if not self._zone_on(server.host, zone):
             raise ValueError(f"Pings are off for {zone.name}.")
-        await self._set_ping(server.host.id, on, entries=[pages.identity_of(zone, e)])
-        return ActionResult(message=f"{e.name} {e.type} {state}.")
+        await self._set_ping(
+            server.host.id, on, entries=[pages.identity_of(zone, e) for e in found]
+        )
+        if "selected" not in params:
+            return ActionResult(message=f"{found[0].name} {found[0].type} {state}.")
+        text = f"{pages.count(len(found), 'entry', 'entries')} {state}."
+        if left := len(chosen) - len(found):
+            text += f" {left} of the selected cannot be pinged."
+        return ActionResult(message=text)
 
 
 def _keys(params: Mapping[str, str], known: Mapping[str, object]) -> list[str]:

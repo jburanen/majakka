@@ -1,4 +1,5 @@
-"""Newer major versions of the OS of a host, such as Ubuntu 26.04 for one with 24.04.
+"""Newer major versions of the OS of a host, such as Ubuntu 26.04 for one with 24.04, and when the
+support of its own version ends.
 
 The releases come from the public list of endoflife.date, once a day. Only the name of the OS is in
 the request, such as "ubuntu": nothing about the hosts. What was read is kept, so that it is there
@@ -28,6 +29,7 @@ CHECK_SECONDS = 600  # how often to look whether something is due, such as for a
 RETRY = timedelta(hours=1)  # after a failure
 TIMEOUT = 15
 MAX_SIZE = 1_000_000  # bytes
+SOON = timedelta(days=365)  # support that ends within this is pointed out
 
 Version = tuple[int, ...]
 
@@ -52,6 +54,13 @@ PRODUCTS = {
 }
 # Only comes with some new devices. Others are never offered it, and it gets no later ones.
 SPECIAL = {"windows": {(11, 26, 1)}}
+
+
+_CYCLES = {
+    "windows": re.compile(r"(10|11)-(\d\d)h(\d)-[ew]"),
+    "windows-server": re.compile(r"(\d{4})(-r2)?"),
+    "ubuntu": re.compile(r"(\d+)\.(\d+)"),
+}
 
 
 def _version(product: str, match: re.Match[str]) -> Version:
@@ -107,6 +116,36 @@ def read_releases(product: str, entries: Any) -> dict[str, str]:
     if not found:
         raise ValueError("no releases in the list")
     return found
+
+
+def read_ends(product: str, entries: list[dict[str, Any]]) -> dict[str, str]:
+    """Version, as text -> the day when its free security updates end. For Windows 10 and 11 with
+    "-e" or "-w", as Enterprise and Education have more time than the others."""
+    found: dict[str, str] = {}
+    for entry in entries:
+        cycle, end = str(entry.get("cycle", "")).lower(), entry.get("eol")
+        if not isinstance(end, str):
+            continue  # no day is known yet
+        for text in (cycle, f"{cycle}-e", f"{cycle}-w") if product == "windows" else (cycle,):
+            if match := _CYCLES.get(product, re.compile(r"(\d+)")).fullmatch(text):
+                version = ".".join(map(str, _version(product, match)))
+                edition = text[-2:] if product == "windows" else ""
+                found[version + edition] = date.fromisoformat(end).isoformat()
+    return found
+
+
+def end_of_support(os: str, edition: str, ends: dict[str, dict[str, str]]) -> date | None:
+    """``edition``: of Windows, see access.py. None: not known."""
+    if (known := parse(os)) is None:
+        return None
+    product, version = known
+    text = ".".join(map(str, version))
+    if product == "windows":
+        if not edition or re.search(r"LTS|IoT", edition):
+            return None  # these have dates of their own
+        text += "-e" if re.search(r"Enterprise|Education", edition) else "-w"
+    day = ends.get(product, {}).get(text)
+    return date.fromisoformat(day) if day else None
 
 
 def _name(product: str, version: Version) -> str:
@@ -169,6 +208,7 @@ class OsReleases:
         self._names = names
         self._enabled = enabled
         self._releases: dict[str, dict[str, str]] = {}
+        self._ends: dict[str, dict[str, str]] = {}
         self._read_at: dict[str, datetime] = {}
         self._failed_at: dict[str, datetime] = {}
         self._task: asyncio.Task[None] | None = None
@@ -176,6 +216,15 @@ class OsReleases:
     def upgrade(self, os: str) -> str:
         """What to say about a newer major version. Empty: none, or not known."""
         return newer(os, self._releases, datetime.now(UTC).date()) if self._enabled() else ""
+
+    def ends(self, os: str, edition: str) -> date | None:
+        """The last day of support. None: not known."""
+        return end_of_support(os, edition, self._ends) if self._enabled() else None
+
+    def ends_soon(self, os: str, edition: str) -> date | None:
+        """The same, only if that is in less than a year, or was before today."""
+        day = self.ends(os, edition)
+        return day if day and day < datetime.now(UTC).date() + SOON else None
 
     async def load(self) -> None:
         saved = await self._db.get_setting(KEY, {})
@@ -186,9 +235,13 @@ class OsReleases:
                 for version, day in releases.items():
                     [int(n) for n in version.split(".")]
                     date.fromisoformat(day)
-                self._releases[product], self._read_at[product] = releases, at
+                ends = {str(v): str(day) for v, day in kept["ends"].items()}
+                for day in ends.values():
+                    date.fromisoformat(day)
+                self._releases[product], self._ends[product] = releases, ends
+                self._read_at[product] = at
         except (AttributeError, KeyError, TypeError, ValueError):  # from another version
-            self._releases, self._read_at = {}, {}
+            self._releases, self._ends, self._read_at = {}, {}, {}
 
     async def refresh(self) -> None:
         """Read the lists that are due, only for what the hosts run. Never raises for a list that
@@ -202,17 +255,24 @@ class OsReleases:
             if (read and now - read < MAX_AGE) or (failed and now - failed < RETRY):
                 continue
             try:
-                self._releases[product] = read_releases(product, await fetch(product))
+                entries = await fetch(product)
+                releases = read_releases(product, entries)
+                ends = read_ends(product, [e for e in entries if isinstance(e, dict)])
             except (httpx.HTTPError, ValueError) as exc:
                 self._failed_at[product] = now
                 log.warning("os_releases.not_read", product=product, error=type(exc).__name__)
                 continue
+            self._releases[product], self._ends[product] = releases, ends
             self._read_at[product] = now
             changed = True
         if changed:
             kept = {
-                p: {"read_at": self._read_at[p].isoformat(), "releases": releases}
-                for p, releases in self._releases.items()
+                p: {
+                    "read_at": self._read_at[p].isoformat(),
+                    "releases": self._releases[p],
+                    "ends": self._ends[p],
+                }
+                for p in self._releases
             }
             await self._db.set_setting(KEY, kept)
 

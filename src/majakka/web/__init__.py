@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import hashlib
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -88,6 +88,11 @@ def local_time(value: datetime | None, ago: bool = False) -> str:
     return Markup('<time datetime="{}" data-local-time>{}</time>').format(machine, text)
 
 
+def month(value: date) -> str:
+    """Short, such as "27-Jun"."""
+    return value.strftime("%y-%b")
+
+
 def duration(seconds: int) -> str:
     """Its two largest units, such as "12d 4h"."""
     minutes = seconds // 60
@@ -98,6 +103,7 @@ def duration(seconds: int) -> str:
 
 
 templates.env.filters["duration"] = duration
+templates.env.filters["month"] = month
 templates.env.filters["utc"] = utc_time
 templates.env.filters["local_time"] = local_time
 
