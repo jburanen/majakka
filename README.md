@@ -145,7 +145,7 @@ items are complete. Until then, changes are released as 0.3.x.
 - 💡 | core | Authentication: API tokens for automation and scripts, scoped to a role
 - 💡 | core | Authentication: optional role per plugin, still mapped from groups
 - 💡 | core | Patch policies per group/tag (security-only, auto-reboot, ordering, serial vs parallel)
-- 🚧 | core | Proxmox VE: revisit authentication options to resolve the 403 error when launching console without an active session already established
+- 🚧 | core | Proxmox VE: revisit authentication options to resolve the 403 error when launching console without an active session already established, read in and display/edit the start at boot settings including a dependency-style visualization
 - 🚧 | core | Restic: add restore capability, or command building for manual pasting
 - 💡 | modular | `dnf` / `yum` patch provider (RHEL, Rocky, Alma, Fedora)
 - 💡 | modular | Authentik
