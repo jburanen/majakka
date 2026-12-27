@@ -1,7 +1,8 @@
 # Oxidized
 
 Shows the network devices that [Oxidized](https://github.com/ytti/oxidized) backs up: when each was first and last
-backed up, whether that worked, and statistics. It also manages the list of nodes, if that is a file such as `router.db`.
+backed up, whether that worked, and statistics. It shows and compares the versions of their configurations, and manages the
+list of nodes, if that is a file such as `router.db`.
 
 ## Setup
 
@@ -29,6 +30,8 @@ certificate.
 | Nodes by status, Nodes by model | Rings. Click a part to see only those nodes in the table |
 | Nodes | Each node with its host in Majakka, status, first and last backup, and statistics. Back up, add and remove nodes, and let Oxidized load its list again |
 | Backups (page of a node) | All times and statistics of one node |
+| Versions (page of a node) | Each version of its configuration, to show it, or what changed in it |
+| Configuration (page of a version) | That version, or two versions side by side. Choose any two |
 | Settings (page of a node) | Its fields in the list |
 
 - **First backup** is the oldest version that Oxidized kept, and **last change** the newest. Outputs without versions, such as
@@ -40,6 +43,19 @@ certificate.
 - **Statistics** count from the last start of Oxidized. Versions up to 0.19 do not say in their API how nodes did, so
   Majakka reads the page with the statistics. That page does not show groups: nodes with the same name in two groups have no
   statistics there.
+
+## Versions
+
+Oxidized makes a version each time the configuration of a node changed. That needs an output with versions, such as `git`.
+With `file`, there is only the last configuration.
+
+- **Show changes** compares a version with the one before it. On the page that opens, choose any other two. The older one is
+  always on the left. Turn on **Whole file** to see the lines that did not change too.
+- Majakka reads configurations from Oxidized when a page shows them. It does not store them.
+- **Everyone who can open this plugin can see the configurations**, also with the role read-only.
+- **What looks like a secret is hidden**: passwords, keys, SNMP communities and the like. If one is another than in the version
+  that you compare with, it says `<hidden, changed>`. This goes by common names and commands, so it can miss some. To keep
+  secrets out of the backups themselves, use `remove_secret` in the configuration of Oxidized.
 
 ## The list of nodes
 
@@ -78,4 +94,4 @@ work the same.
 
 ## What it stores
 
-The last answer of Oxidized (without passwords), and the time of the last good backup of each node. The backups themselves stay in Oxidized.
+The last answer of Oxidized (without passwords), and the time of the last good backup of each node. The configurations themselves stay in Oxidized.

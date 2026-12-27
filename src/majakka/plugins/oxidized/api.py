@@ -34,6 +34,15 @@ class Stats(BaseModel):
     last_failure: datetime | None = None
 
 
+class Version(BaseModel):
+    """One that Oxidized keeps of the configuration of a node."""
+
+    oid: str  # of the commit
+    at: datetime | None = None
+    author: str = ""
+    message: str = ""
+
+
 class Versions(BaseModel):
     count: int
     first: datetime | None = None
@@ -121,16 +130,64 @@ class Api:
     async def versions(self, full_name: str) -> Versions | None:
         """How many there are, and when the first and the newest are from. None if unknown."""
         try:
-            found = await self.data("/node/version.json", 60, node_full=full_name)
+            own = await self.version_list(full_name, 60)
         except ApiError:
             return None
-        if not isinstance(found, list):
-            return None
-        own = [v for v in found if isinstance(v, dict)]
-        times = [t for v in own if (t := a_time(v.get("date")) or a_time(v.get("time")))]
+        times = [v.at for v in own if v.at]
         return Versions(
             count=len(own), first=min(times, default=None), newest=max(times, default=None)
         )
+
+    async def version_list(self, full_name: str, seconds: int) -> list[Version]:
+        """Newest first. None for an output without versions, such as file. Raises ApiError."""
+        found = await self.data("/node/version.json", seconds, node_full=full_name)
+        if not isinstance(found, list):
+            raise ApiError("Oxidized did not answer with a list of versions.")
+        out = []
+        for v in found:
+            if not isinstance(v, dict):
+                continue
+            author = v.get("author")
+            out.append(
+                Version(
+                    oid=str(v.get("oid") or ""),
+                    at=a_time(v.get("date")) or a_time(v.get("time")),
+                    author=str(author.get("name") or "") if isinstance(author, dict) else "",
+                    message=str(v.get("message") or "").strip(),
+                )
+            )
+        return out
+
+    async def configuration(self, name: str, group: str, oid: str, seconds: int) -> str:
+        """As it was in that version. Raises ApiError."""
+        found = await self.data("/node/version/view.json", seconds, node=name, group=group, oid=oid)
+        text = _joined(found)
+        if text.strip() == "version not found":  # older versions say so with the status 200
+            raise ApiError("Oxidized does not have this version.")
+        return _plain(text)
+
+    async def last_configuration(self, full_name: str, seconds: int) -> str:
+        """The one it has now, also without versions. Raises ApiError."""
+        path = f"/node/fetch/{quote(full_name, safe='/')}.json"
+        return _joined(await self.data(path, seconds))
+
+
+def _joined(found: Any) -> str:
+    """A text comes as a list of its lines."""
+    if not isinstance(found, list) or not all(isinstance(x, str) for x in found):
+        raise ApiError("Oxidized did not answer with a configuration.")
+    return "".join(found)
+
+
+_ENTITIES = {"&lt;": "<", "&gt;": ">", "&quot;": '"', "&#39;": "'", "&apos;": "'", "&amp;": "&"}
+
+
+def _plain(text: str) -> str:
+    """Older versions write it as for a page, with entities, also in JSON. Then no sign is left
+    that has one."""
+    if re.search(r'[<>"]|&(?!#?\w+;)', text):
+        return text
+    return re.sub("|".join(_ENTITIES), lambda m: _ENTITIES[m[0]], text)
 
 
 # ------------------------------------------------------------------ statistics

@@ -10,6 +10,14 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.3.17] - 2026-12-27
+
+- **[modular:oxidized]** The page of a node lists the **versions** of its configuration that Oxidized keeps. Show one, see
+  what it changed, or compare any two side by side. What looks like a secret is hidden, and a hidden value that changed says
+  so. Majakka reads them when a page shows them, and keeps none.
+- **[core]** Comparing long texts, such as files with thousands of lines, takes a fraction of a second. It took many seconds,
+  in which Majakka did not answer.
+
 ## [0.3.16] - 2026-12-27
 
 - **[modular:oxidized]** New core plugin **Oxidized**: the nodes it backs up, with their status, first and last backup,

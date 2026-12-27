@@ -3,6 +3,7 @@ to 0.19 and since. The scripts for the file with the nodes run in a real shell w
 
 from __future__ import annotations
 
+import html
 import json
 import os
 import shutil
@@ -23,6 +24,7 @@ from majakka.core.inventory import HostSpec
 from majakka.core.transport.base import CommandResult
 from majakka.plugins import oxidized
 from majakka.plugins.oxidized import OxidizedPlugin, api, source
+from majakka.plugins.oxidized.masking import mask
 from majakka.plugins.oxidized.source import Row, SourceError
 from majakka.plugins.oxidized.state import Node, State, parse_nodes
 
@@ -84,6 +86,12 @@ class FakeOxidized:
         self.queue: list[str] = []
         self.nodes: list[dict[str, Any]] = []
         self.versions = {"office/sw1": [_at(1), _at(50), _at(900)], "rt1": [_at(30)]}
+        same = "".join(f"interface Gi0/{n}\n switchport\n" for n in range(9))
+        self.configs = {  # by the version, of which "a" is the newest
+            "a": f'hostname "sw1" & <b>\nenable secret 9 newhash\n{same}ntp server 192.0.2.2\n',
+            "b": f"hostname sw1\nenable secret 9 oldhash\n{same}ntp server 192.0.2.1\n",
+            "c": "hostname first\n",
+        }
         self.load()
         for name in ("office/sw1", "rt1"):
             self.run(name, 0.5)
@@ -116,8 +124,20 @@ class FakeOxidized:
             return 200, '["reloaded list of nodes"]'
         if path == "/ox/node/version.json":
             times = self.versions.get(query["node_full"][0], [])
-            own = [{"date": t, "oid": "a" * 40, "message": 'x "time":"' * 9} for t in times]
+            own = [
+                {"date": t, "oid": "abc"[i] * 40, "message": 'x "time":"' * 9}
+                | {"author": {"name": "Oxidized", "email": "o@example.com", "time": t}}
+                for i, t in enumerate(times)
+            ]
             return 200, json.dumps(own, separators=(",", ":"))
+        if path == "/ox/node/version/view.json":
+            assert (query["node"], query["group"]) == (["sw1"], ["office"])
+            text = self.configs.get(query["oid"][0][:1], "version not found")
+            if not self.new:  # as for a page, although it is JSON
+                text = html.escape(text)
+            return 200, json.dumps(text.splitlines(keepends=True))
+        if path == "/ox/node/fetch/lab/sw1.json":
+            return 200, json.dumps(["hostname lab\n", "snmp-server community hunter2 RO\n"])
         if path.startswith("/ox/node/next/"):
             name = path.removeprefix("/ox/node/next/").removesuffix(".json")
             self.last.pop(name, None)  # as Oxidized does, until it ran
@@ -341,6 +361,126 @@ def test_backs_up_and_waits(
     # Two groups have this name, and nothing has the other.
     assert "no node sw1, x$(id)" in _run(client, "backup", nodes="sw1, x$(id)").message
     assert _press(client, "nodes", "backup", selected="rt1\noffice/sw1")["ok"]
+
+
+# ------------------------------------------------------------------ versions
+@pytest.mark.parametrize("new", [True, False])
+def test_shows_and_compares_versions(client: TestClient, web: FakeOxidized, new: bool) -> None:
+    web.new = new
+    assert _run(client, "list").ok
+    page = _panel(client, "versions", node="office/sw1")
+    assert "Version 3" in page and "First version" in page and page.count("Show changes") == 2
+    assert "compare=previous" in _panel(client, "about", node="office/sw1")
+    assert client.get("/plugins/oxidized/pages/version?node=office/sw1").status_code == 200
+
+    node = {"node": "office/sw1"}
+    page = _panel(client, "configuration", **node)  # the newest
+    assert "hostname &#34;sw1&#34; &amp; &lt;b&gt;" in page and "192.0.2.2" in page
+    assert "enable secret 9 &lt;hidden&gt;" in page and "newhash" not in page
+    assert "hostname first" in _panel(client, "configuration", **node, version="c" * 40)
+
+    page = _panel(client, "configuration", **node, compare="previous")
+    assert 'class="diff"' in page and "192.0.2.1" in page and "192.0.2.2" in page
+    assert "&lt;hidden, changed&gt;" in page and "hash" not in page
+    assert "unchanged lines" in page
+    whole = _panel(client, "configuration", **node, compare="previous", whole="true")
+    assert "unchanged line" not in whole and "Gi0/4" in whole
+    # The older one is on the left, also if it was chosen first.
+    page = _panel(client, "configuration", **node, version="c" * 40, compare="a" * 40)
+    head = page.partition('class="diff"')[2]
+    assert head.index("Version 1") < head.index("Version 3")
+    # The first version has none before it, and one that is not there is not asked for.
+    first = _panel(client, "configuration", **node, version="c" * 40, compare="previous")
+    assert "hostname first" in first and 'class="diff"' not in first
+    page = _panel(client, "configuration", **node, version="../x", compare="a" * 40)
+    assert "is the same in both" in page
+
+
+def test_a_node_without_versions(client: TestClient, web: FakeOxidized) -> None:
+    assert _run(client, "list").ok
+    assert "Last configuration" in _panel(client, "versions", node="lab/sw1")
+    page = _panel(client, "configuration", node="lab/sw1")
+    assert "hostname lab" in page and "hunter2" not in page
+    web.versions.clear()
+    assert "Oxidized answered 404" in _panel(client, "configuration", node="rt1")
+    assert "no such node" in _panel(client, "configuration", node="x")
+
+
+def test_configurations_are_not_kept(client: TestClient, web: FakeOxidized) -> None:
+    assert _run(client, "list").ok
+    _panel(client, "configuration", node="office/sw1", compare="previous")
+    plugin = _plugin(client)
+    state = plugin._state()
+    kept = client.portal.call(plugin.ctx.cache.get, "oxidized")  # type: ignore[union-attr]
+    assert state and "hostname" not in state.model_dump_json() + json.dumps(kept.value)
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "enable secret 5 HUNTER",
+        "enable password HUNTER",
+        "username admin privilege 15 password 7 HUNTER",
+        "username admin password 5 HUNTER role network-admin",
+        "snmp-server community HUNTER RO 10",
+        "snmp-server host 192.0.2.1 version 2c HUNTER",
+        "snmp-agent community read cipher HUNTER",
+        "set snmp community HUNTER authorization read-only",
+        "snmp-server user u g v3 auth sha HUNTER priv aes 128 HUNTER",
+        "radius-server key 7 HUNTER",
+        "tacacs-server host 192.0.2.1 key HUNTER",
+        "crypto isakmp key HUNTER address 192.0.2.1",
+        " ip ospf message-digest-key 1 md5 7 HUNTER",
+        " standby 1 authentication HUNTER",
+        " standby 1 authentication md5 key-string 7 HUNTER",
+        " wpa-psk ascii 0 HUNTER",
+        " key-string HUNTER",
+        "        set password ENC HUNTER",
+        '    set psksecret "HUNTER with \\" spaces HUNTER"',
+        '    encrypted-password "HUNTER"; ## SECRET-DATA',
+        "    community HUNTER {",
+        "add name=x password=HUNTER service=ppp",
+        'set wpa2-pre-shared-key="HUNTER" name=x',
+        "      <password>HUNTER</password>",
+        "      <rocommunity>HUNTER</rocommunity>",
+        '  "api_key": "HUNTER",',
+    ],
+)
+def test_hides_secrets(line: str) -> None:
+    shown, found = mask(line)
+    assert "HUNTER" not in shown and "<hidden>" in shown and found, shown
+    assert mask(line.replace("HUNTER", "OTHER"), found)[0].count("<hidden, changed>")
+    assert mask(line, found)[0] == shown
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "service password-encryption",
+        "enable secret 5 <secret hidden>",
+        "snmp-server community <configuration removed>",
+        "key chain OSPF",
+        " key 1",
+        "ip community-list standard X permit 65000:1",
+        " set community 65000:1 additive",
+        " neighbor 192.0.2.1 send-community both",
+        "monkey see",
+        "crypto key generate rsa",
+        "interface Gi0/1",
+    ],
+)
+def test_leaves_the_rest(line: str) -> None:
+    assert mask(line) == (line, {})
+
+
+def test_hides_private_keys() -> None:
+    # Not a key, and not written as one: the guards of the repository look for that.
+    first, last = (f"-----{edge} RSA PRIVATE KEY-----" for edge in ("BEGIN", "END"))
+    text = f"a\n{first}\nAAA\nBBB\n{last}\nb"
+    shown, found = mask(text)
+    assert shown.splitlines()[2:] == ["<hidden>", last, "b"]
+    assert "<hidden, changed>" in mask(text.replace("BBB", "CCC"), found)[0]
+    assert "AAA" not in mask(text.partition("BBB")[0])[0]
 
 
 def test_needs_only_the_address(client: TestClient, web: FakeOxidized) -> None:

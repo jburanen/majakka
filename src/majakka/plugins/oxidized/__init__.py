@@ -3,7 +3,8 @@
 A core plugin: it ships with Majakka, and uses nothing but the public plugin API. It asks the API of
 Oxidized at the address in its settings, see api.py: Oxidized is no host in Majakka, and is often a
 container. Only the list of nodes is changed in its file, as the API cannot do that, on the host
-that is chosen for it, see source.py. The logins of the devices never leave that host.
+that is chosen for it, see source.py. The logins of the devices never leave that host. The
+configurations that it backed up are only read to show them: nothing of them is kept.
 """
 
 from __future__ import annotations
@@ -17,7 +18,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from majakka.core.models import Host
+from majakka.core.models import HealthStatus, Host
 from majakka.core.plugins import (
     ActionResult,
     ActionSpec,
@@ -54,6 +55,7 @@ _ICON = (
 )
 POLL = 3.0  # seconds, while Oxidized works on what it was asked for
 WAIT = 300  # seconds for that
+SHOW_TIME = 9  # seconds to read what a page shows: core waits a little longer
 VERSIONS_TIME = 600  # seconds for the versions of all nodes: the others follow the next time
 _AT_ONCE = 4  # nodes whose versions are read at the same time
 _KEY = "oxidized"  # in the cache and the store
@@ -80,9 +82,9 @@ class OxidizedPlugin(Plugin):
         short_name="oxidized",
         long_name="Oxidized",
         icon=_ICON,
-        version="0.1.0",
+        version="0.2.0",
         description="The network devices that Oxidized backs up: when it first and last did, "
-        "whether it worked, and the list of nodes itself.",
+        "whether it worked, the versions of their configurations, and the list of nodes itself.",
         author="Majakka contributors",
         source_url="https://github.com/jburanen/majakka/tree/main/src/majakka/plugins/oxidized",
         tier=PluginTier.CORE,
@@ -167,6 +169,7 @@ class OxidizedPlugin(Plugin):
         ],
         pages=[
             PageSpec(id="node", title="Node", about="node"),
+            PageSpec(id="version", title="Configuration", about="node"),
             PageSpec(id="add", title="Add node"),
         ],
         panels=[
@@ -227,6 +230,25 @@ class OxidizedPlugin(Plugin):
                 refresh_seconds=30,
                 actions=["backup"],
                 kind="glance",
+            ),
+            PanelSpec(
+                id="versions",
+                title="Versions",
+                description="Each version of the configuration, to show it or what changed.",
+                page="node",
+                width=12,
+                height=6,
+                fit="height",
+                kind="table",
+            ),
+            PanelSpec(
+                id="configuration",
+                title="Configuration",
+                description="A version of the configuration, or what differs between two.",
+                page="version",
+                width=12,
+                height=10,
+                fit="window",
             ),
             PanelSpec(
                 id="edit",
@@ -310,13 +332,17 @@ class OxidizedPlugin(Plugin):
     # ------------------------------------------------------------------ asking
     @asynccontextmanager
     async def _connect(self) -> AsyncIterator[Api]:
+        """For the actions: one at a time."""
+        async with self._lock, self._look_in() as api_:
+            yield api_
+
+    @asynccontextmanager
+    async def _look_in(self) -> AsyncIterator[Api]:
+        """For a page: it does not wait until an action is done."""
         if not (url := self._setting("url")):
             raise ApiError(NO_ADDRESS)
         at = api.parse_url(url)
-        async with (
-            self._lock,
-            self.ctx.transports.open_server_api(at.host, port=at.port, tls=at.tls) as http,
-        ):
+        async with self.ctx.transports.open_server_api(at.host, port=at.port, tls=at.tls) as http:
             yield Api(http, at.prefix)
 
     async def _configuration(self, t: Any) -> Config:
@@ -600,7 +626,33 @@ class OxidizedPlugin(Plugin):
         node = state.node(name)
         if node is None:
             return PanelContent(blocks=[Text(text="Oxidized has no such node.")])
+        if panel_id in ("versions", "configuration"):
+            return await self._show(panel_id, node, view)
         return pages.about(state, node)
+
+    async def _show(self, panel_id: str, node: Node, view: dict[str, str]) -> PanelContent:
+        """Read now, and only for this page: Majakka does not keep configurations."""
+        try:
+            async with asyncio.timeout(SHOW_TIME), self._look_in() as api_:
+                found = await api_.version_list(node.full_name, SHOW_TIME)
+                if panel_id == "versions":
+                    return pages.versions(node, found)
+                if not found:
+                    text = await api_.last_configuration(node.full_name, SHOW_TIME)
+                    return pages.last_configuration(text)
+                chosen, other = pages.pick(found, view.get("version", ""), view.get("compare", ""))
+                texts = await asyncio.gather(
+                    *(
+                        api_.configuration(node.name, node.group, v.oid, SHOW_TIME)
+                        for v in (chosen, other)
+                        if v
+                    )
+                )
+        except (ApiError, ConnectionError, OSError, TimeoutError) as exc:
+            return PanelContent(blocks=[Text(text=_text(exc), status=HealthStatus.CRITICAL)])
+        whole = view.get("whole") == "true"
+        # Finding the secrets in a long one takes a moment.
+        return await asyncio.to_thread(pages.configuration, found, chosen, other, texts, whole)
 
     async def panel_action(
         self, panel_id: str, action: str, params: dict[str, str]
