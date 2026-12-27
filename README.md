@@ -154,7 +154,7 @@ items are complete. Until then, changes are released as 0.3.x.
 - 💡 | modular | GitHub
 - 💡 | modular | Windows Server
 - 💡 | modular | Windows 11
-- 💡 | modular | Raspberry Pi
+- 💡 | modular | Raspberry Pi: updates via apt, docker, raspberry pi connect status, restic, version, headless or with display
 - 💡 | modular | Check Point Gaia DHCP Server
 - 💡 | modular | TrueNAS, pfSense/OPNsense, UniFi, Synology appliance plugins
 - 💡 | modular | Secret backends: HashiCorp Vault, 1Password, Bitwarden
@@ -162,7 +162,6 @@ items are complete. Until then, changes are released as 0.3.x.
 - 💡 | core | Separate worker container + queue for large fleets
 - 💡 | core | Prometheus `/metrics` endpoint, and publish a Grafana dashboard
 - 💡 | core | Plugin marketplace / registry listing
-- 💡 | core | UI themes and custom colors
 
 ## Development
 
