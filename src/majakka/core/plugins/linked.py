@@ -18,7 +18,8 @@ MAX_LINES = 200  # of Impact.lines()
 
 
 class LinkedItem(BaseModel):
-    """Something that runs on a host, and stops while the host restarts."""
+    """Something that runs on a host, and stops while the host restarts, unless ``runs_here`` is
+    False."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -26,6 +27,9 @@ class LinkedItem(BaseModel):
     kind: str = Field(min_length=1, max_length=40)  # for people, one of them: "Docker project"
     name: str = Field(min_length=1, max_length=200)
     running: bool = True  # one that does not run now is not affected
+    # False: it does not run there, but is only looked after from there, such as a switch whose
+    # configuration a server backs up. A restart does not affect it (since plugin API 8.11).
+    runs_here: bool = True
     parent: str = ""  # the id of the item it is part of, such as the project of a container
     href: Href | None = None  # its page in Majakka
     # Only for what has an OS of its own, so that it may be a host in Majakka too: the names and

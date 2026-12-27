@@ -282,3 +282,15 @@ def test_guests_of_proxmox_are_hosts_too(client: TestClient, docker: None) -> No
     linked = page[page.index('<section id="linked">') :]
     assert "spare" in linked and "debian" not in linked
     assert 'href="/hosts/t1/edit#linked">t1.example.lan' in linked
+
+
+async def test_what_is_only_looked_after_does_not_run_there() -> None:
+    server, switch = _host("server", "192.0.2.1"), _host("sw1", "192.0.2.2")
+    node = LinkedItem(
+        id="sw1", kind="node", name="sw1", addresses=("192.0.2.2",), backups=1, runs_here=False
+    )
+    service = _service([server, switch], configs=Fake(server=[node]))
+    assert not await service.of(server)
+    assert await service.places_of(switch) == []
+    assert [b.count for b in await service.backups()] == [1]
+    assert [k.host and k.host.id for k in await service.items(server)] == ["sw1"]

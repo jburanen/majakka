@@ -83,7 +83,7 @@ class ImpactService:
             for place in self._hosts()
             if place.id != host.id
             for k in await self.items(place, WAIT_LONG)
-            if k.host and k.host.id == host.id
+            if k.host and k.host.id == host.id and k.item.runs_here
         ]
 
     async def backups(self) -> list[ItemBackups]:
@@ -132,8 +132,9 @@ class ImpactService:
         for k in await self.items(host):
             if stopped_at is not None and k.depth > stopped_at:
                 continue
-            stopped_at = None if k.item.running else k.depth
-            if not k.item.running:
+            affected = k.item.running and k.item.runs_here
+            stopped_at = None if affected else k.depth
+            if not affected:
                 continue
             found.append(
                 AffectedItem(

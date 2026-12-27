@@ -27,6 +27,7 @@ from majakka.web.security import flash, require_page, verify_csrf
 
 router = APIRouter(include_in_schema=False)
 Writer = Annotated[Principal, Depends(require_page(Role.OPERATOR))]
+Reader = Annotated[Principal, Depends(require_page(Role.READ_ONLY))]
 
 
 def _rt(request: Request) -> Runtime:
@@ -249,6 +250,15 @@ async def change_tags(request: Request, _: Writer) -> Response:
         else:
             flash(request, f"Added {names} to {hosts}.", "success")
     return RedirectResponse("/hosts", 303)
+
+
+@router.get("/hosts/named/{name:path}")
+async def host_by_name(request: Request, name: str, who: Reader) -> RedirectResponse:
+    """To the page of a host, for plugins: ctx.host_of() gives them only its name."""
+    inventory = _rt(request).inventory
+    host = next((h for h in inventory.all() if h.name == name and inventory.is_own(h.id)), None)
+    may = host is not None and who.role is not None and who.role >= Role.OPERATOR
+    return RedirectResponse(f"/hosts/{host.id}/edit" if host and may else "/hosts", 303)
 
 
 @router.get("/hosts/{host_id}/edit", response_class=HTMLResponse)

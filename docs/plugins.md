@@ -222,7 +222,7 @@ in the colour of the text, like its own icons. Allowed are the shapes `path`, `c
 | `ctx.toast` | `toast(message, level=ToastLevel.INFO, persistent=False)` shows a short message in the web UI, see [Toasts](#toasts) |
 | `ctx.may_reboot` | `may_reboot(host)` says whether the host may be restarted now, by its maintenance window. Ask right before restarting it: the window can close while a job runs. If not, leave the host running, and say so (`PatchResult.reboot_held`). Outside a window that applies to all jobs, core only runs actions that change nothing: set `reads_only=True` on those in the manifest, and `simulates_with="dry_run"` on one that only simulates with that input (both since 8.2). Since plugin API 8.1 |
 | `ctx.impact` | `await impact(host)` says what else stops when the host restarts, see [Linked items](#linked-items). Since plugin API 8.4 |
-| `ctx.host_of` | `await host_of(item)` is the name of the host in Majakka that a `LinkedItem` is itself, or `""`. Since plugin API 8.6 |
+| `ctx.host_of` | `await host_of(item)` is the name of the host in Majakka that a `LinkedItem` is itself, or `""`. Since plugin API 8.6. Link to it with `/hosts/named/<name>`, the name through `urllib.parse.quote` |
 | `ctx.logger` | structlog logger bound to the plugin id |
 | `ctx.time_zone()` | Majakka's time zone, such as `"Europe/Helsinki"`. For a schedule of the plugin's own, check the crontab expression that a user gives with `check_cron(value)`, which raises `ValueError` with a message for the user, and find when it next runs with `next_run(cron, ctx.time_zone(), after)`. Since plugin API 7.17 |
 
@@ -334,6 +334,9 @@ async def linked_items(self, host: Host) -> list[LinkedItem]:
 - Core calls it when pages load, for the hosts that the plugin uses. Answer from what the plugin has, without contacting
   the host: core waits three seconds, and stores nothing.
 - `kind` is for people, in the singular. `parent` is the id of the item it is part of.
+- With `runs_here=False` (since plugin API 8.11), an item is not on the host, but only looked after from there, such as a
+  switch whose configuration a server backs up. A restart of the host does not affect it, and it is not asked for a
+  backup before updates, but its `backups` count.
 - Include what is stopped, with `running=False`. It is shown in the settings of the host, but a restart does not
   affect it, nor its parts.
 - Give `names` and `addresses` only to what has an OS of its own. Core looks for the host with one of these addresses,
