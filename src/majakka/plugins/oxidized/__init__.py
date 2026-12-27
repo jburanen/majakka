@@ -44,8 +44,14 @@ from .api import Api, ApiError
 from .source import Column, Config, Container, Row, Source, SourceError
 from .state import Node, State, carry_over, parse_nodes, settle
 
-# A switch, and an arrow into the box where its configuration is kept.
-_ICON = '<path d="M3 4h18v6H3zM7 7h.01M11 7h.01M12 10v6M9 13.5l3 3 3-3M4 16v4h16v-4"/>'
+# After the logo of Oxidized: the sign for oxidizing substances, a flame over a ball.
+_ICON = (
+    '<circle cx="12" cy="12" r="10.2" stroke-width="1.6"/>'
+    '<path fill="currentColor" stroke="none" d="M8.7 15.8C6.9 13.9 6.8 11.3 8.2 9.3c.2 1 .5 1.5 '
+    "1.1 1.8C9.2 8.3 10.3 5.9 12.5 4.2c-.1 2.6 3.9 4.2 4.2 7.9.1 1.5-.4 2.7-1.4 3.7a3.4 3.4 0 1 "
+    '0-6.6 0z"/><circle cx="12" cy="14.6" r="2.9" stroke-width="1"/>'
+    '<path d="M8 18.7h8" stroke-width="1.4"/>'
+)
 POLL = 3.0  # seconds, while Oxidized works on what it was asked for
 WAIT = 300  # seconds for that
 VERSIONS_TIME = 600  # seconds for the versions of all nodes: the others follow the next time
@@ -93,7 +99,8 @@ class OxidizedPlugin(Plugin):
                 max_length=300,
                 help="Of oxidized-web, as Majakka reaches it. For a container, that is its "
                 "published port on the Docker host, or its name in a network that Majakka is in "
-                "too. 127.0.0.1 is Majakka itself, if that runs in a container.",
+                "too. 127.0.0.1 is Majakka itself, if that runs in a container. With a url_prefix, "
+                "add it: http://oxidized.example.lan:8888/prefix.",
             ),
             InputField(
                 name="docker_host",
@@ -326,9 +333,8 @@ class OxidizedPlugin(Plugin):
         ]
         places += [(path, path, None) for path in there]
         if own_path:
-            places = [p for p in places if p[0] == own_path] or [
-                (own_path, own_path, containers[0] if containers else None)
-            ]
+            its = [(own_path, i, c) for c in containers if (i := c.inside(own_path))]
+            places = [*its, (own_path, own_path, None)][:1]
         problem = "Majakka found no configuration of Oxidized on the Docker host. Enter its path "
         problem += "in the settings of the plugin."
         for place, inside, container in places:

@@ -108,6 +108,14 @@ class Container(BaseModel):
                 return posixpath.join(self.mounts[inside], rest) if rest else self.mounts[inside]
         return ""
 
+    def inside(self, path: str) -> str:
+        """The other way: how the container calls a file of the host, or "" if it has no such."""
+        for folder, source in sorted(self.mounts.items(), key=lambda m: len(m[1]), reverse=True):
+            if path == source or path.startswith(source.rstrip("/") + "/"):
+                rest = path[len(source) :].lstrip("/")
+                return posixpath.join(folder, rest) if rest else folder
+        return ""
+
 
 # ------------------------------------------------------------------ finding it
 FIND_COMMAND = (

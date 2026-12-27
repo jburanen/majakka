@@ -363,7 +363,8 @@ def test_says_why_it_cannot_be_read(
     client: TestClient, web: FakeOxidized, server: tuple[FakeOxidized, int]
 ) -> None:
     _set(client, url=f"http://127.0.0.1:{server[1]}/else")
-    assert "Oxidized answered 404" in _run(client, "list").message
+    said = _run(client, "list").message
+    assert "Oxidized answered 404" in said and "it ends with that: /prefix" in said
     _set(client, url="http://127.0.0.1:1")
     assert "Is oxidized-web on" in _run(client, "list").message
     assert "Is oxidized-web on" in _panel(client, "overview")
@@ -395,6 +396,24 @@ def test_the_docker_host_can_fail(client: TestClient, shell: Shell, tmp_path: Pa
     _set(client, docker_host="gone")
     assert _run(client, "list").ok
     assert "no longer exists" in _panel(client, "overview")
+
+
+@needs_shell
+def test_a_configuration_in_an_unusual_volume(
+    client: TestClient, shell: Shell, tmp_path: Path
+) -> None:
+    """The path in the settings is that of the host: the volume says how the container calls it."""
+    folder = f"{_root(tmp_path)}/.config/oxidized"
+    other = json.dumps([{"Source": "/srv/other", "Destination": "/home/oxidized/.config/oxidized"}])
+    mine = json.dumps([{"Source": folder, "Destination": "/data"}])
+    shell.found = f"@@containers\n{other}\n{mine}\n@@configs\n@@end\n"
+    config = tmp_path / ".config/oxidized/config"
+    text = config.read_text().replace("~/.config/oxidized/router.db", "/data/router.db")
+    config.write_text(text, newline="\n")
+    _set(client, config=f"{folder}/config")
+    assert _run(client, "list").ok
+    state = _plugin(client)._state()
+    assert state and state.source.editable and state.source.file == f"{folder}/router.db"
 
 
 def test_refreshes_by_itself_once_it_has_an_address(
@@ -536,6 +555,8 @@ def test_finds_a_container() -> None:
     text = f"@@containers\n[]\n{json.dumps(mounts)}\n@@configs\n@@end\n"
     (box, _), configs = source.parse_found(text)
     assert configs == [] and box.on_host(source.IN_CONTAINER[0]) == "/srv/ox/config"
+    assert box.inside("/srv/ox/config") == source.IN_CONTAINER[0]
+    assert box.inside("/srv/oxen/config") == ""
     config = source.parse_config(CONFIG, source.IN_CONTAINER[0], box)
     assert config.source.file == "/srv/ox/router.db" and config.source.editable
     elsewhere = CONFIG.replace("~/.config/oxidized/router.db", "/var/router.db")

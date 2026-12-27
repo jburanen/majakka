@@ -99,7 +99,11 @@ class Api:
         if r.status != 200:
             short = len(r.text) < 1000 and "<" not in r.text
             said = " ".join(r.text.split())[:200] if short else ""
-            raise ApiError(f"Oxidized answered {r.status}{f': {said}' if said else ''}.")
+            hint = ""
+            if r.status == 404 and path == "/nodes.json":
+                hint = " Is the address of the API complete? If the pages of Oxidized have a path "
+                hint += "in front, such as /prefix/nodes, it ends with that: /prefix."
+            raise ApiError(f"Oxidized answered {r.status}{f': {said}' if said else ''}.{hint}")
         return str(r.text)
 
     async def data(self, path: str, seconds: int = 30, **params: str) -> Any:

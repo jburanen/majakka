@@ -10,6 +10,7 @@ Oxidized does not have to be a host in Majakka: it is often a container. In the 
 1. **Address of the API**, such as `http://oxidized.example.lan:8888`: where Majakka reaches the web interface of Oxidized
    (`oxidized-web`, the setting `rest` or `extensions.oxidized-web`). For a container, publish the port, or put it in a Docker
    network that Majakka is in too, and use its name. It has to listen on `0.0.0.0` in the container, not on `127.0.0.1`.
+   If Oxidized has a `url_prefix`, the address ends with it: `http://oxidized.example.lan:8888/prefix`.
 2. **Docker host**, only to add, change and remove nodes: the host in Majakka that runs the container, or Oxidized itself.
    See [The list of nodes](#the-list-of-nodes).
 
