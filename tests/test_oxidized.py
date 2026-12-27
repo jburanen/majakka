@@ -1,5 +1,5 @@
-"""The Oxidized plugin: its scripts run in a real shell with curl and awk, against a small server
-that answers as oxidized-web does, in the versions up to 0.19 and since."""
+"""The Oxidized plugin, against a small server that answers as oxidized-web does, in the versions up
+to 0.19 and since. The scripts for the file with the nodes run in a real shell with awk."""
 
 from __future__ import annotations
 
@@ -20,15 +20,14 @@ from fastapi.testclient import TestClient
 
 from conftest import csrf_from
 from majakka.core.inventory import HostSpec
-from majakka.core.models import Host
 from majakka.core.transport.base import CommandResult
 from majakka.plugins import oxidized
 from majakka.plugins.oxidized import OxidizedPlugin, api, source
 from majakka.plugins.oxidized.source import Row, SourceError
-from majakka.plugins.oxidized.state import HostState, Node, parse_nodes
+from majakka.plugins.oxidized.state import Node, State, parse_nodes
 
 needs_shell = pytest.mark.skipif(
-    not all(map(shutil.which, ("sh", "curl", "awk"))), reason="needs a shell with curl and awk"
+    not all(map(shutil.which, ("sh", "awk"))), reason="needs a shell with awk"
 )
 CONFIG = """---
 username: admin
@@ -173,7 +172,7 @@ def _root(path: Path) -> str:
 
 
 class Shell:
-    """A host that runs the commands of the plugin here, but for the search for Oxidized."""
+    """The Docker host. It runs the commands of the plugin here, but for the search for Oxidized."""
 
     def __init__(self, folder: Path) -> None:
         self.folder, self.ran, self.said = folder, [""], ""
@@ -214,35 +213,39 @@ def _plugin(client: TestClient) -> OxidizedPlugin:
     return plugin
 
 
+def _set(client: TestClient, **settings: str) -> None:
+    client.portal.call(_plugin(client).ctx.save_settings, settings)  # type: ignore[union-attr]
+
+
+@pytest.fixture
+def web(
+    client: TestClient, server: tuple[FakeOxidized, int], monkeypatch: pytest.MonkeyPatch
+) -> FakeOxidized:
+    """Only the API: no host has anything to do with it."""
+    monkeypatch.setattr(oxidized, "POLL", 0.01)
+    _set(client, url=f"http://127.0.0.1:{server[1]}/ox/")
+    return server[0]
+
+
 @pytest.fixture
 def shell(
-    client: TestClient,
-    server: tuple[FakeOxidized, int],
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
+    client: TestClient, web: FakeOxidized, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> Shell:
+    """With the Docker host in the settings too."""
     shell = Shell(tmp_path)
 
-    async def open_(_: Any) -> Shell:
+    async def open_(host: Any) -> Shell:
+        assert host.id == "t1"
         return shell
 
-    plugin = _plugin(client)
-    monkeypatch.setattr(plugin.ctx.transports, "open", open_)
-    monkeypatch.setattr(oxidized, "POLL", 0.01)
-    runtime = client.app.state.runtime  # type: ignore[attr-defined]
-    call = client.portal.call  # type: ignore[union-attr]
-    call(runtime.host_use.save_tag, "oxidized", "apt")
-    call(plugin.ctx.save_settings, {"url": f"http://127.0.0.1:{server[1]}/ox"})
+    monkeypatch.setattr(_plugin(client).ctx.transports, "open", open_)
+    _set(client, docker_host="t1")
     return shell
-
-
-def _t1(client: TestClient) -> Host:
-    return _plugin(client).ctx.hosts()[0]
 
 
 def _run(client: TestClient, action: str, **inputs: Any) -> Any:
     return client.portal.call(  # type: ignore[union-attr]
-        _plugin(client).run_action, action, _t1(client), inputs
+        _plugin(client).run_action, action, None, inputs
     )
 
 
@@ -277,7 +280,7 @@ def test_reads_the_nodes(
     result = _run(client, "list")
     assert result.ok and result.message == "3 nodes, 1 of which failed the last time.", result
     assert result.output == ""
-    state = _plugin(client)._state(_t1(client))
+    state = _plugin(client)._state()
     assert state and state.interval == 3600 and state.source.editable
     nodes = {n.full_name: n for n in state.nodes}
     assert list(nodes) == ["lab/sw1", "office/sw1", "rt1"]
@@ -315,10 +318,10 @@ def test_oxidized_forgets_when_it_restarts(
     client: TestClient, shell: Shell, server: tuple[FakeOxidized, int]
 ) -> None:
     assert _run(client, "list").ok
-    before = _plugin(client)._state(_t1(client))
+    before = _plugin(client)._state()
     server[0].last.clear()
     assert _run(client, "list").ok
-    after = _plugin(client)._state(_t1(client))
+    after = _plugin(client)._state()
     assert before and after
     old, new = before.node("office/sw1"), after.node("office/sw1")
     assert old and new and new.status == "never" and new.last_success == old.last_success
@@ -337,28 +340,94 @@ def test_backs_up_and_waits(
     assert "rt1: No connection" in done.output
     # Two groups have this name, and nothing has the other.
     assert "no node sw1, x$(id)" in _run(client, "backup", nodes="sw1, x$(id)").message
-    assert _press(client, "nodes", "backup", selected="t1 rt1\nt1 office/sw1")["ok"]
+    assert _press(client, "nodes", "backup", selected="rt1\noffice/sw1")["ok"]
+
+
+def test_needs_only_the_address(client: TestClient, web: FakeOxidized) -> None:
+    result = _run(client, "list")
+    assert result.ok and result.message == "3 nodes, 1 of which failed the last time.", result
+    page = _panel(client, "nodes")
+    assert "Back up now" in page and "Add a node" not in page and "Remove" not in page
+    assert "choose the Docker host" in _panel(client, "overview")
+    assert _run(client, "backup", nodes="office/sw1").ok and _run(client, "reload").ok
+    state = _plugin(client)._state()
+    assert state and state.interval is None and not state.rows
+    assert not _press(client, "add", "add", c0="x", c2="ios")["ok"]
+    assert "choose the Docker host" in _panel(client, "edit", node="office/sw1")
+    # The settings are of another Oxidized then: what was read does not count.
+    _set(client, url="http://oxidized.example.lan:8888")
+    assert "were not read yet" in _panel(client, "nodes")
+
+
+def test_says_why_it_cannot_be_read(
+    client: TestClient, web: FakeOxidized, server: tuple[FakeOxidized, int]
+) -> None:
+    _set(client, url=f"http://127.0.0.1:{server[1]}/else")
+    assert "Oxidized answered 404" in _run(client, "list").message
+    _set(client, url="http://127.0.0.1:1")
+    assert "Is oxidized-web on" in _run(client, "list").message
+    assert "Is oxidized-web on" in _panel(client, "overview")
+    for url in ("file:///etc/passwd", "oxidized:8888", "http://me:hunter2@x", "http://x:y", "x"):
+        _set(client, url=url)
+        said = _run(client, "list").message
+        assert "address of the API" in said and "hunter2" not in said
+    _set(client, url="")
+    assert "Enter the address" in _panel(client, "nodes")
+    assert not _press(client, "nodes", "list")["ok"]
 
 
 @needs_shell
-def test_says_why_it_cannot_be_read(
-    client: TestClient, shell: Shell, server: tuple[FakeOxidized, int]
-) -> None:
-    call, save = client.portal.call, _plugin(client).ctx.save_settings  # type: ignore[union-attr]
-    call(save, {"url": f"http://127.0.0.1:{server[1]}/else"})
-    assert "Oxidized answered 404" in _run(client, "list").message
-    call(save, {"url": "http://127.0.0.1:1"})
-    assert "does not answer on its host" in _run(client, "list").message
-    assert "does not answer on its host" in _panel(client, "overview")
-    call(save, {"url": "file:///etc/passwd"})
-    assert "starts with http" in _run(client, "list").message
-    # Without a configuration, the API is enough to see the nodes.
-    call(save, {"url": f"http://127.0.0.1:{server[1]}/ox"})
+def test_the_docker_host_can_fail(client: TestClient, shell: Shell, tmp_path: Path) -> None:
     shell.found = "@@containers\n@@configs\n@@end\n"
     assert _run(client, "list").ok
     assert "found no configuration" in _panel(client, "overview")
     assert "Add a node" not in _panel(client, "nodes")
-    assert not _press(client, "add", "add", host="t1", c0="x")["ok"]
+    _set(client, config=f"{_root(tmp_path)}/.config/oxidized/config")
+    assert _run(client, "list").ok
+    assert "Add a node" in _panel(client, "nodes")
+
+    async def refuse(_: Any) -> Any:
+        raise ConnectionError("No route to it")
+
+    _plugin(client).ctx.transports.open = refuse  # type: ignore[method-assign]
+    assert _run(client, "list").ok  # the API still answers
+    assert "No route to it" in _panel(client, "overview")
+    _set(client, docker_host="gone")
+    assert _run(client, "list").ok
+    assert "no longer exists" in _panel(client, "overview")
+
+
+def test_refreshes_by_itself_once_it_has_an_address(
+    client: TestClient, web: FakeOxidized, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime = client.app.state.runtime  # type: ignore[attr-defined]
+    started = []
+
+    async def start(plugin_id: str, action: str, hosts: Any) -> None:
+        started.append((plugin_id, action, list(hosts)))
+
+    monkeypatch.setattr(runtime.jobs, "start_action", start)
+    call = client.portal.call  # type: ignore[union-attr]
+    call(runtime.plugin_refresh.with_hosts, {})
+    assert started == [("oxidized", "list", [])]
+    _set(client, url="")
+    call(runtime.plugin_refresh.with_hosts, {})
+    assert len(started) == 1
+
+
+def test_settings_page(client: TestClient) -> None:
+    page = client.get("/plugins/oxidized/settings").text
+    assert 'name="refresh"' in page and 'name="tag"' not in page
+    assert '<option value="t1">t1.example.lan</option>' in page
+    data = {"csrf": csrf_from(client, "/hosts"), "options": "1", "refresh": "0 3 * * *"}
+    data |= {"option-url": "http://ox.example.lan:8888", "option-docker_host": "t1"}
+    assert "Saved" in client.post("/plugins/oxidized/settings", data=data).text
+    page = client.get("/plugins/oxidized/settings").text
+    assert '<option value="t1" selected>' in page and 'value="0 3 * * *"' in page
+    host = _plugin(client).ctx.host_setting("docker_host")
+    assert host and host.id == "t1"
+    with pytest.raises(ValueError, match="names a host"):
+        _plugin(client).ctx.host_setting("url")
 
 
 # ------------------------------------------------------------------ the list of nodes
@@ -368,23 +437,23 @@ def test_changes_the_list(
 ) -> None:
     file = server[0].file
     assert _run(client, "list").ok
-    page = _panel(client, "add", host="t1")
+    page = _panel(client, "add")
     assert "In use: ios, junos" in page and "router.db" in page
 
     new = {"c0": "sw9", "c1": "192.0.2.19", "c2": "ios", "c3": "office", "c4": "me"}
     secret = 'it\'s $HOME \\n & "x" 100%'
-    result = _press(client, "add", "add", host="t1", **new, c5=secret, c6="")
+    result = _press(client, "add", "add", **new, c5=secret, c6="")
     assert result["ok"] and result["href"] == "/plugins/oxidized", result
     assert file.read_bytes().decode() == (ROUTER_DB + f"\nsw9:192.0.2.19:ios:office:me:{secret}:\n")
     assert Path(f"{file}.majakka.bak").read_bytes().decode() == ROUTER_DB
-    state = _plugin(client)._state(_t1(client))
+    state = _plugin(client)._state()
     assert state and state.node("office/sw9") and "it's" not in state.model_dump_json()
 
     # Only what was changed changes, and the end of the line stays as it was.
-    page = _panel(client, "edit", host="t1", node="office/sw1")
+    page = _panel(client, "edit", node="office/sw1")
     row = state.row_of("office/sw1")
     assert row and "It is set. Leave this empty" in page and "hunter" not in page
-    about = {"host": "t1", "node": "office/sw1", "was": row.mark}
+    about = {"node": "office/sw1", "was": row.mark}
     same = {"c0": "sw1", "c1": "192.0.2.21", "c2": "ios", "c3": "office", "c4": "admin"}
     assert _press(client, "edit", "change", **about, **same, x6="true")["ok"]
     lines = file.read_bytes().decode().split("\n")
@@ -394,13 +463,13 @@ def test_changes_the_list(
     assert not answer["ok"] and "changed meanwhile" in answer["toast"]["message"]
 
     # A model that Oxidized does not know: it leaves out the node, and the job says so.
-    assert _press(client, "add", "add", host="t1", c0="odd", c2="nonsense")["ok"]
+    assert _press(client, "add", "add", c0="odd", c2="nonsense")["ok"]
     assert "did not load odd" in _panel(client, "overview")
 
-    assert _press(client, "nodes", "remove", selected="t1 rt1\nt1 lab/sw1")["ok"]
+    assert _press(client, "nodes", "remove", selected="rt1\nlab/sw1")["ok"]
     text = file.read_text()
     assert "rt1" not in text and "lab" not in text and "# the core" in text and "sw9" in text
-    assert _press(client, "edit", "remove", host="t1", node="office/sw9")["ok"]
+    assert _press(client, "edit", "remove", node="office/sw9")["ok"]
     assert "sw9" not in file.read_text()
     assert not list(file.parent.glob("*.majakka-*"))
     log = client.get("/logs").text
@@ -425,7 +494,7 @@ def test_refuses_what_the_file_cannot_have(
     client: TestClient, shell: Shell, server: tuple[FakeOxidized, int], fields: Any, why: str
 ) -> None:
     assert _run(client, "list").ok
-    answer = _press(client, "add", "add", host="t1", **fields)
+    answer = _press(client, "add", "add", **fields)
     assert not answer["ok"] and why in answer["toast"]["message"]
     assert "one" not in answer["toast"]["message"].replace("on one line", "").replace(
         "enter one", ""
@@ -464,20 +533,11 @@ def test_every_separator(tmp_path: Path, separator: str) -> None:
 # ------------------------------------------------------------------ where it is
 def test_finds_a_container() -> None:
     mounts = [{"Source": "/srv/ox", "Destination": "/home/oxidized/.config/oxidized"}]
-    network = {
-        "Ports": {"8888/tcp": [{"HostIp": "0.0.0.0", "HostPort": "9999"}]},
-        "Networks": {"x": {"IPAddress": "172.18.0.2"}},
-    }
-    proxy = f"[]\n{json.dumps({'Ports': {}, 'Networks': None})}\n"
-    text = f"@@containers\n{proxy}{json.dumps(mounts)}\n{json.dumps(network)}\n@@configs\n@@end\n"
+    text = f"@@containers\n[]\n{json.dumps(mounts)}\n@@configs\n@@end\n"
     (box, _), configs = source.parse_found(text)
     assert configs == [] and box.on_host(source.IN_CONTAINER[0]) == "/srv/ox/config"
     config = source.parse_config(CONFIG, source.IN_CONTAINER[0], box)
     assert config.source.file == "/srv/ox/router.db" and config.source.editable
-    assert source.api_url(config, box) == "http://127.0.0.1:9999/ox"
-    box.ports = {}
-    assert source.api_url(config, box) == "http://172.18.0.2:8888/ox"
-    assert source.api_url(config, None) == "http://127.0.0.1:8888/ox"
     elsewhere = CONFIG.replace("~/.config/oxidized/router.db", "/var/router.db")
     other = source.parse_config(elsewhere, source.IN_CONTAINER[0], box).source
     assert not other.editable and "only in the container" in other.problem
@@ -498,13 +558,17 @@ def test_lists_that_cannot_be_changed(change: tuple[str, str], problem: str) -> 
     assert not config.source.editable and problem in config.source.problem
 
 
-def test_the_web_part_of_the_configuration() -> None:
-    new = "extensions:\n  oxidized-web:\n    load: true\n    port: 8080\n    url_prefix: a/b\n"
-    config = source.parse_config(new + "interval: 0\n", "/etc/oxidized/config", None)
-    assert (config.port, config.prefix, config.interval) == (8080, "/a/b", 0)
-    assert source.parse_config("rest: 81\n", "/x", None).port == 81
-    with pytest.raises(SourceError):
-        source.parse_config("a: [", "/x", None)
+def test_a_configuration_that_is_none() -> None:
+    assert source.parse_config("interval: 0\n", "/etc/oxidized/config", None).interval == 0
+    for text in ("a: [", "text"):
+        with pytest.raises(SourceError):
+            source.parse_config(text, "/x", None)
+
+
+def test_the_address() -> None:
+    at = api.parse_url("https://[2001:db8::1]:8443/ox/")
+    assert (at.host, at.port, at.prefix, at.tls) == ("2001:db8::1", 8443, "/ox", True)
+    assert api.parse_url(" http://ox.example.lan ").port == 80
 
 
 @needs_shell
@@ -540,7 +604,7 @@ def test_times_of_ruby() -> None:
 def test_status_of_a_node() -> None:
     now = datetime.now(UTC)
     late = Node(name="a", status="success", last_success=now - timedelta(hours=5))
-    state = HostState(address="x", read_at=now, url="", interval=3600, nodes=[late])
+    state = State(settings=[], read_at=now, interval=3600, nodes=[late])
     assert state.health(late) == "late"
     state.interval = 0  # nothing runs on a schedule
     assert state.health(late) == "ok"
@@ -554,40 +618,25 @@ def test_a_group_with_another_name_in_oxidized() -> None:
     found = source.parse_config(CONFIG, "/etc/oxidized/config", None).source
     rows = [Row(line=1, fields=["a", "", "ios", "alias"])]
     nodes = [Node(name="a", group="real")]
-    state = HostState(
-        address="x", read_at=datetime.now(UTC), url="", source=found, rows=rows, nodes=nodes
-    )
+    state = State(settings=[], read_at=datetime.now(UTC), source=found, rows=rows, nodes=nodes)
     assert state.row_of("real/a") == rows[0] and state.not_loaded() == []
 
 
-@needs_shell
-def test_nodes_that_are_hosts(
-    client: TestClient, shell: Shell, server: tuple[FakeOxidized, int]
-) -> None:
-    """The node is the host itself: it counts as its backup, but does not run on the server."""
+def test_nodes_that_are_hosts(client: TestClient, web: FakeOxidized) -> None:
+    """It counts as a backup of the host, although no host uses the plugin."""
     runtime = client.app.state.runtime  # type: ignore[attr-defined]
     call = client.portal.call  # type: ignore[union-attr]
-    spec = HostSpec(
-        name="Core switch",
-        address="192.0.2.11",
-        os_type="linux",
-        ping=False,
-        credentials_later=True,
-    )
+    more: dict[str, Any] = {"os_type": "linux", "ping": False, "credentials_later": True}
+    spec = HostSpec(name="Core switch", address="192.0.2.11", **more)
     core = call(runtime.inventory.create, spec)
     assert _run(client, "list").ok
-    page = _panel(client, "nodes")
-    assert "/hosts/named/Core%20switch" in page
+    assert "/hosts/named/Core%20switch" in _panel(client, "nodes")
     r = client.get("/hosts/named/Core%20switch", follow_redirects=False)
     assert r.headers["location"] == f"/hosts/{core.id}/edit"
     assert client.get("/hosts/named/x", follow_redirects=False).headers["location"] == "/hosts"
     call(runtime.host_data.look)
     assert runtime.host_data.values(runtime.inventory.get(core.id)) == {"backups": 1}
-    assert not call(runtime.impact.of, _t1(client))
+    assert "backups" in runtime.host_data.in_use([])
     assert call(runtime.impact.places_of, core) == []
-    items = call(runtime.impact.items, _t1(client))
-    assert {k.item.name: k.host and k.host.name for k in items if k.plugin_id == "oxidized"} == {
-        "lab/sw1": None,
-        "office/sw1": "Core switch",
-        "rt1": None,
-    }
+    call(runtime.host_data.forget, "t1")
+    assert runtime.host_data.values(runtime.inventory.get(core.id)) == {"backups": 1}

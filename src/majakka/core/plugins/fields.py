@@ -23,6 +23,9 @@ class FieldType(StrEnum):
     SECRET = "secret"  # noqa: S105 - a type, not a password
     SECRET_TEXT = "secret_text"  # noqa: S105 - more than one line
     SSH_KEY = "ssh_key"  # a private key, checked when it is entered
+    # Only for PluginManifest.settings: one of the hosts in Majakka, or none. The plugin gets it
+    # with ctx.host_setting(), also if it uses no hosts otherwise (since plugin API 8.11).
+    HOST = "host"
 
 
 SECRET_TYPES = frozenset({FieldType.SECRET, FieldType.SECRET_TEXT, FieldType.SSH_KEY})
@@ -102,17 +105,22 @@ class InputField(BaseModel):
             raise ValueError(f"{self.name}: a schedule is a text field")
         if self.fetch_certificate and self.lines == 1:
             raise ValueError(f"{self.name}: a certificate needs lines")
+        if self.type is FieldType.HOST and self.default is not None:
+            raise ValueError(f"{self.name}: a host cannot have a default")
         if self.is_secret and self.default is not None:
             raise ValueError(f"{self.name}: a secret cannot have a default")
         return self
 
 
-def check_fields(fields: Iterable[InputField]) -> None:
-    """Names are unique, and ``when`` refers to a choice of an earlier field."""
+def check_fields(fields: Iterable[InputField], *, settings: bool = False) -> None:
+    """Names are unique, and ``when`` refers to a choice of an earlier field. ``settings``: they
+    are those of a plugin."""
     seen: dict[str, InputField] = {}
     for f in fields:
         if f.name in seen:
             raise ValueError(f"field {f.name} is declared twice")
+        if f.type is FieldType.HOST and not settings:
+            raise ValueError(f"{f.name}: only the settings of a plugin can ask for a host")
         for name, value in f.when.items():
             if name not in seen or value not in seen[name].choices:
                 raise ValueError(f"{f.name}: 'when' needs a choice of an earlier select field")

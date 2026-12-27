@@ -132,3 +132,26 @@ def test_refresh_needs_an_action_that_can_run_by_itself() -> None:
     ):
         with pytest.raises(ValidationError):
             wrong()
+
+
+def test_a_plugin_without_hosts() -> None:
+    more: dict[str, Any] = {
+        "id": "server",
+        "short_name": "server",
+        "long_name": "Server",
+        "version": "1",
+        "icon": '<path d="M3 4h18"/>',
+        "author": "A",
+        "capabilities": ["backup"],
+        "refresh": RefreshSpec(action="list"),
+    }
+    PluginManifest(**more, actions=[ActionSpec(short_name="list", name="Read")])
+    PluginManifest(
+        **more, actions=[ActionSpec(short_name="list", name="Read")], enriches=["backups"]
+    )
+    with pytest.raises(ValidationError, match="other_items"):
+        PluginManifest(
+            **more, actions=[ActionSpec(short_name="list", name="Read")], enriches=["updates"]
+        )
+    with pytest.raises(ValidationError, match="only the settings"):
+        ActionSpec(short_name="x", name="X", inputs=[InputField(name="h", label="H", type="host")])

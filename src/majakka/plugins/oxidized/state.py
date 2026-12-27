@@ -1,4 +1,4 @@
-"""What Majakka last read of an Oxidized server, and what it says about each node."""
+"""What Majakka last read of Oxidized, and what it says about each node."""
 
 from __future__ import annotations
 
@@ -81,10 +81,10 @@ def _is_ip(text: str) -> bool:
     return True
 
 
-class HostState(BaseModel):
-    address: str  # of the host, to notice another one
+class State(BaseModel):
+    settings: list[str]  # of the plugin when it was read, to notice others
     read_at: datetime
-    url: str
+    server: str = ""  # the name of the host with the file of the nodes
     interval: int | None = None
     source: Source = Field(default_factory=Source)
     nodes: list[Node] = Field(default_factory=list)
@@ -164,7 +164,7 @@ def parse_nodes(found: Any) -> list[Node]:
     return sorted(nodes.values(), key=lambda n: n.full_name.lower())
 
 
-def carry_over(nodes: list[Node], old: HostState | None, seen: Mapping[str, datetime]) -> None:
+def carry_over(nodes: list[Node], old: State | None, seen: Mapping[str, datetime]) -> None:
     """What Oxidized forgets when it restarts, or what is only read again if something changed."""
     before = {n.full_name: n for n in old.nodes} if old else {}
     for node in nodes:

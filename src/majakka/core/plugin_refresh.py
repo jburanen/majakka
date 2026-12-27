@@ -1,9 +1,9 @@
-"""The regular refresh of what plugins know about their hosts.
+"""The regular refresh of what plugins know, such as about their hosts.
 
 A plugin names the action that reads its data again in ``PluginManifest.refresh``. Core runs
-it as a job on the plugin's hosts: along with the refresh of the hosts (see schedule.py), or
-on a schedule of its own from the plugin's settings page. Like there, runs that were due while
-Majakka was not running are skipped.
+it as a job, on the plugin's hosts if it uses any: along with the refresh of the hosts (see
+schedule.py), or on a schedule of its own from the plugin's settings page. Like there, runs that
+were due while Majakka was not running are skipped.
 """
 
 from __future__ import annotations
@@ -21,7 +21,7 @@ from majakka.core.inventory import InventoryService
 from majakka.core.jobs import JobEngine
 from majakka.core.logbook import AuditLog
 from majakka.core.models import Host
-from majakka.core.plugins.base import PluginManifest
+from majakka.core.plugins.base import Plugin, PluginManifest
 from majakka.core.plugins.manager import PluginManager
 from majakka.core.schedule import check_cron, next_run
 from majakka.core.system import SystemSettings
@@ -66,7 +66,8 @@ class PluginRefresh:
     # ------------------------------------------------------------------ schedules
     def users(self) -> dict[str, PluginManifest]:
         """The loaded plugins that have something to refresh."""
-        return {i: m for i, m in self._plugins.host_users().items() if m.refresh}
+        found = {i: p.instance.manifest for i, p in self._plugins.plugins.items()}
+        return {i: m for i, m in found.items() if m.refresh}
 
     def schedule(self, plugin_id: str) -> str:
         """Its own crontab expression, or "" to go along with the hosts."""
@@ -102,10 +103,11 @@ class PluginRefresh:
     async def with_hosts(self, tested: Mapping[str, HostAccess]) -> None:
         """These hosts were just refreshed: so are the plugins without their own schedule."""
         works = {i for i, r in tested.items() if r.login.state is AccessState.WORKING}
-        for plugin_id in self.users():
-            if not self.schedule(plugin_id):
-                hosts = self._host_use.hosts_for(plugin_id)
-                await self._start(plugin_id, [h for h in hosts if h.id in works])
+        for plugin_id, manifest in self.users().items():
+            if self.schedule(plugin_id):
+                continue
+            hosts = self._host_use.hosts_for(plugin_id) if manifest.uses_hosts else []
+            await self._start(plugin_id, [h for h in hosts if h.id in works])
 
     async def read_now(self, host: Host) -> None:
         """Majakka can sign in to the host from now on: don't wait for the next refresh."""
@@ -121,15 +123,24 @@ class PluginRefresh:
                 await self._start(plugin_id, self._host_use.hosts_for(plugin_id))
 
     async def _start(self, plugin_id: str, hosts: Iterable[Host]) -> None:
-        refresh = self.users()[plugin_id].refresh
-        assert refresh is not None
+        manifest, plugin = self.users()[plugin_id], self._plugins.get(plugin_id)
+        refresh = manifest.refresh
+        assert refresh is not None and plugin is not None
         ready = [h for h in hosts if not self._inventory.needs_credentials(h)]
-        if not ready:
+        if not ready and (manifest.uses_hosts or not self._can(plugin)):
             return
         try:
             await self._jobs.start_action(plugin_id, refresh.action, ready)
         except Exception as exc:  # noqa: BLE001 - the others go on, and this one next time
             log.error("plugin.refresh_failed", plugin=plugin_id, error=repr(exc))
+
+    @staticmethod
+    def _can(plugin: Plugin) -> bool:
+        try:
+            return plugin.can_refresh()
+        except Exception as exc:  # noqa: BLE001 - the others go on
+            log.error("plugin.refresh_failed", plugin=plugin.manifest.id, error=repr(exc))
+            return False
 
     async def _run(self) -> None:
         last = datetime.now(UTC)

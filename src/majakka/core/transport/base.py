@@ -149,15 +149,20 @@ class TransportFactory:
         port: int = 443,
         headers: Mapping[str, str] | None = None,
         certificate: str | None = None,
+        tls: bool = True,
     ) -> HttpsApi:
         """The HTTPS API of a server that is not a host of Majakka, by the name or address that
         an administrator entered in the plugin's settings, also on the local network (since
-        plugin API 8.1). ``certificate`` is as for open_api(). Raises ValueError."""
+        plugin API 8.1). ``certificate`` is as for open_api(). ``tls=False`` (since 8.11): plain
+        HTTP, for one that has nothing else. Send no secrets then: anyone on the way can read
+        them. Raises ValueError."""
         address = address.strip()
+        if certificate and not tls:
+            raise ValueError("Plain HTTP has no certificate.")
         if not _SERVER.fullmatch(address) or not 1 <= port <= 65535:
             raise ValueError("Enter the name or address of the server, and a port up to 65535.")
         try:
-            return HttpsApi(address, port, headers, certificate)
+            return HttpsApi(address, port, headers, certificate, tls=tls)
         except ssl.SSLError as exc:
             raise ValueError("The trusted certificate is not a certificate in PEM.") from exc
 

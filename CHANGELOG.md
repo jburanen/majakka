@@ -13,11 +13,12 @@ Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 ## [0.3.16] - 2026-12-27
 
 - **[modular:oxidized]** New core plugin **Oxidized**: the nodes it backs up, with their status, first and last backup,
-  last change and statistics. Back up nodes now, and add, change and remove them in the `router.db` that Oxidized reads.
-  Passwords in that file never reach Majakka. Nodes that are hosts in Majakka link to them.
-- **[core]** Plugin API 8.11: a linked item can say that it does not run on the host (`runs_here=False`), such as a
-  switch whose configuration a server backs up. It counts in the **Backups** column of its own host, and a restart of the
-  server does not name it as affected.
+  last change and statistics, read from its API. Back up nodes now, and with the Docker host in its settings, add, change
+  and remove them in the `router.db` that Oxidized reads. Passwords in that file never reach Majakka. Nodes that are hosts
+  in Majakka link to them, and count in their **Backups**.
+- **[core]** Plugin API 8.11, for plugins whose server is no host in Majakka: `open_server_api(tls=False)` for plain HTTP,
+  a regular `refresh` without hosts, `other_items()` for what they look after elsewhere, and settings of the type `HOST`
+  with `ctx.host_setting()`.
 - **[core]** Plugins can link to a host by its name, with `/hosts/named/<name>`.
 
 ## [0.3.15] - 2026-12-27

@@ -7,7 +7,7 @@ from datetime import datetime
 from typing import Any
 from urllib.parse import quote, urlencode
 
-from majakka.core.models import HealthStatus, Host
+from majakka.core.models import HealthStatus
 from majakka.core.plugins import (
     Button,
     Buttons,
@@ -28,10 +28,9 @@ from majakka.core.plugins import (
 )
 
 from .source import Column, Row, Source
-from .state import Health, HostState, Node
+from .state import Health, Node, State
 
 HOME = "/plugins/oxidized"
-Known = list[tuple[Host, HostState]]
 _LOOK = {
     Health.OK: ("Backed up", "green", HealthStatus.OK),
     Health.LATE: ("Late", "orange", HealthStatus.WARNING),
@@ -40,12 +39,11 @@ _LOOK = {
 }
 
 
-def node_href(host: Host, full_name: str) -> str:
-    return f"{HOME}/pages/node?{urlencode({'node': full_name, 'host': host.id})}"
+ADD = f"{HOME}/pages/add"
 
 
-def add_href(host: Host) -> str:
-    return f"{HOME}/pages/add?{urlencode({'host': host.id})}"
+def node_href(full_name: str) -> str:
+    return f"{HOME}/pages/node?{urlencode({'node': full_name})}"
 
 
 def _seconds(value: float | None) -> str:
@@ -56,12 +54,12 @@ def _when(at: datetime | None, never: str) -> str:
     return utc_text(at) if at else never
 
 
-def overview(known: Known, errors: list[str], read: Button) -> PanelContent:
-    nodes = [(s, n) for _, s in known for n in s.nodes]
-    health = Counter(s.health(n) for s, n in nodes)
-    runs = sum(n.stats.runs for _, n in nodes if n.stats)
-    failures = sum(n.stats.failures for _, n in nodes if n.stats)
-    took = [n.seconds for _, n in nodes if n.seconds is not None and n.status == "success"]
+def overview(state: State, error: str, read: Button) -> PanelContent:
+    nodes = state.nodes
+    health = Counter(state.health(n) for n in nodes)
+    runs = sum(n.stats.runs for n in nodes if n.stats)
+    failures = sum(n.stats.failures for n in nodes if n.stats)
+    took = [n.seconds for n in nodes if n.seconds is not None and n.status == "success"]
     items = [
         Stat(label="Nodes", value=len(nodes)),
         Stat(
@@ -85,27 +83,26 @@ def overview(known: Known, errors: list[str], read: Button) -> PanelContent:
     if took:
         items.append(Stat(label="Average time", value=_seconds(sum(took) / len(took))))
     blocks: list[Any] = [Stats(items=items, buttons=[read])]
-    blocks += [Text(text=e, status=HealthStatus.CRITICAL) for e in errors]
-    for host, state in known:
-        name = f"{host.name}: " if len(known) > 1 else ""
-        if state.note:
-            blocks.append(Text(text=f"{name}{state.note}", status=HealthStatus.WARNING))
-        if state.source.problem:
-            blocks.append(Text(text=f"{name}{state.source.problem}", hint=True))
-        if missing := state.not_loaded():
-            more = f" and {len(missing) - 5} more" if len(missing) > 5 else ""
-            blocks.append(
-                Text(
-                    text=f"{name}Oxidized did not load {', '.join(missing[:5])}{more}: check the "
-                    "model and the name, and its log.",
-                    status=HealthStatus.WARNING,
-                )
+    if error:
+        blocks.append(Text(text=error, status=HealthStatus.CRITICAL))
+    if state.note:
+        blocks.append(Text(text=state.note, status=HealthStatus.WARNING))
+    if state.source.problem:
+        blocks.append(Text(text=state.source.problem, hint=True))
+    if missing := state.not_loaded():
+        more = f" and {len(missing) - 5} more" if len(missing) > 5 else ""
+        blocks.append(
+            Text(
+                text=f"Oxidized did not load {', '.join(missing[:5])}{more}: check the model and "
+                "the name, and its log.",
+                status=HealthStatus.WARNING,
             )
+        )
     return PanelContent(blocks=blocks)
 
 
-def status_ring(known: Known) -> PanelContent:
-    health = Counter(s.health(n) for _, s in known for n in s.nodes)
+def status_ring(state: State) -> PanelContent:
+    health = Counter(state.health(n) for n in state.nodes)
     there = [h for h in _LOOK if health[h]]
     if not there:
         return PanelContent(blocks=[Text(text="No nodes yet.")])
@@ -124,8 +121,8 @@ def status_ring(known: Known) -> PanelContent:
     )
 
 
-def model_ring(known: Known) -> PanelContent:
-    models = Counter(n.model or "Unknown" for _, s in known for n in s.nodes).most_common()
+def model_ring(state: State) -> PanelContent:
+    models = Counter(n.model or "Unknown" for n in state.nodes).most_common()
     if not models:
         return PanelContent(blocks=[Text(text="No nodes yet.")])
     return PanelContent(
@@ -142,56 +139,42 @@ def model_ring(known: Known) -> PanelContent:
     )
 
 
-def nodes(known: Known, view: dict[str, str], servers: bool) -> PanelContent:
+def nodes(state: State, view: dict[str, str]) -> PanelContent:
     statuses = chosen_keys(view.get("status", ""), [h.value for h in Health])
-    models = chosen_keys(
-        view.get("model", ""), {n.model or "Unknown" for _, s in known for n in s.nodes}
-    )
+    models = chosen_keys(view.get("model", ""), {n.model or "Unknown" for n in state.nodes})
     rows, keys = [], []
-    for host, state in known:
-        for n in state.nodes:
-            health = state.health(n)
-            if statuses is not None and health.value not in statuses:
-                continue
-            if models is not None and (n.model or "Unknown") not in models:
-                continue
-            params = {"host": host.id, "node": n.full_name}
-            row: list[Any] = [
-                Cell(text=state.says(n), status=_LOOK[health][2], icon=True),
-                Cell(text=n.name, href=node_href(host, n.full_name)),
-                n.address,
-                n.group,
-                n.model,
-                Cell(text=n.host, href=f"/hosts/named/{quote(n.host, safe='')}") if n.host else "",
-                n.last_success or "never",
-                n.first or "-",
-                n.newest or "-",
-                "-" if n.versions is None else n.versions,
-                n.stats.runs if n.stats else "-",
-                n.stats.failures if n.stats else "-",
-                _seconds(n.stats.average if n.stats else n.seconds),
-            ]
-            if servers:
-                row.append(host.name)
-            row.append(Button(action="backup", label="Back up now", icon="run", params=params))
-            rows.append(row)
-            keys.append(f"{host.id} {n.full_name}")
+    for n in state.nodes:
+        health = state.health(n)
+        if statuses is not None and health.value not in statuses:
+            continue
+        if models is not None and (n.model or "Unknown") not in models:
+            continue
+        params = {"node": n.full_name}
+        row: list[Any] = [
+            Cell(text=state.says(n), status=_LOOK[health][2], icon=True),
+            Cell(text=n.name, href=node_href(n.full_name)),
+            n.address,
+            n.group,
+            n.model,
+            Cell(text=n.host, href=f"/hosts/named/{quote(n.host, safe='')}") if n.host else "",
+            n.last_success or "never",
+            n.first or "-",
+            n.newest or "-",
+            "-" if n.versions is None else n.versions,
+            n.stats.runs if n.stats else "-",
+            n.stats.failures if n.stats else "-",
+            _seconds(n.stats.average if n.stats else n.seconds),
+        ]
+        row.append(Button(action="backup", label="Back up now", icon="run", params=params))
+        rows.append(row)
+        keys.append(n.full_name)
     tools = [
-        Button(
-            action="list",
-            label="Read again",
-            icon="refresh",
-            last=min((s.read_at for _, s in known), default=None),
-        ),
+        Button(action="list", label="Read again", icon="refresh", last=state.read_at),
         Button(action="reload", label="Let Oxidized load its list of nodes again", icon="restart"),
     ]
     select = [Button(action="backup", label="Back up now", icon="run")]
-    if editable := [(h, s) for h, s in known if s.source.editable]:
-        for host, _ in editable:
-            on = f" on {host.name}" if len(editable) > 1 else ""
-            tools.append(
-                Button(action="new", label=f"Add a node{on}", icon="add", params={"host": host.id})
-            )
+    if state.source.editable:
+        tools.append(Button(action="new", label="Add a node", icon="add"))
         select.append(
             Button(
                 action="remove",
@@ -208,7 +191,7 @@ def nodes(known: Known, view: dict[str, str], servers: bool) -> PanelContent:
     return PanelContent(
         blocks=[
             Table(
-                columns=[*columns, *(["Server"] if servers else []), ""],
+                columns=[*columns, ""],
                 hidden=["Address"],
                 fixed=[*fixed, "Average time"],
                 rows=rows,
@@ -224,7 +207,7 @@ def nodes(known: Known, view: dict[str, str], servers: bool) -> PanelContent:
     )
 
 
-def about(host: Host, state: HostState, node: Node) -> PanelContent:
+def about(state: State, node: Node) -> PanelContent:
     health = state.health(node)
     s = node.stats
     last = Stat(
@@ -249,7 +232,7 @@ def about(host: Host, state: HostState, node: Node) -> PanelContent:
         lines.append("Oxidized has no versions of it, so the first backup is not known.")
     if node.host:
         lines.append(f"It is the host {node.host} in Majakka.")
-    params = {"host": host.id, "node": node.full_name}
+    params = {"node": node.full_name}
     return PanelContent(
         blocks=[
             Stats(items=items),
@@ -280,7 +263,7 @@ def clear_name(column: Column) -> str:
     return f"x{column.index}"
 
 
-def _field(column: Column, source: Source, state: HostState, row: Row | None) -> InputField:
+def _field(column: Column, source: Source, state: State, row: Row | None) -> InputField:
     now = row.get(column) if row else ""
     text = {
         "name": "Oxidized keeps the backups under this name"
@@ -305,7 +288,7 @@ def _field(column: Column, source: Source, state: HostState, row: Row | None) ->
     )
 
 
-def node_form(host: Host, state: HostState, row: Row | None, full_name: str = "") -> PanelContent:
+def node_form(state: State, row: Row | None, full_name: str = "") -> PanelContent:
     """To change a node, or to add one without ``row``."""
     source = state.source
     if not source.editable:
@@ -319,10 +302,9 @@ def node_form(host: Host, state: HostState, row: Row | None, full_name: str = ""
         for c in source.columns
         if c.secret and row and row.get(c)
     ]
-    params = {"host": host.id}
     blocks: list[Any] = []
     if row:
-        params |= {"node": full_name, "was": row.mark}
+        params = {"node": full_name, "was": row.mark}
         blocks.append(
             Form(
                 fields=fields,
@@ -339,7 +321,7 @@ def node_form(host: Host, state: HostState, row: Row | None, full_name: str = ""
                         icon="delete",
                         with_label=True,
                         danger=True,
-                        params={"host": host.id, "node": full_name},
+                        params={"node": full_name},
                         confirm=f"Remove {full_name} from the list of Oxidized? It stops backing "
                         "it up. It keeps the backups it has, unless its setting "
                         "clean_obsolete_nodes is on.",
@@ -348,6 +330,6 @@ def node_form(host: Host, state: HostState, row: Row | None, full_name: str = ""
             ),
         ]
     else:
-        button = Button(action="add", label="Add node", primary=True, params=params)
+        button = Button(action="add", label="Add node", primary=True)
         blocks.append(Form(fields=fields, button=button))
-    return PanelContent(blocks=blocks, subtitle=f"{source.file} on {host.name}")
+    return PanelContent(blocks=blocks, subtitle=f"{source.file} on {state.server}")

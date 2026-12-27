@@ -60,10 +60,12 @@ class PluginTier(StrEnum):
 
 
 class RefreshSpec(BaseModel):
-    """How core keeps the plugin's data about its hosts up to date: it runs this action on
-    them as a job, so the action should only read."""
+    """How core keeps the plugin's data up to date: it runs this action as a job, on the hosts of
+    the plugin if it uses any, so the action should only read."""
 
-    action: str  # the short name of an action with uses_hosts, which needs no inputs
+    # The short name of an action that needs no inputs. It has uses_hosts if the plugin does. One
+    # that uses no hosts reads what it is connected to (since plugin API 8.11).
+    action: str
     # Until the user sets another: "" runs along with the regular refresh of the hosts, and
     # a crontab expression, such as "0 */6 * * *", on its own.
     schedule: str = ""
@@ -140,7 +142,7 @@ class PluginManifest(BaseModel):
             raise ValueError("author needs a name, and 'core' is for plugins of Majakka itself")
         if len(set(self.capabilities)) != len(self.capabilities):
             raise ValueError("capabilities: name each one once")
-        check_fields(self.settings)
+        check_fields(self.settings, settings=True)
         if any(f.type is FieldType.SSH_KEY for f in self.settings):
             raise ValueError("settings cannot be SSH keys: use the credentials of the host")
         if any(f.when for f in self.settings):
@@ -159,8 +161,8 @@ class PluginManifest(BaseModel):
             raise ValueError("a widget's page must be one of the plugin's pages")
         if len({k.id for k in self.os_types}) != len(self.os_types):
             raise ValueError("OS type ids must be unique within a plugin")
-        if self.enriches and not self.uses_hosts:
-            raise ValueError("enriches needs uses_hosts")
+        if set(self.enriches) - {DataPoint.BACKUPS} and not self.uses_hosts:
+            raise ValueError("enriches needs uses_hosts, except for the backups of other_items()")
         # Not checked for DataPoint.BACKUPS: plugins from before 8.7 may declare all data points.
         if Capability.BACKUP not in self.capabilities and any(a.backs_up for a in self.actions):
             raise ValueError("actions with backs_up need the capability backup")
@@ -173,8 +175,8 @@ class PluginManifest(BaseModel):
             raise ValueError("actions with uses_hosts need uses_hosts on the plugin too")
         if self.refresh:
             spec = self.action(self.refresh.action)
-            if spec is None or not spec.uses_hosts:
-                raise ValueError("refresh needs one of the actions, with uses_hosts")
+            if spec is None or spec.uses_hosts != self.uses_hosts:
+                raise ValueError("refresh needs an action, with uses_hosts if the plugin has it")
             if any(f.required and f.default is None for f in spec.inputs):
                 raise ValueError("the action for refresh cannot have inputs that are required")
         undeclared = {a for p in self.panels for a in p.actions} - actions
@@ -285,6 +287,11 @@ async def _no_ping(address: str) -> PingReply:
     return PingReply(ok=None, message="There is no ping here")
 
 
+def _no_host_setting(name: str) -> Host | None:
+    """Used where there are no hosts, such as in a plugin's own tests."""
+    return None
+
+
 def _no_secret(name: str) -> SecretValue | None:
     """Used where there is no vault, such as in a plugin's own tests."""
     return None
@@ -353,6 +360,10 @@ class PluginContext:
     # The values of PluginManifest.settings now, by name. One without a value or default is
     # left out. Users can change them at any time: do not keep them.
     settings: Callable[[], dict[str, Any]] = dict
+    # The host that a setting of the type HOST names now, or None if none is chosen or it no longer
+    # exists. An administrator chose it, so the plugin may connect to it. Raises ValueError for a
+    # name that is not one of these settings. Since plugin API 8.11.
+    host_setting: Callable[[str], Host | None] = _no_host_setting
     # Change some of those settings, such as from a form on a page of the plugin, and leave the
     # others. Not the secrets. Raises ValueError with a message for the user.
     save_settings: SettingsSaver = _no_settings
@@ -462,6 +473,17 @@ class Plugin:
         what is stopped. Called when pages load: return quickly, from what the plugin has. Since
         plugin API 8.4."""
         return []
+
+    async def other_items(self) -> list[LinkedItem]:
+        """What the plugin looks after that runs on none of its hosts, such as switches whose
+        configuration a server backs up. If one is a host in Majakka, its ``backups`` count there.
+        Return quickly, from what the plugin has. Since plugin API 8.11."""
+        return []
+
+    def can_refresh(self) -> bool:
+        """For PluginManifest.refresh without hosts: False while the plugin has nothing to read,
+        such as before an administrator entered its server. Since plugin API 8.11."""
+        return True
 
     async def certificate_source(self, field: str, values: dict[str, Any]) -> CertificateSource:
         """For a setting with ``fetch_certificate``: the server whose certificate it is for.

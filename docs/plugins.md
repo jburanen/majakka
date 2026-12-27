@@ -144,7 +144,8 @@ group_help = {"Ping": "Majakka pings the address of each entry, to show whether 
 A text or number field can have `presets`, links below it that fill it in: `presets={"1m": 60, "1h": 3600}`.
 
 Majakka draws the fields, checks the input, saves it and logs changes in the audit log. The types are those
-under [OS types](#os-types), without SSH keys and `when`. A setting without a value or default is left out of
+under [OS types](#os-types), without SSH keys and `when`, and `FieldType.HOST` (since plugin API 8.11): one of the hosts
+in Majakka, see `ctx.host_setting`. A setting without a value or default is left out of
 `ctx.settings()`. Call it each time you need it, since users can change settings at any moment. In the API they are at
 `PUT /api/plugins/<id>/settings`. To change some of them from a page of the plugin, such as a setup, use
 `await self.ctx.save_settings({"username": "..."})`: the others stay as they are. Give that panel
@@ -223,6 +224,7 @@ in the colour of the text, like its own icons. Allowed are the shapes `path`, `c
 | `ctx.may_reboot` | `may_reboot(host)` says whether the host may be restarted now, by its maintenance window. Ask right before restarting it: the window can close while a job runs. If not, leave the host running, and say so (`PatchResult.reboot_held`). Outside a window that applies to all jobs, core only runs actions that change nothing: set `reads_only=True` on those in the manifest, and `simulates_with="dry_run"` on one that only simulates with that input (both since 8.2). Since plugin API 8.1 |
 | `ctx.impact` | `await impact(host)` says what else stops when the host restarts, see [Linked items](#linked-items). Since plugin API 8.4 |
 | `ctx.host_of` | `await host_of(item)` is the name of the host in Majakka that a `LinkedItem` is itself, or `""`. Since plugin API 8.6. Link to it with `/hosts/named/<name>`, the name through `urllib.parse.quote` |
+| `ctx.host_setting` | `host_setting(name)` is the host that an administrator chose in a setting of the type `HOST`, or `None`. The plugin may connect to it, also if it uses no hosts. Since plugin API 8.11 |
 | `ctx.logger` | structlog logger bound to the plugin id |
 | `ctx.time_zone()` | Majakka's time zone, such as `"Europe/Helsinki"`. For a schedule of the plugin's own, check the crontab expression that a user gives with `check_cron(value)`, which raises `ValueError` with a message for the user, and find when it next runs with `next_run(cron, ctx.time_zone(), after)`. Since plugin API 7.17 |
 
@@ -334,9 +336,9 @@ async def linked_items(self, host: Host) -> list[LinkedItem]:
 - Core calls it when pages load, for the hosts that the plugin uses. Answer from what the plugin has, without contacting
   the host: core waits three seconds, and stores nothing.
 - `kind` is for people, in the singular. `parent` is the id of the item it is part of.
-- With `runs_here=False` (since plugin API 8.11), an item is not on the host, but only looked after from there, such as a
-  switch whose configuration a server backs up. A restart of the host does not affect it, and it is not asked for a
-  backup before updates, but its `backups` count.
+- What runs on none of the plugin's hosts goes in `async def other_items(self)` (since plugin API 8.11), such as switches
+  whose configuration a server backs up. No restart affects them, but if one is a host in Majakka, its `backups` count
+  there. A plugin without `uses_hosts` may have `DataPoint.BACKUPS` in `enriches` for this.
 - Include what is stopped, with `running=False`. It is shown in the settings of the host, but a restart does not
   affect it, nor its parts.
 - Give `names` and `addresses` only to what has an OS of its own. Core looks for the host with one of these addresses,
@@ -416,7 +418,9 @@ refresh = RefreshSpec(action="list")  # along with the regular refresh of the ho
 refresh = RefreshSpec(action="list", schedule="0 */6 * * *")  # or by default on its own
 ```
 
-The action needs `uses_hosts=True` and no required inputs, and should only read. Keep what it
+The action needs `uses_hosts=True` and no required inputs, and should only read. In a plugin that uses no hosts, neither
+does the action (since plugin API 8.11): implement `can_refresh()` to return `False` until there is something to read,
+such as before an administrator entered the server. Keep what it
 finds in `self.ctx.cache`. Users can change the schedule on the settings page of the plugin,
 in either direction. Along with the host refresh, only hosts that Majakka could just sign in to
 are read.
@@ -663,7 +667,8 @@ Keep its credentials as [secret settings](#secret-settings). The
 [Namecheap plugin](../src/majakka/plugins/namecheap/README.md) does this.
 
 For a server that an administrator enters in the settings of the plugin, which may be on the local network, use
-`open_server_api(address, port=, headers=, certificate=)` (since plugin API 8.1). For a self-signed certificate, add a
+`open_server_api(address, port=, headers=, certificate=)` (since plugin API 8.1). With `tls=False` it is plain HTTP, for a server that has nothing
+else (since plugin API 8.11): send no secrets that way. For a self-signed certificate, add a
 setting for it, with `lines=6` and `fetch_certificate=True`: administrators paste the certificate, or fetch the one that
 the server shows and compare its fingerprint. Say where it comes from, and give it to `open_server_api()` through `pem()`:
 

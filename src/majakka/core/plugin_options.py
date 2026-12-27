@@ -59,6 +59,15 @@ class PluginOptions:
                 found[f.name] = f.default
         return found
 
+    def host_id(self, plugin_id: str, name: str) -> str:
+        """The id of the host that a setting names, or "". Raises ValueError unless the plugin
+        declares such a setting."""
+        manifest = self._manifest(plugin_id)
+        fields = manifest.settings if manifest else []
+        if not any(f.name == name and f.type is FieldType.HOST for f in fields):
+            raise ValueError(f"{name[:40]} is not a setting of this plugin that names a host")
+        return str(self.values(plugin_id).get(name, ""))
+
     # ------------------------------------------------------------------ secrets
     def _secret_field(self, plugin_id: str, name: str) -> InputField:
         """Raises ValueError unless the plugin declares a secret setting with this name."""

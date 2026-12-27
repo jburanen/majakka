@@ -1,29 +1,23 @@
-"""The API of Oxidized (oxidized-web), from the host that it runs on.
+"""The API of Oxidized (oxidized-web), at the address in the settings of the plugin.
 
-It has no sign-in and no HTTPS, so by default it only answers on that host. Majakka therefore
-asks it there, with curl over SSH, and nobody has to open it to the network. Works with the versions
-since 0.13, which differ in some places.
+It has no sign-in, and HTTPS only behind a proxy. Works with the versions since 0.13, which differ
+in some places.
 """
 
 from __future__ import annotations
 
 import json
 import re
-import shlex
-from collections.abc import Iterable
 from datetime import UTC, datetime
 from html.parser import HTMLParser
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 from pydantic import BaseModel
 
-_STATUS = "@@status "
-_CURL = "curl -sSg --noproxy '*'"
 _TIME = re.compile(
     r"(\d{4}-\d\d-\d\d)[T ](\d\d:\d\d:\d\d)(?:\.\d+)? ?(UTC|Z|[+-]\d\d:?\d\d)?", re.ASCII
 )
-_IN_VERSION = re.compile(r'"(?:date|time)":"([^"]{19,40})"')
 
 
 class ApiError(RuntimeError):
@@ -60,88 +54,79 @@ def a_time(value: Any) -> datetime | None:
 
 
 # ------------------------------------------------------------------ asking
-def get_command(url: str, path: str, seconds: int = 30) -> str:
-    return (
-        "command -v curl >/dev/null || exit 127; "
-        f"{_CURL} -m {seconds} -w '\\n{_STATUS}%{{http_code}}' {shlex.quote(url + path)}"
-    )
+class Address(BaseModel):
+    host: str
+    port: int
+    prefix: str = ""  # of the paths, such as "/oxidized"
+    tls: bool = False
 
 
-def answer(exit_status: int, stdout: str, stderr: str) -> str:
-    """The body. Raises ApiError."""
-    if exit_status == 127:
-        raise ApiError(
-            "The host has no curl. Install it: Majakka asks the API of Oxidized with it."
-        )
-    if exit_status == 28:
-        raise ApiError("The API of Oxidized did not answer in time.")
-    if exit_status != 0:
-        said = " ".join(stderr.split())[:200]
-        raise ApiError(
-            f"The API of Oxidized does not answer on its host: {said or f'curl {exit_status}'}. "
-            "Is oxidized-web on? Its address can be set in the settings of the plugin."
-        )
-    body, _, status = stdout.rpartition(f"\n{_STATUS}")
-    if status.strip() != "200":
-        said = " ".join(body.split())[:200] if len(body) < 1000 and "<" not in body else ""
-        raise ApiError(f"Oxidized answered {status.strip()}{f': {said}' if said else ''}.")
-    return body
-
-
-def data(body: str) -> Any:
+def parse_url(url: str) -> Address:
+    """Raises ApiError."""
     try:
-        return json.loads(body)
+        found = urlsplit(url.strip())
+        port = found.port
     except ValueError as exc:
-        raise ApiError("What answers there is not the API of Oxidized.") from exc
+        raise ApiError("The address of the API is not valid.") from exc
+    if found.scheme not in ("http", "https") or not found.hostname:
+        raise ApiError("The address of the API starts with http:// or https://.")
+    if found.username or found.password or found.query or found.fragment:
+        raise ApiError("The address of the API is only a name, a port and a path.")
+    if not re.fullmatch(r"[\w./-]*", found.path, re.ASCII):
+        raise ApiError("The path in the address of the API is not valid.")
+    tls = found.scheme == "https"
+    prefix = found.path.rstrip("/")
+    return Address(host=found.hostname, port=port or (443 if tls else 80), prefix=prefix, tls=tls)
 
 
-def node_path(full_name: str) -> str:
-    """Such as "group/name", for an address. A group can have a / in it."""
-    return quote(full_name, safe="/")
+class Api:
+    def __init__(self, http: Any, prefix: str) -> None:
+        self._http, self._prefix = http, prefix
 
-
-def next_command(url: str, nodes: Iterable[str]) -> str:
-    """Put nodes at the head of the queue. Prints the number of each that was not accepted."""
-    asked = "".join(
-        f"ask {i} {shlex.quote(f'{url}/node/next/{node_path(n)}.json')}; "
-        for i, n in enumerate(nodes)
-    )
-    return (
-        "command -v curl >/dev/null || exit 127; "
-        f'ask() {{ {_CURL} -f -o /dev/null -m 20 "$2" 2>/dev/null || echo "@@not $1"; }}; {asked}'
-    )
-
-
-def versions_command(url: str, nodes: Iterable[str]) -> str:
-    """Of each node, how many versions there are, and the start and end of the list, which is newest
-    first and can be long."""
-    asked = "".join(
-        f"ask {i} {shlex.quote(f'{url}/node/version.json?node_full={quote(n, safe="")}')}; "
-        for i, n in enumerate(nodes)
-    )
-    return (
-        "export LC_ALL=C; tmp=$(mktemp); trap 'rm -f \"$tmp\"' EXIT; ask() { "
-        f'{_CURL} -f -m 60 -o "$tmp" "$2" 2>/dev/null || return 0; '
-        'echo; echo "@@node $1 $(grep -o \'"oid":\' "$tmp" | wc -l)"; '
-        'head -c 1500 "$tmp"; echo; tail -c 1500 "$tmp"; : > "$tmp"; }; '
-        f"{asked}echo"
-    )
-
-
-def parse_versions(text: str) -> dict[int, Versions]:
-    """By the number of the node. Those without an answer are left out."""
-    found = {}
-    for part in text.split("\n@@node ")[1:]:
-        head, _, body = part.partition("\n")
-        number, _, count = head.partition(" ")
-        times = [t for t in map(a_time, _IN_VERSION.findall(body)) if t]
-        if number.isdecimal() and count.strip().isdecimal():
-            found[int(number)] = Versions(
-                count=int(count),
-                first=min(times, default=None),
-                newest=max(times, default=None),
+    async def _ask(self, path: str, seconds: int, **params: str) -> Any:
+        try:
+            return await self._http.request(
+                "GET", self._prefix + path, params=params or None, timeout=seconds
             )
-    return found
+        except ConnectionError as exc:
+            raise ApiError(
+                f"{exc} Is oxidized-web on, and does it accept connections from Majakka?"
+            ) from exc
+
+    async def text(self, path: str, seconds: int = 30, **params: str) -> str:
+        """Raises ApiError."""
+        r = await self._ask(path, seconds, **params)
+        if r.status != 200:
+            short = len(r.text) < 1000 and "<" not in r.text
+            said = " ".join(r.text.split())[:200] if short else ""
+            raise ApiError(f"Oxidized answered {r.status}{f': {said}' if said else ''}.")
+        return str(r.text)
+
+    async def data(self, path: str, seconds: int = 30, **params: str) -> Any:
+        try:
+            return json.loads(await self.text(path, seconds, **params))
+        except ValueError as exc:
+            raise ApiError("What answers there is not the API of Oxidized.") from exc
+
+    async def back_up(self, full_name: str) -> bool:
+        """Put the node at the head of the queue. Whether Oxidized accepted it."""
+        # A group can have a / in it.
+        r = await self._ask(f"/node/next/{quote(full_name, safe='/')}.json", 20)
+        return bool(r.ok)
+
+    async def versions(self, full_name: str) -> Versions | None:
+        """How many there are, and when the first and the newest are from. None if unknown."""
+        try:
+            found = await self.data("/node/version.json", 60, node_full=full_name)
+        except ApiError:
+            return None
+        if not isinstance(found, list):
+            return None
+        own = [v for v in found if isinstance(v, dict)]
+        times = [t for v in own if (t := a_time(v.get("date")) or a_time(v.get("time")))]
+        return Versions(
+            count=len(own), first=min(times, default=None), newest=max(times, default=None)
+        )
 
 
 # ------------------------------------------------------------------ statistics

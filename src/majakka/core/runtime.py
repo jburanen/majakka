@@ -213,6 +213,7 @@ class Runtime:
                 cache=DatabaseCache(db, plugin_id),
                 store=DatabaseStore(db, plugin_id),
                 settings=lambda: options.values(plugin_id),
+                host_setting=lambda name: inventory.get(options.host_id(plugin_id, name)),
                 # Bound to this plugin id: a plugin cannot name another one.
                 save_settings=lambda values: options.update(plugin_id, values),
                 secret=lambda name: options.secret(plugin_id, name),
@@ -236,7 +237,9 @@ class Runtime:
         inventory = InventoryService(plugins, db, audit, secrets)
         pings = PingMonitor(inventory, interval=lambda: system.ping_interval, events=events)
         host_use = HostUse(db, audit, plugins, inventory)
-        impact = ImpactService(host_use.plugins_for, plugins.get, inventory.all)
+        impact = ImpactService(
+            host_use.plugins_for, plugins.get, inventory.all, lambda: list(plugins.plugins)
+        )
         access = AccessMonitor(db, inventory, transports, activity)
         host_data = HostData(
             db,

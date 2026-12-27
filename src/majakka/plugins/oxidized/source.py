@@ -93,17 +93,12 @@ class Config(BaseModel):
 
     source: Source
     interval: int | None = None  # seconds between backups; 0: none on a schedule
-    port: int = 8888
-    prefix: str = ""
-    web: bool = True
 
 
 class Container(BaseModel):
     """One with Oxidized in it."""
 
     mounts: dict[str, str] = Field(default_factory=dict)  # folder in it -> on the host
-    address: str = ""
-    ports: dict[int, str] = Field(default_factory=dict)  # in it -> where the host has it
 
     def on_host(self, path: str) -> str:
         """Where the host has a file of the container, or "" if it is only in there."""
@@ -119,8 +114,7 @@ FIND_COMMAND = (
     "export LC_ALL=C; echo @@containers; "
     "docker ps --format '{{.ID}} {{.Image}} {{.Names}}' 2>/dev/null | grep -i oxidized "
     "| cut -d' ' -f1 | while read -r id; do "
-    "docker inspect --format '{{json .Mounts}}{{println}}{{json .NetworkSettings}}' \"$id\" "
-    "2>/dev/null; done; "
+    "docker inspect --format '{{json .Mounts}}' \"$id\" 2>/dev/null; done; "
     "echo @@configs; "
     "{ systemctl show -p Environment oxidized 2>/dev/null | grep -o 'OXIDIZED_HOME=[^ ]*' "
     "| cut -d= -f2-; echo /etc/oxidized; "
@@ -135,11 +129,11 @@ def parse_found(text: str) -> tuple[list[Container], list[str]]:
     if "@@end" not in text:
         raise SourceError("The host did not say where Oxidized is.")
     first, _, rest = text.partition("@@configs\n")
-    lines = first.partition("@@containers\n")[2].splitlines()
     containers = []
-    for mounts, network in zip(lines[::2], lines[1::2], strict=False):
+    for line in first.partition("@@containers\n")[2].splitlines():
         try:
-            containers.append(_container(json.loads(mounts), json.loads(network)))
+            mounts = {m["Destination"]: m["Source"] for m in json.loads(line) if m.get("Source")}
+            containers.append(Container(mounts=mounts))
         except (ValueError, TypeError, AttributeError, KeyError):
             continue
     # There can be others with this name, such as a proxy: first the one with the configuration.
@@ -147,38 +141,8 @@ def parse_found(text: str) -> tuple[list[Container], list[str]]:
     return containers, [x for x in rest.partition("@@end")[0].splitlines() if x]
 
 
-def _container(mounts: Any, network: Any) -> Container:
-    ports = {}
-    for inside, places in (network.get("Ports") or {}).items():
-        number, _, protocol = inside.partition("/")
-        if places and protocol == "tcp":
-            address = places[0].get("HostIp") or "127.0.0.1"
-            address = "127.0.0.1" if address in ("0.0.0.0", "::") else address  # noqa: S104
-            ports[int(number)] = f"{_in_url(address)}:{int(places[0]['HostPort'])}"
-    addresses = [n.get("IPAddress") for n in (network.get("Networks") or {}).values()]
-    return Container(
-        mounts={m["Destination"]: m["Source"] for m in mounts or [] if m.get("Source")},
-        address=next(filter(None, addresses), ""),
-        ports=ports,
-    )
-
-
-def _in_url(address: str) -> str:
-    return f"[{address}]" if ":" in address and not address.startswith("[") else address
-
-
-def api_url(config: Config, container: Container | None) -> str:
-    """Where the host itself reaches the API."""
-    where = f"127.0.0.1:{config.port}"
-    if container and (published := container.ports.get(config.port)):
-        where = published
-    elif container and container.address:
-        where = f"{container.address}:{config.port}"
-    return f"http://{where}{config.prefix}"
-
-
 # ------------------------------------------------------------------ the configuration
-_KEEP = "source|extensions|rest|interval"
+_KEEP = "source|interval"
 
 
 def config_command(path: str) -> str:
@@ -218,33 +182,15 @@ def parse_config(text: str, path: str, container: Container | None) -> Config:
         raise SourceError(f"The configuration {path} cannot be read.") from exc
     if not isinstance(found, dict):
         raise SourceError(f"The configuration {path} has no source.")
-    port, prefix, web = _web(found)
     interval = found.get("interval", 3600)
     return Config(
         source=_source(_dict(found.get("source")), path, container),
         interval=interval if isinstance(interval, int) and interval >= 0 else None,
-        port=port,
-        prefix=prefix,
-        web=web,
     )
 
 
 def _dict(value: Any) -> dict[Any, Any]:
     return value if isinstance(value, dict) else {}
-
-
-def _web(found: dict[Any, Any]) -> tuple[int, str, bool]:
-    new = _dict(_dict(found.get("extensions")).get("oxidized-web"))
-    if new.get("load") is True:
-        port, prefix = str(new.get("port") or 8888), str(new.get("url_prefix") or "")
-    elif rest := found.get("rest"):  # "127.0.0.1:8888/prefix", or only the port
-        place, _, prefix = str(rest).partition("/")
-        port = place.rpartition(":")[2]
-    else:
-        return 8888, "", False
-    prefix = prefix.strip("/")
-    good = re.fullmatch(r"[\w./-]*", prefix)
-    return int(port) if port.isdecimal() else 8888, f"/{prefix}" if prefix and good else "", True
 
 
 def _source(found: dict[Any, Any], path: str, container: Container | None) -> Source:

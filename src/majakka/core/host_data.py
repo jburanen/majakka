@@ -125,7 +125,7 @@ class HostData:
 
     def _counts(self, b: ItemBackups) -> bool:
         declared = DataPoint.BACKUPS in self._declared(b.plugin_id)
-        return declared and b.plugin_id in self._users(b.place)
+        return declared and (b.place is None or b.plugin_id in self._users(b.place))
 
     def values(self, host: Host) -> dict[str, int]:
         """The sums of what the plugins know about the host."""
@@ -167,9 +167,11 @@ class HostData:
         return found
 
     def in_use(self, plugin_ids: Iterable[str]) -> set[DataPoint]:
-        """The data points that these plugins provide and that are used."""
+        """The data points that these plugins provide and that are used, and those of plugins that
+        know of the hosts without using them."""
         found: set[DataPoint] = set()
-        for plugin_id in plugin_ids:
+        others = {b.plugin_id for b in self._linked if b.place is None}
+        for plugin_id in {*plugin_ids, *others}:
             any_of_it, points = self.used(plugin_id)
             if any_of_it:
                 found |= points
@@ -204,7 +206,11 @@ class HostData:
 
     async def forget(self, host_id: str) -> None:
         """A host that was removed."""
-        self._linked = [b for b in self._linked if host_id not in (b.host_id, b.place.id)]
+        self._linked = [
+            b
+            for b in self._linked
+            if host_id != b.host_id and not (b.place and b.place.id == host_id)
+        ]
         for key in [k for k in self._values if k[0] == host_id]:
             del self._values[key]
         async with self._saving, self._db.session() as s:

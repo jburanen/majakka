@@ -5,16 +5,20 @@ backed up, whether that worked, and statistics. It also manages the list of node
 
 ## Setup
 
-1. Add the server or Docker host that runs Oxidized as a host in Majakka, with SSH.
-2. Give it the tag `oxidized`, or choose the plugin in the settings of the host.
-3. Open **Oxidized** in the sidebar and read the nodes.
+Oxidized does not have to be a host in Majakka: it is often a container. In the settings of the plugin, enter:
 
-The host needs `curl` and `awk`, and Oxidized needs its web interface (`oxidized-web`, the setting `rest` or
-`extensions.oxidized-web`). Majakka asks the API **from the host itself**, over SSH, so it can stay on `127.0.0.1`.
+1. **Address of the API**, such as `http://oxidized.example.lan:8888`: where Majakka reaches the web interface of Oxidized
+   (`oxidized-web`, the setting `rest` or `extensions.oxidized-web`). For a container, publish the port, or put it in a Docker
+   network that Majakka is in too, and use its name. It has to listen on `0.0.0.0` in the container, not on `127.0.0.1`.
+2. **Docker host**, only to add, change and remove nodes: the host in Majakka that runs the container, or Oxidized itself.
+   See [The list of nodes](#the-list-of-nodes).
 
-Majakka looks for the configuration of Oxidized in its Docker container, its systemd service, `/etc/oxidized` and the home
-folders of the users. If yours is elsewhere, enter **Configuration file** or **Address of the API** in the settings of
-the plugin.
+Then open **Oxidized** in the sidebar and read the nodes. From then on, Majakka reads them along with the hosts, or on the
+schedule in the settings.
+
+**The API has no sign-in and no encryption.** Whoever reaches the port can see the backed up configurations, so only let
+Majakka and those who need it reach it. An address with `https://` works too, such as of a proxy, if the system trusts its
+certificate.
 
 ## The pages
 
@@ -30,14 +34,20 @@ the plugin.
   `file`, have no first backup.
 - **Last backup** is the last one that worked, also if nothing had changed. Oxidized forgets it when it restarts, so
   Majakka remembers it.
-- **Late** means that the last good backup is older than two intervals of Oxidized and an hour.
+- **Late** means that the last good backup is older than two intervals of Oxidized and an hour. The interval is in its
+  configuration, so this needs the Docker host.
 - **Statistics** count from the last start of Oxidized. Versions up to 0.19 do not say in their API how nodes did, so
   Majakka reads the page with the statistics. That page does not show groups: nodes with the same name in two groups have no
   statistics there.
 
 ## The list of nodes
 
-The API of Oxidized cannot add, change or remove nodes, so Majakka changes the file, and then lets Oxidized load it again.
+The API of Oxidized cannot add, change or remove nodes, so Majakka changes the file on the **Docker host**, over SSH, and then
+lets Oxidized load it again. Majakka looks for the configuration in the volumes of the container, or for an Oxidized without
+one, its systemd service, `/etc/oxidized` and the home folders. If yours is elsewhere, enter **Configuration file**. Without a
+Docker host, the list is only shown.
+
+- The file has to be in a folder or volume of the host, not only in the container.
 
 - This works with the source `csv`, with a single character between the fields. With another source, such as LibreNMS over HTTP, SQL
   or an encrypted file, the nodes are shown and can be backed up, but the list is changed there.
@@ -53,7 +63,8 @@ part of a command there, so for a moment other users of that host may see it in 
 ## Hosts
 
 A node with the name or address of a host in Majakka links to that host, and counts as a scheduled backup in the
-**Backups** column of the Hosts page. It does not have to be one: nodes without a host work the same.
+**Backups** column of the Hosts page, unless the interval of Oxidized is 0. It does not have to be one: nodes without a host
+work the same.
 
 ## Actions
 
