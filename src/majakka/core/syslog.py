@@ -1,4 +1,4 @@
-"""Sending the audit log and the activity log to a syslog server, as each entry is made.
+"""Sending the audit, activity and exception logs to a syslog server, as each entry is made.
 
 Entries wait in memory while the server cannot be reached, and are sent in order once it can. If
 too many wait, the oldest are dropped; they are still in Majakka's own logs. Nothing here ever
@@ -17,8 +17,8 @@ from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime
 from typing import Any
 
-from majakka.core.db import ActivityRecord, AuditRecord, Database, LogRecord
-from majakka.core.logbook import ActivityLog, AuditLog
+from majakka.core.db import ActivityRecord, AuditRecord, Database, ExceptionRecord, LogRecord
+from majakka.core.logbook import ActivityLog, AuditLog, ExceptionLog
 from majakka.core.plugins.certificates import pem
 from majakka.core.transport.https import tls_context
 from majakka.core.transport.syslog import SyslogConnection, SyslogProtocol, format_message
@@ -55,6 +55,7 @@ class SyslogSettings:
     facility: int = DEFAULT_FACILITY
     audit: bool = True
     activity: bool = True
+    exceptions: bool = True
 
 
 def check(given: SyslogSettings) -> SyslogSettings:
@@ -68,7 +69,7 @@ def check(given: SyslogSettings) -> SyslogSettings:
         raise ValueError("Enter a port from 1 to 65535.")
     if given.facility not in FACILITIES:
         raise ValueError("Choose a facility from the list.")
-    if given.enabled and not (given.audit or given.activity):
+    if given.enabled and not (given.audit or given.activity or given.exceptions):
         raise ValueError("Choose at least one log to send.")
     if len(given.certificate) > MAX_CERTIFICATE:
         raise ValueError("The trusted certificate is too long.")
@@ -96,7 +97,9 @@ class SyslogStatus:
 
 
 class SyslogExport:
-    def __init__(self, db: Database, audit: AuditLog, activity: ActivityLog) -> None:
+    def __init__(
+        self, db: Database, audit: AuditLog, activity: ActivityLog, exceptions: ExceptionLog
+    ) -> None:
         self._db = db
         self._audit = audit
         self.settings = SyslogSettings()
@@ -110,6 +113,7 @@ class SyslogExport:
         self._hostname = socket.gethostname()
         audit.on_entry = self.add
         activity.on_entry = self.add
+        exceptions.on_entry = self.add
 
     async def load(self) -> None:
         saved = await self._db.get_setting(SETTING)
@@ -171,7 +175,7 @@ class SyslogExport:
     def add(self, entry: LogRecord) -> None:
         """Called by the logs for each new entry."""
         s = self.settings
-        if not s.enabled or not (s.audit if isinstance(entry, AuditRecord) else s.activity):
+        if not s.enabled or not getattr(s, _log_of(entry)):
             return
         if len(self._waiting) >= MAX_WAITING:
             self._waiting.popleft()
@@ -235,10 +239,10 @@ class SyslogExport:
             connection.close()
 
     def _format(self, entry: LogRecord) -> bytes:
-        is_audit = isinstance(entry, AuditRecord)
+        log_name = _log_of(entry)
         failed = entry.outcome != "success"
         data = {
-            "log": "audit" if is_audit else "activity",
+            "log": log_name,
             "action": entry.action,
             "actor": entry.actor,
             "outcome": entry.outcome,
@@ -247,24 +251,30 @@ class SyslogExport:
             data["subject"] = entry.subject
         if entry.client:
             data["client"] = entry.client
-        if isinstance(entry, ActivityRecord):
-            if entry.host_id:
-                data["host"] = entry.host_id
-            if entry.job_id:
-                data["job"] = entry.job_id
+        if isinstance(entry, ActivityRecord | ExceptionRecord) and entry.host_id:
+            data["host"] = entry.host_id
+        if isinstance(entry, ActivityRecord) and entry.job_id:
+            data["job"] = entry.job_id
         if entry.detail:
             data["detail"] = _detail(entry.detail, MAX_DETAIL[self.settings.protocol])
         about = f" {entry.subject}" if entry.subject else ""
         come_from = f" from {entry.client}" if entry.client else ""
         return format_message(
             facility=self.settings.facility,
-            severity=WARNING if failed else NOTICE if is_audit else INFO,
+            severity=WARNING if failed else INFO if log_name == "activity" else NOTICE,
             at=entry.at or datetime.now(UTC),
             hostname=self._hostname,
             message_id=entry.action,
             data=data,
             text=f"{entry.action}{about} by {entry.actor}{come_from}: {entry.outcome}",
         )
+
+
+def _log_of(entry: LogRecord) -> str:
+    """The name of its log, as in SyslogSettings."""
+    if isinstance(entry, AuditRecord):
+        return "audit"
+    return "exceptions" if isinstance(entry, ExceptionRecord) else "activity"
 
 
 def _detail(detail: dict[str, Any], longest: int) -> str:
@@ -282,7 +292,7 @@ def _said(s: SyslogSettings) -> str:
     """For the audit log."""
     if not s.enabled:
         return "off"
-    logs = " and ".join(n for n, on in (("audit", s.audit), ("activity", s.activity)) if on)
+    logs = " and ".join(n for n in ("audit", "activity", "exceptions") if getattr(s, n))
     where = f"[{s.host}]" if ":" in s.host else s.host
     trusts = ", own certificate" if s.protocol is SyslogProtocol.TLS and s.certificate else ""
     facility = FACILITIES[s.facility]

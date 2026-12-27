@@ -13,7 +13,7 @@ from majakka.core.access import AccessState
 from majakka.core.auth.models import Principal, Role
 from majakka.core.bootstrap import DEFAULT_ACCOUNT, MAX_NAME, BootstrapRequest
 from majakka.core.host_keys import KeySource
-from majakka.core.inventory import HostError, HostSpec
+from majakka.core.inventory import HostError, HostSpec, TagChange
 from majakka.core.models import DAYS, Host, MaintenanceScope
 from majakka.core.os_types import is_login, same_login
 from majakka.core.plugins import DATA_POINTS
@@ -219,6 +219,36 @@ async def new_host(
 @router.post("/hosts/new")
 async def create_host(request: Request, _: Writer) -> Response:
     return await _save(request, None)
+
+
+@router.post("/hosts/tags")
+async def change_tags(request: Request, _: Writer) -> Response:
+    """Of the hosts that are ticked in the table."""
+    await verify_csrf(request)
+    form = await request.form()
+    ids = [str(h) for h in form.getlist("host")]
+    tags = _labels(str(form.get("tags", "")))
+    removing = form.get("do") == "remove"
+    try:
+        change = TagChange.model_validate({"hosts": ids, "remove" if removing else "add": tags})
+        changed = len(await _rt(request).inventory.change_tags(change))
+    except ValidationError as exc:
+        for message in _messages(exc):
+            flash(request, message, "error")
+    except HostError as exc:
+        flash(request, str(exc), "error")
+    else:
+        names = ", ".join(tags)
+        hosts = f"{changed} host{'' if changed == 1 else 's'}"
+        if not changed and removing:
+            flash(request, f"None of the selected hosts has {names}.")
+        elif not changed:
+            flash(request, f"The selected hosts all have {names} already.")
+        elif removing:
+            flash(request, f"Removed {names} from {hosts}.", "success")
+        else:
+            flash(request, f"Added {names} to {hosts}.", "success")
+    return RedirectResponse("/hosts", 303)
 
 
 @router.get("/hosts/{host_id}/edit", response_class=HTMLResponse)

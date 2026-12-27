@@ -55,7 +55,8 @@ Made from a demo lab of made-up hosts, not a real network.
   and may then use every host with that tag.
 - **Workflows** run actions from one or more plugins, on one or more hosts, in order.
 - The **audit log** records changes to Majakka and sign-ins. The **activity log**
-  records what was done to hosts.
+  records what was done to hosts. The **exception log** records issues on hosts that
+  someone accepted as they are.
 
 ## Architecture at a glance
 
@@ -104,7 +105,7 @@ Majakka create its own service account with an administrator's login that it use
 
 Each feature is either **core** or **modular**:
 
-- **Core** ships with Majakka: in `majakka.core`, or as a core plugin such as `apt`, `msft_wu`, `msft_dns` or `msft_dhcp`.
+- **Core** ships with Majakka: in `majakka.core`, or as a core plugin such as `apt`, `msft_wu`, `msft_dns`, `msft_dhcp` or `restic`.
   Core plugins can be disabled, but not removed. They use the same
   plugin API as any other plugin.
 - **Modular** ships as an optional plugin. It can be bundled in
@@ -121,9 +122,8 @@ items are complete. Until then, changes are released as 0.3.x.
 
 ### v0.4: Core Plugins
 
-- 📋 | core | Plugins advertising backup capability should offer enrichment to indicate that host has a backup regime in place and make invoking that backup a task available to future workflows
+- 🚧 | core | Plugins advertising backup capability should offer enrichment to indicate that host has a backup regime in place and make invoking that backup a task available to future workflows
 - 📋 | core | Nginx: Manage sites, Lets Encrypt cert creation, ip-based and basic auth access lists.
-- 📋 | core | Restic: List and manage snaps, show schedule, trigger manual backup, show last successful/failed
 - 📋 | core | Oxidized: List and manage nodes and templates, show last success/fail per node, reload list, fetch/display/diff revisions
 
 ### v0.5: Workflows and Initial Beta
@@ -131,6 +131,8 @@ items are complete. Until then, changes are released as 0.3.x.
 - 📋 | core | Workflows: implement workflow concept with input data and visual flow design, triggers, and scheduled/recurring flows
 - 📋 | core | Agentic independent code security review
 - 📋 | core | Update hint text throughout project
+- 📋 | core | Add optional interface style with capabilities in the sidebar and applicable plugins as tabs on the top
+- 📋 | core | Review the usefulness of mobile device interaction and likely limit the display on small screens to limited core functions like the dashboard with only graph and link panels, the workflows page, and the hosts page but limited to graphs again unless there is a useful way to display tables on a narrow screen
 
 ### Later / ideas
 

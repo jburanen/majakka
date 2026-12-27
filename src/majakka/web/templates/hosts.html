@@ -32,12 +32,14 @@
 {% else %}<span class="muted" title="Not read yet.">?</span>{% endif %}
 {% endmacro %}
 {% set writer = principal.can_write() %}
+{% set select = writer and any_own %}
 {# Data that plugins provide: only if one of them does. #}
 {% set show_patches = 'updates' in data_points %}
 {% set show_crit = 'security.critical' in data_points %}
 {% set show_high = 'security.high' in data_points %}
+{% set show_backups = 'backups' in data_points %}
 {# The sum of what the plugins reported, linked to the page of the one that reported the most. #}
-{% macro count(reports, points, what, look='') %}
+{% macro count(reports, points, what, look='', none_look='') %}
 {% set n = namespace(known=false, sum=0, top=none, most=-1, names=[]) %}
 {% for point, plugin_id, value, used in reports if used and point in points %}
 {% set n.known = true %}{% set n.sum = n.sum + value %}
@@ -46,8 +48,8 @@
 {% endfor %}
 <td class="mark" data-sort="{{ n.sum if n.known else -1 }}">
 {%- if n.known %}{% set m = manifests[n.top] %}{% set hint = n.sum ~ ' ' ~ what ~ ', from ' ~ n.names | join(', ') ~ '.' %}
-{%- if m.sidebar and principal.can_read(m.id) %}<a class="count {{ look if n.sum else '' }}" href="/plugins/{{ m.id }}" title="{{ hint }}">{{ n.sum }}</a>
-{%- else %}<span class="{{ look if n.sum else '' }}" title="{{ hint }}">{{ n.sum }}</span>{% endif %}
+{%- if m.sidebar and principal.can_read(m.id) %}<a class="count {{ look if n.sum else none_look }}" href="/plugins/{{ m.id }}" title="{{ hint }}">{{ n.sum }}</a>
+{%- else %}<span class="{{ look if n.sum else none_look }}" title="{{ hint }}">{{ n.sum }}</span>{% endif %}
 {%- else %}<span class="muted" title="No plugin reported this for the host.">-</span>{% endif %}</td>
 {% endmacro %}
 <div class="page-head">
@@ -66,30 +68,46 @@
 {% if hosts %}{% include "_panels.html" %}{% endif %}
 <section class="card{% if hosts %} fit-screen" data-fit-screen="hosts{% endif %}">
   {% if hosts %}
+  {% if select %}
+  {# For the ticked rows: their boxes belong to this form. See [data-row-selection] in majakka.js. #}
+  <form method="post" action="/hosts/tags" id="host-tags" class="table-tools" data-row-selection>
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <div class="field"><label><span>Tags</span>
+      <input type="text" name="tags" list="own-tags" required maxlength="1000" placeholder="Separated by commas" autocomplete="off" spellcheck="false"></label></div>
+    <datalist id="own-tags">{% for g in own_tags %}<option value="{{ g }}"></option>{% endfor %}</datalist>
+    {% call icon_button('add', 'Add the tags to the selected hosts') %} name="do" value="add" data-selection{% endcall %}
+    {% call icon_button('minus', 'Remove the tags from the selected hosts') %} name="do" value="remove" data-selection{% endcall %}
+    <span class="muted" data-count role="status"></span><button type="button" class="link" data-clear hidden>Clear selection</button>
+  </form>
+  {% endif %}
   <div class="table-wrap">{{ table_head('hosts', ['Name']
       + ([['Patches', 'mark', 'Updates available to install']] if show_patches else [])
       + ([['Crit', 'mark', 'Security updates available that are Critical: CVSS 9 or more']] if show_crit else [])
       + ([['High', 'mark', 'Security updates available that are High: CVSS 7 to 8.9']] if show_high else [])
+      + ([['Backups', 'mark', 'Backups that run on a schedule. Yellow: the host has none']] if show_backups else [])
       + [['Ping', 'mark'], ['Login', 'mark', 'Yellow: it works, but without sudo or administrator rights'],
       ['Host key', 'mark'],
-      'Uptime', 'OS', 'Address', 'Tags', 'Plugins', 'Source'] + ([''] if writer else []), sort='+Name', star=true) }}
+      'Uptime', 'OS', 'Address', 'Tags', 'Plugins', 'Source'] + ([''] if writer else []), ticks=select, sort='+Name', star=true) }}
     <tbody>
     {% for t in hosts %}
       <tr{% if t.id in favorites %} data-favorite{% endif %}>
         <td class="star">{{ star(t.id, t.id in favorites) }}</td>
+        {% if select %}<td class="tick">{% if is_own(t.id) %}<input type="checkbox" form="host-tags" name="host" value="{{ t.id }}" data-key="{{ t.id }}" autocomplete="off" aria-label="Select {{ t.name }}">
+          {%- else %}<input type="checkbox" disabled aria-label="Select {{ t.name }}" title="It comes from {{ t.source }}: change its tags there.">{% endif %}</td>{% endif %}
         <td>{% if writer and is_own(t.id) %}<a href="/hosts/{{ t.id }}/edit">{{ t.name }}</a>{% else %}{{ t.name }}{% endif %}
           {%- if needs_credentials(t) %}<br>{% if writer %}<a href="/hosts/{{ t.id }}/bootstrap"><small>create its account</small></a>{% else %}<small class="muted">no account yet</small>{% endif %}{% endif %}</td>
-        {% if show_patches or show_crit or show_high %}{% set reports = data(t) %}{% endif %}
+        {% if show_patches or show_crit or show_high or show_backups %}{% set reports = data(t) %}{% endif %}
         {% if show_patches %}{{ count(reports, ['updates'], 'updates available') }}{% endif %}
         {% if show_crit %}{{ count(reports, ['security.critical'], 'security updates are Critical', 'warn') }}{% endif %}
         {% if show_high %}{{ count(reports, ['security.high'], 'security updates are High', 'warn') }}{% endif %}
+        {% if show_backups %}{{ count(reports, ['backups'], 'scheduled backups', none_look='warn') }}{% endif %}
         <td class="mark">{{ ping_mark(ping_status(t)) }}</td>
         <td class="mark">{{ login_mark(access_status(t), sudo_status(t)) }}</td>
         <td class="mark">{% if t.connection.transport == 'ssh' %}<a href="/hosts/{{ t.id }}/host-keys">
           {%- if t.connection.verify_host_key %}{{ last_known(host_key_status(t)) }}{% else %}<span class="muted" title="Host key checking is off for this host.">off</span>{% endif %}</a>
           {%- else %}{{ last_known(host_key_status(t)) }}{% endif %}</td>
         <td class="nowrap"{% if can_test(t) and uptime(t) %} data-sort="{{ uptime(t).seconds }}"{% endif %}>{% if can_test(t) %}{{ uptime_text(uptime(t)) }}{% else %}<span class="muted">-</span>{% endif %}</td>
-        <td class="nowrap"><span class="os">{{ os_logo_svg(os_logo(t.id)) }}{% if os_name(t) %}{{ os_name(t) }}{% else %}<span class="muted" title="The version has not been read yet.">{{ os_label(t.os_type) }}</span>{% endif %}</span></td>
+        <td class="nowrap"><span class="os">{{ os_logo_svg(os_logo(t.id)) }}{% if os_name(t) %}{% set upgrade, ends = os_upgrade(t), os_ends_soon(t) %}<span><span class="os">{{ os_name(t) }}{% if upgrade %}<span class="os-upgrade{% if ends %} ending{% endif %}" role="img" title="{{ upgrade }}" aria-label="{{ upgrade }}">{{ icon('upgrade') }}</span>{% endif %}</span>{% if ends %}<small class="os-ends" title="Security updates for this version end on {{ ends }}">EoS {{ ends | month }}</small>{% endif %}</span>{% else %}<span class="muted" title="The version has not been read yet.">{{ os_label(t.os_type) }}</span>{% endif %}</span></td>
         <td><code>{{ t.connection.address }}{% if t.connection.port %}:{{ t.connection.port }}{% endif %}</code></td>
         <td>{% for g in t.tags + t.groups %}<button type="button" class="tag" data-tag="{{ g }}" aria-pressed="false" title="Show only the hosts with {{ g }}">{{ g }}</button>{% endfor %}</td>
         <td><span class="plugin-icons">

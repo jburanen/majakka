@@ -1,7 +1,9 @@
-"""The two logs.
+"""The logs.
 
 - **Audit log**: changes to Majakka itself, and sign-ins.
 - **Activity log**: what Majakka and its plugins did to hosts.
+- **Exception log**: issues on hosts that someone accepted as they are, such as a backup that
+  was missed, and those that they no longer accept.
 
 Every entry is named ``<area>.<action>``: short, lower case, and the action is a
 verb. Plugin actions use the names from the plugin's manifest, such as ``apt.check``.
@@ -24,13 +26,14 @@ from typing import Any
 
 from sqlalchemy import ColumnElement, CursorResult, delete, func, or_, select
 
-from majakka.core.db import ActivityRecord, AuditRecord, Database, LogRecord
+from majakka.core.db import ActivityRecord, AuditRecord, Database, ExceptionRecord, LogRecord
 from majakka.core.models import Host
 from majakka.log import get_logger
 
 log = get_logger(__name__)
 
 DEFAULT_RETENTION_DAYS = 90
+EXCEPTION_RETENTION_DAYS = 365  # longer: they explain why something is not reported
 MAX_RETENTION_DAYS = 3650
 PURGE_INTERVAL = 6 * 3600
 
@@ -78,6 +81,11 @@ ACTIVITY_ACTIONS = {
     "host.test_access": "Refresh a host: access, uptime and OS version",
     "hostkey.scan": "Fetch the SSH host key",
     "inventory.refresh": "Refresh the inventory",
+}
+# After the short name of the plugin whose issue it is, as in "restic.accept".
+EXCEPTION_ACTIONS = {
+    "accept": "Accept an issue as it is",
+    "withdraw": "Stop accepting an issue",
 }
 # The part before the dot. Plugins cannot use these as their short name.
 CORE_AREAS = frozenset(a.split(".")[0] for a in (*AUDIT_ACTIONS, *ACTIVITY_ACTIONS))
@@ -134,7 +142,9 @@ async def table_size(db: Database, model: Any) -> tuple[int, bool]:
 
 
 class Logbook[R: LogRecord]:
-    """What both logs have in common: reading, retention and size."""
+    """What the logs have in common: reading, retention and size."""
+
+    default_days = DEFAULT_RETENTION_DAYS
 
     def __init__(self, db: Database, model: type[R], title: str) -> None:
         self._db = db
@@ -210,7 +220,7 @@ class Logbook[R: LogRecord]:
 
     async def retention_days(self) -> int:
         """0 = keep forever."""
-        return int(await self._db.get_setting(self._retention_key, DEFAULT_RETENTION_DAYS))
+        return int(await self._db.get_setting(self._retention_key, self.default_days))
 
     async def _record_setting(self, subject: str, **detail: Any) -> None:
         raise NotImplementedError
@@ -336,4 +346,29 @@ class ActivityLog(Logbook[ActivityRecord]):
 
     async def _record_setting(self, subject: str, **detail: Any) -> None:
         # A setting of Majakka, so it belongs in the other log.
+        await self._audit.record("settings.edit", subject, **detail)
+
+
+class ExceptionLog(Logbook[ExceptionRecord]):
+    """Issues on hosts that someone accepted. The plugin that found them keeps which ones."""
+
+    default_days = EXCEPTION_RETENTION_DAYS
+
+    def __init__(self, db: Database, audit: AuditLog) -> None:
+        super().__init__(db, ExceptionRecord, "Exception log")
+        self._audit = audit
+
+    async def record(
+        self, area: str, host: Host, issue: str, *, accepted: bool = True, reason: str = ""
+    ) -> None:
+        """``area``: the short name of the plugin."""
+        action = f"{area}.{'accept' if accepted else 'withdraw'}"
+        detail = {"issue": issue[:1000]} | ({"reason": reason[:1000]} if reason else {})
+        common = _common(action, host.name, None, True)
+        await self._add(ExceptionRecord(**common, host_id=host.id, detail=detail))
+
+    def _searched(self) -> list[Any]:
+        return [*super()._searched(), ExceptionRecord.host_id]
+
+    async def _record_setting(self, subject: str, **detail: Any) -> None:
         await self._audit.record("settings.edit", subject, **detail)

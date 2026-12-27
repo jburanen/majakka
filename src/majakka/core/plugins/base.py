@@ -8,7 +8,7 @@ interfaces from :mod:`majakka.core.plugins.capabilities`.
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import Awaitable, Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any, ClassVar, Protocol
@@ -31,6 +31,7 @@ from majakka.core.plugins.panels import (
     PageSpec,
     PanelContent,
     PanelSpec,
+    WidgetLink,
     WidgetSpec,
     WidgetValue,
 )
@@ -47,7 +48,7 @@ if TYPE_CHECKING:
 # Bump the major number on any breaking change to the plugin-facing API
 # (this package except manager.py, core/models.py, and PluginContext),
 # and the minor number when something is added.
-PLUGIN_API_VERSION = "8.6"
+PLUGIN_API_VERSION = "8.9"
 
 
 class PluginTier(StrEnum):
@@ -160,6 +161,9 @@ class PluginManifest(BaseModel):
             raise ValueError("OS type ids must be unique within a plugin")
         if self.enriches and not self.uses_hosts:
             raise ValueError("enriches needs uses_hosts")
+        # Not checked for DataPoint.BACKUPS: plugins from before 8.7 may declare all data points.
+        if Capability.BACKUP not in self.capabilities and any(a.backs_up for a in self.actions):
+            raise ValueError("actions with backs_up need the capability backup")
         if self.default_tag and not self.uses_hosts:
             raise ValueError("default_tag needs uses_hosts")
         actions = {a.short_name for a in self.actions}
@@ -187,6 +191,8 @@ class PluginManifest(BaseModel):
             raise ValueError("pages need sidebar")
         if self.sidebar and all(p.per_host or p.page for p in self.panels):
             raise ValueError("sidebar needs panels: they are what its page shows")
+        if any(w.host_link for w in self.widgets) and not any(p.per_host for p in self.panels):
+            raise ValueError("widgets with host_link need a panel with per_host")
         if any(p.per_host for p in self.panels) and not (self.sidebar and self.uses_hosts):
             raise ValueError("panels with per_host need sidebar and uses_hosts")
         types = [e.type for e in self.events]
@@ -206,14 +212,37 @@ class PluginManifest(BaseModel):
 
 class ActivityRecorder(Protocol):
     async def __call__(
-        self, action: str, host: Host | None = None, *, success: bool = True, **detail: Any
+        self,
+        action: str,
+        host: Host | None = None,
+        *,
+        success: bool = True,
+        by_user: bool = False,
+        **detail: Any,
     ) -> None: ...
 
 
 async def _no_record(
-    action: str, host: Host | None = None, *, success: bool = True, **detail: Any
+    action: str,
+    host: Host | None = None,
+    *,
+    success: bool = True,
+    by_user: bool = False,
+    **detail: Any,
 ) -> None:
     """Used where there is no activity log, such as in a plugin's own tests."""
+
+
+class ExceptionRecorder(Protocol):
+    async def __call__(
+        self, host: Host, issues: Sequence[str], *, accepted: bool = True, reason: str = ""
+    ) -> None: ...
+
+
+async def _no_exceptions(
+    host: Host, issues: Sequence[str], *, accepted: bool = True, reason: str = ""
+) -> None:
+    """The same, for the exception log."""
 
 
 class ToastSender(Protocol):
@@ -301,8 +330,14 @@ class PluginContext:
     # The hosts this plugin is to use now. Still empty during setup().
     hosts: Callable[[], list[Host]] = list
     # Add an action the plugin started by itself to the activity log. Core already
-    # records jobs, workflow steps and panel buttons.
+    # records jobs, workflow steps and panel buttons. ``by_user`` (since plugin API 8.9): the
+    # signed-in user of the request did it, such as with a button, and not the plugin by itself.
     record: ActivityRecorder = _no_record
+    # Since plugin API 8.9. Someone accepted issues that the plugin found on the host, which it
+    # then no longer reports, or (``accepted=False``) stopped accepting them. Each goes in the
+    # exception log, in words, with who did it, and users can be notified. The plugin itself keeps
+    # which ones they are, in ``store``.
+    record_exception: ExceptionRecorder = _no_exceptions
     # Run one of the plugin's own actions as a job, and return the id of the job. Core
     # calls run_action() for each host, and keeps the results and output.
     start_job: JobStarter = _no_jobs
@@ -387,6 +422,11 @@ class Plugin:
         ``view`` is what follows "?" in the address of the page, such as which project it is
         about. It comes from the browser: check it. Since plugin API 7.22."""
         return await self.widget_value(widget_id)
+
+    async def host_link(self, widget_id: str, host_id: str) -> WidgetLink:
+        """Where a widget with WidgetSpec.host_link goes on the page of this host. Called each time
+        the page loads: return quickly, from what the plugin has. Since plugin API 8.9."""
+        raise NotImplementedError
 
     async def panel_view(self, panel_id: str, view: dict[str, str]) -> PanelContent:
         """Like panel(), for panels with ``Filters``: implement this one instead.

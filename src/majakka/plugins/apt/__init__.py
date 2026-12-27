@@ -170,7 +170,7 @@ class AptPlugin(Plugin):
         default_tag="apt",
         refresh=RefreshSpec(action="list"),  # no apt-get update: that is up to the user
         sidebar=True,
-        enriches=list(DataPoint),
+        enriches=[p for p in DataPoint if p is not DataPoint.BACKUPS],
         group_help={"CVE scores": "How serious the security holes are that updates close."},
         settings=[
             InputField(

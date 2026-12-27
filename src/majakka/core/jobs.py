@@ -130,6 +130,8 @@ class JobEngine:
         self._backed_up: dict[str, set[str]] = {}
         # Called when busy() or working() may have changed.
         self.on_busy_change: Callable[[], None] = lambda: None
+        # With the id of a plugin whose actions have all ended.
+        self.on_work_done: Callable[[str], None] = lambda _: None
 
     async def submit(
         self, kind: JobKind, host_ids: list[str], params: dict[str, Any], actor: str
@@ -221,6 +223,8 @@ class JobEngine:
         finally:
             self._working[plugin_id] -= 1
             self.on_busy_change()
+            if not self._working[plugin_id]:
+                self.on_work_done(plugin_id)
 
     async def _create(self, kind: str, params: dict[str, Any], actor: str) -> str:
         job_id = str(uuid.uuid4())

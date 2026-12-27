@@ -8,6 +8,7 @@
 - A **plugin** defines actions on hosts, or on systems and platforms that run on them.
   It can have one tag that claims hosts. Plugins that do not work with hosts have none.
 - A **workflow** is an ordered list of plugin actions on one or more hosts.
+- The **exception log** has issues on hosts that someone accepted as they are.
 - The **audit log** has changes to Majakka and sign-ins. The **activity log** has what
   was done to hosts.
 
@@ -31,6 +32,7 @@ src/majakka/
 │   ├── impact.py        What else stops when a host restarts, from what plugins know to run on it
 │   ├── host_data.py     The data points that plugins report about hosts, and their sums
 │   ├── bootstrap.py     Creates service accounts on hosts
+│   ├── os_releases.py   Newer major versions of the OS of hosts, from endoflife.date
 │   ├── host_keys.py     Trusted SSH host keys: stored, imported, known_hosts file
 │   ├── links.py         The links in the Links panels of the dashboard
 │   ├── workflows.py     Workflows: stored steps, and the actions plugins offer
@@ -48,14 +50,14 @@ src/majakka/
 │   ├── auth/            Login methods (LDAP, OIDC, SAML, local), RBAC, AuthService
 │   ├── dashboard.py     Dashboard panels: built-in and from plugins; each user's layout
 │   ├── toasts.py        Short messages from plugins, shown in the web UI
-│   ├── logbook.py       Audit log and activity log: entries, retention, size
+│   ├── logbook.py       Audit, activity and exception logs: entries, retention, size
 │   ├── tls.py           The certificate for HTTPS: from the web UI, or files
-│   ├── syslog.py        Sends both to a syslog server as well
+│   ├── syslog.py        Sends them to a syslog server as well
 │   ├── job_retention.py How long finished jobs are kept
 │   ├── migrations/      Alembic database migrations
 │   ├── transport/       SSH, WinRM and HTTPS transports
 │   └── db.py            Operational state and settings; runs migrations
-├── plugins/             Bundled plugins. Core: static_inventory, apt, msft_wu, msft_dns, msft_dhcp. Modular: proxmox
+├── plugins/             Bundled plugins. Core: static_inventory, apt, msft_wu, msft_dns, msft_dhcp, restic. Modular: proxmox
 └── web/                 UI: pages, first-run wizard, sign-in routes, sessions/CSRF, templates
 ```
 
@@ -164,6 +166,7 @@ A host has a name, an address, an OS type, a choice whether to ping it, and opti
 tags. The **OS type** decides which other settings it takes. Core has `linux` (SSH
 username, and a key or password) and `windows` (username and password for WinRM). Plugins add more in their manifest, see
 [plugins.md](plugins.md#os-types). `GET /api/os-types` lists them all.
+`POST /api/hosts/tags` adds tags to several hosts or removes them, as the tick boxes on the Hosts page do.
 If a plugin is not loaded, hosts with its OS types stay, but cannot be connected to.
 
 The database holds the settings, and for secrets only a reference name. The values
@@ -233,12 +236,13 @@ To move a host out of the file, delete it there, refresh, and add it again.
 
 ## Logs
 
-There are two (`core/logbook.py`):
+There are three (`core/logbook.py`):
 
 | Log | Has | Who can see it |
 |---|---|---|
 | **Audit log** | Changes to Majakka's configuration, sign-ins | administrators |
 | **Activity log** | Actions on hosts, by Majakka and its plugins | everyone; client addresses only operators and administrators |
+| **Exception log** | Issues on hosts that someone accepted as they are, such as a missed backup, and those no longer accepted | as the activity log |
 
 Adding or changing a host is a change to Majakka, so it is in the audit log.
 Connecting to the host to create an account is in the activity log.
@@ -253,15 +257,19 @@ client address come from the request context. Any new core action needs a `recor
 call, and a line in `AUDIT_ACTIONS` or `ACTIVITY_ACTIONS`. A test checks this. Never put
 secret values in the details.
 
-The page **Logs** shows both together, with a button to filter on each. They stay in tables of their
+Entries of the exception log are `<plugin short name>.accept` and `.withdraw`, by
+`ctx.record_exception()`. Each also publishes `exception.accepted` or `exception.withdrawn`, which users can be notified
+of. The plugin keeps what is accepted, so that does not end when its entry is deleted.
+
+The page **Logs** shows them together, with a button to filter on each. They stay in tables of their
 own, and only administrators see the audit log.
 
-Entries older than the retention limit (90 days by default, set for each log under **Settings →
+Entries older than the retention limit (90 days by default, a year for the exception log, set for each log under **Settings →
 Logging**, 0 = forever) are deleted at startup and every six hours. Finished jobs have a limit of
 their own there, which keeps them forever by default (`core/job_retention.py`). With SQLite the
 freed space is reused, but the database file itself does not shrink.
 
-**Syslog** (`core/syslog.py`): **Settings → Syslog** sends each new entry of one or both logs to a syslog server as
+**Syslog** (`core/syslog.py`): **Settings → Syslog** sends each new entry of the chosen logs to a syslog server as
 well, over UDP, TCP or TLS. Messages follow RFC 5424: `MSGID` is the name of the action, and the structured data
 `majakka@32473` has `log`, `action`, `actor`, `outcome` and, where known, `subject`, `client`, `host`, `job` and `detail`
 (JSON, without values that are too long). TCP and TLS put the length before each message (RFC 6587, RFC 5425). Failures

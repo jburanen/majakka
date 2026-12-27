@@ -311,16 +311,17 @@ tbody tr:has(.choose[aria-pressed=true]) { background: var(--hover); box-shadow:
 /* PanelSpec.fit: as high as the content. .measuring: as wide as it would like to be. */
 .panel.fitted { align-self: start; max-height: calc(100% - 1rem); }
 .panel.measuring { width: max-content; }
+.panel.fitting-height .panel-body { overflow: hidden; }
 .panel.measuring-height { align-self: start; height: auto !important; }
 .panel-head { display: flex; align-items: flex-start; gap: .5rem; padding: .7rem 1.1rem .1rem; }
 .panel-title { flex: 1; min-width: 0; }
 .panel-title h2, .panel-title small { display: block; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .panel-title h2 { font-size: 1rem; }
 /* When a table in the panel was refreshed, on the line of the title. */
-.panel-title:has(> .refreshed, > .title-refresh) { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: .5rem; }
-.panel-title:has(> .refreshed, > .title-refresh) h2 { flex: 0 1 auto; min-width: 0; }
-.panel-title:has(> .refreshed, > .title-refresh) small { flex-basis: 100%; }
-.panel-title > .refreshed { flex: none; margin-left: 1rem; color: var(--muted); font-size: .8rem; white-space: nowrap; cursor: default; }
+.panel-title:has(> .title-hint, > .refreshed, > .title-refresh) { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: .5rem; }
+.panel-title:has(> .title-hint, > .refreshed, > .title-refresh) h2 { flex: 0 1 auto; min-width: 0; }
+.panel-title:has(> .title-hint, > .refreshed, > .title-refresh) small { flex-basis: 100%; }
+.panel-title > .title-hint, .panel-title > .refreshed { flex: none; margin-left: 1rem; color: var(--muted); font-size: .8rem; white-space: nowrap; cursor: default; }
 /* The button that refreshes a table: only its arrows, in the colour of hints, bright on hover. */
 .panel-title > .title-refresh { flex: none; align-self: center; margin: 0 0 0 -.2rem; padding: .1rem; border: 0; background: none; box-shadow: none; color: var(--muted); line-height: 0; }
 .panel-title > .title-refresh:hover:enabled, .panel-title > .title-refresh:focus-visible { background: none; color: var(--fg); }
@@ -517,7 +518,8 @@ tbody tr:has(.choose[aria-pressed=true]) { background: var(--hover); box-shadow:
 .stat > span, .stat small { color: var(--muted); }
 .stat > span a { color: inherit; }
 .stat strong { font-size: 1.75rem; font-weight: 600; line-height: 1.25; }
-.panel-buttons { display: flex; flex-wrap: wrap; gap: .5rem; }
+.panel-buttons { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .75rem; }
+.panel-buttons > small { flex: 1; min-width: 10rem; }
 /* Stats(buttons=...): the numbers, and the buttons to their right, level with the numbers. */
 .stats-with-buttons { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem 1.5rem; }
 .stats-with-buttons > .stats { flex: 0 1 auto; grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: max-content; }
@@ -570,6 +572,8 @@ form.panel-fields > .field.submit { flex: 0 0 100%; max-width: none; margin-top:
 form.panel-fields.inline { flex-wrap: nowrap; }
 form.panel-fields.inline > .field:first-child { flex: 0 1 12rem; min-width: 6rem; }
 form.panel-fields.inline > .field.submit { flex: none; margin-top: 0; }
+/* Form.stacked: one below the other, as wide as the panel. */
+form.panel-fields.stacked > .field { flex: 0 0 100%; max-width: none; }
 /* If only the first field has a hint, it may go on below the others. */
 form.panel-fields { container-type: inline-size; }
 form.panel-fields:not(:has(> .field ~ .field .help)) > .field:first-child { min-width: 0; }
@@ -635,6 +639,9 @@ button:disabled { opacity: .55; }
 .ring button[aria-pressed=true] { box-shadow: inset 0 0 0 1px var(--muted); }
 /* Group: a titled box in a panel, see the design standard at fieldset. A setting that is on or off has a
    line of its own there, with what it does below it. */
+details.group { margin: 1rem 0 0; border: 1px solid var(--line); border-radius: 6px; padding: .5rem 1rem; }
+details.group[open] { padding-bottom: 1rem; }
+details.group > .hint { margin: .5rem 0; }
 .group .field:not(.bool) label { display: block; } /* the name above its field, as in other panels */
 .group .field.bool:has(.help) { flex: 0 0 100%; max-width: none; }
 .group .field.bool .help { max-width: 40rem; }
@@ -809,6 +816,10 @@ button.outline { background: transparent; color: var(--accent); border: 1px soli
 .icon-button { display: inline-flex; padding: .45rem; }
 button.with-icon, .button.with-icon { display: inline-flex; align-items: center; gap: .4rem; }
 .os { display: inline-flex; align-items: center; gap: .5rem; }
+.os-upgrade { display: inline-flex; color: var(--accent); }
+.os-upgrade.ending { color: var(--error); }
+.os-ends { display: block; color: var(--accent); font-size: .8rem; line-height: 1.2; }
+.os-upgrade svg { width: 1.125rem; height: 1.125rem; }
 .os-logo { width: 1.125rem; height: 1.125rem; flex: none; fill: currentColor; }
 /* Standard: every button fills on hover, so it is clear what a click hits. Filled ones get
    lighter; those without a fill of their own get one: --hover-fill, or the theme colour faintly

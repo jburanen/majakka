@@ -65,7 +65,7 @@ class JobRecord(Base):
 
 
 class LogRecord(Base):
-    """The columns that the audit log and the activity log have in common."""
+    """The columns that the logs have in common."""
 
     __abstract__ = True
 
@@ -92,6 +92,14 @@ class ActivityRecord(LogRecord):
 
     host_id: Mapped[str | None] = mapped_column(String(128), index=True)
     job_id: Mapped[str | None] = mapped_column(String(36))
+
+
+class ExceptionRecord(LogRecord):
+    """An issue that a plugin found on a host and that someone accepted, or no longer accepts."""
+
+    __tablename__ = "exceptions"
+
+    host_id: Mapped[str | None] = mapped_column(String(128), index=True)
 
 
 class AuthProviderRecord(Base):
@@ -212,7 +220,8 @@ class LayoutRecord(Base):
     owner: Mapped[str] = mapped_column(String(320), primary_key=True)
     page: Mapped[str] = mapped_column(String(140), primary_key=True)  # DASHBOARD, or of a plugin
     panels: Mapped[list[dict[str, Any]]] = mapped_column(JSON)  # see Placement
-    # Keys of the usual panels that the user removed, to tell them from those that are new.
+    # Keys of the usual panels that the user removed, to tell them from those that are new, and
+    # of link widgets of the plugin, after "widget:".
     removed: Mapped[list[str]] = mapped_column(JSON, default=list)
     # Keys of the widgets in its title bar, in order, and link widgets as {"key", "url", "text",
     # "icon"}: see LINK_WIDGET in dashboard.py. None: the usual ones.

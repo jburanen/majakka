@@ -64,6 +64,11 @@
     <input id="f-activity" type="checkbox" name="activity" aria-describedby="h-activity"{% if values.activity %} checked{% endif %}>
   </div>
   <div class="setting">
+    <div><label for="f-exceptions">Exception log</label>
+      <p class="help" id="h-exceptions">Issues on hosts that someone accepted as they are, such as a missed backup.</p></div>
+    <input id="f-exceptions" type="checkbox" name="exceptions" aria-describedby="h-exceptions"{% if values.exceptions %} checked{% endif %}>
+  </div>
+  <div class="setting">
     <div><label for="f-facility">Facility</label>
       <p class="help" id="h-facility">By which the server can sort the messages.</p></div>
     <select id="f-facility" name="facility" aria-describedby="h-facility">

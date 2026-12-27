@@ -82,7 +82,7 @@ all that fit. Users see them on the Plugins page, and click one to show only the
 | `containers` | `CONTAINERS` | manages containers |  |
 | `web server` | `WEB_SERVER` | manages web servers and the sites on them |  |
 | `networking` | `NETWORKING` | manages switches, routers or other parts of the network |  |
-| `backup` | `BACKUP` | makes, checks or restores backups |  |
+| `backup` | `BACKUP` | makes, checks or restores backups, see [Backups of hosts](#backups-of-hosts) |  |
 | `authentication` | `AUTHENTICATION` | manages directories or identity providers, not sign-in to Majakka |  |
 | `monitoring` | `MONITORING` | checks the health or state of systems, also through `HealthChecker` |  |
 | `storage` | `STORAGE` | manages storage, such as a NAS, pools or shares |  |
@@ -207,7 +207,8 @@ in the colour of the text, like its own icons. Allowed are the shapes `path`, `c
 | `ctx.transports.open_web_api()` | The HTTPS API of a public service, by its name, see [HTTPS APIs](#https-apis) |
 | `ctx.save_secret` | `await save_secret(host, name, value)` saves a secret that the plugin made on a host, see [HTTPS APIs](#https-apis) |
 | `ctx.hosts()` | The hosts this plugin is to use now, see [Using hosts](#using-hosts) |
-| `ctx.record` | `await record(action, host=None, success=True, **detail)` adds an entry to the activity log, see [Actions](#actions) |
+| `ctx.record` | `await record(action, host=None, success=True, **detail)` adds an entry to the activity log, by Majakka, or with `by_user=True` by the user who pressed the button, see [Actions](#actions) |
+| `ctx.record_exception` | `await record_exception(host, issues, accepted=True, reason="")` adds issues that a user accepted, in words, to the exception log and notifies who wants to know. The plugin keeps which ones in its [store](#store), and no longer reports them |
 | `ctx.start_job` | `await start_job(action, hosts, inputs)` runs one of the plugin's actions as a job and returns its id, see [Jobs](#jobs) |
 | `ctx.cache` | `await get(key)`, `set(key, value)`, `delete(key)` and `keys()`, see [Cache](#cache) |
 | `ctx.store` | The same, for the little that the plugin cannot read again, see [Store](#store) |
@@ -277,6 +278,7 @@ A plugin cannot add others, or choose names of its own: one that is needed for m
 | `security.medium` | `SECURITY_MEDIUM` | The same, from 4 to 6.9 |
 | `security.low` | `SECURITY_LOW` | The same, below 4 |
 | `security.unknown` | `SECURITY_UNKNOWN` | Security updates without a score: the update is labeled as security, but no CVE or score is known |
+| `backups` | `BACKUPS` | Backups of the host that run on a schedule: 0 if it has none. Only for plugins with the capability `backup`. Since plugin API 8.7 |
 
 Count an update once: as security if it is labeled so or resolves a CVE, under the score of the worst CVE it resolves.
 So the security points add up to the security updates, and are part of `updates`. `DATA_POINTS` has these meanings as
@@ -307,8 +309,8 @@ await self.ctx.enrich(
 - The settings page of each plugin has the category **Data Enrichment**, with its data points, on how many hosts it has
   them and their totals. Users can turn off all data of a plugin there, or single data points. Those are then left out of
   the sums, but still kept, so keep reporting them. The settings of each host have Data Enrichment too: what each plugin
-  reported for it. The Hosts table shows the sums as the columns Patches (`updates`), Crit (`security.critical`) and
-  High (`security.high`), while a plugin provides them.
+  reported for it. The Hosts table shows the sums as the columns Patches (`updates`), Crit (`security.critical`),
+  High (`security.high`), while a plugin provides them, and Backups (`backups`) once it is known for a host.
 
 ### Linked items
 
@@ -365,6 +367,28 @@ async def back_up(self, host: Host, item: str) -> ActionResult:
   backup at all, return `ok=True` and say so in the message, which the job shows.
 - Core asks once for each job and host, not when updates are only simulated, and records it as `<short name>.backup`.
 - A plugin with the capability `backup` does not have to implement it.
+
+### Backups of hosts
+
+A plugin with the capability `backup` that backs up the hosts it uses should do two things (since plugin API 8.7):
+
+- **Say whether a host has backups:** report the data point `DataPoint.BACKUPS`, with how many backups of the host run on
+  a schedule. Leave out those that are turned off, and report 0 if there are none: the Hosts page then warns. Everyone
+  can read it in `host.facts["data"]`. Without a report, nothing is known.
+- **Offer to make one:** set `backs_up=True` on the action that makes a backup of its host now. It needs
+  `uses_hosts=True` and `workflow=True`, so that every workflow can use it, and has no required inputs: what to back up is
+  set up beforehand. Return once the backup is there, and `ok=False` if it failed or is incomplete.
+
+```python
+enriches = [DataPoint.BACKUPS]
+actions = [
+    ActionSpec(short_name="backup", name="Back up", uses_hosts=True, workflow=True, backs_up=True),
+]
+```
+
+A plugin with `backs_up` and without the capability `backup` does not load. A plugin whose backups are of something else,
+such as the virtual machines on its hosts, leaves them out: see [Backups before updates](#backups-before-updates).
+The [Restic plugin](../src/majakka/plugins/restic/README.md) does both.
 
 ### Keeping data about hosts up to date
 
@@ -974,6 +998,15 @@ So let `title` say what the page is about, and `about` which one. Do not put the
 **While something is going on:** with `PanelContent(reload_seconds=2)` the panel loads again after 2
 seconds, also if someone is using it. Leave it out of the contents once the work is done.
 
+**Since plugin API 8.8:** `Button(icon=..., with_label=True)` shows its label after the icon, `Buttons(hint=...)` has a
+small text after the buttons, `Form(stacked=True)` puts each field below the one before, and
+`PanelContent(title_hint=...)` is a small text beside the title, such as a version.
+
+**Since plugin API 8.9:** `Group(collapsible=True)` is closed until the user clicks its title, or open at first with
+`open=True`. Use it for settings that are seldom needed.
+
+**After a job:** when the actions of a plugin that ran in a job have ended, all of its panels on open pages load again.
+
 Panels return data, never HTML. Majakka draws it, so it follows the user's
 theme and text from a host cannot inject anything. A new block type is a core
 change: see `core/plugins/panels.py`.
@@ -1044,6 +1077,23 @@ async def widget_view(self, widget_id: str, view: dict[str, str]) -> WidgetValue
     if project is None:
         raise LookupError("There is no such project.")
     return WidgetValue(value=project.running, total=project.containers)
+```
+
+**A link on the pages of hosts** (since plugin API 8.9): with `host_link=True`, the widget is a link in place of a number,
+in the title bar of the page that the plugin has for each host. It looks like the Link widget that users can add.
+`usual=True` puts it there at first, also for users who changed that page before; they can remove it. Implement
+`host_link()`, which returns quickly from what the plugin has. The icon is a name such as `sh-restic`, `si-github` or
+`mdi-book`, which the browser of the user loads from a public CDN. The link opens in a new tab.
+
+```python
+WidgetSpec(id="docs", title="Restic docs", usual=True, host_link=True)
+
+
+async def host_link(self, widget_id: str, host_id: str) -> WidgetLink:
+    version = self._version(host_id)
+    return WidgetLink(
+        text=f"Docs for {version}", href=f"https://example.com/{version}/", icon="mdi-book"
+    )
 ```
 
 ## Toasts

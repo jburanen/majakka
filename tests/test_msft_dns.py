@@ -514,6 +514,23 @@ def test_ping_can_be_off_for_an_entry(ready: TestClient, dns: Dns) -> None:
     assert _power(_row(_entries(ready), "db", "192.0.2.77"))[0] != "off"
 
 
+def test_ping_of_several_entries(ready: TestClient) -> None:
+    assert "Don&#39;t ping the selected" in _entries(ready)
+    both = f"web A {UP}\ndb A {DOWN}\nwww CNAME web.example.lan."
+    body = _press(ready, "entries", "ping_off", **HERE, selected=both)
+    text = "2 entries will not be pinged. 1 of the selected cannot be pinged."
+    assert body["ok"] and body["toast"]["message"] == text
+    page = _entries(ready)
+    assert _power(_row(page, "web", "A"))[0] == _power(_row(page, "db", "A"))[0] == "off"
+    assert _press(ready, "entries", "ping_on", **HERE, selected=f"web A {UP}")["ok"]
+    page = _entries(ready)
+    assert _power(_row(page, "web", "A"))[0] != "off" and _power(_row(page, "db", "A"))[0] == "off"
+    for wrong in ("www CNAME web.example.lan.", "gone A 192.0.2.1", ""):
+        assert not _press(ready, "entries", "ping_on", **HERE, selected=wrong)["ok"]
+    _press(ready, "zones", "ping_off", **HERE)
+    assert "ping the selected" not in _entries(ready)
+
+
 def test_ping_can_be_off_for_a_zone(ready: TestClient) -> None:
     body = _press(ready, "zones", "ping_off", **HERE)
     assert body["toast"]["message"] == "example.lan will not be pinged."

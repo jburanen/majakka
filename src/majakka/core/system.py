@@ -43,6 +43,8 @@ TILES_KEY = "map_tiles"
 # Where the browser gets the pictures of the map: OpenStreetMap, unless one of the user's own.
 DEFAULT_TILES = "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
 MAX_TILES = 300
+RELEASES_KEY = "os_releases_on"  # whether to look for newer versions of the OS of hosts
+SWITCH = {"on": "On", "off": "Off"}
 MODE_KEY = "theme"  # dark or light
 ACCENT_KEY = "accent"  # the theme colour, as #rrggbb
 MODES = {"dark": "Dark", "light": "Light"}
@@ -102,6 +104,7 @@ class SystemSettings:
         self.ping_interval = DEFAULT_PING  # seconds, 0: no host is pinged
         self.map_style = DEFAULT_STYLE
         self.map_tiles = DEFAULT_TILES
+        self.os_releases = True  # see core/os_releases.py
         self.mode = DEFAULT_MODE
         self.accent = DEFAULT_ACCENT
         self.on_reschedule: Callable[[], None] = lambda: None
@@ -207,6 +210,7 @@ class SystemSettings:
         self.ping_interval = int(ping)
         self.map_style = await self._checked(STYLE_KEY, DEFAULT_STYLE, check_style)
         self.map_tiles = await self._checked(TILES_KEY, DEFAULT_TILES, check_tiles)
+        self.os_releases = await self._checked(RELEASES_KEY, "on", check_switch) == "on"
         self.mode = await self._checked(MODE_KEY, DEFAULT_MODE, check_mode)
         self.accent = await self._checked(ACCENT_KEY, DEFAULT_ACCENT, check_accent)
 
@@ -229,6 +233,7 @@ class SystemSettings:
         ping_interval: int | str = DEFAULT_PING,
         map_tiles: str = "",
         map_style: str = DEFAULT_STYLE,
+        os_releases: str = "on",
     ) -> None:
         """Takes effect at once, for existing sessions too. What is empty gets its default."""
         title, subtitle = _line("title", title), _line("subtitle", subtitle)
@@ -241,6 +246,7 @@ class SystemSettings:
         ping_interval = check_ping(ping_interval)
         map_style = check_style(map_style or DEFAULT_STYLE)
         map_tiles = check_tiles(map_tiles.strip() or DEFAULT_TILES)
+        os_releases = check_switch(os_releases)
         old_hours, old_level = self.session_hours, self.log_level
         await self._db.set_setting(SESSION_KEY, session_hours)
         await self._db.set_setting(LOG_KEY, log_level)
@@ -251,6 +257,8 @@ class SystemSettings:
         await self._db.set_setting(PING_KEY, ping_interval)
         await self._db.set_setting(STYLE_KEY, map_style)
         await self._db.set_setting(TILES_KEY, map_tiles)
+        await self._db.set_setting(RELEASES_KEY, os_releases)
+        old_releases, self.os_releases = self.os_releases, os_releases == "on"
         old_ping, self.ping_interval = self.ping_interval, ping_interval
         if ping_interval != old_ping:
             self.on_ping_change()
@@ -283,9 +291,17 @@ class SystemSettings:
             ("Time zone", old_zone, time_zone),
             ("Map", MAP_STYLES[old_style], MAP_STYLES[map_style]),
             ("Map tiles", old_tiles, map_tiles),
+            ("New OS versions", SWITCH["on" if old_releases else "off"], SWITCH[os_releases]),
         ):
             if new != old:
                 await self._audit.record("settings.edit", name, old=old, new=new)
+
+
+def check_switch(value: str) -> str:
+    """One of SWITCH. Raises ValueError."""
+    if value not in SWITCH:
+        raise ValueError("Choose on or off.")
+    return value
 
 
 def check_style(value: str) -> str:

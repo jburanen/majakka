@@ -93,6 +93,9 @@ async def layout_context(
     """What _panels.html needs. ``host``: the id of the host that the page is about.
     ``query``: what follows "?" in the address, if the panels are to get it."""
     service = _rt(request).dashboard
+    widgets = service.widgets_available(principal, page)
+    if host:
+        widgets = await service.with_host_links(widgets, host)
     return {
         "available": service.available(principal, page),
         "layout": await service.layout(principal, page),
@@ -106,9 +109,9 @@ async def layout_context(
         "is_dashboard": page == DASHBOARD,
         "customizable": service.can_change(page),
         "on_dashboard": {p.panel for p in await service.layout(principal)},
-        "widgets": await service.widgets(principal, page),
+        "widgets": await service.widgets(principal, page, widgets),
         "panel_kinds": service.kinds(service.available(principal, page)),
-        "widgets_available": service.widgets_available(principal, page),
+        "widgets_available": widgets,
         "link_sources": icon_sources() if is_plugin_page(page) else {},  # for the link widget
     }
 
@@ -158,7 +161,8 @@ async def widget_value(request: Request, source: str, widget: str, principal: Re
     # page, and on the pages of plugins, of that plugin. Elsewhere, active jobs are those of now.
     page = request.query_params.get("page", DASHBOARD)
     found = service.widgets_available(principal, page).get(f"{source}/{widget}")
-    if found is None or found.spec == LINK_WIDGET:  # a link widget is drawn with the page
+    # A link widget is drawn with the page.
+    if found is None or found.spec == LINK_WIDGET or found.spec.host_link:
         raise HTTPException(404, "widget not found")
     # The rest is what follows "?" in the address of the page, for a widget about it.
     view = {k: v for k, v in request.query_params.items() if k != "page"}

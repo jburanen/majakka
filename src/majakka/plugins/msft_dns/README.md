@@ -71,6 +71,7 @@ Pings are on by default. You can turn them off:
 - for everything, with **Ping A entries** in the settings of the plugin
 - for a zone, with the power button in its row in Zones
 - for an entry, with the power button in its row, or on its page. If its value changes, for example because of DHCP, the choice stays
+- for several entries, by selecting them and pressing the green or gray power button above the table
 
 In Zones, the power button only says whether pings are on for the zone. Next to it is how many of its entries answer.
 

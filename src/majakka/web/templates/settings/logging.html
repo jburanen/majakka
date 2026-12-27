@@ -1,5 +1,5 @@
 {% extends "settings/_layout.html" %}
-{% set titles = {'activity_days': 'Activity log', 'audit_days': 'Audit log', 'job_days': 'Jobs'} %}
+{% set titles = {'activity_days': 'Activity log', 'audit_days': 'Audit log', 'exception_days': 'Exception log', 'job_days': 'Jobs'} %}
 {% block section %}
 <div class="tiles">
   {% for name, s in stats.items() %}
@@ -35,6 +35,12 @@
       <p class="help" id="h-audit">Changes to Majakka itself, and sign-ins.</p></div>
     <input id="f-audit" type="number" name="audit_days" min="0" max="{{ max_days }}" value="{{ audit_days }}" required aria-describedby="h-audit"
       data-confirm-less="Delete the entries of the audit log that are older than the new limit?">
+  </div>
+  <div class="setting">
+    <div><label for="f-exceptions">Keep the exception log for (days)</label>
+      <p class="help" id="h-exceptions">Issues on hosts that someone accepted as they are, such as a missed backup. They stay accepted when their entry is deleted.</p></div>
+    <input id="f-exceptions" type="number" name="exception_days" min="0" max="{{ max_days }}" value="{{ exception_days }}" required aria-describedby="h-exceptions"
+      data-confirm-less="Delete the entries of the exception log that are older than the new limit?">
   </div>
   <div class="setting">
     <div><label for="f-jobs">Keep jobs for (days)</label>

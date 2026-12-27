@@ -356,7 +356,7 @@
       // Not for hidden tabs: over HTTP/1.1 a browser has only six connections for all of them.
       if (document.hidden) return;
       const stream = source = new EventSource("/live");
-      for (const topic of ["ready", "ping", "job", "busy", "toasts"]) {
+      for (const topic of ["ready", "ping", "job", "busy", "toasts", "plugin"]) {
         stream.addEventListener(topic, (e) => {
           if (stream !== source) return;
           heard();
@@ -989,6 +989,37 @@
     if (note) note.hidden = [...card.querySelectorAll("tbody > tr")].some((r) => !r.hidden);
   };
 
+  // <form data-row-selection>: works on the ticked rows of the table in the same card. Their boxes
+  // have data-key. A row that is hidden by a tag stays ticked, and the form says so.
+  for (const form of document.querySelectorAll("form[data-row-selection]")) {
+    const table = form.closest(".card").querySelector("table");
+    const all = table.querySelector("[data-select-all]");
+    const boxes = [...table.querySelectorAll("tbody [data-key]")];
+    const isShown = (box) => !box.closest("tr").hidden;
+    const show = () => {
+      const on = boxes.filter((b) => b.checked);
+      const shown = boxes.filter(isShown);
+      const away = on.filter((b) => !isShown(b)).length;
+      all.checked = shown.length > 0 && shown.every((b) => b.checked);
+      all.indeterminate = !all.checked && shown.some((b) => b.checked);
+      all.disabled = !shown.length;
+      form.querySelector("[data-count]").textContent = on.length ? `${on.length} selected${away ? `, ${away} of them not shown` : ""}` : "";
+      form.querySelector("[data-clear]").hidden = !on.length;
+      for (const b of form.querySelectorAll("[data-selection]")) b.disabled = !on.length;
+    };
+    const tick = (some, on) => {
+      for (const b of some) b.checked = on;
+      show();
+    };
+    table.addEventListener("change", (e) => {
+      if (e.target === all) tick(boxes.filter(isShown), all.checked);
+      else if (boxes.includes(e.target)) show();
+    });
+    form.querySelector("[data-clear]").addEventListener("click", () => tick(boxes, false));
+    table.addEventListener("majakka:rows", show);
+    show();
+  }
+
   // button.tag[data-tag] in a table: a click shows only the rows with that tag, and highlights it.
   // A click on a highlighted tag shows all rows again.
   for (const table of document.querySelectorAll("table:has(button.tag[data-tag])")) {
@@ -1003,6 +1034,7 @@
         for (const t of tags) t.setAttribute("aria-pressed", String(t.dataset.tag === chosen));
       }
       tellNoRows(table.closest(".card"));
+      table.dispatchEvent(new Event("majakka:rows"));
     });
   }
 

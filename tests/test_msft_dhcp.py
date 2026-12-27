@@ -372,6 +372,24 @@ def test_ping(ready: TestClient) -> None:
         assert _powers(_row(page, address)) == [("disabled", "Only addresses in use are pinged")]
 
 
+def test_ping_of_several_addresses(ready: TestClient, dhcp: Dhcp) -> None:
+    assert "Don&#39;t ping the selected" in _addresses(ready)
+    chosen = f"{UP}\n{DOWN}\n{IDLE}"
+    body = _press(ready, "addresses", "ping_off", **HERE, selected=chosen)
+    text = "2 addresses will not be pinged. 1 of the selected is not in use."
+    assert body["ok"] and body["toast"]["message"] == text
+    page = _addresses(ready)
+    assert _powers(_row(page, UP)) == [("off", f"Ping {UP}")]
+    assert _powers(_row(page, DOWN)) == [("off", f"Ping {DOWN}")]
+    assert _press(ready, "addresses", "ping_on", **HERE, selected=UP)["ok"]
+    assert _powers(_row(_addresses(ready), UP)) != [("off", f"Ping {UP}")]
+    for wrong in (IDLE, "192.0.2.99", ""):
+        assert not _press(ready, "addresses", "ping_on", **HERE, selected=wrong)["ok"]
+    _press(ready, "scopes", "ping_off", **HERE)
+    assert "ping the selected" not in _addresses(ready)
+    assert dhcp.orders == []
+
+
 def test_ping_can_be_off(ready: TestClient, dhcp: Dhcp) -> None:
     assert _press(ready, "addresses", "ping_off", **HERE, address=DOWN)["ok"]
     assert _powers(_row(_addresses(ready), DOWN)) == [("off", f"Ping {DOWN}")]

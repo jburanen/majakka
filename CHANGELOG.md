@@ -10,6 +10,83 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.3.11] - 2026-12-26
+
+- **[modular:restic]** The page of a host has a **link to the documentation** for its version of restic in the title bar.
+- **[core]** Plugins can put a link in the title bar of their pages of hosts, as the Link widget: `WidgetSpec.host_link` and
+  `Plugin.host_link()`, in plugin API 8.9.
+- **[modular:restic]** The panel Expected snapshots is now called **Issue resolution**, and the rings of sizes show
+  whole numbers.
+
+## [0.3.10] - 2026-12-27
+
+- **[modular:restic]** The settings of a host became the panel **Setup**. It says what Majakka found there: what schedules the
+  backups, such as the crontab of root, and where they go.
+  The settings are folded away below, and open only if something is not clear.
+- **[modular:restic]** **Change or remove a crontab line** with the pencil in the schedule, for administrators. The host
+  changes only that line, refuses if it is not as shown any more, and keeps a copy of the crontab from before.
+- **[core]** A third log, the **exception log**: issues on hosts that someone accepted as they are, with who and why. It is on
+  the Logs page and at `/api/exceptions`, is kept for a year unless you change that, and can go to syslog. If you send logs to
+  syslog already, it is sent too: turn it off under Settings → Syslog. Two new events notify of it.
+- **[modular:restic]** **Accept issues** in Expected snapshots, one by one or several with a reason, such as a backup that was
+  missed: they no longer turn the host yellow or a line red. New ones still do. Each issue has a row of its own.
+- **[modular:restic]** The hosts have a **Total size**, with a ring **Size by host** below the table. These, and Size by path,
+  are now what the snapshots take in the repository, and not the size of the newest backup. Setup shows the **destination** of the backups, without a login in it.
+- **[core]** Plugin API 8.9: groups in a panel that fold (`Group.collapsible`),
+  `ctx.record_exception()`, `ctx.record(by_user=True)`, and the button icons `check` and `undo`.
+
+## [0.3.9] - 2026-12-27
+
+- **[modular:msft_dns]** **[modular:msft_dhcp]** Turn pings on or off for **several entries or
+  addresses at once**: select them, and press one of the two power buttons above the table.
+- **[core]** The Hosts page shows when the **support of an OS version ends** in less than a year, such as `EoS 2027-Jun`, and
+  the icon for a newer version is red then. That is the end of the free security updates. For Windows 10 and 11 it
+  depends on the edition, which is read with the next refresh of the hosts. In the API: `os_support_ends`.
+- **[modular:restic]** Majakka learns from the host **which snapshots there should be**: from the schedule, and the rules of
+  `restic forget` in crontabs, scripts and services. The new panel **Expected snapshots** shows gaps, and old snapshots
+  that were not removed, and warns if forget starts at the same time as a backup. The list of hosts shows it too.
+- **[modular:restic]** The schedule shows for each line **whether its last run worked**, in place of whether it is active
+  and of the text above it. Timers and scripts that only remove snapshots are listed too.
+
+## [0.3.8] - 2026-12-26
+
+- **[core]** Fixed: after a job of a plugin, only the panel with the button that started it showed the result. Now **all
+  panels of the plugin load again** when it is done, such as the snapshots of a host after its backups are read.
+- **[modular:restic]** Snapshots are listed without any settings: if the variables of restic are not found on a host,
+  Majakka just runs `restic snapshots` in a login shell, as its account and then as root. The settings say that they are
+  only needed to change this.
+- **[modular:restic]** **Run a line of the schedule** now, or all of them: crontab lines, scripts and services. Backups from
+  Majakka and in workflows now run what is scheduled, so they need no settings.
+- **[modular:restic]** New panel **Size by path**. Versions of restic that do not keep sizes are asked for that of the
+  newest snapshot of each path.
+- **[modular:restic]** The version of restic is in the list of hosts, and in the settings of a host.
+- **[core]** The Hosts page marks an OS with a **newer major version**, such as Ubuntu 26.04 for 24.04, and says which when
+  you point at it. The releases come from endoflife.date, once a day: only the names of the operating systems in use are
+  sent. Switch it off in the general settings. In the API: `os_upgrade`.
+- **[core]** Plugin API 8.8: a button with an icon and its label (`Button.with_label`), the icon `run_all`, a hint beside
+  buttons (`Buttons.hint`), forms with their fields below each other (`Form.stacked`), and a small text beside the title
+  (`PanelContent.title_hint`).
+
+## [0.3.7] - 2026-12-26
+
+- **[core]** Tags of several hosts at once: tick hosts on the Hosts page, and add tags to all of them or remove them. In the
+  API: `POST /api/hosts/tags`. Hosts that a plugin supplies cannot be ticked, as their tags are not kept in Majakka.
+- **[modular:restic]** Majakka finds **the variables of restic on the host**: those of the service, crontab line or script
+  that makes the backups, or of the login profile of root. They are read there each time and stay there, with the
+  password. An environment file is only needed if there are none.
+- **[modular:restic]** The schedule shows the **command** of each crontab line with restic, without the secrets in it, and
+  lists the lines that only remove snapshots or check the repository too.
+
+## [0.3.6] - 2026-12-26
+
+- **[core]** The Hosts page has the column **Backups**: how many backups of each host run on a schedule, in yellow if there
+  are none. It is there once a plugin reported this for a host.
+- **[core]** Plugin API 8.7: the data point `DataPoint.BACKUPS`, and `ActionSpec.backs_up` for an action that makes a backup
+  of its host, which workflows can use.
+- **[modular:restic]** New core plugin **Restic**, for Linux hosts over SSH: the snapshots in the repository of each host,
+  the timers and crontab lines that make backups, and the last backup that worked or failed. Make a backup now, also in
+  workflows, and remove snapshots. The password of the repository stays on the host.
+
 ## [0.3.5] - 2026-12-26
 
 - **[core]** **A backup before updates can be chosen for each job**: the question of every button that installs updates has

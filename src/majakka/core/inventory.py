@@ -12,9 +12,16 @@ import asyncio
 import fnmatch
 import re
 from collections.abc import Awaitable, Callable
-from typing import Annotated, Any
+from typing import Annotated, Any, Self
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
 from sqlalchemy import select
 
 from majakka.core.db import Database, HostRecord
@@ -97,6 +104,32 @@ class HostSpec(BaseModel):
     @classmethod
     def _unique(cls, value: list[str]) -> list[str]:
         return sorted(set(value))
+
+
+class TagChange(BaseModel):
+    """Tags to add to several hosts and to remove from them. The case of a tag does not matter,
+    as for the tags of plugins."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    hosts: list[str] = Field(min_length=1)  # ids
+    add: list[Label] = Field(default_factory=list)
+    remove: list[Label] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _something(self) -> Self:
+        if not self.add and not self.remove:
+            raise ValueError("enter a tag")
+        if both := {t.casefold() for t in self.add} & {t.casefold() for t in self.remove}:
+            raise ValueError(f"cannot both add and remove {', '.join(sorted(both))}")
+        return self
+
+    def apply(self, tags: list[str]) -> list[str]:
+        gone = {t.casefold() for t in self.remove}
+        out = {t.casefold(): t for t in tags if t.casefold() not in gone}
+        for tag in self.add:
+            out.setdefault(tag.casefold(), tag)
+        return sorted(out.values())
 
 
 class InventoryService:
@@ -233,6 +266,30 @@ class InventoryService:
                 **_host_key_checking(old, checked.settings),
             )
         return self._own[host_id]
+
+    async def change_tags(self, change: TagChange) -> list[Host]:
+        """All of the hosts, or none if one cannot be changed. Returns those that changed."""
+        ids = list(dict.fromkeys(change.hosts))
+        changed = []
+        async with self._changing:
+            for host_id in ids:
+                self._check_own(host_id)
+            async with self._db.session() as s:
+                for host_id in ids:
+                    rec = await s.get(HostRecord, host_id)
+                    if rec is None:
+                        raise HostNotFoundError(f"There is no host {host_id}.")
+                    tags = change.apply(rec.tags)
+                    if set(tags) != set(rec.tags):
+                        rec.tags = tags
+                        changed.append(host_id)
+                await s.commit()
+            if changed:
+                await self._load_own()
+            hosts = [self._own[host_id] for host_id in changed]
+        for host_id in changed:
+            await self._audit.record("host.edit", host_id, changed_settings=["tags"])
+        return hosts
 
     async def set_account(self, host_id: str, address: str, settings: dict[str, Any]) -> Host:
         """Save the login of a new account, if the host is still the same machine."""

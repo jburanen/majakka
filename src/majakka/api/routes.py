@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import asdict
+from datetime import date
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -12,7 +13,7 @@ from majakka.api.deps import current_actor, get_runtime
 from majakka.core.access import AccessStatus, HostAccess, Uptime
 from majakka.core.auth.models import Principal, Role
 from majakka.core.bootstrap import BootstrapRequest
-from majakka.core.db import ActivityRecord, AuditRecord, JobRecord
+from majakka.core.db import ActivityRecord, AuditRecord, ExceptionRecord, JobRecord
 from majakka.core.host_keys import (
     HostKeyError,
     compare,
@@ -24,9 +25,10 @@ from majakka.core.inventory import (
     HostError,
     HostNotFoundError,
     HostSpec,
+    TagChange,
 )
 from majakka.core.jobs import JobKind
-from majakka.core.logbook import ActivityLog, AuditLog
+from majakka.core.logbook import ActivityLog, AuditLog, ExceptionLog
 from majakka.core.models import Host
 from majakka.core.ping import PingStatus
 from majakka.core.plugins.base import PLUGIN_API_VERSION
@@ -213,6 +215,8 @@ class HostInfo(Host):
     sudo_status: AccessStatus  # last known: the same for sudo, or administrator rights on Windows
     uptime: Uptime | None = None  # as last read, null: not read yet
     os: str | None = None  # name and version as last read, such as "Ubuntu 24.04"
+    os_upgrade: str | None = None  # says which newer major version there is, null: none known
+    os_support_ends: date | None = None  # its free security updates; null: not known
     needs_credentials: bool
     used_by: list[str]  # plugin ids: chosen on the host, or claimed by tag
 
@@ -225,6 +229,8 @@ def _info(rt: Runtime, host: Host) -> HostInfo:
         sudo_status=rt.access.sudo_status(host),
         uptime=rt.access.uptime(host),
         os=rt.access.os(host) or None,
+        os_upgrade=rt.os_releases.upgrade(rt.access.os(host)) or None,
+        os_support_ends=rt.os_releases.ends(rt.access.os(host), rt.access.os_edition(host)),
         needs_credentials=rt.inventory.needs_credentials(host),
         used_by=rt.host_use.plugins_for(host),
     )
@@ -277,6 +283,16 @@ async def create_host(spec: HostSpec, rt: RuntimeDep) -> HostInfo:
     """Define a host. Without an ``id``, one is made from the name."""
     try:
         return _info(rt, await rt.inventory.create(spec))
+    except HostError as exc:
+        raise _host_failure(exc) from exc
+
+
+@router.post("/hosts/tags")
+async def change_tags(change: TagChange, rt: RuntimeDep) -> list[HostInfo]:
+    """Add tags to several hosts, or remove them. If one of the hosts cannot be changed, none is.
+    Returns the hosts whose tags changed."""
+    try:
+        return [_info(rt, h) for h in await rt.inventory.change_tags(change)]
     except HostError as exc:
         raise _host_failure(exc) from exc
 
@@ -513,7 +529,9 @@ async def run_workflow(workflow_id: str, rt: RuntimeDep, actor: ActorDep) -> dic
 
 
 # ------------------------------------------------------------------ logs
-async def _log_page(book: AuditLog | ActivityLog, entries: list[dict[str, Any]]) -> dict[str, Any]:
+async def _log_page(
+    book: AuditLog | ActivityLog | ExceptionLog, entries: list[dict[str, Any]]
+) -> dict[str, Any]:
     stats = await book.stats()
     return {
         "size_bytes": stats.size,
@@ -524,7 +542,7 @@ async def _log_page(book: AuditLog | ActivityLog, entries: list[dict[str, Any]])
     }
 
 
-def _entry(r: AuditRecord | ActivityRecord) -> dict[str, Any]:
+def _entry(r: AuditRecord | ActivityRecord | ExceptionRecord) -> dict[str, Any]:
     fields = ("id", "at", "actor", "action", "subject", "outcome", "client", "detail")
     return {f: getattr(r, f) for f in fields}
 
@@ -553,6 +571,33 @@ async def list_activity(
         for e in entries:
             del e["client"]
     return await _log_page(rt.activity, entries)
+
+
+@router.get("/exceptions")
+async def list_exceptions(
+    rt: RuntimeDep,
+    principal: PrincipalDep,
+    limit: Annotated[int, Query(ge=1, le=500)] = 100,
+    before: int | None = None,
+    area: str = "",
+    q: str = "",
+    host: str = "",
+) -> dict[str, Any]:
+    """Issues on hosts that someone accepted, or no longer accepts. Newest first; pass the last
+    ``id`` as ``before`` for the next page. ``host`` is a host's id. Client addresses need
+    operator."""
+    rows = await rt.exceptions.entries(
+        limit=limit,
+        before=before,
+        area=area,
+        search=q,
+        where=ExceptionRecord.host_id == host if host else None,
+    )
+    entries = [{**_entry(r), "host_id": r.host_id} for r in rows]
+    if not principal.can_write():
+        for e in entries:
+            del e["client"]
+    return await _log_page(rt.exceptions, entries)
 
 
 @router.get("/audit")

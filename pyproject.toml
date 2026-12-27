@@ -74,6 +74,7 @@ namecheap = "majakka.plugins.namecheap:NamecheapPlugin"
 docker = "majakka.plugins.docker:DockerPlugin"
 smtp = "majakka.plugins.smtp:SmtpPlugin"
 ntfy = "majakka.plugins.ntfy:NtfyPlugin"
+restic = "majakka.plugins.restic:ResticPlugin"
 
 [tool.hatch.version]
 path = "src/majakka/__init__.py"

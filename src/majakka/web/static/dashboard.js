@@ -68,6 +68,8 @@
     const top = (p) => p.getBoundingClientRect().top;
     const low = panels().filter((p) => isAuto(p, "height") && loaded.has(p));
     const rows = new Map();
+    // Without scroll bars until all heights are set: Chrome keeps one that makes the text just too narrow to fit.
+    for (const p of low) p.classList.add("fitting-height");
     for (const p of low) {
       p.classList.add("measuring-height");
       const rowsNeeded = rowsFor(p.getBoundingClientRect().height, m);
@@ -81,6 +83,7 @@
       const beside = low.filter((other) => tops.get(other) === tops.get(p));
       p.style.setProperty("--h", tracks(Math.max(...beside.map((other) => rows.get(other)))));
     }
+    for (const p of low) p.classList.remove("fitting-height");
     for (const p of panels().filter((one) => isAuto(one, "window"))) {
       const below = parseFloat(getComputedStyle(grid.parentElement).paddingBottom);
       const room = Math.floor(window.innerHeight - (top(p) + window.scrollY) - below);
@@ -119,6 +122,8 @@
     for (const p of panels()) foldLinks(p); // the width of their column may have changed
     for (const p of panels()) titleRow(p);
   };
+  // A group that the user opens or closes: the panel gets the height that it needs now.
+  document.addEventListener("toggle", (e) => { if (e.target.matches("details.group")) fit(); }, true);
   // A Links panel with only icons, made too short or too narrow for its title row, goes without it: without its icon,
   // title and name. Room is still kept for the tools that show on hover, in the corner: see .panel.bare.
   const titleRow = (p) => {
@@ -922,10 +927,16 @@
     // The button that refreshes a table, beside the title, after how long ago it did, with the
     // time on hover. Those of the content before are replaced.
     if (!heading) return;
-    heading.querySelectorAll(":scope > .refreshed, :scope > .title-refresh").forEach((el) => el.remove());
+    heading.querySelectorAll(":scope > .title-hint, :scope > .refreshed, :scope > .title-refresh").forEach((el) => el.remove());
     const holder = panel.querySelector(".panel-body [data-title-tool]");
     const time = holder?.querySelector("time");
     let after = heading.querySelector("h2");
+    const hint = panel.querySelector("[data-own-title-hint]")?.dataset.ownTitleHint;
+    if (hint) {
+      const beside = html("span", "title-hint", hint);
+      after.after(beside);
+      after = beside;
+    }
     if (time) {
       const at = new Date(time.dateTime);
       const refreshed = html("span", "refreshed", `Refreshed ${window.majakka.ago(at)}`);
@@ -977,7 +988,7 @@
       window.majakka.localTimes(body);
       loaded.add(panel);
       if ("fit" in panel.dataset) fit();
-      body.querySelectorAll("details").forEach((d, i) => (d.open = open[i] ?? false));
+      body.querySelectorAll("details").forEach((d, i) => (d.open = open[i] ?? d.open));
       body.querySelectorAll("[data-clamp]").forEach((b, i) => { if (unfolded[i]) b.dataset.open = unfolded[i]; });
       foldLinks(body);
       drawCharts(panel);
@@ -995,6 +1006,19 @@
       }
     }
   };
+  // A plugin finished what it did in a job: all of its panels here may show something old, also
+  // those without the button that started it. Together, if it goes on with the next host.
+  const finished = new Map(); // plugin id -> timer
+  document.addEventListener("majakka:live", ({ detail }) => {
+    if (detail.topic !== "plugin") return;
+    clearTimeout(finished.get(detail.id));
+    finished.set(detail.id, setTimeout(() => {
+      if (editing) return;
+      for (const panel of panels()) {
+        if (loaded.has(panel) && panel.dataset.panel.split("/")[0] === detail.id) load(panel);
+      }
+    }, 300));
+  });
   const start = (panel) => {
     if ("static" in panel.dataset) return; // drawn with the page
     observer.observe(panel.querySelector(".panel-body"));

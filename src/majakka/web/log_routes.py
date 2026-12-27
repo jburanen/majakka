@@ -1,5 +1,5 @@
-"""The page with both logs: the activity log (what was done to hosts) and the audit log (changes to
-Majakka, and sign-ins).
+"""The page with the logs: the activity log (what was done to hosts), the exception log (issues that
+someone accepted) and the audit log (changes to Majakka, and sign-ins).
 
 They are stored apart and shown together. The audit log is only for
 administrators: it shows usernames, addresses and failed sign-ins.
@@ -16,8 +16,15 @@ from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
 from majakka.core.auth.models import Principal, Role
-from majakka.core.db import ActivityRecord, AuditRecord
-from majakka.core.logbook import ACTIVITY_ACTIONS, AUDIT_ACTIONS, ActivityLog, AuditLog
+from majakka.core.db import ActivityRecord, AuditRecord, ExceptionRecord
+from majakka.core.logbook import (
+    ACTIVITY_ACTIONS,
+    AUDIT_ACTIONS,
+    EXCEPTION_ACTIONS,
+    ActivityLog,
+    AuditLog,
+    ExceptionLog,
+)
 from majakka.core.runtime import Runtime
 from majakka.web import render
 from majakka.web.security import require_page
@@ -26,7 +33,7 @@ router = APIRouter(include_in_schema=False)
 Reader = Annotated[Principal, Depends(require_page(Role.READ_ONLY))]
 
 PAGE_SIZE = 100
-ACTIVITY, AUDIT = "activity", "audit"
+ACTIVITY, EXCEPTIONS, AUDIT = "activity", "exceptions", "audit"
 
 
 def _rt(request: Request) -> Runtime:
@@ -35,7 +42,10 @@ def _rt(request: Request) -> Runtime:
 
 def _plugin_actions(rt: Runtime) -> dict[str, str]:
     manifests = [p.instance.manifest for p in rt.plugins.plugins.values()]
-    return {m.log_name(a.short_name): a.name for m in manifests for a in m.actions}
+    return {
+        **{m.log_name(a): text for m in manifests for a, text in EXCEPTION_ACTIONS.items()},
+        **{m.log_name(a.short_name): a.name for m in manifests for a in m.actions},
+    }
 
 
 # The actions whose subject is not a host, and what it is.
@@ -52,7 +62,7 @@ class About:
     detail: dict[str, Any]  # the rest
 
 
-def _about(entry: ActivityRecord | AuditRecord, names: dict[str, str]) -> About:
+def _about(entry: ActivityRecord | AuditRecord | ExceptionRecord, names: dict[str, str]) -> About:
     detail = dict(entry.detail)
     if isinstance(entry, AuditRecord):
         return About(entry.subject, None, None, detail)
@@ -80,18 +90,26 @@ async def logs(
     q: str = "",
     host: str = "",
     activity_before: int | None = None,
+    exceptions_before: int | None = None,
     audit_before: int | None = None,
 ) -> Response:
-    """``log``: which of the two to show, or none for both. ``..._before``: the entry of that log
+    """``log``: which of them to show, or none for all. ``..._before``: the entry of that log
     to go on from, as each has its own ids."""
     rt, q = _rt(request), q.strip()
-    books: dict[str, ActivityLog | AuditLog] = {ACTIVITY: rt.activity}
+    books: dict[str, ActivityLog | AuditLog | ExceptionLog] = {
+        ACTIVITY: rt.activity,
+        EXCEPTIONS: rt.exceptions,
+    }
     if principal.can_administer():
         books[AUDIT] = rt.audit
     chosen = [name for name in books if name in (log or [])]
-    # Only the activity log knows about hosts.
-    shown = [ACTIVITY] if host else chosen or list(books)
-    before = {ACTIVITY: activity_before, AUDIT: audit_before}
+    # The audit log does not know about hosts.
+    shown = [ACTIVITY, EXCEPTIONS] if host else chosen or list(books)
+    before = {
+        ACTIVITY: activity_before,
+        EXCEPTIONS: exceptions_before,
+        AUDIT: audit_before,
+    }
     # One extra entry tells whether there is another page.
     query: dict[str, Any] = {"limit": PAGE_SIZE + 1, "area": area, "search": q}
     found: list[list[tuple[str, Any]]] = []
@@ -99,6 +117,10 @@ async def logs(
         where = ActivityRecord.host_id == host if host else None
         entries = await rt.activity.entries(**query, before=activity_before, where=where)
         found.append([(ACTIVITY, e) for e in entries])
+    if EXCEPTIONS in shown:
+        where = ExceptionRecord.host_id == host if host else None
+        accepted = await rt.exceptions.entries(**query, before=exceptions_before, where=where)
+        found.append([(EXCEPTIONS, e) for e in accepted])
     if AUDIT in shown:
         found.append([(AUDIT, e) for e in await rt.audit.entries(**query, before=audit_before)])
     merged = list(heapq.merge(*found, key=lambda e: e[1].at, reverse=True))

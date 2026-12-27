@@ -567,6 +567,16 @@ def addresses(
             ]
         )
     ping = ["Ping", "Last reply"] if pings.enabled else []
+    switches = [
+        Button(action="ping_on", label="Ping the selected", icon="power", on=True, params=here),
+        Button(
+            action="ping_off",
+            label="Don't ping the selected",
+            icon="power",
+            on=False,
+            params=here,
+        ),
+    ]
     table = Table(
         columns=[
             *("Address", "Name", "Client ID", "Type", "Status", *ping, "Expires"),
@@ -579,13 +589,14 @@ def addresses(
         search=True,
         page_size=PAGE,
         select=[
+            *(switches if pings.enabled and scope_on else []),
             Button(
                 action="remove_addresses",
                 label="Remove",
                 danger=True,
                 confirm=f"Remove these leases and reservations from {scope.id} on {where}?",
                 params=here,
-            )
+            ),
         ],
         empty="No addresses of this kind."
         if kinds and scope.addresses

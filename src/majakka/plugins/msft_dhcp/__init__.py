@@ -136,7 +136,7 @@ class MsftDhcpPlugin(Plugin):
         # A folder with a clock on a network, like that of the DHCP console of Windows.
         icon='<path d="M11 3.5h3.5L16 5h5v10H11zM11 7.5h10M16 15v4.5M3 19.5h18M5 19.5v2.5'
         'M19 19.5v2.5"/><circle cx="6.5" cy="8" r="4.5"/><path d="M6.5 5.5V8l1.7 1.3"/>',
-        version="0.1.8",
+        version="0.1.9",
         author="Majakka contributors",
         capabilities=[Capability.DHCP],
         source_url="https://github.com/jburanen/majakka/tree/main/src/majakka/plugins/msft_dhcp",
@@ -1036,13 +1036,19 @@ class MsftDhcpPlugin(Plugin):
         if panel_id == "scopes":
             await self._set_ping(server.host.id, on, scopes=[scope.id])
             return ActionResult(message=f"Addresses in {scope.id} {state}.")
-        a = self._address(params.get("address"), scope)
-        if not a.active:
+        chosen = self._chosen(params, scope)
+        found = [a.address for a in chosen if a.active]
+        if not found:
             raise ValueError("Only addresses in use are pinged.")
         if not self._scope_on(server.host, scope):
             raise ValueError(f"Pings are off for {scope.id}.")
-        await self._set_ping(server.host.id, on, addresses=[a.address])
-        return ActionResult(message=f"{a.address} {state}.")
+        await self._set_ping(server.host.id, on, addresses=found)
+        if "selected" not in params:
+            return ActionResult(message=f"{found[0]} {state}.")
+        text = f"{pages.count(len(found), 'address', 'addresses')} {state}."
+        if left := len(chosen) - len(found):
+            text += f" {left} of the selected {'is' if left == 1 else 'are'} not in use."
+        return ActionResult(message=text)
 
 
 def _is_called(server: pages.Server, name: str) -> bool:

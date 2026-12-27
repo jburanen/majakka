@@ -68,6 +68,19 @@ async def test_only_who_can_see_a_toast_hears_of_it() -> None:
         assert await hers.wait(1) == await his.wait(1) == [Change(Topic.TOASTS)]
 
 
+async def test_pages_hear_that_a_plugin_is_done(client: TestClient) -> None:
+    jobs = client.app.state.runtime.jobs  # type: ignore[attr-defined]
+    done: list[str] = []
+    jobs.on_work_done = done.append
+    with jobs._work("apt"), jobs._work("apt"):
+        pass
+    assert done == ["apt"]  # once, after the last of its actions
+    live = LiveUpdates(EventBus())
+    with live.listen(_user("ann")) as listener:
+        live.plugin_done("apt")
+        assert await listener.wait(1) == [Change(Topic.PLUGIN, "apt")]
+
+
 def test_a_job_and_a_toast_reach_the_stream(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
