@@ -83,7 +83,7 @@ class ResticPlugin(Plugin):
         short_name="restic",
         long_name="Restic",
         icon=_ICON,
-        version="0.1.5",
+        version="0.1.6",
         author="Majakka contributors",
         capabilities=[Capability.BACKUP],
         source_url="https://github.com/jburanen/majakka/tree/main/src/majakka/plugins/restic",
@@ -202,7 +202,7 @@ class ResticPlugin(Plugin):
             ),
             PanelSpec(
                 id="host_sizes",
-                title="Size by host",
+                title="Backup size by host",
                 description="How much the snapshots of each host take in the repository.",
                 min_width=240,
                 width=4,
@@ -275,7 +275,7 @@ class ResticPlugin(Plugin):
             ),
             PanelSpec(
                 id="sizes",
-                title="Size by path",
+                title="Backup size by path",
                 description="How much the snapshots of each path of a host take in the repository.",
                 min_width=240,
                 width=4,
