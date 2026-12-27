@@ -10,6 +10,12 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.3.14] - 2026-12-27
+
+- **[modular:docker]** The question before versions change shows the **real version** behind a tag of a registry image,
+  such as `latest (1.31.10)` to `latest (1.31.11)`, if its publisher put it in the image. Otherwise it shows the
+  digest, as before.
+
 ## [0.3.13] - 2026-12-27
 
 - **[modular:docker]** Compose projects that **build their images** are detected by `build` in their file, or set with
