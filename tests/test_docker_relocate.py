@@ -19,7 +19,7 @@ from majakka.core.transport.base import CommandResult
 from majakka.plugins.docker import relocate
 from majakka.plugins.docker.compose import ComposeError
 from majakka.plugins.docker.state import HostSettings, HostState, Project
-from test_docker import WHERE, FakeDocker, _panel, _plugin, _press, _settle, _t1
+from test_docker import WHERE, FakeDocker, _panel, _plugin, _press, _press_once, _settle, _t1
 from test_docker import docker as docker
 from test_docker import no_registry as no_registry
 
@@ -186,12 +186,12 @@ def test_the_button_moves_it(client: TestClient, moving: Any) -> None:
     from test_docker import _open_project
 
     _open_project(client)
+    note = "Not in the preferred project folder, /srv/stacks"
+    assert note in _panel(client, "projects")
     page = _panel(client, "project", **WHERE)
-    assert (
-        "Move to /srv/stacks/" in page
-        and 'value="web"' in page
-        and "It stops while it is moved" in page
-    )
+    assert "Move to /srv/stacks/" in page and 'value="web"' in page
+    ask = _press_once(client, "project", "relocate", **WHERE, folder="web")["ask"]
+    assert "It stops while it is moved" in ask["text"] and ask["changes"]  # as the file now says
     body = _press(client, "project", "relocate", **WHERE, folder="../x")
     assert not body["ok"]
     body = _press(client, "project", "relocate", **WHERE, folder="web")
@@ -201,6 +201,7 @@ def test_the_button_moves_it(client: TestClient, moving: Any) -> None:
     _settle(client)
     _open_project(client)
     assert "Move to" not in _panel(client, "project", **WHERE)
+    assert "Not in the preferred" not in _panel(client, "projects")
 
 
 def test_it_goes_back_when_something_fails(moving: Any) -> None:
@@ -275,3 +276,11 @@ def test_the_scripts(tmp_path: Path, copied: bool) -> None:
     assert _sh(relocate.check_command("/proc", b + "2")).stdout == "@@mount\n"
     assert _sh(relocate.check_command("/", b + "2")).stdout in ("@@mount\n", "@@inner\n")
     assert _sh(relocate.check_command("/root", b + "2")).stdout in ("@@home\n", "@@missing\n")
+
+
+def test_the_type_of_a_project_moves_with_it(client: TestClient, moving: Any) -> None:
+    assert _press(client, "project", "project_type", **WHERE, type="build")["ok"]
+    result, _ = moving()
+    assert result.ok
+    kinds = client.portal.call(_plugin(client)._kinds)  # type: ignore[union-attr]
+    assert kinds == {"t1": {f"{NEW}/compose.yaml": "build"}}

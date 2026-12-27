@@ -122,14 +122,14 @@ items are complete. Until then, changes are released as 0.3.x.
 
 ### v0.4: Core Plugins
 
-- 🚧 | core | Plugins advertising backup capability should offer enrichment to indicate that host has a backup regime in place and make invoking that backup a task available to future workflows
 - 📋 | core | Nginx: Manage sites, Lets Encrypt cert creation, ip-based and basic auth access lists.
 - 📋 | core | Oxidized: List and manage nodes and templates, show last success/fail per node, reload list, fetch/display/diff revisions
-- 📋 | core | In any instance where a schedule is being input in crontab format, once focus is removed from the input box, add hint text in theme color below it with a human-readable format of the cron schedule as input
 
 ### v0.5: Workflows and Initial Beta
 
 - 📋 | core | Workflows: implement workflow concept with input data and visual flow design, triggers, and scheduled/recurring flows
+- 📋 | core | Workflows: a step that backs up a host with whichever plugin can, without naming the plugin
+- 📋 | core | Workflows: backups before updates also with plugins that back up the host itself, such as Restic, and not only with snapshots of virtual machines
 - 📋 | core | Agentic independent code security review
 - 📋 | core | Update hint text throughout project
 - 📋 | core | Add optional interface style with capabilities in the sidebar and applicable plugins as tabs on the top

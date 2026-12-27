@@ -583,8 +583,8 @@ class DashboardService:
         except PanelError:
             await self._activity.record(label, success=False, detail={"panel": panel.spec.title})
             raise
-        if result.job_id:
-            return result  # the job has its own entries, with the hosts
+        if result.job_id or result.ask:
+            return result  # the job has its own entries, with the hosts; a question did nothing
         # Values stay out of the log: core can't know whether one is sensitive.
         detail: dict[str, Any] = {"panel": panel.spec.title}
         if params:

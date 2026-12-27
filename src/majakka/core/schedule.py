@@ -64,6 +64,32 @@ def check_cron(value: str) -> str:
     return cron
 
 
+NICKNAMES = {
+    "@hourly": "0 * * * *",
+    "@daily": "0 0 * * *",
+    "@midnight": "0 0 * * *",
+    "@weekly": "0 0 * * 0",
+    "@monthly": "0 0 1 * *",
+    "@yearly": "0 0 1 1 *",
+    "@annually": "0 0 1 1 *",
+}
+
+
+def explain_cron(value: str) -> str:
+    """A crontab expression in words, such as "At 01:00 every day". Raises ValueError if it is
+    none. It may still run too often for Majakka, see check_cron()."""
+    cron = " ".join(value.split())
+    if cron == "@reboot":
+        return "When the host starts"
+    cron = NICKNAMES.get(cron, cron)
+    if len(cron.split()) != 5:
+        raise ValueError("Enter a schedule with five fields, such as 0 1 * * *.")
+    try:
+        return str(CronSim(cron, datetime.now(UTC)).explain())
+    except CronSimError as exc:
+        raise ValueError(f"This schedule is not valid: {exc}.") from exc
+
+
 def next_run(cron: str, zone: str, after: datetime) -> datetime:
     return next(CronSim(cron, after.astimezone(ZoneInfo(zone)))).astimezone(UTC)
 

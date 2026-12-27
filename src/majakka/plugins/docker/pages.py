@@ -27,6 +27,7 @@ from majakka.core.plugins import (
     Links,
     Node,
     PanelContent,
+    Question,
     Series,
     Stat,
     Stats,
@@ -35,12 +36,22 @@ from majakka.core.plugins import (
     chosen_keys,
 )
 
-from . import daemon
+from . import daemon, relocate
+from .changes import Changes
 from .compose import RESTART, split_image
 from .cves import HostScan, ImageScan, Severity, Vulnerability
 from .envfile import EnvFile, interpolate, is_secret, mask_secrets, masked
 from .lint import Finding, Level
-from .state import Container, HostSettings, HostState, Project, ProjectView, differences
+from .state import (
+    BUILD,
+    RELEASE,
+    Container,
+    HostSettings,
+    HostState,
+    Project,
+    ProjectView,
+    differences,
+)
 
 OTHER = "_other"  # the choice of a tag that is not in the list
 DOTENV = ".env"
@@ -143,6 +154,7 @@ def host_scans(
             label="When to scan",
             default=settings.schedule,
             placeholder="0 1 * * 0",
+            cron=True,
             max_length=100,
             help="As in crontab: minute hour day month weekday, in the time zone "
             f"{zone}. 0 1 * * 0 is Sundays at 01:00.",
@@ -485,9 +497,6 @@ def _host_buttons(host: Host, state: HostState | None) -> list[Button | str]:
             label=UPDATE,
             icon="upgrade",
             params={"host": host.id},
-            confirm=f"Pull new images on {host.name} for the running projects and containers, and "
-            "recreate the containers of those projects whose image changed? Containers outside "
-            "projects get the new image only when they are created again.",
         ),
     ]
 
@@ -839,9 +848,15 @@ def _running_services(project: Project, state: HostState) -> tuple[str, str]:
 
 
 def projects(
-    known: Known, errors: dict[str, str], view: dict[str, str], scans: Scans | None = None
+    known: Known,
+    errors: dict[str, str],
+    view: dict[str, str],
+    scans: Scans | None = None,
+    settings: dict[str, HostSettings] | None = None,
 ) -> PanelContent:
-    scans = scans or {}
+    """``settings``: of each host, by its id, to say which projects are not in the folder that
+    is preferred there."""
+    scans, settings = scans or {}, settings or {}
     show_running = view.get("running", "true") != "false"  # at first, only those that run
     chosen = view.get(PROJECT, ALL)
     show_stopped = view.get("stopped", "false") == "true"
@@ -859,6 +874,8 @@ def projects(
             if not (show_running if running else show_stopped):
                 continue
             derived = bool(p.name) and not p.named and not p.error
+            of_host = settings.get(host.id, HostSettings())
+            elsewhere = bool(relocate.destination(p, of_host))
             below, below_more = ("", "") if p.error else _running_services(p, state)
             rows.append(
                 [
@@ -878,6 +895,9 @@ def projects(
                     # containers of the project, and a second click all of them again.
                     Cell(
                         text=p.directory,
+                        info=f"Not in the preferred project folder, {of_host.preferred}"[:200]
+                        if elsewhere
+                        else "",
                         muted=True,
                         filter=PROJECT,
                         value=ALL if key == chosen else key,
@@ -892,20 +912,8 @@ def projects(
                         params=params,
                         confirm=f"Stop and remove the containers of {p.title}?" if running else "",
                     ),
-                    Button(
-                        action="restart",
-                        label="Restart (down, then up -d), as the compose file now says",
-                        icon="restart",
-                        params=params,
-                        confirm=f"Restart {p.title}? Its containers are removed and created again.",
-                    ),
-                    Button(
-                        action="pull",
-                        label="Pull new images and recreate what changed",
-                        icon="upgrade",
-                        params=params,
-                        confirm=f"Pull the images of {p.title} and recreate its containers?",
-                    ),
+                    Button(action="restart", label=RESTART_UP, icon="restart", params=params),
+                    Button(action="pull", label=PULL, icon="upgrade", params=params),
                     scan_button(host, p),
                 ]
             )
@@ -953,6 +961,64 @@ def projects(
     return PanelContent(blocks=blocks)
 
 
+# ------------------------------------------------------------------ starting a project
+RESTART_UP = "Restart (down, then up -d), as the compose file now says"
+PULL = "Pull new images and recreate what changed"
+FORCE = "Force recreate (--force-recreate)"
+FORCE_HELP = "Create all containers again, also those whose configuration and image did not change."
+
+
+def question(
+    action: str, host: Host, projects: list[tuple[Project, Changes]], text: str = ""
+) -> Question | None:
+    """Asked before an action creates containers again: which versions change, and for a project
+    that builds its images, whether to force recreate. None: there is nothing to ask."""
+    many = action == "update"
+    changes = [
+        c.model_copy(update={"name": f"{p.title} / {c.name}"}) if many else c
+        for p, found in projects
+        for c in found.found
+    ]
+    notes = []
+    for p, found in projects:
+        of = f"{p.title}: " if many else ""
+        if found.error:
+            notes.append(f"{of}The versions could not be compared: {found.error}")
+        if found.unknown:
+            notes.append(
+                f"{of}The registry did not say if there is a newer image for "
+                f"{', '.join(found.unknown)}."
+            )
+    built = not many and any(p.built for p, _ in projects)
+    if action == "up" and not changes and not notes and not built:
+        return None
+    if not text:
+        title = projects[0][0].title if projects else ""
+        text = {
+            "up": f"Build the images of {title} and start it?" if built else f"Start {title}?",
+            "restart": f"Restart {title}? Its containers are removed and created again."
+            + (" Its images are built again." if built else ""),
+            "pull": f"Pull and build the images of {title}, and recreate its containers?"
+            if built
+            else f"Pull the images of {title} and recreate its containers?",
+            "update": f"Pull new images on {host.name} for the running projects and containers, "
+            "and recreate the containers of those projects whose image changed? Containers "
+            "outside projects get the new image only when they are created again.",
+        }[action]
+    if changes:
+        text += "\n\nThese versions change:"
+    elif not notes and any(found.deployed for _, found in projects):
+        text += "\n\nNo version changes."
+    force = InputField(name="force_recreate", label=FORCE, type=FieldType.BOOL, help=FORCE_HELP)
+    return Question(
+        text=text,
+        columns=("Service", "Version"),
+        changes=changes,
+        note=" ".join(notes),
+        options=[force] if built and action != "relocate" else [],
+    )
+
+
 # ------------------------------------------------------------------ the page of a project
 def summary(
     host: Host, project: Project, view: ProjectView, state: HostState, move_to: str = ""
@@ -960,23 +1026,15 @@ def summary(
     """Its buttons in a row, and its name. ``move_to``: the folder it should be in, if it is not.
     How much of it runs, and its CVEs, are widgets in the title bar of the page."""
     params = {"host": host.id, "path": project.path}
-    up_label = f"{START}, and recreate what changed"
     buttons = [
-        Button(action="up", label=up_label, icon="run", params=params),
         Button(
-            action="restart",
-            label="Restart (down, then up -d), as the compose file now says",
-            icon="restart",
+            action="up",
+            label=f"{START}, and recreate what changed",
+            icon="run",
             params=params,
-            confirm=f"Restart {project.title}? Its containers are removed and created again.",
         ),
-        Button(
-            action="pull",
-            label="Pull new images and recreate what changed",
-            icon="upgrade",
-            params=params,
-            confirm=f"Pull the images of {project.title} and recreate its containers?",
-        ),
+        Button(action="restart", label=RESTART_UP, icon="restart", params=params),
+        Button(action="pull", label=PULL, icon="upgrade", params=params),
         Button(
             action="down",
             label="Stop and remove the containers (down)",
@@ -1000,8 +1058,8 @@ def summary(
         blocks.append(Text(text=view.error, status=CRITICAL))
     if view.config_error:
         blocks.append(Text(text=f"docker compose config: {view.config_error}", status=WARNING))
+    blocks.append(Divider())
     if view.compose:
-        blocks.append(Divider())
         # The name, with Update beside it.
         blocks.append(
             Form(
@@ -1027,10 +1085,31 @@ def summary(
             blocks.append(
                 Text(text="Set a project name - it will be added to the compose file.", hint=True)
             )
+    found = "builds its images" if project.builds else "released images"
+    blocks.append(
+        Form(
+            instant=True,
+            fields=[
+                InputField(
+                    name="type",
+                    label="Project type",
+                    type=FieldType.SELECT,
+                    choices={
+                        "": f"Detect ({found})",
+                        BUILD: "Builds its images",
+                        RELEASE: "Released images",
+                    },
+                    default=project.kind,
+                    narrow=True,
+                    help="One that builds its images always starts with --build, and asks whether "
+                    "to force recreate. Detect looks for build in the compose file.",
+                )
+            ],
+            button=Button(action="project_type", label="Save", params=params),
+        )
+    )
     if move_to:
         into, _, folder = move_to.rpartition("/")
-        runs = any(c.running for c in state.containers_of(project))
-        stops = " It stops while it is moved, and starts again after that." if runs else ""
         blocks += [
             Divider(),
             Form(
@@ -1049,9 +1128,6 @@ def summary(
                     label="Move",
                     primary=True,
                     params=params,
-                    confirm=f"Move {project.title} from {project.directory} into {into}, with "
-                    f"everything in its folder?{stops} Workflows and scripts that name the old "
-                    "folder need the new one.",
                 ),
             ),
         ]

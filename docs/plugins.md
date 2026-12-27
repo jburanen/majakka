@@ -278,7 +278,7 @@ A plugin cannot add others, or choose names of its own: one that is needed for m
 | `security.medium` | `SECURITY_MEDIUM` | The same, from 4 to 6.9 |
 | `security.low` | `SECURITY_LOW` | The same, below 4 |
 | `security.unknown` | `SECURITY_UNKNOWN` | Security updates without a score: the update is labeled as security, but no CVE or score is known |
-| `backups` | `BACKUPS` | Backups of the host that run on a schedule: 0 if it has none. Only for plugins with the capability `backup`. Since plugin API 8.7 |
+| `backups` | `BACKUPS` | Backups of the host that run on a schedule: 0 if it has none. Only for plugins with the capability `backup`. Since plugin API 8.7. Of virtual machines: see [Backups of hosts](#backups-of-hosts) |
 
 Count an update once: as security if it is labeled so or resolves a CVE, under the score of the worst CVE it resolves.
 So the security points add up to the security updates, and are part of `updates`. `DATA_POINTS` has these meanings as
@@ -386,9 +386,23 @@ actions = [
 ]
 ```
 
-A plugin with `backs_up` and without the capability `backup` does not load. A plugin whose backups are of something else,
-such as the virtual machines on its hosts, leaves them out: see [Backups before updates](#backups-before-updates).
+A plugin with `backs_up` and without the capability `backup` does not load.
 The [Restic plugin](../src/majakka/plugins/restic/README.md) does both.
+
+**Backups of virtual machines:** a plugin whose backups or snapshots are of the items on its hosts does not report them for
+its own hosts. It says for each [linked item](#linked-items) how many of them run on a schedule (since plugin API 8.10), and
+has `DataPoint.BACKUPS` in `enriches`:
+
+```python
+LinkedItem(
+    id="101", kind="virtual machine", name="db", names=("db",), addresses=("192.0.2.7",), backups=1
+)
+```
+
+Core finds the host that the item is, and adds them to its backups, although the plugin does not use that host. `0` means
+that there is none, for which the Hosts page warns. Leave out `backups`, or give `None`, if it is not known. Do not
+count those that are turned off. The [Proxmox VE plugin](../src/majakka/plugins/proxmox/README.md) does this. To make one
+before updates, see [Backups before updates](#backups-before-updates).
 
 ### Keeping data about hosts up to date
 
@@ -757,7 +771,8 @@ panels = [
         height=4,  # size when added: columns out of 12, and rows. Halves and thirds such as 2.5 or 2.3333 work too
         # fit=True: shrink to the content, until a user chooses another size
         # fit="height" or "window": see "Heights that adapt"
-        # hide_tools=True (since 7.22): the row with the search of its tables is hidden at first
+        # hide_tools=True (since 7.22): the row with the search of its tables is hidden at first,
+        # and comes back when a user selects a row, as the buttons for the selected rows are in it
         refresh_seconds=60,  # optional: reload while the dashboard is open
         actions=["rescan"],  # what its buttons can trigger, from the manifest's actions
         kind="ring",  # its icon among the panels to add: ring, chart, table, glance, form, text, diagram or diff
@@ -1004,6 +1019,15 @@ small text after the buttons, `Form(stacked=True)` puts each field below the one
 
 **Since plugin API 8.9:** `Group(collapsible=True)` is closed until the user clicks its title, or open at first with
 `open=True`. Use it for settings that are seldom needed.
+
+**Schedules** (since plugin API 8.10): `InputField(cron=True)` in a form is for a schedule in crontab format. When the user
+leaves the field, it is shown in words below it. Every field for such a schedule should have it.
+
+**Asking first, with what changes** (since plugin API 8.10): `Button.confirm` is a fixed question. If the question depends
+on what is there now, leave it out, and return `ActionResult(message=..., ask=Question(...))` from `panel_action()` without
+doing anything. `Question(text=..., changes=[Change(name=..., before=..., after=...)], options=[...])` shows a table of what
+changes, with an arrow to the new version, and checkboxes (`FieldType.BOOL`). If the user goes on, `panel_action()` is called
+again with the same `params`, the checkboxes as `"true"` or `"false"`, and `confirmed` as `"true"`. It has 30 seconds each time.
 
 **After a job:** when the actions of a plugin that ran in a job have ended, all of its panels on open pages load again.
 

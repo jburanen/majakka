@@ -613,6 +613,12 @@ def _panel(client: TestClient, panel: str, **view: str) -> str:
 
 
 def _press(client: TestClient, panel: str, action: str, **params: str) -> dict[str, Any]:
+    """Press a button, and go on if it asks first, as its dialog does."""
+    body = _press_once(client, panel, action, **params)
+    return _press_once(client, panel, action, **params, confirmed="true") if "ask" in body else body
+
+
+def _press_once(client: TestClient, panel: str, action: str, **params: str) -> dict[str, Any]:
     data = {"csrf": csrf_from(client, "/hosts"), "params": json.dumps(params)}
     r: Response = client.post(f"/dashboard/panels/docker/{panel}/actions/{action}", data=data)
     assert r.status_code == 200, r.text
@@ -1460,3 +1466,96 @@ def test_images_built_here_are_those_of_services_with_build() -> None:
     assert project.builds == [] and not DockerPlugin._built(state, "nginx:1.25")
     describe(project, WEB.replace("image: nginx:1.25", "image: nginx:1.25\n    build: ."))
     assert project.builds == ["web"] and DockerPlugin._built(state, "nginx:1.25")
+
+
+def _ran(client: TestClient, docker: FakeDocker, action: str, **more: str) -> str:
+    docker.ran.clear()
+    assert _press(client, "project", action, **WHERE, **more)["ok"]
+    _settle(client)
+    return "\n".join(docker.ran)
+
+
+def test_projects_that_build_their_images(client: TestClient, docker: FakeDocker) -> None:
+    def ran(action: str, **more: str) -> str:
+        return _ran(client, docker, action, **more)
+
+    def read() -> None:
+        assert client.portal.call(_plugin(client).run_action, "read", _t1(client), {}).ok  # type: ignore[union-attr]
+
+    def options(action: str) -> list[str]:
+        ask = _press_once(client, "project", action, **WHERE)["ask"]
+        return [o["name"] for o in ask["options"]]
+
+    path = WHERE["path"]
+    _open_project(client)
+    assert "Detect (released images)" in _panel(client, "project", **WHERE)
+    assert options("restart") == []
+    assert "--build" not in ran("up") and "--force-recreate" not in ran("restart")
+    # Detected from the file.
+    docker.files[path] = docker.files[path].replace("image: nginx:1.25", "build: .\n    image: x")
+    read()
+    _open_project(client)
+    assert "Detect (builds its images)" in _panel(client, "project", **WHERE)
+    for action in ("up", "restart", "pull"):
+        assert options(action) == ["force_recreate"]
+    assert "-p web up -d --build 2>&1" in ran("up", force_recreate="false")
+    assert "up -d --build --force-recreate" in ran("up", force_recreate="true")
+    assert "yaml up -d --build --force-recreate" in ran("restart", force_recreate="true")
+    pulled = ran("pull", force_recreate="true")
+    assert "-p web pull --ignore-buildable && " in pulled
+    assert "up -d --build --force-recreate" in pulled
+    assert "force" not in ran("down", force_recreate="true")
+    docker.ran.clear()
+    assert _press(client, "hosts", "update", host="t1")["ok"]
+    _settle(client)
+    assert "up -d --build 2>&1" in "\n".join(docker.ran)
+    # What the user says goes before what the file says, also after it is read again.
+    assert _press(client, "project", "project_type", **WHERE, type="release")["ok"]
+    read()
+    assert "--build" not in ran("up")
+    assert not _press(client, "project", "project_type", **WHERE, type="x")["ok"]
+    assert _press(client, "project", "project_type", **WHERE, type="")["ok"]
+    assert "--build" in ran("up")
+
+
+def test_version_changes_are_confirmed_first(
+    client: TestClient, docker: FakeDocker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def changes(panel: str, action: str, **where: str) -> tuple[dict[str, tuple[str, str]], str]:
+        docker.ran.clear()
+        body = _press_once(client, panel, action, **where)
+        assert body["ok"] and "toast" not in body
+        _settle(client)
+        assert not any(" up -d" in c or " pull" in c or " down" in c for c in docker.ran)
+        ask = body["ask"]
+        return {c["name"]: (c["before"], c["after"]) for c in ask["changes"]}, ask["note"]
+
+    # The file now says 1.27, and postgres has a newer image on the host already.
+    for panel, action in (("project", "restart"), ("projects", "up"), ("project", "pull")):
+        found, note = changes(panel, action, **WHERE)
+        assert found["web"] == ("1.25", "1.27")
+        assert found["db"][0].startswith("latest") and "newer image" in found["db"][1]
+        assert note == ""
+    found, _ = changes("hosts", "update", host="t1")
+    assert found["web / web"] == ("1.25", "1.27")
+
+    # The same tag, but the registry has another image, or does not say.
+    monkeypatch.setitem(CONFIG["services"]["web"], "image", "nginx:1.25")
+    found, note = changes("project", "pull", **WHERE)
+    assert "web" not in found and "newer image for web" in note
+    other = "sha256:" + "9" * 64
+
+    async def digest(_open: Any, image: str) -> str:
+        return other if image.startswith("nginx") else POSTGRES_DIGEST
+
+    monkeypatch.setattr(registry, "digest", digest)
+    found, note = changes("project", "pull", **WHERE)
+    mine = NGINX_DIGEST.removeprefix("sha256:")[:12]
+    assert found["web"] == (f"1.25 ({mine})", f"1.25 ({'9' * 12})") and note == ""
+    assert "web" not in changes("project", "restart", **WHERE)[0]  # it does not pull
+    # Nothing changes: start does not ask, and the others say so.
+    monkeypatch.delitem(CONFIG["services"], "db")
+    assert "toast" in _press_once(client, "project", "up", **WHERE)
+    ask = _press_once(client, "project", "restart", **WHERE)["ask"]
+    assert ask["changes"] == [] and "No version changes." in ask["text"]
+    _settle(client)

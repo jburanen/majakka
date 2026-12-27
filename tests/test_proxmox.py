@@ -91,6 +91,7 @@ class Pve:
         self.privileges = {"Sys.Audit", "SDN.Audit", "VM.Config.CDROM", "VM.GuestAgent.Audit"}
         self.snapshots: dict[int, list[str]] = {101: ["mine", "majakka-manual-20200101-000000"]}
         self.no_snapshots: set[int] = set()
+        self.jobs: list[dict[str, Any]] | None = None  # backup jobs, each with its "guests"
         self.form: dict[str, str] = {}  # what the last request sent
         self.images = [
             {"volid": "local:iso/debian-13.iso", "size": 700 * 1024**2, "format": "iso"},
@@ -222,6 +223,15 @@ class Pve:
             fixed[f"{node}/network"] = [i for i in networks if i["type"] != "bridge"]
         if method == "GET" and path in fixed:
             return 200, "OK", fixed[path]
+        if path == "/api2/json/cluster/backup" and self.jobs is not None:
+            return 200, "OK", [{k: v for k, v in j.items() if k != "guests"} for j in self.jobs]
+        if m := re.fullmatch(r"/api2/json/cluster/backup/([^/]+)/included_volumes", path):
+            job = next(j for j in self.jobs or [] if j["id"] == urllib.parse.unquote(m[1]))
+            guests = [
+                {"id": i, "type": "qemu", "children": [{"id": "scsi0", "included": disk}]}
+                for i, disk in job["guests"].items()
+            ]
+            return 200, "OK", {"id": "root", "children": guests}
         for kind in ("qemu", "lxc"):
             if path == f"{node}/{kind}":
                 found = [{"vmid": i, **g} for i, g in self.guests.items() if g["kind"] == kind]
@@ -1207,3 +1217,45 @@ def _strings(value: Any) -> list[str]:
     if isinstance(value, dict):
         return [s for v in value.values() for s in _strings(v)]
     return [value] if isinstance(value, str) else []
+
+
+def test_backup_jobs_count_for_the_hosts_that_guests_are(client: TestClient, pve: Pve) -> None:
+    rt = _rt(client)
+    _add(client, pve)
+    # Guest 101 by the address its agent says, and 102 by name. The plugin does not use them.
+    for name, address in (("shop", "192.0.2.21"), ("db", "192.0.2.22")):
+        _add(
+            client,
+            pve,
+            name=name,
+            address=address,
+            os_type="linux",
+            settings={"username": "majakka", "auth": "password", "password": "pw"},
+        )
+
+    def backups() -> list[int | None]:
+        assert _run(
+            client,
+            "list",
+        ).ok
+        _plugin(client)._states["pve1"].setups_at = None  # read all of it the next time
+        _call(client, rt.host_data.look)
+        hosts = [rt.inventory.get(i) for i in ("shop", "db", "pve1")]
+        return [h.facts.get("data", {}).get("backups") if h else None for h in hosts]
+
+    assert backups() == [None, None, None]  # the jobs could not be read: nothing is known
+    pve.jobs = [
+        {"id": "backup-1", "guests": {101: 1, 103: 1}},
+        {"id": "old:1", "enabled": "1", "guests": {101: 1, 102: 0}},  # none of the disks of 102
+        {"id": "off", "enabled": 0, "guests": {102: 1}},
+    ]
+    assert backups() == [2, 0, None]
+    page = client.get("/hosts").text
+    assert "2 scheduled backups, from Proxmox VE." in page
+    assert "0 scheduled backups, from Proxmox VE." in page
+    shop = rt.inventory.get("shop")
+    assert shop and "proxmox" not in rt.host_use.plugins_for(shop)
+    assert "<code>backups</code>" in client.get("/hosts/shop/edit").text
+    # Turned off in the settings of the plugin.
+    _call(client, rt.host_data.save_used, "proxmox", True, set())
+    assert backups() == [None, None, None]

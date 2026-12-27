@@ -210,6 +210,10 @@ class Container(BaseModel):
         return bool(self.image_id)
 
 
+BUILD = "build"
+RELEASE = "release"
+
+
 class Project(BaseModel):
     path: str  # the first compose file: what Majakka changes
     files: list[str] = Field(default_factory=list)  # all, also overrides, for docker compose -f
@@ -220,6 +224,7 @@ class Project(BaseModel):
     services: list[str] = Field(default_factory=list)
     images: list[str] = Field(default_factory=list)
     builds: list[str] = Field(default_factory=list)  # the services built from a Dockerfile
+    kind: str = ""  # BUILD or RELEASE, if a user said so; empty: as its file says
     networks: int = 0  # that the services use
     volumes: int = 0  # defined at the top of the file
     error: str = ""  # why the file could not be read
@@ -231,6 +236,21 @@ class Project(BaseModel):
     @property
     def title(self) -> str:
         return self.name or self.docker_name or posixpath.basename(self.directory)
+
+    @property
+    def built(self) -> bool:
+        """Its images are built on the host, so that every start has to build them again."""
+        return self.kind == BUILD or (not self.kind and bool(self.builds))
+
+    def up_command(self, force: bool = False) -> str:
+        """The end of the docker compose command that starts it, always in the background."""
+        build = " --build" if self.built else ""
+        return f"up -d{build}{' --force-recreate' if force else ''}"
+
+    @property
+    def pull_command(self) -> str:
+        """Without the images that are built: a registry may not have them, which would fail."""
+        return "pull --ignore-buildable" if self.built else "pull"
 
     @property
     def run_name(self) -> str:

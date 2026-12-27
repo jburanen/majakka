@@ -255,6 +255,8 @@ async def panel_action(
         result = ActionResult(ok=False, message=f"This didn't work: {exc}", persistent=True)
     finally:
         backup_choice.reset(chosen)
+    if result.ask:
+        return JSONResponse({"ok": True, "ask": result.ask.model_dump(mode="json")})
     level = ToastLevel.SUCCESS if result.ok else ToastLevel.ERROR
     # For the user who pressed the button; a persistent one follows them to other pages.
     toast = rt.toasts.add(

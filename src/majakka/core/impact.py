@@ -29,6 +29,14 @@ class Known:
     depth: int
 
 
+@dataclass(frozen=True)
+class ItemBackups:
+    plugin_id: str
+    place: Host  # where the item runs, such as a hypervisor
+    host_id: str  # the host that the item is
+    count: int
+
+
 class ImpactService:
     def __init__(
         self,
@@ -76,6 +84,15 @@ class ImpactService:
             if place.id != host.id
             for k in await self.items(place, WAIT_LONG)
             if k.host and k.host.id == host.id
+        ]
+
+    async def backups(self) -> list[ItemBackups]:
+        """The backups of items that are hosts, as the plugins of the hosts they run on know."""
+        return [
+            ItemBackups(k.plugin_id, place, k.host.id, k.item.backups)
+            for place in self._hosts()
+            for k in await self.items(place, WAIT_LONG)
+            if k.host and k.item.backups is not None
         ]
 
     async def _addresses(

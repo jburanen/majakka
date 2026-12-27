@@ -1135,6 +1135,41 @@
     });
   }
 
+  // <input data-cron>: a schedule in crontab format. When the user leaves it, it is shown in words
+  // below it. On the document, because the fields in panels come and go.
+  const cronHint = (field) => {
+    const after = field.closest("label") ?? field;
+    return after.nextElementSibling?.matches(".cron-says") ? after.nextElementSibling : null;
+  };
+  const explainCron = async (field) => {
+    const cron = field.value.trim();
+    if (!cron) return cronHint(field)?.remove();
+    let said;
+    try {
+      const response = await fetch(`/schedule/explain?${new URLSearchParams({ cron })}`);
+      if (!response.ok || response.redirected) return;
+      said = await response.json();
+    } catch {
+      return; // only a hint
+    }
+    if (field.value.trim() !== cron || !field.isConnected) return; // changed meanwhile
+    let hint = cronHint(field);
+    if (!hint) {
+      hint = document.createElement("p");
+      hint.setAttribute("role", "status");
+      (field.closest("label") ?? field).after(hint);
+    }
+    hint.className = `help cron-says${said.ok ? "" : " invalid"}`;
+    hint.textContent = said.text;
+  };
+  window.majakka.explainCron = explainCron;
+  document.addEventListener("focusout", (e) => {
+    if (e.target instanceof Element && e.target.matches("input[data-cron]")) explainCron(e.target);
+  });
+  document.addEventListener("input", (e) => {
+    if (e.target instanceof Element && e.target.matches("input[data-cron]")) cronHint(e.target)?.remove();
+  });
+
   // <form data-confirm="question">
   for (const form of document.querySelectorAll("form[data-confirm]")) {
     form.addEventListener("submit", (e) => {

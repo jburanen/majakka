@@ -237,7 +237,6 @@ class Runtime:
         pings = PingMonitor(inventory, interval=lambda: system.ping_interval, events=events)
         host_use = HostUse(db, audit, plugins, inventory)
         impact = ImpactService(host_use.plugins_for, plugins.get, inventory.all)
-        inventory.on_change = pings.check_soon
         access = AccessMonitor(db, inventory, transports, activity)
         host_data = HostData(
             db,
@@ -249,6 +248,13 @@ class Runtime:
         )
         inventory.facts = partial(known_facts, access=access, pings=pings, data=host_data)
         inventory.on_deleted = host_data.forget
+        host_data.linked_backups = impact.backups
+
+        def hosts_changed() -> None:
+            pings.check_soon()
+            host_data.look_soon()
+
+        inventory.on_change = hosts_changed
         transports.observe = access.observe
         inventory.on_login_change = access.forget
         inventory.on_password_change = access.password_changed
@@ -277,7 +283,12 @@ class Runtime:
             settings.max_concurrency,
         )
         jobs.on_busy_change = live.busy_changed
-        jobs.on_work_done = live.plugin_done
+
+        def work_done(plugin_id: str) -> None:
+            live.plugin_done(plugin_id)
+            host_data.look_soon()
+
+        jobs.on_work_done = work_done
         system = SystemSettings(db, audit, settings)
         host_refresh = HostRefresh(system, access)
         system.on_reschedule = host_refresh.rescheduled
@@ -379,6 +390,7 @@ class Runtime:
         await self.host_data.load()
         await self.os_releases.load()
         await self.inventory.refresh()
+        self.host_data.start()
         self.audit.start()
         self.activity.start()
         self.exceptions.start()

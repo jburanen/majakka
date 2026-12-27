@@ -138,6 +138,20 @@ They run as jobs, and wait until Proxmox VE is done. All but `pve.connect`, `pve
 A guest that does not shut down in time, usually because it has no guest agent and ignores the power
 button, keeps running, and the job says so.
 
+## Backup jobs of guests
+
+The backup jobs of the datacenter (**Datacenter → Backup** in Proxmox VE) count for the guests that are hosts in Majakka
+too: the column **Backups** on the Hosts page has how many of them include the guest, added to what other plugins know,
+such as Restic. It is yellow if there is none at all.
+
+- Proxmox VE itself says which guests a job includes, also for a pool, or all guests but a few. Jobs that are turned off,
+  and guests of which no disk is in the backup, do not count.
+- They are read at most once a minute, along with the networks of the guests. If they cannot be read, nothing is said.
+- Whether the backups worked is not checked. Proxmox VE has no schedule for snapshots, so those that a script on the
+  host takes are not known.
+- Majakka has to know which host a guest is: see [Adding guests as hosts](#adding-guests-as-hosts).
+- Not to count them, turn off the data point in the settings of the plugin, under **Data Enrichment**.
+
 ## Snapshots before updates
 
 Under **Plugins → Settings**, **Take a snapshot before installing updates** (off at first) makes Majakka take a snapshot

@@ -6,8 +6,8 @@ from __future__ import annotations
 
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import HTMLResponse, RedirectResponse, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from starlette.datastructures import UploadFile
 
 from majakka.core.auth.models import Principal, Role
@@ -17,7 +17,7 @@ from majakka.core.logbook import MAX_RETENTION_DAYS
 from majakka.core.organization import MAIL_LABELS, MAX_LOGO
 from majakka.core.proxies import ProxyMode
 from majakka.core.runtime import Runtime
-from majakka.core.schedule import DEFAULT_CRON, MIN_MINUTES, time_zones
+from majakka.core.schedule import DEFAULT_CRON, MIN_MINUTES, explain_cron, time_zones
 from majakka.core.system import (
     ACCENTS,
     DEFAULT_SUBTITLE,
@@ -62,6 +62,15 @@ async def _section(request: Request, template: str, error: str = "", **values: A
         errors=[error] if error else [],
         **values,
     )
+
+
+@router.get("/schedule/explain")
+async def explain_schedule(_: Reader, cron: Annotated[str, Query(max_length=200)]) -> Response:
+    """A schedule in words, for the hint below a field that has one in crontab format."""
+    try:
+        return JSONResponse({"ok": True, "text": explain_cron(cron)})
+    except ValueError as exc:
+        return JSONResponse({"ok": False, "text": str(exc)})
 
 
 @router.get("/settings")
