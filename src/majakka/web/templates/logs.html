@@ -1,18 +1,19 @@
-{# The activity log, and for those who may see it, the audit log. #}
+{# The activity log and the exception log, and for those who may see it, the audit log. #}
 {% extends "base.html" %}
 {% from "_crumbs.html" import crumbs with context %}
 {% from "_tables.html" import table_head with context %}
 {% from "_icons.html" import icon, icon_button %}
 {% from "_macros.html" import details %}
-{% set titles = {'activity': 'Activity', 'audit': 'Audit'} %}
-{% set hints = {'activity': 'What Majakka and its plugins did to your hosts', 'audit': 'Changes to Majakka itself, and sign-ins'} %}
+{% set titles = {'activity': 'Activity', 'exceptions': 'Exceptions', 'audit': 'Audit'} %}
+{% set names = {'activity': 'Activity', 'exceptions': 'Exception', 'audit': 'Audit'} %}
+{% set hints = {'activity': 'What Majakka and its plugins did to your hosts', 'exceptions': 'Issues on hosts that someone accepted as they are', 'audit': 'Changes to Majakka itself, and sign-ins'} %}
 {% block title %}{% if host %}Host {{ host_name }} · {% endif %}Logs · Majakka{% endblock %}
 {% block content %}
 {% set writer = principal.can_write() %}
 <div class="page-head">{% if host %}{{ crumbs('Host', '/logs', 'Logs', name=host_name) }}{% else %}<h1>Logs</h1>{% endif %}</div>
 <div class="tiles">
   {% for log, s in stats.items() %}
-  <div class="tile" title="{{ hints[log] }}"><span>{{ titles[log] }} log: size on disk</span><strong>{{ s.size | filesizeformat(true) }}</strong>
+  <div class="tile" title="{{ hints[log] }}"><span>{{ names[log] }} log: size on disk</span><strong>{{ s.size | filesizeformat(true) }}</strong>
     <small>{% if not s.size_exact %}estimated; {% endif %}{{ '{:,}'.format(s.entries) }} entries{% if s.oldest %}, oldest: {{ s.oldest | local_time }}{% endif %}</small>
     <small>{% if kept[log] %}kept for {{ kept[log] }} days{% else %}kept forever{% endif %}{% if principal.can_administer() %} (<a href="/settings/logging">change</a>){% endif %}</small></div>
   {% endfor %}
@@ -21,7 +22,7 @@
 <section class="card">
   <form method="get" action="/logs" class="actions filters" data-send-toggles>
     {% if host %}<input type="hidden" name="host" value="{{ host }}">
-    {% elif stats | length > 1 %}
+    {% else %}
     <div class="toggles" role="group" aria-label="Show only">{% for log in stats %}<label class="toggle" title="{{ hints[log] }}"><input type="checkbox" name="log" value="{{ log }}"{% if log in chosen %} checked{% endif %}>{{ titles[log] }}</label>{% endfor %}</div>
     {% endif %}
     <input type="search" name="q" value="{{ q }}" placeholder="User, action, host or subject" aria-label="Search">

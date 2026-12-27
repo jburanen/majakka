@@ -149,7 +149,7 @@ def test_hosts_page_and_setting(client: TestClient, monkeypatch: pytest.MonkeyPa
 
     page = client.get("/hosts").text
     soon = datetime.now(UTC).date() + timedelta(days=300)
-    assert f">EoS {soon:%y-%b}</small>" in page and "os-upgrade ending" in page
+    assert f">EoS {soon:%Y-%b}</small>" in page and "os-upgrade ending" in page
     assert client.get("/api/hosts").json()[0]["os_support_ends"] == soon.isoformat()
     monkeypatch.setattr(rt.access, "os", lambda host: "Ubuntu 22.04")
     assert (

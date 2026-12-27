@@ -65,7 +65,7 @@ class JobRecord(Base):
 
 
 class LogRecord(Base):
-    """The columns that the audit log and the activity log have in common."""
+    """The columns that the logs have in common."""
 
     __abstract__ = True
 
@@ -92,6 +92,14 @@ class ActivityRecord(LogRecord):
 
     host_id: Mapped[str | None] = mapped_column(String(128), index=True)
     job_id: Mapped[str | None] = mapped_column(String(36))
+
+
+class ExceptionRecord(LogRecord):
+    """An issue that a plugin found on a host and that someone accepted, or no longer accepts."""
+
+    __tablename__ = "exceptions"
+
+    host_id: Mapped[str | None] = mapped_column(String(128), index=True)
 
 
 class AuthProviderRecord(Base):

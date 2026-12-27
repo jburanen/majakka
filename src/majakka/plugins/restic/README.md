@@ -4,7 +4,7 @@ Shows the [restic](https://restic.net) backups of Linux hosts: their snapshots, 
 failed. Makes a backup now, and removes snapshots.
 
 This is a first version. It does not restore, browse the files in a snapshot, apply a policy to keep snapshots, check a
-repository, or set up schedules.
+repository, or add new schedules.
 
 ## What you need
 
@@ -31,7 +31,7 @@ It follows scripts that these start and files that they load with `.` or `source
 place that sets a repository is used. Choose another one, or an environment file, in the settings on the page of the host.
 
 - **The values stay on the host.** They are read there each time restic runs, and Majakka only learns the names of the
-  variables. So the password that is in place is used, and a new one works at once.
+  variables, and the address in `RESTIC_REPOSITORY`, without a login in it, to show where the backups go. So the password that is in place is used, and a new one works at once.
 - Majakka reads these files, and **runs nothing in them**, other than the profile when it uses a login shell. It understands plain values, other variables, `$(cat /file)`
   and `$(hostname)`. A value from another command, such as `$(vault read …)`, is not used, and the settings say so.
 - Files that do not belong to root, or that others may change, are skipped, as they would decide what root runs. So are
@@ -48,17 +48,20 @@ RESTIC_PASSWORD_FILE=/etc/restic/password
 The file must belong to root, and only root may be able to change it: Majakka's commands read it as a **shell script**, as
 root. So put quotes around values with spaces or characters such as `$`. systemd reads such a file slightly differently.
 
-**Majakka never stores the password of a repository**, or the values of the other variables. It only keeps where they are.
+**Majakka never stores the password of a repository**, or the values of the other variables. It only keeps where they are, and the address of the
+repository without a login.
 
 ## The pages
 
 | Panel | What it does |
 |---|---|
-| Backups | The hosts, with their version of restic, last successful and last failed backup, schedule, next run and snapshots. The run button makes a backup now |
+| Backups | The hosts, with their version of restic, last successful and last failed backup, schedule, next run, snapshots, and how much its snapshots take in the repository. The run button makes a backup now |
+| Size by host | The same sizes as a ring |
 | Schedule (page of a host) | The timers that make backups and the crontab lines with restic, with their commands, and how the last backups went. A button runs one of them now, and **Run all** runs all that are active |
-| Expected snapshots (page of a host) | For each set of folders, what the rules on the host keep, the snapshots that are missing, and old ones that were not removed |
-| Size by path (page of a host) | How large the newest backup of each path is: the size of its files, before restic compresses them and leaves out what it has already |
-| Settings (page of a host) | Where the variables of restic are, and what a backup from Majakka does. The version of restic is beside the title. Only for administrators |
+| Expected snapshots (page of a host) | For each set of folders, what the rules on the host keep, the snapshots that are missing, and old ones that were not removed: a row for each issue, to accept or not |
+| Size by path (page of a host) | How much the snapshots of each path take in the repository |
+| Setup (page of a host) | What Majakka found: what schedules the backups, where they go, where the variables of restic are, and what a backup from Majakka runs. The version of restic is beside the title. **Change this** has the settings. It is open if something is not clear, such as with two kinds of scheduling, until you save it. Only for administrators |
+| Links (page of a host) | The documentation of restic, for the version on the host |
 | Snapshots (page of a host) | The snapshots of the host. A button shows those of other hosts in the same repository too. Select rows to forget them |
 
 The page of the plugin also has the widget **Failed backups**.
@@ -93,12 +96,50 @@ until they are out of the range of the rules.
 **Status of a line**: a service tells it. Cron does not, so a backup counts as failed if its last run made no snapshot
 within 6 hours, and forget if old snapshots are left. A run from Majakka counts too, until the next one.
 
+### Sizes
+
+**Total size**, **Size by host** and **Size by path** are what the snapshots take in the repository: after restic compressed
+them, and with data that several of them have in common counted once (`restic stats --mode raw-data`).
+
+- Paths or hosts can have data in common. It counts for each of them, so together they can be more than the repository has.
+- What was forgotten but not pruned yet is not counted.
+- restic goes through all snapshots for this, so Majakka only asks again when they changed. It stops after 10 minutes and
+  goes on at the next refresh; until then the last size is shown.
+
+The **Size** of a single snapshot is that of its files, as if you restored it.
+
+### Accepting an issue
+
+A backup that was missed cannot be made later. **Accept** such an issue in its row, or select several and give a reason.
+From then on it does not count: not for the status of the host, nor for that of the line that caused it.
+
+- Only what you accept: the next missing day, or the next old snapshot that stays, is a new issue.
+- Accepted issues stay in the table, in grey, until the rules do not look that far back any more. The arrow in the row
+  takes it back.
+- Each is in Majakka's **exception log**, with who did it and why. Users can be notified, by the events *Someone accepted an
+  issue on a host* and *An issue on a host is no longer accepted*.
+
 ### Running a crontab line
 
 Majakka runs a line as cron would: as root, with `/bin/sh` or the `SHELL` of the crontab, in the home folder of root, and
 with the variables above it. Those for restic in the login profile are set too. The host takes the line from the crontab
 itself, and runs nothing if it is not the one that Majakka showed any more. Lines of other users than root have no button.
 **Run all** starts with the backups. If one fails, the lines that remove snapshots or check the repository do not run.
+
+### Changing a crontab line
+
+The pencil in the schedule opens a form for one line of root: when it runs, its command, and a button to remove it. **Only
+administrators** can use it, as it decides what root runs.
+
+- The host changes only that line, and only if it still is the one that Majakka showed.
+- `crontab` itself checks and installs the crontab of a user. `/etc/crontab` and files in `/etc/cron.d` are replaced at once,
+  with the same owner and permissions.
+- The crontab from before the last change stays on the host, readable by root only, as `/var/backups/majakka-...` (or in
+  `/root`, without that folder).
+- A command with a secret in it, shown as `***`, cannot be changed here, but its schedule can. Better keep secrets out of
+  the command.
+- The activity log says which file was changed and what kind of change it was, not the command.
+- To run commands one after the other, join them with `&&` in one line, and remove the others.
 
 ### The last backup
 
@@ -127,7 +168,8 @@ It reports the data point `backups`: how many active schedules a host has.
 
 ## What it stores
 
-The last state of each host in the cache of the plugin, with its schedules, the names of its variables, and up to 3000
+The last state of each host in the cache of the plugin, with its schedules, the names of its variables, the address
+of its repository, and up to 3000
 snapshots: their times, folders, tags and sizes. In
-its store: the settings of each host, and when a backup from Majakka last worked or failed, with the reason. It contacts no
+its store: the settings of each host, and when a backup from Majakka last worked or failed, with the reason, and the issues that were accepted. It contacts no
 outside services. The host itself connects to its repository.

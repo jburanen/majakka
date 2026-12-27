@@ -68,6 +68,8 @@
     const top = (p) => p.getBoundingClientRect().top;
     const low = panels().filter((p) => isAuto(p, "height") && loaded.has(p));
     const rows = new Map();
+    // Without scroll bars until all heights are set: Chrome keeps one that makes the text just too narrow to fit.
+    for (const p of low) p.classList.add("fitting-height");
     for (const p of low) {
       p.classList.add("measuring-height");
       const rowsNeeded = rowsFor(p.getBoundingClientRect().height, m);
@@ -81,6 +83,7 @@
       const beside = low.filter((other) => tops.get(other) === tops.get(p));
       p.style.setProperty("--h", tracks(Math.max(...beside.map((other) => rows.get(other)))));
     }
+    for (const p of low) p.classList.remove("fitting-height");
     for (const p of panels().filter((one) => isAuto(one, "window"))) {
       const below = parseFloat(getComputedStyle(grid.parentElement).paddingBottom);
       const room = Math.floor(window.innerHeight - (top(p) + window.scrollY) - below);
@@ -119,6 +122,8 @@
     for (const p of panels()) foldLinks(p); // the width of their column may have changed
     for (const p of panels()) titleRow(p);
   };
+  // A group that the user opens or closes: the panel gets the height that it needs now.
+  document.addEventListener("toggle", (e) => { if (e.target.matches("details.group")) fit(); }, true);
   // A Links panel with only icons, made too short or too narrow for its title row, goes without it: without its icon,
   // title and name. Room is still kept for the tools that show on hover, in the corner: see .panel.bare.
   const titleRow = (p) => {
@@ -983,7 +988,7 @@
       window.majakka.localTimes(body);
       loaded.add(panel);
       if ("fit" in panel.dataset) fit();
-      body.querySelectorAll("details").forEach((d, i) => (d.open = open[i] ?? false));
+      body.querySelectorAll("details").forEach((d, i) => (d.open = open[i] ?? d.open));
       body.querySelectorAll("[data-clamp]").forEach((b, i) => { if (unfolded[i]) b.dataset.open = unfolded[i]; });
       foldLinks(body);
       drawCharts(panel);

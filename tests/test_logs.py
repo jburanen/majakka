@@ -472,3 +472,31 @@ def test_jobs_cut_off_by_a_restart_are_failed(client: TestClient) -> None:
     assert [st["status"] for st in jobs["r"].results["steps"]] == ["succeeded", "failed", "skipped"]
     assert jobs["done"].status == "succeeded" and jobs["done"].error is None
     assert INTERRUPTED in c.get("/jobs/q").text
+
+
+def test_accepted_issues_have_a_log_of_their_own(reader_client: TestClient) -> None:
+    c = reader_client
+    rt = _rt(c)
+    host = Host(id="web-01", name="web-01", connection={"address": "192.0.2.10"})  # type: ignore[arg-type]
+
+    async def accept() -> None:
+        await rt.exceptions.record("restic", host, "/srv: Missing: 2026-12-20", reason="Was off")
+        await rt.exceptions.record("restic", host, "/srv: Missing: 2026-12-20", accepted=False)
+
+    c.portal.call(accept)  # type: ignore[union-attr]
+    found = c.get("/api/exceptions", params={"host": "web-01"}).json()
+    assert found["retention_days"] == 365
+    assert [e["action"] for e in found["entries"]] == ["restic.withdraw", "restic.accept"]
+    assert found["entries"][1]["detail"]["reason"] == "Was off"
+    assert "client" not in found["entries"][0]
+    assert not c.get("/api/exceptions", params={"host": "web-02"}).json()["entries"]
+    assert "restic.accept" not in c.get("/api/activity").text
+    for query in ("log=exceptions", "host=web-01", "q=web-01"):
+        assert "restic.accept" in c.get(f"/logs?{query}").text
+    assert "restic.accept" not in c.get("/logs?log=activity").text
+
+
+def test_the_exception_log_has_its_own_retention(client: TestClient) -> None:
+    _save_days(client, exception_days="30")
+    assert client.get("/api/exceptions").json()["retention_days"] == 30
+    assert client.get("/api/activity").json()["retention_days"] == 90

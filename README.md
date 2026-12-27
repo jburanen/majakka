@@ -55,7 +55,8 @@ Made from a demo lab of made-up hosts, not a real network.
   and may then use every host with that tag.
 - **Workflows** run actions from one or more plugins, on one or more hosts, in order.
 - The **audit log** records changes to Majakka and sign-ins. The **activity log**
-  records what was done to hosts.
+  records what was done to hosts. The **exception log** records issues on hosts that
+  someone accepted as they are.
 
 ## Architecture at a glance
 
@@ -131,6 +132,8 @@ items are complete. Until then, changes are released as 0.3.x.
 - 📋 | core | Workflows: implement workflow concept with input data and visual flow design, triggers, and scheduled/recurring flows
 - 📋 | core | Agentic independent code security review
 - 📋 | core | Update hint text throughout project
+- 📋 | core | Add optional interface style with capabilities in the sidebar and applicable plugins as tabs on the top
+- 📋 | core | Review the usefulness of mobile device interaction and likely limit the display on small screens to limited core functions like the dashboard with only graph and link panels, the workflows page, and the hosts page but limited to graphs again unless there is a useful way to display tables on a narrow screen
 
 ### Later / ideas
 

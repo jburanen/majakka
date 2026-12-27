@@ -207,7 +207,8 @@ in the colour of the text, like its own icons. Allowed are the shapes `path`, `c
 | `ctx.transports.open_web_api()` | The HTTPS API of a public service, by its name, see [HTTPS APIs](#https-apis) |
 | `ctx.save_secret` | `await save_secret(host, name, value)` saves a secret that the plugin made on a host, see [HTTPS APIs](#https-apis) |
 | `ctx.hosts()` | The hosts this plugin is to use now, see [Using hosts](#using-hosts) |
-| `ctx.record` | `await record(action, host=None, success=True, **detail)` adds an entry to the activity log, see [Actions](#actions) |
+| `ctx.record` | `await record(action, host=None, success=True, **detail)` adds an entry to the activity log, by Majakka, or with `by_user=True` by the user who pressed the button, see [Actions](#actions) |
+| `ctx.record_exception` | `await record_exception(host, issues, accepted=True, reason="")` adds issues that a user accepted, in words, to the exception log and notifies who wants to know. The plugin keeps which ones in its [store](#store), and no longer reports them |
 | `ctx.start_job` | `await start_job(action, hosts, inputs)` runs one of the plugin's actions as a job and returns its id, see [Jobs](#jobs) |
 | `ctx.cache` | `await get(key)`, `set(key, value)`, `delete(key)` and `keys()`, see [Cache](#cache) |
 | `ctx.store` | The same, for the little that the plugin cannot read again, see [Store](#store) |
@@ -1000,6 +1001,11 @@ seconds, also if someone is using it. Leave it out of the contents once the work
 **Since plugin API 8.8:** `Button(icon=..., with_label=True)` shows its label after the icon, `Buttons(hint=...)` has a
 small text after the buttons, `Form(stacked=True)` puts each field below the one before, and
 `PanelContent(title_hint=...)` is a small text beside the title, such as a version.
+
+**Since plugin API 8.9:** `Group(collapsible=True)` is closed until the user clicks its title, or open at first with
+`open=True`. Use it for settings that are seldom needed.
+`LinkList(items=[LinkItem(text=..., href=..., icon="sh-restic")])` shows links with icons, as the Links panel of the
+dashboard does. The browser of the user loads these icons from a public CDN.
 
 **After a job:** when the actions of a plugin that ran in a job have ended, all of its panels on open pages load again.
 

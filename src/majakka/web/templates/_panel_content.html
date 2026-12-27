@@ -1,6 +1,7 @@
 {% from "_tables.html" import table_head, star with context %}
 {% from "_icons.html" import icon, os_logo_svg %}
 {% from "_panel_inputs.html" import input %}
+{% from "_link_icon.html" import link_icon %}
 {% set status_icons = {'ok': 'check', 'warning': 'alert', 'critical': 'x', 'unknown': 'clock'} %}
 {% macro mark(status, text) %}<span class="status {{ status.value }}">{{ icon(status_icons[status.value]) }}{{ text }}</span>{% endmacro %}
 {% macro target(href, window=False) %}{% if not href.startswith('/') %} target="_blank" rel="noopener"{% if window %} data-window{% endif %}{% endif %}{% endmacro %}
@@ -115,10 +116,16 @@
   <thead><tr><th colspan="2">{{ b.before_title }}</th><th colspan="2">{{ b.after_title }}</th></tr></thead>
   <tbody>{% for r in diff_rows(b.before, b.after, b.context) %}{% if r.kind == 'gap' %}<tr class="gap"><td colspan="4">{{ r.hidden }} unchanged line{{ 's' if r.hidden != 1 }}</td></tr>{% else %}<tr class="{{ r.kind }}"><td class="no">{{ r.left_no or '' }}</td><td class="left">{{ r.left }}</td><td class="no">{{ r.right_no or '' }}</td><td class="right">{{ r.right }}</td></tr>{% endif %}{% endfor %}</tbody>
 </table></div>
+{% elif b.type == 'group' and b.collapsible %}
+<details class="block group"{% if b.open %} open{% endif %}><summary>{{ b.title }}</summary>
+  {% if b.hint %}<p class="help hint">{{ b.hint }}</p>{% endif %}
+  {{ loop(b.blocks) }}</details>
 {% elif b.type == 'group' %}
 <fieldset class="block group"><legend>{{ b.title }}</legend>
   {% if b.hint %}<p class="help hint">{{ b.hint }}</p>{% endif %}
   {{ loop(b.blocks) }}</fieldset>
+{% elif b.type == 'link_list' %}
+<ul class="block links">{% for l in b['items'] %}<li>{% if l.image %}<a class="link-image" href="{{ l.href }}"{{ target(l.href) }} tabindex="-1" aria-hidden="true">{{ link_icon(l.image) }}</a>{% endif %}<div><a href="{{ l.href }}"{{ target(l.href) }}>{{ l.text }}</a>{% if l.note %}<small>{{ l.note }}</small>{% endif %}</div></li>{% endfor %}</ul>
 {% elif b.type == 'divider' %}
 <hr class="block divider">
 {% elif b.type == 'buttons' and (can_write or b.hint) %}

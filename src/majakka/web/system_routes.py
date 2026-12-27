@@ -277,7 +277,12 @@ async def logo(request: Request, _: Reader) -> Response:
 # ------------------------------------------------------------------ logging
 def _books(rt: Runtime) -> dict[str, Any]:
     """Each log, and the jobs, by the name of its field: see settings/logging.html."""
-    return {"activity_days": rt.activity, "audit_days": rt.audit, "job_days": rt.jobs_kept}
+    return {
+        "activity_days": rt.activity,
+        "audit_days": rt.audit,
+        "exception_days": rt.exceptions,
+        "job_days": rt.jobs_kept,
+    }
 
 
 async def _logging(request: Request, values: dict[str, str], error: str = "") -> Response:

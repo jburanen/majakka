@@ -20,10 +20,12 @@ from majakka.core.models import HealthStatus, Host
 from majakka.core.plugins import ActionSpec, PluginManifest
 from majakka.core.transport.base import CommandResult
 from majakka.plugins.restic import ResticPlugin, pages, retention, state
+from majakka.plugins.restic.live import Source
 from majakka.plugins.restic.state import (
     HostSettings,
     Runs,
     Snapshot,
+    check_line,
     check_settings,
     parse,
     parse_snapshots,
@@ -321,9 +323,10 @@ def test_restic_gets_the_variables_that_are_live_on_the_host(tmp_path: Path) -> 
 
 
 @needs_shell
-def test_majakka_learns_the_names_of_variables_only(tmp_path: Path) -> None:
+def test_majakka_learns_names_and_where_the_backups_go(tmp_path: Path) -> None:
     said = _live(tmp_path, state.READ_COMMAND, restic="echo restic 0.18.0 x", systemctl=":")
-    assert "hunter2" not in said and "/srv/three" not in said and "a\\b" not in said
+    assert "hunter2" not in said
+    assert "a\\b" not in said
     found = {s.id.replace(_root(tmp_path), ""): s for s in parse(said, "x", NOW).sources}
     assert found["cron /etc/crontab 1"].names == [
         "RESTIC_COMPRESSION",
@@ -332,6 +335,8 @@ def test_majakka_learns_the_names_of_variables_only(tmp_path: Path) -> None:
     ]
     assert found["cron /etc/crontab 3"].unknown == ["RESTIC_PASSWORD"]
     assert found["login"].names == ["RESTIC_REPOSITORY"]
+    assert found["login"].repository == "/srv/pam repo"
+    assert found["cron /etc/crontab 3"].repository == "/srv/three/r"
 
 
 @needs_shell
@@ -423,6 +428,10 @@ class FakeHost:
         if "echo @@hostname" in command:
             return CommandResult(0, self.read, "")
         self.ran.append(command)
+        if "--mode raw-data" in command:
+            assert " --host=" in command
+            size = 700_000_000 if "--path=" in command else 900_000_000
+            return CommandResult(0, json.dumps({"total_size": size}), "")
         if "stats --json" in command:
             return CommandResult(0, '{"total_size": 3200000000, "total_file_count": 9}', "")
         if "snapshots --json" in command:
@@ -497,11 +506,17 @@ def test_the_pages(client: TestClient, host: FakeHost) -> None:
     # What was found on the host is used until something else is saved.
     page = _panel(client, "setup", host="t1")
     assert "Find them: restic-backup.service" in page
-    assert "Found now: RESTIC_PASSWORD, RESTIC_REPOSITORY." in page
+    assert "Set in restic-backup.service: RESTIC_PASSWORD, RESTIC_REPOSITORY." in page
+    assert (
+        "Both crontab and systemd scheduling detected" in page
+        and '<details class="block group" open>' in page
+    )
     assert "live values unit restic-backup.service" in host.ran[0]
     assert _press(client, "setup", "setup", host="t1", source="cron /etc/cron.d/restic 1")["ok"]
     assert "live values cron /etc/cron.d/restic 1" in host.ran[-1]
-    assert "a command works them out: RESTIC_PASSWORD" in _panel(client, "setup", host="t1")
+    page = _panel(client, "setup", host="t1")
+    assert "a command works them out: RESTIC_PASSWORD" in page
+    assert '<details class="block group">' in page  # it was decided
     page = _panel(client, "snapshots", host="t1")
     assert OURS in page and OTHERS not in page and "Also 1 of other hosts" in page
     assert OTHERS in _panel(client, "snapshots", host="t1", others="true")
@@ -576,12 +591,15 @@ def test_restic_is_just_run_if_nothing_was_found(client: TestClient, host: FakeH
     hello = "Welcome!\n\n@@restic\n"
     host.snapshots = CommandResult(0, hello + SNAPSHOTS, "")
     host.read = "@@hostname\nweb\n@@version\nrestic 0.18.0 x\n@@env login\n@@end\n"
-    assert _run(client, "list").ok and len(host.ran) == 1  # as the account, without sudo
+    assert _run(client, "list").ok  # as the account, without sudo
+    assert len([c for c in host.ran if "snapshots --json" in c]) == 1
     assert _plugin(client)._states["t1"].shell == "shell account"
     host.only = "su -l root"
     assert _run(client, "list").message == "0 active schedules, 1 snapshots of this host."
     assert _plugin(client)._states["t1"].shell == "shell root"
-    assert "nothing is needed for that" in _panel(client, "setup", host="t1")
+    page = _panel(client, "setup", host="t1")
+    assert "finds them itself in the shell of root" in page
+    assert "found no backup that it can run" in page and "No crontab line or systemd timer" in page
     # The same way is used to remove them.
     assert _press(client, "snapshots", "forget", host="t1", selected=OURS)["ok"]
     assert any("su -l root" in c and "restic forget" in c for c in host.ran)
@@ -648,17 +666,34 @@ def test_the_backup_action_runs_what_is_scheduled(client: TestClient, host: Fake
     assert len(ran) == 2 and not any("restic forget" in c for c in ran)
 
 
-def test_sizes_by_path(client: TestClient, host: FakeHost) -> None:
+def test_sizes_are_those_in_the_repository(client: TestClient, host: FakeHost) -> None:
     assert "not known yet" in _panel(client, "sizes", host="t1")
-    # As restic before 0.17: without a size. It is asked for once.
+    assert "not known yet" in _panel(client, "host_sizes")
+    # As restic before 0.17: without a size. That of the newest snapshot is asked for once.
     old = [{k: v for k, v in s.items() if k != "summary"} for s in json.loads(SNAPSHOTS)]
     host.snapshots = CommandResult(0, json.dumps(old), "")
     assert _run(client, "list").ok and _run(client, "list").ok
-    asked = [c for c in host.ran if "stats --json" in c]
+    asked = [c for c in host.ran if "restore-size" in c]
     assert len(asked) == 1 and asked[0].endswith(OURS)
-    page = _panel(client, "sizes", host="t1")
-    assert "3.2" in page and "/etc" in page and "GB" in page
     assert "3 GB" in _panel(client, "snapshots", host="t1")
+    # The host as a whole and its path, once, as the snapshots are the same.
+    asked = [c for c in host.ran if "raw-data" in c]
+    assert (
+        len(asked) == 2
+        and "--path=" not in asked[0].rpartition("restic stats")[2]
+        and asked[1].endswith("--path=/etc")
+    )
+    page = _panel(client, "sizes", host="t1")
+    assert "700" in page and "MB" in page and "/etc" in page
+    assert "900 MB" in _panel(client, "hosts")
+    page = _panel(client, "host_sizes")
+    assert "900" in page and _t1(client).name in page
+
+    # Another snapshot: measured again. If that does not work, the last size stays.
+    new = {**old[0], "id": "d" * 64}
+    host.snapshots = CommandResult(0, json.dumps([*old, new]), "")
+    assert _run(client, "list").ok
+    assert len([c for c in host.ran if "raw-data" in c]) > 2
 
 
 CRON = """GREETING = "hello there"
@@ -716,7 +751,40 @@ def test_the_version_is_in_the_list_and_beside_the_title_of_the_settings() -> No
     assert dict(zip(table.columns, table.rows[0], strict=True))["Version"] == "0.12.1"  # type: ignore[union-attr]
     used = state.HostSettings()
     assert pages.setup(host, known, used, used).title_hint == "restic 0.12.1"
-    assert pages.setup(host, None, used, used).title_hint == ""
+    assert pages.setup(host, None, None, used).title_hint == ""
+
+
+def test_what_the_setup_says() -> None:
+    host = Host.model_construct(id="db-01", name="db-01")
+    found = _host_with([], ("@daily", "backup\t/a"), ("@daily", "backup\t/b"), ("@daily", KEEP))
+    found.version = "0.12.1"
+    found.sources = [_source("login")]
+    for s in found.schedules:
+        s.source = "/var/spool/cron/crontabs/root"
+    used = HostSettings(source="login", how="schedule")
+
+    def said() -> tuple[list[str], bool]:
+        *texts, group = pages.setup(host, found, None, used).blocks
+        return [t.text for t in texts], group.open  # type: ignore[union-attr]
+
+    (scheduling, repository, backup), is_open = said()
+    assert scheduling == (
+        "Crontab-based job scheduling detected, using the crontab of root: 2 backups and 1 cleanup "
+        "or check. Its times are in America/Chicago."
+    )
+    assert repository.startswith("Set in the login profile of root: RESTIC_REPOSITORY.")
+    assert backup == "Runs what is scheduled now: 2 backups." and not is_open
+    found.sources.append(_source("script /etc/cron.daily/restic"))
+    assert said()[1]  # which repository?
+    found.sources.pop()
+    found.schedules[0].source, found.schedules[0].unit = "restic.timer", "restic.service"
+    assert said()[0][0].startswith("Both crontab and systemd") and said()[1]
+    found.schedules = found.schedules[:1]
+    assert said()[0][0] == "Systemd-based job scheduling detected, using restic.timer: 1 backup."
+
+
+def _source(id_: str) -> Source:
+    return Source(id=id_, names=["RESTIC_REPOSITORY"])
 
 
 # ------------------------------------------------------------------ which snapshots there should be
@@ -780,7 +848,7 @@ def test_gaps_and_old_snapshots_are_found() -> None:
     assert bad.overdue_days == ["2026-11-18", "2026-11-25"] and len(bad.overdue) == 8
     assert fine.overdue_days == ["2026-11-25"] * 2 and not fine.missing
     assert not found.notes
-    assert found.trouble == "2 snapshots missing, 9 old ones not removed"
+    assert found.trouble() == "2 snapshots missing, 9 old ones not removed"
     lasts = [s.last(Runs()) for s in found.schedules]
     assert [bool(o and o.error) for o in lasts] == [False, False, True]
     assert pages.status(found, Runs())[0] is HealthStatus.WARNING
@@ -792,7 +860,7 @@ def test_what_is_as_expected_is_not_reported() -> None:
     found = _host_with(
         _nightly(sorted(set(kept)), ["/srv"]), ("@daily", "backup\t/srv"), ("0 5 * * *", KEEP)
     )
-    assert not found.trouble and not found.notes
+    assert not found.trouble() and not found.notes
     assert pages.status(found, Runs())[0] is HealthStatus.OK
     # One month is gone, and the last run made none.
     found = _host_with(
@@ -814,7 +882,7 @@ def test_counted_rules_and_other_cases() -> None:
     week = _days(date(2026, 12, 20), date(2026, 12, 26))
     rule = "forget\t-d=7\t--keep-weekly=2"
     done = _host_with(_nightly(week, ["/a"]), ("@daily", "backup\t/a"), ("0 5 * * *", rule))
-    assert done.checks[0].rule == "7 daily, 2 weekly" and not done.trouble
+    assert done.checks[0].rule == "7 daily, 2 weekly" and not done.trouble()
     # Forget runs at the same time, unless both wait.
     both = ("@daily", "backup\t/a"), ("0 0 * * *", rule)
     assert [n.warning for n in _host_with(_nightly(week, ["/a"]), *both).notes] == [True]
@@ -823,15 +891,15 @@ def test_counted_rules_and_other_cases() -> None:
     # No rule: only the last days count. Of folders that are not known, nothing is said.
     old = _nightly([date(2026, 10, 1), *week], ["/a"])
     lone = _host_with(old, ("@daily", "backup\t/a"))
-    assert not lone.trouble and "Nothing on this host removes" in lone.notes[0].text
+    assert not lone.trouble() and "Nothing on this host removes" in lone.notes[0].text
     unclear = _host_with(old, ("@daily", "backup\t?"))
-    assert not unclear.trouble and "cannot tell which folders" in unclear.notes[0].text
+    assert not unclear.trouble() and "cannot tell which folders" in unclear.notes[0].text
     assert unclear.schedules[0].last(Runs()) is None
     # A rule that is not known: only the newest snapshot has to be there.
     guess = _host_with(old, ("@daily", "backup\t/a"), ("0 5 * * *", "forget\t--keep-daily=?"))
-    assert not guess.trouble and guess.checks[0].rule == "Could not be read"
+    assert not guess.trouble() and guess.checks[0].rule == "Could not be read"
     never = _host_with(old, ("@daily", "backup\t/a"), ("@daily", "backup\t/b"))
-    assert never.trouble == "No snapshots of /b"
+    assert never.trouble() == "No snapshots of /b"
     # Others in the repository, and folders that are not on the schedule any more.
     others = _nightly(week[:1], ["/a"], "db") + _nightly(week[:1], ["/old"])
     more = _host_with(old + others, ("@daily", "backup\t/a"))
@@ -919,7 +987,299 @@ restic forget --keep-within-daily 30d --keep-last "$2" --path "$DIR"
     assert not files_from.forgets
 
 
-def test_days_that_follow_each_other_are_one_range() -> None:
-    found = ["2026-12-26", "2026-12-24", "2026-12-23", "2026-12-22", "2026-06"]
-    assert pages._days(found) == "2026-12-26, 2026-12-22 to 2026-12-24, 2026-06"
-    assert pages._days([f"20{y}" for y in range(20, 29)]).endswith("2024 and 4 more")
+def test_days_that_follow_each_other_are_one_issue() -> None:
+    found = _with_issues()
+    days = ["2026-12-26", "2026-12-24", "2026-12-23", "2026-12-22", "2026-06"]
+    found.checks = [retention.Check(paths=["/a"], count=3, missing=days)]
+    [(_, own)] = retention.issues(found, {})
+    assert [i.text.removeprefix("Missing: ") for i in own] == [
+        "2026-12-26",
+        "2026-12-22 to 2026-12-24",
+        "2026-06",
+    ]
+
+
+def test_the_docs_are_for_the_version_of_the_host(client: TestClient, host: FakeHost) -> None:
+    def link(version: str) -> tuple[str, str]:
+        item = pages.docs(version).blocks[0].items[0]  # type: ignore[union-attr]
+        return item.text, item.href  # type: ignore[union-attr]
+
+    base = "https://restic.readthedocs.io/en"
+    assert link("0.12.1") == ("Restic docs for 0.12.1", f"{base}/v0.12.1/")
+    assert link("0.18.0-dev") == ("Restic docs for 0.18.0", f"{base}/v0.18.0/")
+    assert link("") == ("Restic docs", f"{base}/stable/")
+    page = _panel(client, "docs", host="t1")
+    assert "/png/restic.png" in page and f"{base}/" in page
+
+
+def test_what_can_be_entered_for_a_crontab_line() -> None:
+    assert check_line(" @daily ", " restic check ") == ("@daily", "restic check")
+    assert check_line("0  2 * * *", "") == ("0 2 * * *", "")
+    assert check_line("0 2 * * odd", "", "0 2 * * odd")[0] == "0 2 * * odd"  # as it was
+    for when, command in (
+        ("@never", "restic check"),
+        ("99 * * * *", "restic check"),
+        ("@daily", "restic check\n* * * * * root id"),
+        ("@daily", "RESTIC_PASSWORD=*** restic check"),
+        ("@daily", "rm -rf /tmp/x"),
+        ("@daily", "restic " + "x" * 3000),
+    ):
+        with pytest.raises(ValueError):
+            check_line(when, command)
+
+
+def _edited(tmp_path: Path, line: state.Schedule, *change: Any) -> Any:
+    root = _root(tmp_path)
+    stubs = {
+        "restic": ":",
+        "systemctl": ":",
+        # As on Debian: -l prints the crontab, and a file replaces it.
+        "crontab": f'f={root}/var/spool/cron/crontabs/$2; [ "$3" = -l ] && exec cat "$f"; '
+        'cat "$3" >"$f"',
+    }
+    command = state.edit_command(line, *change).replace("-user 0 ", "")
+    command = command.replace("b=/var/backups", f"b={root}/backups")
+    return _sh(command, tmp_path, stubs)
+
+
+@needs_shell
+@pytest.mark.parametrize("file", ["etc/cron.d/restic", "var/spool/cron/crontabs/root"])
+def test_only_the_chosen_crontab_line_is_changed(tmp_path: Path, file: str) -> None:
+    user = "" if "spool" in file else "root "
+    before = f"""# restic, daily
+PATH=/usr/bin:/bin
+
+@daily {user}restic backup /a
+  0 3 * * * {user}RESTIC_PASSWORD=hunter2 restic backup "/b c" 'it'\\''s'
+@weekly {user}echo other
+@daily {user}restic forget --keep-daily 7 # last"""
+    path = tmp_path / file
+    path.parent.mkdir(parents=True)
+    (tmp_path / "backups").mkdir()
+    path.write_text(before, newline="\n")
+    read = state.READ_COMMAND.replace("-user 0 ", "")
+    stubs = {"systemctl": ":", "restic": ":"}
+    found = [s for s in parse(_sh(read, tmp_path, stubs).stdout, "x", NOW).schedules if s.run]
+    assert len(found) == 3 and "hunter2" not in found[1].command
+
+    # The command with a secret stays as it is when only the schedule changes.
+    done = _edited(tmp_path, found[1], "30 4 * * *", "")
+    assert done.returncode == 0, done.stderr
+    now = before.replace("  0 3 * * *", "30 4 * * *") + "\n"
+    assert path.read_text() == now
+    copies = list((tmp_path / "backups").iterdir())
+    assert len(copies) == 1 and copies[0].read_text().rstrip("\n") == before
+    assert os.name == "nt" or copies[0].stat().st_mode & 0o077 == 0
+
+    command = "restic backup /a && restic check --read-data-subset=1\\% 'x y' \\\\1 &"
+    assert _edited(tmp_path, found[0], "@daily", command).returncode == 0
+    now = now.replace("restic backup /a", command)
+    assert path.read_text() == now
+    # It is not the line that was shown any more.
+    done = _edited(tmp_path, found[0], "@daily", "restic check")
+    assert done.returncode == state.NOT_SET_UP and "changed on the host" in done.stderr
+    assert path.read_text() == now
+    assert _edited(tmp_path, found[2], "@daily", "", True).returncode == 0
+    assert path.read_text() == now.replace(
+        f"@daily {user}restic forget --keep-daily 7 # last\n", ""
+    )
+    assert [p.name for p in path.parent.iterdir()] == [path.name]
+
+
+def test_a_crontab_line_is_edited_on_its_page(client: TestClient, host: FakeHost) -> None:
+    assert _run(client, "list").ok
+    line = next(s for s in _plugin(client)._states["t1"].schedules if s.editable)
+    opened = _press(client, "schedule", "open", host="t1", line=line.run)
+    assert opened["ok"] and opened["href"].startswith(
+        "/plugins/restic/pages/line?host=t1&line=cron"
+    )
+    assert client.get(opened["href"]).status_code == 200
+    assert "Remove the line" in _panel(client, "line", host="t1", line=line.run)
+    assert "no longer there" in _panel(client, "line", host="t1", line="cron /etc/shadow 1")
+
+    host.ran.clear()
+    given = {"host": "t1", "line": line.run, "was": line.command}
+    same = _press(client, "line", "edit_line", **given, when=line.when, command=line.command)
+    assert same["ok"] and not host.ran
+    for wrong in ({"when": "nope"}, {"command": "id"}, {"command": ""}, {"was": "x"}):
+        sent = given | {"when": "@daily", "command": "restic check"} | wrong
+        assert not _press(client, "line", "edit_line", **sent)["ok"]
+    assert not host.ran
+    done = _press(client, "line", "edit_line", **given, when="@daily", command="restic check -v")
+    assert done["ok"] and done["href"] == pages.href(_t1(client)), done
+    assert "restic check -v" in host.ran[0] and "live values edit" in host.ran[0]
+    host.ran.clear()
+    assert _press(client, "line", "remove_line", **given)["ok"]
+    assert "live values edit" in host.ran[0]
+    log = client.get("/api/activity").text
+    assert "restic.edit_line" in log and "restic check -v" not in log
+
+
+def test_only_administrators_edit_crontab_lines(client: TestClient, host: FakeHost) -> None:
+    manifest = ResticPlugin.manifest
+    assert next(p for p in manifest.panels if p.id == "line").admin_only
+    for name in ("edit_line", "remove_line"):
+        action = manifest.action(name)
+        assert action and not action.workflow
+        assert [p.id for p in manifest.panels if name in p.actions] == ["line"]
+
+
+def _with_issues() -> state.HostState:
+    """Gaps on three days, two of them in a row, and two old snapshots."""
+    found = _host_with([], ("@daily", "backup\t/a"), ("@daily", KEEP))
+    found.snapshots = [_snap("a" * 63 + str(n), n) for n in (0, 1, 2)]
+    missing = ["2026-12-20", "2026-12-18", "2026-12-17"]
+    old = [s.id for s in found.snapshots[1:]]
+    found.checks = [retention.Check(paths=["/a"], count=3, missing=missing, overdue=old)]
+    return found
+
+
+def _snap(id_: str, days: int) -> Snapshot:
+    return Snapshot(id=id_, time=NOW - timedelta(days=days), hostname="db-01", paths=["/a"])
+
+
+def test_issues_are_accepted_one_by_one() -> None:
+    found = _with_issues()
+    [(_, own)] = retention.issues(found, {})
+    assert [i.text for i in own] == [
+        "Missing: 2026-12-20",
+        "Missing: 2026-12-17 to 2026-12-18",
+        "Not removed: 2, from 2025-12-24 to 2025-12-25",
+    ]
+    assert found.trouble() == "3 snapshots missing, 2 old ones not removed"
+    how = retention.Accepted(at=NOW, reason="The disk was full")
+    accepted = {k: how for i in own[1:] for k in i.keys}
+    assert found.trouble(accepted) == "1 snapshot missing"
+    [(_, now)] = retention.issues(found, accepted)
+    assert [bool(i.accepted) for i in now] == [False, True, True]
+    assert not {i.id for i in now if i.accepted} & {i.id for i in own}
+
+    # What is new is not accepted: another day, and another old snapshot.
+    assert found.snapshots
+    found.snapshots.append(_snap("b" * 64, 9))
+    found.checks[0].overdue.append("b" * 64)
+    found.checks[0].missing.insert(0, "2026-12-21")
+    assert found.trouble(accepted) == "2 snapshots missing, 1 old one not removed"
+
+
+def test_a_line_is_fine_once_what_it_left_is_accepted() -> None:
+    line = state.Schedule(when="@daily", source="x", active=True)
+    line.outcome = retention.Outcome(at=NOW, error="2 old", about=[["old|a"], ["old|b", "old|c"]])
+    how = retention.Accepted(at=NOW)
+
+    def error(*keys: str) -> str:
+        last = line.last(Runs(accepted=dict.fromkeys(keys, how)))
+        assert last
+        return last.error
+
+    assert error() == error("old|a") == "2 old"
+    assert error("old|a", "old|c") == ""
+
+
+def test_accepting_issues_is_logged_apart_and_can_be_undone(
+    client: TestClient, host: FakeHost
+) -> None:
+    assert _run(client, "list").ok
+    plugin = _plugin(client)
+    known = plugin._states["t1"]
+    known.snapshots, known.checks = _with_issues().snapshots, _with_issues().checks
+    told: list[Any] = []
+
+    async def hear(event: Any) -> None:
+        told.append(event)
+
+    client.app.state.runtime.events.subscribe("exception.", hear)  # type: ignore[attr-defined]
+    page = _panel(client, "retention", host="t1")
+    assert "Missing: 2026-12-20" in page and "Accept this" in page
+    first, second, third = (i.id for _, own in retention.issues(known, {}) for i in own)
+    chosen = "\n".join([f"0-{first}", f"0-{third}", "0"])  # with their numbers, as the table has it
+    done = _press(client, "retention", "accept", host="t1", selected=chosen, reason=" Disk  full ")
+    assert done["ok"], done
+    page = _panel(client, "retention", host="t1")
+    assert ": Disk full" in page and "Stop accepting this" in page
+    assert known.trouble(plugin._runs["t1"].accepted) == "2 snapshots missing"
+    # It is kept across a restart.
+    saved = client.portal.call(plugin.ctx.store.get, "runs:t1")  # type: ignore[union-attr]
+    assert len(Runs.model_validate(saved.value).accepted) == 3
+
+    entries = client.get("/api/exceptions", params={"host": "t1"}).json()["entries"]
+    assert [e["action"] for e in entries] == ["restic.accept"] * 2
+    assert entries[1]["detail"] == {"issue": "/a: Missing: 2026-12-20", "reason": "Disk full"}
+    assert entries[0]["actor"] not in ("system", "") and entries[0]["host_id"] == "t1"
+    assert "Missing: 2026-12-20" in client.get("/logs?log=exceptions").text
+    assert told[0].type == "exception.accepted" and told[0].data["plugins"] == ["restic"]
+    assert "accepted 2 issues" in told[0].data["title"]
+
+    assert not _press(client, "retention", "accept", host="t1", selected=first)["ok"]  # changed
+    assert not _press(client, "retention", "withdraw", host="t1", selected=second)["ok"]
+    mine = next(
+        i.id
+        for _, own in retention.issues(known, plugin._runs["t1"].accepted)
+        for i in own
+        if i.accepted and i.kind == "missing"
+    )
+    assert _press(client, "retention", "withdraw", host="t1", selected=mine)["ok"]
+    assert known.trouble(plugin._runs["t1"].accepted) == "3 snapshots missing"
+    assert told[1].type == "exception.withdrawn"
+
+
+def test_who_edited_a_crontab_is_in_the_activity_log(client: TestClient, host: FakeHost) -> None:
+    assert _run(client, "list").ok
+    line = next(s for s in _plugin(client)._states["t1"].schedules if s.editable)
+    given = {"host": "t1", "line": line.run, "was": line.command}
+    assert _press(client, "line", "remove_line", **given)["ok"]
+    [entry] = client.get("/api/activity", params={"q": "restic.remove_line"}).json()["entries"]
+    assert entry["actor"] not in ("system", "") and entry["detail"]["file"] == line.source
+
+
+@needs_shell
+def test_the_destination_is_known_without_its_login(tmp_path: Path) -> None:
+    def seen(address: str) -> str:
+        file = tmp_path / "etc/environment"
+        file.parent.mkdir(exist_ok=True)
+        file.write_text(f"RESTIC_REPOSITORY={address}\nRESTIC_PASSWORD=hunter2\n", newline="\n")
+        read = state.READ_COMMAND.replace("-user 0 ", "")
+        said = _sh(read, tmp_path, {"systemctl": ":", "restic": ":"}).stdout
+        assert "hunter2" not in said and "s3cret" not in said
+        login = next(s for s in parse(said, "x", NOW).sources if s.id == "login")
+        return login.repository
+
+    assert seen("b2:bucket:db-01") == "b2:bucket:db-01"
+    assert seen("rest:https://me:s3cret@nas.example.lan/r") == "rest:https://nas.example.lan/r"
+    assert seen("rest:https://me:s3cret@x@nas.example.lan/r") == "rest:https://nas.example.lan/r"
+
+
+def test_a_size_that_cannot_be_measured_stays_as_it_was(client: TestClient, host: FakeHost) -> None:
+    assert _run(client, "list").ok
+    plugin = _plugin(client)
+    before = plugin._states["t1"]
+    now = before.model_copy(deep=True, update={"usage": {}})
+    assert now.snapshots
+    now.snapshots[0].id = "e" * 64
+
+    class Slow:
+        async def run(self, *_: Any, **__: Any) -> CommandResult:
+            raise TimeoutError
+
+    assert client.portal
+    client.portal.call(plugin._measure_usage, Slow(), now, before, "login")
+    assert now.used == before.used == 900_000_000
+
+
+def test_the_setup_names_the_destinations() -> None:
+    host = Host.model_construct(id="db-01", name="db-01")
+    found = _host_with([], ("@daily", "backup\t/a"))
+    found.version = "0.12.1"
+    login, script = _source("login"), _source("script /etc/cron.daily/restic")
+    login.repository, script.repository = "b2:bucket:db-01", "/srv/repo"
+    found.sources = [login, script]
+
+    def said() -> list[tuple[str, str]]:
+        used = HostSettings(source="login", how="schedule")
+        blocks = pages.setup(host, found, None, used).blocks
+        return [(b.heading, b.text) for b in blocks if b.type == "text"]
+
+    both = "Backblaze B2: b2:bucket:db-01; A folder: /srv/repo"
+    assert ("Destinations", both) in said()
+    found.sources.pop()
+    assert ("Destination", "Backblaze B2: b2:bucket:db-01") in said()

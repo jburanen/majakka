@@ -89,8 +89,8 @@ def local_time(value: datetime | None, ago: bool = False) -> str:
 
 
 def month(value: date) -> str:
-    """Short, such as "27-Jun"."""
-    return value.strftime("%y-%b")
+    """Short, such as "2027-Jun"."""
+    return value.strftime("%Y-%b")
 
 
 def duration(seconds: int) -> str:

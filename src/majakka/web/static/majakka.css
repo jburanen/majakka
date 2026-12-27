@@ -311,6 +311,7 @@ tbody tr:has(.choose[aria-pressed=true]) { background: var(--hover); box-shadow:
 /* PanelSpec.fit: as high as the content. .measuring: as wide as it would like to be. */
 .panel.fitted { align-self: start; max-height: calc(100% - 1rem); }
 .panel.measuring { width: max-content; }
+.panel.fitting-height .panel-body { overflow: hidden; }
 .panel.measuring-height { align-self: start; height: auto !important; }
 .panel-head { display: flex; align-items: flex-start; gap: .5rem; padding: .7rem 1.1rem .1rem; }
 .panel-title { flex: 1; min-width: 0; }
@@ -638,6 +639,9 @@ button:disabled { opacity: .55; }
 .ring button[aria-pressed=true] { box-shadow: inset 0 0 0 1px var(--muted); }
 /* Group: a titled box in a panel, see the design standard at fieldset. A setting that is on or off has a
    line of its own there, with what it does below it. */
+details.group { margin: 1rem 0 0; border: 1px solid var(--line); border-radius: 6px; padding: .5rem 1rem; }
+details.group[open] { padding-bottom: 1rem; }
+details.group > .hint { margin: .5rem 0; }
 .group .field:not(.bool) label { display: block; } /* the name above its field, as in other panels */
 .group .field.bool:has(.help) { flex: 0 0 100%; max-width: none; }
 .group .field.bool .help { max-width: 40rem; }

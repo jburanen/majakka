@@ -10,11 +10,29 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.3.10] - 2026-12-27
+
+- **[modular:restic]** The settings of a host became the panel **Setup**. It says what Majakka found there: what schedules the
+  backups, such as the crontab of root, where the repository and password come from, and what a backup from Majakka runs.
+  The settings are folded away below, and open only if something is not clear.
+- **[modular:restic]** **Change or remove a crontab line** with the pencil in the schedule, for administrators. The host
+  changes only that line, refuses if it is not as shown any more, and keeps a copy of the crontab from before.
+- **[core]** A third log, the **exception log**: issues on hosts that someone accepted as they are, with who and why. It is on
+  the Logs page and at `/api/exceptions`, is kept for a year unless you change that, and can go to syslog. If you send logs to
+  syslog already, it is sent too: turn it off under Settings → Syslog. Two new events notify of it.
+- **[modular:restic]** **Accept issues** in Expected snapshots, one by one or several with a reason, such as a backup that was
+  missed: they no longer turn the host yellow or a line red. New ones still do. Each issue has a row of its own.
+- **[modular:restic]** The hosts have a **Total size**, with a ring **Size by host** below the table. These, and Size by path,
+  are now what the snapshots take in the repository, and not the size of the newest backup. Setup shows the **destination** of the backups, without a login in it.
+- **[modular:restic]** The page of a host has a **link to the documentation** for its version of restic.
+- **[core]** Plugin API 8.9: groups in a panel that fold (`Group.collapsible`), links with icons (`LinkList`),
+  `ctx.record_exception()`, `ctx.record(by_user=True)`, and the button icons `check` and `undo`.
+
 ## [0.3.9] - 2026-12-27
 
 - **[modular:msft_dns]** **[modular:msft_dhcp]** Turn pings on or off for **several entries or
   addresses at once**: select them, and press one of the two power buttons above the table.
-- **[core]** The Hosts page shows when the **support of an OS version ends** in less than a year, such as `EoS 27-Jun`, and
+- **[core]** The Hosts page shows when the **support of an OS version ends** in less than a year, such as `EoS 2027-Jun`, and
   the icon for a newer version is red then. That is the end of the free security updates. For Windows 10 and 11 it
   depends on the edition, which is read with the next refresh of the hosts. In the API: `os_support_ends`.
 - **[modular:restic]** Majakka learns from the host **which snapshots there should be**: from the schedule, and the rules of

@@ -7,6 +7,8 @@ applied as restic does it, see ApplyPolicy in its source.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import posixpath
 import re
 from collections.abc import Callable, Iterable
@@ -25,12 +27,13 @@ if TYPE_CHECKING:
 MAX_RUNS = 1500  # of a schedule, the newest: gaps from before are not looked for
 SLACK = timedelta(minutes=5)  # a clock that was set back a little
 _UNTIL_DONE = timedelta(hours=6)  # a backup may take this long before its snapshot is missed
+MAX_REASON = 300  # characters
 _NO_RULE_DAYS = 7  # without a rule, something else may remove snapshots: look at these only
 
 _KINDS = ("last", "hourly", "daily", "weekly", "monthly", "yearly")
 _SHORT = dict(zip("lHdwmy", _KINDS, strict=True))
 _DURATION = re.compile(r"(?:\d{1,5}[ymdh])+")
-_NICKNAMES = {
+NICKNAMES = {
     "@hourly": "0 * * * *",
     "@daily": "0 0 * * *",
     "@midnight": "0 0 * * *",
@@ -68,6 +71,7 @@ class Check(BaseModel):
     """The snapshots of the same folders."""
 
     paths: list[str]
+    host: str = ""  # the name in its snapshots, if that is not the one of the host
     rule: str = ""  # empty: nothing removes them
     count: int = 0
     scheduled: bool = True
@@ -86,11 +90,99 @@ class Outcome(BaseModel):
 
     at: datetime
     error: str = ""  # empty: it worked
+    # The issues that the error is about, as in Issue.keys: once these are accepted, it is none.
+    about: list[list[str]] = Field(default_factory=list)  # one of each list is enough
 
 
 class Note(BaseModel):
     text: str
     warning: bool = False
+
+
+class Accepted(BaseModel):
+    """That someone accepted something that is wrong. Who it was is in the exception log."""
+
+    at: datetime
+    reason: str = ""
+
+
+class Issue(BaseModel):
+    """Something in a Check that is wrong, to accept as a whole."""
+
+    kind: str  # "missing", "old" or "never"
+    text: str
+    paths: list[str]
+    keys: list[str]  # what is accepted: each day, or each snapshot
+    accepted: Accepted | None = None
+
+    @property
+    def id(self) -> str:
+        """For the browser: the same as long as it is the same issue."""
+        about = "\n".join([str(self.accepted is not None), *self.keys])
+        return f"{self.kind}-{hashlib.sha256(about.encode()).hexdigest()[:20]}"
+
+
+def _key(kind: str, host: str, paths: list[str], what: str = "") -> str:
+    return "|".join([kind, host, json.dumps(paths), what])
+
+
+def _host(host: str, state: HostState) -> str:
+    return "" if host == state.hostname else host
+
+
+def issues(state: HostState, accepted: dict[str, Accepted]) -> list[tuple[Check, list[Issue]]]:
+    """What is wrong in each check: first what nobody accepted. Days that follow each other are
+    one issue, and so are old snapshots. What was accepted together stays together."""
+    times = {s.id: s.time for s in state.snapshots or []}
+    zone = ZoneInfo(state.zone)
+    found = []
+    for c in state.checks:
+        own: list[Issue] = []
+        if c.scheduled and not c.count:
+            key = _key("never", c.host, c.paths)
+            how, text = accepted.get(key), "There is no snapshot at all"
+            own.append(
+                Issue(
+                    kind="never", text=text, paths=c.paths, keys=[key], accepted=accepted.get(key)
+                )
+            )
+        for name in c.missing:  # newest first
+            key = _key("missing", c.host, c.paths, name)
+            how = accepted.get(key)
+            last = own[-1] if own and own[-1].kind == "missing" else None
+            if last and last.accepted == how and _follows(name, last.text.split(" to ")[0]):
+                last.text = f"{name} to {last.text.split(' to ')[-1]}"
+                last.keys.append(key)
+            else:
+                own.append(
+                    Issue(kind="missing", text=name, paths=c.paths, keys=[key], accepted=how)
+                )
+        for issue in own:
+            if issue.kind == "missing":
+                issue.text = f"Missing: {issue.text}"
+        groups: list[tuple[Accepted | None, list[str]]] = []
+        for id_ in c.overdue:
+            how = accepted.get(f"old|{id_}")
+            group = next((ids for a, ids in groups if a == how), None)
+            if group is None:
+                groups.append((how, [id_]))
+            else:
+                group.append(id_)
+        for how, ids in groups:
+            days = sorted(str(times[i].astimezone(zone).date()) for i in ids if i in times)
+            span = " to ".join(dict.fromkeys([days[0], days[-1]])) if days else ""
+            text = f"Not removed: {len(ids)}, from {span}" if span else f"Not removed: {len(ids)}"
+            keys = [f"old|{i}" for i in ids]
+            own.append(Issue(kind="old", text=text, paths=c.paths, keys=keys, accepted=how))
+        found.append((c, sorted(own, key=lambda i: i.accepted is not None)))
+    return found
+
+
+def _follows(day: str, later: str) -> bool:
+    try:
+        return date.fromisoformat(day) + timedelta(days=1) == date.fromisoformat(later)
+    except ValueError:  # a month, or a day with a time
+        return False
 
 
 # ------------------------------------------------------------------ what the host does
@@ -154,7 +246,7 @@ def crons(when: str) -> list[str] | None:
     it runs, such as some time after the start of the host."""
     found = []
     for part in when.split(", "):
-        cron = _NICKNAMES.get(part, part)
+        cron = NICKNAMES.get(part, part)
         if match := _CALENDAR.fullmatch(part):
             weekday, month, day, hour, minute = match.groups()
             if weekday and day != "*":
@@ -405,12 +497,18 @@ def _outcome(
         made = those[0].time >= due[-1] - SLACK
         text = f"The run of {_name('last', due[-1], True, ZoneInfo(zone))} made no snapshot"
         error = "" if made else f"{text} of {', '.join(b.paths)[:200]}."
-        found.append(Outcome(at=those[0].time if made else due[-1], error=error))
+        about = []
+        if error:
+            names = {_name("last", due[-1], often, ZoneInfo(zone)) for often in (True, False)}
+            about = [[_key("missing", _host(b.host, state), b.paths, n) for n in sorted(names)]]
+        at = those[0].time if made else due[-1]
+        found.append(Outcome(at=at, error=error, about=about))
     if s.forgets and not any(f.unknown for f in s.forgets):
         ran = _last_run(s, zone, state.read_at - timedelta(hours=1))
-        old = len(overdue.get(id(s), ()))
+        left = sorted(overdue.get(id(s), ()))
+        old = len(left)
         error = f"{old} old snapshots are still there after its last run." if old else ""
-        found.append(Outcome(at=ran, error=error))
+        found.append(Outcome(at=ran, error=error, about=[[f"old|{id_}"] for id_ in left]))
     return next((o for o in found if o.error), max(found, key=lambda o: o.at, default=None))
 
 
@@ -505,6 +603,7 @@ def check(state: HostState) -> tuple[list[Check], list[Note]]:
         days = [str(x.time.astimezone(zone).date()) for x in old]
         result = Check(
             paths=list(paths),
+            host="" if host == state.hostname else host,
             rule="; ".join(describe(f) for f in own),
             count=len(those),
             scheduled=key in planned or unclear,

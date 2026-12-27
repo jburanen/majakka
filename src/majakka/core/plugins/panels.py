@@ -14,6 +14,7 @@ from typing import Annotated, Literal
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, FiniteFloat, model_validator
 
+from majakka.core.links import LinkIcon, icon_tag, link_icon
 from majakka.core.models import HealthStatus
 from majakka.core.plugins.fields import FieldType, InputField, check_fields
 
@@ -332,6 +333,7 @@ class Links(_Strict):
 ButtonIcon = Literal[
     "add",
     "bug",
+    "check",  # since plugin API 8.9, as "undo"
     "delete",
     "disc",
     "download",
@@ -345,6 +347,7 @@ ButtonIcon = Literal[
     "search",
     "stop",
     "stop_now",
+    "undo",
     "upgrade",
     "upgrade_full",
 ]
@@ -691,6 +694,26 @@ class Form(_Strict):
         return self
 
 
+class LinkItem(_Strict):
+    text: str = Field(min_length=1, max_length=100)
+    href: Href
+    note: str = Field(default="", max_length=200)  # small, below the text
+    # As users choose them for their own links: sh-restic, si-github, mdi-book or none.
+    icon: Annotated[str, Field(max_length=100), AfterValidator(icon_tag)] = ""
+
+    @property
+    def image(self) -> LinkIcon | None:
+        return link_icon(self.icon)
+
+
+class LinkList(_Strict):
+    """Links with an icon each, as in the Links panel of the dashboard, such as to the
+    documentation of what the panel is about. Since plugin API 8.9."""
+
+    type: Literal["link_list"] = "link_list"
+    items: list[LinkItem] = Field(min_length=1, max_length=50)
+
+
 class Divider(_Strict):
     """A line across the panel between the parts of it, such as between a status and a form,
     which then need no panels of their own."""
@@ -719,11 +742,26 @@ class Group(_Strict):
     type: Literal["group"] = "group"
     title: str = Field(min_length=1, max_length=80)
     hint: str = Field(default="", max_length=500)  # what it is for, small below the title
+    # Since plugin API 8.9: a click on the title shows or hides the rest, for what is seldom needed.
+    # ``open``: whether it is shown at first. After that, it stays as the user left it.
+    collapsible: bool = False
+    open: bool = False
     blocks: list[Annotated[Text | Stats | Buttons | Form | Divider, Field(discriminator="type")]]
 
 
 Block = Annotated[
-    Text | Stats | Table | Chart | Diagram | Buttons | Filters | Form | Divider | Diff | Group,
+    Text
+    | Stats
+    | Table
+    | Chart
+    | Diagram
+    | Buttons
+    | Filters
+    | Form
+    | LinkList
+    | Divider
+    | Diff
+    | Group,
     Field(discriminator="type"),
 ]
 

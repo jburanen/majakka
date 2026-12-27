@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from functools import partial
 from typing import Any
+from urllib.parse import urlencode
 
 from majakka.config import Settings
 from majakka.core.access import AccessMonitor
@@ -25,9 +26,9 @@ from majakka.core.inventory import InventoryService
 from majakka.core.job_retention import JobRetention
 from majakka.core.jobs import JobEngine
 from majakka.core.live import LiveUpdates
-from majakka.core.logbook import ActivityLog, AuditLog
+from majakka.core.logbook import ActivityLog, AuditLog, ExceptionLog, current_actor
 from majakka.core.maintenance import Maintenance
-from majakka.core.models import Host
+from majakka.core.models import Event, Host
 from majakka.core.my_icons import MyIcons
 from majakka.core.notifications import Notifications
 from majakka.core.organization import Organization
@@ -68,6 +69,7 @@ class Runtime:
     db: Database
     audit: AuditLog
     activity: ActivityLog
+    exceptions: ExceptionLog
     events: EventBus
     secrets: SecretStore
     transports: TransportFactory
@@ -110,6 +112,7 @@ class Runtime:
         db = Database(settings.database_url)
         audit = AuditLog(db)
         activity = ActivityLog(db, audit)
+        exceptions = ExceptionLog(db, audit)
         events = EventBus()
         toasts = ToastService()
         live = LiveUpdates(events)
@@ -138,14 +141,48 @@ class Runtime:
             host: Host | None = None,
             *,
             success: bool = True,
+            by_user: bool = False,
             **detail: Any,
         ) -> None:
             m = plugins.plugins[plugin_id].instance.manifest
             if m.action(action) is None:
                 raise ValueError(f"{action!r} is not in the plugin's actions")
-            # Not the user of the request this may run in: the plugin acts by itself.
+            # Not the user of the request this may run in, unless the plugin says that it was
+            # them: it may act by itself.
+            actor = current_actor() if by_user else "system"
             await activity.record(
-                m.log_name(action), host, actor="system", success=success, detail=detail
+                m.log_name(action), host, actor=actor, success=success, detail=detail
+            )
+
+        async def record_exception(
+            plugin_id: str,
+            host: Host,
+            issues: Sequence[str],
+            *,
+            accepted: bool = True,
+            reason: str = "",
+        ) -> None:
+            m = plugins.plugins[plugin_id].instance.manifest
+            for issue in issues:
+                await exceptions.record(m.short_name, host, issue, accepted=accepted, reason=reason)
+            if not issues:
+                return
+            who, what = current_actor(), "accepted" if accepted else "no longer accepts"
+            number = "an issue" if len(issues) == 1 else f"{len(issues)} issues"
+            body = "\n".join([*issues[:20], *([f"Reason: {reason}"] if reason else [])])
+            await events.publish(
+                Event(
+                    type="exception.accepted" if accepted else "exception.withdrawn",
+                    source="core",
+                    host_id=host.id,
+                    data={
+                        "title": f"{m.long_name}: {who} {what} {number} on {host.name}",
+                        "body": body,
+                        "link": f"/logs?{urlencode({'log': 'exceptions', 'q': host.name})}",
+                        "plugins": [plugin_id],
+                        "by": who,
+                    },
+                )
             )
 
         async def save_secret(plugin_id: str, host: Host, name: str, value: str) -> Host:
@@ -169,6 +206,7 @@ class Runtime:
                 toast=partial(toasts.add, plugin_id),
                 hosts=lambda: host_use.hosts_for(plugin_id),
                 record=partial(record, plugin_id),
+                record_exception=partial(record_exception, plugin_id),
                 save_secret=partial(save_secret, plugin_id),
                 # A function: the job engine does not exist yet here.
                 start_job=lambda *args, **kwargs: jobs.start_action(plugin_id, *args, **kwargs),
@@ -273,6 +311,7 @@ class Runtime:
             db,
             audit,
             activity,
+            exceptions,
             events,
             secrets,
             transports,
@@ -305,7 +344,7 @@ class Runtime:
             notifications,
             live,
             maintenance,
-            SyslogExport(db, audit, activity),
+            SyslogExport(db, audit, activity, exceptions),
             TlsService(
                 db, audit, SecretVault(settings.data_dir / TLS_VAULT, master_key, "tls"), settings
             ),
@@ -342,6 +381,7 @@ class Runtime:
         await self.inventory.refresh()
         self.audit.start()
         self.activity.start()
+        self.exceptions.start()
         self.jobs_kept.start()
         self.pings.start()
         self.host_refresh.start()
@@ -357,6 +397,7 @@ class Runtime:
         await self.host_refresh.stop()
         await self.pings.stop()
         await self.activity.stop()
+        await self.exceptions.stop()
         await self.jobs_kept.stop()
         await self.audit.stop()
         await self.notifications.stop()

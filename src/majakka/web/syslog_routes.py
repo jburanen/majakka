@@ -54,7 +54,7 @@ async def _given(request: Request) -> tuple[dict[str, Any], SyslogSettings | Non
         name: str(form.get(name, "")).strip()
         for name in ("host", "port", "protocol", "facility", "certificate")
     }
-    values |= {name: name in form for name in ("enabled", "audit", "activity")}
+    values |= {name: name in form for name in ("enabled", "audit", "activity", "exceptions")}
     try:
         protocol = SyslogProtocol(values["protocol"])
         # Without a port: the usual one.

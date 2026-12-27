@@ -8,7 +8,7 @@ interfaces from :mod:`majakka.core.plugins.capabilities`.
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import Awaitable, Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any, ClassVar, Protocol
@@ -47,7 +47,7 @@ if TYPE_CHECKING:
 # Bump the major number on any breaking change to the plugin-facing API
 # (this package except manager.py, core/models.py, and PluginContext),
 # and the minor number when something is added.
-PLUGIN_API_VERSION = "8.8"
+PLUGIN_API_VERSION = "8.9"
 
 
 class PluginTier(StrEnum):
@@ -209,14 +209,37 @@ class PluginManifest(BaseModel):
 
 class ActivityRecorder(Protocol):
     async def __call__(
-        self, action: str, host: Host | None = None, *, success: bool = True, **detail: Any
+        self,
+        action: str,
+        host: Host | None = None,
+        *,
+        success: bool = True,
+        by_user: bool = False,
+        **detail: Any,
     ) -> None: ...
 
 
 async def _no_record(
-    action: str, host: Host | None = None, *, success: bool = True, **detail: Any
+    action: str,
+    host: Host | None = None,
+    *,
+    success: bool = True,
+    by_user: bool = False,
+    **detail: Any,
 ) -> None:
     """Used where there is no activity log, such as in a plugin's own tests."""
+
+
+class ExceptionRecorder(Protocol):
+    async def __call__(
+        self, host: Host, issues: Sequence[str], *, accepted: bool = True, reason: str = ""
+    ) -> None: ...
+
+
+async def _no_exceptions(
+    host: Host, issues: Sequence[str], *, accepted: bool = True, reason: str = ""
+) -> None:
+    """The same, for the exception log."""
 
 
 class ToastSender(Protocol):
@@ -304,8 +327,14 @@ class PluginContext:
     # The hosts this plugin is to use now. Still empty during setup().
     hosts: Callable[[], list[Host]] = list
     # Add an action the plugin started by itself to the activity log. Core already
-    # records jobs, workflow steps and panel buttons.
+    # records jobs, workflow steps and panel buttons. ``by_user`` (since plugin API 8.9): the
+    # signed-in user of the request did it, such as with a button, and not the plugin by itself.
     record: ActivityRecorder = _no_record
+    # Since plugin API 8.9. Someone accepted issues that the plugin found on the host, which it
+    # then no longer reports, or (``accepted=False``) stopped accepting them. Each goes in the
+    # exception log, in words, with who did it, and users can be notified. The plugin itself keeps
+    # which ones they are, in ``store``.
+    record_exception: ExceptionRecorder = _no_exceptions
     # Run one of the plugin's own actions as a job, and return the id of the job. Core
     # calls run_action() for each host, and keeps the results and output.
     start_job: JobStarter = _no_jobs

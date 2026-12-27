@@ -10,7 +10,8 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from time import monotonic
 from typing import Any
 
 from pydantic import ValidationError
@@ -23,6 +24,7 @@ from majakka.core.plugins import (
     DataPoint,
     FieldType,
     InputField,
+    PageSpec,
     PanelContent,
     PanelSpec,
     Plugin,
@@ -36,16 +38,20 @@ from majakka.core.plugins import (
 
 from . import pages
 from .live import ACCOUNT, ROOT
-from .retention import Outcome, check
+from .retention import MAX_REASON, Accepted, Outcome, check, issues
 from .state import (
     INCOMPLETE,
     READ_COMMAND,
     HostSettings,
     HostState,
     Runs,
+    Schedule,
+    Usage,
     backup_command,
+    check_line,
     check_settings,
     clean,
+    edit_command,
     forget_command,
     needs_sudo,
     parse,
@@ -56,6 +62,7 @@ from .state import (
     snapshot_ids,
     snapshots_command,
     stats_command,
+    usage_command,
 )
 from .state import output as printed
 
@@ -64,6 +71,8 @@ _ICON = '<path d="M12 2.5V4M2.5 13a9.5 9 0 0 1 19 0zM12 13v6a2.5 2.5 0 0 1-5 0"/
 _BACKUP_TIMEOUT = 12 * 3600
 _FORGET_TIMEOUT = 6 * 3600
 _MAX_OUTPUT = 20_000
+_KEEP_ACCEPTED = timedelta(days=1100)
+_MEASURE_SECONDS = 600  # for what is in the repository, each time
 _MAX_STATS = 8  # sizes to ask for in one go
 
 
@@ -73,14 +82,14 @@ class ResticPlugin(Plugin):
         short_name="restic",
         long_name="Restic",
         icon=_ICON,
-        version="0.1.3",
+        version="0.1.4",
         author="Majakka contributors",
         capabilities=[Capability.BACKUP],
         source_url="https://github.com/jburanen/majakka/tree/main/src/majakka/plugins/restic",
         description="Shows the restic backups of Linux hosts: their snapshots, when they run, and "
         "which last worked or failed. Makes a backup now, and removes snapshots.",
         tier=PluginTier.CORE,
-        api_version="8.8",
+        api_version="8.9",
         uses_hosts=True,
         default_tag="restic",
         sidebar=True,
@@ -96,7 +105,7 @@ class ResticPlugin(Plugin):
                 uses_hosts=True,
                 workflow=True,
                 reads_only=True,
-                timeout_seconds=600,
+                timeout_seconds=1800,
             ),
             ActionSpec(
                 short_name="backup",
@@ -134,7 +143,33 @@ class ResticPlugin(Plugin):
                 description="Save where restic gets its variables, and what a backup from "
                 "Majakka does.",
             ),
+            ActionSpec(
+                short_name="accept",
+                name="Accept issues",
+                description="Accept missing or old snapshots as they are.",
+            ),
+            ActionSpec(
+                short_name="withdraw",
+                name="Stop accepting issues",
+                description="Report missing or old snapshots again.",
+            ),
+            ActionSpec(
+                short_name="open",
+                name="Open a crontab line",
+                description="Go to the page where it is changed.",
+            ),
+            ActionSpec(
+                short_name="edit_line",
+                name="Change a crontab line",
+                description="Change when a line of a crontab runs restic, and its command.",
+            ),
+            ActionSpec(
+                short_name="remove_line",
+                name="Remove a crontab line",
+                description="Remove a line that runs restic from a crontab.",
+            ),
         ],
+        pages=[PageSpec(id="line", title="Edit crontab line")],
         widgets=[
             WidgetSpec(
                 id="failed",
@@ -158,6 +193,16 @@ class ResticPlugin(Plugin):
                 kind="table",
             ),
             PanelSpec(
+                id="host_sizes",
+                title="Size by host",
+                description="How much the snapshots of each host take in the repository.",
+                min_width=240,
+                width=4,
+                height=4,
+                refresh_seconds=60,
+                kind="ring",
+            ),
+            PanelSpec(
                 id="schedule",
                 title="Schedule",
                 description="When backups of one host run, and how the last ones went.",
@@ -165,14 +210,27 @@ class ResticPlugin(Plugin):
                 height=4,
                 fit="height",
                 refresh_seconds=60,
-                actions=["list", "run"],
+                actions=["list", "run", "open"],
                 per_host=True,
                 kind="table",
             ),
             PanelSpec(
+                id="line",
+                title="Crontab line",
+                description="Change when a line runs, and its command.",
+                width=8,
+                height=4,
+                fit="height",
+                page="line",
+                actions=["edit_line", "remove_line"],
+                admin_only=True,
+                kind="form",
+            ),
+            PanelSpec(
                 id="setup",
-                title="Settings",
-                description="The repository of one host, and how Majakka makes a backup.",
+                title="Setup",
+                description="How the backups of one host are scheduled, where its repository is "
+                "set, and what a backup from Majakka runs.",
                 min_width=240,
                 width=3,
                 height=4,
@@ -191,30 +249,42 @@ class ResticPlugin(Plugin):
                 height=3,
                 fit="height",
                 refresh_seconds=60,
+                actions=["accept", "withdraw"],
                 per_host=True,
                 kind="table",
-            ),
-            PanelSpec(
-                id="sizes",
-                title="Size by path",
-                description="How large the newest backup of each path of one host is.",
-                min_width=240,
-                width=3,
-                height=4,
-                per_host=True,
-                kind="ring",
             ),
             PanelSpec(
                 id="snapshots",
                 title="Snapshots",
                 description="The snapshots in the repository of one host.",
-                width=9,
+                width=8,
                 height=8,
                 fit="window",
                 refresh_seconds=60,
                 actions=["forget"],
                 per_host=True,
                 kind="table",
+            ),
+            PanelSpec(
+                id="sizes",
+                title="Size by path",
+                description="How much the snapshots of each path of a host take in the repository.",
+                min_width=240,
+                width=4,
+                height=4,
+                per_host=True,
+                kind="ring",
+            ),
+            PanelSpec(
+                id="docs",
+                title="Links",
+                description="The documentation for the version of restic on one host.",
+                min_width=200,
+                width=4,
+                height=3,
+                fit="height",
+                per_host=True,
+                kind="links",
             ),
         ],
     )
@@ -334,11 +404,13 @@ class ResticPlugin(Plugin):
                     state.shell, state.problem = shell, ""
                     break
         if state.problem and old:
-            state.snapshots, state.total = old.snapshots, old.total
+            state.snapshots, state.total, state.usage = old.snapshots, old.total, old.usage
             state.checks, state.notes = old.checks, old.notes
         elif not state.problem:
             state.checks, state.notes = check(state)
-            await self._measure(t, state, old, self._used(host).env)
+            env = self._used(host).env
+            await self._measure(t, state, old, env)
+            await self._measure_usage(t, state, old, env)
 
     async def _measure(self, t: Any, state: HostState, old: HostState | None, env: str) -> None:
         """Older versions of restic do not keep the size of a snapshot. Ask for that of the newest
@@ -354,6 +426,29 @@ class ResticPlugin(Plugin):
                 return  # the others would take as long
             if result.ok:
                 s.size = parse_size(printed(result.stdout))
+
+    async def _measure_usage(
+        self, t: Any, state: HostState, old: HostState | None, env: str
+    ) -> None:
+        """What is in the repository. restic goes through all snapshots for it, so only when they
+        changed, and not for too long. What was not measured again keeps its last size."""
+        wanted = state.to_measure()
+        known = old.usage if old else {}
+        state.usage = {name: known[name] for name in wanted if name in known}
+        until = monotonic() + _MEASURE_SECONDS
+        for name, (paths, of) in wanted.items():
+            if name in known and known[name].of == of:
+                continue
+            if (left := until - monotonic()) < 1:
+                return
+            try:
+                command = usage_command(env, state.hostname, paths)
+                result = await t.run(command, sudo=needs_sudo(env), timeout=left)
+            except TimeoutError:
+                return
+            size = parse_size(printed(result.stdout)) if result.ok else None
+            if size is not None:
+                state.usage[name] = Usage(size=size, of=of)
 
     async def _list_snapshots(self, t: Any, state: HostState, env: str, timeout: float) -> str:
         """Why it did not work, or an empty text."""
@@ -535,6 +630,8 @@ class ResticPlugin(Plugin):
             rows = [(h, self._state(h), self._runs_of(h), self._blocked(h)) for h in hosts]
             working = {h.id: self._working[h.id] for h in hosts if h.id in self._working}
             return pages.overview(rows, working)
+        if panel_id == "host_sizes":
+            return pages.host_sizes([(h, self._state(h)) for h in self._hosts()])
         host = self._host(view.get("host"))
         if host is None:
             return pages.message("This plugin is for hosts that use SSH.")
@@ -542,13 +639,19 @@ class ResticPlugin(Plugin):
         if panel_id == "schedule":
             doing = self._working.get(host.id, "")
             return pages.schedules(host, state, self._runs_of(host), doing)
+        if panel_id == "docs":
+            return pages.docs(state.version if state else "")
+        if panel_id == "line":
+            found = self._line(host, view)
+            if state is None or found is None:
+                return pages.message("This line is no longer there. Go back and refresh.")
+            return pages.line(host, state, found)
         if panel_id == "retention":
-            return pages.retention(state)
+            return pages.retention(host, state, self._runs_of(host))
         if panel_id == "sizes":
             return pages.sizes(state)
         if panel_id == "setup":
-            chosen = self._settings.get(host.id) or HostSettings()
-            return pages.setup(host, state, chosen, self._used(host))
+            return pages.setup(host, state, self._settings.get(host.id), self._used(host))
         return pages.snapshots(host, state, view.get("others") == "true")
 
     async def panel_action(
@@ -572,6 +675,14 @@ class ResticPlugin(Plugin):
                 return ActionResult(ok=False, message=f"{blocked}.")
             job = await self.ctx.start_job("backup", [host])
             return ActionResult(message=f"Backing up {host.name}…", job_id=job)
+        if action == "open":
+            if (found := self._line(host, params)) is None:
+                return ActionResult(ok=False, message="The schedule has changed. Reload the page.")
+            return ActionResult(message="Opened the line.", href=pages.line_href(host, found))
+        if action in ("accept", "withdraw"):
+            return await self._accept(host, params, action == "accept")
+        if action in ("edit_line", "remove_line"):
+            return await self._edit_line(host, params, remove=action == "remove_line")
         if action == "run":
             if doing := self._working.get(host.id):
                 return ActionResult(ok=False, message=f"Wait: {doing}.")
@@ -591,6 +702,86 @@ class ResticPlugin(Plugin):
                 return ActionResult(ok=False, message=str(exc))
             return ActionResult(message=f"Removing {len(ids)} snapshots…", job_id=job)
         raise ValueError(f"Unknown action: {action}")
+
+    async def _accept(self, host: Host, params: dict[str, str], accepted: bool) -> ActionResult:
+        """Core puts them in the exception log, and tells who wants to know."""
+        state, runs = self._state(host), self._runs_of(host)
+        there = {i.id: i for _, own in issues(state, runs.accepted) for i in own} if state else {}
+        # The keys of rows start with a number, and those of folders without an issue are one.
+        given = [x.partition("-") for x in params.get("selected", "").splitlines()]
+        ids = [rest if first.isdecimal() else f"{first}-{rest}" for first, _, rest in given]
+        ids = [i for i in ids if i]
+        if any(i not in there for i in ids):
+            return ActionResult(ok=False, message="The issues have changed. Reload the page.")
+        chosen = [there[i] for i in ids if (there[i].accepted is None) == accepted]
+        if not chosen:
+            what = "is not accepted yet" if accepted else "was accepted"
+            return ActionResult(ok=False, message=f"Select an issue that {what}.")
+        reason = " ".join(params.get("reason", "").split())
+        if len(reason) > MAX_REASON:
+            return ActionResult(ok=False, message=f"A reason has up to {MAX_REASON} characters.")
+        now = datetime.now(UTC)
+        # Those of long ago are about snapshots that no rule looks at any more.
+        kept = {k: a for k, a in runs.accepted.items() if a.at > now - _KEEP_ACCEPTED}
+        for issue in chosen:
+            for key in issue.keys:
+                if accepted:
+                    kept[key] = Accepted(at=now, reason=reason)
+                else:
+                    kept.pop(key, None)
+        self._runs[host.id] = runs = runs.model_copy(update={"accepted": kept})
+        await self.ctx.store.set(f"runs:{host.id}", runs.model_dump(mode="json"))
+        texts = [f"{', '.join(i.paths)}: {i.text}" for i in chosen]
+        await self.ctx.record_exception(host, texts, accepted=accepted, reason=reason)
+        number = "the issue" if len(chosen) == 1 else f"{len(chosen)} issues"
+        said = f"Accepted {number}." if accepted else f"{number.capitalize()} will count again."
+        return ActionResult(message=said)
+
+    def _line(self, host: Host, given: dict[str, str]) -> Schedule | None:
+        """The crontab line that a page or button is about, if it can be changed."""
+        state = self._state(host)
+        lines = [s for s in (state.schedules if state else []) if s.editable]
+        return next((s for s in lines if s.run == given.get("line")), None)
+
+    async def _edit_line(self, host: Host, params: dict[str, str], remove: bool) -> ActionResult:
+        """Not a job: the database keeps the inputs of those, and someone may enter a password in
+        a command. The log only says what kind of change it was."""
+        found = self._line(host, params)
+        if found is None or params.get("was") != found.command:
+            return ActionResult(ok=False, message="The schedule has changed. Refresh it first.")
+        when, command = found.when, ""
+        if not remove:
+            try:
+                when, command = check_line(
+                    params.get("when", ""), params.get("command", ""), found.when
+                )
+            except ValueError as exc:
+                return ActionResult(ok=False, message=str(exc))
+            if not command and "***" not in found.command:
+                return ActionResult(ok=False, message="Enter the command.")
+            if when == found.when and command in ("", found.command):
+                return ActionResult(message="Nothing was changed.", href=pages.href(host))
+            command = "" if command == found.command else command
+        if doing := self._working.get(host.id):
+            return ActionResult(ok=False, message=f"Wait: {doing}.")
+        async with self._connect(host, "changing the crontab") as t:
+            order = edit_command(found, when, command, remove)
+            result = await t.run(order, sudo=True, timeout=25)
+        changed = "removed" if remove else "schedule and command" if command else "schedule"
+        await self.ctx.record(
+            "remove_line" if remove else "edit_line",
+            host,
+            success=result.ok,
+            by_user=True,
+            file=found.source,
+            changed=changed,
+        )
+        if not result.ok:
+            text = f"The crontab was not changed: {_reason(result)}"
+            return ActionResult(ok=False, message=text, persistent=True)
+        job = await self.ctx.start_job("list", [host])
+        text = "Removed the line." if remove else "Changed the line."
+        return ActionResult(message=text, job_id=job, href=pages.href(host))
 
     async def _save(self, host: Host, params: dict[str, str]) -> ActionResult:
         try:

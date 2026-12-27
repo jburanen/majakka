@@ -398,6 +398,25 @@ function one(f, want, expect,  L, n, i, j, l, c, k, x, out) {
     return
   }
 }
+# For the shell: the whole crontab "from", which is a copy of f, with another schedule and command
+# in one line, or without that line. An empty command stays as it is. Returns 0 if it was done.
+function edit(from, f, want, expect, when, cmd, remove,  L, n, i, l, c, u, was, ok) {
+  n = split(slurp(from), L, /\n/); c = ok = 0
+  for (i = 1; i < n; i++) {
+    l = L[i]; sub(/^[ \t]+/, "", l)
+    if (l !~ /^#/ && !(l !~ /^[0-9*@]/ && line(l)) && entry(f, l) && ++c == want) {
+      was = after(f, l)
+      if (!ROOT || shown(was) != expect) return 1
+      ok = 1
+      if (remove) continue
+      u = f ~ /\/spool\/cron\// ? "" : "root "
+      print when " " u (cmd == "" ? was : cmd)
+      continue
+    }
+    print L[i]
+  }
+  return ok ? 0 : 1
+}
 # Each line for restic is a source of its own: "want" is its number, or 0 to show all.
 function cron(f, want,  L, n, i, l, c, k, m, V, G) {
   n = split(slurp(f), L, /\n/); c = 0
@@ -433,10 +452,16 @@ function plans(f,  L, n, i, l, c, k, V, G) {
     for (k in V) { val[k] = V[k]; bad[k] = G[k] }
   }
 }
-function show(  n) {
+function show(  n, t) {
   for (n in val) {
     if (n !~ /^(RESTIC|AWS|B2|AZURE|GOOGLE|OS|ST|RCLONE)_[A-Z0-9_]+$/) continue
-    if (names) print (bad[n] ? "?" : "") n
+    if (names) {
+      print (bad[n] ? "?" : "") n
+      # Where the backups go, without a login in it.
+      if (n == "RESTIC_REPOSITORY" && !bad[n]) {
+        t = val[n]; sub(/:\/\/[^\/]*@/, "://", t); gsub(/[\t\r\n]/, " ", t); print "=" t
+      }
+    }
     else if (!bad[n]) print "export " n "=" sq(val[n])
   }
 }
@@ -449,6 +474,8 @@ BEGIN {
     if (kind == "unit") unit(ARGV[4]); else shell(slurp(ARGV[4]), 0)
     exit
   }
+  if (kind == "edit")
+    exit edit(ARGV[4], ARGV[5], ARGV[6] + 0, ARGV[7], ARGV[8], ARGV[9], ARGV[10] == "remove")
   if (kind == "line") { one(ARGV[4], ARGV[5] + 0, ARGV[6]); exit }
   if (kind == "cron") { cron(ARGV[4], ARGV[5] + 0); if (!names) show(); exit }
   if (kind == "unit") unit(ARGV[4])
@@ -481,6 +508,7 @@ class Source(BaseModel):
     id: str  # "unit <service>", "cron <file> <number of the line>", "script <file>" or "login"
     names: list[str] = Field(default_factory=list)
     unknown: list[str] = Field(default_factory=list)  # only running it would tell their values
+    repository: str = ""  # its address, without a login
 
     @property
     def usable(self) -> bool:
@@ -520,6 +548,7 @@ def source(id_: str, lines: list[str]) -> Source | None:
         id=id_,
         names=[x for x in found if x[0] != "?"],
         unknown=[x[1:] for x in found if x[0] == "?"],
+        repository=next((x[1:500] for x in lines if x[0] == "="), ""),
     )
 
 

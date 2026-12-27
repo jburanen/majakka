@@ -7,17 +7,31 @@ be a secret, on the host.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import shlex
+from collections.abc import Iterable
 from datetime import UTC, datetime
 from typing import Any
 from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, Field, ValidationError
 
+from majakka.core.plugins import check_cron
+
 from .live import ACCOUNT, DEFINE, SHELLS, Source, is_source, label, load, source
-from .retention import Backup, Check, Forget, Note, Outcome, read_command
+from .retention import (
+    NICKNAMES,
+    Accepted,
+    Backup,
+    Check,
+    Forget,
+    Note,
+    Outcome,
+    issues,
+    read_command,
+)
 
 MAX_SNAPSHOTS = 3000  # the newest ones; the cache takes 4 MB for each host
 MAX_FORGET = 300  # at once
@@ -138,6 +152,10 @@ class Schedule(BaseModel):
     run: str = ""
 
     @property
+    def editable(self) -> bool:
+        return self.run.startswith("cron ")
+
+    @property
     def key(self) -> str:
         """For what Majakka remembers of it. Another command is another line."""
         return f"{self.run} {self.command}"
@@ -145,7 +163,10 @@ class Schedule(BaseModel):
     def last(self, runs: Runs) -> Outcome | None:
         """How its last run went, on schedule or from Majakka. None: not known."""
         found = [o for o in (self.outcome, runs.lines.get(self.key)) if o]
-        return max(found, key=lambda o: o.at, default=None)
+        last = max(found, key=lambda o: o.at, default=None)
+        if last and last.about and all(any(k in runs.accepted for k in a) for a in last.about):
+            return last.model_copy(update={"error": ""})
+        return last
 
 
 class Unit(BaseModel):
@@ -168,6 +189,13 @@ class Snapshot(BaseModel):
     added: int | None = None
 
 
+class Usage(BaseModel):
+    """What some snapshots take in the repository: data that they share counts once."""
+
+    size: int
+    of: str  # which snapshots, see HostState.to_measure()
+
+
 class HostState(BaseModel):
     address: str
     read_at: datetime
@@ -182,16 +210,19 @@ class HostState(BaseModel):
     snapshots: list[Snapshot] | None = None
     total: int = 0  # with those beyond MAX_SNAPSHOTS
     problem: str = ""
+    # In the repository, by path, and "" for all of this host. Paths can share data, so these do
+    # not add up.
+    usage: dict[str, Usage] = Field(default_factory=dict)
     # What was found when the snapshots were read, see retention.py.
     checks: list[Check] = Field(default_factory=list)
     notes: list[Note] = Field(default_factory=list)
 
-    @property
-    def trouble(self) -> str:
-        """What is wrong with the snapshots, or an empty text."""
-        missing = sum(len(c.missing) for c in self.checks)
-        old = sum(len(c.overdue) for c in self.checks)
-        never = [c for c in self.checks if c.scheduled and not c.count]
+    def trouble(self, accepted: dict[str, Accepted] | None = None) -> str:
+        """What is wrong with the snapshots and was not accepted, or an empty text."""
+        found = [i for _, own in issues(self, accepted or {}) for i in own if not i.accepted]
+        missing = sum(len(i.keys) for i in found if i.kind == "missing")
+        old = sum(len(i.keys) for i in found if i.kind == "old")
+        never = [i for i in found if i.kind == "never"]
         parts = []
         if never:
             parts.append(f"no snapshots of {', '.join(never[0].paths)[:100]}")
@@ -223,6 +254,27 @@ class HostState(BaseModel):
             found.setdefault(tuple(sorted(s.paths)), []).append(s)
         return found
 
+    @property
+    def used(self) -> int | None:
+        """What the snapshots of this host take in the repository. None: not known."""
+        return self.usage[""].size if "" in self.usage else None
+
+    def sizes(self) -> dict[str, int]:
+        """What the snapshots of each path take in the repository, where it is known."""
+        return {path: u.size for path, u in self.usage.items() if path}
+
+    def to_measure(self) -> dict[str, tuple[tuple[str, ...], str]]:
+        """By the names in ``usage``, first the whole host: the paths, and which snapshots there
+        are, as it takes long to measure and is the same until those change."""
+
+        def which(those: list[Snapshot]) -> str:
+            return hashlib.sha256(",".join(sorted(s.id for s in those)).encode()).hexdigest()
+
+        if not (own := self.own()):
+            return {}
+        by_path = {", ".join(p): (p, which(those)) for p, those in self.newest().items() if p}
+        return {"": ((), which(own)), **by_path}
+
     def own(self) -> list[Snapshot]:
         """Those of this host: others may use the same repository."""
         return [s for s in self.snapshots or [] if s.hostname == self.hostname]
@@ -245,12 +297,14 @@ class HostSettings(BaseModel):
 
 
 class Runs(BaseModel):
-    """The backups that Majakka started, which the host may not remember."""
+    """The backups that Majakka started, which the host may not remember, and what was accepted."""
 
     ok_at: datetime | None = None
     failed_at: datetime | None = None
     error: str = ""
     lines: dict[str, Outcome] = Field(default_factory=dict)  # Schedule.key -> its last run
+    # What is wrong with the snapshots and was accepted: a key of Issue.keys -> when and why.
+    accepted: dict[str, Accepted] = Field(default_factory=dict)
 
 
 def clean(text: str) -> str:
@@ -393,8 +447,67 @@ def run_command(what: Schedule) -> str:
     )
 
 
+def check_line(when: str, command: str, now: str = "") -> tuple[str, str]:
+    """A schedule and command that a user entered for a crontab line. An empty command: as it is.
+    ``now``: the schedule that it has, which cron accepts. Raises ValueError with a message for
+    the user."""
+    when, command = " ".join(when.split()), command.strip()
+    if when == now:
+        pass
+    elif when.startswith("@"):
+        if when not in NICKNAMES:
+            raise ValueError(f"Enter one of {', '.join(NICKNAMES)}, or five fields.")
+    else:
+        when = check_cron(when)
+    if command:
+        if not command.isprintable() or len(command) > MAX_COMMAND:
+            raise ValueError(f"The command is one line of up to {MAX_COMMAND} characters.")
+        if "***" in command:
+            raise ValueError("Enter the whole command: *** stands for something that was hidden.")
+        if not re.search(r"(^|[^A-Za-z0-9])restic", command):
+            raise ValueError("The command has to run restic, or a script with that in its name.")
+    return when, command
+
+
+def edit_command(line: Schedule, when: str, command: str, remove: bool = False) -> str:
+    """Change or remove a crontab line of root, if it still is the one that was shown. A copy of
+    the crontab from before stays on the host. ``crontab`` itself checks and installs that of a
+    user. Another file is replaced at once, with the same owner and permissions."""
+    kind, _, rest = line.run.partition(" ")
+    file, _, number = rest.rpartition(" ")
+    if kind != "cron":
+        raise ValueError("not a crontab line")
+    spool = "/spool/cron/" in file
+    user = shlex.quote(file.rpartition("/")[2])
+    what = shlex.join([file, number, line.command, when, command, "remove" if remove else "edit"])
+    copy = shlex.quote("majakka" + file.replace("/", "-"))
+    read = f"crontab -u {user} -l" if spool else 'cat "$f"'
+    install = (
+        f'crontab -u {user} "$new"'
+        if spool
+        else 'n=${f%/*}/.majakka-new; { cp -p "$f" "$n" && cat "$new" >"$n" && mv -f "$n" "$f"; } '
+        '|| { rm -f "$n"; exit 1; }'
+    )
+    return (
+        f"{_ENV}{DEFINE}umask 077; f=$(readlink -f {shlex.quote(file)}); "
+        'old=$(mktemp) && new=$(mktemp) || exit; trap \'rm -f "$old" "$new"\' EXIT; '
+        f'{read} >"$old" || exit; '
+        f'live values edit "$old" {what} >"$new" || '
+        f'{{ echo "It was changed on the host. Refresh first." >&2; exit {NOT_SET_UP}; }}; '
+        f'b=/var/backups; [ -d "$b" ] || b=/root; cp "$old" "$b"/{copy} || exit; {install}'
+    )
+
+
 def stats_command(env: str, id_: str) -> str:
     return restic(env, f"stats --json --no-lock --mode restore-size {id_}")
+
+
+def usage_command(env: str, hostname: str, paths: Iterable[str]) -> str:
+    """How much the snapshots of a host, or of some paths on it, take in the repository."""
+    chosen = "".join(f" --path={shlex.quote(p)}" for p in paths)
+    return restic(
+        env, f"stats --json --no-lock --mode raw-data --host={shlex.quote(hostname)}{chosen}"
+    )
 
 
 def snapshots_command(env: str) -> str:
