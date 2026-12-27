@@ -356,7 +356,7 @@
       // Not for hidden tabs: over HTTP/1.1 a browser has only six connections for all of them.
       if (document.hidden) return;
       const stream = source = new EventSource("/live");
-      for (const topic of ["ready", "ping", "job", "busy", "toasts"]) {
+      for (const topic of ["ready", "ping", "job", "busy", "toasts", "plugin"]) {
         stream.addEventListener(topic, (e) => {
           if (stream !== source) return;
           heard();

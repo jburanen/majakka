@@ -341,6 +341,7 @@ ButtonIcon = Literal[
     "refresh",
     "restart",
     "run",
+    "run_all",  # since plugin API 8.8
     "search",
     "stop",
     "stop_now",
@@ -355,6 +356,7 @@ class Button(_Strict):
     confirm: str = ""  # ask this question first
     danger: bool = False
     icon: ButtonIcon | None = None  # show this in place of the label, now its tooltip
+    with_label: bool = False  # show the label too, after the icon (since plugin API 8.8)
     last: datetime | None = None  # when this was last done, for the tooltip
     # Sent back to panel_action(). The browser can change it: check it there.
     params: dict[str, str] = Field(default_factory=dict)
@@ -376,6 +378,8 @@ class Button(_Strict):
     def _status_of_something(self) -> Button:
         if self.status and not self.on:
             raise ValueError("the status of a button is for one that is on")
+        if self.with_label and not self.icon:
+            raise ValueError("a button without an icon always has its label")
         if self.note and not self.icon:
             raise ValueError("the note of a button is for the tooltip of its icon")
         if self.outline and (self.primary or self.danger or self.on is not None):
@@ -617,6 +621,9 @@ class Buttons(_Strict):
 
     type: Literal["buttons"] = "buttons"
     items: list[Button] = Field(min_length=1)
+    # Small and grey after them, such as when it was last done. Everyone sees it. Since plugin
+    # API 8.8.
+    hint: str = ""
 
 
 def _check_inputs(fields: list[InputField], *, form: bool = False, table: bool = False) -> None:
@@ -668,6 +675,8 @@ class Form(_Strict):
     # Since plugin API 7.22: one short field with its button beside it, in place of the
     # button below the fields, such as a name and Update. Not with ``more``.
     inline: bool = False
+    # Since plugin API 8.8: each field below the one before, for a narrow panel.
+    stacked: bool = False
 
     @model_validator(mode="after")
     def _consistent(self) -> Form:
@@ -726,6 +735,8 @@ class PanelContent(_Strict):
     title: str = Field(default="", max_length=200)
     # Small grey text after the title, such as the path of the file that it shows.
     subtitle: str = Field(default="", max_length=300)
+    # Since plugin API 8.8: a few words of small grey text beside the title, such as a version.
+    title_hint: str = Field(default="", max_length=60)
     # Load the panel again after this many seconds, also while someone uses it. For something
     # that is going on now and ends soon: leave it out once that is done.
     reload_seconds: int | None = Field(default=None, ge=1, le=60)

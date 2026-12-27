@@ -997,6 +997,12 @@ So let `title` say what the page is about, and `about` which one. Do not put the
 **While something is going on:** with `PanelContent(reload_seconds=2)` the panel loads again after 2
 seconds, also if someone is using it. Leave it out of the contents once the work is done.
 
+**Since plugin API 8.8:** `Button(icon=..., with_label=True)` shows its label after the icon, `Buttons(hint=...)` has a
+small text after the buttons, `Form(stacked=True)` puts each field below the one before, and
+`PanelContent(title_hint=...)` is a small text beside the title, such as a version.
+
+**After a job:** when the actions of a plugin that ran in a job have ended, all of its panels on open pages load again.
+
 Panels return data, never HTML. Majakka draws it, so it follows the user's
 theme and text from a host cannot inject anything. A new block type is a core
 change: see `core/plugins/panels.py`.

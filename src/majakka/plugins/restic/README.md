@@ -24,12 +24,15 @@ Majakka uses what is live on the host. It looks, in this order, at:
 3. **Scripts** in `/etc/cron.daily` and the like.
 4. **The login profile of root**: `/etc/environment`, `/etc/profile`, `/root/.profile`, `/root/.bashrc` and so on.
 
+If none of these work, Majakka just runs `restic` in a login shell, as you would: first as the account that it uses, and
+then as root. So there is nothing to set up to see the snapshots of a host where `restic snapshots` works.
+
 It follows scripts that these start and files that they load with `.` or `source`, up to the first `restic backup`. The first
 place that sets a repository is used. Choose another one, or an environment file, in the settings on the page of the host.
 
 - **The values stay on the host.** They are read there each time restic runs, and Majakka only learns the names of the
   variables. So the password that is in place is used, and a new one works at once.
-- Majakka reads these files, and **runs nothing in them**. It understands plain values, other variables, `$(cat /file)`
+- Majakka reads these files, and **runs nothing in them**, other than the profile when it uses a login shell. It understands plain values, other variables, `$(cat /file)`
   and `$(hostname)`. A value from another command, such as `$(vault read …)`, is not used, and the settings say so.
 - Files that do not belong to root, or that others may change, are skipped, as they would decide what root runs. So are
   those over 128 KB.
@@ -51,9 +54,10 @@ root. So put quotes around values with spaces or characters such as `$`. systemd
 
 | Panel | What it does |
 |---|---|
-| Backups | The hosts, with their last successful and last failed backup, schedule, next run and snapshots. The run button makes a backup now |
-| Schedule (page of a host) | The timers that make backups and the crontab lines with restic, with their commands, and how the last backups went |
-| Settings (page of a host) | Where the variables of restic are, and what a backup from Majakka does. Only for administrators |
+| Backups | The hosts, with their version of restic, last successful and last failed backup, schedule, next run and snapshots. The run button makes a backup now |
+| Schedule (page of a host) | The timers that make backups and the crontab lines with restic, with their commands, and how the last backups went. A button runs one of them now, and **Run all** runs all that are active |
+| Size by path (page of a host) | How large the newest backup of each path is: the size of its files, before restic compresses them and leaves out what it has already |
+| Settings (page of a host) | Where the variables of restic are, and what a backup from Majakka does. The version of restic is beside the title. Only for administrators |
 | Snapshots (page of a host) | The snapshots of the host. A button shows those of other hosts in the same repository too. Select rows to forget them |
 
 The page of the plugin also has the widget **Failed backups**.
@@ -68,7 +72,15 @@ The page of the plugin also has the widget **Failed backups**.
 - **Commands** of crontab lines, without their secrets: the host puts `***` in place of the values of variables, passwords
   in addresses and options, and what `echo` passes on, before the line gets to Majakka. This goes by how such things
   usually look, so a password in an unusual place can still show: better keep passwords in files.
-- If there is only one such service, it is what a backup from Majakka starts, until you save something else.
+- **A backup from Majakka** runs what makes backups on a schedule there: the crontab lines, scripts and services. Without
+  any, it starts the only service that makes backups, if there is one. The settings can change that.
+
+### Running a crontab line
+
+Majakka runs a line as cron would: as root, with `/bin/sh` or the `SHELL` of the crontab, in the home folder of root, and
+with the variables above it. Those for restic in the login profile are set too. The host takes the line from the crontab
+itself, and runs nothing if it is not the one that Majakka showed any more. Lines of other users than root have no button.
+**Run all** starts with the backups. If one fails, the lines that remove snapshots or check the repository do not run.
 
 ### The last backup
 
@@ -84,7 +96,8 @@ The page of the plugin also has the widget **Failed backups**.
 | Action | In workflows | What it does on the host |
 |---|---|---|
 | `restic.list` | yes | Reads the services, schedules and snapshots. Changes nothing, and does not lock the repository |
-| `restic.backup` | yes | Starts the chosen service and waits for it, or runs `restic backup` on the chosen folders, with the tag `majakka` |
+| `restic.backup` | yes | Runs what makes backups on a schedule. Or, if chosen, starts a service and waits for it, or runs `restic backup` on the chosen folders, with the tag `majakka` |
+| `restic.run` | no | Runs the chosen lines of the schedule, also those that remove snapshots |
 | `restic.forget` | no | Runs `restic forget` for the selected snapshots, with `--prune` if you choose to free the space too |
 
 - A backup fails, also for a workflow, if some files could not be read, although restic then keeps an incomplete snapshot.

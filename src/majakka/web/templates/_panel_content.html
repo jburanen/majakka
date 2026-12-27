@@ -26,8 +26,8 @@
 {%- endmacro %}
 {% macro look(x) %}{{ 'off' if not x.on else 'failing' if x.status and x.status.value in ('warning', 'critical') else 'waiting' if x.status and x.status.value == 'unknown' else 'on' }}{% endmacro %}
 {% macro state(x) %}{% set text = x.label if x.disabled else x.note or ('On' if x.on else 'Off') %}<span class="power {{ look(x) }}{% if x.disabled %} unavailable{% endif %}" role="img" title="{{ text }}" aria-label="{{ text }}">{{ icon(x.icon or 'power') }}</span>{% endmacro %}
-{% macro button(x, number=None, type='button') %}{% set hint = (x.note ~ '. ' if x.note else '') ~ x.label ~ ('. Last: ' ~ (x.last | utc) if x.last else '') %}<button type="{{ type }}" class="{{ 'danger' if x.danger else ('power ' ~ look(x)) if x.on is not none else '' if x.primary else 'outline' if x.outline else 'secondary' }}{% if x.icon %} icon-button{% endif %}"{% if x.icon or x.last %} title="{{ hint }}" data-local-title{% endif %}{% if x.icon %} aria-label="{{ (x.note ~ '. ' if x.note else '') ~ x.label }}"{% endif %} data-action="{{ x.action }}"
-  data-params="{{ x.params | tojson | forceescape }}"{% if x.confirm %} data-confirm="{{ x.confirm }}"{% if x.action in backup_actions and x.params.dry_run != 'true' %} data-backup="{{ 'yes' if backs_up else 'no' }}"{% endif %}{% endif %}{% if number is not none %} data-selection="{{ number }}" disabled{% elif x.disabled %} disabled{% endif %}>{% if x.icon %}{{ icon(x.icon) }}{% else %}{{ x.label }}{% endif %}</button>{% endmacro %}
+{% macro button(x, number=None, type='button') %}{% set hint = (x.note ~ '. ' if x.note else '') ~ x.label ~ ('. Last: ' ~ (x.last | utc) if x.last else '') %}<button type="{{ type }}" class="{{ 'danger' if x.danger else ('power ' ~ look(x)) if x.on is not none else '' if x.primary else 'outline' if x.outline else 'secondary' }}{% if x.icon %} {{ 'with-icon' if x.with_label else 'icon-button' }}{% endif %}"{% if x.icon or x.last %} title="{{ hint }}" data-local-title{% endif %}{% if x.icon %} aria-label="{{ (x.note ~ '. ' if x.note else '') ~ x.label }}"{% endif %} data-action="{{ x.action }}"
+  data-params="{{ x.params | tojson | forceescape }}"{% if x.confirm %} data-confirm="{{ x.confirm }}"{% if x.action in backup_actions and x.params.dry_run != 'true' %} data-backup="{{ 'yes' if backs_up else 'no' }}"{% endif %}{% endif %}{% if number is not none %} data-selection="{{ number }}" disabled{% elif x.disabled %} disabled{% endif %}>{% if x.icon %}{{ icon(x.icon) }}{% endif %}{% if x.with_label or not x.icon %}{{ x.label }}{% endif %}</button>{% endmacro %}
 {# Buttons about a whole table (Table.tools), next to its search box, each with when it was last used. One that
    refreshes goes to the title of the panel, with how long ago it last did: the script moves it there. #}
 {% macro table_tools(b) %}{% for x in b.tools %}{% if x.icon == 'refresh' %}<span hidden data-title-tool>{% if can_write %}{{ button(x) }}{% endif %}{% if x.last %}{{ x.last | local_time }}{% endif %}</span>{% else %}{% if can_write %}{{ button(x) }}{% endif %}{% if x.last %}<small class="muted nowrap">Last done {{ x.last | local_time(ago=true) }}</small>{% endif %}{% endif %}{% endfor %}{% for f in b.filters %}{% if f.type.value == 'select' and f.buttons %}<div class="segmented" role="group" aria-label="{{ f.label }}"{% if f.help %} title="{{ f.help }}"{% endif %}>{% for value, label in f.choices.items() %}<button type="button" data-choose="{{ f.name }}" value="{{ value }}" aria-pressed="{{ 'true' if value == f.default else 'false' }}">{{ label }}</button>{% endfor %}</div>{% elif f.type.value == 'select' %}<select data-filter="{{ f.name }}" aria-label="{{ f.label }}"{% if f.help %} title="{{ f.help }}"{% endif %}>{% for value, label in f.choices.items() %}<option value="{{ value }}"{% if value == f.default %} selected{% endif %}>{{ label }}</option>{% endfor %}</select>{% else %}<label class="toggle"{% if f.help %} title="{{ f.help }}"{% endif %}><input type="checkbox" data-filter="{{ f.name }}"{% if f.default %} checked{% endif %}>{{ f.label }}</label>{% endif %}{% endfor %}{% endmacro %}
@@ -38,6 +38,7 @@
 {# Tables are numbered among themselves: other blocks may come and go between reloads. #}
 {% if content.reload_seconds %}<span hidden data-reload="{{ content.reload_seconds }}"></span>{% endif %}
 {% if content.title %}<span hidden data-own-name="{{ content.title }}"></span>{% endif %}
+{% if content.title_hint %}<span hidden data-own-title-hint="{{ content.title_hint }}"></span>{% endif %}
 {% if content.subtitle %}<span hidden data-own-subtitle="{{ content.subtitle }}"></span>{% endif %}
 {% set tables = namespace(seen=0) %}
 {% for b in content.blocks recursive %}
@@ -120,16 +121,17 @@
   {{ loop(b.blocks) }}</fieldset>
 {% elif b.type == 'divider' %}
 <hr class="block divider">
-{% elif b.type == 'buttons' and can_write %}
+{% elif b.type == 'buttons' and (can_write or b.hint) %}
 <div class="block panel-buttons">
-  {% for x in b.items %}{{ button(x) }}{% endfor %}
+  {% if can_write %}{% for x in b.items %}{{ button(x) }}{% endfor %}{% endif %}
+  {% if b.hint %}<small class="muted">{{ b.hint }}</small>{% endif %}
 </div>
 {% elif b.type == 'filters' and b.buttons %}
 <div class="block toggles" role="group" aria-label="Show only">{% for f in b.fields %}<label class="toggle"{% if f.help %} title="{{ f.help }}"{% endif %}><input type="checkbox" data-filter="{{ f.name }}"{% if f.default %} checked{% endif %}>{{ f.label }}</label>{% endfor %}</div>
 {% elif b.type == 'filters' %}
 <div class="block panel-fields">{% for f in b.fields %}{{ input(f, 'filter') }}{% endfor %}</div>
 {% elif b.type == 'form' and can_write %}
-<form class="block panel-fields{% if b.inline %} inline{% endif %}"{% if b.instant %} data-instant{% endif %}>{# BOOL fields at the end go next to the button. #}{% set ns = namespace(last=b.fields | length) %}{% for f in b.fields | reverse if not b.instant %}{% if f.type.value == 'bool' and ns.last == b.fields | length - loop.index0 %}{% set ns.last = ns.last - 1 %}{% endif %}{% endfor %}{% for f in b.fields[:ns.last] %}{{ input(f, 'field') }}{% endfor %}
+<form class="block panel-fields{% if b.inline %} inline{% endif %}{% if b.stacked %} stacked{% endif %}"{% if b.instant %} data-instant{% endif %}>{# BOOL fields at the end go next to the button. #}{% set ns = namespace(last=b.fields | length) %}{% for f in b.fields | reverse if not b.instant %}{% if f.type.value == 'bool' and ns.last == b.fields | length - loop.index0 %}{% set ns.last = ns.last - 1 %}{% endif %}{% endfor %}{% for f in b.fields[:ns.last] %}{{ input(f, 'field') }}{% endfor %}
   <div class="field submit"{% if b.instant %} hidden{% endif %}>{{ button(b.button, type='submit') }}{% for x in b.more %}{{ button(x, type='submit') }}{% endfor %}{% for f in b.fields[ns.last:] %}{{ input(f, 'field') }}{% endfor %}</div></form>
 {% endif %}
 {% endfor %}

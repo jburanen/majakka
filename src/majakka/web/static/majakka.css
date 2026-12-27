@@ -317,10 +317,10 @@ tbody tr:has(.choose[aria-pressed=true]) { background: var(--hover); box-shadow:
 .panel-title h2, .panel-title small { display: block; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .panel-title h2 { font-size: 1rem; }
 /* When a table in the panel was refreshed, on the line of the title. */
-.panel-title:has(> .refreshed, > .title-refresh) { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: .5rem; }
-.panel-title:has(> .refreshed, > .title-refresh) h2 { flex: 0 1 auto; min-width: 0; }
-.panel-title:has(> .refreshed, > .title-refresh) small { flex-basis: 100%; }
-.panel-title > .refreshed { flex: none; margin-left: 1rem; color: var(--muted); font-size: .8rem; white-space: nowrap; cursor: default; }
+.panel-title:has(> .title-hint, > .refreshed, > .title-refresh) { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: .5rem; }
+.panel-title:has(> .title-hint, > .refreshed, > .title-refresh) h2 { flex: 0 1 auto; min-width: 0; }
+.panel-title:has(> .title-hint, > .refreshed, > .title-refresh) small { flex-basis: 100%; }
+.panel-title > .title-hint, .panel-title > .refreshed { flex: none; margin-left: 1rem; color: var(--muted); font-size: .8rem; white-space: nowrap; cursor: default; }
 /* The button that refreshes a table: only its arrows, in the colour of hints, bright on hover. */
 .panel-title > .title-refresh { flex: none; align-self: center; margin: 0 0 0 -.2rem; padding: .1rem; border: 0; background: none; box-shadow: none; color: var(--muted); line-height: 0; }
 .panel-title > .title-refresh:hover:enabled, .panel-title > .title-refresh:focus-visible { background: none; color: var(--fg); }
@@ -517,7 +517,8 @@ tbody tr:has(.choose[aria-pressed=true]) { background: var(--hover); box-shadow:
 .stat > span, .stat small { color: var(--muted); }
 .stat > span a { color: inherit; }
 .stat strong { font-size: 1.75rem; font-weight: 600; line-height: 1.25; }
-.panel-buttons { display: flex; flex-wrap: wrap; gap: .5rem; }
+.panel-buttons { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .75rem; }
+.panel-buttons > small { flex: 1; min-width: 10rem; }
 /* Stats(buttons=...): the numbers, and the buttons to their right, level with the numbers. */
 .stats-with-buttons { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem 1.5rem; }
 .stats-with-buttons > .stats { flex: 0 1 auto; grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: max-content; }
@@ -570,6 +571,8 @@ form.panel-fields > .field.submit { flex: 0 0 100%; max-width: none; margin-top:
 form.panel-fields.inline { flex-wrap: nowrap; }
 form.panel-fields.inline > .field:first-child { flex: 0 1 12rem; min-width: 6rem; }
 form.panel-fields.inline > .field.submit { flex: none; margin-top: 0; }
+/* Form.stacked: one below the other, as wide as the panel. */
+form.panel-fields.stacked > .field { flex: 0 0 100%; max-width: none; }
 /* If only the first field has a hint, it may go on below the others. */
 form.panel-fields { container-type: inline-size; }
 form.panel-fields:not(:has(> .field ~ .field .help)) > .field:first-child { min-width: 0; }
@@ -809,6 +812,8 @@ button.outline { background: transparent; color: var(--accent); border: 1px soli
 .icon-button { display: inline-flex; padding: .45rem; }
 button.with-icon, .button.with-icon { display: inline-flex; align-items: center; gap: .4rem; }
 .os { display: inline-flex; align-items: center; gap: .5rem; }
+.os-upgrade { display: inline-flex; color: var(--accent); }
+.os-upgrade svg { width: 1.125rem; height: 1.125rem; }
 .os-logo { width: 1.125rem; height: 1.125rem; flex: none; fill: currentColor; }
 /* Standard: every button fills on hover, so it is clear what a click hits. Filled ones get
    lighter; those without a fill of their own get one: --hover-fill, or the theme colour faintly

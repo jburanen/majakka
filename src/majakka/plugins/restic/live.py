@@ -32,10 +32,12 @@ function sq(s,  p, n, i, r) {
   return "\047" r "\047"
 }
 function first(c,  l) { l = ""; c | getline l; close(c); return l }
-function slurp(f,  l, t) {
-  if (f !~ /^\// || files++ > 300) return ""
+function safe(f,  t) {
   t = " -maxdepth 0 -type f -user 0 ! -perm -020 ! -perm -002 -size -256 2>/dev/null"
-  if (first("find -L " sq(f) t) == "") return ""
+  return f ~ /^\// && first("find -L " sq(f) t) != ""
+}
+function slurp(f,  l, t) {
+  if (files++ > 300 || !safe(f)) return ""
   t = ""
   while ((getline l < f) > 0) t = t l "\n"
   close(f)
@@ -287,17 +289,49 @@ function mask(s,  out, n, w, u, c, q, start, said, hide, name, old, last) {
   }
   return out
 }
-# For Majakka: the file, when, 1 if it makes a backup, and the command. Also of other users.
-function crontab(f,  l, F, n, when, b) {
+# Whether a crontab line is for restic: sets WHEN, and ROOT if it is root who runs it.
+function entry(f, l,  F, n, u) {
+  n = split(l, F, /[ \t]+/)
+  if (l !~ /restic/) return 0
+  if (F[1] ~ /^@[a-z]+$/) { WHEN = F[1]; u = F[2] }
+  else if (F[1] ~ /^[0-9*]/ && n > 5) {
+    WHEN = F[1] " " F[2] " " F[3] " " F[4] " " F[5]; u = F[6]
+  } else return 0
+  ROOT = f ~ /\/spool\/cron\// || u == "root"
+  return 1
+}
+function shown(l) { l = mask(l); gsub(/[\t\r]/, " ", l); return l }
+# For Majakka: the file, when, 1 if it makes a backup, its number among these lines, 1 if Majakka
+# can run it, and the command. Also of other users.
+function crontab(f,  l, b, c, own) {
+  own = safe(f); c = 0
   while ((getline l < f) > 0) {
-    sub(/^[ \t]+/, "", l); n = split(l, F, /[ \t]+/)
-    if (l !~ /restic/) continue
-    if (F[1] ~ /^@[a-z]+$/) when = F[1]
-    else if (F[1] ~ /^[0-9*]/ && n > 5) when = F[1] " " F[2] " " F[3] " " F[4] " " F[5]
-    else continue
+    sub(/^[ \t]+/, "", l)
+    if (!entry(f, l)) continue
     b = l ~ /backup/ || l !~ /forget|prune|check|unlock/
-    l = mask(after(f, l)); gsub(/[\t\r]/, " ", l)
-    print f "\t" when "\t" b "\t" substr(l, 1, 500)
+    print f "\t" WHEN "\t" b "\t" (++c) "\t" (own && ROOT) "\t" shown(after(f, l))
+  }
+}
+# For the shell: a line as cron would run it, with the variables above it. Nothing if it is not
+# the one that Majakka showed any more. After the first % is what the command reads.
+function one(f, want, expect,  L, n, i, j, l, c, k, x, out) {
+  n = split(slurp(f), L, /\n/); c = 0
+  for (i = 1; i <= n; i++) {
+    l = L[i]; sub(/^[ \t]+/, "", l)
+    if (l ~ /^#/ || (l !~ /^[0-9*@]/ && line(l))) continue
+    if (!entry(f, l) || ++c != want) continue
+    l = after(f, l)
+    if (!ROOT || shown(l) != expect) return
+    out[1] = out[2] = ""; k = 1
+    for (j = 1; j <= length(l); j++) {
+      x = substr(l, j, 1)
+      if (x == "\\" && substr(l, j + 1, 1) == "%") { x = "%"; j++ }
+      else if (x == "%") { if (k == 1) { k = 2; continue } x = "\n" }
+      out[k] = out[k] x
+    }
+    for (x in val) print "export " x "=" sq(val[x])
+    print "_line=" sq(out[1]) "; _input=" sq(out[2])
+    return
   }
 }
 # Each line for restic is a source of its own: "want" is its number, or 0 to show all.
@@ -329,6 +363,7 @@ function show(  n) {
 BEGIN {
   if (ARGV[3] == "crontab") { crontab(ARGV[4]); exit }
   names = ARGV[1] == "names"; home = ARGV[2]; kind = ARGV[3]; cwd = home
+  if (kind == "line") { one(ARGV[4], ARGV[5] + 0, ARGV[6]); exit }
   if (kind == "cron") { cron(ARGV[4], ARGV[5] + 0); if (!names) show(); exit }
   if (kind == "unit") unit(ARGV[4])
   else if (kind == "script") shell(slurp(ARGV[4]), 0)
@@ -342,7 +377,8 @@ BEGIN {
 """
 
 # live names|values <source>: the names to show to Majakka, or lines for the shell with the values.
-# live names crontab <file>: the lines for restic in it.
+# live names crontab <file>: the lines for restic in it. live values line <file> <number> <command
+# as shown>: for the shell, to run one.
 DEFINE = (
     "HOME=~root; export HOME; live() { m=$1; shift; "
     '[ "$1" != login ] || set -- login /etc/environment /etc/profile /etc/profile.d/*.sh '
@@ -368,7 +404,15 @@ class Source(BaseModel):
         return label(self.id)
 
 
+# Run restic in a login shell, as someone who types it there would. Not a choice of the user:
+# they are tried if nothing else on the host tells how to reach the repository.
+ACCOUNT, ROOT = "shell account", "shell root"
+SHELLS = {ACCOUNT: "The shell of the account that Majakka uses", ROOT: "The shell of root"}
+
+
 def label(source: str) -> str:
+    if source in SHELLS:
+        return SHELLS[source]
     kind, _, rest = source.partition(" ")
     if kind == "cron":
         file, _, number = rest.rpartition(" ")

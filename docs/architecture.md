@@ -31,6 +31,7 @@ src/majakka/
 │   ├── impact.py        What else stops when a host restarts, from what plugins know to run on it
 │   ├── host_data.py     The data points that plugins report about hosts, and their sums
 │   ├── bootstrap.py     Creates service accounts on hosts
+│   ├── os_releases.py   Newer major versions of the OS of hosts, from endoflife.date
 │   ├── host_keys.py     Trusted SSH host keys: stored, imported, known_hosts file
 │   ├── links.py         The links in the Links panels of the dashboard
 │   ├── workflows.py     Workflows: stored steps, and the actions plugins offer

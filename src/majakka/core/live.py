@@ -24,6 +24,7 @@ class Topic(StrEnum):
     JOB = "job"  # one job started, went on or ended: Change.id
     BUSY = "busy"  # which jobs and plugins are working
     TOASTS = "toasts"
+    PLUGIN = "plugin"  # the actions of one plugin ended, so its panels may be old: Change.id
 
 
 @dataclass(frozen=True)
@@ -82,6 +83,11 @@ class LiveUpdates:
 
     def busy_changed(self) -> None:
         self._tell(Change(Topic.BUSY))
+
+    def plugin_done(self, plugin_id: str) -> None:
+        for listener in list(self._listeners):
+            if listener.principal.can_read(plugin_id):
+                listener.tell(Change(Topic.PLUGIN, plugin_id))
 
     def toasts_changed(self, source: str, owner: str | None) -> None:
         """Only for this user (None: everyone) if they can see what the toast is from."""

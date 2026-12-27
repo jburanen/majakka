@@ -31,6 +31,7 @@ from majakka.core.models import Host
 from majakka.core.my_icons import MyIcons
 from majakka.core.notifications import Notifications
 from majakka.core.organization import Organization
+from majakka.core.os_releases import OsReleases
 from majakka.core.ping import PingMonitor, PluginPings
 from majakka.core.plugin_cache import DatabaseCache, DatabaseStore, purge
 from majakka.core.plugin_icons import PluginIcons
@@ -102,6 +103,7 @@ class Runtime:
     syslog: SyslogExport
     tls: TlsService
     impact: ImpactService
+    os_releases: OsReleases
 
     @classmethod
     def build(cls, settings: Settings) -> Runtime:
@@ -237,6 +239,7 @@ class Runtime:
             settings.max_concurrency,
         )
         jobs.on_busy_change = live.busy_changed
+        jobs.on_work_done = live.plugin_done
         system = SystemSettings(db, audit, settings)
         host_refresh = HostRefresh(system, access)
         system.on_reschedule = host_refresh.rescheduled
@@ -307,6 +310,9 @@ class Runtime:
                 db, audit, SecretVault(settings.data_dir / TLS_VAULT, master_key, "tls"), settings
             ),
             impact,
+            OsReleases(
+                db, lambda: [access.os(h) for h in inventory.all()], lambda: system.os_releases
+            ),
         )
 
     async def start(self) -> None:
@@ -332,6 +338,7 @@ class Runtime:
         await self.plugins.load_all()
         await self.access.load()
         await self.host_data.load()
+        await self.os_releases.load()
         await self.inventory.refresh()
         self.audit.start()
         self.activity.start()
@@ -340,9 +347,11 @@ class Runtime:
         self.host_refresh.start()
         self.plugin_refresh.start()
         self.tls.start()
+        self.os_releases.start()
 
     async def stop(self) -> None:
         self.live.close()
+        await self.os_releases.stop()
         await self.tls.stop()
         await self.plugin_refresh.stop()
         await self.host_refresh.stop()

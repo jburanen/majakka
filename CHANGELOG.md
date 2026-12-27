@@ -10,6 +10,25 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.3.8] - 2026-12-26
+
+- **[core]** Fixed: after a job of a plugin, only the panel with the button that started it showed the result. Now **all
+  panels of the plugin load again** when it is done, such as the snapshots of a host after its backups are read.
+- **[modular:restic]** Snapshots are listed without any settings: if the variables of restic are not found on a host,
+  Majakka just runs `restic snapshots` in a login shell, as its account and then as root. The settings say that they are
+  only needed to change this.
+- **[modular:restic]** **Run a line of the schedule** now, or all of them: crontab lines, scripts and services. Backups from
+  Majakka and in workflows now run what is scheduled, so they need no settings.
+- **[modular:restic]** New panel **Size by path**. Versions of restic that do not keep sizes are asked for that of the
+  newest snapshot of each path.
+- **[modular:restic]** The version of restic is in the list of hosts, and in the settings of a host.
+- **[core]** The Hosts page marks an OS with a **newer major version**, such as Ubuntu 26.04 for 24.04, and says which when
+  you point at it. The releases come from endoflife.date, once a day: only the names of the operating systems in use are
+  sent. Switch it off in the general settings. In the API: `os_upgrade`.
+- **[core]** Plugin API 8.8: a button with an icon and its label (`Button.with_label`), the icon `run_all`, a hint beside
+  buttons (`Buttons.hint`), forms with their fields below each other (`Form.stacked`), and a small text beside the title
+  (`PanelContent.title_hint`).
+
 ## [0.3.7] - 2026-12-26
 
 - **[core]** Tags of several hosts at once: tick hosts on the Hosts page, and add tags to all of them or remove them. In the

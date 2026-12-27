@@ -28,6 +28,7 @@ from majakka.core.system import (
     MAX_TITLE,
     MODES,
     PING_INTERVALS,
+    SWITCH,
     Look,
     check_accent,
     check_mode,
@@ -89,6 +90,7 @@ async def _save_system(rt: Runtime, **changes: Any) -> None:
         "ping_interval": system.ping_interval,
         "map_tiles": system.map_tiles,
         "map_style": system.map_style,
+        "os_releases": "on" if system.os_releases else "off",
     }
     await system.save(**(now | changes))
 
@@ -111,6 +113,7 @@ async def _general(request: Request, values: dict[str, str], error: str = "") ->
         default_tiles=DEFAULT_TILES,
         max_tiles=MAX_TILES,
         map_styles=MAP_STYLES,
+        switch=SWITCH,
         icons=sorted(_rt(request).my_icons.all().items()),
     )
 
@@ -131,6 +134,7 @@ GENERAL = (
     "ping_interval",
     "map_tiles",
     "map_style",
+    "os_releases",
 )
 
 
@@ -147,6 +151,7 @@ async def general(request: Request, _: Admin) -> Response:
             "ping_interval": str(system.ping_interval),
             "map_tiles": system.map_tiles,
             "map_style": system.map_style,
+            "os_releases": "on" if system.os_releases else "off",
         },
     )
 
@@ -159,6 +164,8 @@ async def save_general(request: Request, _: Admin) -> Response:
     # The buttons always send one. Without: as it is.
     values["ping_interval"] = values["ping_interval"] or str(_rt(request).system.ping_interval)
     values["map_style"] = values["map_style"] or _rt(request).system.map_style
+    now = "on" if _rt(request).system.os_releases else "off"
+    values["os_releases"] = values["os_releases"] or now
     try:
         await _save_system(_rt(request), **values)
     except ValueError as exc:

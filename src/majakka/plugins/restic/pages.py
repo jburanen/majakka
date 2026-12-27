@@ -11,22 +11,25 @@ from majakka.core.models import HealthStatus, Host
 from majakka.core.plugins import (
     Block,
     Button,
+    Buttons,
     Cell,
+    Chart,
     FieldType,
     Form,
     Group,
     InputField,
     PanelContent,
+    Series,
     Table,
     Text,
     utc_text,
 )
 
-from .live import label
-from .state import FILE, HostSettings, HostState, Runs, Snapshot, last_failed, last_ok
+from .live import SHELLS, label
+from .state import FILE, HostSettings, HostState, Runs, Schedule, Snapshot, last_failed, last_ok
 
 HOW = {
-    "": "Not chosen",
+    "": "Run its scheduled backups",
     "service": "Start the service that does it",
     "paths": "Run restic on some folders",
 }
@@ -107,6 +110,7 @@ def overview(
                 if doing
                 else Cell(text=words, status=look, dot=True),
                 Cell(text=host.name, href=href(host)),
+                state.version if state else "",
                 last_ok(state, runs),
                 last_failed(state, runs),
                 _schedule(state),
@@ -120,6 +124,7 @@ def overview(
         columns=[
             "Status",
             "Host",
+            "Version",
             "Last successful",
             "Last failed",
             "Schedule",
@@ -127,7 +132,7 @@ def overview(
             "Snapshots",
             "",
         ],
-        fixed=["Status", "Last successful", "Last failed", "Next", "Snapshots"],
+        fixed=["Status", "Version", "Last successful", "Last failed", "Next", "Snapshots"],
         rows=cells,
         search=True,
         sort="+Host",
@@ -143,28 +148,57 @@ def overview(
     return PanelContent(blocks=[table], reload_seconds=5 if working else None)
 
 
-def schedules(
-    host: Host, state: HostState | None, runs: Runs, blocked: str, doing: str
-) -> PanelContent:
+def _run_line(host: Host, s: Schedule, doing: str) -> Button | str:
+    if not s.run:
+        return ""
+    command = s.command or f"systemctl start {s.unit}"
+    warning = "" if s.backs_up else "\n\nThis may remove snapshots."
+    return Button(
+        action="run",
+        label=f"Wait: {doing}" if doing else "Run this now",
+        icon="run",
+        disabled=bool(doing),
+        params={"host": host.id, "line": s.run},
+        confirm=f"Run this on {host.name} now?\n\n{command[:500]}{warning}",
+    )
+
+
+def _run_all(host: Host, lines: list[Schedule], doing: str) -> Button:
+    names = "\n".join(s.command[:200] or f"systemctl start {s.unit}" for s in lines)
+    warning = "" if all(s.backs_up for s in lines) else "\n\nThis may remove snapshots."
+    return Button(
+        action="run",
+        label="Run all",
+        icon="run_all",
+        with_label=True,
+        note=f"Wait: {doing}" if doing else "" if lines else "Nothing here can be run from Majakka",
+        disabled=bool(doing) or not lines,
+        params={"host": host.id},
+        confirm=f"Run these on {host.name} now, one after the other?\n\n{names}{warning}",
+    )
+
+
+def schedules(host: Host, state: HostState | None, runs: Runs, doing: str) -> PanelContent:
     look, words = status(state, runs)
     good, bad = last_ok(state, runs), last_failed(state, runs)
+    found = state.schedules if state else []
     blocks: list[Block] = [
         Text(
             text=f"{doing.capitalize()} now." if doing else f"{words.rstrip('.')}.",
             status=None if doing else look,
         ),
-        Text(
-            text=f"Last successful: {utc_text(good) if good else 'none known'}. "
+        Buttons(
+            items=[_run_all(host, state.runnable() if state else [], doing)],
+            hint=f"Last successful: {utc_text(good) if good else 'none known'}. "
             f"Last failed: {utc_text(bad) if bad else 'none known'}.",
-            hint=True,
         ),
     ]
     if runs.error and bad == runs.failed_at:
-        blocks.append(Text(text=f"The last backup from Majakka: {runs.error}", hint=True))
-    found = state.schedules if state else []
+        blocks.append(Text(text=f"The last run from Majakka: {runs.error}", hint=True))
     blocks.append(
         Table(
-            columns=["Active", "Schedule", "Next", "Command", "Found in", "Service"],
+            columns=["Active", "Schedule", "Next", "Command", "Found in", "Service", ""],
+            hidden=["Next", "Service"],
             fixed=["Active", "Next"],
             rows=[
                 [
@@ -182,6 +216,7 @@ def schedules(
                     Cell(text=s.command, tooltip=s.command),
                     s.source,
                     s.unit,
+                    _run_line(host, s, doing),
                 ]
                 for s in found
             ],
@@ -193,12 +228,37 @@ def schedules(
                     icon="refresh",
                     last=state.read_at if state else None,
                     params={"host": host.id},
-                ),
-                _run(host, blocked),
+                )
             ],
         )
     )
     return PanelContent(blocks=blocks, reload_seconds=5 if doing else None)
+
+
+_UNITS = [("TB", 10**12), ("GB", 10**9), ("MB", 10**6), ("KB", 10**3), ("B", 1)]
+
+
+def sizes(state: HostState | None) -> PanelContent:
+    """The newest snapshot of each path that has a known size."""
+    found: dict[str, int] = {}
+    for paths, those in (state.newest() if state else {}).items():
+        if size_ := next((s.size for s in those if s.size), None):
+            found[", ".join(paths)] = size_
+    if not found:
+        return message("The sizes are not known yet. They are read along with the snapshots.")
+    unit, one = next(u for u in _UNITS if max(found.values()) >= u[1])
+    parts = sorted(found.items(), key=lambda x: -x[1])
+    return PanelContent(
+        blocks=[
+            Chart(
+                kind="ring",
+                title="",
+                unit=unit,
+                labels=[path for path, _ in parts],
+                series=[Series(name="Size", values=[round(n / one, 1) for _, n in parts])],
+            )
+        ]
+    )
 
 
 def snapshots(host: Host, state: HostState | None, others: bool) -> PanelContent:
@@ -221,7 +281,7 @@ def snapshots(host: Host, state: HostState | None, others: bool) -> PanelContent
     blocks.append(
         Table(
             columns=["Time", "Host", "Folders", "Tags", "Size", "Added", "User", "Snapshot"],
-            hidden=["User"] if others else ["Host", "User"],
+            hidden=["Tags", "User"] if others else ["Host", "Tags", "User"],
             fixed=["Time", "Size", "Added", "Snapshot"],
             rows=[_row(s) for s in shown],
             keys=[s.id for s in shown],
@@ -280,18 +340,18 @@ def no_variables(state: HostState) -> str:
     for s in state.sources:
         if unknown := [x for x in s.unknown if x.startswith("RESTIC_REPOSITORY")]:
             return (
-                f"{s.label}: a command works out {unknown[0]}, and Majakka does not run it. Name "
-                "an environment file on the page of this host."
+                f"{s.label}: a command works out {unknown[0]}, and restic does not work in the "
+                "shell of root either. Name an environment file on the page of this host."
             )
     return (
-        "No RESTIC_REPOSITORY was found where backups run on this host. Name an environment file "
-        "on its page."
+        "No RESTIC_REPOSITORY was found on this host, and restic does not work in the shell of "
+        "root either. Name an environment file on the page of the host."
     )
 
 
 def _found(state: HostState | None, used: HostSettings) -> str:
     """The names of the variables that restic gets. Majakka does not know more than these."""
-    if used.env_file:
+    if used.env_file or used.source in SHELLS:
         return ""
     now = next((s for s in state.sources if s.id == used.source), None) if state else None
     if now is None:
@@ -335,7 +395,7 @@ def setup(
             label="To make a backup",
             type=FieldType.SELECT,
             choices=HOW,
-            default=used.how,
+            default=chosen.how,
         ),
         InputField(
             name="unit",
@@ -366,9 +426,16 @@ def setup(
         ),
     ]
     button = Button(action="setup", label="Save", params={"host": host.id})
-    hint = "How Majakka reads the snapshots of this host, and makes a backup."
-    if used != chosen:
-        hint += " Some of this was found on the host, and is used until you save something else."
+    hint = "Only to change what Majakka does by itself. "
+    hint += (
+        "It found out how to list the snapshots, so nothing is needed for that."
+        if state and state.snapshots is not None and not state.problem
+        else "It looks for the variables on the host to list the snapshots."
+    )
+    if not used.how:
+        hint += " No scheduled backup was found that Majakka can run: choose how to make one."
+    form = Form(fields=fields, button=button, stacked=True)
     return PanelContent(
-        blocks=[Group(title="Repository", hint=hint, blocks=[Form(fields=fields, button=button)])]
+        title_hint=f"restic {state.version}" if state and state.version else "",
+        blocks=[Group(title="Repository", hint=hint, blocks=[form])],
     )

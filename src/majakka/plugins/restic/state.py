@@ -15,12 +15,14 @@ from typing import Any
 
 from pydantic import BaseModel, Field, ValidationError
 
-from .live import DEFINE, Source, is_source, label, load, source
+from .live import ACCOUNT, DEFINE, SHELLS, Source, is_source, label, load, source
 
 MAX_SNAPSHOTS = 3000  # the newest ones; the cache takes 4 MB for each host
 MAX_FORGET = 300  # at once
+MAX_COMMAND = 2000  # characters; a longer one is not run from Majakka
 TAG = "majakka"  # of the snapshots that Majakka makes
 NOT_SET_UP = 64  # exit status: there is nothing to run restic with
+_MARK = "@@restic"
 FILE = "file"  # the choice of an environment file, in the form
 INCOMPLETE = 3  # exit status of restic: a snapshot, but some files could not be read
 
@@ -85,7 +87,7 @@ for p in hourly daily weekly monthly; do
   for f in /etc/cron.$p/*; do
     [ -x "$f" ] && [ -f "$f" ] || continue
     { echo "$f"; cat "$f"; } | backs || continue
-    printf '%s\t@%s\t1\t%s\n' "$f" "$p" "$f"
+    printf '%s\t@%s\t1\t0\t1\t%s\n' "$f" "$p" "$f"
     live names script "$f"
     echo @@cron
   done
@@ -106,6 +108,9 @@ class Schedule(BaseModel):
     unit: str = ""  # the service that a timer starts
     command: str = ""  # of a crontab line, without secrets
     backs_up: bool = True  # not one that only removes snapshots, or checks the repository
+    # How Majakka runs it: "unit <service>", "script <file>", "cron <file> <number>", or an empty
+    # text if it cannot, such as a line of another user than root.
+    run: str = ""
 
 
 class Unit(BaseModel):
@@ -136,6 +141,7 @@ class HostState(BaseModel):
     units: list[Unit] = Field(default_factory=list)
     schedules: list[Schedule] = Field(default_factory=list)
     sources: list[Source] = Field(default_factory=list)  # of the variables for restic
+    shell: str = ""  # the login shell where restic works, if none of the sources do
     # None: they were never read. ``problem``: why the last try did not work.
     snapshots: list[Snapshot] | None = None
     total: int = 0  # with those beyond MAX_SNAPSHOTS
@@ -150,6 +156,18 @@ class HostState(BaseModel):
     def next_at(self) -> datetime | None:
         return min((s.next_at for s in self.active if s.next_at), default=None)
 
+    def runnable(self, backups: bool = False) -> list[Schedule]:
+        """What runs on the host by itself, and Majakka can run too: first the backups."""
+        found = {s.run: s for s in self.schedules if s.active and s.run}.values()
+        return sorted((s for s in found if s.backs_up or not backups), key=lambda s: not s.backs_up)
+
+    def newest(self) -> dict[tuple[str, ...], list[Snapshot]]:
+        """The snapshots of this host by what is in them, each newest first."""
+        found: dict[tuple[str, ...], list[Snapshot]] = {}
+        for s in self.own():  # already sorted
+            found.setdefault(tuple(sorted(s.paths)), []).append(s)
+        return found
+
     def own(self) -> list[Snapshot]:
         """Those of this host: others may use the same repository."""
         return [s for s in self.snapshots or [] if s.hostname == self.hostname]
@@ -160,7 +178,7 @@ class HostSettings(BaseModel):
 
     env_file: str = ""  # used in place of ``source``
     source: str = ""  # where on the host the variables are, see live.py
-    how: str = ""  # "service" or "paths"
+    how: str = ""  # "service" or "paths", and "schedule" if what is scheduled is run
     unit: str = ""
     paths: list[str] = Field(default_factory=list)
     excludes: list[str] = Field(default_factory=list)
@@ -251,12 +269,34 @@ def restic(env: str, arguments: str) -> str:
     """Run restic as root with the variables that are on the host: see HostSettings.env."""
     if env.startswith("/"):
         return _with_file(env, arguments)
+    if env in SHELLS:
+        return _in_shell(env, arguments)
     return (
         f"{_ENV}{_INSTALLED}{load(env)}"
         '[ -n "$RESTIC_REPOSITORY$RESTIC_REPOSITORY_FILE" ] || '
         f'{{ echo "Its variables are gone from:" {shlex.quote(label(env))} >&2; '
         f"exit {NOT_SET_UP}; }}; restic {arguments}"
     )
+
+
+def needs_sudo(env: str) -> bool:
+    return env != ACCOUNT
+
+
+def _in_shell(env: str, arguments: str) -> str:
+    """In a login shell that also reads what it does for a terminal, such as ~/.bashrc. What such
+    files print comes before the mark, see output()."""
+    path = 'PATH="$PATH:/usr/local/bin:/usr/bin:/snap/bin"'
+    inner = shlex.quote(f"export LC_ALL=C TZ=UTC {path}; echo; echo {_MARK}; restic {arguments}")
+    if env == ACCOUNT:
+        return f'exec </dev/null; "${{SHELL:-sh}}" -ilc {inner}'
+    command = f'exec "${{SHELL:-sh}}" -ic {inner}'
+    return f"su -l root -c {shlex.quote(command)}"
+
+
+def output(text: str) -> str:
+    """What restic printed, without what a login shell did before."""
+    return text.rpartition(f"{_MARK}\n")[2]
 
 
 def _with_file(env_file: str, arguments: str) -> str:
@@ -272,6 +312,33 @@ def _with_file(env_file: str, arguments: str) -> str:
         f"{_INSTALLED}"
         f'set -a; . "$f" >/dev/null 2>&1; set +a; restic {arguments}'
     )
+
+
+def run_command(what: Schedule) -> str:
+    """Run something of the schedule now, as root."""
+    kind, _, rest = what.run.partition(" ")
+    if kind == "unit":
+        return service_command(rest)
+    changed = f'{{ echo "It was changed on the host. Refresh first." >&2; exit {NOT_SET_UP}; }}; '
+    if kind == "script":
+        return (
+            f"{_ENV}f={shlex.quote(rest)}; "
+            '[ -x "$f" ] && [ -n "$(find -L "$f" -maxdepth 0 -type f -user 0 ! -perm -020 '
+            f'! -perm -002)" ] || {changed}'
+            'unset LC_ALL TZ; cd /; "$f"'
+        )
+    file, _, number = rest.rpartition(" ")
+    line = shlex.join(["line", file, number, what.command])
+    # cron gets variables from PAM too, so those of the login profile come first.
+    return (
+        f'{_ENV}{load("login")}v=$(live values {line}); [ -n "$v" ] || {changed}'
+        "unset LC_ALL TZ; SHELL=/bin/sh USER=root LOGNAME=root; export SHELL USER LOGNAME; "
+        'eval "$v"; unset v; cd "$HOME" || exit; printf %s "$_input" | "$SHELL" -c "$_line"'
+    )
+
+
+def stats_command(env: str, id_: str) -> str:
+    return restic(env, f"stats --json --no-lock --mode restore-size {id_}")
 
 
 def snapshots_command(env: str) -> str:
@@ -311,8 +378,8 @@ def parse(output: str, address: str, now: datetime) -> HostState:
             units[words[0]] = _unit(words[0], values)
         elif section == "timer" and len(words) == 2:
             state.schedules.append(_timer(words[1], words[0], values))
-        elif section == "env" and (found := source(" ".join(words), names)):
-            state.sources.append(found)
+        elif section == "env" and (variables := source(" ".join(words), names)):
+            state.sources.append(variables)
 
     for line in output.splitlines():
         if line.startswith("@@"):
@@ -325,10 +392,8 @@ def parse(output: str, address: str, now: datetime) -> HostState:
         elif section == "version" and line.startswith("restic "):
             state.version = line.split()[1][:40]
         elif section == "cron" and "\t" in line:
-            file, when, backs_up, command = [*line.split("\t", 3), "1", ""][:4]
-            state.schedules.append(
-                Schedule(source=file, when=when, command=clean(command), backs_up=backs_up != "0")
-            )
+            if found := _crontab_line(line.split("\t", 5)):
+                state.schedules.append(found)
         elif section == "env":
             names.append(line)
         elif section in ("unit", "timer"):
@@ -338,6 +403,18 @@ def parse(output: str, address: str, now: datetime) -> HostState:
         raise ValueError("The host did not answer as expected.")
     state.units = list(units.values())
     return state
+
+
+def _crontab_line(parts: list[str]) -> Schedule | None:
+    if len(parts) != 6:
+        return None
+    file, when, backs_up, number, runs, command = parts
+    run = ""
+    if runs == "1" and len(command) <= MAX_COMMAND:
+        run = f"script {file}" if number == "0" else f"cron {file} {number}"
+    return Schedule(
+        source=file, when=when, command=command[:MAX_COMMAND], backs_up=backs_up != "0", run=run
+    )
 
 
 def _unit(name: str, values: dict[str, list[str]]) -> Unit:
@@ -364,6 +441,7 @@ def _timer(name: str, unit: str, values: dict[str, list[str]]) -> Schedule:
         active=_first(values, "ActiveState") == "active",
         next_at=_time(_first(values, "NextElapseUSecRealtime")),
         unit=unit,
+        run=f"unit {unit}",
     )
 
 
@@ -390,10 +468,10 @@ def _epoch(text: str) -> datetime | None:
         return None
 
 
-def parse_snapshots(output: str) -> tuple[list[Snapshot], int]:
+def parse_snapshots(printed: str) -> tuple[list[Snapshot], int]:
     """The newest snapshots, newest first, and how many there are. Raises ValueError."""
     try:
-        data = json.loads(output)
+        data = json.loads(printed)
     except ValueError:
         data = ""
     if data is None:  # what older versions print for an empty repository
@@ -403,6 +481,14 @@ def parse_snapshots(output: str) -> tuple[list[Snapshot], int]:
     found = [s for s in map(_snapshot, data) if s]
     found.sort(key=lambda s: s.time, reverse=True)
     return found[:MAX_SNAPSHOTS], len(found)
+
+
+def parse_size(printed: str) -> int | None:
+    """What stats_command() printed."""
+    try:
+        return int(json.loads(printed)["total_size"])
+    except (KeyError, TypeError, ValueError):
+        return None
 
 
 def _snapshot(raw: Any) -> Snapshot | None:

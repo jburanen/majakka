@@ -82,6 +82,7 @@ async def hosts(request: Request, principal: Reader) -> Response:
         sudo_status=rt.access.sudo_status,
         uptime=rt.access.uptime,
         os_name=rt.access.os,
+        os_upgrade=lambda host: rt.os_releases.upgrade(rt.access.os(host)),
         can_test=rt.access.can_test,
         used_by=lambda t: [plugins[i] for i in rt.host_use.plugins_for(t)],
         data_points=data_points,

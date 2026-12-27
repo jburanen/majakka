@@ -922,10 +922,16 @@
     // The button that refreshes a table, beside the title, after how long ago it did, with the
     // time on hover. Those of the content before are replaced.
     if (!heading) return;
-    heading.querySelectorAll(":scope > .refreshed, :scope > .title-refresh").forEach((el) => el.remove());
+    heading.querySelectorAll(":scope > .title-hint, :scope > .refreshed, :scope > .title-refresh").forEach((el) => el.remove());
     const holder = panel.querySelector(".panel-body [data-title-tool]");
     const time = holder?.querySelector("time");
     let after = heading.querySelector("h2");
+    const hint = panel.querySelector("[data-own-title-hint]")?.dataset.ownTitleHint;
+    if (hint) {
+      const beside = html("span", "title-hint", hint);
+      after.after(beside);
+      after = beside;
+    }
     if (time) {
       const at = new Date(time.dateTime);
       const refreshed = html("span", "refreshed", `Refreshed ${window.majakka.ago(at)}`);
@@ -995,6 +1001,19 @@
       }
     }
   };
+  // A plugin finished what it did in a job: all of its panels here may show something old, also
+  // those without the button that started it. Together, if it goes on with the next host.
+  const finished = new Map(); // plugin id -> timer
+  document.addEventListener("majakka:live", ({ detail }) => {
+    if (detail.topic !== "plugin") return;
+    clearTimeout(finished.get(detail.id));
+    finished.set(detail.id, setTimeout(() => {
+      if (editing) return;
+      for (const panel of panels()) {
+        if (loaded.has(panel) && panel.dataset.panel.split("/")[0] === detail.id) load(panel);
+      }
+    }, 300));
+  });
   const start = (panel) => {
     if ("static" in panel.dataset) return; // drawn with the page
     observer.observe(panel.querySelector(".panel-body"));

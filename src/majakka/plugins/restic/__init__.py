@@ -35,6 +35,7 @@ from majakka.core.plugins import (
 )
 
 from . import pages
+from .live import ACCOUNT, ROOT
 from .state import (
     INCOMPLETE,
     READ_COMMAND,
@@ -45,26 +46,24 @@ from .state import (
     check_settings,
     clean,
     forget_command,
+    needs_sudo,
     parse,
+    parse_size,
     parse_snapshots,
+    run_command,
     service_command,
     snapshot_ids,
     snapshots_command,
+    stats_command,
 )
+from .state import output as printed
 
-# The gopher of restic, simplified: its face, ears and striped cap.
-_ICON = (
-    '<g stroke-width="1.4"><path d="M7.3 6.3C4.7 7.8 3.5 10.3 3.5 13.5c0 5 3.3 8 8.5 8'
-    "s8.5-3 8.5-8c0-3.2-1.2-5.7-3.8-7.2M7.3 6.5C7.3.8 16.7.8 16.7 6.5zM12 2.3v4"
-    'M4.5 9.2C1.3 8.5 2 4.3 5.9 6.1M19.5 9.2C22.7 8.5 22 4.3 18.1 6.1"/>'
-    '<circle cx="8.4" cy="12.3" r="3"/><circle cx="15.6" cy="12.3" r="3"/>'
-    '<path d="M11.2 17h1.6"/></g>'
-    '<g fill="currentColor" stroke="none"><circle cx="9.3" cy="12.3" r="1.2"/>'
-    '<circle cx="14.7" cy="12.3" r="1.2"/></g>'
-)
+# The umbrella that the gopher of restic holds.
+_ICON = '<path d="M12 2.5V4M2.5 13a9.5 9 0 0 1 19 0zM12 13v6a2.5 2.5 0 0 1-5 0"/>'
 _BACKUP_TIMEOUT = 12 * 3600
 _FORGET_TIMEOUT = 6 * 3600
 _MAX_OUTPUT = 20_000
+_MAX_STATS = 8  # sizes to ask for in one go
 
 
 class ResticPlugin(Plugin):
@@ -73,14 +72,14 @@ class ResticPlugin(Plugin):
         short_name="restic",
         long_name="Restic",
         icon=_ICON,
-        version="0.1.1",
+        version="0.1.2",
         author="Majakka contributors",
         capabilities=[Capability.BACKUP],
         source_url="https://github.com/jburanen/majakka/tree/main/src/majakka/plugins/restic",
         description="Shows the restic backups of Linux hosts: their snapshots, when they run, and "
         "which last worked or failed. Makes a backup now, and removes snapshots.",
         tier=PluginTier.CORE,
-        api_version="8.7",
+        api_version="8.8",
         uses_hosts=True,
         default_tag="restic",
         sidebar=True,
@@ -106,6 +105,15 @@ class ResticPlugin(Plugin):
                 uses_hosts=True,
                 workflow=True,
                 backs_up=True,
+                timeout_seconds=_BACKUP_TIMEOUT,
+            ),
+            ActionSpec(
+                short_name="run",
+                name="Run what is scheduled",
+                description="Run lines of the crontabs that use restic, or the services of its "
+                "timers, now.",
+                uses_hosts=True,
+                inputs=[InputField(name="lines", label="Lines", required=True, max_length=20_000)],
                 timeout_seconds=_BACKUP_TIMEOUT,
             ),
             ActionSpec(
@@ -152,11 +160,11 @@ class ResticPlugin(Plugin):
                 id="schedule",
                 title="Schedule",
                 description="When backups of one host run, and how the last ones went.",
-                width=7,
+                width=9,
                 height=4,
                 fit="height",
                 refresh_seconds=60,
-                actions=["list", "backup"],
+                actions=["list", "run"],
                 per_host=True,
                 kind="table",
             ),
@@ -164,7 +172,8 @@ class ResticPlugin(Plugin):
                 id="setup",
                 title="Settings",
                 description="The repository of one host, and how Majakka makes a backup.",
-                width=5,
+                min_width=240,
+                width=3,
                 height=4,
                 fit="height",
                 actions=["setup"],
@@ -173,12 +182,23 @@ class ResticPlugin(Plugin):
                 kind="form",
             ),
             PanelSpec(
+                id="sizes",
+                title="Size by path",
+                description="How large the newest backup of each path of one host is.",
+                min_width=240,
+                width=3,
+                height=4,
+                per_host=True,
+                kind="ring",
+            ),
+            PanelSpec(
                 id="snapshots",
                 title="Snapshots",
                 description="The snapshots in the repository of one host.",
-                width=12,
+                width=9,
                 height=8,
                 fit="window",
+                refresh_seconds=60,
                 actions=["forget"],
                 per_host=True,
                 kind="table",
@@ -236,10 +256,13 @@ class ResticPlugin(Plugin):
         source, how, unit = chosen.source, chosen.how, chosen.unit
         if not how and len(units) == 1:
             how, unit = "service", units[0].name
+        if not chosen.how and state and state.runnable(backups=True):
+            how = "schedule"
         if not chosen.env and state:
             # First those of the service that makes the backups, then in the order they were found.
             usable = [s.id for s in state.sources if s.usable]
             source = f"unit {unit}" if f"unit {unit}" in usable else next(iter(usable), "")
+            source = state.shell or source
         return chosen.model_copy(update={"source": source, "how": how, "unit": unit})
 
     def _blocked(self, host: Host) -> str:
@@ -286,21 +309,49 @@ class ResticPlugin(Plugin):
         if not state.version:
             state.problem = "restic is not installed on this host."
             return
-        env = self._used(host).env
-        if not env:
+        chosen = self._settings.get(host.id) or HostSettings()
+        if env := self._used(host).env:
+            state.problem = await self._list_snapshots(t, state, env, 300)
+        else:
             state.problem = pages.no_variables(state)
-            return
-        try:
-            result = await t.run(snapshots_command(env), sudo=True, timeout=300)
-            if not result.ok:
-                raise ValueError(_reason(result))
-            state.snapshots, state.total = parse_snapshots(result.stdout)
-        except TimeoutError:
-            state.problem = "The repository did not answer in time."
-        except ValueError as exc:
-            state.problem = f"Cannot read the repository: {exc}"
+        if state.problem and not chosen.env:
+            # As a person would: just run it, as the account and then as root.
+            for shell in (ACCOUNT, ROOT):
+                if not await self._list_snapshots(t, state, shell, 90):
+                    state.shell, state.problem = shell, ""
+                    break
         if state.problem and old:
             state.snapshots, state.total = old.snapshots, old.total
+        elif not state.problem:
+            await self._measure(t, state, old, self._used(host).env)
+
+    async def _measure(self, t: Any, state: HostState, old: HostState | None, env: str) -> None:
+        """Older versions of restic do not keep the size of a snapshot. Ask for that of the newest
+        one of each path, once: a snapshot does not change."""
+        known = {s.id: s.size for s in (old.snapshots if old else None) or []}
+        for s in state.snapshots or []:
+            s.size = known.get(s.id) if s.size is None else s.size
+        missing = [found[0] for found in state.newest().values() if found[0].size is None]
+        for s in missing[:_MAX_STATS]:
+            try:
+                result = await t.run(stats_command(env, s.id), sudo=needs_sudo(env), timeout=120)
+            except TimeoutError:
+                return  # the others would take as long
+            if result.ok:
+                s.size = parse_size(printed(result.stdout))
+
+    async def _list_snapshots(self, t: Any, state: HostState, env: str, timeout: float) -> str:
+        """Why it did not work, or an empty text."""
+        try:
+            result = await t.run(snapshots_command(env), sudo=needs_sudo(env), timeout=timeout)
+            if not result.ok:
+                raise ValueError(_reason(result))
+            state.snapshots, state.total = parse_snapshots(printed(result.stdout))
+        except TimeoutError:
+            return "The repository did not answer in time."
+        except ValueError as exc:
+            return f"Cannot read the repository: {exc}"
+        return ""
 
     async def _read_after(self, t: Any, host: Host) -> None:
         """After a change. The result of the change counts, also if this fails."""
@@ -320,6 +371,8 @@ class ResticPlugin(Plugin):
             return await self._list(host)
         if action == "backup":
             return await self._backup(host)
+        if action == "run":
+            return await self._run(host, str(inputs.get("lines", "")).split(","))
         if action == "forget":
             return await self._forget(host, inputs)
         raise ValueError(f"Unknown action: {action}")
@@ -338,10 +391,15 @@ class ResticPlugin(Plugin):
             return ActionResult(
                 ok=False, message="Choose on the page of the host in Restic how to make a backup."
             )
+        state = self._state(host)
+        if used.how == "schedule" and state:
+            return await self._run(host, [s.run for s in state.runnable(backups=True)])
         async with self._connect(host, "making a backup") as t:
-            command = service_command(used.unit) if used.how == "service" else backup_command(used)
+            service = used.how == "service"
+            command = service_command(used.unit) if service else backup_command(used)
+            sudo = service or needs_sudo(used.env)
             try:
-                result = await t.run(command, sudo=True, timeout=_BACKUP_TIMEOUT)
+                result = await t.run(command, sudo=sudo, timeout=_BACKUP_TIMEOUT)
             except Exception as exc:
                 await self._note(host, error=f"The connection failed ({type(exc).__name__}).")
                 raise
@@ -358,6 +416,45 @@ class ResticPlugin(Plugin):
         else:
             text = f"The backup failed: {_reason(result)}"
         return ActionResult(ok=False, message=text, output=output)
+
+    async def _run(self, host: Host, lines: list[str]) -> ActionResult:
+        """One after the other. If a backup fails, nothing is removed or checked after it."""
+        state = self._state(host)
+        known = {s.run: s for s in (state.schedules if state else []) if s.run}
+        if not lines or not set(lines) <= known.keys():
+            return ActionResult(ok=False, message="The schedule has changed. Refresh it first.")
+        chosen = sorted((known[x] for x in dict.fromkeys(lines)), key=lambda s: not s.backs_up)
+        outputs: list[str] = []
+        failed: list[str] = []
+        backups_failed, skipped = "", 0
+        async with self._connect(host, "running what is scheduled") as t:
+            for s in chosen:
+                if backups_failed and not s.backs_up:
+                    skipped += 1
+                    continue
+                name = s.command or s.unit
+                try:
+                    result = await t.run(run_command(s), sudo=True, timeout=_BACKUP_TIMEOUT)
+                except Exception as exc:
+                    if s.backs_up:
+                        await self._note(host, f"The connection failed ({type(exc).__name__}).")
+                    raise
+                outputs.append(f"# {name}\n{_output(result)}".strip())
+                if not result.ok:
+                    failed.append(f"{name[:200]}: {_reason(result)}")
+                    if s.backs_up:
+                        backups_failed = "; ".join(failed)
+            if any(s.backs_up for s in chosen):
+                await self._note(host, error=backups_failed)
+            await self._read_after(t, host)
+        output = "\n\n".join(outputs)[-_MAX_OUTPUT:]
+        if failed:
+            text = f"{len(failed)} of {len(chosen)} failed: {'; '.join(failed)}"
+            if skipped:
+                text += f" {skipped} that would come after the backups did not run."
+            return ActionResult(ok=False, message=text, output=output)
+        what = "1 line" if len(chosen) == 1 else f"{len(chosen)} lines"
+        return ActionResult(message=f"Ran {what} of the schedule.", output=output)
 
     async def _note(self, host: Host, error: str = "") -> None:
         """Remember how a backup from Majakka went."""
@@ -383,7 +480,7 @@ class ResticPlugin(Plugin):
         prune = inputs.get("prune") is True
         async with self._connect(host, "removing snapshots") as t:
             result = await t.run(
-                forget_command(env, ids, prune), sudo=True, timeout=_FORGET_TIMEOUT
+                forget_command(env, ids, prune), sudo=needs_sudo(env), timeout=_FORGET_TIMEOUT
             )
             await self._read_after(t, host)
         if not result.ok:
@@ -417,7 +514,9 @@ class ResticPlugin(Plugin):
         state = self._state(host)
         if panel_id == "schedule":
             doing = self._working.get(host.id, "")
-            return pages.schedules(host, state, self._runs_of(host), self._blocked(host), doing)
+            return pages.schedules(host, state, self._runs_of(host), doing)
+        if panel_id == "sizes":
+            return pages.sizes(state)
         if panel_id == "setup":
             chosen = self._settings.get(host.id) or HostSettings()
             return pages.setup(host, state, chosen, self._used(host))
@@ -444,6 +543,16 @@ class ResticPlugin(Plugin):
                 return ActionResult(ok=False, message=f"{blocked}.")
             job = await self.ctx.start_job("backup", [host])
             return ActionResult(message=f"Backing up {host.name}…", job_id=job)
+        if action == "run":
+            if doing := self._working.get(host.id):
+                return ActionResult(ok=False, message=f"Wait: {doing}.")
+            state, line = self._state(host), params.get("line", "")
+            lines = [line] if line else [s.run for s in state.runnable()] if state else []
+            known = {s.run for s in state.schedules if s.run} if state else set()
+            if not lines or not set(lines) <= known:
+                return ActionResult(ok=False, message="The schedule has changed. Reload the page.")
+            job = await self.ctx.start_job("run", [host], {"lines": ",".join(lines)})
+            return ActionResult(message=f"Running it on {host.name}…", job_id=job)
         if action == "forget":
             try:
                 ids = snapshot_ids(params.get("selected", ""))
@@ -469,7 +578,7 @@ PLUGIN = ResticPlugin
 
 
 def _output(result: Any) -> str:
-    parts = [result.stdout.strip(), result.stderr.strip()]
+    parts = [printed(result.stdout).strip(), result.stderr.strip()]
     return clean("\n".join(p for p in parts if p))[-_MAX_OUTPUT:]
 
 

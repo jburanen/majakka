@@ -41,8 +41,8 @@ ActiveState=active
 NextElapseUSecRealtime=Sun 2025-12-27 02:00:00 UTC
 TimersCalendar={ OnCalendar=*-*-* 02:00:00 ; next_elapse=Sun 2025-12-27 02:00:00 UTC }
 @@cron
-/etc/cron.d/restic\t0 4 * * 0\t1\trestic backup /etc
-/etc/cron.d/restic\t0 5 * * 0\t0\trestic forget --prune
+/etc/cron.d/restic\t0 4 * * 0\t1\t1\t1\trestic backup /etc
+/etc/cron.d/restic\t0 5 * * 0\t0\t2\t1\trestic forget --prune
 @@env unit restic-backup.service
 RESTIC_REPOSITORY
 RESTIC_PASSWORD
@@ -399,6 +399,7 @@ def test_a_service_that_fails_is_reported(tmp_path: Path) -> None:
 class FakeHost:
     def __init__(self) -> None:
         self.ran: list[str] = []
+        self.only = ""  # what a command needs to have to reach the repository
         self.read = READ
         self.backup = CommandResult(0, "snapshot saved\n", "")
         self.snapshots = CommandResult(0, SNAPSHOTS, "")
@@ -409,11 +410,15 @@ class FakeHost:
     async def __aexit__(self, *exc: object) -> None: ...
 
     async def run(self, command: str, *, timeout: float = 300, sudo: bool = False) -> CommandResult:
-        assert sudo
+        assert sudo or command.startswith('exec </dev/null; "${SHELL')
         if "echo @@hostname" in command:
             return CommandResult(0, self.read, "")
         self.ran.append(command)
+        if "stats --json" in command:
+            return CommandResult(0, '{"total_size": 3200000000, "total_file_count": 9}', "")
         if "snapshots --json" in command:
+            if self.only and self.only not in command:
+                return CommandResult(1, "", "Fatal: Please specify repository location")
             return self.snapshots
         if "systemctl start" in command or "restic backup" in command:
             return self.backup
@@ -550,10 +555,131 @@ def test_a_backup_starts_the_service_or_restic(client: TestClient, host: FakeHos
 
 def test_a_host_without_variables_says_so(client: TestClient, host: FakeHost) -> None:
     host.read = "@@hostname\nweb\n@@version\nrestic 0.18.0 x\n@@env login\n@@end\n"
+    host.only = "nothing works"
     assert "No RESTIC_REPOSITORY was found" in _run(client, "list").message
     host.read = host.read.replace("login\n", "login\n?RESTIC_REPOSITORY\n")
     assert "a command works out RESTIC_REPOSITORY" in _run(client, "list").message
-    assert not host.ran
+
+
+def test_restic_is_just_run_if_nothing_was_found(client: TestClient, host: FakeHost) -> None:
+    hello = "Welcome!\n\n@@restic\n"
+    host.snapshots = CommandResult(0, hello + SNAPSHOTS, "")
+    host.read = "@@hostname\nweb\n@@version\nrestic 0.18.0 x\n@@env login\n@@end\n"
+    assert _run(client, "list").ok and len(host.ran) == 1  # as the account, without sudo
+    assert _plugin(client)._states["t1"].shell == "shell account"
+    host.only = "su -l root"
+    assert _run(client, "list").message == "0 active schedules, 1 snapshots of this host."
+    assert _plugin(client)._states["t1"].shell == "shell root"
+    assert "nothing is needed for that" in _panel(client, "setup", host="t1")
+    # The same way is used to remove them.
+    assert _press(client, "snapshots", "forget", host="t1", selected=OURS)["ok"]
+    assert any("su -l root" in c and "restic forget" in c for c in host.ran)
+    # Also if the variables that were found do not do. What the user chose is not replaced.
+    host.read = READ
+    assert _run(client, "list").ok and _plugin(client)._states["t1"].shell == "shell root"
+    client.portal.call(  # type: ignore[union-attr]
+        _plugin(client).panel_action, "setup", "setup", {"host": "t1", "source": "login"}
+    )
+    assert "specify repository" in _run(client, "list").message
+
+
+@needs_shell
+def test_restic_in_the_shell_of_the_account(tmp_path: Path) -> None:
+    command = state.snapshots_command("shell account")
+    bash = shutil.which("bash")
+    if bash is None:
+        pytest.skip("needs bash")
+    (tmp_path / ".bashrc").write_text(
+        "case $- in *i*) ;; *) return;; esac\necho hello\nexport RESTIC_REPOSITORY=/srv/r\n",
+        newline="\n",
+    )
+    (tmp_path / ".bash_profile").write_text(". ~/.bashrc\n", newline="\n")
+    set_up = f"export HOME={_root(tmp_path)} SHELL=bash; "
+    # The profile of the machine may set another PATH.
+    command = command.replace('PATH="$PATH:', f'PATH="{_root(tmp_path)}/bin:$PATH:')
+    done = _sh(set_up + command, tmp_path, {"restic": 'echo "$RESTIC_REPOSITORY $*"'})
+    assert "hello" in done.stdout, done.stderr
+    assert state.output(done.stdout) == "/srv/r snapshots --json --no-lock\n"
+
+
+def test_lines_of_the_schedule_are_run(client: TestClient, host: FakeHost) -> None:
+    assert _run(client, "list").ok
+    page = _panel(client, "schedule", host="t1")
+    assert page.count('data-action="run"') == 4 and "</svg>Run all</button>" in page
+    assert "Last successful" in page and "restic forget --prune" in page
+    host.ran.clear()
+    line = "cron /etc/cron.d/restic 1"
+    assert _press(client, "schedule", "run", host="t1", line=line)["ok"]
+    assert "live values line /etc/cron.d/restic 1 'restic backup /etc'" in host.ran[0]
+    assert not any("systemctl start" in c for c in host.ran)
+    host.ran.clear()
+    assert _press(client, "schedule", "run", host="t1")["ok"]
+    ran = [c for c in host.ran if "systemctl start" in c or "live values line" in c]
+    assert len(ran) == 3 and "restic forget" in ran[-1]  # what removes snapshots comes last
+    # Not if a backup failed.
+    host.backup = CommandResult(1, "", "Fatal: no space\n")
+    host.ran.clear()
+    result = _run(client, "run", lines=f"cron /etc/cron.d/restic 2,{line}")
+    assert not result.ok and "no space" in result.message and "did not run" in result.message
+    assert not any("restic forget" in c for c in host.ran)
+    assert _plugin(client)._runs["t1"].failed_at
+    for wrong in ("cron /etc/cron.d/restic 9", "unit ssh.service", "x"):
+        assert not _press(client, "schedule", "run", host="t1", line=wrong)["ok"]
+        assert not _run(client, "run", lines=wrong).ok
+
+
+def test_the_backup_action_runs_what_is_scheduled(client: TestClient, host: FakeHost) -> None:
+    assert _run(client, "list").ok
+    host.ran.clear()
+    assert _run(client, "backup").ok
+    ran = [c for c in host.ran if "systemctl start" in c or "live values line" in c]
+    assert len(ran) == 2 and not any("restic forget" in c for c in ran)
+
+
+def test_sizes_by_path(client: TestClient, host: FakeHost) -> None:
+    assert "not known yet" in _panel(client, "sizes", host="t1")
+    # As restic before 0.17: without a size. It is asked for once.
+    old = [{k: v for k, v in s.items() if k != "summary"} for s in json.loads(SNAPSHOTS)]
+    host.snapshots = CommandResult(0, json.dumps(old), "")
+    assert _run(client, "list").ok and _run(client, "list").ok
+    asked = [c for c in host.ran if "stats --json" in c]
+    assert len(asked) == 1 and asked[0].endswith(OURS)
+    page = _panel(client, "sizes", host="t1")
+    assert "3.2" in page and "/etc" in page and "GB" in page
+    assert "3 GB" in _panel(client, "snapshots", host="t1")
+
+
+CRON = """GREETING = "hello there"
+RESTIC_PASSWORD=hunter2
+0 1 * * * root echo no
+0 2 * * * root echo "$GREETING $HOME" # restic
+0 3 * * * alice echo restic
+0 4 * * * root echo '100\\%'; cat; exit 3 # restic%one%two
+"""
+
+
+@needs_shell
+def test_a_crontab_line_runs_as_cron_would(tmp_path: Path) -> None:
+    file = tmp_path / "etc/crontab"
+    file.parent.mkdir()
+    file.write_text(CRON, newline="\n")
+    stubs = {"systemctl": ":", "restic": ":"}
+    read = state.READ_COMMAND.replace("-user 0 ", "")
+    first, alice, last = parse(_sh(read, tmp_path, stubs).stdout, "x", NOW).schedules
+    assert [s.run.rpartition(" ")[2] for s in (first, alice, last)] == ["1", "", "3"]
+
+    def run(what: state.Schedule) -> subprocess.CompletedProcess[str]:
+        command = state.run_command(what).replace("-user 0 ", "")
+        return _sh(command.replace("HOME=~root", f"HOME={_root(tmp_path)}"), tmp_path, stubs)
+
+    done = run(first)
+    assert done.returncode == 0 and done.stdout.startswith("hello there /"), done.stderr
+    done = run(last)
+    assert (done.returncode, done.stdout) == (3, "100%\none\ntwo")
+    # Another line has its number now: nothing runs.
+    file.write_text(CRON.replace("0 2 * * * root", "0 2 * * * root restic forget x;"), newline="\n")
+    done = run(first)
+    assert done.returncode == state.NOT_SET_UP and "was changed" in done.stderr
 
 
 def test_workflows_can_back_up(client: TestClient, host: FakeHost) -> None:
@@ -569,3 +695,13 @@ def test_snapshots_are_forgotten_by_their_full_id(client: TestClient, host: Fake
     done = _press(client, "snapshots", "forget", host="t1", selected=OURS, prune="true")
     assert done["ok"], done
     assert any(c.endswith(f"restic forget --prune -- {OURS}") for c in host.ran)
+
+
+def test_the_version_is_in_the_list_and_beside_the_title_of_the_settings() -> None:
+    host = Host.model_construct(id="db-01", name="db-01")
+    known = state.HostState(address="192.0.2.10", version="0.12.1", read_at=datetime.now(UTC))
+    table = pages.overview([(host, known, state.Runs(), "")], {}).blocks[0]
+    assert dict(zip(table.columns, table.rows[0], strict=True))["Version"] == "0.12.1"  # type: ignore[union-attr]
+    used = state.HostSettings()
+    assert pages.setup(host, known, used, used).title_hint == "restic 0.12.1"
+    assert pages.setup(host, None, used, used).title_hint == ""
