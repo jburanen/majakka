@@ -48,9 +48,11 @@ from .rules import Rule
 from .state import MAIN, Found, Server, Site, State
 
 # A window with the N of nginx.
-_ICON = (
-    '<rect x="2.5" y="3.5" width="19" height="17" rx="2.2" stroke-width="1.7"/>'
-    '<path d="M2.5 7.7h19" stroke-width="1.4"/><path d="M9 17.6v-7l6 7v-7" stroke-width="1.9"/>'
+_ICON = (  # the N of Nginx UI's logo, a little bolder so it can be read when small
+    '<rect x="2.5" y="2.5" width="19" height="19" rx="5" stroke-width="1.6"/>'
+    '<path transform="translate(4.22 3.09) scale(.05)" fill="currentColor" stroke-width="7" '
+    'd="M89.14 60.38L222.46 252.11h.99V60.38h27.06v235.62h-27.72L88.81 102.29h-.99v193.71'
+    'h-27.06V60.38h28.38Z"/>'
 )
 _KEY = "nginx_ui"
 _AT_ONCE = 6  # requests at the same time
