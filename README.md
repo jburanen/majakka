@@ -105,7 +105,7 @@ Majakka create its own service account with an administrator's login that it use
 
 Each feature is either **core** or **modular**:
 
-- **Core** ships with Majakka: in `majakka.core`, or as a core plugin such as `apt`, `msft_wu`, `msft_dns`, `msft_dhcp`, `restic` or `oxidized`.
+- **Core** ships with Majakka: in `majakka.core`, or as a core plugin such as `apt`, `msft_wu`, `msft_dns`, `msft_dhcp`, `restic`, `oxidized` or `nginx`.
   Core plugins can be disabled, but not removed. They use the same
   plugin API as any other plugin.
 - **Modular** ships as an optional plugin. It can be bundled in
@@ -122,13 +122,14 @@ items are complete. Until then, changes are released as 0.3.x.
 
 ### v0.4: Core Plugins
 
-- 📋 | core | Nginx: Manage sites, Lets Encrypt cert creation, ip-based and basic auth access lists.
+- 📋 | core | Nginx UI: manage sites, certs, new site deployment, and access lists including satisfy-any lists
 
 ### v0.5: Workflows and Initial Beta
 
 - 📋 | core | Workflows: implement workflow concept with input data and visual flow design, triggers, and scheduled/recurring flows
 - 📋 | core | Workflows: a step that backs up a host with whichever plugin can, without naming the plugin
 - 📋 | core | Workflows: backups before updates also with plugins that back up the host itself, such as Restic, and not only with snapshots of virtual machines
+- 📋 | modular | Workflows: an action that adds the DNS records that Let's Encrypt needs, as a step before the one that gets a certificate
 - 📋 | core | Agentic independent code security review
 - 📋 | core | Update hint text throughout project
 - 📋 | core | Add optional interface style with capabilities in the sidebar and applicable plugins as tabs on the top

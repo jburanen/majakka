@@ -5,12 +5,13 @@
 # deploy/dev-host.env. Configuration (.env, config/*.yaml, secrets/) is
 # provisioned ON the dev host once and is never synced from here.
 #
-# Usage: scripts/deploy-dev.sh [--local] [up|down|logs|ps|test|build|bootstrap|apt]
+# Usage: scripts/deploy-dev.sh [--local] [up|down|logs|ps|test|build|bootstrap|apt|nginx]
 #   test   lint, types and tests in a throwaway Python container
 #   build  build the Docker image, then run the tests that need its native
 #          libraries (SAML/xmlsec) inside it
 #   bootstrap  create service accounts on throwaway Linux containers
 #   apt    try the apt plugin with the real apt of throwaway Debian and Ubuntu containers
+#   nginx  try the nginx plugin with the real nginx of a throwaway Debian container
 #
 #   --local  run ON the dev host, in this checkout: nothing is synced and no SSH is
 #            used. For a dev host you reach only through a shell (for example via a
@@ -112,8 +113,20 @@ python -m pytest -q -p no:cacheprovider tests/test_apt_real.py </dev/null
 IN_CONTAINER
     done
     ;;
+  nginx)
+    sync_tree
+    ssh "$DEV_SSH_HOST" "cd '$DEV_DEPLOY_DIR' && docker run --rm -i -v \"\$PWD\":/src:ro \
+      -e MAJAKKA_TEST_NGINX=1 python:3.12-slim sh -s" <<'IN_CONTAINER'
+set -e
+{ apt-get update -qq && apt-get install -qq -y nginx curl openssl procps; } >/dev/null 2>&1
+cp -a /src /work
+cd /work
+pip install -q --root-user-action=ignore -e '.[dev]'
+python -m pytest -q -p no:cacheprovider tests/test_nginx_real.py </dev/null
+IN_CONTAINER
+    ;;
   down) ssh "$DEV_SSH_HOST" "$REMOTE down" ;;
   logs) ssh "$DEV_SSH_HOST" "$REMOTE logs --tail=200 -f" ;;
   ps)   ssh "$DEV_SSH_HOST" "$REMOTE ps" ;;
-  *) echo "usage: $0 [--local] [up|down|logs|ps|test|build|bootstrap|apt]" >&2; exit 2 ;;
+  *) echo "usage: $0 [--local] [up|down|logs|ps|test|build|bootstrap|apt|nginx]" >&2; exit 2 ;;
 esac

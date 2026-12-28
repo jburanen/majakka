@@ -10,6 +10,49 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.3.21] - 2026-12-27
+
+- **[modular:nginx]** **Add a site** goes step by step, up to a certificate from Let's Encrypt. It shows which DNS records
+  there must be, and looks up which are there. Let's Encrypt can visit the site on port 80, or look for a DNS record: that
+  also works for wildcards, and for sites that are not reachable from the internet.
+- **[modular:nginx]** Two actions for workflows: check the DNS records for Let's Encrypt, and get a certificate.
+- **[core]** In the tables of jobs, those that wait or run have the turning blue circle, and no longer a clock. It also turns
+  if the browser asks for less motion, where it stood still in the sidebar.
+
+## [0.3.20] - 2026-12-27
+
+- **[modular:nginx]** The page of a site shows its **servers and locations**, also those of a site that Majakka did not
+  make, and the text of its configuration file with secrets hidden. Add, change and delete each with a form. A form changes
+  only its own lines, and does nothing if the file changed since the page was opened.
+- **[modular:nginx]** **Components** are parts that any server or location can use: access lists, redirects, body sizes,
+  response headers and proxy settings. A change to one counts wherever it is used.
+- **[modular:nginx]** Read the text files of a static site, and get a certificate for any server, also in sites from
+  elsewhere. Any site can be deleted.
+
+## [0.3.19] - 2026-12-27
+
+- **[modular:nginx]** nginx **in a container** is managed too, on any host with Docker that Majakka reaches over SSH.
+  Majakka never needs the network of the container, or to run on the same host. Sites, files, access lists and
+  certificates are written in the folders and volumes that the container has from its host, so they stay when it is made
+  again. A host can have several, next to an nginx of its own.
+- **[modular:nginx]** A site with an access list cannot share its files with a site that lets others in, and a list that
+  allows the gateway of Docker has a warning.
+- **[modular:nginx]** The icon is the logo of nginx.
+
+## [0.3.18] - 2026-12-27
+
+- **[modular:nginx]** New core plugin **Nginx**, for nginx on Linux hosts, over SSH:
+  - **Sites:** add, change, turn off and delete static sites and reverse proxies. nginx tests every change before it is
+    loaded, and a change that it refuses is put back. Sites that Majakka did not make are listed too: turn them on or off,
+    choose their access list and manage their files, while the rest of their configuration stays as it is.
+  - **Files:** upload files or a whole site as an archive, in place of what is there or next to it, and delete, rename
+    and list them.
+  - **Access lists** by address or range, by password, or both. With **Any**, who comes from one of the addresses gets
+    in without a password, and everyone else with one.
+  - **Certificates** from Let's Encrypt with the certbot of the host, and when all certificates end.
+- **[core]** Plugin API 8.12: `FieldType.FILES`, for forms in panels that upload files, with `panel_upload()`, and
+  `stdin` for commands on hosts, for passwords and files.
+
 ## [0.3.17] - 2026-12-27
 
 - **[modular:oxidized]** The page of a node lists the **versions** of its configuration that Oxidized keeps. Show one, see

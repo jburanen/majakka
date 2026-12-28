@@ -123,3 +123,22 @@ def test_only_actions_that_change_hosts_install_updates() -> None:
     for wrong in ({}, {"uses_hosts": True, "reads_only": True}):
         with pytest.raises(ValidationError, match="changes hosts"):
             ActionSpec(short_name="apply", name="Apply", patches=True, **wrong)
+
+
+def test_the_status_of_jobs_that_have_not_ended(two_hosts: TestClient) -> None:
+    """The blue circle, which turns. The clock is for jobs that are planned."""
+    _add(
+        two_hosts,
+        _run("now", 1, "apt", "check", {"a": OK}, status="running"),
+        _run("next", 1, "apt", "check", {"a": OK}, status="queued"),
+        _run("done", 1, "apt", "check", {"a": OK}),
+    )
+    done = {
+        "/dashboard/panels/_core/jobs": 'class="status ok">',
+        "/dashboard/panels/_core/job_list": 'class="status ok" role="img" title="succeeded"',
+    }
+    for path, ended in done.items():
+        page = two_hosts.get(path).text
+        for status in ("running", "queued"):
+            assert f'class="status running" role="img" title="{status}"' in page, path
+        assert ended in page, path

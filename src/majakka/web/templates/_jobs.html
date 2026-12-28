@@ -1,4 +1,4 @@
 {% from "_icons.html" import icon %}
-{% set icons = {'queued': 'clock', 'running': 'spinner', 'succeeded': 'check', 'partial': 'alert', 'failed': 'x', 'skipped': 'clock'} %}
+{% set icons = {'queued': 'spinner', 'running': 'spinner', 'succeeded': 'check', 'partial': 'alert', 'failed': 'x', 'skipped': 'clock'} %}
 
 {% macro status(value) %}<span class="status {{ value }}">{{ icon(icons.get(value, 'clock')) }}{{ value }}</span>{% endmacro %}

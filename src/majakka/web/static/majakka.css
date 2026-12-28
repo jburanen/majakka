@@ -265,6 +265,9 @@ a.symbol:hover .icon { opacity: .75; }
 .dot.color-grey { background: var(--muted); }
 .status.running .icon { color: var(--info); animation: spin 1s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
+.status.queued .icon { color: var(--info); animation: spin 1s linear infinite; }
+/* These say that something is going on, so they turn also for who wants less motion: standing still would say it hangs. */
+@media (prefers-reduced-motion: reduce) { .nav-busy .icon, .status.running .icon, .status.queued .icon { animation: spin 2s linear infinite !important; } }
 .tag { display: inline-block; padding: .05rem .5rem; margin: .1rem .25rem .1rem 0; border: 1px solid var(--line);
   border-radius: 4px; font-size: .85rem; white-space: nowrap; }
 button.tag { background: none; color: inherit; font-family: inherit; font-weight: inherit; line-height: inherit; cursor: pointer; }
@@ -565,6 +568,7 @@ fieldset:has(input[name=window][value=no]:checked) .window-fields { display: non
 .panel-fields .submit { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; }
 .panel-fields .submit .field.bool { align-self: center; }
 .panel-fields .field.narrow { flex: none; }
+.panel-fields .field.files { flex: 0 0 100%; max-width: none; }
 .panel-fields .narrow select { width: auto; }
 /* Design standard: the button of a form is in its bottom-left corner, below all fields. */
 form.panel-fields > .field.submit { flex: 0 0 100%; max-width: none; margin-top: .25rem; }

@@ -1224,8 +1224,10 @@
     if (!found) return;
     e.preventDefault();
     const { files, items } = e.dataTransfer;
-    if (files.length !== 1 || items[0]?.webkitGetAsEntry?.()?.isDirectory) {
-      window.alert("Drop one file here.");
+    const folder = [...items].some((i) => i.webkitGetAsEntry?.()?.isDirectory);
+    const many = found.input.multiple;
+    if (folder || !files.length || (files.length > 1 && !many)) {
+      window.alert(many ? "Drop files here, not folders." : "Drop one file here.");
       return;
     }
     found.input.files = files;
@@ -1234,7 +1236,8 @@
   // See _upload.html: the name of the chosen file, and a button to not use it after all.
   const showChosen = (input) => {
     const chosen = input.closest(".upload").querySelector(".upload-chosen");
-    chosen.querySelector(".upload-name").textContent = input.files[0]?.name ?? "";
+    const { files } = input;
+    chosen.querySelector(".upload-name").textContent = files.length > 1 ? `${files.length} files` : files[0]?.name ?? "";
     chosen.hidden = !input.files.length;
   };
   document.addEventListener("change", (e) => {
@@ -1247,6 +1250,7 @@
     showChosen(input);
     input.focus();
   });
+  window.majakka.showChosen = showChosen; // for the forms in panels, which load again
   // Back to this page: the browser may still have the file.
   window.addEventListener("pageshow", () => document.querySelectorAll(".upload-file").forEach(showChosen));
 

@@ -38,6 +38,10 @@ class MyPlugin(Plugin):
     async def panel(self, panel_id: str) -> PanelContent: ...
     async def panel_action(self, panel_id, action, params) -> ActionResult: ...
 
+    async def panel_upload(
+        self, panel_id, action, params, files
+    ) -> ActionResult: ...  # see "Uploads"
+
     # Actions that workflows can use: only if the manifest has some
     async def run_action(self, action, host, inputs) -> ActionResult: ...
 
@@ -202,7 +206,7 @@ in the colour of the text, like its own icons. Allowed are the shapes `path`, `c
 |---|---|
 | `ctx.config` | This plugin's block from `plugins.config.<id>` in `majakka.yaml` |
 | `ctx.secrets` | `get(name)` returns `SecretValue` (call `.reveal()` only at the point of use). For a host's secret: `get(host.secret_refs["password"])` |
-| `ctx.transports` | `await ctx.transports.open(host)` returns a `Transport`. Use it as `async with`, then `await t.run(cmd, sudo=True)`. On Windows hosts, `cmd` is PowerShell and `sudo` has no effect |
+| `ctx.transports` | `await ctx.transports.open(host)` returns a `Transport`. Use it as `async with`, then `await t.run(cmd, sudo=True)`. On Windows hosts, `cmd` is PowerShell and `sudo` has no effect. With `stdin=b"..."` (since plugin API 8.12, not on Windows hosts) the command reads that: use it for passwords, as others on the host can see a command, and for files |
 | `ctx.transports.open_api()` | The HTTPS API of a host, see [HTTPS APIs](#https-apis) |
 | `ctx.transports.open_server_api()` | The HTTPS API of a server from the plugin's settings, also on the local network, see [HTTPS APIs](#https-apis) |
 | `ctx.transports.open_web_api()` | The HTTPS API of a public service, by its name, see [HTTPS APIs](#https-apis) |
@@ -981,6 +985,26 @@ it would be wider, as many as fit on that line (at least `shown`, or one) and "N
 **Forms that follow a choice:** in a `Form`, fields can use `when` as in an OS type: they are only there, and only sent,
 for that choice of an earlier `SELECT` field. `placeholders={"type": {"A": "192.0.2.10", "TXT": "Any text"}}` changes the
 example in a text field with the choice. `narrow=True` makes a `SELECT` field only as wide as its choices.
+
+**Uploads** (since plugin API 8.12): a `Form` can have one field of the type `FILES`, for one or more files that users choose
+or drag and drop. If they chose any, core calls `panel_upload()` in place of `panel_action()`, with up to 210 MB and five
+minutes:
+
+```python
+Form(
+    fields=[InputField(name="files", label="Files", type=FieldType.FILES)],
+    button=Button(action="upload", label="Upload", primary=True),
+)
+
+
+async def panel_upload(self, panel_id, action, params, files):
+    for f in files:  # f.name and f.data, which come from the browser: check them
+        ...
+    return ActionResult(message=f"Uploaded {len(files)} files.")
+```
+
+Majakka keeps no uploaded files: pass them on, such as with `stdin` to a command on a host. The
+[nginx plugin](../src/majakka/plugins/nginx/README.md) does this.
 
 **A title that says what is shown:** `PanelContent(title=f"Zones on {host.name}")` replaces `PanelSpec.title`, unless
 the user gave the panel a title of their own. `PanelContent(subtitle=...)` puts small grey text after the title, such
