@@ -6,7 +6,7 @@ import re
 from collections.abc import Sequence
 from datetime import datetime
 from typing import Any
-from urllib.parse import quote, urlencode
+from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
 from majakka.core.models import HealthStatus, Host
@@ -16,9 +16,10 @@ from majakka.core.plugins import (
     Buttons,
     Cell,
     Chart,
+    DrawerContent,
+    DrawerGroup,
+    Fields,
     FieldType,
-    Form,
-    Group,
     InputField,
     Link,
     Links,
@@ -230,19 +231,14 @@ def _run_line(host: Host, s: Schedule, doing: str) -> Button | str:
     )
 
 
-def line_href(host: Host, s: Schedule) -> str:
-    query = urlencode({"host": host.id, "line": s.run})
-    return f"/plugins/restic/pages/line?{query}"
-
-
 def _edit_line(host: Host, s: Schedule) -> Button | str:
     if not s.editable:
         return ""
     params = {"host": host.id, "line": s.run}
-    return Button(action="open", label="Edit this line", icon="pencil", params=params)
+    return Button(drawer="line", label="Edit this line", icon="pencil", params=params)
 
 
-def line(host: Host, state: HostState, s: Schedule) -> PanelContent:
+def line(host: Host, state: HostState, s: Schedule) -> DrawerContent:
     """The form to change one line of a crontab."""
     hidden = "***" in s.command
     where = f"{s.source} on {host.name}"
@@ -271,33 +267,26 @@ def line(host: Host, state: HostState, s: Schedule) -> PanelContent:
             )
         )
     params = {"host": host.id, "line": s.run, "was": s.command}
-    form = Form(
-        fields=fields,
-        button=Button(action="edit_line", label="Save", params=params),
-        more=[
-            Button(
-                action="remove_line",
-                label="Remove the line",
-                danger=True,
-                confirm=f"Remove this line from {where}?\n\n{s.when} {s.command[:500]}",
-                params=params,
-            )
-        ],
-        stacked=True,
-    )
-    blocks: list[Block] = []
+    parts: list[Any] = [Fields(fields=fields)]
     if hidden:
-        blocks.append(Text(text=s.command, code=True))
         text = (
             "The command has something secret in it, shown as ***. It never leaves the host, so "
             "only the schedule can be changed here."
         )
-        blocks.append(Text(text=text, hint=True))
-    text = (
-        f"This changes {where}. A copy of it from before stays on the host. Only administrators "
-        "can do this."
+        parts += [Text(text=s.command, code=True), Text(text=text, hint=True)]
+    hint = "A copy of the crontab from before stays on the host. Only administrators can do this."
+    return DrawerContent(
+        subtitle=where[:300],
+        columns=[[DrawerGroup(title="Line", hint=hint, parts=parts)]],
+        save=Button(action="edit_line", label="Save", params=params),
+        delete=Button(
+            action="remove_line",
+            label="Remove the line",
+            danger=True,
+            confirm=f"Remove this line from {where}?\n\n{s.when} {s.command[:500]}",
+            params=params,
+        ),
     )
-    return PanelContent(blocks=[*blocks, form, Text(text=text, hint=True)])
 
 
 def docs(version: str) -> WidgetLink:
@@ -706,12 +695,28 @@ def setup(
         return message("This host was not read yet.")
     if not state.version:
         return message("restic is not installed on this host.")
+    blocks: list[Block] = [_scheduling(state), *_destination(state, used)]
+    if question := _question(state, saved is not None, used):
+        blocks.append(Text(text=question, status=HealthStatus.WARNING))
+    edit = Button(drawer="setup", label="Edit", outline=True, params={"host": host.id})
+    blocks.append(Buttons(items=[edit]))
+    return PanelContent(title_hint=f"restic {state.version}", blocks=blocks)
+
+
+def edit_setup(
+    host: Host, state: HostState | None, saved: HostSettings | None, used: HostSettings
+) -> DrawerContent:
+    """As for setup()."""
+    if state is None:
+        raise ValueError("This host was not read yet.")
+    if not state.version:
+        raise ValueError("restic is not installed on this host.")
     chosen = saved or HostSettings()
     places = {s.id: s.label for s in usable(state)}
     if chosen.source:
         places.setdefault(chosen.source, f"{label(chosen.source)} (not found)")
     auto = "Find them" + (f": {label(used.source)}" if used.source and not chosen.env else "")
-    fields = [
+    repository = [
         InputField(
             name="source",
             label="Variables of restic",
@@ -730,6 +735,8 @@ def setup(
             help="It sets RESTIC_REPOSITORY, RESTIC_PASSWORD_FILE and what else restic needs. "
             "Only root may be able to change it. Majakka never reads its contents.",
         ),
+    ]
+    backup = [
         InputField(
             name="how",
             label="To make a backup",
@@ -765,17 +772,15 @@ def setup(
             help="Patterns for restic, separated by commas.",
         ),
     ]
-    button = Button(action="setup", label="Save", params={"host": host.id})
     question = _question(state, saved is not None, used)
-    blocks: list[Block] = [
-        _scheduling(state),
-        *_destination(state, used),
-        Group(
-            title="Change this",
-            hint=question or "Nothing is needed here. It is only to use something else.",
-            blocks=[Form(fields=fields, button=button, stacked=True)],
-            collapsible=True,
-            open=bool(question),
-        ),
-    ]
-    return PanelContent(title_hint=f"restic {state.version}", blocks=blocks)
+    hint = question or "Nothing is needed here. It is only to use something else than was found."
+    return DrawerContent(
+        subtitle=f"On {host.name}"[:300],
+        columns=[
+            [
+                DrawerGroup(title="Repository", hint=hint, parts=[Fields(fields=repository)]),
+                DrawerGroup(title="Backup from Majakka", parts=[Fields(fields=backup)]),
+            ]
+        ],
+        save=Button(action="setup", label="Save", params={"host": host.id}),
+    )

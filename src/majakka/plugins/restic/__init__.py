@@ -22,9 +22,10 @@ from majakka.core.plugins import (
     ActionSpec,
     Capability,
     DataPoint,
+    DrawerContent,
+    DrawerSpec,
     FieldType,
     InputField,
-    PageSpec,
     PanelContent,
     PanelSpec,
     Plugin,
@@ -83,7 +84,7 @@ class ResticPlugin(Plugin):
         short_name="restic",
         long_name="Restic",
         icon=_ICON,
-        version="0.1.8",
+        version="0.2.0",
         author="Majakka contributors",
         capabilities=[Capability.BACKUP],
         homepage="https://restic.net",
@@ -91,7 +92,7 @@ class ResticPlugin(Plugin):
         description="Shows the restic backups of Linux hosts: their snapshots, when they run, and "
         "which last worked or failed. Makes a backup now, and removes snapshots.",
         tier=PluginTier.CORE,
-        api_version="9.0",
+        api_version="9.1",
         uses_hosts=True,
         default_tag="restic",
         sidebar=True,
@@ -156,11 +157,6 @@ class ResticPlugin(Plugin):
                 description="Report missing or old snapshots again.",
             ),
             ActionSpec(
-                short_name="open",
-                name="Open a crontab line",
-                description="Go to the page where it is changed.",
-            ),
-            ActionSpec(
                 short_name="edit_line",
                 name="Change a crontab line",
                 description="Change when a line of a crontab runs restic, and its command.",
@@ -171,7 +167,15 @@ class ResticPlugin(Plugin):
                 description="Remove a line that runs restic from a crontab.",
             ),
         ],
-        pages=[PageSpec(id="line", title="Edit crontab line")],
+        drawers=[
+            DrawerSpec(
+                id="line",
+                title="Crontab line",
+                actions=["edit_line", "remove_line"],
+                admin_only=True,
+            ),
+            DrawerSpec(id="setup", title="Backup setup", actions=["setup"], admin_only=True),
+        ],
         widgets=[
             WidgetSpec(
                 id="failed",
@@ -219,21 +223,9 @@ class ResticPlugin(Plugin):
                 height=4,
                 fit="height",
                 refresh_seconds=60,
-                actions=["list", "run", "open"],
+                actions=["list", "run"],
                 per_host=True,
                 kind="table",
-            ),
-            PanelSpec(
-                id="line",
-                title="Crontab line",
-                description="Change when a line runs, and its command.",
-                width=8,
-                height=4,
-                fit="height",
-                page="line",
-                actions=["edit_line", "remove_line"],
-                admin_only=True,
-                kind="form",
             ),
             PanelSpec(
                 id="setup",
@@ -244,10 +236,9 @@ class ResticPlugin(Plugin):
                 width=3,
                 height=4,
                 fit="height",
-                actions=["setup"],
                 per_host=True,
                 admin_only=True,
-                kind="form",
+                kind="text",
             ),
             PanelSpec(
                 id="retention",
@@ -642,11 +633,6 @@ class ResticPlugin(Plugin):
         if panel_id == "schedule":
             doing = self._working.get(host.id, "")
             return pages.schedules(host, state, self._runs_of(host), doing)
-        if panel_id == "line":
-            found = self._line(host, view)
-            if state is None or found is None:
-                return pages.message("This line is no longer there. Go back and refresh.")
-            return pages.line(host, state, found)
         if panel_id == "retention":
             return pages.retention(host, state, self._runs_of(host))
         if panel_id == "sizes":
@@ -654,6 +640,26 @@ class ResticPlugin(Plugin):
         if panel_id == "setup":
             return pages.setup(host, state, self._settings.get(host.id), self._used(host))
         return pages.snapshots(host, state, view.get("others") == "true")
+
+    async def drawer_view(self, drawer_id: str, view: dict[str, str]) -> DrawerContent:
+        if (host := self._host(view.get("host"))) is None:
+            raise ValueError("This plugin is for hosts that use SSH.")
+        state = self._state(host)
+        if drawer_id == "setup":
+            return pages.edit_setup(host, state, self._settings.get(host.id), self._used(host))
+        found = self._line(host, view)
+        if state is None or found is None:
+            raise ValueError("This line is no longer there. Refresh the schedule.")
+        return pages.line(host, state, found)
+
+    async def drawer_action(
+        self, drawer_id: str, action: str, params: dict[str, str]
+    ) -> ActionResult:
+        if (host := self._host(params.get("host"))) is None:
+            return ActionResult(ok=False, message="No such host. Reload the page.")
+        if action == "setup":
+            return await self._save(host, params)
+        return await self._edit_line(host, params, remove=action == "remove_line")
 
     async def panel_action(
         self, panel_id: str, action: str, params: dict[str, str]
@@ -666,8 +672,6 @@ class ResticPlugin(Plugin):
         host = self._host(params.get("host"))
         if host is None:
             return ActionResult(ok=False, message="No such host. Reload the page.")
-        if action == "setup":
-            return await self._save(host, params)
         if action == "list":
             job = await self.ctx.start_job("list", [host])
             return ActionResult(message=f"Reading the backups of {host.name}…", job_id=job)
@@ -676,14 +680,8 @@ class ResticPlugin(Plugin):
                 return ActionResult(ok=False, message=f"{blocked}.")
             job = await self.ctx.start_job("backup", [host])
             return ActionResult(message=f"Backing up {host.name}…", job_id=job)
-        if action == "open":
-            if (found := self._line(host, params)) is None:
-                return ActionResult(ok=False, message="The schedule has changed. Reload the page.")
-            return ActionResult(message="Opened the line.", href=pages.line_href(host, found))
         if action in ("accept", "withdraw"):
             return await self._accept(host, params, action == "accept")
-        if action in ("edit_line", "remove_line"):
-            return await self._edit_line(host, params, remove=action == "remove_line")
         if action == "run":
             if doing := self._working.get(host.id):
                 return ActionResult(ok=False, message=f"Wait: {doing}.")
@@ -761,7 +759,7 @@ class ResticPlugin(Plugin):
             if not command and "***" not in found.command:
                 return ActionResult(ok=False, message="Enter the command.")
             if when == found.when and command in ("", found.command):
-                return ActionResult(message="Nothing was changed.", href=pages.href(host))
+                return ActionResult(message="Nothing was changed.", changed=False)
             command = "" if command == found.command else command
         if doing := self._working.get(host.id):
             return ActionResult(ok=False, message=f"Wait: {doing}.")
@@ -782,7 +780,7 @@ class ResticPlugin(Plugin):
             return ActionResult(ok=False, message=text, persistent=True)
         job = await self.ctx.start_job("list", [host])
         text = "Removed the line." if remove else "Changed the line."
-        return ActionResult(message=text, job_id=job, href=pages.href(host))
+        return ActionResult(message=text, job_id=job)
 
     async def _save(self, host: Host, params: dict[str, str]) -> ActionResult:
         try:

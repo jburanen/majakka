@@ -14,12 +14,12 @@ from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qs, unquote, urlsplit
+from urllib.parse import parse_qs, unquote, urlencode, urlsplit
 
 import pytest
 from fastapi.testclient import TestClient
 
-from conftest import csrf_from
+from conftest import csrf_from, drawer_get
 from majakka.core.inventory import HostSpec
 from majakka.core.transport.base import CommandResult
 from majakka.plugins import oxidized
@@ -275,9 +275,15 @@ def _panel(client: TestClient, panel: str, **view: str) -> str:
     return r.text
 
 
-def _press(client: TestClient, panel: str, action: str, **params: str) -> dict[str, Any]:
+def _drawer(client: TestClient, drawer: str, **view: str) -> str:
+    return drawer_get(client, f"/drawers/oxidized/{drawer}?{urlencode(view)}").text
+
+
+def _press(
+    client: TestClient, panel: str, action: str, at: str = "dashboard/panels", **params: str
+) -> dict[str, Any]:
     data = {"csrf": csrf_from(client, "/hosts"), "params": json.dumps(params)}
-    r = client.post(f"/dashboard/panels/oxidized/{panel}/actions/{action}", data=data)
+    r = client.post(f"/{at}/oxidized/{panel}/actions/{action}", data=data)
     assert r.status_code == 200, r.text
     engine = client.app.state.runtime.jobs  # type: ignore[attr-defined]
 
@@ -492,8 +498,8 @@ def test_needs_only_the_address(client: TestClient, web: FakeOxidized) -> None:
     assert _run(client, "backup", nodes="office/sw1").ok and _run(client, "reload").ok
     state = _plugin(client)._state()
     assert state and state.interval is None and not state.rows
-    assert not _press(client, "add", "add", c0="x", c2="ios")["ok"]
-    assert "choose the Docker host" in _panel(client, "edit", node="office/sw1")
+    assert not _press(client, "add", "add", "drawers", c0="x", c2="ios")["ok"]
+    assert "choose the Docker host" in _drawer(client, "node", node="office/sw1")
     # The settings are of another Oxidized then: what was read does not count.
     _set(client, url="http://oxidized.example.lan:8888")
     assert "were not read yet" in _panel(client, "nodes")
@@ -596,39 +602,39 @@ def test_changes_the_list(
 ) -> None:
     file = server[0].file
     assert _run(client, "list").ok
-    page = _panel(client, "add")
+    page = _drawer(client, "add")
     assert "In use: ios, junos" in page and "router.db" in page
 
     new = {"c0": "sw9", "c1": "192.0.2.19", "c2": "ios", "c3": "office", "c4": "me"}
     secret = 'it\'s $HOME \\n & "x" 100%'
-    result = _press(client, "add", "add", **new, c5=secret, c6="")
-    assert result["ok"] and result["href"] == "/plugins/oxidized", result
+    result = _press(client, "add", "add", "drawers", **new, c5=secret, c6="")
+    assert result["ok"] and result["href"] is None, result
     assert file.read_bytes().decode() == (ROUTER_DB + f"\nsw9:192.0.2.19:ios:office:me:{secret}:\n")
     assert Path(f"{file}.majakka.bak").read_bytes().decode() == ROUTER_DB
     state = _plugin(client)._state()
     assert state and state.node("office/sw9") and "it's" not in state.model_dump_json()
 
     # Only what was changed changes, and the end of the line stays as it was.
-    page = _panel(client, "edit", node="office/sw1")
+    page = _drawer(client, "node", node="office/sw1")
     row = state.row_of("office/sw1")
     assert row and "It is set. Leave this empty" in page and "hunter" not in page
     about = {"node": "office/sw1", "was": row.mark}
     same = {"c0": "sw1", "c1": "192.0.2.21", "c2": "ios", "c3": "office", "c4": "admin"}
-    assert _press(client, "edit", "change", **about, **same, x6="true")["ok"]
+    assert _press(client, "node", "change", "drawers", **about, **same, x6="true")["ok"]
     lines = file.read_bytes().decode().split("\n")
     assert lines[1] == "sw1:192.0.2.21:ios:office:admin:hunter2:\r" and lines[0] == "# the core"
     # The form is of before that.
-    answer = _press(client, "edit", "change", **about, **same)
-    assert not answer["ok"] and "changed meanwhile" in answer["toast"]["message"]
+    answer = _press(client, "node", "change", "drawers", **about, **same)
+    assert not answer["ok"] and "changed meanwhile" in answer["message"]
 
     # A model that Oxidized does not know: it leaves out the node, and the job says so.
-    assert _press(client, "add", "add", c0="odd", c2="nonsense")["ok"]
+    assert _press(client, "add", "add", "drawers", c0="odd", c2="nonsense")["ok"]
     assert "did not load odd" in _panel(client, "overview")
 
     assert _press(client, "nodes", "remove", selected="rt1\nlab/sw1")["ok"]
     text = file.read_text()
     assert "rt1" not in text and "lab" not in text and "# the core" in text and "sw9" in text
-    assert _press(client, "edit", "remove", node="office/sw9")["ok"]
+    assert _press(client, "node", "remove", "drawers", node="office/sw9")["ok"]
     assert "sw9" not in file.read_text()
     assert not list(file.parent.glob("*.majakka-*"))
     log = client.get("/logs").text
@@ -653,11 +659,9 @@ def test_refuses_what_the_file_cannot_have(
     client: TestClient, shell: Shell, server: tuple[FakeOxidized, int], fields: Any, why: str
 ) -> None:
     assert _run(client, "list").ok
-    answer = _press(client, "add", "add", **fields)
-    assert not answer["ok"] and why in answer["toast"]["message"]
-    assert "one" not in answer["toast"]["message"].replace("on one line", "").replace(
-        "enter one", ""
-    )
+    answer = _press(client, "add", "add", "drawers", **fields)
+    assert not answer["ok"] and why in answer["message"]
+    assert "one" not in answer["message"].replace("on one line", "").replace("enter one", "")
     assert server[0].file.read_bytes().decode() == ROUTER_DB
 
 

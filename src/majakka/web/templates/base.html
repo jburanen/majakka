@@ -9,6 +9,11 @@
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v={{ asset_version }}">
   <link rel="stylesheet" href="/static/majakka.css?v={{ asset_version }}">
   <script src="/static/majakka.js?v={{ asset_version }}" defer></script>
+  {% if principal %}<script src="/static/map.js?v={{ asset_version }}" defer></script>
+  <script src="/static/workflow.js?v={{ asset_version }}" defer></script>
+  <script src="/static/icons.js?v={{ asset_version }}" defer></script>
+  <script src="/static/links.js?v={{ asset_version }}" defer></script>
+  <script src="/static/drawer.js?v={{ asset_version }}" defer></script>{% endif %}
 </head>
 <body class="{{ 'app' if principal else 'bare' }}">
   {% if principal %}
@@ -59,13 +64,8 @@
       </div>
       {%- if org_logo %}
       <img class="org-logo" src="/org/logo?v={{ org_logo }}" alt="Organization logo">{% endif %}
-      {%- for item in footer_nav %}
-      <a class="about" href="{{ item.href }}" title="{{ item.label }}"{% if item == nav_active %} aria-current="page"{% endif %}>
-        {{ icon(item.icon) }}<span class="label">{{ item.label }}</span></a>{% endfor %}
-      <a class="about" href="/docs" target="_blank" rel="noopener" title="API docs">
-        {{ icon('code') }}<span class="label">API docs</span></a>
-      <a class="about" href="{{ repo_url }}/blob/main/docs/plugins.md" target="_blank" rel="noopener" title="Plugin authoring docs">
-        {{ icon('book') }}<span class="label">Plugin authoring</span></a>
+      <a class="about" href="https://majakka.dev/docs" target="_blank" rel="noopener" title="Documentation of Majakka, on majakka.dev">
+        {{ icon('book') }}<span class="label">Documentation</span></a>
       <div class="about-version">
       <a class="about" href="{{ repo_url }}" target="_blank" rel="noopener" title="Majakka v{{ version }} on GitHub">
         {{ icon('github') }}<span class="label">v{{ version }}</span></a>
@@ -90,7 +90,7 @@
     {% if settings_section %}
     {# Settings: a menu of sections (web/nav.py), with the page next to it. #}
     <div class="page-head">{% if request.url.path == settings_section.href %}<h1>{{ settings_title }}</h1>
-      {%- else %}<h1 class="crumbs">{{ settings_title }}<span aria-hidden="true">&rsaquo;</span><a href="{{ settings_section.href }}">{{ settings_section.label }}</a><span aria-hidden="true">&rsaquo;</span>{{ self.title() | replace(' · Majakka', '') }}</h1>{% endif %}</div>
+      {%- else %}<h1 class="crumbs">{{ settings_title }}<span aria-hidden="true">&rsaquo;</span><a href="{{ settings_section.href }}">{{ settings_section.label }}</a><span aria-hidden="true">&rsaquo;</span>{{ self.title() | replace(' · Majakka', '') }}</h1>{% endif %}{% include "_bell.html" %}</div>
     <div class="card settings">
     <nav class="settings-nav" aria-label="{{ settings_title }}">
       {% for group in settings_nav %}
@@ -117,10 +117,16 @@
     <template>{% call icon_button('grip', 'Drag to move, or use the arrow keys', look='quiet', type='button') %} data-move-column{% endcall %}</template>
     <button type="button" class="secondary" data-usual-columns>Reset to default</button>
   </div>
+  {# Forms that slide in over the page: drawer.js fills it. Its edge can be dragged. #}
+  <div class="drawer-shade" id="drawer-shade"></div>
+  <aside class="drawer" id="drawer" role="dialog" aria-modal="true" aria-labelledby="drawer-title" tabindex="-1" data-csrf="{{ csrf }}">
+    <button type="button" class="drawer-edge" title="Drag to resize" aria-label="Width: drag, or use the left and right arrow keys"></button>
+    <div id="drawer-content"></div>
+  </aside>
   {# majakka.js adds the close button, fades the transient ones and fetches new ones. #}
   <div class="toasts" id="toasts" data-csrf="{{ csrf }}" aria-live="polite">
-    {% for level, message in flashes %}
-    <div class="toast toast-{{ level }}"{% if level == 'error' %} data-persistent{% endif %}><span>{{ message }}</span></div>
+    {% for t in toasts %}
+    <div class="toast toast-{{ t.level }}" data-flash="{{ t.id }}"{% if t.level == 'error' %} data-persistent{% endif %}><span>{{ t.message }}</span></div>
     {% endfor %}
   </div>
   {% endif %}

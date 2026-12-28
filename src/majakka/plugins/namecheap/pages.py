@@ -16,9 +16,11 @@ from majakka.core.plugins import (
     Cell,
     Chart,
     ChartColor,
+    DrawerContent,
+    DrawerGroup,
+    Fields,
     FieldType,
     Filters,
-    Form,
     InputField,
     PanelContent,
     Series,
@@ -91,10 +93,6 @@ class Records:
 
 def domain_link(domain: str) -> str:
     return f"{BASE}/pages/domain?" + urlencode({"domain": domain})
-
-
-def record_link(domain: str, h: Host) -> str:
-    return f"{BASE}/pages/record?" + urlencode({"domain": domain, "name": h.name, "key": key(h)})
 
 
 def count(number: int, one: str, more: str) -> str:
@@ -361,9 +359,9 @@ def steps(p: Progress) -> PanelContent:
         ),
         _step(
             "3. Enter the credentials",
-            "In the panel Credentials: your username, the API key, which environment it is for, "
-            "and the public IPv4 address that Majakka's calls come from on the internet. The key "
-            "is stored encrypted, and only this plugin can read it.",
+            "In the panel Credentials, press Edit: your username, the API key, which environment "
+            "it is for, and the public IPv4 address that Majakka's calls come from on the "
+            "internet. The key is stored encrypted, and only this plugin can read it.",
             saved,
         ),
         _step(
@@ -398,7 +396,7 @@ def steps(p: Progress) -> PanelContent:
     return PanelContent(blocks=blocks)
 
 
-def connect(p: Progress) -> PanelContent:
+def credentials(p: Progress) -> DrawerContent:
     fields = [
         InputField(
             name="username",
@@ -431,9 +429,24 @@ def connect(p: Progress) -> PanelContent:
             help="The one to whitelist at Namecheap.",
         ),
     ]
+    return DrawerContent(
+        columns=[[DrawerGroup(title="Namecheap API", parts=[Fields(fields=fields)])]],
+        save=Button(action="connect", label="Save"),
+    )
+
+
+def connect(p: Progress) -> PanelContent:
     blocks: list[Block] = [
-        Form(fields=fields, button=Button(action="connect", label="Save")),
-        Buttons(items=[Button(action="test", label="Test", icon="run")]),
+        Text(label="Username", text=p.username or "Not set"),
+        Text(label="API key", text="Set" if p.key_set else "Not set"),
+        Text(label="Environment", text=ENVIRONMENTS.get(p.environment, p.environment)),
+        Text(label="Majakka's public IPv4 address", text=p.client_ip or "Not set"),
+        Buttons(
+            items=[
+                Button(drawer="connect", label="Edit", icon="pencil", with_label=True),
+                Button(action="test", label="Test", icon="run"),
+            ]
+        ),
     ]
     if p.tested:
         ok, text, at = p.tested
@@ -506,7 +519,7 @@ def records(r: Records, view: dict[str, str], busy: bool) -> PanelContent:
     for h in shown:
         what = f"{h.name} {h.type}"
         edit = Button(
-            action="open",
+            drawer="record",
             label=f"Edit {what}",
             icon="pencil",
             params={"domain": r.domain, "record": key(h)},
@@ -662,19 +675,17 @@ def _fields(h: Host | None) -> list[InputField]:
     return fields
 
 
-def add_record(r: Records, busy: bool) -> PanelContent:
+AGAIN = "Namecheap gets all the records of the domain again. The others stay as they are."
+
+
+def add_record(r: Records) -> DrawerContent:
+    """Raises ValueError."""
     if r.blocked:
-        return PanelContent(blocks=[Text(text=r.blocked)])
-    if r.hosts is None:
-        return not_read(r, busy)
+        raise ValueError(r.blocked)
+    group = DrawerGroup(title="Record", hint=AGAIN, parts=[Fields(fields=_fields(None))])
     params = {"domain": r.domain, "expected": r.fingerprint}
-    button = Button(action="add", label="Add record", params=params)
-    hint = Text(
-        text="Namecheap gets all the records of the domain again, with this one added. The others "
-        "stay as they are.",
-        hint=True,
-    )
-    return PanelContent(blocks=[Form(fields=_fields(None), button=button), hint])
+    save = Button(action="add", label="Add", params=params)
+    return DrawerContent(subtitle=f"In {r.domain}", columns=[[group]], save=save)
 
 
 def mail(r: Records, chosen: str | None, read: str | None) -> PanelContent:
@@ -695,11 +706,22 @@ def mail(r: Records, chosen: str | None, read: str | None) -> PanelContent:
             "changes no records of this domain."
         )
         status = WARNING
-        return PanelContent(blocks=[Text(text=text, status=status), _mail_form(r, chosen)])
-    return PanelContent(blocks=[Text(text=text), _mail_form(r, chosen)])
+        return PanelContent(blocks=[Text(text=text, status=status), _mail_button(r)])
+    return PanelContent(blocks=[Text(text=text), _mail_button(r)])
 
 
-def _mail_form(r: Records, chosen: str | None) -> Form:
+def _mail_button(r: Records) -> Buttons:
+    edit = Button(
+        drawer="mail",
+        label="Choose",
+        icon="pencil",
+        with_label=True,
+        params={"domain": r.domain},
+    )
+    return Buttons(items=[edit])
+
+
+def mail_choice(r: Records, chosen: str | None) -> DrawerContent:
     field = InputField(
         name="email_type",
         label="Mail Settings at Namecheap",
@@ -708,25 +730,35 @@ def _mail_form(r: Records, chosen: str | None) -> Form:
         default=chosen if chosen in EMAIL_TYPES and chosen != "MXE" else "NONE",
         help="Only used when Majakka cannot tell by itself. This changes nothing at Namecheap.",
     )
-    return Form(
-        fields=[field], button=Button(action="mail", label="Save", params={"domain": r.domain})
+    return DrawerContent(
+        subtitle=f"Of {r.domain}",
+        columns=[[DrawerGroup(title="Mail", parts=[Fields(fields=[field])])]],
+        save=Button(action="mail", label="Save", params={"domain": r.domain}),
     )
 
 
-# ------------------------------------------------------------------ the page of a record
-def record(r: Records, h: Host) -> PanelContent:
-    domain = Cell(text=r.domain, href=domain_link(r.domain))
-    facts = Table(
-        columns=["Domain", "Type", "Name"], rows=[[domain, TYPES.get(h.type, h.type), h.name]]
-    )
+def record(r: Records, h: Host) -> DrawerContent:
+    """Raises ValueError."""
     if r.blocked:
-        return PanelContent(blocks=[facts, Text(text=r.blocked, status=WARNING)])
+        raise ValueError(r.blocked)
     if h.type == "CAA" and caa_parts(h.address) is None:
-        text = "Majakka cannot read this CAA record, so it cannot change it. You can remove it."
-        return PanelContent(blocks=[facts, Text(text=text)])
+        raise ValueError(
+            "Majakka cannot read this CAA record, so it cannot change it. You can remove it."
+        )
     params = {"domain": r.domain, "record": key(h), "expected": r.fingerprint}
-    save = Button(action="edit", label="Save", params=params)
-    hint = Text(
-        text="Namecheap gets all the records of the domain again, with this one changed.", hint=True
+    remove = Button(
+        action="remove_many",
+        label="Remove",
+        danger=True,
+        confirm=f"Remove {h.name} {h.type} {h.address[:200]} from {r.domain}? Namecheap gets all "
+        "the other records again, unchanged.",
+        params={"domain": r.domain, "expected": r.fingerprint, "records": key(h)},
     )
-    return PanelContent(blocks=[facts, Form(fields=_fields(h), button=save), hint])
+    group = DrawerGroup(title="Record", hint=AGAIN, parts=[Fields(fields=_fields(h))])
+    return DrawerContent(
+        name=h.name,
+        subtitle=f"{TYPES.get(h.type, h.type)} in {r.domain}",
+        columns=[[group]],
+        save=Button(action="edit", label="Save", params=params),
+        delete=remove,
+    )

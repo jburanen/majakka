@@ -26,6 +26,8 @@ from majakka.core.plugins import (
     ActionResult,
     ActionSpec,
     Capability,
+    DrawerContent,
+    DrawerSpec,
     FieldType,
     InputField,
     PageSpec,
@@ -40,10 +42,12 @@ from majakka.core.plugins import (
     UploadedFile,
     WidgetSpec,
     WidgetValue,
+    rows_of,
 )
 
 from . import (
     components,
+    drawers,
     edit,
     entities,
     files,
@@ -83,9 +87,8 @@ _DOMAINS = InputField(
     max_length=5000,
 )
 # What the pages of servers and of locations both have.
-_ENTITY = ["save_components", "remove_block", "new_location"]
+_ENTITY = ["save_components", "remove_block"]
 _DNS_AGAIN = 30  # seconds between two looks at the DNS records
-_MAX_IN_STEPS = 900  # characters: what panels can pass on
 _NO_CONTAINER = "-"  # no container has this name
 _CONTAINER = InputField(name="container", label="Container", max_length=200)
 _OF_SERVER = [
@@ -105,7 +108,7 @@ class NginxPlugin(Plugin):
         short_name="nginx",
         long_name="Nginx",
         icon=_ICON,
-        version="0.3.1",
+        version="0.4.0",
         author="Majakka contributors",
         capabilities=[Capability.WEB_SERVER, Capability.PROXY, Capability.CERTIFICATES],
         homepage="https://nginx.org",
@@ -114,7 +117,7 @@ class NginxPlugin(Plugin):
         "files, reverse proxies, access lists by address and password, and certificates from "
         "Let's Encrypt.",
         tier=PluginTier.CORE,
-        api_version="9.0",
+        api_version="9.1",
         uses_hosts=True,
         default_tag="nginx",
         sidebar=True,
@@ -263,28 +266,18 @@ class NginxPlugin(Plugin):
                 ],
                 timeout_seconds=900,
             ),
-            ActionSpec(short_name="new", name="Add a site", description="Go to its page."),
             ActionSpec(short_name="files", name="Open files", description="Go to their page."),
-            ActionSpec(short_name="next", name="Next step of adding a site"),
-            ActionSpec(short_name="back", name="Previous step of adding a site"),
-            ActionSpec(short_name="save", name="Add a site"),
+            ActionSpec(short_name="add_site", name="Add a site"),
             ActionSpec(
                 short_name="certificate_page",
                 name="Open the steps for a certificate",
                 description="Go to their page.",
             ),
             ActionSpec(short_name="dns_stop", name="Stop waiting for DNS records"),
-            ActionSpec(short_name="new_server", name="New server", description="Go to its page."),
-            ActionSpec(
-                short_name="new_location", name="New location", description="Go to its page."
-            ),
             ActionSpec(short_name="add_server", name="Add a server to a site"),
             ActionSpec(short_name="add_location", name="Add a location"),
             ActionSpec(short_name="save_server", name="Change a server"),
             ActionSpec(short_name="save_location", name="Change a location"),
-            ActionSpec(short_name="save_components", name="Choose components"),
-            ActionSpec(short_name="save_setting", name="Set a setting"),
-            ActionSpec(short_name="remove_setting", name="Remove a setting"),
             ActionSpec(short_name="remove_block", name="Delete a server or location"),
             ActionSpec(short_name="enable", name="Turn on a site"),
             ActionSpec(short_name="disable", name="Turn off a site"),
@@ -293,31 +286,40 @@ class NginxPlugin(Plugin):
             ActionSpec(short_name="delete_files", name="Delete files of a site"),
             ActionSpec(short_name="rename", name="Rename a file of a site"),
             ActionSpec(short_name="make_folder", name="Make a folder in a site"),
-            ActionSpec(
-                short_name="new_component", name="New component", description="Go to its page."
-            ),
-            ActionSpec(short_name="save_component", name="Add or change a component"),
+            ActionSpec(short_name="add_component", name="Add a component"),
+            ActionSpec(short_name="save_component", name="Change a component"),
             ActionSpec(short_name="delete_component", name="Delete a component"),
-            ActionSpec(short_name="create_list", name="Create an access list"),
-            ActionSpec(short_name="add_sources", name="Add addresses to an access list"),
-            ActionSpec(short_name="set_user", name="Set a user of an access list"),
-            ActionSpec(short_name="remove_rules", name="Remove from an access list"),
-            ActionSpec(short_name="set_match", name="Choose how an access list matches"),
+            ActionSpec(short_name="save_list", name="Change an access list"),
             ActionSpec(short_name="delete_list", name="Delete an access list"),
         ],
         pages=[
-            PageSpec(id="new", title="Add a site"),
             PageSpec(id="site", title="Site", about="site"),
             PageSpec(id="certificate", title="Certificate for", about="site"),
             PageSpec(id="files", title="Files of", about="site"),
             PageSpec(id="file", title="File", about="file"),
-            PageSpec(id="server", title="Server", about="server"),
-            PageSpec(id="location", title="Location", about="location"),
-            PageSpec(id="new_server", title="Add a server"),
-            PageSpec(id="new_location", title="Add a location"),
-            PageSpec(id="new_component", title="Add a component"),
-            PageSpec(id="component", title="Component", about="component"),
-            PageSpec(id="access", title="Access list", about="list"),
+        ],
+        drawers=[
+            DrawerSpec(id="add_site", title="Add a site", columns=3, actions=["add_site"]),
+            DrawerSpec(id="add_server", title="Add a server", actions=["add_server"]),
+            DrawerSpec(id="add_location", title="Add a location", actions=["add_location"]),
+            DrawerSpec(id="add_component", title="Add a component", actions=["add_component"]),
+            DrawerSpec(
+                id="server", title="Server", columns=2, actions=["save_server", "remove_block"]
+            ),
+            DrawerSpec(
+                id="location",
+                title="Location",
+                columns=2,
+                actions=["save_location", "remove_block"],
+            ),
+            DrawerSpec(
+                id="component", title="Component", actions=["save_component", "delete_component"]
+            ),
+            DrawerSpec(
+                id="access", title="Access list", columns=2, actions=["save_list", "delete_list"]
+            ),
+            DrawerSpec(id="upload", title="Upload files", actions=["upload"]),
+            DrawerSpec(id="new_folder", title="New folder", actions=["make_folder"]),
         ],
         widgets=[
             WidgetSpec(id="sites", title="Sites", description="Sites that are on.", usual=True),
@@ -338,7 +340,7 @@ class NginxPlugin(Plugin):
                 height=6,
                 fit="height",
                 refresh_seconds=60,
-                actions=["list", "new", "enable", "disable"],
+                actions=["list", "enable", "disable"],
                 kind="table",
             ),
             PanelSpec(
@@ -349,7 +351,7 @@ class NginxPlugin(Plugin):
                 height=4,
                 fit="height",
                 refresh_seconds=60,
-                actions=["new_component"],
+                actions=[],
                 kind="table",
             ),
             PanelSpec(
@@ -375,23 +377,13 @@ class NginxPlugin(Plugin):
                 kind="table",
             ),
             PanelSpec(
-                id="new",
-                title="New site",
-                width=12,
-                height=8,
-                fit="height",
-                page="new",
-                actions=["next", "back", "save"],
-                kind="form",
-            ),
-            PanelSpec(
                 id="structure",
                 title="Servers and locations",
                 width=12,
                 height=8,
                 fit="height",
                 page="site",
-                actions=["new_server", "new_location", "remove_block", "files", "delete"],
+                actions=["remove_block", "files", "delete"],
                 kind="table",
             ),
             PanelSpec(
@@ -405,31 +397,14 @@ class NginxPlugin(Plugin):
                 kind="text",
             ),
             PanelSpec(
-                id="server",
-                title="Settings",
-                width=8,
-                height=8,
-                fit="height",
-                page="server",
-                actions=[
-                    "save_server",
-                    "save_components",
-                    "save_setting",
-                    "remove_setting",
-                    "remove_block",
-                    "new_location",
-                ],
-                kind="form",
-            ),
-            PanelSpec(
                 id="https",
-                title="Certificate",
-                width=4,
-                height=4,
+                title="Certificates",
+                width=12,
+                height=3,
                 fit="height",
-                page="server",
+                page="site",
                 actions=["certificate_page"],
-                kind="text",
+                kind="table",
             ),
             PanelSpec(
                 id="lets_encrypt",
@@ -450,65 +425,6 @@ class NginxPlugin(Plugin):
                 ],
             ),
             PanelSpec(
-                id="location",
-                title="Settings",
-                width=12,
-                height=8,
-                fit="height",
-                page="location",
-                actions=[
-                    "save_location",
-                    "save_components",
-                    "save_setting",
-                    "remove_setting",
-                    "remove_block",
-                    "new_location",
-                ],
-                kind="form",
-            ),
-            PanelSpec(
-                id="server_settings",
-                title="All settings",
-                description="Each line of this part of the file, in its order.",
-                width=12,
-                height=6,
-                fit="height",
-                page="server",
-                actions=["save_setting", "remove_setting"],
-                kind="table",
-            ),
-            PanelSpec(
-                id="location_settings",
-                title="All settings",
-                description="Each line of this part of the file, in its order.",
-                width=12,
-                height=6,
-                fit="height",
-                page="location",
-                actions=["save_setting", "remove_setting"],
-                kind="table",
-            ),
-            PanelSpec(
-                id="new_server",
-                title="New server",
-                width=12,
-                height=6,
-                fit="height",
-                page="new_server",
-                actions=["add_server"],
-                kind="form",
-            ),
-            PanelSpec(
-                id="new_location",
-                title="New location",
-                width=12,
-                height=6,
-                fit="height",
-                page="new_location",
-                actions=["add_location"],
-                kind="form",
-            ),
-            PanelSpec(
                 id="file",
                 title="Contents",
                 width=12,
@@ -525,37 +441,7 @@ class NginxPlugin(Plugin):
                 height=8,
                 fit="height",
                 page="files",
-                actions=["upload", "delete_files", "rename", "make_folder"],
-                kind="table",
-            ),
-            PanelSpec(
-                id="new_component",
-                title="New component",
-                width=12,
-                height=6,
-                fit="height",
-                page="new_component",
-                actions=["save_component", "create_list"],
-                kind="form",
-            ),
-            PanelSpec(
-                id="component",
-                title="Settings",
-                width=12,
-                height=8,
-                fit="height",
-                page="component",
-                actions=["save_component", "delete_component"],
-                kind="form",
-            ),
-            PanelSpec(
-                id="access",
-                title="Who gets in",
-                width=12,
-                height=8,
-                fit="height",
-                page="access",
-                actions=["add_sources", "set_user", "remove_rules", "set_match", "delete_list"],
+                actions=["delete_files", "rename"],
                 kind="table",
             ),
         ],
@@ -775,7 +661,7 @@ class NginxPlugin(Plugin):
         names = _server_names(text, at)
         if not names:
             return "This server has no name of its own to get a certificate for."
-        if said := next((x for d in names if (x := wizard.why_not_public(d, how))), ""):
+        if said := next((x for d in names if (x := drawers.why_not_public(d, how))), ""):
             return said
         try:
             if how == "http":
@@ -947,7 +833,6 @@ class NginxPlugin(Plugin):
             at,
             how,
             4 if view.get("step") == "4" and how == "http" else 3,
-            fresh=view.get("new") == "1",
             names=names,
             seen=self._dns.get((place.id, path)),
             run=run,
@@ -1024,25 +909,8 @@ class NginxPlugin(Plugin):
         if panel_id == "certificates":
             return pages.certificates(found)
         place, now = next(((p, s) for p, s in found if p.id == view.get("host")), (None, None))
-        if panel_id in ("new", "new_component"):
-            if place is None and len(found) == 1:
-                place, now = found[0]
-            if panel_id == "new":
-                blocked = self._not_ready(now, "http") if now else ""
-                return wizard.new_site(found, place, now, view, blocked)
-            return pages.new_component(found, place, view.get("kind", ""))
         if place is None or now is None:
             return pages.message("There is no nginx here, or it was not read yet.")
-        if panel_id == "access":
-            item = now.list_(view.get("list", ""))
-            if item is None:
-                return pages.message("This access list is no longer there.")
-            return pages.access(place, now, item)
-        if panel_id == "component":
-            part = now.component(view.get("kind", ""), view.get("component", ""))
-            if part is None:
-                return pages.message("This component is no longer there.")
-            return pages.component(place, now, part)
         site = now.site(view.get("path", ""))
         if site is None:
             return pages.message("This site is no longer there.")
@@ -1063,20 +931,13 @@ class NginxPlugin(Plugin):
         try:
             if panel_id == "structure":
                 return site_pages.structure(live)
-            if panel_id == "server":
-                return site_pages.server(live, at)
-            if panel_id == "location":
-                return site_pages.location(live, at)
-            if panel_id in ("server_settings", "location_settings"):
-                return site_pages.settings(live, at)
-            if panel_id == "new_server":
-                return site_pages.new_server(live)
-            if panel_id == "new_location":
-                return site_pages.new_location(live, at)
-            how = "http" if (d := edit.find(live.text, at)) and _plain_only(d) else "dns"
-            blocked = self._no_certificate(live.state, live.site, live.text, at, how)
-            file = edit.find(live.text, at).first("ssl_certificate")
-            return pages.https(live.place, live.state, live.site.path, at, file, blocked)
+            rows = []
+            for n, d in enumerate(servers(parse(live.text))):
+                how = "http" if _plain_only(d) else "dns"
+                blocked = self._no_certificate(live.state, live.site, live.text, str(n), how)
+                file = d.first("ssl_certificate")
+                rows.append((entities.server_title(d), file, blocked))
+            return pages.https(live.place, live.state, live.site.path, rows)
         except ConfError as exc:
             return site_pages.unreadable(live, exc)
         except ValueError as exc:
@@ -1122,10 +983,63 @@ class NginxPlugin(Plugin):
         async with await self.ctx.transports.open(place.host) as t:
             result = await t.run(files.list_command(spot, folder), sudo=True, timeout=8)
         entries = files.parse_list(result.stdout)
-        return pages.files(place, site, root, folder, entries, self._largest())
+        return pages.files(place, site, root, folder, entries)
 
     def _largest(self) -> int:
         return int(self.ctx.settings().get("max_upload", 100))
+
+    # ------------------------------------------------------------------ drawers
+    async def drawer_view(self, drawer_id: str, view: dict[str, str]) -> DrawerContent:
+        found = self._found()
+        if not found:
+            raise ValueError("No nginx was read yet that can be managed. Read the hosts first.")
+        if drawer_id == "add_site":
+            blocked = {p.id: self._not_ready(s, "http") for p, s in found}
+            return drawers.add_site(found, blocked, view)
+        if drawer_id == "add_component":
+            return drawers.add_component(found, view)
+        place = self._place(view.get("host"))
+        now = self._state(place) if place else None
+        if place is None or now is None:
+            raise ValueError("There is no nginx here, or it was not read yet.")
+        if drawer_id == "access":
+            if (item := now.list_(view.get("list", ""))) is None:
+                raise ValueError("This access list is no longer there.")
+            return drawers.access(place, now, item)
+        if drawer_id == "component":
+            part = now.component(view.get("kind", ""), view.get("component", ""))
+            if part is None:
+                raise ValueError("This component is no longer there.")
+            return drawers.component(place, now, part)
+        if drawer_id in ("upload", "new_folder"):
+            site = now.site(view.get("path", ""))
+            if site is None:
+                raise ValueError("This site is no longer there.")
+            root, _, folder = self._folder(now, site, view)
+            params = {"host": place.id, "path": site.path, "root": root, "folder": folder}
+            where = f"{root}/{folder}" if folder else root
+            if drawer_id == "new_folder":
+                return drawers.new_folder(params, where)
+            return drawers.upload(params, where, self._largest())
+        async with await self.ctx.transports.open(place.host) as t:
+            live = await self._live(t, place, now, view.get("path", ""))
+        try:
+            if drawer_id in ("server", "location"):
+                return drawers.part(live, drawer_id, view.get("at", ""))
+            if drawer_id == "add_server":
+                return drawers.add_server(live)
+            return drawers.add_location(live, view.get("at", ""))
+        except ConfError as exc:
+            raise ValueError(f"This cannot be read: {exc}.") from exc
+
+    async def drawer_action(
+        self, drawer_id: str, action: str, params: dict[str, str]
+    ) -> ActionResult:
+        try:
+            return await self._press(action, params)
+        except (ChangeError, ValueError) as exc:
+            wrong = drawers.errors(drawer_id, str(exc), params)
+            return ActionResult(ok=False, message="" if wrong else str(exc), errors=wrong)
 
     # ------------------------------------------------------------------ buttons
     async def panel_action(
@@ -1137,8 +1051,6 @@ class NginxPlugin(Plugin):
             return ActionResult(ok=False, message=str(exc), persistent=isinstance(exc, ChangeError))
 
     async def _press(self, action: str, params: dict[str, str]) -> ActionResult:
-        if action in ("new", "new_component"):
-            return ActionResult(message="Opened.", href=f"{pages.HOME}/pages/{action}")
         if action == "list":
             if not (hosts := self._hosts()):
                 raise ValueError("There are no hosts to read.")
@@ -1159,22 +1071,23 @@ class NginxPlugin(Plugin):
             return ActionResult(message="Looking whether it is due…", job_id=job)
         if (now := self._state(place)) is None:
             raise ValueError("nginx was not read yet on this host.")
-        if action in ("next", "back"):
-            return self._step(now, action, params)
-        if action == "save":
-            return await self._save(place, now, params)
+        if action == "add_site":
+            return await self._add_site(place, now, params)
+        if action == "add_component":
+            given = drawers.entered(params)
+            if given["kind"] == components.ACCESS:
+                return await self._create_list(place, now, given)
+            return await self._save_component(place, now, given)
         if action == "save_component":
             return await self._save_component(place, now, params)
         if action == "delete_component":
             return await self._delete_component(place, now, params)
-        if action == "create_list":
-            return await self._create_list(place, now, params)
-        if action in ("add_sources", "set_user", "remove_rules", "set_match", "delete_list"):
+        if action in ("save_list", "delete_list"):
             if (item := now.list_(params.get("list", ""))) is None:
                 raise ValueError("This access list is no longer there. Reload the page.")
             if action == "delete_list":
                 return await self._delete_list(place, now, item)
-            return await self._edit_list(place, now, item, action, params)
+            return await self._save_list(place, now, item, params)
         if (site := now.site(params.get("path", ""))) is None:
             raise ValueError("This site is no longer there. Reload the page.")
         if action == "certificate":
@@ -1187,17 +1100,14 @@ class NginxPlugin(Plugin):
             return ActionResult(message="Asking Let's Encrypt…", job_id=job)
         if action == "certificate_page":
             await self._first_look(place, now, site, params)
-            query = {k: params[k] for k in ("at", "how", "step", "new") if params.get(k)}
-            return ActionResult(message="Opened.", href=_certificate_href(place, site, query))
+            query = {k: params[k] for k in ("at", "how", "step") if params.get(k)}
+            return ActionResult(message="", href=_certificate_href(place, site, query))
         if action in ("check_dns", "dns_start", "dns_finish", "dns_stop"):
             return await self._press_dns(place, now, site, action, params)
         if action == "files":
-            return ActionResult(message="Opened.", href=pages.files_href(place, site))
+            return ActionResult(message="", href=pages.files_href(place, site))
         if action in ("enable", "disable"):
             return await self._toggle(place, now, site, action == "enable")
-        if action in ("new_server", "new_location"):
-            query = {"path": site.path} | ({"at": x} if (x := params.get("at", "")) else {})
-            return ActionResult(message="Opened.", href=pages.href(action, place, **query))
         if action in _EDITS:
             return await self._edit(place, now, site.path, action, params)
         if action == "delete":
@@ -1237,44 +1147,13 @@ class NginxPlugin(Plugin):
                     "Reload the page."
                 )
             try:
-                text, to = _EDITS[action](live, at, params)
+                text = _EDITS[action](live, at, params)
             except ConfError as exc:
                 raise ValueError(f"This cannot be read: {exc}.") from exc
             if text == live.text:
-                return ActionResult(message="Nothing was changed.")
+                return ActionResult(message="Nothing was changed.", changed=False)
             more = await self._write(t, live, text)
-        href = None
-        if to:
-            href = live.href(to, _last(text, at, to), edit.find(text, _last(text, at, to)))
-        elif action in ("save_server", "save_location"):  # its name is in the address of the page
-            page, d = action.removeprefix("save_"), edit.find(text, at)
-            old = edit.find(live.text, at)
-            href = (
-                live.href(page, at, d)
-                if live.href(page, at, old) != live.href(page, at, d)
-                else None
-            )
-        return ActionResult(message=f"{_DONE[action]}{more}", href=href)
-
-    def _step(self, now: State, action: str, params: dict[str, str]) -> ActionResult:
-        """To another of the steps before the site is made. Checks what was entered so far."""
-        step = int(params["step"]) if params.get("step") in ("0", "1", "2") else 0
-        if action == "next":
-            lists = [a.spec.name for a in now.access]
-            spec = model.check_site(params, params.get("name", ""), [], lists, now.www)
-            _check_new(now, spec.name)
-            if spec.root:
-                _site_spot(now, spec.root)
-            if len(params.get("domains", "")) > _MAX_IN_STEPS:
-                raise ValueError(
-                    "That is a lot of domains: start with some, and add the others on the page of "
-                    "the server."
-                )
-        view = {k: v for k, v in params.items() if k != "confirmed"}
-        view["step"] = str(max(0, min(2, step + (1 if action == "next" else -1))))
-        number = int(view["step"])
-        text = f"Step {number + 1} of {len(wizard.STEPS)}: {wizard.STEPS[number]}."
-        return ActionResult(message=text, view=view)
+        return ActionResult(message=f"{_DONE[action]}{more}")
 
     async def _first_look(
         self, place: Place, now: State, site: SiteFile, params: dict[str, str]
@@ -1290,19 +1169,30 @@ class NginxPlugin(Plugin):
         except (ValueError, IndexError, OSError, TimeoutError) as exc:
             self.ctx.logger.warning("nginx.dns_failed", host=place.host.id, error=repr(exc))
 
-    async def _save(self, place: Place, now: State, params: dict[str, str]) -> ActionResult:
+    async def _add_site(self, place: Place, now: State, params: dict[str, str]) -> ActionResult:
         """Add a site."""
         https = params.get("https", "")
+        try:
+            domains = model.check_domains(params.get("domains", ""))
+        except ValueError as exc:
+            return ActionResult(ok=False, message="", errors={"domains": str(exc)})
         if https in ("http", "dns"):
-            for d in model.check_domains(params.get("domains", "")):
-                if said := wizard.why_not_public(d, https):
-                    raise ValueError(said)
-        elif https and not https.startswith(wizard.HAVE):
+            for d in domains:
+                if said := drawers.why_not_public(d, https):
+                    return ActionResult(ok=False, message="", errors={"https": said})
+        elif https and not https.startswith(drawers.HAVE):
             raise ValueError("Choose a certificate.")
         else:
-            params = params | {"certificate": https.removeprefix(wizard.HAVE)}
+            params = params | {"certificate": https.removeprefix(drawers.HAVE)}
         certificates = [c.lineage for c in now.certificates if c.lineage]
         lists = [a.spec.name for a in now.access]
+        # The drawer offers those of all hosts.
+        if params.get("access", "") not in ("", *lists):
+            wrong_list = f"{place.name} has no such access list. Add it there first."
+            return ActionResult(ok=False, message="", errors={"access": wrong_list})
+        if params.get("certificate", "") not in ("", *certificates):
+            wrong_one = f"{place.name} has no such certificate."
+            return ActionResult(ok=False, message="", errors={"https": wrong_one})
         spec = model.check_site(params, params.get("name", ""), certificates, lists, now.www)
         _check_new(now, spec.name)
         if spec.root:
@@ -1325,7 +1215,7 @@ class NginxPlugin(Plugin):
             more += f" The container does not publish port {' and '.join(closed)}."
         to = pages.files_href(place, made) if spec.root else pages.site_href(place, made)
         if https in ("http", "dns"):
-            query = {"at": "0", "how": https, "step": "3", "new": "1"}
+            query = {"at": "0", "how": https, "step": "3"}
             made.servers = [state.Server(names=spec.domains)]
             await self._first_look(place, now, made, query)
             to = _certificate_href(place, made, query)
@@ -1393,7 +1283,7 @@ class NginxPlugin(Plugin):
     async def _edit_files(
         self, place: Place, now: State, site: SiteFile, action: str, params: dict[str, str]
     ) -> ActionResult:
-        root, spot, folder = self._folder(now, site, params)
+        _, spot, folder = self._folder(now, site, params)
         chosen = [files.check_part(x) for x in params.get("selected", "").splitlines()]
         if action == "delete_files":
             if not chosen:
@@ -1415,10 +1305,10 @@ class NginxPlugin(Plugin):
             result = await t.run(command, sudo=True, timeout=_SECONDS)
         if problem := files.failure(result.stdout, "This did not work"):
             raise ChangeError(problem)
-        return ActionResult(message=done, view={"root": root, "folder": folder})
+        return ActionResult(message=done)
 
-    async def panel_upload(
-        self, panel_id: str, action: str, params: dict[str, str], files: Sequence[UploadedFile]
+    async def drawer_upload(
+        self, drawer_id: str, action: str, params: dict[str, str], files: Sequence[UploadedFile]
     ) -> ActionResult:
         try:
             return await self._upload(params, files)
@@ -1433,7 +1323,7 @@ class NginxPlugin(Plugin):
         site = now.site(params.get("path", "")) if now else None
         if place is None or now is None or site is None:
             raise ValueError("This site is no longer there. Reload the page.")
-        root, spot, folder = self._folder(now, site, params)
+        _, spot, folder = self._folder(now, site, params)
         if sum(len(f.data) for f in uploaded) > self._largest() * 1_000_000:
             raise ValueError(f"At most {self._largest()} MB at a time.")
         unpack = params.get("unpack") == "true"
@@ -1446,13 +1336,13 @@ class NginxPlugin(Plugin):
         if problem := files.failure(result.stdout, "The upload did not work"):
             raise ChangeError(problem)
         said = f"Uploaded {_count(count)} to {site.name}."
-        return ActionResult(message=said, view={"root": root, "folder": folder})
+        return ActionResult(message=said)
 
     # ------------------------------------------------------------------ access lists
     async def _create_list(self, place: Place, now: State, params: dict[str, str]) -> ActionResult:
         name = model.check_name(params.get("name", ""))
         if now.list_(name):
-            raise ValueError("There is an access list with this name.")
+            raise ValueError("Name: there is an access list with this name.")
         spec = Access(
             name=name,
             satisfy=_satisfy(params),
@@ -1474,41 +1364,46 @@ class NginxPlugin(Plugin):
         async with self._connect(place.host) as t:
             more = await self._change(t, place, now, changes)
         return ActionResult(
-            message=f"Added {name}. Choose it on the page of a server or location.{more}",
-            href=pages.list_href(place, name),
+            message=f"Added {name}. Choose it where you edit a server or location.{more}",
         )
 
-    async def _edit_list(
-        self, place: Place, now: State, item: AccessFile, action: str, params: dict[str, str]
+    async def _save_list(
+        self, place: Place, now: State, item: AccessFile, params: dict[str, str]
     ) -> ActionResult:
+        """Its addresses, how it matches, and its users: one change."""
         name, users = item.spec.name, set(item.users)
-        spec = item.spec.model_copy(deep=True)
+        if set(filter(None, params.get("had", "").split("\n"))) != users:
+            raise ValueError("The list has changed. Open it again.")
+        spec = item.spec.model_copy(
+            update={"satisfy": _satisfy(params), "sources": _sources(params.get("sources", ""))}
+        )
+        spec = type(spec).model_validate(spec.model_dump())
+        file = model.users_file(name, now.base)
         changes: list[Change] = []
-        if action == "add_sources":
-            spec.sources = _sources(" ".join([*spec.sources, params.get("sources", "")]))
-        elif action == "set_match":
-            spec.satisfy = _satisfy(params)
-        elif action == "set_user":
-            user = model.check_user(params.get("username", ""))
-            password = model.check_password(params.get("password", ""))
-            users.add(user)
-            if len(users) > model.MAX_USERS:
-                raise ValueError(f"At most {model.MAX_USERS} users.")
-            changes.append(state.SetUser(model.users_file(name, now.base), user, password))
-        else:
-            for key in params.get("selected", "").splitlines():
-                kind, _, who = key.partition(" ")
-                if kind == "address" and who in spec.sources:
-                    spec.sources.remove(who)
-                elif kind == "user" and who in users:
-                    users.remove(who)
-                    changes.append(state.RemoveUser(model.users_file(name, now.base), who))
-                else:
-                    raise ValueError("The list has changed. Reload the page.")
-        if item.edited and params.get("confirmed") != "true":
-            text = "This list was changed by hand since Majakka wrote it. Overwrite those changes?"
-            return ActionResult(message="", ask=Question(text=text))
-        text = model.render_access(spec, bool(users), now.base)
+        seen: set[str] = set()
+        for n, (user, password) in enumerate(rows_of(params, drawers.USERS)):
+            try:
+                who = model.check_user(user or "")
+                if who in seen:
+                    raise ValueError(f"{who} is there twice.")
+                seen.add(who)
+                if password or who not in users:
+                    changes.append(state.SetUser(file, who, model.check_password(password or "")))
+            except ValueError as exc:
+                raise ValueError(f"{n}: {str(exc).partition(': ')[2] or exc}") from exc
+        if len(seen) > model.MAX_USERS:
+            raise ValueError(f"At most {model.MAX_USERS} users.")
+        gone = sorted(users - seen)
+        changes += [state.RemoveUser(file, who) for who in gone]
+        text = model.render_access(spec, bool(seen), now.base)
+        same = spec == item.spec and not changes
+        if same and not item.edited:
+            return ActionResult(message="Nothing was changed.", changed=False)
+        ask = [f"Remove {', '.join(gone)[:300]}? They can no longer sign in."] if gone else []
+        if item.edited:
+            ask.append("This was changed by hand since Majakka wrote it. Overwrite those changes?")
+        if ask and params.get("confirmed") != "true":
+            return ActionResult(message="", ask=Question(text=" ".join(ask)))
         # Last, so that a list never asks for the password of someone who is not there yet.
         changes.append(state.Write(model.access_file(name, now.base), text, item.sum))
         async with self._connect(place.host) as t:
@@ -1529,7 +1424,7 @@ class NginxPlugin(Plugin):
                 raise ValueError(f"{used[0].name} uses this.")
             file = state.Remove(model.component_file(kind, name, now.base), sum_)
             said = await self._change(t, place, now, [file, *more])
-        return ActionResult(message=f"Deleted {name}.{said}", href=pages.HOME)
+        return ActionResult(message=f"Deleted {name}.{said}")
 
     # ------------------------------------------------------------------ other components
     async def _save_component(
@@ -1544,7 +1439,7 @@ class NginxPlugin(Plugin):
                 raise ValueError("This component is no longer there. Reload the page.")
         name = old.name if old else model.check_name(params.get("name", ""))
         if not old and name in now.names(kind.id):
-            raise ValueError(f"There is a {kind.title.lower()} with this name.")
+            raise ValueError(f"Name: there is a {kind.title.lower()} with this name.")
         try:
             spec = kind.check(params)
         except ValidationError as exc:
@@ -1564,8 +1459,7 @@ class NginxPlugin(Plugin):
             where = f" It counts for {_count(count, 'site')} now." if count else ""
             return ActionResult(message=f"Saved {name}.{where}{more}")
         return ActionResult(
-            message=f"Added {name}. Choose it on the page of a server or location.{more}",
-            href=pages.component_href(place, kind.id, name),
+            message=f"Added {name}. Choose it where you edit a server or location.{more}",
         )
 
     async def _delete_component(
@@ -1586,14 +1480,14 @@ def _count(number: int, what: str = "item") -> str:
 
 # Each takes the file, where in it, and what the user entered. It returns the new text, and what
 # to open if something was added.
-def _add_server(live: Live, at: str, given: dict[str, str]) -> tuple[str, str]:
+def _add_server(live: Live, at: str, given: dict[str, str]) -> str:
     text = edit.add_server(live.text, ["listen 80;"])
-    return entities.save_server(text, _last(text, "", "server"), given, live.state), "server"
+    return entities.save_server(text, _last(text, "", "server"), given, live.state)
 
 
-def _add_location(live: Live, at: str, given: dict[str, str]) -> tuple[str, str]:
+def _add_location(live: Live, at: str, given: dict[str, str]) -> str:
     text = edit.add_location(live.text, at, entities.location_args(given))
-    return entities.save_location(text, _last(text, at, "location"), given), "location"
+    return entities.save_location(text, _last(text, at, "location"), given)
 
 
 def _last(text: str, at: str, what: str) -> str:
@@ -1602,26 +1496,17 @@ def _last(text: str, at: str, what: str) -> str:
     return f"{at}.{len(edit.locations(edit.find(text, at))) - 1}"
 
 
-def _remove_block(live: Live, at: str, given: dict[str, str]) -> tuple[str, str]:
+def _remove_block(live: Live, at: str, given: dict[str, str]) -> str:
     if "." not in at and len(servers(parse(live.text))) < 2:
         raise ValueError("This is the only server of the site. Delete the site instead.")
-    return edit.remove_block(live.text, at), ""
+    return edit.remove_block(live.text, at)
 
 
-_EDITS: dict[str, Callable[[Live, str, dict[str, str]], tuple[str, str]]] = {
+_EDITS: dict[str, Callable[[Live, str, dict[str, str]], str]] = {
     "add_server": _add_server,
     "add_location": _add_location,
-    "save_server": lambda x, at, g: (entities.save_server(x.text, at, g, x.state), ""),
-    "save_location": lambda x, at, g: (entities.save_location(x.text, at, g), ""),
-    "save_components": lambda x, at, g: (entities.save_components(x.text, at, g, x.state), ""),
-    "save_setting": lambda x, at, g: (
-        entities.save_setting(x.text, at, g.get("setting", ""), g.get("value", "")),
-        "",
-    ),
-    "remove_setting": lambda x, at, g: (
-        entities.remove_setting(x.text, at, g.get("number", "")),
-        "",
-    ),
+    "save_server": lambda x, at, g: drawers.save_part(x, "server", at, g),
+    "save_location": lambda x, at, g: drawers.save_part(x, "location", at, g),
     "remove_block": _remove_block,
 }
 _DONE = {
@@ -1629,9 +1514,6 @@ _DONE = {
     "add_location": "Added the location.",
     "save_server": "Saved the server.",
     "save_location": "Saved the location.",
-    "save_components": "Saved the components.",
-    "save_setting": "Saved the setting.",
-    "remove_setting": "Removed the setting.",
     "remove_block": "Deleted.",
 }
 
@@ -1639,7 +1521,7 @@ _DONE = {
 def _check_new(now: State, name: str) -> None:
     taken = {x.path.rsplit("/", 1)[1].removesuffix(state.OFF) for x in now.sites}
     if f"{name}.conf" in taken:
-        raise ValueError("There is a site with this name.")
+        raise ValueError("Name: there is a site with this name.")
 
 
 def _certificate_href(place: Place, site: SiteFile, query: dict[str, str]) -> str:

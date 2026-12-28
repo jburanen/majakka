@@ -10,15 +10,15 @@ see rules.py, so both can be used side by side.
 from __future__ import annotations
 
 import asyncio
+import json
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from typing import Any
-from urllib.parse import urlencode
 
 from pydantic import ValidationError
 
-from majakka.core.models import HealthStatus, Host
+from majakka.core.models import Host
 from majakka.core.plugins import (
     ActionResult,
     ActionSpec,
@@ -27,9 +27,10 @@ from majakka.core.plugins import (
     Capability,
     CertificateSource,
     Change,
+    DrawerContent,
+    DrawerSpec,
     FieldType,
     InputField,
-    PageSpec,
     PanelContent,
     PanelSpec,
     Plugin,
@@ -45,12 +46,12 @@ from majakka.core.plugins import (
     pem,
 )
 
-from . import cert_pages, certs, pages, passwords, rules, sites, wizard
+from . import adding, cert_pages, certs, edit, pages, passwords, rules, sites
+from .adding import Work
 from .api import Address, Api, ApiError, File, parse_url
 from .conf import ConfError
 from .rules import Rule
 from .state import MAIN, Found, Server, Site, State
-from .wizard import Work
 
 # A window with the N of nginx.
 _ICON = (  # the N of Nginx UI's logo, a little bolder so it can be read when small
@@ -104,14 +105,14 @@ class NginxUiPlugin(Plugin):
         short_name="nginx-ui",
         long_name="Nginx UI",
         icon=_ICON,
-        version="0.2.1",
+        version="0.3.0",
         description="The sites and certificates of Nginx UI and its nodes, and who gets in to each "
         "site: networks that need no password, and users for everyone else.",
         author="Majakka contributors",
         homepage="https://nginxui.com",
         source_url="https://github.com/jburanen/majakka/tree/main/src/majakka/plugins/nginx_ui",
         tier=PluginTier.CORE,
-        api_version="9.0",
+        api_version="9.1",
         capabilities=[Capability.PROXY, Capability.WEB_SERVER],
         refresh=RefreshSpec(action="list"),
         sidebar=True,
@@ -202,10 +203,6 @@ class NginxUiPlugin(Plugin):
                 inputs=[_SITES],
                 timeout_seconds=900,
             ),
-            ActionSpec(short_name="new_site", name="Open the page to add a site"),
-            ActionSpec(short_name="next", name="Next step of adding a site"),
-            ActionSpec(short_name="back", name="Step back in adding a site"),
-            ActionSpec(short_name="try_again", name="Open the steps to add a site again"),
             ActionSpec(
                 short_name="add_site",
                 name="Add a site",
@@ -228,21 +225,19 @@ class NginxUiPlugin(Plugin):
                 timeout_seconds=1800,
             ),
             ActionSpec(
-                short_name="secure",
-                name="Set the certificate of a site",
-                description="And turn on HTTPS, if the site has only HTTP.",
+                short_name="edit_site",
+                name="Edit a site",
+                description="Who gets in to its servers and locations, and its certificate.",
                 inputs=[
                     InputField(name="site", label="Site", required=True, max_length=300),
+                    InputField(name="access", label="Rules", max_length=20_000),
                     *_HTTPS,
                 ],
                 timeout_seconds=1800,
             ),
-            ActionSpec(short_name="new_certificate", name="Open the page to add a certificate"),
             ActionSpec(short_name="add_certificate", name="Add a certificate"),
-            ActionSpec(short_name="replace_certificate", name="Replace a certificate"),
-            ActionSpec(short_name="rename_certificate", name="Rename a certificate"),
+            ActionSpec(short_name="edit_certificate", name="Replace or rename a certificate"),
             ActionSpec(short_name="delete_certificate", name="Delete a certificate"),
-            ActionSpec(short_name="new_rule", name="Open the page to add a rule"),
             ActionSpec(short_name="add_rule", name="Add a rule"),
             ActionSpec(short_name="save_rule", name="Change a rule"),
             ActionSpec(
@@ -258,14 +253,35 @@ class NginxUiPlugin(Plugin):
             ActionSpec(short_name="delete_rule", name="Delete a rule"),
             ActionSpec(short_name="set_user", name="Set a user"),
             ActionSpec(short_name="remove_users", name="Remove users"),
+            ActionSpec(
+                short_name="dismiss",
+                name="Dismiss a site that was not added",
+                description="Forget why, and what was entered. Changes nothing in Nginx UI.",
+            ),
         ],
-        pages=[
-            PageSpec(id="site", title="Site", about="site"),
-            PageSpec(id="rule", title="Rule", about="rule"),
-            PageSpec(id="add_rule", title="Add a rule"),
-            PageSpec(id="add_site", title="Add a site"),
-            PageSpec(id="certificate", title="Certificate", about="name"),
-            PageSpec(id="add_certificate", title="Add a certificate"),
+        drawers=[
+            DrawerSpec(
+                id="site",
+                title="Site",
+                columns=2,
+                actions=["edit_site"],
+            ),
+            DrawerSpec(id="add_site", title="Add a site", columns=3, actions=["add_site"]),
+            DrawerSpec(
+                id="add_certificate", title="Add a certificate", actions=["add_certificate"]
+            ),
+            DrawerSpec(
+                id="certificate",
+                title="Certificate",
+                actions=["edit_certificate", "delete_certificate"],
+            ),
+            DrawerSpec(id="add_rule", title="Add a rule", actions=["add_rule"]),
+            DrawerSpec(
+                id="rule",
+                title="Rule",
+                columns=2,
+                actions=["save_rule", "delete_rule"],
+            ),
         ],
         widgets=[
             WidgetSpec(
@@ -329,7 +345,7 @@ class NginxUiPlugin(Plugin):
                 height=7,
                 fit="height",
                 refresh_seconds=60,
-                actions=["list", "new_site", *_ON_SITES],
+                actions=["list", "dismiss", *_ON_SITES],
                 shares=pages.FILTERS,
                 kind="table",
             ),
@@ -342,7 +358,7 @@ class NginxUiPlugin(Plugin):
                 height=4,
                 fit="height",
                 refresh_seconds=60,
-                actions=["new_rule", "delete_rule"],
+                actions=["delete_rule"],
                 kind="table",
             ),
             PanelSpec(
@@ -355,79 +371,8 @@ class NginxUiPlugin(Plugin):
                 height=5,
                 fit="height",
                 refresh_seconds=60,
-                actions=["list", "new_certificate", "delete_certificate"],
+                actions=["list", "delete_certificate"],
                 kind="table",
-            ),
-            PanelSpec(
-                id="add_site",
-                title="New site",
-                page="add_site",
-                width=6,
-                height=7,
-                fit="height",
-                actions=["next", "back", "add_site"],
-                kind="form",
-            ),
-            PanelSpec(
-                id="certificate",
-                title="Certificate",
-                page="certificate",
-                width=12,
-                height=7,
-                fit="height",
-                actions=["replace_certificate", "rename_certificate"],
-                kind="table",
-            ),
-            PanelSpec(
-                id="add_certificate",
-                title="Certificate",
-                page="add_certificate",
-                width=12,
-                height=6,
-                fit="height",
-                actions=["add_certificate"],
-                kind="form",
-            ),
-            PanelSpec(
-                id="site",
-                title="Servers and locations",
-                page="site",
-                width=12,
-                height=6,
-                fit="height",
-                refresh_seconds=30,
-                actions=["protect", "unprotect", "secure", "try_again"],
-                kind="table",
-            ),
-            PanelSpec(
-                id="rule",
-                title="Who gets in",
-                page="rule",
-                width=6,
-                height=7,
-                fit="height",
-                actions=["save_rule", "rename"],
-                kind="form",
-            ),
-            PanelSpec(
-                id="users",
-                title="Users",
-                page="rule",
-                width=6,
-                height=7,
-                fit="height",
-                actions=["set_user", "remove_users"],
-                kind="table",
-            ),
-            PanelSpec(
-                id="add_rule",
-                title="Rule",
-                page="add_rule",
-                width=12,
-                height=7,
-                fit="height",
-                actions=["add_rule"],
-                kind="form",
             ),
         ],
     )
@@ -646,7 +591,7 @@ class NginxUiPlugin(Plugin):
         self, action: str, host: Host | None, inputs: dict[str, Any]
     ) -> ActionResult:
         try:
-            if action in ("add_site", "secure"):  # they wait for a certificate without the lock
+            if action in ("add_site", "edit_site"):  # they wait for a certificate without the lock
                 return await self._make(action, {k: str(v or "") for k, v in inputs.items()})
             async with self._lock:
                 if action == "list":
@@ -699,8 +644,18 @@ class NginxUiPlugin(Plugin):
         now = await api_.site(site.name)
         if now.get("managed_by"):
             raise ValueError(f"{now['managed_by']} makes this site, so it is left alone")
-        files = state.files()
         text: str = now["config"]
+        new, said = self._changed(state, site, text, action, rule, part)
+        if new != text:
+            await api_.save_site(site.name, now, new)
+        return said
+
+    @staticmethod
+    def _changed(
+        state: State, site: Site, text: str, action: str, rule: str, part: str
+    ) -> tuple[str, str]:
+        """The text of the site after protecting it or taking its rule away, and what was done."""
+        files = state.files()
         notes: list[str] = []
         replaced: list[str] = []  # access lists
         if action == "protect":
@@ -718,14 +673,13 @@ class NginxUiPlugin(Plugin):
         if new == text:
             if notes:
                 raise ValueError("; ".join(notes))
-            return "nothing to change"
-        await api_.save_site(site.name, now, new)
+            return text, "nothing to change"
         said = f"protected by {pages.title(rule)}" if action == "protect" else "rule taken away"
         for slug in replaced:
             name = state.lists.get(f"{site.server}/{slug}", slug)
             differs = _difference(state, site.server, slug, rule)
             said += f"; it replaces the access list {name}" + (f". {differs}" if differs else "")
-        return "; ".join([said, *notes])
+        return new, "; ".join([said, *notes])
 
     # ------------------------------------------------------------------ panels
     async def widget_value(self, widget_id: str) -> WidgetValue:
@@ -756,64 +710,33 @@ class NginxUiPlugin(Plugin):
         if panel_id in pages.FILTERS:
             return pages.ring(state, panel_id, view)
         if panel_id == "sites":
-            return pages.sites(state, view, read)
+            return self._show_sites(state, view, read)
         if panel_id == "rules":
             return pages.rules(state)
         if panel_id == "certificates":
             return cert_pages.certificates(state, view, read)
-        if panel_id == "add_certificate":
-            return cert_pages.add_form(state)
-        if panel_id == "certificate":
-            if c := state.certificate(view.get("certificate", "")):
-                return cert_pages.certificate(state, c)
-            return PanelContent(blocks=[Text(text="Nginx UI has no such certificate.")])
-        if panel_id == "add_rule":
-            return pages.rule_form(state, "")
-        if panel_id == "add_site":
-            before = self._work.get(view.get("retry", ""))
-            return wizard.page(state, (before.params if before else {}) | view)
-        if panel_id == "site":
-            return self._show_site(state, view.get("site", ""))
-        file = f"{view.get('rule', '')}.conf"
-        rule = next((r.rule for r in state.of(file) if r.rule), None)
-        if panel_id == "rule":
-            return pages.rule_form(state, file)
-        if rule is None:
-            return PanelContent(blocks=[Text(text="There is no such rule.")])
-        if rule.kind == "networks":
-            text = "This rule has no users: it only looks at the network that visitors come from."
-            return PanelContent(blocks=[Text(text=text)])
-        return await self._show_users(state, file, rule)
+        raise ValueError(f"Unknown panel: {panel_id}")
 
-    def _show_site(self, state: State, key: str) -> PanelContent:
-        site, work = state.site(key), self._work.get(key)
-        if site is None:
-            if work:
-                return wizard.waiting(work)
-            return PanelContent(blocks=[Text(text="Nginx UI has no such site.")])
-        shown = pages.site(state, site)
-        if work and not work.problem:
-            text = "The certificate of this site is being set. It can take a few minutes."
-            shown.blocks.append(Text(text=text))
-            return shown.model_copy(update={"reload_seconds": 3})
-        if work:
-            shown.blocks.insert(0, Text(text=work.problem, status=HealthStatus.CRITICAL))
-        if group := wizard.https_group(state, site):
-            shown.blocks.append(group)
-        return shown
+    def _show_sites(self, state: State, view: dict[str, str], read: Button) -> PanelContent:
+        there = {s.key for s in state.sites}
+        problems = {k: w.problem for k, w in self._work.items() if w.problem and k in there}
+        new = [b for k, w in self._work.items() if k not in there for b in adding.waiting(k, w)]
+        shown = pages.sites(state, view, read, problems, new)
+        running = any(not w.problem for w in self._work.values())
+        return shown.model_copy(update={"reload_seconds": 3}) if running else shown
 
-    async def _show_users(self, state: State, file: str, rule: Rule) -> PanelContent:
-        """Read now: Majakka does not keep hashes of passwords."""
-        found: dict[str, dict[str, str] | None] = {}
+    async def _users(self, state: State, file: str, path: str) -> edit.Found | str:
+        """Read now: Majakka does not keep hashes of passwords. Or why that did not work."""
+        found: edit.Found = {}
         try:
             async with asyncio.timeout(SHOW_TIME):
                 for r in state.of(file):
                     async with self._open(self._node(r.server)) as api_:
-                        text = await api_.read(rule.file)
+                        text = await api_.read(path)
                         found[r.server] = passwords.users(text.content) if text else None
         except (ApiError, TimeoutError, ValueError) as exc:
-            return PanelContent(blocks=[Text(text=f"The users cannot be read. {_text(exc)}")])
-        return pages.users(state, file, rule.file, found)
+            return _text(exc)
+        return found
 
     async def panel_action(
         self, panel_id: str, action: str, params: dict[str, str]
@@ -823,106 +746,220 @@ class NginxUiPlugin(Plugin):
                 self._address()
                 job = await self.ctx.start_job("list")
                 return ActionResult(message="Reading the sites…", job_id=job)
-            if action == "new_rule":
-                return ActionResult(message="Enter the rule.", href=pages.ADD)
-            if action == "new_site":
-                return ActionResult(message="Enter the site.", href=wizard.ADD)
-            if action == "new_certificate":
-                return ActionResult(message="Choose its files.", href=cert_pages.ADD)
+            if action == "dismiss":
+                work = self._work.get(params.get("site", ""))
+                if work and work.problem:
+                    del self._work[params["site"]]
+                return ActionResult(message="", view={})
             state = self._state()
             if state is None:
                 raise ValueError("The sites were not read yet.")
             if action in _ON_SITES:
-                return await self._press_sites(state, panel_id, action, params)
-            if action in ("next", "back"):
-                return self._step(state, action, params)
-            if action == "try_again":
-                query = urlencode({"retry": params.get("site", "")})
-                return ActionResult(message="Change what is needed.", href=f"{wizard.ADD}?{query}")
-            if action in ("add_site", "secure"):
-                if params.get("https") == wizard.UPLOAD:
-                    raise ValueError(NO_FILES)
-                return await self._press_make(state, action, params)
-            if action in ("add_certificate", "replace_certificate"):
-                raise ValueError(NO_FILES)
-            if action == "rename":
-                old, new = _new_name(state, params.get("rule", ""), params.get("name", ""))
-                if params.get("confirmed") != "true":
-                    return ActionResult(message="", ask=_ask_rename(state, old, new))
-                job = await self.ctx.start_job("rename", inputs={"rule": old, "name": new})
-                return ActionResult(
-                    message=f"Renaming {pages.title(old)}…", job_id=job, href=pages.HOME
-                )
+                return await self._press_sites(state, action, params)
             async with self._lock:
-                if action in ("rename_certificate", "delete_certificate"):
+                if action == "delete_certificate":
                     return await self._change_certificate(action, params)
-                if action in ("add_rule", "save_rule"):
-                    return await self._save_rule(state, params)
                 if action == "delete_rule":
                     return await self._delete_rule(state, params.get("rule", ""))
-                if action in ("set_user", "remove_users"):
-                    return await self._save_users(state, action, params)
         except (ApiError, ConfError, OSError, TimeoutError, ValueError) as exc:
             return ActionResult(ok=False, message=_text(exc), persistent=True)
         raise ValueError(f"Unknown action: {action}")
 
-    async def _press_sites(
-        self, state: State, panel_id: str, action: str, params: dict[str, str]
-    ) -> ActionResult:
-        chosen = [x for x in params.get("selected", "").split("\n") if x]
-        on_page = panel_id == "site"
-        keys = [params.get("site", "")] if on_page else chosen
-        parts_ = chosen if on_page else [""]
+    async def _press_sites(self, state: State, action: str, params: dict[str, str]) -> ActionResult:
+        keys = [x for x in params.get("selected", "").split("\n") if x]
         sites = [s for k in keys if (s := state.site(k))]
-        if not sites or not parts_ or len(sites) != len(keys):
+        if not sites or len(sites) != len(keys):
             raise ValueError("Choose something that is still there, or read the sites again.")
         rule = _rule_file(state, params.get("rule", "")) if action == "protect" else ""
-        if len(parts_) > 1:
-            raise ValueError("Choose one server or location at a time.")
         if params.get("confirmed") != "true" and action != "enable":
-            return ActionResult(message="", ask=_question(state, action, sites, rule, parts_[0]))
+            return ActionResult(message="", ask=_question(state, action, sites, rule))
         inputs = {"sites": ", ".join(s.key for s in sites)}
         if action == "protect":
             inputs["rule"] = rule
-        if parts_[0]:
-            inputs["part"] = parts_[0]
         job = await self.ctx.start_job(action, inputs=inputs)
         what = _label(state, sites[0]) if len(sites) == 1 else f"{len(sites)} sites"
         return ActionResult(message=f"Changing {what}…", job_id=job)
 
-    # ------------------------------------------------------------------ certificates
-    async def panel_upload(
-        self, panel_id: str, action: str, params: dict[str, str], files: Sequence[UploadedFile]
+    # ------------------------------------------------------------------ drawers
+    async def drawer_view(self, drawer_id: str, view: dict[str, str]) -> DrawerContent:
+        state = self._state()
+        if state is None:
+            raise ValueError(self._error or "The sites were not read yet.")
+        if drawer_id == "add_rule":
+            return edit.add_rule(state)
+        if drawer_id == "add_site":
+            retry = view.get("retry", "")
+            before = self._work.get(retry)
+            return (
+                adding.drawer(state, before.params, retry) if before else adding.drawer(state, {})
+            )
+        if drawer_id == "add_certificate":
+            return cert_pages.add_drawer(state)
+        if drawer_id == "certificate":
+            if c := state.certificate(view.get("certificate", "")):
+                return cert_pages.edit_drawer(state, c)
+            raise ValueError("Nginx UI has no such certificate.")
+        if drawer_id == "site":
+            key = view.get("site", "")
+            if (site := state.site(key)) is None:
+                raise ValueError("Nginx UI has no such site.")
+            work = self._work.get(key)
+            busy = bool(work and not work.problem)
+            return edit.site(state, site, busy, work.problem if work else "")
+        file = _rule_file(state, view.get("rule", ""))
+        rule = next(r.rule for r in state.of(file) if r.rule)
+        asks = rule.kind != "networks"
+        return edit.rule(state, file, await self._users(state, file, rule.file) if asks else {})
+
+    async def drawer_action(
+        self, drawer_id: str, action: str, params: dict[str, str]
     ) -> ActionResult:
-        """The private key only goes to Nginx UI: not to a job, which would keep its inputs."""
+        return await self._drawer(action, params, None)
+
+    async def drawer_upload(
+        self, drawer_id: str, action: str, params: dict[str, str], files: Sequence[UploadedFile]
+    ) -> ActionResult:
+        password = params.pop("cert_password", "")
+        try:
+            pair = await asyncio.to_thread(certs.read_upload, [f.data for f in files], password)
+        except ValueError as exc:
+            return ActionResult(ok=False, message=_text(exc))
+        return await self._drawer(action, params, pair)
+
+    async def _drawer(
+        self, action: str, params: dict[str, str], pair: certs.Pair | None
+    ) -> ActionResult:
         try:
             state = self._state()
             if state is None:
                 raise ValueError("The sites were not read yet.")
-            password = params.pop("cert_password", "")
-            pair = await asyncio.to_thread(certs.read_upload, [f.data for f in files], password)
+            if action == "edit_site":
+                return await self._press_edit_site(state, params, pair)
+            if action == "save_rule":
+                return await self._press_save_rule(state, params)
+            if action == "add_site":
+                return await self._press_add_site(state, params, pair)
             if action == "add_certificate":
-                servers = [
-                    s.name
-                    for s in state.servers
-                    if not state.several or params.get(pages.on_name(s.id)) == "true"
-                ]
-                if not servers:
-                    raise ValueError("Choose at least one server.")
-                name = certs.check_name(params.get("cert_name", ""))
-                await self._add_certificate(state, servers, name, pair)
-                return ActionResult(
-                    message=f"Certificate {name} added.{_chain_note(pair)}",
-                    href=f"{pages.HOME}",
-                    persistent=not pair.signed,
-                )
-            if action == "replace_certificate":
-                return await self._replace_certificate(state, params, pair)
-            if action in ("add_site", "secure"):
-                return await self._upload_and_make(state, action, params, pair)
+                return await self._press_add_certificate(state, params, pair)
+            if action == "edit_certificate":
+                return await self._press_edit_certificate(state, params, pair)
+            async with self._lock:
+                if action == "add_rule":
+                    return await self._save_rule(state, params)
+                if action == "delete_rule":
+                    return await self._delete_rule(state, params.get("rule", ""))
+                if action == "delete_certificate":
+                    return await self._change_certificate(action, params)
+        except edit.Wrong as exc:
+            return ActionResult(ok=False, message="", errors=exc.fields)
         except (ApiError, ConfError, OSError, TimeoutError, ValueError) as exc:
-            return ActionResult(ok=False, message=_text(exc), persistent=True)
+            return ActionResult(ok=False, message=_text(exc))
         raise ValueError(f"Unknown action: {action}")
+
+    async def _press_save_rule(self, state: State, params: dict[str, str]) -> ActionResult:
+        """What is in the rule is saved now. A new name is a job, as the sites follow."""
+        file = _rule_file(state, params.get("rule", ""))
+        name = params.get("name", "").strip().removesuffix(".conf")
+        old = new = file
+        rule = next(r.rule for r in state.of(file) if r.rule)
+        entered = _entered(rule.kind, params)
+        passwords_, gone = edit.user_changes(params) if rule.kind != "networks" else ({}, [])
+        if (passwords_ or gone) and entered.file != rule.file:
+            raise edit.Wrong(
+                {pages.field_name("file", rule.kind): "Save the other file first, then its users."}
+            )
+        if name != pages.title(file):
+            try:
+                old, new = _new_name(state, file, name)
+            except ValueError as exc:
+                raise edit.Wrong({"name": str(exc)}) from exc
+        if (new != old or gone) and params.get("confirmed") != "true":
+            ask = _ask_rename(state, old, new) if new != old else None
+            return ActionResult(message="", ask=_ask_users(gone, rule.file, ask))
+        async with self._lock:
+            saved = await self._save_rule(state, params)
+            if passwords_ or gone:
+                now = self._state() or state
+                said = await self._save_users(now, file, rule.file, passwords_, gone)
+                saved = saved.model_copy(update={"message": f"{saved.message} {said}"})
+        if new == old:
+            return saved
+        job = await self.ctx.start_job("rename", inputs={"rule": old, "name": pages.title(new)})
+        return ActionResult(message=f"Renaming {pages.title(old)}…", job_id=job, href=pages.HOME)
+
+    async def _press_edit_site(
+        self, state: State, params: dict[str, str], pair: certs.Pair | None
+    ) -> ActionResult:
+        """Everything is checked, and asked, before a certificate that was uploaded is added."""
+        site = _site(state, params.get("site", ""))
+        if params.get("seen") != edit.seen(site):
+            raise ValueError("This site was changed meanwhile. Close this and open it again.")
+        changes, https = edit.changes(state, site, params), params.get("https", "")
+        names, wrong = sites.names_of(site.parts), ""
+        try:
+            if https == adding.UPLOAD:
+                _check_upload(pair, names)
+            elif https:
+                have = _check_https(state, site.server, names, https, False)
+                wrong = _not_for(have, names) if have else ""
+        except ValueError as exc:
+            raise edit.Wrong({"https": str(exc)}) from exc
+        if not changes and not https:
+            return ActionResult(message="Nothing was changed.", changed=False)
+        if (changes or wrong) and params.get("confirmed") != "true":
+            return ActionResult(message="", ask=_ask_edit(state, site, changes, wrong))
+        self._check_free(site.key)
+        https, note = await self._add_uploaded(state, site.server, site.name, params, https, pair)
+        inputs = {"site": site.key, "https": https, "redirect": params.get("redirect", "true")}
+        if changes:
+            by = {p.at: p.name for p in site.parts}
+            inputs["access"] = json.dumps([[at, by[at], rule] for at, rule in changes.items()])
+        job = await self._start_work("edit_site", site.key, inputs)
+        return ActionResult(
+            message=f"Changing {_label(state, site)}…{note}", job_id=job, persistent=bool(note)
+        )
+
+    # ------------------------------------------------------------------ certificates
+    async def _press_add_certificate(
+        self, state: State, params: dict[str, str], pair: certs.Pair | None
+    ) -> ActionResult:
+        servers = [
+            s.name
+            for s in state.servers
+            if not state.several or params.get(pages.on_name(s.id)) == "true"
+        ]
+        name = _field("cert_name", certs.check_name, params.get("cert_name", ""))
+        if not servers:
+            raise ValueError("Choose at least one server.")
+        if pair is None:
+            raise ValueError(NO_FILES)
+        await self._add_certificate(state, servers, name, pair)
+        note = _chain_note(pair)
+        return ActionResult(message=f"Certificate {name} added.{note}", persistent=bool(note))
+
+    async def _press_edit_certificate(
+        self, state: State, params: dict[str, str], pair: certs.Pair | None
+    ) -> ActionResult:
+        """Replaced if there are files, and then renamed if there is another name."""
+        c = state.certificate(params.get("certificate", ""))
+        if c is None or c.kind != "own":
+            raise ValueError("This certificate is gone, or not yours to change.")
+        name = _field("cert_name", certs.check_name, params.get("cert_name", c.name))
+        if name != c.name and any(
+            x.server == c.server and x.name == name for x in state.certificates
+        ):
+            raise edit.Wrong({"cert_name": f"There is a certificate {name} already."})
+        done = await self._replace_certificate(state, params, pair) if pair else None
+        if done and done.ask:
+            return done
+        if name != c.name:
+            async with self._lock:
+                renamed = await self._change_certificate("rename_certificate", params)
+            said = f"{done.message} {renamed.message}" if done else renamed.message
+            return renamed.model_copy(
+                update={"message": said, "persistent": bool(done and done.persistent)}
+            )
+        return done or ActionResult(message="Nothing was changed.", changed=False)
 
     async def _add_certificate(
         self, state: State, servers: list[str], name: str, pair: certs.Pair
@@ -934,7 +971,7 @@ class NginxUiPlugin(Plugin):
             if c.server in servers and certs.folder(c.name) == folder:
                 raise ValueError(
                     f"There is a certificate {c.name} already. Choose another name, or replace "
-                    "that one on its page."
+                    "that one."
                 )
 
         async def add(api_: Api, server: str) -> None:
@@ -983,13 +1020,12 @@ class NginxUiPlugin(Plugin):
                 await self._each(list(by), replace)
             finally:
                 await self.ctx.record(
-                    "replace_certificate", by_user=True, certificate=first.name, on=", ".join(by)
+                    "edit_certificate", by_user=True, certificate=first.name, on=", ".join(by)
                 )
                 await self._read()
         return ActionResult(
             message=f"Certificate {first.name} replaced. It now ends on {pair.expires:%Y-%m-%d}."
             + _chain_note(pair),
-            href=cert_pages.href(first),
             persistent=not pair.signed,
         )
 
@@ -1003,7 +1039,7 @@ class NginxUiPlugin(Plugin):
                 if not state.unused(c):
                     raise ValueError(f"{c.name} is in use.")
                 await api_.ask("DELETE", f"/certs/{c.id}")
-                said, to = f"Certificate {c.name} deleted.", ""
+                said = f"Certificate {c.name} deleted."
             else:
                 name = certs.check_name(params.get("cert_name", ""))
                 if c.kind != "own":
@@ -1014,80 +1050,83 @@ class NginxUiPlugin(Plugin):
                 ):
                     raise ValueError(f"There is a certificate {name} already.")
                 await api_.rename_certificate(c.id, name, c.path, c.key_path)
-                said, to = f"{c.name} is now {name}.", name
-        await self.ctx.record(action, by_user=True, certificate=c.name, on=c.server)
+                said = f"{c.name} is now {name}."
+        what = "delete_certificate" if action == "delete_certificate" else "edit_certificate"
+        await self.ctx.record(what, by_user=True, certificate=c.name, on=c.server)
         await self._read()
-        new = c.model_copy(update={"name": to})
-        return ActionResult(message=said, href=cert_pages.href(new) if to else None)
+        return ActionResult(message=said)
 
     # ------------------------------------------------------------------ adding sites, and HTTPS
-    def _step(self, state: State, action: str, params: dict[str, str]) -> ActionResult:
-        step = int(params["step"]) if params.get("step") in ("0", "1", "2") else 0
-        if action == "next":
-            _check_new(state, params)
-        view = {k: v for k, v in params.items() if k in wizard.NAMES}
-        number = max(0, min(2, step + (1 if action == "next" else -1)))
-        text = f"Step {number + 1} of {len(wizard.STEPS)}: {wizard.STEPS[number]}."
-        return ActionResult(message=text, view=view | {"step": str(number)})
-
-    async def _upload_and_make(
-        self, state: State, action: str, params: dict[str, str], pair: certs.Pair
+    async def _press_add_site(
+        self, state: State, params: dict[str, str], pair: certs.Pair | None
     ) -> ActionResult:
-        """What can be wrong with the site is said before the certificate is added."""
-        if action == "add_site":
-            spec = _check_new(state, params)
-            server, names, name = spec.server, spec.domains, spec.name
-        else:
-            site = _site(state, params.get("site", ""))
-            server, names, name = site.server, sites.names_of(site.parts), site.name
-        if missing := certs.uncovered(pair.names, names):
-            raise ValueError(f"This certificate is not for {', '.join(missing)[:500]}.")
-        name = certs.check_name(params.get("cert_name", "").strip() or name[:60])
-        ids = await self._add_certificate(state, [server], name, pair)
-        params = params | {"https": f"have:{ids[server]}"}
-        made = await self._press_make(self._state() or state, action, params)
-        note = _chain_note(pair)
-        return made.model_copy(update={"message": made.message + note, "persistent": bool(note)})
+        """Everything is checked, and asked, before a certificate that was uploaded is added."""
+        given = adding.entered(params)
+        spec = _check_new(state, given)
+        key, names, wrong = f"{spec.server}/{spec.name}", spec.domains, ""
+        try:
+            https = adding.chosen(state, spec.server, names, given.get("https", ""))
+            if https == adding.UPLOAD:
+                _check_upload(pair, names)
+            else:
+                have = _check_https(state, spec.server, names, https, True)
+                wrong = _not_for(have, names) if have else ""
+        except ValueError as exc:
+            raise edit.Wrong({"https": str(exc)}) from exc
+        if wrong and params.get("confirmed") != "true":
+            return ActionResult(message="", ask=Question(text=f"{wrong} Use it anyway?"))
+        self._check_free(key)
+        https, note = await self._add_uploaded(state, spec.server, spec.name, params, https, pair)
+        given |= {"server": spec.server, "name": spec.name, "domains": ", ".join(names)}
+        job = await self._start_work("add_site", key, given | {"https": https})
+        if (retry := params.get("retry", "")) != key and (old := self._work.get(retry)):
+            if old.problem:  # it was entered again, with another name
+                del self._work[retry]
+        return ActionResult(
+            message=f"Adding {spec.name}…{note}",
+            job_id=job,
+            persistent=bool(note),
+        )
 
-    async def _press_make(self, state: State, action: str, params: dict[str, str]) -> ActionResult:
-        if action == "add_site":
-            spec = _check_new(state, params)
-            key, server, names = f"{spec.server}/{spec.name}", spec.server, spec.domains
-            inputs = {k: params[k] for k in wizard.NAMES if k in params}
-            inputs |= {"server": server, "name": spec.name, "domains": ", ".join(names)}
-        else:
-            site = _site(state, params.get("site", ""))
-            key, server, names = site.key, site.server, sites.names_of(site.parts)
-            inputs = {k: params[k] for k in ("site", "https", "redirect") if k in params}
-        have = _check_https(state, server, names, inputs.get("https", ""), action == "add_site")
-        wrong = certs.uncovered(have.names, names) if have else []
-        if have and wrong and params.get("confirmed") != "true":
-            text = (
-                f"{have.name} is for {', '.join(have.names)[:300]}, and not for "
-                f"{', '.join(wrong)[:300]}. Browsers will warn visitors. Use it anyway?"
-            )
-            return ActionResult(message="", ask=Question(text=text))
+    async def _add_uploaded(
+        self,
+        state: State,
+        server: str,
+        site: str,
+        params: dict[str, str],
+        https: str,
+        pair: certs.Pair | None,
+    ) -> tuple[str, str]:
+        """The certificate of the site, now that it is there, and what is to be said about it."""
+        if https != adding.UPLOAD or pair is None:
+            return https, ""
+        name = params.get("cert_name", "").strip() or site[:60]
+        name = _field("cert_name", certs.check_name, name)
+        ids = await self._add_certificate(state, [server], name, pair)
+        return f"have:{ids[server]}", _chain_note(pair)
+
+    def _check_free(self, key: str) -> None:
         if (now := self._work.get(key)) and not now.problem:
             raise ValueError("This is running already.")
-        self._work[key] = Work(params=inputs | {"step": "2"})
+
+    async def _start_work(self, action: str, key: str, inputs: dict[str, str]) -> str:
+        self._work[key] = Work(params=inputs)
         try:
-            job = await self.ctx.start_job(action, inputs=inputs)
+            return await self.ctx.start_job(action, inputs=inputs)
         except BaseException:
             del self._work[key]
             raise
-        said = f"Adding {key.partition('/')[2]}…" if action == "add_site" else "Setting HTTPS…"
-        return ActionResult(message=said, job_id=job, href=pages.site_href(key))
 
     async def _make(self, action: str, inputs: dict[str, str]) -> ActionResult:
         lines: list[str] = []
         key = inputs.get("site") or f"{inputs.get('server')}/{inputs.get('name')}"
-        work = self._work.setdefault(key, Work(params=inputs | {"step": "2"}))
+        work = self._work.setdefault(key, Work(params=inputs))
         work.problem = ""
         try:
             if action == "add_site":
                 said = await self._add_site(inputs, lines)
             else:
-                said = await self._secure(inputs, lines)
+                said = await self._edit_site(inputs, lines)
         except BaseException as exc:
             work.problem = _text(exc) if isinstance(exc, Exception) else "It was stopped."
             if not isinstance(exc, Exception):
@@ -1142,12 +1181,46 @@ class NginxUiPlugin(Plugin):
                 except (ApiError, ConfError, ValueError) as exc:
                     raise ApiError(
                         f"The site works, but only with HTTP: {exc} Correct that, and turn on "
-                        "HTTPS on the page of the site."
+                        "HTTPS where you edit the site."
                     ) from exc
                 lines.append("HTTPS is on.")
         async with self._lock:
             await self._read()
         return f"{spec.name} is there" + (", with HTTPS." if https else ", with HTTP only.")
+
+    async def _edit_site(self, inputs: dict[str, str], lines: list[str]) -> str:
+        """Who gets in comes first, so that new servers for HTTPS have the rules too."""
+        said = ""
+        if access := inputs.get("access", ""):
+            async with self._lock:
+                said = await self._change_access(inputs.get("site", ""), json.loads(access), lines)
+        if not inputs.get("https"):
+            return said
+        try:
+            return await self._secure(inputs, lines)
+        except (ApiError, ConfError, ValueError) as exc:
+            if not said:
+                raise
+            raise ApiError(f"Who gets in is changed, but not the certificate. {exc}") from exc
+
+    async def _change_access(self, key: str, changes: list[list[str]], lines: list[str]) -> str:
+        """All of them at once: nginx has either the old site or the new one."""
+        state = await self._read()
+        site = _site(state, key)
+        async with self._open(self._node(site.server)) as api_:
+            now = await api_.site(site.name)
+            text: str = now["config"]
+            there = {p.at: p.name for p in rules.parts(text, state.files())}
+            if any(there.get(at) != name for at, name, _ in changes):
+                raise ValueError("The site was changed meanwhile. Edit it again.")
+            for at, name, rule in changes:
+                action = "protect" if rule else "unprotect"
+                text, said = self._changed(state, site, text, action, rule, at)
+                lines.append(f"{name}: {said}")
+            if text != now["config"]:
+                await api_.save_site(site.name, now, text)
+        await self._read()
+        return f"{_label(state, site)}: who gets in is changed."
 
     async def _secure(self, inputs: dict[str, str], lines: list[str]) -> str:
         async with self._lock:
@@ -1223,7 +1296,10 @@ class NginxUiPlugin(Plugin):
         there = {r.server for r in state.of(file)} if file else set()
         if file and not there:
             raise ValueError("This rule is gone. Read the sites again.")
-        name = file or rules.check_name(params.get("name", "").strip()) + ".conf"
+        try:
+            name = file or rules.check_name(params.get("name", "").strip()) + ".conf"
+        except ValueError as exc:
+            raise edit.Wrong({"name": str(exc)}) from exc
         now = next((r.rule for r in state.of(file) if r.rule), None)
         if file and now is None:
             raise ValueError("This rule has other settings too: change it in Nginx UI.")
@@ -1258,7 +1334,6 @@ class NginxUiPlugin(Plugin):
         note = f" Note: {pages.DOCKER}" if rule.docker else ""
         return ActionResult(
             message=f"Rule {pages.title(name)} saved.{note}",
-            href=pages.rule_href(name),
             persistent=bool(note),
         )
 
@@ -1329,37 +1404,37 @@ class NginxUiPlugin(Plugin):
         await self._read()
         return ActionResult(message=f"Rule {pages.title(file)} deleted.", href=pages.HOME)
 
-    async def _save_users(self, state: State, action: str, params: dict[str, str]) -> ActionResult:
-        file = params.get("rule", "")
-        rule = next((r.rule for r in state.of(file) if r.rule), None)
-        if rule is None:
-            raise ValueError("This rule is gone. Read the sites again.")
-        if rule.kind == "networks":
-            raise ValueError("This rule has no users.")
-        path = rules.check_file(rule.file)
-        hash_ = ""
-        if action == "set_user":
-            names = [passwords.check_user(params.get("user", "").strip())]
-            password = passwords.check_password(params.get("password", ""))
-            hash_ = await asyncio.to_thread(passwords.sha512_crypt, password)
-        else:
-            names = [x for x in params.get("selected", "").split("\n") if x]
-            if not names:
-                raise ValueError("Choose at least one user.")
+    async def _save_users(
+        self, state: State, file: str, path: str, new: dict[str, str], gone: list[str]
+    ) -> str:
+        """``new``: passwords by user. ``gone``: who can no longer sign in."""
+        path = rules.check_file(path)
+        hashes = {
+            user: await asyncio.to_thread(passwords.sha512_crypt, password)
+            for user, password in new.items()
+        }
 
         async def save(api_: Api, _: str) -> None:
             old = await api_.read(path)
-            text = old.content if old else ""
-            new = (
-                passwords.put(text, names[0], hash_) if hash_ else passwords.drop(text, set(names))
-            )
-            if new != text:
-                await api_.write(path, new, old)
+            text = before = old.content if old else ""
+            for user, hash_ in hashes.items():
+                text = passwords.put(text, user, hash_)
+            if gone:
+                text = passwords.drop(text, set(gone))
+            if text != before or old is None:
+                await api_.write(path, text, old)
 
         await self._each([r.server for r in state.of(file)], save)
-        await self.ctx.record(action, by_user=True, file=path, users=", ".join(names)[:500])
-        said = f"Password of {names[0]} saved." if hash_ else f"Removed {', '.join(names)[:200]}."
-        return ActionResult(message=said, view={"rule": pages.title(file)})
+        said = []
+        for action, names, what in (
+            ("set_user", list(new), "Password set for"),
+            ("remove_users", gone, "Removed"),
+        ):
+            if names:
+                who = ", ".join(names)
+                await self.ctx.record(action, by_user=True, file=path, users=who[:500])
+                said.append(f"{what} {who[:200]}.")
+        return " ".join(said)
 
 
 PLUGIN = NginxUiPlugin
@@ -1413,7 +1488,7 @@ def _check_https(
         return None
     if how == "have":
         found = state.certificate(f"{server}/{id_}")
-        if found is None or found not in wizard.usable(state, server, names):
+        if found is None or found not in adding.usable(state, server, names):
             raise ValueError(
                 "Choose a certificate that is there and did not end: one of your own, or one "
                 "for all names of the site."
@@ -1429,6 +1504,14 @@ def _check_https(
         if https == "http" and name.startswith("*."):
             raise ValueError(f"{name} has a *, which only works with a DNS record.")
     return None
+
+
+def _check_upload(pair: certs.Pair | None, names: list[str]) -> None:
+    """Raises ValueError."""
+    if pair is None:
+        raise ValueError(NO_FILES)
+    if missing := certs.uncovered(pair.names, names):
+        raise ValueError(f"This certificate is not for {', '.join(missing)[:500]}.")
 
 
 def _chain_note(pair: certs.Pair) -> str:
@@ -1455,6 +1538,14 @@ def _find(state: State, text: str) -> list[Site]:
     return list(found.values())
 
 
+def _field[T](name: str, check: Callable[[str], T], value: str) -> T:
+    """What it returns. What is wrong is said at the field."""
+    try:
+        return check(value)
+    except ValueError as exc:
+        raise edit.Wrong({name: str(exc)}) from exc
+
+
 def _entered(kind: str, params: dict[str, str]) -> Rule:
     """The rule in the form. Raises ValueError."""
     try:
@@ -1462,19 +1553,25 @@ def _entered(kind: str, params: dict[str, str]) -> Rule:
     except ValidationError as exc:
         raise ValueError("Choose who gets in.") from exc
 
-    def given(name: str) -> str:
-        return params.get(pages.field_name(name, kind), "")
+    def given[T](name: str, check: Callable[[str], T]) -> T:
+        field = pages.field_name(name, kind)
+        return _field(field, check, params.get(field, ""))
 
     if kind != "password":
-        rule.networks = rules.networks(given("networks"))
+        rule.networks = given("networks", rules.networks)
     if kind != "networks":
-        rule.realm = " ".join(given("realm").split())[:100]
-        if not rule.realm or not rule.realm.isprintable() or "$" in rule.realm:
-            raise ValueError("Enter a title for the sign-in, without $.")
-        if rule.realm == "off":
-            raise ValueError("The title of the sign-in cannot be off: that turns it off.")
-        rule.file = rules.check_file(given("file"))
+        rule.file = given("file", rules.check_file)
+        rule.realm = given("realm", _realm)
     return rule
+
+
+def _realm(text: str) -> str:
+    realm = " ".join(text.split())[:100]
+    if not realm or not realm.isprintable() or "$" in realm:
+        raise ValueError("Enter a title for the sign-in, without $.")
+    if realm == "off":
+        raise ValueError("The title of the sign-in cannot be off: that turns it off.")
+    return realm
 
 
 def _new_name(state: State, rule: str, name: str) -> tuple[str, str]:
@@ -1500,6 +1597,16 @@ def _ask_rename(state: State, old: str, new: str) -> Question:
         ][:200],
         note="Workflows that name this rule do not follow: change them after this.",
     )
+
+
+def _ask_users(gone: list[str], path: str, also: Question | None) -> Question:
+    """Before users are removed. ``also``: what else is asked about the rule."""
+    if not gone:
+        assert also
+        return also
+    who = ", ".join(gone)[:500]
+    text = f"Remove {who}? They can no longer sign in, on every site that uses {path}."
+    return also.model_copy(update={"text": f"{also.text} {text}"}) if also else Question(text=text)
 
 
 def _rule_file(state: State, name: str) -> str:
@@ -1530,7 +1637,42 @@ def _difference(state: State, server: str, slug: str, rule: str) -> str:
     return f"Warning: {name} and {title} differ: {'; '.join(said)}." if said else ""
 
 
-def _question(state: State, action: str, sites: list[Site], rule: str, part: str) -> Question:
+def _not_for(c: certs.Certificate, names: list[str]) -> str:
+    """Empty if the certificate is for all of them."""
+    if not (wrong := certs.uncovered(c.names, names)):
+        return ""
+    return (
+        f"{c.name} is for {', '.join(c.names)[:300]}, and not for {', '.join(wrong)[:300]}. "
+        "Browsers will warn visitors."
+    )
+
+
+def _ask_edit(state: State, site: Site, changes: dict[str, str], wrong: str) -> Question:
+    """What changes about who gets in, and what is to be known about the certificate."""
+    rows, said = [], []
+    for p in site.parts:
+        if p.at not in changes:
+            continue
+        rule, location = changes[p.at], "." in p.at
+        before = pages.title(p.rule) if p.rule else "No rule"
+        if p.lists:
+            before = f"Access list {pages.list_names(state, site.server, p.lists)}"
+            said += [d for x in p.lists if (d := _difference(state, site.server, x, rule))]
+        name = f"location {p.name}" if location else p.name
+        rows.append(Change(name=name, before=before, after=pages.title(rule) or "No rule"))
+    open_ = any(not rule for rule in changes.values())
+    text = f"Change who gets in to {_label(state, site)}?" if rows else ""
+    return Question(
+        text=" ".join(filter(None, [wrong, *dict.fromkeys(said), text or "Use it anyway?"])),
+        columns=("Part", "Rule"),
+        changes=rows[:200],
+        note="Without another limit, everyone who can reach a part without a rule gets in."
+        if open_
+        else "",
+    )
+
+
+def _question(state: State, action: str, sites: list[Site], rule: str) -> Question:
     if action == "disable":
         names = ", ".join(_label(state, s) for s in sites)[:500]
         return Question(text=f"Disable {names}? Visitors no longer reach it.")
@@ -1542,14 +1684,11 @@ def _question(state: State, action: str, sites: list[Site], rule: str, part: str
     warnings: list[str] = []
     for site in sites:
         for p in site.parts:
-            if part:
-                if p.at != part:
-                    continue
-            elif "." in p.at and (action == "protect" or not p.rule):
+            if "." in p.at and (action == "protect" or not p.rule):
                 continue
             before = pages.title(p.rule) if p.rule else "No rule"
             after = pages.title(rule) if rule else "No rule"
-            if action == "protect" and p.redirect and not part:
+            if action == "protect" and p.redirect:
                 after = "Left alone: it only redirects"
             elif action == "protect" and (p.own or p.password):
                 after = "Left alone: it has access rules of its own"

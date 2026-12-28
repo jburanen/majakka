@@ -21,7 +21,6 @@ from majakka.core.jobs import job_title
 from majakka.core.links import link_runs
 from majakka.core.location import read_location
 from majakka.web.nav import (
-    FOOTER,
     active_item,
     back_to,
     is_account,
@@ -30,7 +29,7 @@ from majakka.web.nav import (
     settings_section,
     source_site,
 )
-from majakka.web.security import csrf_token, current_principal, pop_flashes
+from majakka.web.security import csrf_token, current_principal, flash_toasts, pop_flashes
 from majakka.web.tables import table_columns
 
 WEB_DIR = Path(__file__).parent
@@ -39,7 +38,6 @@ templates.env.globals["Role"] = Role
 templates.env.globals["job_title"] = job_title
 templates.env.globals["link_runs"] = link_runs
 templates.env.globals["read_location"] = read_location
-templates.env.globals["footer_nav"] = FOOTER
 templates.env.globals["kind_names"] = {
     "ring": "Ring",
     "chart": "Chart",
@@ -142,6 +140,7 @@ async def render(
     settings_nav = settings_for(principal, request.url.path) if principal else []
     profile = await rt.profiles.of(principal) if principal else None
     look = await rt.system.look(principal.key) if principal else rt.system.default_look
+    toasts = flash_toasts(request, principal) if principal else []
     return templates.TemplateResponse(
         request,
         template,
@@ -163,7 +162,9 @@ async def render(
             "profile": profile,  # the name, email and picture of the user
             "org_logo": rt.organization.logo.version if rt.organization.logo else "",
             "nav_collapsed": request.cookies.get(NAV_COOKIE) == "collapsed",
-            "flashes": pop_flashes(request),
+            "flashes": pop_flashes(request),  # signed out: in the page
+            "toasts": toasts,
+            "notices": len(rt.toasts.kept(principal)) if principal else 0,
             "csrf": csrf_token(request),
             "show_idp_nudge": show_idp_nudge,
             "setup_complete": rt.auth.setup_complete,

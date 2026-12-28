@@ -107,6 +107,14 @@ class State(BaseModel):
             )
         ]
 
+    def used_by(self, s: Site) -> list[Certificate]:
+        """The certificates of a site."""
+        return [
+            c
+            for c in self.certificates
+            if c.server == s.server and s.key in {x.key for x in self.sites_with(c)}
+        ]
+
     def others_with(self, c: Certificate) -> list[str]:
         """What else uses it, such as streams."""
         there = {s.name for s in self.sites_with(c)}

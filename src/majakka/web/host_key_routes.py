@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import HTMLResponse, RedirectResponse, Response
+from fastapi.responses import HTMLResponse, Response
 from starlette.datastructures import UploadFile
 
 from majakka.core.auth.models import Principal, Role
@@ -20,7 +20,7 @@ from majakka.core.host_keys import (
 )
 from majakka.core.models import Host
 from majakka.core.runtime import Runtime
-from majakka.web import render
+from majakka.web.drawers import fragment, go, over, wanted
 from majakka.web.security import flash, require_page, verify_csrf
 
 router = APIRouter(include_in_schema=False)
@@ -49,7 +49,7 @@ async def _host_page(
     known, source = await rt.host_keys.known(host)
     at = endpoint(host)
     states = compare(offered or [], known)
-    return await render(
+    return await fragment(
         request,
         "host_ssh_keys.html",
         host=host,
@@ -71,6 +71,8 @@ async def _host_page(
 @router.get("/hosts/{host_id}/host-keys", response_class=HTMLResponse)
 async def host_host_keys(request: Request, host_id: str, principal: Reader) -> Response:
     host = _ssh_host(request, host_id)
+    if not wanted(request):
+        return over("/hosts", request)
     # Once, right after the host was saved. Not a URL parameter: opening a link
     # must not make Majakka connect.
     if request.session.pop(FETCH, None) == host_id and principal.can_write():
@@ -85,10 +87,10 @@ async def _fetch(request: Request, host: Host) -> Response:
         return await _host_page(request, host, error=str(exc))
 
 
-def confirm_host_key(request: Request, host: Host) -> Response:
-    """Go to the host's key page, which fetches the key and asks to confirm it."""
+async def confirm_host_key(request: Request, host: Host) -> Response:
+    """Go to the host's key drawer, which fetches the key and asks to confirm it."""
     request.session[FETCH] = host.id
-    return RedirectResponse(f"/hosts/{host.id}/host-keys", 303)
+    return await go(request, f"/hosts/{host.id}/host-keys")
 
 
 @router.post("/hosts/{host_id}/host-keys/scan", response_class=HTMLResponse)
@@ -113,8 +115,8 @@ async def trust_host(request: Request, host_id: str, _: Writer) -> Response:
     flash(request, f"The host key of {host.name} is trusted.", "success")
     rt = _rt(request)
     if rt.inventory.needs_credentials(host) and rt.bootstrap.supports(host):
-        return RedirectResponse(f"/hosts/{host_id}/bootstrap", 303)
-    return RedirectResponse(f"/hosts/{host_id}/host-keys", 303)
+        return await go(request, f"/hosts/{host_id}/bootstrap")
+    return await go(request, f"/hosts/{host_id}/host-keys")
 
 
 @router.post("/hosts/{host_id}/host-keys/import")
@@ -142,7 +144,7 @@ async def import_host_keys(request: Request, host_id: str, _: Writer) -> Respons
             # The flash travels in the session cookie, so it must stay short.
             more = f", and {len(done.skipped) - 3} more" if len(done.skipped) > 3 else ""
             flash(request, f"Skipped {'; '.join(done.skipped[:3])}{more}.", "error")
-    return RedirectResponse(f"/hosts/{host_id}/host-keys", 303)
+    return await go(request, f"/hosts/{host_id}/host-keys")
 
 
 @router.post("/hosts/{host_id}/host-keys/{key_id}/delete")
@@ -157,4 +159,4 @@ async def delete_host_key(request: Request, host_id: str, key_id: int, _: Writer
         flash(request, "Host key deleted.", "success")
     except HostKeyError as exc:
         flash(request, str(exc), "error")
-    return RedirectResponse(f"/hosts/{host_id}/host-keys", 303)
+    return await go(request, f"/hosts/{host_id}/host-keys")

@@ -1,4 +1,4 @@
-"""Workflow pages: the list, the editor, and running one."""
+"""Workflows: the page with all of them, the drawer to add or edit one, and running one."""
 
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ from majakka.core.auth.models import Principal, Role
 from majakka.core.runtime import Runtime
 from majakka.core.workflows import Workflow, WorkflowError, WorkflowNotFoundError, WorkflowSpec
 from majakka.web import render
+from majakka.web.drawers import fragment, go, over, wanted
 from majakka.web.security import flash, require_page, verify_csrf
 
 router = APIRouter(include_in_schema=False)
@@ -66,10 +67,10 @@ async def _editor(
                 **a.spec.model_dump(mode="json", exclude={"workflow", "timeout_seconds"}),
             }
         )
-    return await render(
+    return await fragment(
         request,
         "workflow.html",
-        status_code=400 if errors else 200,
+        400 if errors else 200,
         workflow=workflow,
         v=values,
         # For workflow.js.
@@ -109,7 +110,7 @@ async def _save(request: Request, workflow: Workflow | None) -> Response:
     except WorkflowError as exc:
         return await _editor(request, workflow, values, exc.messages)
     flash(request, f"Saved {saved.name}.", "success")
-    return RedirectResponse("/workflows", 303)
+    return await go(request, "/workflows")
 
 
 MAX_IN_QUESTION = 15  # lines about each host, in the question before a run
@@ -147,6 +148,8 @@ async def workflows(request: Request, _: Reader) -> Response:
 
 @router.get("/workflows/new", response_class=HTMLResponse)
 async def new_workflow(request: Request, _: Writer) -> Response:
+    if not wanted(request):
+        return over("/workflows", request)
     return await _editor(request, None, {"name": "", "description": "", "steps": []})
 
 
@@ -158,6 +161,8 @@ async def create_workflow(request: Request, _: Writer) -> Response:
 @router.get("/workflows/{workflow_id}/edit", response_class=HTMLResponse)
 async def edit_workflow(request: Request, workflow_id: str, _: Writer) -> Response:
     workflow = await _workflow(request, workflow_id)
+    if not wanted(request):
+        return over("/workflows", request)
     return await _editor(request, workflow, workflow.model_dump(exclude={"id"}))
 
 
@@ -180,4 +185,4 @@ async def delete_workflow(request: Request, workflow_id: str, _: Writer) -> Resp
     workflow = await _workflow(request, workflow_id)
     await _rt(request).workflows.delete(workflow.id)
     flash(request, f"Deleted {workflow.name}.", "success")
-    return RedirectResponse("/workflows", 303)
+    return await go(request, "/workflows")

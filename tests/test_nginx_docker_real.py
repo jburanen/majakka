@@ -19,7 +19,7 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from conftest import csrf_from
+from conftest import csrf_from, drawer_get
 from majakka.core.plugins import UploadedFile
 from majakka.core.transport.base import CommandResult
 from majakka.plugins.nginx import files, model, state
@@ -134,8 +134,13 @@ def test_from_the_pages(
     csrf = csrf_from(client, "/hosts")
 
     def press(panel: str, action: str, *uploads: tuple[str, bytes], **params: str) -> Any:
+        at = (
+            "drawers"
+            if panel in ("access", "upload") or panel.startswith("add_")
+            else "dashboard/panels"
+        )
         r = client.post(
-            f"/dashboard/panels/nginx/{panel}/actions/{action}",
+            f"/{at}/nginx/{panel}/actions/{action}",
             data={"csrf": csrf, "params": json.dumps({"host": here} | params)},
             files=[("files", x) for x in uploads] or None,
         ).json()
@@ -145,26 +150,27 @@ def test_from_the_pages(
     now = look()
     assert now.version and now.www
     done = press(
-        "new_component",
-        "create_list",
+        "add_component",
+        "add_component",
+        kind="access",
         name="office",
-        satisfy="any",
-        sources="172.17.0.96/28",
-        username="anna",
-        password="correct horse",
+        access_satisfy="any",
+        access_sources="172.17.0.96/28",
+        access_username="anna",
+        access_password="correct horse",
     )
     assert done["ok"], done
     given = {"name": "web", "domains": "w.example.com", "access": "office", "port": str(port)}
-    done = press("new", "save", **given)
+    done = press("add_site", "add_site", **given)
     if image == PLAIN:  # its usual site shows all of the folder, to everyone: that must not be
         assert "the same access list" in str(done), done
         sh(f"rm {DIR}/conf.d/default.conf")
         look()
-        done = press("new", "save", **given)
+        done = press("add_site", "add_site", **given)
     assert done["ok"], done
     path = f"{state.CONF_D}/web.conf"
     where = {"path": path, "root": f"{now.www}/web"}
-    done = press("files", "upload", ("index.html", b"from a container"), **where)
+    done = press("upload", "upload", ("index.html", b"from a container"), **where)
     assert done["ok"], done
 
     def works(address: str) -> None:
@@ -186,7 +192,7 @@ def test_from_the_pages(
     text = sh(state.read_file_command(now, path)).strip()
     sum_ = model.digest(base64.b64decode(text))
     given = {"address": "/new/", "does": "proxy", "upstream": "http://not-there.invalid"}
-    done = press("new_location", "add_location", path=path, at="0", sum=sum_, **given)
+    done = press("add_location", "add_location", path=path, at="0", sum=sum_, **given)
     assert not done["ok"] and "host not found" in str(done) and sh(listing) == before
     works(at)
 
@@ -194,14 +200,13 @@ def test_from_the_pages(
     sh("docker rm -f majakka-test-web")
     at = start("majakka-test-web", image, options)
     works(at)
-    docker = {"list": "office", "sources": "172.17.0.1"}
-    assert "changed meanwhile" in str(press("access", "add_sources", **docker))
-    done = press("access", "add_sources", **docker)
+    docker = {"list": "office", "satisfy": "any", "had": "anna", "users": '[["anna", null]]'}
+    docker["sources"] = "172.17.0.96/28\n172.17.0.1"
+    assert "changed meanwhile" in str(press("access", "save_list", **docker))
+    done = press("access", "save_list", **docker)
     assert done["ok"], done
     assert visit(f"{at}:{port}", "w.example.com")[0] == 200
-    page = client.get(
-        "/dashboard/panels/nginx/access", params={"host": here, "list": "office"}
-    ).text
+    page = drawer_get(client, "/drawers/nginx/access?host=t1%2Fmajakka-test-web&list=office").text
     assert "172.17.0.1 is Docker itself" in page
 
     assert press("sites", "disable", path=path)["ok"]

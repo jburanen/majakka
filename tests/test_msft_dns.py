@@ -11,13 +11,13 @@ import re
 from collections.abc import Iterator
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 
 import pytest
 from fastapi.testclient import TestClient
 from httpx import Response
 
-from conftest import ADMIN_PASSWORD, csrf_from, login
+from conftest import ADMIN_PASSWORD, csrf_from, drawer_get, login
 from majakka.config import Settings
 from majakka.core.db import PluginCacheRecord, PluginStoreRecord
 from majakka.core.inventory import HostSpec
@@ -68,6 +68,9 @@ class Dns:
             "2.0.192.in-addr.arpa": {("10", "PTR", "web.example.lan."): 3600},
         }
         self.kinds: dict[str, str] = {}
+        self.scopes: dict[str, str] = {}
+        self.updates: dict[str, str] = {}
+        self.integrated = True
         self.orders: list[dict[str, Any]] = []
         self.error: Exception | None = None  # when it connects
         self.refuses = ""  # changes, with this text
@@ -94,9 +97,11 @@ class Dns:
         return {
             "name": name,
             "kind": self.kinds.get(name, "Primary"),
-            "integrated": True,
-            "scope": "Domain",
-            "updates": "NonsecureAndSecure" if name.endswith(".arpa") else "Secure",
+            "integrated": self.integrated,
+            "scope": self.scopes.get(name, "Domain") if self.integrated else "",
+            "updates": self.updates.get(
+                name, "NonsecureAndSecure" if name.endswith(".arpa") else "Secure"
+            ),
             "read_only": False,
             "problem": "The zone is not loaded." if bad else "",
             "entries": []
@@ -114,6 +119,9 @@ class Dns:
         do, name = order["do"], order["zone"]
         if do == "add_zone":
             self.zones[name] = {}
+        elif do == "edit_zone":
+            self.scopes[name] = order.get("scope") or self.scopes.get(name, "Domain")
+            self.updates[name] = order.get("updates") or self.updates.get(name, "Secure")
         elif do == "remove_zone":
             del self.zones[name]
         elif do == "remove":
@@ -189,7 +197,18 @@ def _ping(client: TestClient) -> None:
     _call(client, _plugin(client)._ping_once)
 
 
+DRAWERS = ("add_zone", "zone", "add_entry", "entry")
+
+
+def _drawer(client: TestClient, drawer: str, **view: str) -> str:
+    r = drawer_get(client, f"/drawers/msft_dns/{drawer}?{urlencode(view)}")
+    assert r.status_code in (200, 404) and "could not be loaded" not in r.text, r.text
+    return r.text
+
+
 def _panel(client: TestClient, panel: str, **view: str) -> str:
+    if panel in DRAWERS:
+        return _drawer(client, panel, **view)
     r = client.get(f"/dashboard/panels/msft_dns/{panel}", params=view)
     assert r.status_code == 200 and "could not be loaded" not in r.text, r.text
     return r.text
@@ -221,9 +240,13 @@ def _power(row: str) -> tuple[str, str]:
 
 def _press(client: TestClient, panel: str, action: str, **params: str) -> Any:
     data = {"csrf": csrf_from(client, "/hosts"), "params": json.dumps(params)}
-    r: Response = client.post(f"/dashboard/panels/msft_dns/{panel}/actions/{action}", data=data)
+    kind = "drawers" if panel in DRAWERS else "dashboard/panels"
+    r: Response = client.post(f"/{kind}/msft_dns/{panel}/actions/{action}", data=data)
     assert r.status_code == 200, r.text
-    return r.json()
+    body = r.json()
+    if "message" in body:  # a drawer that stays open says it itself
+        body["toast"] = {"message": " ".join([body["message"], *body["errors"].values()]).strip()}
+    return body
 
 
 def _job(client: TestClient, body: dict[str, Any]) -> dict[str, Any]:
@@ -269,8 +292,15 @@ def test_zones_and_entries(ready: TestClient) -> None:
     assert "Primary zone on dns1, replicated to the domain." in _text(page)
     assert "&lt;b&gt;hi&lt;/b&gt;" in page
     assert "Edit www CNAME" in page and "Edit @ SOA" not in page and "Remove @ SOA" not in page
-    for address in ("zone?host=dns1&zone=example.lan", f"entry?{_link('db', 'A', DOWN)}"):
-        assert ready.get(f"/plugins/msft_dns/pages/{address}").status_code == 200
+    address = "/plugins/msft_dns/pages/zone?host=dns1&zone=example.lan"
+    assert ready.get(address).status_code == 200
+    # Its pencil opens a drawer: over the zone, and also from an address.
+    drawer = quote(f"/drawers/msft_dns/entry?{_link('db', 'A', DOWN)}", safe="")
+    assert f'href="/plugins/msft_dns?drawer={drawer}"' in page
+    here = html.escape(f"{address}&drawer={quote('/drawers/msft_dns/zone?', safe='')}")
+    assert here in ready.get(address).text  # Edit zone, in the title bar
+    r = ready.get(f"/drawers/msft_dns/entry?{_link('db', 'A', DOWN)}", follow_redirects=False)
+    assert r.headers["location"] == f"/plugins/msft_dns?drawer={drawer}"
 
 
 def _second(client: TestClient, dns: Dns) -> None:
@@ -303,11 +333,11 @@ def test_one_server_at_a_time(ready: TestClient, dns: Dns) -> None:
     assert _chosen(_panel(ready, "servers", host="dns2")) == {"dns1": False, "dns2": True}
     for view, name in (({}, "dns1"), ({"host": "dns2"}, "dns2"), ({"host": "gone"}, "dns1")):
         zones, form = _panel(ready, "zones", **view), _panel(ready, "add_zone", **view)
-        assert (_title(zones), _title(form)) == (f"Zones on {name}", f"Add a zone on {name}")
+        assert _title(zones) == f"Zones on {name}"
+        assert f'<option value="{name}" selected>{name}</option>' in form
+        assert _title(_panel(ready, "zones_ring", **view)) == f"Entries per zone on {name}"
         assert ("other.lan" in zones) == (name == "dns2")
         assert ("in-addr.arpa" in zones) == (name == "dns1")
-        assert f"&#34;host&#34;: &#34;{name}&#34;" in form and "<select" in form
-        assert 'data-field="host"' not in form
     # A panel on the dashboard can always be about one server.
     assert _title(_panel(ready, "zones", server="DNS2", host="dns1")) == "Zones on dns2"
     assert "There is no DNS server nope." in _panel(ready, "zones", server="nope")
@@ -322,16 +352,20 @@ def test_servers_of_a_zone(ready: TestClient, dns: Dns) -> None:
     for host in ("dns1", "dns2"):
         here = {"host": host, "zone": "example.lan"}
         assert _title(_panel(ready, "entries", **here)) == f"Entries on {host}"
-        assert _title(_panel(ready, "add_entry", **here)) == f"Add an entry on {host}"
+        assert f"To example.lan on {host}" in _panel(ready, "add_entry", **here)
 
 
 def test_the_order_of_the_panels(ready: TestClient) -> None:
     for address, wanted, fits in (
-        ("", ["zones", "servers", "add_zone"], ["window", "height", "height"]),
+        (
+            "",
+            ["ping_ring", "types_ring", "zones_ring", "zones", "servers"],
+            ["window", "height"],
+        ),
         (
             "/pages/zone?host=dns1&zone=example.lan",
-            ["entries", "zone_servers", "add_entry", "delete_zone"],
-            ["window", "height", "height", "height"],
+            ["entries", "zone_servers"],
+            ["window", "height"],
         ),
     ):
         page = ready.get(f"/plugins/msft_dns{address}").text.split('id="dashboard"')[1]
@@ -357,9 +391,12 @@ def test_readers_change_nothing(reader_client: TestClient, dns: Dns) -> None:
     page = _entries(reader_client)
     assert "data-action" not in page and "web.example.lan." in page
     assert re.search(r'class="power (on|waiting)" role="img"', _row(page, "web", "A"))
-    assert "<form" not in _panel(reader_client, "add_entry", **HERE)
+    assert "drawer" not in page and "Add Zone" not in reader_client.get("/plugins/msft_dns").text
+    assert drawer_get(reader_client, "/drawers/msft_dns/add_zone").status_code == 403
     data = {"csrf": csrf_from(reader_client, "/hosts"), "params": json.dumps(HERE)}
     url = "/dashboard/panels/msft_dns/entries/actions/ping_off"
+    assert reader_client.post(url, data=data).status_code == 403
+    url = "/drawers/msft_dns/zone/actions/remove_zone"
     assert reader_client.post(url, data=data).status_code == 403
 
 
@@ -690,7 +727,7 @@ def test_system_zones_and_entries_are_hidden(ready: TestClient, dns: Dns) -> Non
     zones = _panel(ready, "zones")
     assert "_msdcs" not in zones and "DomainDnsZones" not in zones
     assert "2 system zones are hidden." in zones
-    delete = _panel(ready, "delete_zone", **HERE)
+    delete = _panel(ready, "zone", **HERE)
     assert "example.lan from dns1, with 8 entries?" in delete  # what it would really remove
     assert _text(_row(_panel(ready, "servers"), "dns1")).startswith("dns1 2 3")
     page = _entries(ready)
@@ -726,8 +763,6 @@ def test_add_an_entry(ready: TestClient, dns: Dns) -> None:
 
 def test_edit_an_entry(ready: TestClient, dns: Dns) -> None:
     old = _id("db", "A", DOWN)
-    body = _press(ready, "entries", "open", **HERE, entry=old)
-    assert body["href"] == f"/plugins/msft_dns/pages/entry?{_link('db', 'A', DOWN)}"
     form = _panel(ready, "entry", **HERE, entry=old)
     assert f'value="{DOWN}"' in form and 'value="600"' in form and "registers this entry" in form
     _press(ready, "entries", "ping_off", **HERE, entry=_id("db", "A", DOWN))
@@ -735,7 +770,6 @@ def test_edit_an_entry(ready: TestClient, dns: Dns) -> None:
 
     given = {"hostname": "db2", "value": "192.0.2.30", "ttl": "60", "ping": "false"}
     body = _press(ready, "entry", "edit_entry", **HERE, entry=old, **given)
-    assert body["href"] == "/plugins/msft_dns/pages/zone?host=dns1&zone=example.lan"
     done = _job(ready, body)
     assert done["ok"], done
     assert dns.orders[-1]["old"] == {"name": "db", "type": "A", "value": DOWN}
@@ -780,22 +814,82 @@ def test_add_and_remove_zones(ready: TestClient, dns: Dns) -> None:
     }
     page = _panel(ready, "zones")
     assert f"{zone}<" in page and "remove_zone" not in page
-    page = _panel(ready, "delete_zone", host="dns1", zone=zone)
-    assert f"This deletes {zone} on dns1" in page and "cannot be undone" in page
-    assert "will sync the deletion to the other DNS servers" in page.split("data-confirm")[0]
-    assert "critical" not in page
+    page = _panel(ready, "zone", host="dns1", zone=zone)
+    assert f"Delete the zone {zone} from dns1" in page and "cannot undo this" in page
+    assert "will sync the deletion to the other DNS servers" in page.split("data-confirm")[1]
+    assert "Ping its A entries" not in page  # a reverse zone has none
+    body = _press(ready, "add_zone", "add_zone", **given)
+    assert body["errors"] == {"domain": "dns1 has this zone already."}
     body = _press(ready, "add_zone", "add_zone", **{**given, "storage": "file"})
-    assert not body["ok"] and "file" not in _panel(ready, "add_zone").lower()
+    assert (
+        not body["ok"] and "file" not in _panel(ready, "add_zone").lower().split("<fieldset>", 1)[1]
+    )
 
     given |= {"domain": "new.lan", "updates": "none"}
     assert _job(ready, _press(ready, "add_zone", "add_zone", **given))["ok"]
     zone = "new.lan"
     assert _press(ready, "zones", "ping_off", host="dns1", zone=zone)["ok"]
     assert _plugin(ready)._off["dns1"].zones == {zone}
-    body = _press(ready, "delete_zone", "remove_zone", host="dns1", zone=zone)
+    body = _press(ready, "zone", "remove_zone", host="dns1", zone=zone)
+    assert body["href"] == "/plugins/msft_dns"
     assert _job(ready, body)["ok"]
     assert zone not in dns.zones and zone not in _panel(ready, "zones")
     assert not _plugin(ready)._off["dns1"].zones
+
+
+def test_edit_a_zone(ready: TestClient, dns: Dns) -> None:
+    form = _drawer(ready, "zone", **HERE)
+    assert '<span class="name">example.lan</span>' in form
+    assert '<option value="domain" selected>' in form and '<option value="secure" selected>' in form
+    same = {**HERE, "storage": "domain", "updates": "secure", "ping": "no"}
+    body = _press(ready, "zone", "edit_zone", **same)  # the ping needs no job
+    assert body["ok"] and body["toast"]["job"] is None and dns.orders == []
+    assert _plugin(ready)._off["dns1"].zones == {"example.lan"}
+    assert 'value="no" data-field="ping" checked' in _drawer(ready, "zone", **HERE)
+
+    body = _press(ready, "zone", "edit_zone", **{**same, "storage": "forest", "ping": "yes"})
+    assert _job(ready, body)["message"] == "Changed the zone example.lan."
+    assert dns.orders[-1] == {"do": "edit_zone", "zone": "example.lan", "scope": "Forest"}
+    assert not _plugin(ready)._off["dns1"].zones
+    row = _row(_panel(ready, "zones"), "example.lan")
+    assert ">Forest<" in row and "Edit example.lan" in row
+    # Someone changed it to what Majakka cannot choose: it stays, unless the user chooses.
+    dns.scopes["example.lan"] = "Custom"
+    _read(ready)
+    assert '<option value="" selected>Custom partition' in _drawer(ready, "zone", **HERE)
+    _job(ready, _press(ready, "zone", "edit_zone", **{**same, "storage": "", "updates": "any"}))
+    assert dns.orders[-1] == {
+        "do": "edit_zone",
+        "zone": "example.lan",
+        "updates": "NonsecureAndSecure",
+    }
+
+
+def test_zones_that_are_not_in_active_directory(ready: TestClient, dns: Dns) -> None:
+    dns.integrated = False
+    _read(ready)
+    form = _drawer(ready, "zone", **HERE)
+    assert 'data-field="storage"' not in form and "Only on this server" in form
+    assert '<option value="secure"' not in form
+    body = _press(ready, "zone", "edit_zone", **HERE, storage="forest", updates="none")
+    assert _job(ready, body)["ok"]
+    assert dns.orders[-1] == {"do": "edit_zone", "zone": "example.lan", "updates": "None"}
+    body = _press(ready, "zone", "edit_zone", **HERE, updates="secure")
+    assert list(body["errors"]) == ["updates"]
+
+
+def test_rings(ready: TestClient, dns: Dns) -> None:
+    def ring(panel: str) -> dict[str, int]:
+        found = re.search(r'data-chart="([^"]*)"', _panel(ready, panel))
+        assert found
+        chart = json.loads(html.unescape(found[1]))
+        if panel == "ping_ring":
+            assert chart["colors"] == ["green", "red"]
+        return dict(zip(chart["labels"], chart["series"][0]["values"], strict=True))
+
+    assert ring("ping_ring") == {"Answers": 1, "No answer": 1}
+    assert ring("types_ring") == {"A": 2, "CNAME": 1, "PTR": 1, "SOA": 1, "TXT": 1}
+    assert ring("zones_ring") == {"example.lan": 5, "2.0.192.in-addr.arpa": 1}
 
 
 def test_only_primary_zones_can_be_changed(ready: TestClient, dns: Dns) -> None:
@@ -804,6 +898,8 @@ def test_only_primary_zones_can_be_changed(ready: TestClient, dns: Dns) -> None:
     page = _entries(ready)
     assert "read-only here" in page and "remove_entries" not in page and "Edit web" not in page
     assert "cannot be added" in _panel(ready, "add_entry", **HERE)
+    form = _drawer(ready, "zone", **HERE)
+    assert 'data-field="storage"' not in form and "on its primary server" in form
     body = _press(ready, "entries", "remove_entries", **HERE, entry=_id("web", "A", UP))
     assert not body["ok"] and dns.orders == []
 
@@ -870,10 +966,10 @@ def test_other_hosts_are_left_alone(ready: TestClient) -> None:
     [
         ("servers", "list", {"host": "t1"}),
         ("servers", "list", {}),
-        ("delete_zone", "remove_zone", {"host": "dns1", "zone": "nope.lan"}),
+        ("zone", "remove_zone", {"host": "dns1", "zone": "nope.lan"}),
         ("zones", "ping_off", {"host": "dns1", "zone": "nope.lan"}),
         ("zones", "ping_off", {}),
-        ("entries", "open", {**HERE, "entry": "x"}),
+        ("zone", "edit_zone", {"host": "dns1", "zone": "nope.lan"}),
         ("entries", "remove_entries", {**HERE, "selected": "nope A 1"}),
         ("entries", "remove_entries", {**HERE, "selected": ""}),
         ("add_entry", "add_entry", {**HERE, "type": "SOA", "value": "x"}),
@@ -1040,9 +1136,7 @@ def test_forms_that_follow_a_choice(ready: TestClient) -> None:
     form = _panel(ready, "add_entry", **HERE)
     assert "field select narrow" in form and "MX: 10 mail" not in form
     assert '"SRV": "priority weight port server"' in html.unescape(form)
-    button, _, after = form.partition("Add entry</button>")
-    assert "Ping it" in after and "Ping it" not in button  # next to the button
-    assert 'data-when="{"type": "A"}"' in html.unescape(after)
+    assert "Ping it" in form and 'data-when="{"type": "A"}"' in html.unescape(form)
 
     kind = InputField(name="type", label="T", type="select", choices={"a": "A", "b": "B"})  # type: ignore[arg-type]
     text = InputField(name="x", label="X", when={"type": "a"}, placeholders={"type": {"b": "?"}})

@@ -1,13 +1,16 @@
-// The page to edit a Links panel: add, move and remove links. See icons.js for their icons.
-(() => {
+// The drawer to edit a Links panel: add, move and remove links. See icons.js for their icons.
+// drawer.js calls this for each drawer that it shows.
+window.majakka.setUpLinks = () => {
   const rows = document.getElementById("link-rows");
-  const list = document.getElementById("icon-list");
+  if (!rows) return;
+  const form = rows.closest("form");
+  const list = form.querySelector(".icon-list");
+  form.extra = () => JSON.stringify([...rows.querySelectorAll("input[name]")].map((el) => el.value.trim()));
   const add = () => {
     rows.append(document.getElementById("link-row").content.cloneNode(true));
     rows.lastElementChild.querySelector("input").focus();
   };
-  // majakka.js runs after this file.
-  document.addEventListener("DOMContentLoaded", () => window.majakka.sortable(rows, "[data-move-link]"));
+  window.majakka.sortable(rows, "[data-move-link]");
   document.getElementById("add-link").addEventListener("click", add);
   rows.addEventListener("click", (e) => {
     const row = e.target.closest(".link-row");
@@ -18,4 +21,4 @@
     if (next) next.querySelector("input").focus();
     else add();
   });
-})();
+};

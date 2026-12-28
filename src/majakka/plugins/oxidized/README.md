@@ -32,7 +32,8 @@ certificate.
 | Backups (page of a node) | All times and statistics of one node |
 | Versions (page of a node) | Each version of its configuration, to show it, or what changed in it |
 | Configuration (page of a version) | That version, or two versions side by side. Choose any two |
-| Settings (page of a node) | Its fields in the list |
+
+The fields of a node in the list are in a drawer on the right: its pencil opens it, and **Add a node** above the table.
 
 - **First backup** is the oldest version that Oxidized kept, and **last change** the newest. Outputs without versions, such as
   `file`, have no first backup.
@@ -70,10 +71,10 @@ Docker host, the list is only shown.
   or an encrypted file, the nodes are shown and can be backed up, but the list is changed there.
 - Only the fields that you change are written, on the line of that node. Comments and other lines stay as they are. The
   file before the last change is next to it, as `router.db.majakka.bak`. It holds the same passwords, with the same permissions.
-- If the file changed since you opened the form, nothing is written.
+- If the file changed since you opened the drawer, nothing is written.
 - If Oxidized leaves out a node, for example because it does not know the model, the job fails and names it.
 
-**Passwords in the file never reach Majakka.** They are replaced on the host before a line is read, and the form only says
+**Passwords in the file never reach Majakka.** They are replaced on the host before a line is read, and the drawer only says
 whether one is set. A new password that you enter goes to the host over SSH and is not stored or logged by Majakka. It is
 part of a command there, so for a moment other users of that host may see it in the list of processes.
 

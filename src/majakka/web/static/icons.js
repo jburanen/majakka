@@ -1,7 +1,8 @@
 // Fields for the name of an icon, with suggestions: every input called "icon" in the element with
-// data-icon-sources, which also has #icon-list. See core/links.py.
-(() => {
-  const root = document.querySelector("[data-icon-sources]");
+// data-icon-sources, which also has .icon-list. See core/links.py.
+// drawer.js calls this for the contents of each drawer.
+window.majakka.setUpIcons = (place) => {
+  const root = place.querySelector("[data-icon-sources]");
   if (!root) return;
   // The prefixes, see ICON_SOURCES in core/links.py: {title, names, icon, mono}.
   const sources = JSON.parse(root.dataset.iconSources);
@@ -86,7 +87,7 @@
       .map(([, i]) => i);
   };
 
-  const list = document.getElementById("icon-list");
+  const list = root.querySelector(".icon-list");
   let current = null; // the field that the list is for
   const close = () => {
     list.hidden = true;
@@ -258,4 +259,5 @@
     e.target.value = "";
     keep(field.querySelector("[name=icon], [data-icon]"), form);
   });
-})();
+};
+window.majakka.setUpIcons(document);

@@ -38,12 +38,18 @@ These are settings of each host, on its page of the plugin: click the name of a 
 
 | Panel | What it does |
 |---|---|
-| Settings | In groups, each with its own Save. **Project storage**: **Folders with compose files**, separated by commas; **Ignore hidden folders**; and **Preferred project folder**, where the projects of the host should be. Majakka looks for projects there too, and can move those that are elsewhere into it, see [Moving a project](#moving-a-project). Saving other folders reads the host again. **CVE scanning**: **Scan images for CVEs** (on at first) lets Majakka run Trivy in a container on the host, and **When to scan** says when, as in crontab, in Majakka's time zone: at first `0 1 * * 0`, Sundays at 01:00. Below a line: when the last scan was, when the next is, and **Scan for CVEs now**. **Syslog**: whether Docker sends the logs of containers to a syslog server, see below |
+| Settings | Where its compose projects are, when images are scanned for CVEs, and where Docker sends the logs of containers. **Scan for CVEs now** starts a scan |
+
+**Edit** opens the settings of the host in a drawer, with one Save:
+
+- **Project storage**: **Folders with compose files**, separated by commas; **Ignore hidden folders**; and **Preferred project folder**, where the projects of the host should be. Majakka looks for projects there too, and can move those that are elsewhere into it, see [Moving a project](#moving-a-project). Saving other folders reads the host again.
+- **CVE scanning**: **Scan images for CVEs** (on at first) lets Majakka run Trivy in a container on the host, and **When to scan** says when, as in crontab, in Majakka's time zone: at first `0 1 * * 0`, Sundays at 01:00.
+- **Syslog**: whether Docker sends the logs of containers to a syslog server, see below. If you choose to restart Docker now, it asks first.
 
 ### Moving a project
 
-The page of a project that is not in the **Preferred project folder** has **Move to**, with the name of the
-new folder, at first the one it has: `/opt/web` becomes `/srv/stacks/web`. Everything in its folder moves along. It needs root or sudo. A project that runs is stopped
+The page of a project that is not in the **Preferred project folder** says so. To move it, edit the project
+and choose the new folder under **Location**. You can give the folder another name: `/opt/web` becomes `/srv/stacks/web`. Everything in its folder moves along. It needs root or sudo. A project that runs is stopped
 (`docker compose down`), and started again in the new folder under the same name, so it keeps its named volumes. One that
 does not run stays stopped.
 
@@ -81,7 +87,7 @@ facility, format and tag. It needs root or sudo. Only `log-driver` and `log-opts
 calls it after its first service, and an info icon after the name says that it should get one.
 Renaming a project writes the new `name:` to the file, and can stop the project and start it again
 under the new name. Docker may run a project under another name (that of its folder, when the file
-had no name): the page of the project shows it as "Runs as", and commands use that name while it runs.
+had no name): commands use that name while it runs.
 
 The plugin starts a project that is not running under the name `docker compose` gives it at the
 host: the `name:` in the file, the `COMPOSE_PROJECT_NAME` of its `.env`, or else its folder. So
@@ -142,18 +148,18 @@ They are only offered on the pages of projects.
 
 | Panel | What it does |
 |---|---|
-| Project Controls | Its buttons in one row below the title: start (`up -d`), restart (`down`, then `up -d`, so that it runs as the file now says), pull and recreate, down, and read it again. Below a line, **Project name**, with **Update** beside it, which writes it to the compose file; the project runs under the new name once it is restarted. Below that, **Project type**: see [Projects that build their images](#projects-that-build-their-images). Projects always start in the background, so that they keep running after the job |
-| Services | Values from the compose file are shown with their variables filled in, here and on the page of a service, with what is written in small grey text next to them. A diagram of the order in which compose starts the services: each box has its step and its name, the services on the left start first, and arrows come from what a service depends on. Boxes are coloured by whether they run. Without dependencies, when all services start together, there is no diagram. Below it, a table of the services as Containers shows containers, without Project: the state of its container as a dot ("Not created" if it has none; for more containers, how many run), its name (a link to the page of the service) with its image below it, as in Containers, Exposed ports, its CVEs under CVEs (Sev, w/Fix, No fix), Mounts, Variables and Restart (hidden at first), the host, and buttons to start or stop, restart, or show the log of its containers. Select rows to start, stop, restart or remove them together. A click on a row, but not on its links or buttons, shows only that service in CVEs and Best practice, and a second click all again. Below the table, the networks, volumes and secrets of the file, each as a count with their names |
+| Project Controls | Its buttons in one row below the title: start (`up -d`), restart (`down`, then `up -d`, so that it runs as the file now says), pull and recreate, down, and read it again. Below a line, its folder and its type: see [Projects that build their images](#projects-that-build-their-images) |
+| Services | Values from the compose file are shown with their variables filled in, with what is written in small grey text next to them. A diagram of the order in which compose starts the services: each box has its step and its name, the services on the left start first, and arrows come from what a service depends on. Boxes are coloured by whether they run. Without dependencies, when all services start together, there is no diagram. Below it, a table of the services as Containers shows containers, without Project: the state of its container as a dot ("Not created" if it has none; for more containers, how many run), its name with its image below it, as in Containers, Exposed ports, its CVEs under CVEs (Sev, w/Fix, No fix), Mounts, Variables and Restart (hidden at first), the host, and buttons to edit it, start or stop, restart, or show the log of its containers. Select rows to start, stop, restart or remove them together. A click on a row, but not on its links or buttons, shows only that service in CVEs and Best practice, and a second click all again. Below the table, the networks, volumes and secrets of the file, each as a count with their names |
 | Compose file | Its path after the title. The compose file in a fixed-width font, as it is, or with **Resolved variables**: with the values of its variables filled in as compose fills them in, from the environment where compose runs and then `.env`, and with its comments and layout. Variables that are not set and have no default stay as they are written, and are named above it. Values of settings whose names look like secrets, and the values of such variables in `.env` and env files, are hidden either way, unless they only name a variable |
 | Running vs compose file | The row with its search and **Show what is the same** is hidden at first: the button with a magnifier in the title bar shows it. What Docker runs next to what the file says, setting by setting: whether the container is there and runs, whether its configuration is that of the file (by compose's own hash), the image, ports, mounts, restart policy and the variables of the file. Only the differences at first: **Show what is the same** shows all. The file side is what `docker compose config` makes of it, with the variables of `.env` filled in |
 | CVEs | With a service chosen in Services, only those of its images. **Fixable**, **No fix** and **All** next to the search choose which CVEs it shows: at first Fixable, those that a newer image fixes (as w/Fix). Each package has its version below it, and the versions that fix its CVEs fold with "N more". A fixable CVE without a fixed version has the newer image that no longer has it there, such as `nginx:1.27.4` or `wordpress:latest`. When it was scanned, and the next scan, are rounded: "3 hours ago", "in 4 days". The CVEs in the images of the project's containers, with their dependencies, as Trivy found them, when they were scanned and when the next scan is: each package with CVEs, the worst first, with the services that have it and what kind of package it is below its name, its version, the versions that fix them, and its CVEs as links, each with its CVSS score or severity. The button with a bug, next to the search, scans the images of the project's containers now |
 | Best practice | Each row has an icon for how much it matters (a warning, advice, or a grey list for a matter of layout, which is not urgent), the service, or the whole file, and below it the whole finding, wrapped to the width of the panel. With a service chosen in Services, only its findings. What could be better, as a warning, advice or a matter of layout: an image without a fixed version, no restart policy, a password written in the file, privileged containers, two services that publish the same port, `links`, the obsolete `version`, unquoted ports, the environment as a list, keys in an unusual order. **Suggest a standard layout** goes to the page below |
-| Variables in .env file | Not on the page at first: add it with the panels of the page. Its search is hidden at first, as in Running vs compose file. The `.env` next to the compose file, and every `env_file` that its services name. Set a variable, which replaces one with that name, or remove one. A file that is not there yet is made when you set the first variable, and only its owner can read it |
+| Variables in .env file | Not on the page at first: add it with the panels of the page. Its search is hidden at first, as in Running vs compose file. The `.env` next to the compose file, and every `env_file` that its services name. Edit the project to change them |
 
 ## Projects that build their images
 
 Some projects use released images from a registry, and others build theirs on the host from a Dockerfile.
-**Project type** in Project Controls says which it is. At first it is **Detect**: a project builds its images
+**Project type**, when you edit the project, says which it is. At first it is **Detect**: a project builds its images
 if a service in its compose file has `build`. Choose **Builds its images** or **Released images** if that is wrong,
 such as when `build` is only in an override file. The choice is kept for the path of the project, and moves with it.
 
@@ -189,17 +195,36 @@ remembers it until Majakka restarts. Images that are built on the host show no v
 Below the table is what could not be checked, such as a private registry. Start asks only if a version changes, or
 if the project builds its images. Workflows and the API do not ask.
 
-## The page of a service
+## Editing a project
 
-| Panel | What it does |
+The pencil of a project, in Compose projects and beside its name on its page, opens a drawer with all of its settings. The
+pencil of a service opens the same drawer with that service chosen.
+
+| Group | What it does |
 |---|---|
-| Service | The image and its tag, the restart policy and the container name. For images on Docker Hub, GitHub (`ghcr.io`, `lscr.io`) and Quay, the tag is a list of those in the registry, newest first, with **Another…** for one that is not in it. For other registries, type the tag |
-| Ports | The ports that the service publishes. Remove one, or add one such as `8080:80` or `127.0.0.1:53:53/udp`. New ports are quoted |
+| Project | Its name, its [type](#projects-that-build-their-images), and its **Location**, if it is not in the preferred project folder: see [Moving a project](#moving-a-project) |
+| Variables in .env | The `.env` next to the compose file, and a group for every `env_file` that its services name. A file that is not there yet is made with its first variable, and only its owner can read it |
+| Service | Choose one, and then its image and tag, restart policy and container name. For images on Docker Hub, GitHub (`ghcr.io`, `lscr.io`) and Quay, the tag is a list of those in the registry, newest first, with **Another…** for one that is not in it. For other registries, type the tag |
+| Ports | Such as `8080:80` or `127.0.0.1:53:53/udp`. New ports are quoted in the file |
 | Mounts | Folders of the host and volumes, as `source:/path/in/container`, with `:ro` for read-only |
 | Environment | The variables in the compose file for this service. Values written as `${NAME}` come from `.env` |
 
-A change is in the file, but not yet in what runs: **up** on the page of the project recreates the
-containers whose configuration changed. Running vs compose file shows which those are.
+- **Save** writes everything at once, for all services. If versions change, it shows them first. What runs does not change
+  yet: **up** recreates the containers whose configuration changed. Running vs compose file shows which those are.
+- **Save and recreate** also does that, and shows first which versions change. With a new name, the containers are removed
+  under the old name and created under the new one. They then get new, empty volumes, as compose names volumes after the
+  project, unless the file gives them a name. The old volumes stay on the host.
+- Values of variables named like a password, a token or a key are not sent to your browser. They stay as they are unless
+  you type a new one.
+- If the files changed on the host since you opened the drawer, nothing is written: open it again.
+
+## Adding a project
+
+**Add Project** makes a folder with a `compose.yaml` on a host, with one service, and a `.env` if you give it variables.
+Without a **Folder**, it goes in the preferred project folder of the host, or else in the first of its folders with
+compose files, in a folder with the name of the project. A folder may exist already, but not with a compose file or a
+`.env`. Named volumes are defined at the top of the file. If compose does not accept the file, nothing is made. **Save and
+start** also starts it.
 
 ## The standard layout
 
@@ -223,12 +248,11 @@ Comments stay. If the file changed after you looked at it, applying is refused: 
 
 ## Changing files
 
-Each change reads the file as it is on the host now, so a change made there in the meantime stays.
-The new file is written next to the old one first, `docker compose config` checks it (with the
-other files of the project, if it has more than one), and only then does it replace the old one.
-The old one is kept next to it as `<name>.majakka-backup`, for the last change only. Changes go to
+A Save writes the new files next to the old ones first. `docker compose config` checks them together, with the other files
+of the project if it has more than one, and only then do they replace the old ones. If it refuses them, none is written.
+The old ones are kept next to them as `<name>.majakka-backup`, for the last change only. Changes go to
 the first file of a project that has more than one, such as an override file. The plugin writes
-files of up to 96 KiB.
+files of up to 96 KiB together.
 
 ## Actions
 
@@ -250,8 +274,8 @@ Most run as jobs, and can be steps in workflows.
 | `docker.logging` | Send the logs of containers to a syslog server, or no longer, in Docker's settings on the host, and optionally restart Docker |
 | `docker.scan` | Run Trivy (`aquasec/trivy`) in a container on the host, with the Docker socket, to find CVEs in the image of each container, the packages of its system and the libraries of its programs. Only where the host's Docker settings allow it. With **Compose file**, only the images of that project's containers. It also runs, for all images, on the host's schedule, and in a job of its own after `docker.pull` (that project's images) or `docker.update` (the whole host) worked |
 
-Changes to files are not jobs: `docker.edit`, `docker.env_set`, `docker.env_remove`,
-and `docker.apply_layout` happen right away. The activity log names the fields
+Changes to files are not jobs: `docker.edit`, `docker.edit_up` and
+`docker.create`, `docker.create_up` and `docker.apply_layout` happen right away. The activity log names the fields
 that were sent, but never their values, which can be secrets.
 
 ## When a host restarts

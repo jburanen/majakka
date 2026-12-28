@@ -1,0 +1,14 @@
+{# The parts that every drawer has. drawer.js puts what a drawer returns in #drawer (base.html).
+   Its form has id="drawer-form": closing asks about changes in that one first. #}
+{% from "_icons.html" import icon, icon_button, plugin_icon with context %}
+{# ``key``: what its width is kept by. ``columns``: how wide it is at first. The caller is the icon. #}
+{% macro head(key, columns, title, name='', subtitle='') %}
+<header class="drawer-head" data-key="{{ key }}" data-columns="{{ columns }}">{{ caller() }}
+  <div><h2 id="drawer-title">{{ title }}{% if name %} <span class="name">{{ name }}</span>{% endif %}</h2>
+    {% if subtitle %}<p>{{ subtitle }}</p>{% endif %}</div>
+  {% call icon_button('x', 'Close (Esc)', look='quiet', type='button') %} data-close{% endcall %}
+</header>
+{% endmacro %}
+{# At the bottom, after Save and other buttons that send the form. #}
+{% macro cancel(text='Cancel') %}<button type="button" class="link" data-close>{{ text }}</button>
+  <span class="muted" data-changes role="status"></span>{% endmacro %}

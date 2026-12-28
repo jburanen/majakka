@@ -1,9 +1,12 @@
-// The workflow editor: drag actions into the workflow, order them, fill them in.
+// The workflow editor, in a drawer: drag actions into the workflow, order them, fill them in.
 // A value entered in one step also fills the same input of later steps, until
 // someone changes it there.
-(() => {
-  const data = JSON.parse(document.getElementById("workflow-data").textContent);
-  const form = document.getElementById("workflow-form");
+// drawer.js calls this for each drawer that it shows.
+window.majakka.setUpWorkflow = () => {
+  const source = document.getElementById("workflow-data");
+  if (!source) return;
+  const data = JSON.parse(source.textContent);
+  const form = document.getElementById("drawer-form");
   const list = document.getElementById("actions");
   const board = document.getElementById("steps");
   const steps = new Map(); // <li> -> step
@@ -169,12 +172,17 @@
   };
 
   // ---------------------------------------------------------------- steps
+  // Of the steps themselves: drawer.js counts what is not saved.
+  const changed = () => {
+    sync();
+    board.dispatchEvent(new Event("change", { bubbles: true }));
+  };
   const move = (li, by) => {
     const other = by < 0 ? li.previousElementSibling : li.nextElementSibling;
     if (!other) return;
     if (by < 0) other.before(li);
     else other.after(li);
-    sync();
+    changed();
   };
   const makeStep = (spec, saved = null) => {
     const li = html("li", "step");
@@ -195,7 +203,7 @@
     const remove = button("×", `Remove ${name}`, () => {
       steps.delete(li);
       li.remove();
-      sync();
+      changed();
     });
     head.append(title, up, down, remove);
     li.append(head);
@@ -241,7 +249,7 @@
     dragged = null;
     marker.remove();
   };
-  const zone = board.closest(".card"); // so that there is room below the last step
+  const zone = board.closest("[data-drop]"); // so that there is room below the last step
   zone.addEventListener("dragover", (e) => {
     if (!dragged) return;
     e.preventDefault();
@@ -262,7 +270,7 @@
     if (marker.isConnected) marker.replaceWith(li);
     else board.append(li);
     endDrag();
-    sync();
+    changed();
   });
   const inOrderElements = () => [...board.children].filter((li) => steps.has(li));
 
@@ -276,7 +284,7 @@
     const add = button("Add", `Add ${spec.name}`, () => {
       const step = makeStep(spec);
       board.append(step);
-      sync();
+      changed();
       step.scrollIntoView({ block: "nearest" });
     });
     li.append(text, add);
@@ -301,8 +309,9 @@
     if (e.key === "Enter") e.preventDefault(); // it would save the workflow
   });
 
-  form.addEventListener("submit", () => {
-    form.elements.steps.value = JSON.stringify(
+  // Also for drawer.js, to see whether something changed.
+  form.extra = () =>
+    JSON.stringify(
       inOrder().map(({ spec, saved, fields, hosts, backup }) => {
         if (!spec) return saved;
         const given = fields.filter((f) => !f.el.hidden && f.get() !== "").map((f) => [f.def.name, f.get()]);
@@ -315,6 +324,8 @@
         };
       }),
     );
+  form.addEventListener("submit", () => {
+    form.elements.steps.value = form.extra();
   });
 
   for (const saved of data.steps) {
@@ -323,4 +334,4 @@
   }
   sync(true);
   filter();
-})();
+};

@@ -400,7 +400,10 @@ ButtonIcon = Literal[
 
 
 class Button(_Strict):
-    action: Id  # one of PanelSpec.actions
+    action: Id | Literal[""] = ""  # one of PanelSpec.actions
+    # In place of an action: opens this one of PluginManifest.drawers. drawer_view() gets ``params``
+    # (since plugin API 9.1). Not in a Form, or with ``confirm``.
+    drawer: Id | None = None
     label: str
     confirm: str = ""  # ask this question first
     danger: bool = False
@@ -425,6 +428,10 @@ class Button(_Strict):
 
     @model_validator(mode="after")
     def _status_of_something(self) -> Button:
+        if bool(self.action) == bool(self.drawer):
+            raise ValueError("a button needs an action, or a drawer to open")
+        if self.drawer and (self.confirm or self.on is not None):
+            raise ValueError("a button that opens a drawer has no question, and is not on or off")
         if self.status and not self.on:
             raise ValueError("the status of a button is for one that is on")
         if self.with_label and not self.icon:
@@ -737,6 +744,8 @@ class Form(_Strict):
         if self.instant and any(f.type is FieldType.FILES for f in self.fields):
             raise ValueError("a form with files is sent with its button")
         for button in [self.button, *self.more]:
+            if button.drawer:
+                raise ValueError("the buttons of a form send it, and open no drawer")
             if {f.name for f in self.fields} & button.params.keys():
                 raise ValueError("a field and a parameter have the same name")
         if self.instant and self.more:
@@ -854,8 +863,15 @@ class Question(_Strict):
 class ActionResult(_Strict):
     """What to tell the user after a button was pressed or a workflow step ran."""
 
+    # Empty: nothing is shown, such as for a button that only opens a page (since plugin API 9.1).
     message: str
     ok: bool = True
+    # False: nothing was changed. The message fades, and is not in the notifications. That is also
+    # so for an action with ActionSpec.reads_only (since plugin API 9.1).
+    changed: bool = True
+    # For drawer_action(), with ok=False: what is wrong, by the name of the field, or of the Rows.
+    # "ports.0" is the first of the rows that were sent. Shown there (since plugin API 9.1).
+    errors: dict[str, str] = Field(default_factory=dict)
     output: str = ""  # longer text, shown with the results of a workflow
     # False: the message fades after a few seconds. True: it stays until dismissed.
     persistent: bool = False
@@ -877,6 +893,8 @@ class ActionResult(_Strict):
     def _stays_here(self) -> ActionResult:
         if self.href and not self.href.startswith("/"):
             raise ValueError("href is for pages of Majakka, and starts with /")
+        if self.errors and self.ok:
+            raise ValueError("errors are for an action that was refused")
         if self.ask and (not self.ok or self.job_id or self.href):
             raise ValueError("a question comes before the action, not with its result")
         return self

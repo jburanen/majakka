@@ -117,7 +117,7 @@ def check_target(text: str) -> str:
 
 
 def check(params: dict[str, str]) -> Spec:
-    """What was entered in the first two steps. Raises ValueError."""
+    """What was entered about a new site. Raises ValueError."""
     domains = check_domains(params.get("domains", ""))
     name = params.get("name", "").strip() or domains[0].removeprefix("*.")
     if not _NAME.fullmatch(name) or ".." in name:

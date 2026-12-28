@@ -166,8 +166,6 @@ h3 { font-size: 1rem; }
 .about { display: flex; align-items: center; gap: .75rem; width: fit-content; margin: .5rem 0 .25rem; padding: 0 .6rem;
   color: var(--muted); font-size: .8rem; text-decoration: none; }
 .about:hover, .about[aria-current] { color: var(--fg); }
-/* The version, and the commit beside it in the same text, on the same baseline. The icon is out of the way of the
-   baseline, so that the label's text is what lines up. */
 .about-version { display: flex; align-items: baseline; gap: .5rem; margin: .5rem 0 .25rem; }
 .about-version .about { align-items: baseline; margin: 0; }
 .about-version .about .icon { align-self: center; }
@@ -193,6 +191,7 @@ main { padding: 1.25rem 1.5rem; }
 .page-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem 1rem;
   min-height: 2.5rem; margin-bottom: 1.25rem; }
 /* A link back, and then the title. */
+.page-title { display: flex; align-items: center; gap: .75rem; }
 .crumbs { display: flex; flex-wrap: wrap; gap: 0 .6rem; }
 .crumbs a { color: var(--muted); text-decoration: none; }
 .crumbs a:hover { color: var(--accent); text-decoration: underline; }
@@ -445,6 +444,8 @@ tbody tr:has(.choose[aria-pressed=true]) { background: var(--hover); box-shadow:
 .link-row .and-or { flex: none; margin: 0 -.4rem; font-size: .8rem; white-space: nowrap; }
 .link-row .and-or .req { color: var(--error); }
 .link-row .field { flex: 1 1 12rem; margin: 0; }
+.link-row .field label, .link-row .field label > span:first-child, .links-head label { display: block; margin-bottom: .25rem; }
+.link-row .field input, .links-head .field input { width: 100%; }
 .link-row > .icon-button { align-self: end; margin-bottom: .35rem; }
 .link-row [data-move-link] { align-self: end; margin: 0 -.35rem .75rem; padding: .15rem; line-height: 0; cursor: grab; touch-action: none; }
 .link-row.dragging { background: var(--hover); outline: 1px solid var(--accent); border-radius: 6px; }
@@ -482,6 +483,7 @@ tbody tr:has(.choose[aria-pressed=true]) { background: var(--hover); box-shadow:
 .widget-link { justify-content: center; align-self: stretch; }
 .widget-link .widget-value { display: inline-flex; align-items: center; gap: .4rem; font-size: 1rem; color: var(--fg); text-decoration: none; white-space: nowrap; }
 .widget-link .widget-value .link-icon { width: 1.5rem; height: 1.5rem; }
+.widget-link .widget-value > .icon { width: .85rem; height: .85rem; color: var(--muted); }
 .widget-link a.widget-value[href]:hover span { text-decoration: underline; }
 .widgets .widget-edit { display: none; position: absolute; top: -.5rem; right: .55rem; padding: .1rem; }
 .widget-edit .icon { width: .9rem; height: .9rem; }
@@ -516,7 +518,9 @@ tbody tr:has(.choose[aria-pressed=true]) { background: var(--hover); box-shadow:
 .block h3 { margin: 0 0 .25rem; }
 .block figcaption { margin-bottom: .5rem; color: var(--muted); }
 .prose { margin: 0; white-space: pre-line; overflow-wrap: anywhere; }
-.prose .status { white-space: pre-line; }
+.prose .status, .drawer-body p.status { white-space: pre-line; }
+.drawer-body p.status { overflow-wrap: anywhere; }
+.drawer-body p.status .icon { flex: none; }
 .block.labelled:has(+ .block.labelled) { margin-bottom: .15rem; }
 .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(8.5rem, 45%), 1fr)); gap: .5rem 1.25rem; }
 .stat { display: flex; flex-direction: column; }
@@ -747,12 +751,9 @@ table.choices tr.source th { text-align: left; padding-top: .75rem; }
 .compact .pick-list label { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 .5rem; margin: 0; padding: .2rem 0; }
 .pick-list .claimed small { color: var(--ok); }
 fieldset .pick-list label { flex-wrap: wrap; align-items: baseline; gap: 0 .5rem; margin: 0; padding: .2rem 0; }
-.builder { display: grid; grid-template-columns: minmax(16rem, 2fr) minmax(0, 3fr); gap: 1.25rem; align-items: start; }
-@media (max-width: 1000px) { .builder { grid-template-columns: minmax(0, 1fr); } }
-.card.compact.full { max-width: none; }
 .builder-filter { display: grid; grid-template-columns: 1fr 1fr; gap: .5rem; margin: .5rem 0; }
 .action-list, .step-list { margin: 0; padding: 0; list-style: none; }
-.action-list { max-height: 60vh; overflow-y: auto; }
+.action-list { max-height: 55vh; overflow-y: auto; }
 .action, .step { margin: 0 0 .5rem; padding: .5rem .7rem; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; }
 .action { display: flex; align-items: center; justify-content: space-between; gap: .75rem; cursor: grab; }
 .action:hover { background: var(--hover); }
@@ -768,7 +769,7 @@ fieldset .pick-list label { flex-wrap: wrap; align-items: baseline; gap: 0 .5rem
 .step .fields { margin-top: .35rem; }
 .drop-marker { align-self: start; width: 100%; height: 3px; margin: 0 0 .5rem; background: var(--accent); border-radius: 2px; }
 .filled:empty { display: none; }
-.compact .filled { color: var(--accent); }
+.step .filled { color: var(--accent); }
 
 /* ---- shared pieces ---- */
 .warn { color: var(--warn); }
@@ -801,6 +802,15 @@ fieldset .pick-list label { flex-wrap: wrap; align-items: baseline; gap: 0 .5rem
 .toast small { display: block; color: var(--muted); }
 .toast button { padding: 0 .4rem; background: none; color: var(--muted); font-size: 1.25rem; line-height: 1.2; }
 .toast button:hover { color: var(--fg); }
+/* The notifications: toasts in a drawer. While it is open, new ones are only there. */
+.notices { display: flex; flex-direction: column; gap: .6rem; margin: 0; padding: 0; list-style: none; }
+.notices .toast { animation: none; }
+.notices:has(li) + .no-notices, #drawer:not(:has([data-notice])) [data-dismiss-all] { display: none; }
+body:has(#drawer.open [data-notices]) > .toasts { display: none; }
+/* Its dot: there are toasts that the user did not dismiss. */
+.bell { position: relative; }
+.bell-dot { position: absolute; top: .3rem; right: .3rem; width: .55rem; height: .55rem; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px var(--bg); }
+.bell-dot[hidden] { display: none; }
 @keyframes toast-in { from { opacity: 0; transform: translateY(.5rem); } }
 .info { border-left: 3px solid var(--accent); padding: .25rem 1rem; margin: 1rem 0; }
 .info dt { color: var(--muted); font-size: .85rem; }
@@ -1100,3 +1110,69 @@ pre { background: var(--bg); padding: .5rem; border-radius: 6px; overflow-x: aut
 .avatar-file, .upload-file { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 table.stored { width: 100%; }
 table.stored td.fit { width: 1%; white-space: nowrap; }
+
+/* ---- drawer: a form that slides in over the page. See _drawer_parts.html and drawer.js. ----
+   Design standard: groups (fieldset) in up to three columns, which go below each other as it gets narrower, and a bar
+   at the bottom with Save on the left and Delete at the right end. */
+.drawer { position: fixed; inset: 0 0 0 auto; z-index: 16; visibility: hidden; width: min(var(--drawer, 32rem), calc(100vw - var(--rail)));
+  background: var(--panel); border-left: 1px solid var(--line); box-shadow: 0 0 1.5rem var(--shadow); transform: translateX(100%);
+  transition: transform .2s ease-in, visibility 0s .2s; }
+.drawer.open { visibility: visible; transform: none; transition: transform .2s ease-out; }
+.drawer:focus-visible { outline: none; }
+.drawer.sizing { user-select: none; }
+.drawer-shade { position: fixed; inset: 0; z-index: 15; background: var(--shadow); opacity: 0; pointer-events: none; transition: opacity .2s; }
+.drawer-shade.open { opacity: .55; pointer-events: auto; }
+.drawer-edge { position: absolute; inset: 0 auto 0 -5px; z-index: 1; width: 10px; margin: 0; padding: 0; border: 0; border-radius: 0; background: none; cursor: ew-resize; touch-action: none; }
+.drawer-edge:hover:enabled, .drawer-edge:focus-visible, .sizing .drawer-edge { background: linear-gradient(90deg, transparent 4px, var(--accent) 4px 6px, transparent 6px); filter: none; outline: none; }
+#drawer-content { display: flex; flex-direction: column; height: 100%; }
+.drawer-head { display: flex; align-items: center; gap: .75rem; padding: .9rem 1.25rem; border-bottom: 1px solid var(--line); }
+.drawer-head > .icon { flex: none; color: var(--muted); }
+.drawer-head > div { flex: 1; min-width: 0; }
+.drawer-head h2 { margin: 0; font-size: 1.2rem; overflow-wrap: anywhere; }
+.drawer-head h2 .name { color: var(--accent); }
+.drawer-head p { margin: 0; color: var(--muted); font-size: .85rem; overflow-wrap: anywhere; }
+.drawer-body { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 1rem 1.25rem; }
+.drawer-body form { max-width: none; }
+/* Until its contents are there. Not in the first moment: most are there at once, and it would flash. */
+.drawer-wait { height: min(16rem, 100%); display: grid; place-items: center; animation: appear .15s .15s both; }
+.drawer-wait::after { content: ""; width: 2.2rem; height: 2.2rem; border: 3px solid var(--info); border-left-color: transparent; border-radius: 50%; animation: spin 1s linear infinite; }
+@keyframes appear { from { opacity: 0; } }
+.drawer-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(20rem, 100%), 1fr)); gap: 0 1.25rem; align-items: start; }
+.drawer-cols > div { min-width: 0; }
+.drawer-cols fieldset, .drawer-cols details.group { min-width: 0; margin: 0 0 1.1rem; }
+.drawer-cols .fields { display: block; }
+/* The steps of a workflow get more room than what they are made of. */
+#drawer-content { container-type: inline-size; }
+@container (min-width: 48rem) { .drawer-cols.builder { grid-template-columns: minmax(18rem, 2fr) minmax(0, 3fr); } }
+.drawer-cols .field { max-width: none; margin: .55rem 0; }
+.drawer-cols .field:not(.bool) > label:not(.toggle) { display: block; }
+.drawer-cols .field label > span { display: block; margin-bottom: .25rem; }
+.drawer-cols .field label > span.req { display: inline; }
+.drawer-cols .field input:not([type=checkbox], [type=radio]), .drawer-cols .field select, .drawer-cols .field textarea { width: 100%; }
+.drawer-cols .help { margin: .2rem 0 0; font-size: .85rem; }
+.drawer-cols fieldset > .hint, .drawer-cols details.group > .hint { margin: 0 0 .5rem; }
+.drawer-cols .field > .segmented { flex-wrap: wrap; }
+.drawer-cols .pick-list { max-height: 18rem; }
+.drawer-cols .weekdays { flex-wrap: wrap; }
+.drawer-cols .location-map { margin-top: .5rem; }
+.drawer-cols code { overflow-wrap: anywhere; }
+.drawer-cols .fact { display: flex; gap: 1rem; margin: .3rem 0; }
+.drawer-cols .fact > span { min-width: 0; overflow-wrap: anywhere; }
+.drawer-cols .fact > span:first-child { flex: 0 0 7.5rem; color: var(--muted); }
+.drawer-said { margin: 0; padding: .6rem 1.25rem; border-top: 1px solid var(--line); color: var(--error); overflow-wrap: anywhere; }
+.drawer-foot { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem .9rem; padding: .75rem 1.25rem; border-top: 1px solid var(--line); }
+.drawer-foot .end { margin-left: auto; }
+.rows { display: grid; gap: .4rem; }
+.rows > div { display: flex; align-items: center; gap: .4rem; }
+.rows > div > input { flex: 1; min-width: 0; }
+.rows > div > input:first-child:nth-last-child(3) { flex: 0 1 40%; }
+.rows:empty::before { content: attr(data-none); color: var(--muted); font-size: .9rem; }
+.add-row { margin-top: .5rem; padding: .3rem .65rem; }
+.wrong { border-color: var(--error); }
+.wrong-text { margin: .2rem 0 0; color: var(--error); font-size: .85rem; }
+tbody tr.in-drawer, tbody tr.in-drawer:hover { background: var(--hover); box-shadow: inset 3px 0 0 var(--accent); }
+@media (max-width: 800px) {
+  .drawer { width: 100%; }
+  .drawer-edge { display: none; }
+}
+@media (prefers-reduced-motion: reduce) { .drawer, .drawer.open, .drawer-shade { transition: none; } }

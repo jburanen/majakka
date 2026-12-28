@@ -28,6 +28,11 @@ _REFERENCE = re.compile(r"""^["']?\$\{?[A-Za-z_][A-Za-z0-9_]*(?:[:?+-][^}]*)?\}?
 HIDDEN = "••••••••"
 
 
+def is_reference(value: str) -> bool:
+    """It only names a variable, such as ${DB_PASSWORD}."""
+    return bool(_REFERENCE.match(value.strip()))
+
+
 def mask_secrets(text: str, values: Iterable[str] = ()) -> str:
     """A file to show on a page: the values of settings whose names look like secrets hidden,
     unless they only name a variable, and anywhere else these ``values``, such as of secret

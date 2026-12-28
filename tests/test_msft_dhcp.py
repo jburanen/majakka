@@ -8,12 +8,13 @@ import html
 import json
 import re
 from typing import Any
+from urllib.parse import urlencode
 
 import pytest
 from fastapi.testclient import TestClient
 from httpx import Response
 
-from conftest import csrf_from
+from conftest import csrf_from, drawer_get
 from majakka.core.inventory import HostSpec
 from majakka.core.plugins import PluginTier
 from majakka.core.runtime import Runtime
@@ -207,6 +208,15 @@ def _ping(client: TestClient) -> None:
     _call(client, _plugin(client)._ping_once)
 
 
+DRAWERS = ("add_scope", "scope", "server_option", "add_reservation", "address")
+
+
+def _drawer(client: TestClient, drawer: str, status: int = 200, **view: str) -> str:
+    r = drawer_get(client, f"/drawers/msft_dhcp/{drawer}?{urlencode(view)}")
+    assert r.status_code == status, r.text
+    return r.text
+
+
 def _panel(client: TestClient, panel: str, **view: str) -> str:
     r = client.get(f"/dashboard/panels/msft_dhcp/{panel}", params=view)
     assert r.status_code == 200 and "could not be loaded" not in r.text, r.text
@@ -246,9 +256,13 @@ def _powers(row: str) -> list[tuple[str, str]]:
 
 def _press(client: TestClient, panel: str, action: str, /, **params: str) -> Any:
     data = {"csrf": csrf_from(client, "/hosts"), "params": json.dumps(params)}
-    r: Response = client.post(f"/dashboard/panels/msft_dhcp/{panel}/actions/{action}", data=data)
+    kind = "drawers" if panel in DRAWERS else "dashboard/panels"
+    r: Response = client.post(f"/{kind}/msft_dhcp/{panel}/actions/{action}", data=data)
     assert r.status_code == 200, r.text
-    return r.json()
+    body = r.json()
+    if "message" in body:  # a drawer that stays open says it itself
+        body["toast"] = {"message": body["message"] or " ".join(body["errors"].values())}
+    return body
 
 
 def _job(client: TestClient, body: dict[str, Any]) -> dict[str, Any]:
@@ -288,7 +302,7 @@ def test_scopes(ready: TestClient) -> None:
     assert _powers(_row(page, "198.51.100.0/24"))[0] == ("off", "Activate 198.51.100.0")
     assert "Scopes on dhcp1" in page
     assert '<span style="width: 30.0%"></span>' in _row(page, f"{LAB}/24")  # the bar of 3 of 10
-    assert "Edit" not in page and "198.51.100.1" in guests  # the router
+    assert "198.51.100.1" in guests  # the router
     head = " ".join(re.findall(r"<th[^>]*>(.*?)</th>", page, re.DOTALL))
     assert "DNS servers" in head and "Lease" in head and "Description" in head
     places = dict(re.findall(r'data-column="([^"]+)" data-place="(\d+)"', page))
@@ -329,19 +343,21 @@ def test_addresses(ready: TestClient) -> None:
 
 
 def test_the_panels_of_the_pages(ready: TestClient) -> None:
-    for address, wanted in (
-        ("", ["servers", "options", "add_scope", "scopes"]),
+    for address, wanted, button in (
+        ("", ["servers", "options", "scopes"], "Add Scope"),
         (
             f"/pages/scope?host=dhcp1&scope={LAB}",
-            ["scope_servers", "scope_options", "delete_scope", "addresses", "add_reservation"],
+            ["scope_servers", "scope_options", "addresses"],
+            "Add Reservation",
         ),
-        (f"/pages/edit_scope?host=dhcp1&scope={LAB}", ["edit_scope"]),
-        (f"/pages/address?host=dhcp1&scope={LAB}&address={UP}", ["address"]),
     ):
         page = ready.get(f"/plugins/msft_dhcp{address}")
-        assert page.status_code == 200
+        assert page.status_code == 200 and button in page.text
         shown = page.text.split('id="dashboard"')[1]
         assert re.findall(r'data-panel="msft_dhcp/(\w+)"', shown) == wanted
+    # What was a page is a drawer.
+    for page_id in ("edit_scope", "address", "server_option"):
+        assert ready.get(f"/plugins/msft_dhcp/pages/{page_id}").status_code == 404
 
 
 def test_readers_change_nothing(reader_client: TestClient, dhcp: Dhcp) -> None:
@@ -352,9 +368,11 @@ def test_readers_change_nothing(reader_client: TestClient, dhcp: Dhcp) -> None:
 
     _call(reader_client, add)
     _read(reader_client)
-    for panel in ("scopes", "addresses", "add_reservation", "edit_scope", "delete_scope"):
+    for panel in ("scopes", "addresses", "options"):
         page = _panel(reader_client, panel, **HERE)
-        assert "data-action" not in page and "<form" not in page
+        assert "data-action" not in page and "<form" not in page and "%2Fdrawers%2F" not in page
+    for drawer in DRAWERS:
+        _drawer(reader_client, drawer, 403, **HERE)
     data = {"csrf": csrf_from(reader_client, "/hosts"), "params": json.dumps(HERE)}
     url = "/dashboard/panels/msft_dhcp/scopes/actions/disable_scope"
     assert reader_client.post(url, data=data).status_code == 403
@@ -441,17 +459,17 @@ def test_add_a_scope(ready: TestClient, dhcp: Dhcp) -> None:
 
 
 def test_edit_a_scope(ready: TestClient, dhcp: Dhcp) -> None:
-    body = _press(ready, "scope_servers", "open", **HERE)
-    assert body["href"] == f"/plugins/msft_dhcp/pages/edit_scope?host=dhcp1&scope={LAB}"
-    form = _panel(ready, "edit_scope", **HERE)
+    link = f"scope%3Fhost%3Ddhcp1%26scope%3D{LAB}"
+    assert link in _panel(ready, "scope_servers", **HERE) and link in _panel(ready, "scopes")
+    form = _drawer(ready, "scope", **HERE)
     assert 'value="8d"' in form and 'value="192.0.2.1"' in form
     given = {**NEW, "first": "192.0.2.10", "last": "192.0.2.50", "router": ""}
     given["excluded"] = "192.0.2.41 - 192.0.2.50"
-    body = _press(ready, "edit_scope", "edit_scope", **HERE, **given)
-    assert _job(ready, body)["ok"] and "/pages/scope?" in body["href"]
+    body = _press(ready, "scope", "edit_scope", **HERE, **given)
+    assert _job(ready, body)["ok"] and body["href"] is None
     changed = dhcp.scopes[LAB]
     assert (changed["name"], changed["last"], changed["router"]) == ("New", "192.0.2.50", [])
-    assert 'value="192.0.2.41 - 192.0.2.50"' in _panel(ready, "edit_scope", **HERE)
+    assert 'value="192.0.2.41 - 192.0.2.50"' in _drawer(ready, "scope", **HERE)
     assert "of 31" in _text(_row(_panel(ready, "scopes"), f"{LAB}/24"))
 
 
@@ -461,17 +479,16 @@ def test_activate_and_delete_a_scope(ready: TestClient, dhcp: Dhcp) -> None:
     assert _job(ready, _press(ready, "scopes", "enable_scope", **HERE))["ok"]
     assert dhcp.scopes[LAB]["active"]
     _press(ready, "addresses", "ping_off", **HERE, address=DOWN)
-    assert "2 leases and 2 reservations" in _panel(ready, "delete_scope", **HERE)
-    body = _press(ready, "delete_scope", "remove_scope", **HERE)
+    assert "2 leases and 2 reservations" in _drawer(ready, "scope", **HERE)
+    body = _press(ready, "scope", "remove_scope", **HERE)
     assert _job(ready, body)["ok"] and body["href"] == "/plugins/msft_dhcp"
     assert LAB not in dhcp.scopes and "There is no scope" in _addresses(ready)
     assert _plugin(ready)._off["dhcp1"].addresses == set()
 
 
 def test_reserve_a_lease(ready: TestClient, dhcp: Dhcp) -> None:
-    body = _press(ready, "addresses", "open", **HERE, address=DOWN)
-    assert body["href"].endswith(f"address={DOWN}")
-    form = _panel(ready, "address", **HERE, address=DOWN)
+    assert f"address%3D{DOWN}" in _row(_addresses(ready), DOWN)
+    form = _drawer(ready, "address", **HERE, address=DOWN)
     assert 'value="laptop"' in form and f'value="{MAC}2"' in form and "Reserve" in form
     given = {"address": DOWN, "client": MAC + "2", "hostname": "laptop", "was": DOWN}
     body = _press(ready, "address", "add_reservation", **HERE, **given)
@@ -485,7 +502,7 @@ def test_edit_a_reservation(ready: TestClient, dhcp: Dhcp) -> None:
     body = _press(
         ready, "address", "edit_reservation", **HERE, **given, was=UP, address="192.0.2.20"
     )
-    assert _job(ready, body)["ok"]
+    assert body["href"] is None and _job(ready, body)["ok"]
     assert dhcp.scopes[LAB]["addresses"][-1] == _address(
         "192.0.2.20", MAC + "a", "web", "InactiveReservation", description="Rack 1"
     )
@@ -564,7 +581,8 @@ def test_changes_go_to_both_partners(ready: TestClient, two: tuple[Dhcp, Dhcp]) 
     page = _addresses(ready)
     assert "in failover with dhcp2. Changes are made on both servers." in page
     assert "copy_scope" not in page  # they are the same
-    assert "Add a reservation on dhcp1 and dhcp2" in _panel(ready, "add_reservation", **HERE)
+    assert "on dhcp1 and dhcp2" in _drawer(ready, "add_reservation", **HERE)
+    assert "Delete scope" not in _drawer(ready, "scope", **HERE)  # Windows would refuse
     assert "on dhcp1 and dhcp2?" in _panel(ready, "scopes")
     settings = {**NEW, "first": "192.0.2.10", "last": "192.0.2.50", "excluded": "192.0.2.20"}
     for panel, action, params in (
@@ -572,7 +590,7 @@ def test_changes_go_to_both_partners(ready: TestClient, two: tuple[Dhcp, Dhcp]) 
         ("address", "edit_reservation", {**RESERVATION, "hostname": "x", "was": UP}),
         ("addresses", "remove_addresses", {"address": DOWN}),
         ("scopes", "disable_scope", {}),
-        ("edit_scope", "edit_scope", settings),
+        ("scope", "edit_scope", settings),
     ):
         if action == "edit_reservation":
             params = params | {"address": "192.0.2.31", "client": MAC + "8"}
@@ -704,8 +722,7 @@ SCOPE = {**NEW, "network": "203.0.113.0/24"}
         ("servers", "list", {}),
         ("scopes", "disable_scope", {"host": "dhcp1", "scope": "203.0.113.0"}),
         ("scopes", "ping_off", {}),
-        ("delete_scope", "remove_scope", {"host": "dhcp1"}),
-        ("addresses", "open", {**HERE, "address": "x"}),
+        ("scope", "remove_scope", {"host": "dhcp1"}),
         ("addresses", "ping_off", {**HERE, "address": IDLE}),
         ("addresses", "remove_addresses", {**HERE, "selected": "192.0.2.99"}),
         ("addresses", "remove_addresses", {**HERE, "selected": ""}),
@@ -719,7 +736,7 @@ SCOPE = {**NEW, "network": "203.0.113.0/24"}
         ("add_scope", "add_scope", {"host": "dhcp1", **SCOPE, "first": "203.0.113.100"}),
         ("add_scope", "add_scope", {"host": "dhcp1", **SCOPE, "router": "gateway"}),
         ("add_scope", "add_scope", {"host": "dhcp1", **SCOPE, "excluded": "203.0.113.1"}),
-        ("edit_scope", "edit_scope", {**HERE, **NEW}),  # another network
+        ("scope", "edit_scope", {**HERE, **NEW}),  # another network
         ("addresses", "copy_scope", HERE),  # not in failover
     ],
 )
@@ -730,6 +747,19 @@ def test_what_a_browser_sends_is_checked(
     assert not body["ok"] and body["toast"]["message"], body
     assert "didn't work" not in body["toast"]["message"]  # not a crash
     assert dhcp.orders == []
+
+
+def test_what_is_wrong_is_said_at_the_field(ready: TestClient) -> None:
+    for drawer, action, given, field in (
+        ("add_scope", "add_scope", {**SCOPE, "network": "203.0.113.0"}, "network"),
+        ("add_scope", "add_scope", {**SCOPE, "last": "x"}, "last"),
+        ("add_scope", "add_scope", {**SCOPE, "last": "203.0.113.40"}, "first"),
+        ("add_scope", "add_scope", {**SCOPE, "lease_time": "x"}, "lease_time"),
+        ("add_reservation", "add_reservation", {**RESERVATION, "client": "nas"}, "client"),
+        ("add_reservation", "add_reservation", {**RESERVATION, "hostname": ""}, "hostname"),
+        ("server_option", "server_option", {"option": "dns", "dns": "nope"}, "dns"),
+    ):
+        assert field in _press(ready, drawer, action, **{**HERE, **given})["errors"], given
 
 
 def test_lease_times() -> None:
@@ -818,11 +848,9 @@ def test_search_lists() -> None:
 
 
 def test_change_a_server_option(ready: TestClient, dhcp: Dhcp) -> None:
-    body = _press(ready, "options", "open", host="dhcp1", option="search")
-    assert body["href"] == "/plugins/msft_dhcp/pages/server_option?host=dhcp1&option=search"
     assert "Change DNS servers (6) on dhcp1" in _panel(ready, "options")
-    form = _panel(ready, "server_option", host="dhcp1", option="dns")
-    assert 'value="192.0.2.53"' in form and "DNS servers (6) on dhcp1" in form
+    form = _drawer(ready, "server_option", host="dhcp1", option="dns")
+    assert 'value="192.0.2.53"' in form and "DNS servers (6)" in form and "On dhcp1" in form
     body = _press(
         ready,
         "server_option",
@@ -831,7 +859,7 @@ def test_change_a_server_option(ready: TestClient, dhcp: Dhcp) -> None:
         option="search",
         search="a.example.lan b.example.lan",
     )
-    assert body["href"] == "/plugins/msft_dhcp"
+    assert body["href"] is None
     _job(ready, body)
     assert dhcp.options["search"] == ["a.example.lan", "b.example.lan"]
     assert "a.example.lan, b.example.lan" in _panel(ready, "options")
@@ -839,4 +867,4 @@ def test_change_a_server_option(ready: TestClient, dhcp: Dhcp) -> None:
     wrong = _press(ready, "server_option", "server_option", host="dhcp1", option="dns", dns="nope")
     assert not wrong["ok"] and "nope" in json.dumps(wrong)
     assert not _press(ready, "server_option", "server_option", host="dhcp1", option="router")["ok"]
-    assert "no such option" in _panel(ready, "server_option", host="dhcp1", option="router")
+    assert "no such option" in _drawer(ready, "server_option", 404, host="dhcp1", option="router")

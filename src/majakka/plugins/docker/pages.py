@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime
 from typing import Any
 from urllib.parse import quote, urlencode
@@ -17,11 +17,12 @@ from majakka.core.plugins import (
     Diagram,
     Diff,
     Divider,
+    DrawerContent,
+    DrawerGroup,
     Edge,
+    Fields,
     FieldType,
     Filters,
-    Form,
-    Group,
     InputField,
     Link,
     Links,
@@ -36,10 +37,11 @@ from majakka.core.plugins import (
     chosen_keys,
 )
 
-from . import daemon, relocate
+from . import daemon, edit, relocate
 from .changes import Changes
 from .compose import RESTART, split_image
 from .cves import HostScan, ImageScan, Severity, Vulnerability
+from .edit import DOTENV
 from .envfile import EnvFile, interpolate, is_secret, mask_secrets, masked
 from .lint import Finding, Level
 from .state import (
@@ -53,8 +55,6 @@ from .state import (
     differences,
 )
 
-OTHER = "_other"  # the choice of a tag that is not in the list
-DOTENV = ".env"
 Known = Sequence[tuple[Host, HostState | None]]
 Row = list[Cell | Button | Links | str | int]
 Scans = dict[str, HostScan]  # by host id
@@ -79,10 +79,6 @@ def project_href(host: Host, project: Project) -> str:
     return _page("project", host=host.id, path=project.path, project=project.title)
 
 
-def service_href(host: Host, project: Project, service: str) -> str:
-    return _page("service", host=host.id, path=project.path, service=service)
-
-
 def layout_href(host: Host, project: Project) -> str:
     return _page("layout", host=host.id, path=project.path, project=project.title)
 
@@ -96,12 +92,59 @@ def _host(host: Host) -> Cell:
     return Cell(text=host.name, href=host_href(host))
 
 
-def _save(host: Host) -> Button:
-    return Button(action="host_settings", label="Save", params={"host": host.id})
+def host_panel(
+    host: Host,
+    settings: HostSettings,
+    now: daemon.Logging | None,
+    scanned: str = "",
+    next_scan: str = "",
+) -> PanelContent:
+    """What was chosen for a host. The drawer "host" changes it."""
+    where = {"host": host.id}
+    folders = settings.folders or "Only where Docker knows of projects"
+    blocks: list[Block] = [
+        Text(label="Compose files", text=folders),
+        Text(label="Preferred folder", text=settings.preferred or "None"),
+    ]
+    if settings.scan:
+        about = f"Last: {scanned or 'never'}." + (f" Next: {next_scan}." if next_scan else "")
+    else:
+        about = "Off"
+    blocks.append(Text(label="CVE scans", text=about))
+    buttons = [Button(drawer="host", label="Edit", outline=True, params=where)]
+    if now is None:
+        blocks.append(Text(label="Container logs", text="Not known yet"))
+        buttons.append(Button(action="read", label="Read now"))
+    elif now.blocked:
+        blocks.append(Text(label="Container logs", text=now.blocked, status=WARNING))
+    else:
+        to = now.driver or "Not known"
+        if now.file_driver == daemon.SYSLOG:
+            to = f"To {now.server} ({daemon.PROTOCOLS.get(now.protocol, now.protocol)})"
+        blocks.append(Text(label="Container logs", text=to))
+        if now.pending:
+            blocks.append(Text(text=_pending(now), status=WARNING))
+    if settings.scan:
+        buttons.append(
+            Button(
+                action="scan",
+                label="Scan for CVEs now",
+                params=where,
+                confirm=f"Scan the images on {host.name} for CVEs now? The first scan "
+                "pulls Trivy and its database, and can take a few minutes.",
+            )
+        )
+    return PanelContent(blocks=[*blocks, Buttons(items=buttons)])
 
 
-def host_storage(host: Host, settings: HostSettings) -> Group:
-    fields = [
+def _pending(now: daemon.Logging) -> str:
+    return f"Docker has not restarted since the change: it still uses {now.driver}."
+
+
+def host_drawer(
+    host: Host, settings: HostSettings, now: daemon.Logging | None, runs_majakka: bool, zone: str
+) -> DrawerContent:
+    storage = [
         InputField(
             name="folders",
             label="Folders with compose files",
@@ -126,20 +169,10 @@ def host_storage(host: Host, settings: HostSettings) -> Group:
             placeholder="/opt/stacks",
             max_length=500,
             help="Where the projects of this host should be. Majakka looks for projects here too, "
-            "and the page of a project that is elsewhere has a button to move it here.",
+            "and a project that is elsewhere can be moved here from its drawer.",
         ),
     ]
-    return Group(
-        title="Project storage",
-        hint="Where the compose projects of this host are.",
-        blocks=[Form(fields=fields, button=_save(host))],
-    )
-
-
-def host_scans(
-    host: Host, settings: HostSettings, zone: str = "UTC", scanned: str = "", next_scan: str = ""
-) -> Group:
-    fields = [
+    scans = [
         InputField(
             name="scan",
             label="Scan images for CVEs",
@@ -160,30 +193,24 @@ def host_scans(
             f"{zone}. 0 1 * * 0 is Sundays at 01:00.",
         ),
     ]
-    blocks: list[Text | Stats | Buttons | Form | Divider] = [
-        Form(fields=fields, button=_save(host))
-    ]
-    if settings.scan:
-        about = f"Last scan: {scanned or 'never'}." + (f" Next: {next_scan}." if next_scan else "")
-        blocks += [
-            Divider(),
-            Text(text=about, hint=True),
-            Buttons(
-                items=[
-                    Button(
-                        action="scan",
-                        label="Scan for CVEs now",
-                        params={"host": host.id},
-                        confirm=f"Scan the images on {host.name} for CVEs now? The first scan "
-                        "pulls Trivy and its database, and can take a few minutes.",
-                    )
-                ]
-            ),
-        ]
-    return Group(
-        title="CVE scanning",
-        hint="Look for known vulnerabilities in the images of the containers.",
-        blocks=blocks,
+    return DrawerContent(
+        name=host.name,
+        columns=[
+            [
+                DrawerGroup(
+                    title="Project storage",
+                    hint="Where the compose projects of this host are.",
+                    parts=[Fields(fields=storage)],
+                ),
+                DrawerGroup(
+                    title="CVE scanning",
+                    hint="Look for known vulnerabilities in the images of the containers.",
+                    parts=[Fields(fields=scans)],
+                ),
+            ],
+            [_logging_group(now, runs_majakka)],
+        ],
+        save=Button(action="host_settings", label="Save", params={"host": host.id}),
     )
 
 
@@ -262,51 +289,54 @@ def logging_fields(now: daemon.Logging) -> list[InputField]:
     ]
 
 
-def host_logging(host: Host, now: daemon.Logging | None, runs_majakka: bool) -> Group:
+def _logging_group(now: daemon.Logging | None, runs_majakka: bool) -> DrawerGroup:
     about = (
         "Docker itself can send what containers write to a syslog server. This changes "
         f"{daemon.PATH} on the host. It applies once Docker restarts, and only to containers "
         "created after that: restart a project here to create its containers again."
     )
-    blocks: list[Text | Buttons | Form] = []
-
-    def group(*last: Text | Buttons | Form) -> Group:
-        return Group(title="Syslog", hint=about, blocks=[*blocks, *last])
-
+    parts: list[Any] = []
     if now is None:
-        read = Button(action="read", label="Read now")
-        return group(
-            Text(text="What Docker on this host does now is not known yet.", hint=True),
-            Buttons(items=[read]),
-        )
-    if now.blocked:
-        return group(Text(text=now.blocked, status=WARNING))
-    if now.pending:
-        text = f"Docker has not restarted since the change: it still uses {now.driver}."
-        blocks.append(Text(text=text, status=WARNING))
-    elif now.driver:
-        blocks.append(Text(text=f"Log driver in use: {now.driver}.", hint=True))
-    if not now.known:
-        text = f"{daemon.PATH} can only be read with sudo, so the form does not show what it says."
-        blocks.append(Text(text=text, hint=True))
-    fields = logging_fields(now)
-    if runs_majakka:
-        fields = [f for f in fields if f.name != "restart"]
-        text = (
-            "Majakka runs in Docker on this host, so it cannot restart Docker here. After saving, "
-            "do it on the host: sudo systemctl restart docker"
-        )
-        blocks.append(Text(text=text, hint=True))
+        text = "What Docker on this host does now is not known yet. Read Docker first."
+        parts.append(Text(text=text, hint=True))
+    elif now.blocked:
+        parts.append(Text(text=now.blocked, status=WARNING))
+    else:
+        if now.pending:
+            parts.append(Text(text=_pending(now), status=WARNING))
+        elif now.driver:
+            parts.append(Text(text=f"Log driver in use: {now.driver}.", hint=True))
+        if not now.known:
+            text = f"{daemon.PATH} can only be read with sudo, so what it says is not shown here."
+            parts.append(Text(text=text, hint=True))
+        fields = logging_fields(now)
+        if runs_majakka:
+            fields = [f for f in fields if f.name != "restart"]
+            text = (
+                "Majakka runs in Docker on this host, so it cannot restart Docker here. After "
+                "saving, do it on the host: sudo systemctl restart docker"
+            )
+            parts.append(Text(text=text, hint=True))
+        parts.append(Fields(fields=fields))
+    return DrawerGroup(title="Syslog", hint=about, parts=parts)
+
+
+def logging_changed(now: daemon.Logging, given: Mapping[str, str]) -> bool:
+    """Whether what the user sent is another place for the logs than there is now."""
+    names = ["logs"]
+    if given.get("logs") == daemon.SYSLOG:
+        names += ["protocol", "server", "port", "facility", "format", "tag"]
+    was = {f.name: str(f.default if f.default is not None else "") for f in logging_fields(now)}
+    return any(given.get(n, was[n]).strip() != was[n] for n in names)
+
+
+def logging_question(host: Host, now: daemon.Logging) -> Question:
     stops = (
         "Containers go on while it does (live restore)."
         if now.live_restore
         else "That stops every container on the host. Only those with a restart policy start again."
     )
-    confirm = f"Change where Docker on {host.name} sends container logs?" + (
-        "" if runs_majakka else f" If you chose to restart Docker now: {stops}"
-    )
-    button = Button(action="logging", label="Save", params={"host": host.id}, confirm=confirm)
-    return group(Form(fields=fields, button=button))
+    return Question(text=f"Save, and restart Docker on {host.name}? {stops}")
 
 
 def no_hosts() -> PanelContent:
@@ -831,6 +861,17 @@ def project_key(host: Host, project: Project) -> str:
 START = "Start (docker compose up -d)"
 
 
+def _pencil(host: Host, project: Project, service: str = "") -> Button:
+    """Opens the drawer to edit a project, with this service chosen."""
+    more = {"service": service} if service else {}
+    return Button(
+        drawer="project",
+        label=f"Edit {service or project.title}",
+        icon="pencil",
+        params=edit.params_of(host, project) | more,
+    )
+
+
 def _in_file_order(project: Project, names: set[str]) -> list[str]:
     ordered = [s for s in project.services if s in names]
     return ordered + sorted(names - set(ordered))  # no longer in the file
@@ -910,6 +951,7 @@ def projects(
                     *fix_cells(_project_scans(state, p, scans.get(host.id))),
                     # The path of its folder, below the host and the buttons.
                     Cell(text=host.name, href=host_href(host), below=p.directory[:300]),
+                    _pencil(host, p) if not p.error else "",
                     Button(
                         action="down" if running else "up",
                         label="Stop and remove the containers (down)" if running else START,
@@ -928,7 +970,7 @@ def projects(
         Table(
             columns=[
                 *("Project", "State", "Svcs", "Nets", "Vols", SEV, WITH_FIX, NO_FIX),
-                *("Host", "", "", "", ""),
+                *("Host", "", "", "", "", ""),
             ],
             fixed=["State", "Svcs", "Nets", "Vols", SEV, WITH_FIX, NO_FIX, "Host"],
             groups={"CVEs": [SEV, WITH_FIX, NO_FIX]},
@@ -1020,7 +1062,7 @@ def question(
         columns=("Service", "Version"),
         changes=changes,
         note=" ".join(notes),
-        options=[force] if built and action != "relocate" else [],
+        options=[force] if built and action in ("up", "restart", "pull") else [],
     )
 
 
@@ -1028,8 +1070,8 @@ def question(
 def summary(
     host: Host, project: Project, view: ProjectView, state: HostState, move_to: str = ""
 ) -> PanelContent:
-    """Its buttons in a row, and its name. ``move_to``: the folder it should be in, if it is not.
-    How much of it runs, and its CVEs, are widgets in the title bar of the page."""
+    """Its buttons in a row, and what kind of project it is. ``move_to``: the folder it should
+    be in, if it is not. How much of it runs, and its CVEs, are widgets in the title bar."""
     params = {"host": host.id, "path": project.path}
     buttons = [
         Button(
@@ -1063,79 +1105,28 @@ def summary(
         blocks.append(Text(text=view.error, status=CRITICAL))
     if view.config_error:
         blocks.append(Text(text=f"docker compose config: {view.config_error}", status=WARNING))
-    blocks.append(Divider())
-    if view.compose:
-        # The name, with Update beside it.
+    kinds = {BUILD: "Builds its images", RELEASE: "Released images"}
+    kind = kinds.get(project.kind) or kinds[BUILD if project.builds else RELEASE]
+    blocks += [
+        Divider(),
+        Text(label="Folder", text=project.directory),
+        Text(label="Type", text=kind + ("" if project.kind else " (detected)")),
+    ]
+    if view.compose and not project.named:
         blocks.append(
-            Form(
-                inline=True,
-                fields=[
-                    InputField(
-                        name="name",
-                        label="Project name",
-                        default=project.name,
-                        max_length=63,
-                        required=True,
-                    )
-                ],
-                button=Button(
-                    action="rename",
-                    label="Update",
-                    primary=True,
-                    params={**params, "recreate": "false"},
-                ),
+            Text(
+                text="It has no name in its compose file yet: edit the project to set one.",
+                hint=True,
             )
         )
-        if not project.named:  # below, so that the button stays beside the field
-            blocks.append(
-                Text(text="Set a project name - it will be added to the compose file.", hint=True)
-            )
-    found = "builds its images" if project.builds else "released images"
-    blocks.append(
-        Form(
-            instant=True,
-            fields=[
-                InputField(
-                    name="type",
-                    label="Project type",
-                    type=FieldType.SELECT,
-                    choices={
-                        "": f"Detect ({found})",
-                        BUILD: "Builds its images",
-                        RELEASE: "Released images",
-                    },
-                    default=project.kind,
-                    narrow=True,
-                    help="One that builds its images always starts with --build, and asks whether "
-                    "to force recreate. Detect looks for build in the compose file.",
-                )
-            ],
-            button=Button(action="project_type", label="Save", params=params),
-        )
-    )
     if move_to:
-        into, _, folder = move_to.rpartition("/")
-        blocks += [
-            Divider(),
-            Form(
-                inline=True,
-                fields=[
-                    InputField(
-                        name="folder",
-                        label=f"Move to {into}/",
-                        default=folder,
-                        max_length=255,
-                        required=True,
-                    )
-                ],
-                button=Button(
-                    action="relocate",
-                    label="Move",
-                    primary=True,
-                    params=params,
-                ),
-            ),
-        ]
+        into = move_to.rpartition("/")[0]
+        blocks.append(
+            Text(
+                text=f"It is not in the preferred folder {into}: edit the project to move it.",
+                hint=True,
+            )
+        )
     return PanelContent(blocks=blocks)
 
 
@@ -1210,7 +1201,6 @@ def services(
                 _service_state(its),
                 Cell(
                     text=s.name,
-                    href=service_href(host, project, s.name),
                     info=f"Runs an older image: {image} is now another one, after a pull or a "
                     "build. Create the container again to use it (up)."
                     if outdated
@@ -1233,6 +1223,7 @@ def services(
                     value=ALL if s.name == chosen else s.name,
                     chosen=s.name == chosen,
                 ),
+                _pencil(host, project, s.name),
                 *(
                     [
                         Button(
@@ -1274,7 +1265,7 @@ def services(
         Table(
             columns=[
                 *("", "Service", "Exposed ports", SEV, WITH_FIX, NO_FIX),
-                *("Mounts", "Variables", "Restart", "Host", "", "", ""),
+                *("Mounts", "Variables", "Restart", "Host", "", "", "", ""),
             ],
             hidden=["Mounts", "Variables", "Restart"],
             search=True,  # left of the buttons for the selected rows
@@ -1455,7 +1446,9 @@ def lint(
             else Cell(text=_LEVELS[f.level][1], status=_LEVELS[f.level][0], icon=True),
             Cell(
                 text=f.service or "The whole file",
-                href=service_href(host, project, f.service) if f.service else None,
+                href=edit.href(host, project, f.service, project_href(host, project))
+                if f.service
+                else None,
                 muted=not f.service,
                 below=f.text[:300],
                 below_wraps=True,
@@ -1490,18 +1483,13 @@ def lint(
 
 def env_choices(view: ProjectView) -> dict[str, str]:
     """The files with variables that a project uses: its .env, and the env_file of services."""
-    choices = {DOTENV: ".env" + ("" if view.dotenv else " (not there yet)")}
-    for path in view.compose.env_files() if view.compose else []:
-        if path not in choices:
-            choices[path] = path + ("" if path in view.env_files else " (not there yet)")
-    return choices
+    return {n: n + ("" if f else " (not there yet)") for n, f in edit.files_of(view).items()}
 
 
-def env(host: Host, project: Project, view: ProjectView, chosen: str) -> PanelContent:
+def env(view: ProjectView, chosen: str) -> PanelContent:
     choices = env_choices(view)
     chosen = chosen if chosen in choices else DOTENV
     file = view.dotenv if chosen == DOTENV else view.env_files.get(chosen)
-    params = {"host": host.id, "path": project.path, "file": chosen}
     blocks: list[Block] = []
     if len(choices) > 1:
         blocks.append(
@@ -1524,256 +1512,19 @@ def env(host: Host, project: Project, view: ProjectView, chosen: str) -> PanelCo
         else "The services that name this env_file get these variables."
     )
     blocks.append(Text(text=hint, hint=True))
-    blocks.append(_variables(file, params, "env_remove"))
-    blocks.append(_set_variable(params, "env_set"))
+    blocks.append(_variables(file))
     return PanelContent(blocks=blocks)
 
 
-def _variables(file: EnvFile | None, params: dict[str, str], remove: str) -> Table:
-    rows: list[Row] = [
-        [
-            v.key,
-            masked(v.key, v.value),
-            Button(
-                action=remove,
-                label=f"Remove {v.key}",
-                icon="delete",
-                params={**params, "key": v.key},
-                confirm=f"Remove {v.key}?",
-            ),
-        ]
-        for v in (file.variables if file else [])
-    ]
+def _variables(file: EnvFile | None) -> Table:
     return Table(
-        columns=["Variable", "Value", ""],
-        rows=rows,
+        columns=["Variable", "Value"],
+        rows=[[v.key, masked(v.key, v.value)] for v in (file.variables if file else [])],
         search=True,  # hidden at first, with the row above the table (PanelSpec.hide_tools)
-        empty="No variables."
-        if file
-        else "The file is not there yet: setting a variable makes it.",
-        note="Values of variables named like a password, a token or a key are hidden.",
+        empty="No variables." if file else "The file is not there yet.",
+        note="Values of variables named like a password, a token or a key are hidden. "
+        "Edit the project to change them.",
     )
-
-
-def _set_variable(params: dict[str, str], action: str) -> Form:
-    return Form(
-        fields=[
-            InputField(
-                name="key", label="Variable", placeholder="TZ", max_length=128, required=True
-            ),
-            InputField(
-                name="value",
-                label="Value",
-                placeholder="Europe/Helsinki",
-                max_length=4000,
-                help="Setting a variable that is there replaces its value.",
-            ),
-        ],
-        button=Button(action=action, label="Set", icon="add", params=params),
-    )
-
-
-# ------------------------------------------------------------------ the page of a service
-def service(
-    host: Host, project: Project, view: ProjectView, name: str, tags: list[str] | None
-) -> PanelContent:
-    if view.compose is None or name not in view.compose.service_names:
-        return message("There is no such service in the compose file. Reload the page.", WARNING)
-    s = view.compose.service(name)
-    params = {"host": host.id, "path": project.path, "service": name}
-    repo, tag, digest = split_image(s.image)
-    blocks: list[Block] = [
-        Text(
-            text=f"In {project.title}, {project.path} on {host.name}.",
-            hint=True,
-        )
-    ]
-    if s.build and not s.image:
-        blocks.append(Text(text="It is built from a Dockerfile, so it has no image to choose."))
-    fields = [
-        InputField(
-            name="image",
-            label="Image",
-            default=repo,
-            placeholder="nginx",
-            max_length=255,
-            help="The repository, without the tag.",
-        )
-    ]
-    current = f"{tag}@{digest}" if digest else tag
-    if tags:
-        choices = dict.fromkeys(tags, "")
-        choices = {
-            t: t for t in ([current] if current else []) + [t for t in choices if t != current]
-        }
-        choices[OTHER] = "Another…"
-        fields.append(
-            InputField(
-                name="tag",
-                label="Tag",
-                type=FieldType.SELECT,
-                choices=choices,
-                default=current or OTHER,
-                help="From the registry, newest first.",
-            )
-        )
-        fields.append(
-            InputField(
-                name="other_tag",
-                label="Another tag",
-                default="" if current in choices else current,
-                when={"tag": OTHER},
-                placeholder="1.27-alpine",
-                max_length=200,
-            )
-        )
-    else:
-        fields.append(
-            InputField(
-                name="tag",
-                label="Tag",
-                default=current,
-                placeholder="latest",
-                max_length=200,
-                help="The registry of this image has no list that Majakka can read."
-                if tags is not None
-                else "Looking up the tags…",
-            )
-        )
-    fields += [
-        InputField(
-            name="restart",
-            label="Restart",
-            type=FieldType.SELECT,
-            choices=RESTART,
-            default=s.restart if s.restart in RESTART else "",
-            narrow=True,
-        ),
-        InputField(
-            name="container_name",
-            label="Container name",
-            default=s.container_name,
-            max_length=63,
-            help="Empty: compose names it after the project and the service.",
-        ),
-    ]
-    blocks.append(Form(fields=fields, button=Button(action="edit", label="Save", params=params)))
-    return PanelContent(
-        blocks=blocks,
-        title=f"Service {name}",
-        reload_seconds=3 if tags is None else None,
-    )
-
-
-def _list_panel(
-    view: ProjectView,
-    items: list[str],
-    params: dict[str, str],
-    what: str,
-    field: InputField,
-    empty: str,
-) -> PanelContent:
-    rows: list[Row] = [
-        [
-            _resolved(view, item),
-            Button(
-                action="edit",
-                label=f"Remove {item}",
-                icon="delete",
-                params={**params, "what": f"{what}_remove", "value": item},
-                confirm=f"Remove {item}?",
-            ),
-        ]
-        for item in items
-    ]
-    return PanelContent(
-        blocks=[
-            Table(columns=[field.label, ""], rows=rows, empty=empty),
-            Form(
-                fields=[field],
-                button=Button(
-                    action="edit", label="Add", icon="add", params={**params, "what": f"{what}_add"}
-                ),
-            ),
-        ]
-    )
-
-
-def _resolved(view: ProjectView, written: str, key: str = "") -> Cell | str:
-    """A value from the compose file with its variables filled in, and as it is written in a
-    hint, if that is different. Hidden if ``key`` looks like a secret."""
-    value = view.resolved(written)
-    shown = masked(key, value) if key else value
-    return Cell(text=shown, hint=written[:80]) if value != written else shown
-
-
-def ports(host: Host, project: Project, view: ProjectView, name: str) -> PanelContent:
-    if view.compose is None or name not in view.compose.service_names:
-        return message("There is no such service.")
-    field = InputField(
-        name="value",
-        label="Port",
-        placeholder="8080:80",
-        max_length=80,
-        required=True,
-        help="published:target, such as 8080:80, or address:published:target/udp.",
-    )
-    params = {"host": host.id, "path": project.path, "service": name}
-    items = view.compose.service(name).ports
-    return _list_panel(view, items, params, "port", field, "No ports.")
-
-
-def mounts(host: Host, project: Project, view: ProjectView, name: str) -> PanelContent:
-    if view.compose is None or name not in view.compose.service_names:
-        return message("There is no such service.")
-    field = InputField(
-        name="value",
-        label="Mount",
-        placeholder="./data:/data",
-        max_length=1000,
-        required=True,
-        help="source:/path/in/container, with :ro at the end for read-only. The source is a path "
-        "on the host, or the name of a volume.",
-    )
-    params = {"host": host.id, "path": project.path, "service": name}
-    items = view.compose.service(name).volumes
-    return _list_panel(view, items, params, "volume", field, "No mounts.")
-
-
-def environment(host: Host, project: Project, view: ProjectView, name: str) -> PanelContent:
-    if view.compose is None or name not in view.compose.service_names:
-        return message("There is no such service.")
-    s = view.compose.service(name)
-    params = {"host": host.id, "path": project.path, "service": name, "what": "env_remove"}
-    rows: list[Row] = [
-        [
-            key,
-            Cell(text="from the shell or .env", muted=True)
-            if value is None
-            else _resolved(view, value, key),
-            Button(
-                action="edit",
-                label=f"Remove {key}",
-                icon="delete",
-                params={**params, "key": key},
-                confirm=f"Remove {key}?",
-            ),
-        ]
-        for key, value in s.environment
-    ]
-    blocks: list[Block] = [
-        Table(
-            columns=["Variable", "Value", ""],
-            rows=rows,
-            empty="No variables.",
-            note="Write ${NAME} to take a value from the .env file of the project.",
-        ),
-        _set_variable({**params, "what": "env_set"}, "edit"),
-    ]
-    if s.env_files:
-        text = f"It also reads {', '.join(s.env_files)}: see the variables of the project."
-        blocks.insert(0, Text(text=text, hint=True))
-    return PanelContent(blocks=blocks)
 
 
 # ------------------------------------------------------------------ the standard layout

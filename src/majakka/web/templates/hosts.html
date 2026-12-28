@@ -55,7 +55,7 @@
 <div class="page-head">
   <h1>Hosts</h1>
   <div class="actions">
-    {% if hosts %}{% include "_panel_actions.html" %}{% endif %}
+    {% set title_buttons %}
     {% if writer %}
     <a class="button with-icon" href="/hosts/new">{{ icon('add') }} Add Host</a>
     {% if has_sources %}<form method="post" action="/hosts/refresh">
@@ -63,6 +63,8 @@
       {{ icon_button('refresh', 'Refresh inventory') }}
     </form>{% endif %}
     {% endif %}
+    {% endset %}
+    {% if hosts %}{% include "_panel_actions.html" %}{% else %}{{ title_buttons }}{% include "_bell.html" %}{% endif %}
   </div>
 </div>
 {% if hosts %}{% include "_panels.html" %}{% endif %}

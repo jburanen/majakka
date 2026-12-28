@@ -115,6 +115,18 @@ function Add-DnsServerPrimaryZone {
     [void]$global:zones.Add((New-FakeZone $Name 'Primary' ([bool]$ReplicationScope)))
     $global:records[$Name] = [Collections.ArrayList]@()
 }
+function Set-DnsServerPrimaryZone {
+    param([Parameter(Mandatory)][string]$Name,
+        [Parameter(ParameterSetName = 'other')][ValidateSet('None', 'Secure', 'NonsecureAndSecure')][string]$DynamicUpdate,
+        [Parameter(Mandatory, ParameterSetName = 'ad')][ValidateSet('Forest', 'Domain', 'Legacy', 'Custom')][string]$ReplicationScope)
+    $found = $global:zones | Where-Object ZoneName -eq $Name
+    if (-not $found) { throw "The zone $Name was not found on server." }
+    if ($DynamicUpdate) { $found.DynamicUpdate = $DynamicUpdate }
+    if ($ReplicationScope) {
+        if (-not $found.IsDsIntegrated) { throw 'The zone is not in Active Directory.' }
+        $found.ReplicationScope = $ReplicationScope
+    }
+}
 function Remove-DnsServerZone {
     param([Parameter(Mandatory)][string]$Name, [switch]$Force)
     if (-not $Force) { throw 'It would ask.' }
@@ -296,3 +308,15 @@ async def test_add_and_remove_a_zone(shell: Shell, scope: str) -> None:
     assert "one.lan" not in shell.zones()
     with pytest.raises(DnsError, match=r"nope\.lan was not found"):
         await server.change(shell, "remove_zone", "nope.lan")
+
+
+async def test_edit_a_zone(shell: Shell) -> None:
+    await server.change(shell, "edit_zone", "example.lan", scope="Forest", updates="None")
+    zone = shell.zones()["example.lan"]
+    assert (zone.scope, zone.updates, len(zone.entries)) == ("Forest", "None", 9)
+    await server.change(shell, "edit_zone", "one.lan", updates="NonsecureAndSecure")
+    assert shell.zones()["one.lan"].updates == "NonsecureAndSecure"
+    with pytest.raises(DnsError, match=r"^The zone is not in Active Directory"):
+        await server.change(shell, "edit_zone", "one.lan", scope="Forest")
+    with pytest.raises(DnsError, match=r"^The dynamic updates were changed, but not"):
+        await server.change(shell, "edit_zone", "one.lan", scope="Forest", updates="None")

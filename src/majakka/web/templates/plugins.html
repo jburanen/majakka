@@ -22,7 +22,7 @@
 {% endmacro %}
 {% block title %}Plugins · Majakka{% endblock %}
 {% block content %}
-<div class="page-head"><h1>Plugins</h1></div>
+<div class="page-head"><h1>Plugins</h1>{% include "_bell.html" %}</div>
 {% if plugin_errors %}
 <section class="card">
   <h2>Failed to load</h2>

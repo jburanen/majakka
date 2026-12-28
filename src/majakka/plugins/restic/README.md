@@ -60,7 +60,7 @@ repository without a login.
 | Schedule (page of a host) | The timers that make backups and the crontab lines with restic, with their commands, and how the last backups went. A button runs one of them now, and **Run all** runs all that are active |
 | Issue resolution (page of a host) | For each set of folders, what the rules on the host keep, the snapshots that are missing, and old ones that were not removed: a row for each issue, to accept or not |
 | Backup size by path (page of a host) | How much the snapshots of each path take in the repository |
-| Setup (page of a host) | What Majakka found: what schedules the backups, and where they go. The version of restic is beside the title. **Change this** has the settings: where the variables of restic are, and what a backup from Majakka runs. It is open if something is not clear, such as with two kinds of scheduling, until you save it. Only for administrators |
+| Setup (page of a host) | What Majakka found: what schedules the backups, and where they go. The version of restic is beside the title. **Edit** opens the settings in a drawer: where the variables of restic are, and what a backup from Majakka runs. It is open if something is not clear, such as with two kinds of scheduling, until you save it. Only for administrators |
 | Snapshots (page of a host) | The snapshots of the host. A button shows those of other hosts in the same repository too. Select rows to forget them |
 
 The page of the plugin also has the widget **Failed backups**, and that of a host a link in its title bar to the
@@ -129,7 +129,7 @@ itself, and runs nothing if it is not the one that Majakka showed any more. Line
 
 ### Changing a crontab line
 
-The pencil in the schedule opens a form for one line of root: when it runs, its command, and a button to remove it. **Only
+The pencil in the schedule opens a drawer for one line of root: when it runs, its command, and a button to remove it. **Only
 administrators** can use it, as it decides what root runs.
 
 - The host changes only that line, and only if it still is the one that Majakka showed.

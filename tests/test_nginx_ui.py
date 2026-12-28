@@ -12,15 +12,16 @@ import threading
 from collections.abc import Iterator, Sequence
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
-from urllib.parse import parse_qs, unquote, urlsplit
+from urllib.parse import parse_qs, unquote, urlencode, urlsplit
 
 import pytest
 from fastapi.testclient import TestClient
 
-from conftest import csrf_from
+from conftest import csrf_from, drawer_get
 from majakka.core.plugins import Chart
 from majakka.plugins.nginx_ui import NginxUiPlugin, certs, passwords, rules
 from majakka.plugins.nginx_ui.api import ApiError, parse_url
+from majakka.plugins.nginx_ui.edit import seen
 from majakka.plugins.nginx_ui.pages import _names, ring
 from majakka.plugins.nginx_ui.state import Site
 
@@ -345,12 +346,23 @@ def _panel(client: TestClient, panel: str, **view: str) -> str:
     return r.text
 
 
+def _drawer(client: TestClient, drawer: str, status: int = 200, **view: str) -> str:
+    r = drawer_get(client, f"/drawers/nginx_ui/{drawer}?{urlencode(view)}")
+    assert r.status_code == status, r.text
+    return r.text
+
+
 def _press(
-    client: TestClient, panel: str, action: str, files: Sequence[bytes] = (), **params: str
+    client: TestClient,
+    panel: str,
+    action: str,
+    files: Sequence[bytes] = (),
+    at: str = "dashboard/panels",
+    **params: str,
 ) -> dict[str, Any]:
     data = {"csrf": csrf_from(client, "/hosts"), "params": json.dumps(params)}
     given = [("files", (f"{i}.pem", f)) for i, f in enumerate(files)]
-    address = f"/dashboard/panels/nginx_ui/{panel}/actions/{action}"
+    address = f"/{at}/nginx_ui/{panel}/actions/{action}"
     r = client.post(address, data=data, files=given or None)
     assert r.status_code == 200, r.text
     engine = client.app.state.runtime.jobs  # type: ignore[attr-defined]
@@ -361,6 +373,24 @@ def _press(
 
     client.portal.call(settle)  # type: ignore[union-attr]
     return dict(r.json())
+
+
+def _save(
+    client: TestClient, drawer: str, action: str, files: Sequence[bytes] = (), **params: str
+) -> dict[str, Any]:
+    """A button of a drawer."""
+    return _press(client, drawer, action, files, at="drawers", **params)
+
+
+def _edit_site(
+    client: TestClient, site: str, files: Sequence[bytes] = (), **params: str
+) -> dict[str, Any]:
+    """Save in the drawer of a site, as it is now."""
+    state = _plugin(client)._last
+    assert state
+    found = state.site(site)
+    assert found
+    return _save(client, "site", "edit_site", files, site=site, seen=seen(found), **params)
 
 
 # ------------------------------------------------------------------ files
@@ -620,8 +650,8 @@ def test_reads_sites_of_all_servers(client: TestClient, web: FakeNginxUi) -> Non
     assert re.search(r'<span class="status themed"><svg.*?</svg>Public</span>', public)
     assert ">shop<" not in _panel(client, "sites", show="rule")
     assert "internal-or-auth" in _panel(client, "rules")
-    page = _panel(client, "site", site="main/shop")
-    assert "Redirects to 443" in page and "Public" in page and "As the server" in page
+    page = _drawer(client, "site", site="main/shop")
+    assert "only sends visitors on" in page and "No rule" in page and "As the server" in page
     assert "Asks for no password" in page
     # Nothing of the files is kept.
     state = _plugin(client)._last
@@ -660,8 +690,7 @@ def test_protects_after_a_question(client: TestClient, web: FakeNginxUi) -> None
     assert (sent["description"], sent["namespace_id"], sent["dns_domain_id"]) == ("Ours", 4, 5)
     assert sent["dns_records"] == [{"id": "r1"}] and sent["post_action"] == "reload_nginx"
     assert "Protected" in _panel(client, "sites", show="rule")
-    params = {"site": "main/shop", "selected": "1", "confirmed": "true"}
-    assert _press(client, "site", "unprotect", **params)["ok"]
+    assert _edit_site(client, "main/shop", access_1="", confirmed="true")["ok"]
     assert web.files[0]["sites-available/shop"] == before
     assert web.files[7]["sites-available/shop"] != before
 
@@ -685,7 +714,7 @@ def test_maintenance(client: TestClient, web: FakeNginxUi) -> None:
     assert _press(client, "sites", "maintenance", **chosen, confirmed="true")["ok"]
     assert web.status["shop"] == "maintenance"
     assert "In maintenance" in _panel(client, "sites")
-    assert "is in maintenance" in _panel(client, "site", site="main/shop")
+    assert "is in maintenance" in _drawer(client, "site", site="main/shop")
     assert _press(client, "sites", "enable", **chosen)["ok"] and web.status["shop"] == "enabled"
 
 
@@ -701,21 +730,21 @@ def test_adds_changes_and_deletes_a_rule(client: TestClient, web: FakeNginxUi) -
     # One network on each line, or a remark would swallow the next one.
     box = re.search(
         r'<textarea data-field="networks"[^>]*>([^<]*)<',
-        _panel(client, "rule", rule="internal-or-auth"),
+        _drawer(client, "rule", rule="internal-or-auth"),
     )
     assert box and box[1] == "192.0.2.0/24  # office\n172.16.0.0/12\n127.0.0.1"
     given = {"networks": "198.51.100.0/24 # vpn", "file": "/etc/nginx/.htpasswd", "realm": "Hi"}
     on = {"on_0": "true", "on_7": "true"}
-    assert _press(client, "add_rule", "add_rule", name="vpn", **given, **on)["ok"]
+    assert _save(client, "add_rule", "add_rule", name="vpn", **given, **on)["ok"]
     assert "allow 198.51.100.0/24;  # vpn" in web.files[7]["snippets/vpn.conf"]
-    assert not _press(client, "add_rule", "add_rule", name="vpn", **given, **on)["ok"]
-    assert not _press(client, "add_rule", "add_rule", name="../x", **given, **on)["ok"]
+    assert not _save(client, "add_rule", "add_rule", name="vpn", **given, **on)["ok"]
+    assert not _save(client, "add_rule", "add_rule", name="../x", **given, **on)["ok"]
     outside = given | {"file": "/etc/passwd"}
-    assert not _press(client, "add_rule", "add_rule", name="x", **outside, **on)["ok"]
+    assert not _save(client, "add_rule", "add_rule", name="x", **outside, **on)["ok"]
     changed = given | {"networks": "198.51.100.0/24 # vpn\n172.16.0.0/12"}
-    said = _press(client, "rule", "save_rule", rule="vpn.conf", **changed, **on)
+    said = _save(client, "rule", "save_rule", rule="vpn.conf", name="vpn", **changed, **on)
     assert said["ok"] and "Docker" in json.dumps(said)
-    assert "Docker" in _panel(client, "rule", rule="vpn")
+    assert "Docker" in _drawer(client, "rule", rule="vpn")
     # Nginx UI keeps copying the file to where it did.
     sent = [b for m, p, b in web.asked if (m, p) == ("POST", "/api/config")][-1]
     assert sent["sync_node_ids"] == [3] and sent["sync_overwrite"] is True
@@ -726,27 +755,31 @@ def test_adds_changes_and_deletes_a_rule(client: TestClient, web: FakeNginxUi) -
 
 def test_adds_rules_of_each_type(client: TestClient, web: FakeNginxUi) -> None:
     _run(client, "list")
-    form = _panel(client, "add_rule")
+    form = _drawer(client, "add_rule")
     assert 'data-field="networks_networks"' in form and 'data-field="file_password"' in form
     on = {"on_0": "true", "on_7": "true"}
     only = {"kind": "networks", "networks_networks": "192.0.2.0/24"}
-    assert _press(client, "add_rule", "add_rule", name="lan", **only, **on)["ok"]
+    assert _save(client, "add_rule", "add_rule", name="lan", **only, **on)["ok"]
     assert "auth_basic" not in web.files[0]["snippets/lan.conf"]
     who = {"kind": "password", "file_password": "/etc/nginx/.htpasswd", "realm_password": "Hi"}
-    assert _press(client, "add_rule", "add_rule", name="staff", **who, **on)["ok"]
+    assert _save(client, "add_rule", "add_rule", name="staff", **who, **on)["ok"]
     assert "allow" not in web.files[0]["snippets/staff.conf"]
-    assert not _press(client, "add_rule", "add_rule", name="x", kind="none", **on)["ok"]
+    assert not _save(client, "add_rule", "add_rule", name="x", kind="none", **on)["ok"]
     page = _panel(client, "rules")
     assert "Only networks" in page and "Only password" in page
-    assert "has no users" in _panel(client, "users", rule="lan")
-    assert not _press(client, "users", "set_user", rule="lan.conf", user="a", password="b" * 12)[
-        "ok"
-    ]
-    assert "ann" in _panel(client, "users", rule="staff")
+    assert 'data-rows="users"' not in _drawer(client, "rule", rule="lan")
+    assert 'value="ann"' in _drawer(client, "rule", rule="staff")
     # The type stays, whatever the browser sends.
-    sent = {"rule": "lan.conf", "kind": "any", "networks_networks": "198.51.100.0/24"}
-    assert _press(client, "rule", "save_rule", **sent, **on)["ok"]
+    sent = {
+        "rule": "lan.conf",
+        "name": "lan",
+        "kind": "any",
+        "networks_networks": "198.51.100.0/24",
+        "users": '[["eve", "not for this type"]]',
+    }
+    assert _save(client, "rule", "save_rule", **sent, **on)["ok"]
     assert "allow 198.51.100.0/24;" in web.files[7]["snippets/lan.conf"]
+    assert "eve" not in web.files[0][".htpasswd"]
     # Let's Encrypt has to get in without the password, in the site of each server.
     assert _run(client, "protect", sites="shop", rule="staff").ok
     assert "auth_basic off; # access-gate:acme" in web.files[7]["sites-available/shop"]
@@ -784,11 +817,17 @@ def test_renames_a_rule(client: TestClient, web: FakeNginxUi) -> None:
     _run(client, "list")
     wiki = web.files[0]["sites-available/wiki"]
     web.files[7]["sites-available/wiki"] = wiki.replace("snippets/", "/etc/nginx/snippets/")
-    given = {"rule": FILES[0], "name": "office"}
-    asked = json.dumps(_press(client, "rule", "rename", **given))
+    on = {"on_0": "true", "on_7": "true"}
+    nets = "192.0.2.0/24 # office\n172.16.0.0/12\n127.0.0.1"
+    same = {"networks": nets, "file": "/etc/nginx/.htpasswd", "realm": "Restricted"}
+    given = {"rule": FILES[0], "name": "office"} | same | on
+    # What is wrong is said before the question about the name.
+    wrong = _save(client, "rule", "save_rule", **(given | {"networks": "nonsense"}))
+    assert "networks" in wrong["errors"]
+    asked = json.dumps(_save(client, "rule", "save_rule", **given))
     assert "main/wiki" in asked and "snippets/office.conf" not in web.files[0]
     web.asked.clear()
-    assert _press(client, "rule", "rename", **given, confirmed="true")["ok"]
+    assert _save(client, "rule", "save_rule", **given, confirmed="true")["ok"]
     for node, start in ((0, ""), (7, "/etc/nginx/")):
         files = web.files[node]
         assert files["snippets/office.conf"] == SNIPPET and f"snippets/{FILES[0]}" not in files
@@ -798,8 +837,9 @@ def test_renames_a_rule(client: TestClient, web: FakeNginxUi) -> None:
     assert [m for m, _ in done[-2:]].count("DELETE") >= 1
     first = next(i for i, x in enumerate(done) if x[0] == "DELETE")
     assert first > max(i for i, x in enumerate(done) if x[1] == "/api/sites/wiki")
-    for name in ("office", "../x", "Office", ""):
-        assert not _press(client, "rule", "rename", rule="office.conf", name=name)["ok"]
+    for name in ("../x", "Office", ""):
+        said = _save(client, "rule", "save_rule", **(given | {"rule": "office.conf", "name": name}))
+        assert "name" in said["errors"], name
 
 
 def test_a_rename_that_stops_leaves_the_sites_protected(
@@ -857,27 +897,54 @@ def test_the_ring_has_each_site_once(client: TestClient, web: FakeNginxUi) -> No
 
 
 def test_users(client: TestClient, web: FakeNginxUi) -> None:
+    """They are in the drawer of the rule, with one Save for all of it."""
     _run(client, "list")
-    view = {"rule": "internal-or-auth"}
-    page = _panel(client, "users", **view)
-    assert "ann" in page and "MD5" in page and "$apr1$" not in page
-    who = {"rule": FILES[0], "user": "bob", "password": "hunter2 is long"}
-    said = _press(client, "users", "set_user", **who)
-    assert said["ok"] and "hunter2" not in json.dumps(said)
+    page = _drawer(client, "rule", rule="internal-or-auth")
+    assert 'value="ann"' in page and "weak way" in page and "$apr1$" not in page
+    assert 'type="password"' in page and "Not shown" in page
+    nets = "192.0.2.0/24 # office\n172.16.0.0/12\n127.0.0.1"
+    rule = {"rule": FILES[0], "name": "internal-or-auth", "networks": nets, "had": "ann"}
+    rule |= {"file": "/etc/nginx/.htpasswd", "realm": "Restricted", "on_0": "true", "on_7": "true"}
+
+    def save(users: list[list[str | None]], **more: str) -> dict[str, Any]:
+        return _save(client, "rule", "save_rule", **(rule | {"users": json.dumps(users)} | more))
+
+    password = "hunter2 is long"
+    said = save([["ann", None], ["bob", password]])
+    assert said["ok"] and "hunter2" not in json.dumps(said) and "bob" in json.dumps(said)
     first, second = web.files[0][".htpasswd"], web.files[7][".htpasswd"]
     hash_ = passwords.users(first)["bob"]
-    assert first == second and passwords.sha512_crypt(who["password"], hash_.split("$")[2]) == hash_
+    assert first == second and passwords.sha512_crypt(password, hash_.split("$")[2]) == hash_
     assert first.startswith("# staff\nann:$apr1$x$y:her remark\n")
+    assert web.files[0][f"snippets/{FILES[0]}"] == SNIPPET
+    # What is wrong is said at the row.
+    for users, at in (
+        ([["ann", None], ["new", None]], "users.1"),
+        ([["a b", "x"]], "users.0"),
+        ([["ann", None], ["ann", "x"]], "users.1"),
+        ([["eve", ""]], "users.0"),
+    ):
+        assert at in save(users)["errors"], users
+    assert "file" in save([["ann", "x"]], file="/etc/nginx/new.htpasswd")["errors"]
+    # Someone who is on one server only.
     web.files[7][".htpasswd"] = "eve:$6$a$b\n"
-    page = _panel(client, "users", **view)
-    assert "Not on edge" in page and "Not on main" in page
-    assert _press(client, "users", "remove_users", rule=FILES[0], selected="ann\neve")["ok"]
-    assert "ann" not in web.files[0][".htpasswd"] and web.files[7][".htpasswd"] == ""
+    page = _drawer(client, "rule", rule="internal-or-auth")
+    assert "ann is not on edge" in page and "eve is not on main" in page
+    # Removing asks first, and leaves alone who came after the drawer was opened.
+    asked = save([], had="ann")
+    assert "Remove ann?" in asked["ask"]["text"] and "ann" in web.files[0][".htpasswd"]
+    assert save([], had="ann", confirmed="true")["ok"]
+    assert "ann" not in web.files[0][".htpasswd"] and "bob" in web.files[0][".htpasswd"]
+    assert web.files[7][".htpasswd"] == "eve:$6$a$b\n"
     # Without the file, the first user makes it.
     del web.files[0][".htpasswd"]
-    assert "is not there on main" in _panel(client, "users", **view)
-    assert _press(client, "users", "set_user", **who)["ok"]
+    assert "is not there on main" in _drawer(client, "rule", rule="internal-or-auth")
+    assert save([["bob", password]], had="")["ok"]
     assert web.files[0][".htpasswd"].startswith("bob:$6$")
+    # A rule can be saved while its users cannot be read.
+    web.down = {7}
+    page = _drawer(client, "rule", rule="internal-or-auth")
+    assert "cannot be read" in page and 'data-rows="users"' not in page
 
 
 def test_tokens_and_plain_http(client: TestClient, web: FakeNginxUi) -> None:
@@ -932,3 +999,47 @@ def test_counts_enabled_and_public_sites_in_the_title_bar(
         assert count("sites") == len(enabled) - 1 and count("public") == len(opened) - 1
     page = client.get("/plugins/nginx_ui").text
     assert 'data-widget="nginx_ui/sites"' in page and 'data-widget="nginx_ui/public"' in page
+
+
+def test_edits_a_site_with_one_save(client: TestClient, web: FakeNginxUi) -> None:
+    _run(client, "list")
+    before = web.files[0]["sites-available/shop"]
+    page = _drawer(client, "site", site="main/shop")
+    assert 'data-field="access_1"' in page and 'data-field="https"' in page
+    assert "Change that in Nginx UI" in page  # a location with rules of its own
+    assert "drawers%2Fnginx_ui%2Fsite%3F" in _panel(client, "sites")
+    # Nothing is different.
+    assert "Nothing was changed" in _edit_site(client, "main/shop")["toast"]["message"]
+    asked = _edit_site(client, "main/shop", access_1=FILES[0])["ask"]
+    assert asked["changes"][0]["after"] == "internal-or-auth"
+    assert web.files[0]["sites-available/shop"] == before
+    # The rule and the certificate go into one job, and the new server has both.
+    info = {"subject_alt_names": ["wiki.example.com"], "not_after": "2099-01-02T03:04:05Z"}
+    web.cert(name="Shop", certificate_info=info)
+    _run(client, "list")
+    given = {"access_0": "", "https": "have:1", "confirmed": "true"}
+    assert _edit_site(client, "main/wiki", **given)["ok"]
+    text = web.files[0]["sites-available/wiki"]
+    assert "internal-or-auth" not in text and "ssl/1/fullchain.cer" in text
+    assert "As it is: Shop" in _drawer(client, "site", site="main/wiki")
+    # Someone else changed it since the drawer was opened.
+    said = _save(client, "site", "edit_site", site="main/shop", seen="old", access_1=FILES[0])
+    assert not said["ok"] and "meanwhile" in said["message"]
+    _drawer(client, "site", 404, site="main/gone")
+
+
+def test_a_site_that_changed_under_the_job_is_left_alone(
+    client: TestClient, web: FakeNginxUi
+) -> None:
+    _run(client, "list")
+    text = WIKI.replace("wiki.example.com", "other.example.com") % ""
+    web.files[0]["sites-available/wiki"] = text
+    result = _run(client, "edit_site", site="main/wiki", access='[["0", "wiki.example.com", ""]]')
+    assert not result.ok and "meanwhile" in result.message
+    assert web.files[0]["sites-available/wiki"] == text
+
+
+def test_an_access_list_only_gives_way_to_networks(client: TestClient, web: FakeNginxUi) -> None:
+    _run(client, "list")
+    said = _edit_site(client, "main/old", access_0=FILES[0])
+    assert "access list" in said["errors"]["access_0"]

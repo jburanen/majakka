@@ -16,7 +16,7 @@ import pytest
 from fastapi.testclient import TestClient
 from httpx import Response
 
-from conftest import csrf_from
+from conftest import csrf_from, drawer_get
 from majakka.core.access import Known
 from majakka.core.models import HealthStatus, Host, PatchOptions, PendingUpdate
 from majakka.core.os_logos import logo_for
@@ -1035,12 +1035,12 @@ def test_data_on_the_page_of_the_host(client: TestClient, host: FakeHost) -> Non
     made = client.post("/api/hosts", json=web | {"settings": web["settings"] | {"password": "x"}})
     assert made.status_code == 201, made.text
     path = f"/hosts/{made.json()['id']}/edit"
-    assert "No plugin provided data about this host yet." in client.get(path).text
+    assert "No plugin provided data about this host yet." in drawer_get(client, path).text
     plugin = _plugin(client)
     new = next(h for h in plugin.ctx.hosts() if h.id == made.json()["id"])
     assert client.portal.call(plugin.run_action, "list", new, {}).ok  # type: ignore[union-attr]
-    page = client.get(path).text
-    assert '<a href="#data">Data Enrichment</a>' in page
+    page = drawer_get(client, path).text
+    assert "<summary>Data from plugins</summary>" in page
     row = page.split("<code>updates</code>")[1].split("</tr>")[0]
     assert 'href="/plugins/apt/settings#data">Apt Packages</a>' in row
     assert re.findall(r'<td class="fixed">([^<]*)</td>', row) == ["2", "yes", "2"]

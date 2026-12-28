@@ -21,6 +21,8 @@ from majakka.core.plugins import (
     ActionResult,
     ActionSpec,
     Capability,
+    DrawerContent,
+    DrawerSpec,
     FieldType,
     InputField,
     PageSpec,
@@ -43,6 +45,7 @@ from .server import (
     Entry,
     Identity,
     ServerState,
+    Wrong,
     Zone,
     change,
     entry_name,
@@ -57,8 +60,8 @@ INTERVAL = 60  # seconds between rounds of pings, unless the settings say otherw
 TICK = 5  # seconds until it looks again whether there is something to ping
 JUST = 5  # seconds in which a job that a button started should have begun
 MAX_REMOVE = 20_000  # characters of input for one job
-SCOPES = {"domain": "Domain", "forest": "Forest"}
-UPDATES = {"none": "None", "secure": "Secure", "any": "NonsecureAndSecure"}
+SCOPES, UPDATES = pages.SCOPES, pages.ALLOWED  # as Windows calls them
+KEEP = {"": "As it is"}
 SOA_STAYS = "The SOA entry belongs to the zone, and cannot be removed."
 
 _ZONE = InputField(
@@ -77,6 +80,14 @@ _TYPE = InputField(
 )
 _VALUE = InputField(
     name="value", label="Value", required=True, help=pages.VALUE_HELP, max_length=MAX_VALUE
+)
+
+_SERVER = InputField(
+    name="server",
+    label="Server",
+    help="The name of a host. Empty: the one that is chosen in the panel DNS servers, or the first "
+    "one without that panel.",
+    max_length=253,
 )
 
 
@@ -118,7 +129,7 @@ class MsftDnsPlugin(Plugin):
         icon='<circle cx="12" cy="6.5" r="5"/><path d="M7 6.5h10M12 1.5c2.6 2.8 2.6 7.2 0 10'
         'c-2.6-2.8-2.6-7.2 0-10z"/><path d="M6.5 14h11v4h-11zM12 14v4M2 18h20v4.5H2zM8.7 18v4.5'
         'M15.3 18v4.5"/>',
-        version="0.1.16",
+        version="0.2.0",
         author="Majakka contributors",
         capabilities=[Capability.DNS],
         homepage="https://learn.microsoft.com/en-us/windows-server/networking/dns/dns-overview",
@@ -126,7 +137,7 @@ class MsftDnsPlugin(Plugin):
         description="View, add, change and remove the zones and entries of Windows DNS servers, "
         "and see which A entries answer to ping.",
         tier=PluginTier.CORE,
-        api_version="9.0",
+        api_version="9.1",
         uses_hosts=True,
         default_tag="msft-dns",
         refresh=RefreshSpec(action="list"),
@@ -241,16 +252,34 @@ class MsftDnsPlugin(Plugin):
                 ],
             ),
             _action(
+                "edit_zone",
+                "Change a DNS zone",
+                "Change where a primary zone is replicated to, and its dynamic updates. Active "
+                "Directory syncs that to the other servers that have the zone.",
+                inputs=[
+                    _ZONE,
+                    InputField(
+                        name="storage",
+                        label="Replicated to",
+                        type=FieldType.SELECT,
+                        choices=KEEP | pages.REPLICATION,
+                        default="",
+                    ),
+                    InputField(
+                        name="updates",
+                        label="Dynamic updates",
+                        type=FieldType.SELECT,
+                        choices=KEEP | pages.UPDATES,
+                        default="",
+                    ),
+                ],
+            ),
+            _action(
                 "remove_zone",
                 "Remove a DNS zone",
                 "Remove a zone with all of its entries from the DNS server. Active Directory syncs "
                 "that to the other servers that have the zone.",
                 inputs=[_ZONE],
-            ),
-            ActionSpec(
-                short_name="open",
-                name="Open an entry",
-                description="Go to the page to change an entry. Changes nothing by itself.",
             ),
             ActionSpec(
                 short_name="ping_on",
@@ -265,10 +294,49 @@ class MsftDnsPlugin(Plugin):
         ],
         pages=[
             PageSpec(id="zone", title="Zone", about="zone"),
-            PageSpec(id="entry", title="Edit entry"),
+        ],
+        drawers=[
+            DrawerSpec(id="add_zone", title="Add a zone", button="Add Zone", actions=["add_zone"]),
+            DrawerSpec(
+                id="zone",
+                title="Zone",
+                columns=2,
+                button="Edit zone",
+                icon="pencil",
+                page="zone",
+                actions=["edit_zone", "remove_zone"],
+            ),
+            DrawerSpec(
+                id="add_entry",
+                title="Add an entry",
+                button="Add Entry",
+                page="zone",
+                actions=["add_entry"],
+            ),
+            DrawerSpec(id="entry", title="Entry", actions=["edit_entry", "remove_entries"]),
         ],
         panels=[
-            # The main page: the zones on the left, and the other panels in a column beside them.
+            # The main page: rings about the chosen server, and below them its zones, with the
+            # servers beside them.
+            *(
+                PanelSpec(
+                    id=f"{id}_ring",
+                    title=title,
+                    description=description,
+                    min_width=240,
+                    width=4,
+                    height=2.6667,
+                    refresh_seconds=15,
+                    shares=["host"],
+                    settings=[_SERVER],
+                    kind="ring",
+                )
+                for id, title, description in (
+                    ("ping", "Ping results", "How many of the A entries that are pinged answer."),
+                    ("types", "Entries by type", "The entries of all zones, by type."),
+                    ("zones", "Entries per zone", "How many entries each zone has."),
+                )
+            ),
             PanelSpec(
                 id="zones",
                 title="Zones",
@@ -280,15 +348,7 @@ class MsftDnsPlugin(Plugin):
                 fit="window",
                 refresh_seconds=15,
                 shares=["host"],
-                settings=[
-                    InputField(
-                        name="server",
-                        label="Server",
-                        help="The name of a host. Empty: the one that is chosen in the panel DNS "
-                        "servers, or the first one without that panel.",
-                        max_length=253,
-                    )
-                ],
+                settings=[_SERVER],
                 multiple=True,
                 actions=["ping_on", "ping_off"],
                 kind="table",
@@ -305,20 +365,7 @@ class MsftDnsPlugin(Plugin):
                 shares=["host"],
                 actions=["list"],
             ),
-            PanelSpec(
-                id="add_zone",
-                title="Add a zone",
-                description="Create a forward or reverse zone on the chosen server.",
-                min_width=300,
-                width=3,
-                height=4,
-                fit="height",
-                dashboard=False,
-                shares=["host"],
-                actions=["add_zone"],
-                kind="form",
-            ),
-            # The zone page: the entries on the left, and the other panels in a column beside them.
+            # The zone page: the entries, and the servers that have the zone beside them.
             PanelSpec(
                 id="entries",
                 title="Entries",
@@ -330,7 +377,7 @@ class MsftDnsPlugin(Plugin):
                 fit="window",
                 refresh_seconds=15,
                 shares=["host"],
-                actions=["open", "remove_entries", "ping_on", "ping_off"],
+                actions=["remove_entries", "ping_on", "ping_off"],
                 kind="table",
             ),
             PanelSpec(
@@ -345,42 +392,6 @@ class MsftDnsPlugin(Plugin):
                 refresh_seconds=15,
                 shares=["host"],
                 actions=["list"],
-            ),
-            PanelSpec(
-                id="add_entry",
-                title="Add an entry",
-                description="Add an entry to the zone.",
-                page="zone",
-                min_width=300,
-                width=4,
-                height=4,
-                fit="height",
-                shares=["host"],
-                actions=["add_entry"],
-                kind="form",
-            ),
-            PanelSpec(
-                id="delete_zone",
-                title="Delete zone",
-                description="Delete the zone with all of its entries.",
-                page="zone",
-                min_width=150,
-                width=4,
-                height=4,
-                fit="height",
-                shares=["host"],
-                actions=["remove_zone"],
-            ),
-            PanelSpec(
-                id="entry",
-                title="Entry",
-                description="Change an entry.",
-                page="entry",
-                min_width=300,
-                width=12,
-                height=5,
-                fit="height",
-                actions=["edit_entry"],
             ),
         ],
     )
@@ -674,6 +685,15 @@ class MsftDnsPlugin(Plugin):
             zone = new_zone(zone)
             order = {"scope": SCOPES[inputs["storage"]], "updates": UPDATES[inputs["updates"]]}
             return await self._do(host, zone, action, order, f"Added the zone {zone}.")
+        if action == "edit_zone":
+            changed = {}
+            if storage := inputs.get("storage"):
+                changed["scope"] = SCOPES[storage]
+            if updates := inputs.get("updates"):
+                changed["updates"] = UPDATES[updates]
+            if not changed:
+                return ActionResult(message="Nothing to change.")
+            return await self._do(host, zone, action, changed, f"Changed the zone {zone}.")
         if action == "remove_zone":
             result = await self._do(host, zone, action, {}, f"Removed the zone {zone}.")
             off, name = self._off.get(host.id, Off()), zone.casefold()
@@ -780,12 +800,16 @@ class MsftDnsPlugin(Plugin):
         busy = self._running > 0 or time.monotonic() - self._pressed < JUST
         pings = self._pings()
         try:
-            if panel_id in ("servers", "add_zone", "zones"):
+            if panel_id in ("servers", "zones") or panel_id.endswith("_ring"):
                 chosen = self._shown(view, servers)
                 if panel_id == "servers":
                     return pages.servers(servers, chosen, busy)
-                if panel_id == "add_zone":
-                    return pages.add_zone(chosen)
+                if panel_id == "ping_ring":
+                    return pages.ping_ring(chosen, pings, busy)
+                if panel_id == "types_ring":
+                    return pages.types_ring(chosen, busy)
+                if panel_id == "zones_ring":
+                    return pages.zones_ring(chosen, busy)
                 kinds = {k for k in pages.KINDS if view.get(k) == "true"}
                 return pages.zones(chosen, pings, busy, kinds)
             if panel_id == "zone_servers":
@@ -794,13 +818,7 @@ class MsftDnsPlugin(Plugin):
                 now = next((s for s, _ in having if s.host.id == view.get("host")), None)
                 return pages.zone_servers(having, now, busy)
             server, zone = self._zone(view, servers)
-            if panel_id == "entries":
-                return pages.entries(server, zone, pings, busy)
-            if panel_id == "delete_zone":
-                return pages.delete_zone(server, zone)
-            if panel_id == "add_entry":
-                return pages.add_entry(server, zone, pings)
-            return pages.entry(server, zone, self._entry(view, zone), pings)
+            return pages.entries(server, zone, pings, busy)
         except ValueError as exc:
             return pages.message(str(exc), pages.WARNING)
 
@@ -814,29 +832,86 @@ class MsftDnsPlugin(Plugin):
                 return await self._switch(panel_id, action == "ping_on", params, servers)
             if action == "list":
                 return await self._start(action, self._server(params, servers), {})
+            server, zone = self._zone(params, servers)
+            if not zone.editable:
+                raise ValueError(f"The entries of {zone.name} cannot be changed here.")
+            inputs = {"entries": _as_json(self._chosen(params, zone))}
+            return await self._start(action, server, {"domain": zone.name, **inputs})
+        except ValueError as exc:
+            return ActionResult(ok=False, message=str(exc))
+
+    # ------------------------------------------------------------------ drawers
+    async def drawer_view(self, drawer_id: str, view: dict[str, str]) -> DrawerContent:
+        servers = self._servers()
+        if not servers:
+            raise ValueError(pages.NO_HOSTS)
+        if drawer_id == "add_zone":
+            return pages.add_zone(self._shown(view, servers), servers)
+        server, zone = self._zone(view, servers)
+        if drawer_id == "zone":
+            return pages.zone(server, zone, self._pings())
+        if drawer_id == "add_entry":
+            return pages.add_entry(server, zone, self._pings())
+        return pages.entry(server, zone, self._entry(view, zone), self._pings())
+
+    async def drawer_action(
+        self, drawer_id: str, action: str, params: dict[str, str]
+    ) -> ActionResult:
+        """Check what was entered. Changes on a server are jobs."""
+        servers = self._servers()
+        try:
             if action == "add_zone":
-                inputs = {k: params.get(k, "") for k in ("domain", "storage", "updates")}
-                inputs["domain"] = new_zone(inputs["domain"])
-                return await self._start(action, self._server(params, servers), inputs)
+                return await self._start_add_zone(params, servers)
             server, zone = self._zone(params, servers)
             if action == "remove_zone":
                 there = "/plugins/msft_dns"  # the page of the zone is about to be empty
                 return await self._start(action, server, {"domain": zone.name}, there)
+            if action == "edit_zone":
+                return await self._start_edit_zone(server, zone, params)
             if not zone.editable:
                 raise ValueError(f"The entries of {zone.name} cannot be changed here.")
-            if action == "open":
-                id = pages.id_of(zone, self._entry(params, zone))
-                link = pages.entry_link(server.host, zone.name, id)
-                return ActionResult(message="Opened the entry.", href=link)
             if action == "edit_entry":
                 return await self._start_edit(server, zone, params)
             if action == "add_entry":
                 inputs = _entered(params, zone.name, params.get("type", ""))
             else:
-                inputs = {"entries": _as_json(self._chosen(params, zone))}
+                inputs = {"entries": _as_json([self._entry(params, zone)])}
             return await self._start(action, server, {"domain": zone.name, **inputs})
+        except Wrong as exc:
+            return ActionResult(ok=False, message="", errors=exc.fields)
         except ValueError as exc:
             return ActionResult(ok=False, message=str(exc))
+
+    async def _start_add_zone(
+        self, params: Mapping[str, str], servers: Sequence[pages.Server]
+    ) -> ActionResult:
+        server = self._server(params, servers)
+        inputs = {k: params.get(k, "") for k in ("domain", "storage", "updates")}
+        try:
+            inputs["domain"] = new_zone(inputs["domain"])
+        except ValueError as exc:
+            raise Wrong({"domain": str(exc)}) from None
+        if server.state and server.state.zone(inputs["domain"]):
+            raise Wrong({"domain": f"{server.name} has this zone already."})
+        return await self._start("add_zone", server, inputs)
+
+    async def _start_edit_zone(
+        self, server: pages.Server, zone: Zone, params: Mapping[str, str]
+    ) -> ActionResult:
+        inputs = {}
+        if zone.editable:
+            storage, updates = params.get("storage", ""), params.get("updates", "")
+            if zone.integrated and storage in SCOPES and SCOPES[storage] != zone.scope:
+                inputs["storage"] = storage
+            if updates in UPDATES and UPDATES[updates] != zone.updates:
+                if updates == "secure" and not zone.integrated:
+                    raise Wrong({"updates": "Only zones in Active Directory can have these."})
+                inputs["updates"] = updates
+        if zone.pingable and "ping" in params:
+            await self._set_ping(server.host.id, params["ping"] == "yes", zones=[zone.name])
+        if not inputs:
+            return ActionResult(message="Saved.")
+        return await self._start("edit_zone", server, {"domain": zone.name, **inputs})
 
     async def _start(
         self, action: str, server: pages.Server, inputs: dict[str, Any], href: str | None = None
@@ -856,15 +931,14 @@ class MsftDnsPlugin(Plugin):
             raise ValueError("Majakka cannot change this entry.")
         new = _entered(params, zone.name, old.type)
         if "ttl" not in new:
-            raise ValueError("Enter the TTL.")
-        link = pages.zone_link(server.host, zone.name)
+            raise Wrong({"ttl": "Enter the TTL."})
         ping = {"ping": new["ping"]} if "ping" in new else {}
         was = pages.identity_of(zone, old)
         now = identity(zone.name, new["hostname"], old.type, new["value"])
         if was == now and new["ttl"] == old.ttl:  # the server has nothing to do
             if ping:
                 await self._set_ping(server.host.id, new["ping"], entries=[was])
-            return ActionResult(message="Saved.", href=link)
+            return ActionResult(message="Saved.")
         inputs = {
             "domain": zone.name,
             "hostname": old.name,
@@ -875,7 +949,7 @@ class MsftDnsPlugin(Plugin):
             "ttl": new["ttl"],
             **ping,
         }
-        return await self._start("edit_entry", server, inputs, link)
+        return await self._start("edit_entry", server, inputs)
 
     def _chosen(self, params: Mapping[str, str], zone: Zone) -> list[Entry]:
         """The entry of a row, or those that were selected."""
@@ -922,16 +996,24 @@ def _keys(params: Mapping[str, str], known: Mapping[str, object]) -> list[str]:
 
 
 def _entered(params: Mapping[str, str], zone: str, type_: str) -> dict[str, Any]:
-    """What was entered in the form of an entry, checked. Raises ValueError."""
-    found: dict[str, Any] = {
-        "hostname": entry_name(params.get("hostname", ""), zone),
-        "type": type_,
-        "value": entry_value(type_, params.get("value", ""), zone)[0],
-    }
+    """What was entered about an entry, checked. Raises Wrong."""
+    found: dict[str, Any] = {"type": type_}
+    wrong: dict[str, str] = {}
+    try:
+        found["hostname"] = entry_name(params.get("hostname", ""), zone)
+    except ValueError as exc:
+        wrong["hostname"] = str(exc)
+    try:
+        found["value"] = entry_value(type_, params.get("value", ""), zone)[0]
+    except ValueError as exc:
+        wrong["value"] = str(exc)
     if ttl := params.get("ttl", "").strip():
-        if not (ttl.isascii() and ttl.isdecimal() and len(ttl) < 11 and int(ttl) <= MAX_TTL):
-            raise ValueError(f"The TTL is a number of seconds, up to {MAX_TTL}.")
-        found["ttl"] = int(ttl)
+        if ttl.isascii() and ttl.isdecimal() and len(ttl) < 11 and int(ttl) <= MAX_TTL:
+            found["ttl"] = int(ttl)
+        else:
+            wrong["ttl"] = f"The TTL is a number of seconds, up to {MAX_TTL}."
+    if wrong:
+        raise Wrong(wrong)
     if "ping" in params:
         found["ping"] = params["ping"] == "true"
     return found

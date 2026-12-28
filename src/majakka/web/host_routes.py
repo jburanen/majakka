@@ -1,4 +1,4 @@
-"""Pages to add, change and delete hosts. The list itself is in ops_routes."""
+"""The drawers to add, change and delete hosts. The list itself is in ops_routes."""
 
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ from majakka.core.plugins.fields import FieldType
 from majakka.core.plugins.os_types import LINUX, OSTypeSpec
 from majakka.core.runtime import Runtime
 from majakka.core.transport.winrm import uses_https
-from majakka.web import render
+from majakka.web.drawers import fragment, go, over, wanted
 from majakka.web.host_key_routes import confirm_host_key
 from majakka.web.security import flash, require_page, verify_csrf
 
@@ -100,7 +100,7 @@ async def _form(
     }
     for gone in host.plugins if host else []:
         users.setdefault(gone, (f"{gone} (not enabled)", "", []))
-    return await render(
+    return await fragment(
         request,
         "host.html",
         status_code=400 if errors else 200,
@@ -182,15 +182,14 @@ async def _save(request: Request, host: Host | None) -> Response:
             )
     if rt.inventory.needs_credentials(saved):
         if await rt.bootstrap.needs_host_key(saved):
-            flash(request, "Confirm its host key next, then create the service account.", "info")
-            return confirm_host_key(request, saved)
-        return RedirectResponse(f"/hosts/{saved.id}/bootstrap", 303)
+            return await confirm_host_key(request, saved)
+        return await go(request, f"/hosts/{saved.id}/bootstrap")
     if saved.connection.transport == "ssh" and saved.connection.verify_host_key:
         _, source = await rt.host_keys.known(saved)
         if source is KeySource.NONE:
             # Majakka cannot connect before its key is accepted: go there next.
-            return confirm_host_key(request, saved)
-    return RedirectResponse("/hosts", 303)
+            return await confirm_host_key(request, saved)
+    return await go(request, "/hosts")
 
 
 @router.get("/hosts/new", response_class=HTMLResponse)
@@ -204,6 +203,8 @@ async def new_host(
 ) -> Response:
     """A link can fill in the form, such as that of a plugin that found a system that is not a host
     yet. Nothing is saved before the user does."""
+    if not wanted(request):
+        return over("/hosts", request)
     known = os_type in _rt(request).inventory.os_types.all()
     values = {
         "name": name[:128],
@@ -264,6 +265,8 @@ async def host_by_name(request: Request, name: str, who: Reader) -> RedirectResp
 @router.get("/hosts/{host_id}/edit", response_class=HTMLResponse)
 async def edit_host(request: Request, host_id: str, _: Writer) -> Response:
     host = _own_host(request, host_id)
+    if not wanted(request):
+        return over("/hosts", request)
     values = {
         "name": host.name,
         "address": host.connection.address,
@@ -295,7 +298,7 @@ async def _bootstrap_page(
     problem: str | None = None,
 ) -> Response:
     kind = _rt(request).bootstrap.kind(host) or ""
-    return await render(
+    return await fragment(
         request,
         "host_account.html",
         status_code=400 if errors else 200,
@@ -322,6 +325,8 @@ def _bootstrap_host(request: Request, host_id: str) -> Host:
 @router.get("/hosts/{host_id}/bootstrap", response_class=HTMLResponse)
 async def bootstrap_form(request: Request, host_id: str, _: Writer) -> Response:
     host = _bootstrap_host(request, host_id)
+    if not wanted(request):
+        return over("/hosts", request)
     linux = _rt(request).bootstrap.kind(host) == "linux"
     values: dict[str, Any] = {"account": DEFAULT_ACCOUNT, "administrator": linux, "kind": "local"}
     known = _rt(request).bootstrap.domain_accounts(host)
@@ -367,7 +372,7 @@ async def bootstrap(request: Request, host_id: str, _: Writer) -> Response:
         "and signs in with it now.",
         "success",
     )
-    return RedirectResponse("/hosts", 303)
+    return await go(request, "/hosts")
 
 
 @router.post("/hosts/{host_id}/delete")
@@ -379,4 +384,4 @@ async def delete_host(request: Request, host_id: str, _: Writer) -> Response:
         flash(request, f"Deleted {host.name}.", "success")
     except HostError as exc:
         flash(request, str(exc), "error")
-    return RedirectResponse("/hosts", 303)
+    return await go(request, "/hosts")

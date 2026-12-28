@@ -212,7 +212,6 @@ def test_links_back(client: TestClient) -> None:
         assert back(other) == '<a href="/jobs">Jobs</a>'
     page = client.get(f"/jobs/{job}").text
     assert '<span class="tag">t1.example.lan</span>' in page
-    assert '<a href="/hosts">Hosts</a>' in client.get("/hosts/new").text
     assert '<a href="/settings/auth">Authentication</a>' in client.get("/settings/auth/add").text
     page = client.get("/plugins/apt/settings?from=/plugins/apt").text
     assert '<a href="/plugins/apt">Apt Packages</a>' in page and "</span>Settings</h1>" in page

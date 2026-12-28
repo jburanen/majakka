@@ -13,7 +13,10 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from majakka.core import logbook
 from majakka.core.auth.models import Principal, Role
+from majakka.core.dashboard import CORE
+from majakka.core.models import ToastLevel
 from majakka.core.proxies import ProxyService
+from majakka.core.toasts import Toast
 
 SESSION_KEY = "principal"
 PEER_KEY = "majakka.peer"  # in the ASGI scope: who connected, such as the proxy
@@ -264,6 +267,21 @@ def flash(request: Request, message: str, level: str = "info") -> None:
 
 def pop_flashes(request: Request) -> list[tuple[str, str]]:
     return [tuple(x) for x in request.session.pop("flash", [])]
+
+
+def flash_toasts(request: Request, principal: Principal) -> list[Toast]:
+    """The messages for the next page, as toasts, so that they stay in the notifications.
+    Not persistent: the page shows errors until the user leaves it, but no other page does."""
+    add = request.app.state.runtime.toasts.add
+    return [
+        add(
+            CORE,
+            text,
+            level=ToastLevel.WARNING if level == "warn" else ToastLevel(level),
+            owner=principal.key,
+        )
+        for level, text in pop_flashes(request)
+    ]
 
 
 def safe_next(url: str | None) -> str:

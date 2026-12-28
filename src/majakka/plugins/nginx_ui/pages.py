@@ -5,7 +5,6 @@ from __future__ import annotations
 import re
 from collections import Counter
 from typing import Any
-from urllib.parse import urlencode
 
 from majakka.core.models import HealthStatus
 from majakka.core.plugins import (
@@ -13,8 +12,6 @@ from majakka.core.plugins import (
     Cell,
     Chart,
     FieldType,
-    Form,
-    Group,
     InputField,
     Link,
     Links,
@@ -25,14 +22,13 @@ from majakka.core.plugins import (
     Table,
     Text,
     chosen_keys,
+    drawer_href,
 )
 
-from .passwords import kind
 from .rules import ANY_NAME, Part, Rule
 from .state import Site, State
 
 HOME = "/plugins/nginx_ui"
-ADD = f"{HOME}/pages/add_rule"
 DOCKER = (
     "172.16.0.0/12 includes the networks that Docker usually makes. If nginx runs in a container, "
     "it can see the gateway of Docker in place of the real address of visitors, such as over IPv6: "
@@ -65,11 +61,11 @@ SHOW = {
 
 
 def rule_href(file: str) -> str:
-    return f"{HOME}/pages/rule?{urlencode({'rule': file.removesuffix('.conf')})}"
+    return drawer_href("nginx_ui", "rule", {"rule": title(file)})
 
 
 def site_href(key: str) -> str:
-    return f"{HOME}/pages/site?{urlencode({'site': key})}"
+    return drawer_href("nginx_ui", "site", {"site": key})
 
 
 def title(file: str) -> str:
@@ -153,7 +149,7 @@ def _names(site: Site) -> Links:
     return Links(links=[Link(text=n, open=at or None) for n, at in found.items()])
 
 
-def _lists(state: State, server: str, slugs: list[str]) -> str:
+def list_names(state: State, server: str, slugs: list[str]) -> str:
     return ", ".join(state.lists.get(f"{server}/{x}", x) for x in slugs) or "-"
 
 
@@ -181,13 +177,11 @@ def _choose(state: State) -> list[InputField]:
     ]
 
 
-def _protect(state: State, params: dict[str, str]) -> list[Button]:
+def _protect(state: State) -> list[Button]:
     buttons = []
     if _choose(state):
-        buttons.append(Button(action="protect", label="Protect", icon="shield", params=params))
-    buttons.append(
-        Button(action="unprotect", label="Take the rule away", icon="undo", params=params)
-    )
+        buttons.append(Button(action="protect", label="Protect", icon="shield"))
+    buttons.append(Button(action="unprotect", label="Take the rule away", icon="undo"))
     return buttons
 
 
@@ -249,37 +243,54 @@ def ring(state: State, by: str, view: dict[str, str]) -> PanelContent:
     return PanelContent(blocks=[chart])
 
 
-def sites(state: State, view: dict[str, str], read: Button) -> PanelContent:
+def sites(
+    state: State, view: dict[str, str], read: Button, problems: dict[str, str], new: list[Any]
+) -> PanelContent:
+    """``problems``: of the last change, by the key of the site. ``new``: about sites that are not
+    there yet."""
     show = view.get("show", "all")
     show = show if show in SHOW else "all"
     rows, keys = [], []
     for s in _left(state, view):
         if not _shown(s, show):
             continue
-        row: list[Any] = [_status(s), Cell(text=s.name, href=site_href(s.key))]
+        problem = problems.get(s.key, "")
+        failed = f"The last change failed. {problem}"[:200] if problem else ""
+        row: list[Any] = [
+            _status(s),
+            Cell(text=s.name, href=site_href(s.key), info=failed),
+        ]
         if state.several:
             row.append(s.server)
         row += [
             _protection(s),
             _rule_links(s.rules()),
-            _lists(state, s.server, s.lists()),
+            list_names(state, s.server, s.lists()),
             "Yes" if any(s.asks(p) for p in s.parts) else "-",
             _names(s),
+            Button(
+                drawer="site",
+                label=f"{s.made_by} makes this site" if s.made_by else f"Edit {s.name}",
+                icon="pencil",
+                disabled=bool(s.made_by),
+                params={"site": s.key},
+            ),
         ]
         rows.append(row)
         keys.append(s.key)
     where = ["Server"] if state.several else []
-    columns = ["Status", "Site", *where, "Access", "Rule", "Access list", "Password", "Names"]
+    columns = ["Status", "Site", *where, "Access", "Rule", "Access list", "Password", "Names", ""]
     pick = InputField(
         name="show", label="Show", type=FieldType.SELECT, choices=SHOW, default=show, narrow=True
     )
-    select = _protect(state, {})
+    select = _protect(state)
     select.append(Button(action="enable", label="Enable, or end maintenance", icon="run"))
     select.append(Button(action="maintenance", label="Put in maintenance", icon="barrier"))
     select.append(Button(action="disable", label="Disable", icon="stop", danger=True))
-    add = Button(action="new_site", label="Add Site", icon="add", with_label=True, primary=True)
+    add = Button(drawer="add_site", label="Add Site", icon="add", with_label=True, primary=True)
     return PanelContent(
         blocks=[
+            *new,
             Table(
                 columns=columns,
                 fixed=["Status", "Site", "Access", "Rule", "Access list", "Password"],
@@ -293,17 +304,17 @@ def sites(state: State, view: dict[str, str], read: Button) -> PanelContent:
                 fields=_choose(state),
                 favorites=True,
                 empty="No sites to show.",
-            )
+            ),
         ]
     )
 
 
-def _own(state: State, site: Site, part: Part) -> Any:
+def own(state: State, site: Site, part: Part) -> Any:
     if part.rule:
         return _rule_links([part.rule])
     said = []
     if part.lists:
-        said.append(f"Access list {_lists(state, site.server, part.lists)}")
+        said.append(f"Access list {list_names(state, site.server, part.lists)}")
     if part.own:
         said.append("Rules of its own")
     if site.asks(part):
@@ -325,38 +336,6 @@ def _own(state: State, site: Site, part: Part) -> Any:
     return PUBLIC
 
 
-def site(state: State, s: Site) -> PanelContent:
-    rows, keys = [], []
-    for p in s.parts:
-        depth = p.at.count(".")
-        what = "Server" if not depth else "Location"
-        rows.append([what, "\u2003" * depth + p.name, p.listen or "-", _own(state, s, p)])
-        keys.append(p.at)
-    blocks: list[Any] = []
-    if s.problem:
-        blocks.append(Text(text=s.problem, status=HealthStatus.WARNING))
-    if s.made_by:
-        text = f"{s.made_by} makes this site, so Majakka does not change it."
-        blocks.append(Text(text=text, status=HealthStatus.WARNING))
-    if s.status == "maintenance":
-        text = "This site is in maintenance: visitors see the maintenance page of Nginx UI."
-        blocks.append(Text(text=text, status=HealthStatus.WARNING))
-    elif s.status != "enabled":
-        blocks.append(Text(text="This site is not on now.", hint=True))
-    blocks.append(
-        Table(
-            columns=["Part", "Name", "Listens on", "Access"],
-            fixed=["Part", "Listens on"],
-            rows=rows,
-            keys=keys,
-            select=[] if s.made_by else _protect(state, {"site": s.key}),
-            fields=[] if s.made_by else _choose(state),
-            empty="This site has no servers.",
-        )
-    )
-    return PanelContent(blocks=blocks)
-
-
 def _rule_name(state: State, file: str, rule: Rule | None) -> Cell:
     """With the rest about it on a second line, so that the table fits in a narrow panel."""
     if rule is None:
@@ -374,6 +353,19 @@ def _rule_name(state: State, file: str, rule: Rule | None) -> Cell:
     )
 
 
+def delete_rule(file: str, rule: Rule | None, used: list[Site]) -> Button:
+    return Button(
+        action="delete_rule",
+        label="In use: take it away from its sites first" if used else "Delete",
+        icon="delete",
+        danger=True,
+        disabled=bool(used),
+        confirm=f"Delete the rule {title(file)}?"
+        + (" The users in its password file stay." if rule is None or rule.file else ""),
+        params={"rule": file},
+    )
+
+
 def rules(state: State) -> PanelContent:
     rows: list[list[Any]] = []
     for file in state.files():
@@ -383,32 +375,30 @@ def rules(state: State) -> PanelContent:
         sites_ = [
             Link(text=s.key if state.several else s.name, href=site_href(s.key)) for s in used
         ]
-        delete = Button(
-            action="delete_rule",
-            label="In use: take it away from its sites first" if used else "Delete",
-            icon="delete",
-            danger=True,
-            disabled=bool(used),
-            confirm=f"Delete the rule {title(file)}?"
-            + (" The users in its password file stay." if rule is None or rule.file else ""),
-            params={"rule": file},
+        edit = Button(
+            drawer="rule",
+            label=f"Edit {title(file)}" if rule else "It has other settings: change it in Nginx UI",
+            icon="pencil",
+            disabled=rule is None,
+            params={"rule": title(file)},
         )
         rows.append(
             [
                 _rule_name(state, file, rule),
                 Links(links=nets, shown=1, fit=True),
                 Links(links=sites_, shown=1, fit=True),
-                delete,
+                edit,
+                delete_rule(file, rule, used),
             ]
         )
     return PanelContent(
         blocks=[
             Table(
-                columns=["Rule", "Networks", "Used by", ""],
+                columns=["Rule", "Networks", "Used by", "", ""],
                 fixed=["Rule"],
                 rows=rows,
                 lines=2,
-                tools=[Button(action="new_rule", label="Add a rule", icon="add")],
+                tools=[Button(drawer="add_rule", label="Add a rule", icon="add")],
                 empty="No rules yet: one says which networks get in, who has to sign in, or both.",
             )
         ]
@@ -424,7 +414,7 @@ def field_name(name: str, kind: str) -> str:
     return name if kind == "any" else f"{name}_{kind}"
 
 
-def _rule_fields(now: Rule, kind: str, when: dict[str, str]) -> list[InputField]:
+def rule_fields(now: Rule, kind: str, when: dict[str, str]) -> list[InputField]:
     fields = []
     if kind != "password":
         said = "Networks that get in" + (" without a password" if kind == "any" else "")
@@ -466,159 +456,3 @@ def _rule_fields(now: Rule, kind: str, when: dict[str, str]) -> list[InputField]
             ),
         ]
     return fields
-
-
-def rule_form(state: State, file: str) -> PanelContent:
-    """To add one if ``file`` is empty."""
-    found = state.of(file)
-    rule = next((r.rule for r in found if r.rule), None)
-    if file and rule is None:
-        text = "This rule has other settings too, or is gone. Change it in Nginx UI."
-        return PanelContent(blocks=[Text(text=text)])
-    now = rule or Rule(file="/etc/nginx/.htpasswd")
-    fields = []
-    if not file:
-        fields.append(
-            InputField(
-                name="name",
-                label="Name",
-                required=True,
-                max_length=60,
-                placeholder="internal-or-auth",
-                help="Letters, digits, - and _.",
-            )
-        )
-        fields.append(
-            InputField(
-                name="kind",
-                label="Who gets in",
-                type=FieldType.SELECT,
-                choices={
-                    "any": "Networks without a password, and everyone else signs in",
-                    "networks": "Only networks",
-                    "password": "Only who signs in, from anywhere",
-                },
-                default="any",
-                help="It cannot be changed later.",
-            )
-        )
-        for kind_ in KINDS:
-            fields += _rule_fields(now, kind_, {"kind": kind_})
-    else:
-        fields += _rule_fields(now, now.kind, {})
-    if state.several:
-        there = {r.server for r in found}
-        fields += [
-            InputField(
-                name=on_name(s.id),
-                label=f"On {s.name}",
-                type=FieldType.BOOL,
-                default=s.name in there if file else True,
-            )
-            for s in state.servers
-        ]
-    params = {"rule": file} if file else {}
-    save = Button(
-        action="save_rule" if file else "add_rule",
-        label="Save" if file else "Add",
-        primary=True,
-        params=params,
-    )
-    blocks: list[Any] = []
-    if file and state.differs(file):
-        text = "The servers differ: this is what the first one has. Saving makes them the same."
-        blocks.append(Text(text=text, status=HealthStatus.WARNING))
-    if now.docker:
-        blocks.append(Text(text=DOCKER, status=HealthStatus.WARNING))
-    blocks.append(Form(fields=fields, button=save, stacked=True))
-    if file:
-        name = InputField(
-            name="name", label="Name", required=True, max_length=60, default=title(file)
-        )
-        rename = Button(action="rename", label="Rename", params=params)
-        blocks.append(
-            Group(
-                title="Rename",
-                hint="The sites that use the rule follow.",
-                blocks=[Form(fields=[name], button=rename, inline=True)],
-            )
-        )
-    return PanelContent(blocks=blocks)
-
-
-def users(
-    state: State, file: str, path: str, found: dict[str, dict[str, str] | None]
-) -> PanelContent:
-    """``found``: by server, the users and their hashes, or None without the file."""
-    names = sorted({n for own in found.values() for n in own or {}})
-    params = {"rule": file}
-    rows = []
-    for name in names:
-        hashes = {server: (own or {}).get(name, "") for server, own in found.items()}
-        kinds = {kind(h) for h in hashes.values() if h}
-        good = all(ok for _, ok in kinds)
-        row: list[Any] = [
-            name,
-            Cell(text=" and ".join(sorted(k for k, _ in kinds)))
-            if good
-            else Cell(
-                text=" and ".join(sorted(k for k, _ in kinds)),
-                status=HealthStatus.WARNING,
-                info="Weak: set the password again",
-            ),
-        ]
-        if state.several:
-            missing = [s for s, h in hashes.items() if not h]
-            if missing:
-                row.append(Cell(text=f"Not on {', '.join(missing)}", status=HealthStatus.WARNING))
-            elif len(set(hashes.values())) > 1:
-                row.append(Cell(text="Other passwords", status=HealthStatus.WARNING))
-            else:
-                row.append(Cell(text="The same", status=HealthStatus.OK))
-        rows.append(row)
-    where = ["On all servers"] if state.several else []
-    blocks: list[Any] = []
-    if gone := [s for s, own in found.items() if own is None]:
-        there = f" on {', '.join(gone)}" if state.several else ""
-        text = f"{path} is not there{there}: nobody can sign in. Add a user to make it."
-        blocks.append(Text(text=text, status=HealthStatus.WARNING))
-    blocks.append(
-        Table(
-            columns=["User", "Hash", *where],
-            fixed=["Hash", *where],
-            rows=rows,
-            keys=names,
-            select=[
-                Button(
-                    action="remove_users",
-                    label="Remove",
-                    icon="delete",
-                    danger=True,
-                    confirm="Remove these users? They can no longer sign in, on every site that "
-                    "uses this password file.",
-                    params=params,
-                )
-            ]
-            if names
-            else [],
-            empty="No users yet.",
-        )
-    )
-    form = Form(
-        fields=[
-            InputField(name="user", label="User", required=True, max_length=64),
-            InputField(
-                name="password",
-                label="Password",
-                type=FieldType.SECRET,
-                required=True,
-                max_length=128,
-            ),
-        ],
-        button=Button(action="set_user", label="Save", primary=True, params=params),
-    )
-    hint = "For a user who is there already, this sets a new password."
-    if state.several:
-        hint += " It is the same on every server that has the rule."
-    blocks.append(Group(title="Add a user or set a password", hint=hint, blocks=[form]))
-    return PanelContent(blocks=blocks, subtitle=path)

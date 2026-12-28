@@ -20,13 +20,22 @@ more, each shows its own copy.
 
 | Panel | What it does |
 |---|---|
+| Ping results, Entries by type, Entries per zone | Rings about the chosen server: how many of the entries that are pinged answer, and what its zones hold |
+| Zones | The zones of the chosen server, and how many of the entries that are pinged answer. The buttons above it show only forward or reverse zones, or forwarders. Click a zone for its entries, or its pencil to edit it. Click the star of a zone to keep it at the top, for you |
 | DNS servers | Click the row of a server to see its zones: the other panels are about that one, and name it in their titles. The arrow reads it again, and shows when that was last done |
-| Add a zone | Creates a primary zone on the chosen server, replicated to all DNS servers of the domain or the forest. For a reverse zone, enter the network, such as `192.0.2.0/24` |
-| Zones | The zones of the chosen server, and how many of the entries that are pinged answer. The buttons above it show only forward or reverse zones, or forwarders. Click a zone for its entries. Click the star of a zone to keep it at the top, for you |
-| DNS servers (page of a zone) | Those that have this zone. Click one to see its copy |
-| Add an entry (page of a zone) | Adds an entry on the chosen server |
-| Delete zone (page of a zone) | Deletes the zone with all of its entries on the chosen server, after a question. If the zone is in Active Directory, that syncs the deletion to the other DNS servers that have it |
 | Entries (page of a zone) | The entries, to change with the pencil or remove with the bin. Select rows to remove several |
+| DNS servers (page of a zone) | Those that have this zone. Click one to see its copy |
+
+What you add or edit slides in from the right, in a drawer with its own **Save**:
+
+| Drawer | What it does |
+|---|---|
+| **Add Zone** | Creates a primary zone on a server, replicated to all DNS servers of the domain or the forest. For a reverse zone, enter the network, such as `192.0.2.0/24` |
+| Zone (its pencil) | Changes to which DNS servers a primary zone in Active Directory is replicated, which **dynamic updates** it takes (whether machines may register their own entries), and whether its entries are pinged. **Delete zone** deletes it with all of its entries, after a question. If the zone is in Active Directory, that syncs the deletion to the other DNS servers that have it |
+| **Add Entry** (page of a zone) | Adds an entry on the chosen server |
+| Entry (its pencil) | Changes its name, value and TTL, and whether it is pinged |
+
+A zone in a file on one server is not replicated, and cannot take only secure updates.
 
 On the dashboard, Zones follows DNS servers too. Or enter a server in its settings, to always show that one. You can add
 it more than once.
@@ -69,8 +78,8 @@ Windows clients, do not answer to ping even though they work.
 Pings are on by default. You can turn them off:
 
 - for everything, with **Ping A entries** in the settings of the plugin
-- for a zone, with the power button in its row in Zones
-- for an entry, with the power button in its row, or on its page. If its value changes, for example because of DHCP, the choice stays
+- for a zone, with the power button in its row in Zones, or in its drawer
+- for an entry, with the power button in its row, or in its drawer. If its value changes, for example because of DHCP, the choice stays
 - for several entries, by selecting them and pressing the green or gray power button above the table
 
 In Zones, the power button only says whether pings are on for the zone. Next to it is how many of its entries answer.
@@ -81,10 +90,10 @@ In Zones, the power button only says whether pings are on for the zone. Next to 
 |---|---|---|
 | `msft-dns.list` | yes | Reads all zones and entries. Changes nothing. Also runs with the regular refresh |
 | `msft-dns.add_entry`, `msft-dns.remove_entry` | yes | Adds or removes one entry |
-| `msft-dns.edit_entry`, `msft-dns.remove_entries` | no | What the page of a zone uses |
+| `msft-dns.edit_entry`, `msft-dns.remove_entries` | no | What the page of a zone and its drawers use |
 | `msft-dns.add_zone` | yes | Creates a primary zone |
+| `msft-dns.edit_zone` | no | Changes the replication and the dynamic updates of a zone |
 | `msft-dns.remove_zone` | no | Removes a zone with its entries from the server. Active Directory syncs that to the others |
-| `msft-dns.open` | no | The pencil. Changes nothing |
 | `msft-dns.ping_on`, `msft-dns.ping_off` | no | Changes what Majakka pings, and nothing on the server |
 
 All changes on a server are jobs. The activity log has their names and values, so do not put secrets in TXT entries.

@@ -10,6 +10,7 @@ from typing import Any, cast
 import pytest
 from fastapi.testclient import TestClient
 
+from conftest import drawer_get
 from majakka.core.impact import ImpactService
 from majakka.core.jobs import JobKind
 from majakka.core.lookups import Lookups
@@ -278,7 +279,7 @@ def test_guests_of_proxmox_are_hosts_too(client: TestClient, docker: None) -> No
         (0, "LXC container", "dns", ""),
     ]
     assert client.get("/api/hosts/nope/impact").status_code == 404
-    page = client.get("/hosts/pve1/edit").text
-    linked = page[page.index('<section id="linked">') :]
+    page = drawer_get(client, "/hosts/pve1/edit").text
+    linked = page[page.index('id="linked">') :]
     assert "spare" in linked and "debian" not in linked
-    assert 'href="/hosts/t1/edit#linked">t1.example.lan' in linked
+    assert 'href="/hosts/t1/edit">t1.example.lan' in linked

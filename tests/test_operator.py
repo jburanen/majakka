@@ -8,7 +8,7 @@ import pytest
 from fastapi.routing import APIRoute
 from starlette.testclient import TestClient
 
-from conftest import csrf_from
+from conftest import csrf_from, drawer_get
 from majakka.web.nav import SETTINGS_NAV
 
 # Pages and forms under /settings that operators have. A new one is for administrators, unless it
@@ -110,11 +110,12 @@ def test_settings_menu_of_administrators() -> None:
     }
 
 
-def test_admin_only_panel(operator_client: TestClient) -> None:
+def test_admin_only_drawer(operator_client: TestClient) -> None:
     c = operator_client
-    path = "/dashboard/panels/namecheap/connect"
-    page = c.get(path)
-    assert page.status_code == 200 and "API key" not in page.text
+    path = "/drawers/namecheap/connect"
+    assert drawer_get(c, path).status_code == 403
+    page = c.get("/dashboard/panels/namecheap/connect")
+    assert page.status_code == 200 and "drawers" not in page.text  # no Edit
     data = {"csrf": csrf_from(c, "/"), "params": "{}"}
     assert c.post(f"{path}/actions/connect", data=data).status_code == 403
 

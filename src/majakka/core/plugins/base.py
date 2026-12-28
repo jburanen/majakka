@@ -21,6 +21,7 @@ from majakka.core.plugins.cache import MemoryCache, PluginCache, PluginStore
 from majakka.core.plugins.capabilities import Capability
 from majakka.core.plugins.certificates import CertificateSource
 from majakka.core.plugins.data import DataPoint, Enricher, _no_data
+from majakka.core.plugins.drawers import DrawerContent, DrawerSpec
 from majakka.core.plugins.fields import FieldType, InputField, check_fields
 from majakka.core.plugins.icons import Icon
 from majakka.core.plugins.linked import Impact, LinkedItem, _no_host, _no_impact
@@ -49,7 +50,7 @@ if TYPE_CHECKING:
 # Bump the major number on any breaking change to the plugin-facing API
 # (this package except manager.py, core/models.py, and PluginContext),
 # and the minor number when something is added.
-PLUGIN_API_VERSION = "9.0"
+PLUGIN_API_VERSION = "9.1"
 _WEB = r"^https?://[^\s/]+(/\S*)?$"
 
 
@@ -115,6 +116,8 @@ class PluginManifest(BaseModel):
     widgets: list[WidgetSpec] = Field(default_factory=list)
     # More pages of the plugin, next to the one in the sidebar and those of its hosts.
     pages: list[PageSpec] = Field(default_factory=list)
+    # Forms that slide in over a page, to add or edit one thing (since 9.1). See DrawerSpec.
+    drawers: list[DrawerSpec] = Field(default_factory=list)
     # Everything the plugin can do, also what its panel buttons do.
     actions: list[ActionSpec] = Field(default_factory=list)
     # True: the plugin gets an entry in the sidebar, for a page with its panels.
@@ -186,6 +189,14 @@ class PluginManifest(BaseModel):
         undeclared = {a for p in self.panels for a in p.actions} - actions
         if undeclared:
             raise ValueError(f"panel actions missing from actions: {sorted(undeclared)}")
+        if undeclared := {a for d in self.drawers for a in d.actions} - actions:
+            raise ValueError(f"drawer actions missing from actions: {sorted(undeclared)}")
+        if len({d.id for d in self.drawers}) != len(self.drawers):
+            raise ValueError("drawer ids must be unique within a plugin")
+        if any(d.page and d.page not in pages for d in self.drawers):
+            raise ValueError("a drawer's page must be one of the plugin's pages")
+        if self.drawers and not self.sidebar:
+            raise ValueError("drawers need sidebar")
         if not self.sidebar and any(not p.dashboard for p in self.panels):
             raise ValueError("panels that are not for the dashboard need sidebar")
         pages = {p.id for p in self.pages}
@@ -467,6 +478,27 @@ class Plugin:
         """Like panel_action(), for a Form with a FILES field, if the user chose files. Everything
         comes from the browser, also the names of the files: check it. It has five minutes. Since
         plugin API 8.12."""
+        raise NotImplementedError
+
+    async def drawer_view(self, drawer_id: str, view: dict[str, str]) -> DrawerContent:
+        """What is in one of the drawers of the manifest. ``view`` says what it is about, from the
+        browser: check it. Raise ValueError with a message for the user if there is no such thing.
+        Return quickly, from what the plugin has. Since plugin API 9.1."""
+        raise NotImplementedError
+
+    async def drawer_action(
+        self, drawer_id: str, action: str, params: dict[str, str]
+    ) -> ActionResult:
+        """Like panel_action(), for a button in a drawer. If the result is not ok, the drawer stays
+        open and shows its message, and ``errors`` at the fields. Otherwise it closes, and the
+        panels of the plugin load again. Since plugin API 9.1."""
+        raise NotImplementedError
+
+    async def drawer_upload(
+        self, drawer_id: str, action: str, params: dict[str, str], files: Sequence[UploadedFile]
+    ) -> ActionResult:
+        """Like drawer_action(), for a drawer with a FILES field, if the user chose files. As for
+        panel_upload(), check everything. Since plugin API 9.1."""
         raise NotImplementedError
 
     async def run_action(

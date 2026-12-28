@@ -12,7 +12,7 @@ The page of the plugin has a setup (**Namecheap DNS › Set up**) that walks you
    production, your account must meet Namecheap's requirements, or ask their support.
 2. **Turn API access on.** Profile > Tools > Business & Dev Tools > Namecheap API Access > MANAGE. Turn it on, accept
    the terms, enter your password, and copy the API key. Your Namecheap username is the API username.
-3. **Enter the credentials** in the panel Credentials: username, API key, environment (sandbox or production), and
+3. **Enter the credentials** with **Edit** in the panel Credentials: username, API key, environment (sandbox or production), and
    the public IPv4 address that Majakka's calls come from. The key is stored encrypted, where only this plugin can
    read it. The same fields are in the plugin's settings.
 4. **Whitelist that address** at Namecheap: Edit next to Whitelisted IPs, then Add IP. Namecheap only takes IPv4.
@@ -24,13 +24,15 @@ If you reset the API key at Namecheap, Majakka stops working until you enter the
 
 ## The pages
 
+What you add or change is in a drawer on the right. **Add Record**, on the page of a domain, adds a record of any type: A,
+AAAA, ALIAS, CAA, CNAME, MX, MXE, NS, TXT, and the redirects URL (302), URL301 and FRAME (masked).
+
 | Panel | What it does |
 |---|---|
 | Domains | The domains of the account, whether they use Namecheap's DNS, and when they expire. Under Records, how many A, CNAME, TXT, MX and CAA records each has, and how many of other types, once its records were read. Next to each name, when its records were last read; the button at the end of the row reads them again. Click one for its records, or its star to keep it at the top, for you |
 | Domain expiration | A ring of all domains. Those not set to auto-renew are red if they expire within 30 days (or have expired), orange in 31 to 90 days, and yellow later. Those set to auto-renew are green. Click a part to show only those domains in Domains, and again to show all |
 | Namecheap account | Which account and environment are used, and whether the last test worked |
 | Records (page of a domain) | The records, to change with the pencil or remove with the bin. Select rows to remove several. The buttons above it show only some types |
-| Add a record (page of a domain) | Adds a record of any type: A, AAAA, ALIAS, CAA, CNAME, MX, MXE, NS, TXT, and the redirects URL (302), URL301 and FRAME (masked) |
 | Mail (page of a domain) | How the domain receives mail, see below |
 
 Domains that use other DNS servers are listed, but their records cannot be changed here. Neither can those of domains

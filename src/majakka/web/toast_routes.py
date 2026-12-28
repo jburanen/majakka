@@ -1,15 +1,18 @@
-"""Toasts for the signed-in user: fetched by majakka.js, dismissed one by one."""
+"""Toasts for the signed-in user, fetched by majakka.js, and the drawer with those not dismissed."""
 
 from __future__ import annotations
 
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import Response
 
 from majakka.core.auth.models import Principal, Role
+from majakka.core.models import ToastLevel
+from majakka.core.plugins import ActionResult
 from majakka.core.runtime import Runtime
 from majakka.core.toasts import Toast
+from majakka.web.drawers import fragment, over, wanted
 from majakka.web.security import require_page, verify_csrf
 
 router = APIRouter(include_in_schema=False)
@@ -32,6 +35,29 @@ def toast_json(rt: Runtime, toast: Toast) -> dict[str, Any]:
     }
 
 
+def result_toast(
+    rt: Runtime, principal: Principal, source: str, action: str, result: ActionResult
+) -> dict[str, Any] | None:
+    """What a button did, for the user who pressed it. None: there is nothing to say. Only what
+    changed something, or stays until it is dismissed, is in the notifications."""
+    if not result.message:
+        return None
+    plugin = rt.plugins.get(source)
+    spec = plugin.manifest.action(action) if plugin else None
+    changed = result.changed and spec is not None and not spec.reads_only
+    toast = rt.toasts.add(
+        source,
+        result.message,
+        level=ToastLevel.SUCCESS if result.ok else ToastLevel.ERROR,
+        persistent=result.persistent,
+        owner=principal.key,
+        job_id=result.job_id,
+        notice=changed or result.persistent,
+    )
+    return toast_json(rt, toast)
+
+
+NOTICES_HEADER = "X-Majakka-Notices"  # how many are not dismissed, for the dot on the bell
 JOBS_HEADER = "X-Majakka-Jobs"  # how many jobs are queued or running, for the sidebar
 PLUGINS_HEADER = "X-Majakka-Plugins"  # the plugins running an action now, for the sidebar
 
@@ -43,7 +69,26 @@ async def toasts(
     rt = _rt(request)
     response.headers[JOBS_HEADER] = str(rt.jobs.busy())
     response.headers[PLUGINS_HEADER] = ",".join(rt.jobs.working())
+    response.headers[NOTICES_HEADER] = str(len(rt.toasts.kept(principal)))
     return [toast_json(rt, t) for t in rt.toasts.pending(principal, after)]
+
+
+@router.get("/notifications")
+async def notifications(request: Request, principal: Reader) -> Response:
+    if not wanted(request):
+        return over("/", request)
+    rt = _rt(request)
+    found = [toast_json(rt, t) | {"at": t.at} for t in rt.toasts.kept(principal)]
+    return await fragment(request, "_notifications.html", toasts=found)
+
+
+@router.post("/notifications/dismiss")
+async def dismiss_until(
+    request: Request, principal: Reader, until: Annotated[int, Form()]
+) -> Response:
+    await verify_csrf(request)
+    _rt(request).toasts.dismiss_until(principal, until)
+    return Response(status_code=204)
 
 
 @router.post("/toasts/{toast_id}/dismiss")

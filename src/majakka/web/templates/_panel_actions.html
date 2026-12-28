@@ -1,5 +1,5 @@
 {# The widgets of a page, and the buttons to customize its panels and widgets, for its page-head.
-   See _panels.html. #}
+   See _panels.html. title_buttons: those of the page itself, such as Add Zone, left of the pencil. #}
 {% from "_icons.html" import icon_button, icon_link %}
 {% from "_widget.html" import widget with context %}
 {% macro about() %}
@@ -9,6 +9,8 @@
       <input type="hidden" name="query" value="{{ panel_query }}">
 {% endmacro %}
 {% if widgets or customizable %}<div class="widgets" id="widgets" role="group" aria-label="Widgets" data-page="{{ panel_page }}" data-query="{{ panel_query }}">{% for w in widgets %}{{ widget(w) }}{% endfor %}</div>{% endif %}
+{{ title_buttons }}
+{% include "_bell.html" %}
 {% if customizable %}
   {% call icon_button('pencil', 'Customize', type='button') %} id="customize"{% endcall %}
   <div class="actions" id="edit-actions" hidden>

@@ -6,6 +6,7 @@ from collections import Counter
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
+from typing import Any
 from urllib.parse import urlencode
 
 from majakka.core.models import HealthStatus, Host
@@ -14,9 +15,11 @@ from majakka.core.plugins import (
     Button,
     Buttons,
     Cell,
+    DrawerContent,
+    DrawerGroup,
+    Fields,
     FieldType,
     Filters,
-    Form,
     InputField,
     PanelContent,
     Table,
@@ -111,11 +114,14 @@ def message(text: str, status: HealthStatus | None = None) -> PanelContent:
     return PanelContent(blocks=[Text(text=text, status=status)])
 
 
+NO_HOSTS = (
+    "No DHCP servers yet. On the Hosts page, add a Windows host that is a DHCP server, and "
+    "choose this plugin on it or give it the plugin's tag."
+)
+
+
 def no_hosts() -> PanelContent:
-    return message(
-        "No DHCP servers yet. On the Hosts page, add a Windows host that is a DHCP server, and "
-        "choose this plugin on it or give it the plugin's tag."
-    )
+    return message(NO_HOSTS)
 
 
 def _problems(servers: Sequence[Server]) -> list[Block]:
@@ -185,7 +191,7 @@ def scope_servers(
             _usage(scope),
             _refresh(s),
             Button(
-                action="open",
+                drawer="scope",
                 label=f"Edit the scope on {s.name}",
                 icon="pencil",
                 params={"host": s.host.id, "scope": scope.id},
@@ -292,6 +298,7 @@ def scopes(
             lease_text(scope.lease),
             _partner_cell(scope, partner, busy),
             scope.description or None,
+            Button(drawer="scope", label=f"Edit {scope.id}", icon="pencil", params=here),
         ]
         rows.append(row)
     ping = ["Ping", "Status"] if pings.enabled else []
@@ -299,7 +306,15 @@ def scopes(
     table = Table(
         columns=[
             *("Scope", "Name", "Active", "In use", *ping, "Range"),
-            *("DNS servers", "Routers", "DNS search list", "Lease", "Failover with", "Description"),
+            *(
+                "DNS servers",
+                "Routers",
+                "DNS search list",
+                "Lease",
+                "Failover with",
+                "Description",
+                "",
+            ),
         ],
         hidden=["DNS search list", "Failover with"],
         fixed=fixed,
@@ -315,9 +330,9 @@ def scopes(
     )
 
 
-def _scope_fields(scope: Scope | None) -> list[InputField]:
+def _scope_groups(scope: Scope | None) -> list[list[DrawerGroup]]:
     """``scope``: None for a new one."""
-    fields = [
+    general = [
         InputField(
             name="name",
             label="Name",
@@ -326,6 +341,14 @@ def _scope_fields(scope: Scope | None) -> list[InputField]:
             placeholder="Lab clients",
             max_length=MAX_TEXT,
         ),
+        InputField(
+            name="description",
+            label="Description",
+            default=scope.description if scope else None,
+            max_length=MAX_TEXT,
+        ),
+    ]
+    given = [
         InputField(
             name="first",
             label="First address",
@@ -351,37 +374,6 @@ def _scope_fields(scope: Scope | None) -> list[InputField]:
             max_length=5000,
         ),
         InputField(
-            name="router",
-            label="Router",
-            default=", ".join(scope.router) if scope else None,
-            placeholder="192.0.2.1",
-            max_length=1000,
-        ),
-        InputField(
-            name="dns",
-            label="DNS servers",
-            default=", ".join(scope.dns) if scope else None,
-            placeholder="192.0.2.53, 192.0.2.54",
-            help="Empty: those of the server options.",
-            max_length=1000,
-        ),
-        InputField(
-            name="domain",
-            label="DNS domain",
-            default=scope.domain if scope else None,
-            placeholder="example.lan",
-            max_length=253,
-        ),
-        InputField(
-            name="search",
-            label="DNS search list",
-            default=", ".join(scope.search) if scope else None,
-            placeholder="example.lan, lab.example.lan",
-            help="The domains that devices add to a name they look up, as option 119. Windows does "
-            "not use it. Majakka defines the option on the server if it is not.",
-            max_length=1000,
-        ),
-        InputField(
             name="lease_time",
             label="Lease time",
             required=True,
@@ -389,13 +381,15 @@ def _scope_fields(scope: Scope | None) -> list[InputField]:
             help=LEASE_HELP,
             max_length=40,
         ),
-        InputField(
-            name="description",
-            label="Description",
-            default=scope.description if scope else None,
-            max_length=MAX_TEXT,
-        ),
     ]
+    router = InputField(
+        name="router",
+        label="Router",
+        default=", ".join(scope.router) if scope else None,
+        placeholder="192.0.2.1",
+        max_length=1000,
+    )
+    options = [router, *(_option_field(key, scope) for key, _ in _OPTIONS)]
     if scope is None:
         network = InputField(
             name="network",
@@ -405,14 +399,66 @@ def _scope_fields(scope: Scope | None) -> list[InputField]:
             max_length=18,
         )
         active = InputField(name="active", label="Active", type=FieldType.BOOL, default=True)
-        fields = [network, *fields, active]
-    return fields
+        general = [network, *general, active]
+    return [
+        [
+            DrawerGroup(title="Scope", parts=[Fields(fields=general)]),
+            DrawerGroup(title="Addresses", parts=[Fields(fields=given)]),
+        ],
+        [DrawerGroup(title="Options", hint=OWN_HINT, parts=[Fields(fields=options)])],
+    ]
 
 
-def add_scope(s: Server) -> PanelContent:
-    button = Button(action="add_scope", label="Add scope", params={"host": s.host.id})
-    form = Form(fields=_scope_fields(None), button=button)
-    return PanelContent(title=f"Add a scope on {s.name}", blocks=[form])
+OWN_HINT = "What the scope gives out itself. If one is empty, that of the server options applies."
+
+
+def _option_field(key: str, scope: Scope | None) -> InputField:
+    own = _option_text(getattr(scope, key)) if scope else None
+    if key == "dns":
+        return InputField(
+            name="dns",
+            label="DNS servers",
+            default=own,
+            placeholder="192.0.2.53, 192.0.2.54",
+            max_length=1000,
+        )
+    if key == "domain":
+        return InputField(
+            name="domain",
+            label="DNS domain",
+            default=own,
+            placeholder="example.lan",
+            max_length=253,
+        )
+    return InputField(
+        name="search",
+        label="DNS search list",
+        default=own,
+        placeholder="example.lan, lab.example.lan",
+        help="The domains that devices add to a name they look up, as option 119. Windows does "
+        "not use it. Majakka defines the option on the server if it is not.",
+        max_length=1000,
+    )
+
+
+def add_scope(s: Server, found: Sequence[Server]) -> DrawerContent:
+    """``s``: the server that is chosen at first."""
+    columns = _scope_groups(None)
+    params = {} if len(found) > 1 else {"host": s.host.id}
+    if len(found) > 1:
+        host = InputField(
+            name="host",
+            label="Server",
+            type=FieldType.SELECT,
+            choices={x.host.id: x.name for x in found},
+            default=s.host.id,
+        )
+        columns[0].insert(0, DrawerGroup(title="Server", parts=[Fields(fields=[host])]))
+    return DrawerContent(
+        subtitle="" if len(found) > 1 else f"On {s.name}",
+        columns=columns,
+        save=Button(action="add_scope", label="Add", params=params),
+    )
 
 
 # ------------------------------------------------------------------ the page of a scope
@@ -544,7 +590,7 @@ def addresses(
             row += [power, last]
         label = f"Edit {a.address}" if a.reserved else f"Reserve {a.address}"
         open_ = Button(
-            action="open",
+            drawer="address",
             label=label,
             icon="pencil" if a.reserved else "add",
             params=params,
@@ -615,20 +661,13 @@ def addresses(
     )
 
 
-def delete_scope(s: Server, scope: Scope) -> PanelContent:
+def _delete_scope(s: Server, scope: Scope) -> Button:
     reserved = sum(a.reserved for a in scope.addresses)
     parts = [
         count(len(scope.addresses) - reserved, "lease", "leases"),
         count(reserved, "reservation", "reservations"),
     ]
-    text = f"This deletes {scope.id} on {s.name}, with {' and '.join(parts)}. It cannot be undone."
-    blocks: list[Block] = [Text(text=text)]
-    if scope.partner:
-        text = (
-            f"The scope is in failover with {scope.partner}. Windows refuses until that is ended."
-        )
-        blocks.append(Text(text=text, hint=True))
-    button = Button(
+    return Button(
         action="remove_scope",
         label="Delete scope",
         danger=True,
@@ -636,7 +675,6 @@ def delete_scope(s: Server, scope: Scope) -> PanelContent:
         f"{' and '.join(parts)}? Majakka cannot undo this.",
         params={"host": s.host.id, "scope": scope.id},
     )
-    return PanelContent(blocks=[*blocks, Buttons(items=[button])])
 
 
 def _reservation_fields(scope: Scope, a: Address | None) -> list[InputField]:
@@ -675,11 +713,29 @@ def _reservation_fields(scope: Scope, a: Address | None) -> list[InputField]:
     ]
 
 
-def add_reservation(s: Server, scope: Scope, partner: Partner | None) -> PanelContent:
+def add_reservation(s: Server, scope: Scope, partner: Partner | None) -> DrawerContent:
     params = {"host": s.host.id, "scope": scope.id}
-    button = Button(action="add_reservation", label="Add reservation", params=params)
-    form = Form(fields=_reservation_fields(scope, None), button=button)
-    return PanelContent(title=f"Add a reservation on {_where(s, partner)}", blocks=[form])
+    return DrawerContent(
+        subtitle=f"In {cidr(scope)} on {_where(s, partner)}",
+        columns=[[_reservation(scope, None, s, partner)]],
+        save=Button(action="add_reservation", label="Add", params=params),
+    )
+
+
+def _reservation(
+    scope: Scope, a: Address | None, s: Server, partner: Partner | None
+) -> DrawerGroup:
+    hint = "Always gives the same address to a device."
+    if a:
+        hint = (
+            "With another address, this becomes a new reservation, without options of its own."
+            if a.reserved
+            else "The device keeps this address once it is reserved."
+        )
+    parts: list[Any] = [Fields(fields=_reservation_fields(scope, a))]
+    if partner:
+        parts.append(_failover(s, scope, partner))
+    return DrawerGroup(title="Reservation", hint=hint, parts=parts)
 
 
 # ------------------------------------------------------------------ options
@@ -704,7 +760,7 @@ def server_options(s: Server) -> PanelContent:
             label,
             _option_text(getattr(found, key)),
             Button(
-                action="open",
+                drawer="server_option",
                 label=f"Change {label} on {s.name}",
                 icon="pencil",
                 params={"host": s.host.id, "option": key},
@@ -716,34 +772,24 @@ def server_options(s: Server) -> PanelContent:
     return PanelContent(title=f"Server options on {s.name}", blocks=[table])
 
 
-def option_link(host: Host, option: str) -> str:
-    return (
-        f"/plugins/msft_dhcp/pages/server_option?{urlencode({'host': host.id, 'option': option})}"
-    )
-
-
-def server_option(s: Server, option: str) -> PanelContent:
-    """To change one option of the server."""
+def server_option(s: Server, option: str) -> DrawerContent:
+    """To change one option of the server. Raises ValueError."""
     label = dict(_OPTIONS).get(option)
     if label is None:
         raise ValueError("There is no such option.")
     found = s.state.options if s.state else None
     now = _option_text(getattr(found, option)) if found else None
-    field = next(f for f in _scope_fields(None) if f.name == option)
-    field = field.model_copy(update={"label": label, "default": now, "required": False})
-    if option == "dns":
-        field = field.model_copy(
-            update={"help": "Empty: none. Scopes with DNS servers of their own keep them."}
-        )
-    params = {"host": s.host.id, "option": option}
-    button = Button(action="server_option", label="Save", params=params)
-    note = Text(
-        text=f"This is the option of {s.name} for its scopes that have none of their own. "
-        "A failover partner keeps its own server options.",
-        hint=True,
+    field = _option_field(option, None).model_copy(update={"default": now})
+    hint = (
+        f"For the scopes of {s.name} that have none of their own. A failover partner keeps its "
+        "own server options."
     )
-    return PanelContent(
-        title=f"{label} on {s.name}", blocks=[note, Form(fields=[field], button=button)]
+    params = {"host": s.host.id, "option": option}
+    return DrawerContent(
+        name=label,
+        subtitle=f"On {s.name}",
+        columns=[[DrawerGroup(title="Option", hint=hint, parts=[Fields(fields=[field])])]],
+        save=Button(action="server_option", label="Save", params=params),
     )
 
 
@@ -764,39 +810,42 @@ def scope_options(s: Server, scope: Scope) -> PanelContent:
     return PanelContent(title=f"Options on {s.name}", blocks=[table])
 
 
-# ------------------------------------------------------------------ the pages with one form
-def _back(s: Server, scope: Scope) -> Cell:
-    return Cell(text=cidr(scope), href=link("scope", s.host, scope.id))
-
-
-def edit_scope(s: Server, scope: Scope, partner: Partner | None) -> PanelContent:
-    facts = Table(
-        columns=["Scope", "Server", "Network", "Active"],
-        rows=[[_back(s, scope), s.name, str(scope.network), "yes" if scope.active else "no"]],
-    )
-    blocks: list[Block] = [facts]
+# ------------------------------------------------------------------ the drawers of one thing
+def edit_scope(s: Server, scope: Scope, partner: Partner | None) -> DrawerContent:
+    columns = _scope_groups(scope)
     if partner:
-        blocks.append(_failover(s, scope, partner))
+        about = _failover(s, scope, partner)
+        text = "To delete the scope, end its failover in the DHCP console first."
+        columns[1].append(DrawerGroup(title="Failover", parts=[about, Text(text=text, hint=True)]))
     params = {"host": s.host.id, "scope": scope.id}
-    save = Button(action="edit_scope", label="Save", params=params)
-    return PanelContent(blocks=[*blocks, Form(fields=_scope_fields(scope), button=save)])
-
-
-def address(s: Server, scope: Scope, a: Address, partner: Partner | None) -> PanelContent:
-    """To change a reservation, or make one of a lease."""
-    facts = Table(
-        columns=["Scope", "Server", "Type", "Status"],
-        rows=[[_back(s, scope), s.name, "Reservation" if a.reserved else "Lease", _state(a)]],
+    return DrawerContent(
+        name=cidr(scope),
+        subtitle=f"On {_where(s, partner)}",
+        columns=columns,
+        save=Button(action="edit_scope", label="Save", params=params),
+        delete=None if scope.partner else _delete_scope(s, scope),
     )
+
+
+def address(s: Server, scope: Scope, a: Address, partner: Partner | None) -> DrawerContent:
+    """To change a reservation, or make one of a lease."""
     params = {"host": s.host.id, "scope": scope.id, "was": a.address}
+    save = Button(action="add_reservation", label="Reserve", params=params)
+    delete = None
     if a.reserved:
-        text = "With another address, this becomes a new reservation, without options of its own."
-        button = Button(action="edit_reservation", label="Save", params=params)
-    else:
-        text = "The device keeps this address once it is reserved."
-        button = Button(action="add_reservation", label="Reserve", params=params)
-    form = Form(fields=_reservation_fields(scope, a), button=button)
-    blocks: list[Block] = [facts, Text(text=text, hint=True)]
-    if partner:
-        blocks.append(_failover(s, scope, partner))
-    return PanelContent(blocks=[*blocks, form])
+        save = Button(action="edit_reservation", label="Save", params=params)
+        delete = Button(
+            action="remove_addresses",
+            label="Remove reservation",
+            danger=True,
+            confirm=_remove_question(a, scope, _where(s, partner)),
+            params={"host": s.host.id, "scope": scope.id, "address": a.address},
+        )
+    kind = "Reservation" if a.reserved else "Lease"
+    return DrawerContent(
+        name=a.address,
+        subtitle=f"{kind} in {cidr(scope)} on {_where(s, partner)}",
+        columns=[[_reservation(scope, a, s, partner)]],
+        save=save,
+        delete=delete,
+    )

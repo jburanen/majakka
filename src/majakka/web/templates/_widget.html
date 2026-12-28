@@ -9,7 +9,7 @@
 {% if w.key == '_core/link' or w.spec.host_link %}{% set l = w.link %}{% set own = w.key == '_core/link' %}
 <div class="widget widget-link" data-widget="{{ w.key }}" data-static{% if l and own %} data-link="{{ {'url': l.url, 'text': l.text, 'icon': l.icon} | tojson | forceescape }}"{% endif %}{% if l %} title="{{ l.name }}"{% endif %}>
   <a class="widget-value"{% if l %} href="{{ l.url }}" target="_blank" rel="noopener noreferrer"{% if not l.text.strip() %} aria-label="{{ l.name }}"{% endif %}{% endif %}>
-    {%- if l and l.image %}{{ link_icon(l.image) }}{% endif %}{% if l and l.text.strip() %}<span>{{ l.text }}</span>{% elif not own %}<span>{{ w.spec.title }}</span>{% endif %}</a>
+    {%- if l and l.image %}{{ link_icon(l.image) }}{% endif %}{% if l and l.text.strip() %}<span>{{ l.text }}</span>{% elif not own %}<span>{{ w.spec.title }}</span>{% endif %}{% if l or own %}{{ icon('open') }}{% endif %}</a>
   {% if own %}<button type="button" class="icon-button quiet widget-edit" title="Edit this link" aria-label="Edit this link">{{ icon('pencil') }}</button>{% endif %}
   <button type="button" class="icon-button quiet widget-remove" title="Remove this link" aria-label="Remove this link">{{ icon('x') }}</button>
 </div>
@@ -41,5 +41,4 @@
     <p class="actions"><button type="submit" value="ok">OK</button> <button type="button" class="link" data-close>Cancel</button></p>
   </form>
 </dialog>
-<script src="/static/icons.js?v={{ asset_version }}" defer></script>
 {%- endmacro %}
