@@ -72,8 +72,17 @@ class Transport(ABC):
     """A connection to a single host."""
 
     @abstractmethod
-    async def run(self, command: str, *, timeout: float = 300, sudo: bool = False) -> CommandResult:
-        """Run a command on the host."""
+    async def run(
+        self,
+        command: str,
+        *,
+        timeout: float = 300,
+        sudo: bool = False,
+        stdin: bytes | None = None,
+    ) -> CommandResult:
+        """Run a command on the host. ``stdin`` (since plugin API 8.12) is what it can read there:
+        for a password, which others on the host could see in a command, or for a file. Not on
+        Windows hosts, where it raises ValueError."""
 
     @abstractmethod
     async def close(self) -> None: ...

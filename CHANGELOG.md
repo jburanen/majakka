@@ -10,6 +10,20 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.3.18] - 2026-12-27
+
+- **[modular:nginx]** New core plugin **Nginx**, for nginx on Linux hosts, over SSH:
+  - **Sites:** add, change, turn off and delete static sites and reverse proxies. nginx tests every change before it is
+    loaded, and a change that it refuses is put back. Sites that Majakka did not make are listed too: turn them on or off,
+    choose their access list and manage their files, while the rest of their configuration stays as it is.
+  - **Files:** upload files or a whole site as an archive, in place of what is there or next to it, and delete, rename
+    and list them.
+  - **Access lists** by address or range, by password, or both. With **Any**, who comes from one of the addresses gets
+    in without a password, and everyone else with one.
+  - **Certificates** from Let's Encrypt with the certbot of the host, and when all certificates end.
+- **[core]** Plugin API 8.12: `FieldType.FILES`, for forms in panels that upload files, with `panel_upload()`, and
+  `stdin` for commands on hosts, for passwords and files.
+
 ## [0.3.17] - 2026-12-27
 
 - **[modular:oxidized]** The page of a node lists the **versions** of its configuration that Oxidized keeps. Show one, see

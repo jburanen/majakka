@@ -9,6 +9,7 @@ here and a branch in ``web/templates/_panel_content.html``.
 from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Annotated, Literal
 
@@ -650,7 +651,7 @@ class Buttons(_Strict):
 
 
 def _check_inputs(fields: list[InputField], *, form: bool = False, table: bool = False) -> None:
-    check_fields(fields)
+    check_fields(fields, files=form)
     if not table and any(f.buttons for f in fields):
         raise ValueError("only the filters of a table can be buttons of a select field")
     # A form may ask for a one-line secret, for a secret setting of the plugin: see
@@ -685,7 +686,8 @@ class Form(_Strict):
     "false" for BOOL, next to ``params``. Those that are hidden by ``when`` are left out. BOOL
     fields at the end are next to the button. Only operators and administrators see it. A SECRET
     field is empty each time, and its value is never logged: save it with
-    ctx.save_setting_secret, and never put it in a message."""
+    ctx.save_setting_secret, and never put it in a message. With a FILES field (since plugin API
+    8.12), panel_upload() is called in place of panel_action() if the user chose any."""
 
     type: Literal["form"] = "form"
     fields: list[InputField] = Field(min_length=1)
@@ -704,6 +706,10 @@ class Form(_Strict):
     @model_validator(mode="after")
     def _consistent(self) -> Form:
         _check_inputs(self.fields, form=True)
+        if sum(f.type is FieldType.FILES for f in self.fields) > 1:
+            raise ValueError("a form has one field for files, which takes any number of them")
+        if self.instant and any(f.type is FieldType.FILES for f in self.fields):
+            raise ValueError("a form with files is sent with its button")
         for button in [self.button, *self.more]:
             if {f.name for f in self.fields} & button.params.keys():
                 raise ValueError("a field and a parameter have the same name")
@@ -753,6 +759,14 @@ Block = Annotated[
     Text | Stats | Table | Chart | Diagram | Buttons | Filters | Form | Divider | Diff | Group,
     Field(discriminator="type"),
 ]
+
+
+@dataclass(frozen=True, slots=True)
+class UploadedFile:
+    """A file that a user chose in a FILES field of a Form. Since plugin API 8.12."""
+
+    name: str  # as the browser sent it: check it before you use it as the name of a file
+    data: bytes = field(repr=False)
 
 
 class PanelContent(_Strict):

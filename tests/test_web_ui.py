@@ -82,6 +82,7 @@ def test_each_user_has_their_own_order_of_the_sidebar(setup_client: TestClient) 
         "/plugins/apt",
         "/plugins/docker",
         "/plugins/namecheap",
+        "/plugins/nginx",
         "/plugins/npm",
         "/plugins/oxidized",
         "/plugins/proxmox",

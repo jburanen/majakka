@@ -31,6 +31,7 @@ from majakka.core.plugins.panels import (
     PageSpec,
     PanelContent,
     PanelSpec,
+    UploadedFile,
     WidgetLink,
     WidgetSpec,
     WidgetValue,
@@ -48,7 +49,7 @@ if TYPE_CHECKING:
 # Bump the major number on any breaking change to the plugin-facing API
 # (this package except manager.py, core/models.py, and PluginContext),
 # and the minor number when something is added.
-PLUGIN_API_VERSION = "8.11"
+PLUGIN_API_VERSION = "8.12"
 
 
 class PluginTier(StrEnum):
@@ -455,6 +456,14 @@ class Plugin:
         ``action`` is one the panel declared. ``params`` comes from the
         browser: check it. Start long work in the background and return.
         """
+        raise NotImplementedError
+
+    async def panel_upload(
+        self, panel_id: str, action: str, params: dict[str, str], files: Sequence[UploadedFile]
+    ) -> ActionResult:
+        """Like panel_action(), for a Form with a FILES field, if the user chose files. Everything
+        comes from the browser, also the names of the files: check it. It has five minutes. Since
+        plugin API 8.12."""
         raise NotImplementedError
 
     async def run_action(

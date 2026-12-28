@@ -76,6 +76,7 @@ smtp = "majakka.plugins.smtp:SmtpPlugin"
 ntfy = "majakka.plugins.ntfy:NtfyPlugin"
 restic = "majakka.plugins.restic:ResticPlugin"
 oxidized = "majakka.plugins.oxidized:OxidizedPlugin"
+nginx = "majakka.plugins.nginx:NginxPlugin"
 
 [tool.hatch.version]
 path = "src/majakka/__init__.py"

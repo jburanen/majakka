@@ -26,6 +26,9 @@ class FieldType(StrEnum):
     # Only for PluginManifest.settings: one of the hosts in Majakka, or none. The plugin gets it
     # with ctx.host_setting(), also if it uses no hosts otherwise (since plugin API 8.11).
     HOST = "host"
+    # Only for a Form in a panel, once: files to upload, one or more. They are not in ``params``:
+    # the plugin gets them with Plugin.panel_upload() (since plugin API 8.12).
+    FILES = "files"
 
 
 SECRET_TYPES = frozenset({FieldType.SECRET, FieldType.SECRET_TEXT, FieldType.SSH_KEY})
@@ -107,20 +110,26 @@ class InputField(BaseModel):
             raise ValueError(f"{self.name}: a certificate needs lines")
         if self.type is FieldType.HOST and self.default is not None:
             raise ValueError(f"{self.name}: a host cannot have a default")
+        if self.type is FieldType.FILES and self.default is not None:
+            raise ValueError(f"{self.name}: files cannot have a default")
         if self.is_secret and self.default is not None:
             raise ValueError(f"{self.name}: a secret cannot have a default")
         return self
 
 
-def check_fields(fields: Iterable[InputField], *, settings: bool = False) -> None:
+def check_fields(
+    fields: Iterable[InputField], *, settings: bool = False, files: bool = False
+) -> None:
     """Names are unique, and ``when`` refers to a choice of an earlier field. ``settings``: they
-    are those of a plugin."""
+    are those of a plugin. ``files``: they are those of a form in a panel."""
     seen: dict[str, InputField] = {}
     for f in fields:
         if f.name in seen:
             raise ValueError(f"field {f.name} is declared twice")
         if f.type is FieldType.HOST and not settings:
             raise ValueError(f"{f.name}: only the settings of a plugin can ask for a host")
+        if f.type is FieldType.FILES and not files:
+            raise ValueError(f"{f.name}: only a form in a panel can ask for files")
         for name, value in f.when.items():
             if name not in seen or value not in seen[name].choices:
                 raise ValueError(f"{f.name}: 'when' needs a choice of an earlier select field")

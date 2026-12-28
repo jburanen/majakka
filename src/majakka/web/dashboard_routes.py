@@ -13,6 +13,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.datastructures import FormData
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from pydantic import Field, TypeAdapter, ValidationError
+from starlette.datastructures import UploadFile  # what request.form() gives, not FastAPI's
 
 from majakka.core.auth.models import Principal, Role
 from majakka.core.dashboard import (
@@ -35,7 +36,7 @@ from majakka.core.dashboard import (
 from majakka.core.jobs import backup_choice
 from majakka.core.links import MAX_LINKS, Link, icon_sources, icon_tag
 from majakka.core.models import ToastLevel
-from majakka.core.plugins import ActionResult
+from majakka.core.plugins import ActionResult, UploadedFile
 from majakka.core.runtime import Runtime
 from majakka.core.workflows import BackupChoice
 from majakka.web import column_choices, render, templates
@@ -69,6 +70,7 @@ templates.env.globals["column_looks"] = column_looks
 templates.env.globals["column_groups"] = column_groups
 MAX_VIEW = 50  # values that choose what a panel shows
 MAX_VIEW_TEXT = 1000
+MAX_UPLOAD = 210_000_000  # bytes of one request, with the files in it
 
 
 def _rt(request: Request) -> Runtime:
@@ -233,11 +235,17 @@ async def panel_content(request: Request, source: str, panel: str, principal: Re
 async def panel_action(
     request: Request, source: str, panel: str, action: str, principal: Reader
 ) -> Response:
-    await verify_csrf(request)
     rt = _rt(request)
     found = _panel(request, principal, source, panel)
     if not _can_use(principal, source, found):
         raise Forbidden
+    # Before anything of it is read, as it may have files.
+    size = request.headers.get("content-length", "")
+    if not size.isdecimal():
+        raise HTTPException(411, "the length of the request is missing")
+    if int(size) > MAX_UPLOAD:
+        raise HTTPException(413, f"at most {MAX_UPLOAD // 1_000_000} MB at a time")
+    await verify_csrf(request)
     if action not in found.spec.actions:
         raise HTTPException(404, "action not found")
     form = await request.form()
@@ -248,9 +256,14 @@ async def panel_action(
     backup = str(form.get("backup", ""))
     if backup not in ("", "yes", "no"):
         raise HTTPException(400, "invalid backup")
+    files = [
+        UploadedFile(name=f.filename or "", data=await f.read())
+        for f in form.getlist("files")
+        if isinstance(f, UploadFile)
+    ]
     chosen = backup_choice.set(cast(BackupChoice, backup))
     try:
-        result = await rt.dashboard.run_action(found, action, params)
+        result = await rt.dashboard.run_action(found, action, params, files)
     except PanelError as exc:
         result = ActionResult(ok=False, message=f"This didn't work: {exc}", persistent=True)
     finally:

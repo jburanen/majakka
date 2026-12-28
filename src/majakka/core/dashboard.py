@@ -9,7 +9,7 @@ from __future__ import annotations
 import asyncio
 import secrets
 from collections import Counter
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, Literal
@@ -61,6 +61,7 @@ from majakka.core.plugins.panels import (
     Stats,
     Table,
     Text,
+    UploadedFile,
     WidgetSpec,
     WidgetValue,
     chosen_keys,
@@ -78,6 +79,7 @@ FAILURE_DAYS = 7  # how far back the panel Failures goes
 FAILURE_LIMIT = 50  # the newest failed jobs that it reads
 PANEL_TIMEOUT = 10.0
 ACTION_TIMEOUT = 30.0
+UPLOAD_TIMEOUT = 300.0  # with files, which may go on to a host
 MAX_PANELS = 100
 ACTIVE = (JobStatus.QUEUED, JobStatus.RUNNING)
 UNSUCCESSFUL = (JobStatus.FAILED, JobStatus.PARTIAL)
@@ -566,12 +568,18 @@ class DashboardService:
         return {k: kind for k, kind in found.items() if kind}
 
     async def run_action(
-        self, panel: AvailablePanel, action: str, params: dict[str, str]
+        self,
+        panel: AvailablePanel,
+        action: str,
+        params: dict[str, str],
+        files: Sequence[UploadedFile] = (),
     ) -> ActionResult:
         async def run() -> Any:
             if panel.source == CORE:
                 return await self._core_action()
             plugin = self._plugins.plugins[panel.source].instance
+            if files:
+                return await plugin.panel_upload(panel.spec.id, action, params, files)
             return await plugin.panel_action(panel.spec.id, action, params)
 
         label = "inventory.refresh"
@@ -579,7 +587,8 @@ class DashboardService:
             m = self._plugins.plugins[panel.source].instance.manifest
             label = m.log_name(action)
         try:
-            result = await self._guard(panel, run, ActionResult, ACTION_TIMEOUT)
+            limit = UPLOAD_TIMEOUT if files else ACTION_TIMEOUT
+            result = await self._guard(panel, run, ActionResult, limit)
         except PanelError:
             await self._activity.record(label, success=False, detail={"panel": panel.spec.title})
             raise
@@ -589,6 +598,8 @@ class DashboardService:
         detail: dict[str, Any] = {"panel": panel.spec.title}
         if params:
             detail["params"] = sorted(params)
+        if files:
+            detail["files"] = len(files)
         await self._activity.record(label, success=result.ok, detail=detail)
         return result
 

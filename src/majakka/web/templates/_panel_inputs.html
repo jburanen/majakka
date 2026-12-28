@@ -1,5 +1,12 @@
 {# ``kind``: "filter", "field" or "setting", for dashboard.js. #}
+{% from "_upload.html" import upload %}
 {% macro input(f, kind) %}
+{% if f.type.value == 'files' %}
+{# Not a label around it, as the control has one of its own. The script sends the files next to the parameters. #}
+<div class="field files" data-drop{% if f.when %} data-when="{{ f.when | tojson | forceescape }}"{% endif %}><span>{{ f.label }}</span>
+  {{ upload('files-' ~ f.name, '', f.label, many=True) }}
+  {% if f.help %}<p class="help">{{ f.help }}</p>{% endif %}</div>
+{% else %}
 {% set attrs %}data-{{ kind }}="{{ f.name }}"{% if f.required %} required{% endif %}{% endset %}
 <div class="field {{ f.type.value }}{% if f.narrow %} narrow{% endif %}"{% if f.when %} data-when="{{ f.when | tojson | forceescape }}"{% endif %}><label>
   {% if f.type.value == 'bool' %}<input type="checkbox" {{ attrs }}{% if f.default %} checked{% endif %}> {{ f.label }}
@@ -10,4 +17,5 @@
   {% else %}<input type="text" {{ attrs }}{% if f.cron %} data-cron{% endif %} value="{{ f.default or '' }}" placeholder="{{ f.placeholder }}"{% if f.placeholders %} data-placeholders="{{ f.placeholders | tojson | forceescape }}"{% endif %} maxlength="{{ f.max_length }}" autocomplete="off" spellcheck="false">{% endif %}
   {% endif %}</label>
   {% if f.help %}<p class="help">{{ f.help }}</p>{% endif %}</div>
+{% endif %}
 {% endmacro %}

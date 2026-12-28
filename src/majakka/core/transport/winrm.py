@@ -134,7 +134,16 @@ class WinRMTransport(Transport):
             raise _connect_error(host, exc) from exc
         return cls(wsman, pool)
 
-    async def run(self, command: str, *, timeout: float = 300, sudo: bool = False) -> CommandResult:
+    async def run(
+        self,
+        command: str,
+        *,
+        timeout: float = 300,
+        sudo: bool = False,
+        stdin: bytes | None = None,
+    ) -> CommandResult:
+        if stdin is not None:
+            raise ValueError("Windows hosts take no stdin.")
         return await self.run_script(command, timeout=timeout)
 
     async def run_script(

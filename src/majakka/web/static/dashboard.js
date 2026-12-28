@@ -880,7 +880,7 @@
       for (const field of form.querySelectorAll("[data-when]")) {
         const when = Object.entries(JSON.parse(field.dataset.when));
         field.hidden = !when.every(([name, value]) => chosen(name) === value);
-        for (const el of field.querySelectorAll("[data-field]")) el.disabled = field.hidden;
+        for (const el of field.querySelectorAll("[data-field], [data-files]")) el.disabled = field.hidden;
       }
       for (const el of form.querySelectorAll("[data-placeholders]")) {
         el.dataset.usualPlaceholder ??= el.placeholder;
@@ -893,6 +893,8 @@
   const keepInputs = (panel, body) => {
     const fields = [...body.querySelectorAll("[data-field]")];
     const typed = fields.filter((f) => f.dataset.touched).map((f) => [f.dataset.field, valueOf(f)]);
+    // By the id, which a panel does not change. Files can only move along, not be typed again.
+    const uploads = [...body.querySelectorAll("[data-files]")].filter((f) => f.files.length);
     const active = body.contains(document.activeElement) ? document.activeElement : null;
     const attribute = ["data-filter", "data-field"].find((a) => active?.hasAttribute(a));
     const at = attribute && `[${attribute}="${CSS.escape(active.getAttribute(attribute))}"]`;
@@ -905,6 +907,12 @@
         else if (field.tagName !== "SELECT" || [...field.options].some((o) => o.value === value)) field.value = value;
         field.dataset.touched = "1";
         if ("cron" in field.dataset && field !== document.activeElement) window.majakka.explainCron(field);
+      }
+      for (const old of uploads) {
+        const field = body.querySelector(`#${CSS.escape(old.id)}`);
+        if (!field) continue;
+        field.files = old.files;
+        window.majakka.showChosen(field);
       }
       const again = at && body.querySelector(at);
       if (!again) return;
@@ -1124,7 +1132,7 @@
       go.focus();
     });
 
-  const press = async (button, extra = {}) => {
+  const press = async (button, extra = {}, files = []) => {
     const panel = button.closest(".panel");
     const params = { ...JSON.parse(button.dataset.params), ...extra };
     const number = button.dataset.selection;
@@ -1156,6 +1164,7 @@
       if (chosen !== usual) form.set("backup", chosen);
     } else if (question && !window.confirm(question)) return;
     form.set("csrf", csrf);
+    for (const file of files) form.append("files", file, file.name);
     let result;
     for (;;) {
       form.set("params", JSON.stringify(params));
@@ -1196,6 +1205,7 @@
     if (!result.ok) return;
     ticked.delete(panel);
     for (const field of panel.querySelectorAll("[data-field]")) delete field.dataset.touched;
+    for (const chosen of panel.querySelectorAll("[data-files]")) chosen.value = "";
     if (result.view) views.set(panel, { ...result.view });
     else for (const name of Object.keys(viewOf(panel))) if (name.startsWith("pick.")) delete viewOf(panel)[name];
     load(panel);
@@ -1257,7 +1267,8 @@
     const button = e.submitter?.dataset.action ? e.submitter : e.target.querySelector("[data-action]");
     if (editing || !button || button.disabled) return;
     const fields = [...e.target.querySelectorAll("[data-field]:enabled")];
-    press(button, Object.fromEntries(fields.map((f) => [f.dataset.field, valueOf(f)])));
+    const files = [...(e.target.querySelector("[data-files]:enabled")?.files ?? [])];
+    press(button, Object.fromEntries(fields.map((f) => [f.dataset.field, valueOf(f)])), files);
   });
 
   // Enter in a field next to the buttons for the selected rows presses the first of them.

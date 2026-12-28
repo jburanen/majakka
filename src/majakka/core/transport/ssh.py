@@ -27,6 +27,11 @@ if TYPE_CHECKING:
     from majakka.core.transport.base import Login
 
 CHECK_IT = "Check it on its SSH host key page."
+STDIN_MARK = "@@majakka-stdin"
+
+
+def _text(output: object) -> str:
+    return output.decode("utf-8", "replace") if isinstance(output, bytes) else str(output or "")
 
 
 class SSHTransport(Transport):
@@ -77,7 +82,21 @@ class SSHTransport(Transport):
             raise HostKeyChangedError(f"{problem} {CHECK_IT}") from exc
         return cls(conn, login.sudo_password)
 
-    async def run(self, command: str, *, timeout: float = 300, sudo: bool = False) -> CommandResult:
+    async def run(
+        self,
+        command: str,
+        *,
+        timeout: float = 300,
+        sudo: bool = False,
+        stdin: bytes | None = None,
+    ) -> CommandResult:
+        if stdin is not None:
+            if not sudo:
+                return await self._run(command, stdin, timeout)
+            # The line with the password is still there if sudo did not ask for it. The command
+            # must not get it: skip everything up to the mark.
+            script = f'while IFS= read -r x && [ "$x" != {STDIN_MARK} ]; do :; done; {command}'
+            return await self._sudo(script, f"{STDIN_MARK}\n".encode() + stdin, timeout)
         if not sudo:
             return await self._run(command, None, timeout)
         # The password for sudo is on stdin. The command must not get to read it.
@@ -93,15 +112,25 @@ class SSHTransport(Transport):
             return await self._run(f"sh -c {shlex.quote(script)}", stdin, timeout)
         return await self._sudo(script, stdin, timeout)
 
-    async def _sudo(self, script: str, stdin: str, timeout: float) -> CommandResult:
+    async def _sudo(self, script: str, stdin: str | bytes, timeout: float) -> CommandResult:
         quoted = shlex.quote(script)
         if self._sudo_password is None:
             return await self._run(f"sudo -n sh -c {quoted}", stdin, timeout)
         # -k: ask even if it was entered a moment ago, so the line is always read.
         command = f"sudo -k -S -p '' sh -c {quoted}"
-        return await self._run(command, f"{self._sudo_password}\n{stdin}", timeout)
+        given = stdin if isinstance(stdin, bytes) else stdin.encode()
+        return await self._run(command, f"{self._sudo_password}\n".encode() + given, timeout)
 
-    async def _run(self, command: str, stdin: str | None, timeout: float) -> CommandResult:
+    async def _run(self, command: str, stdin: str | bytes | None, timeout: float) -> CommandResult:
+        if isinstance(stdin, bytes):
+            raw = await self._conn.run(
+                command, input=stdin, encoding=None, check=False, timeout=timeout
+            )
+            return CommandResult(
+                exit_status=raw.exit_status if raw.exit_status is not None else -1,
+                stdout=_text(raw.stdout),
+                stderr=_text(raw.stderr),
+            )
         result = await self._conn.run(command, input=stdin, check=False, timeout=timeout)
         return CommandResult(
             exit_status=result.exit_status if result.exit_status is not None else -1,
