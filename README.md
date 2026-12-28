@@ -147,16 +147,16 @@ items are complete. Until then, changes are released as 0.3.x.
 - 💡 | core | Patch policies per group/tag (security-only, auto-reboot, ordering, serial vs parallel)
 - 🚧 | core | Proxmox VE: revisit authentication options to resolve the 403 error when launching console without an active session already established, read in and display/edit the start at boot settings including a dependency-style visualization
 - 🚧 | core | Restic: add restore capability, or command building for manual pasting
+- 💡 | core | Prometheus: target health monitoring (and config?)
 - 💡 | modular | `dnf` / `yum` patch provider (RHEL, Rocky, Alma, Fedora)
 - 💡 | modular | Authentik
-- 💡 | modular | Ubuntu
+- 💡 | modular | Ubuntu: interfaces, dns, ntp, etc
 - 💡 | modular | Home Assistant
 - 💡 | modular | GitHub
-- 💡 | modular | Windows Server
-- 💡 | modular | Windows 11
-- 💡 | modular | Raspberry Pi: updates via apt, docker, raspberry pi connect status, restic, version, headless or with display
-- 💡 | modular | Check Point Gaia DHCP Server
-- 💡 | modular | TrueNAS, pfSense/OPNsense, UniFi, Synology appliance plugins
+- 💡 | modular | Unifi: wireless/wired networks configured, device versions and patching
+- 💡 | modular | Raspberry Pi: updates via apt, docker, raspberry pi connect status, version, headless or with display, interfaces, dns, ntp, etc
+- 💡 | modular | Check Point Gaia: interfaces, dns, ntp, etc
+- 💡 | modular | TrueNAS, pfSense/OPNsense, Synology appliance plugins
 - 💡 | modular | Secret backends: HashiCorp Vault, 1Password, Bitwarden
 - 💡 | modular | Inventory sources: NetBox, DHCP leases, Tailscale
 - 💡 | core | Separate worker container + queue for large fleets
