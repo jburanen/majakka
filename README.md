@@ -122,7 +122,7 @@ items are complete. Until then, changes are released as 0.3.x.
 
 ### v0.4: Core Plugins
 
-Every planned plugin is there. See the changelog.
+- 📋 | core | Nginx UI: manage sites, certs, new site deployment, and access lists including satisfy-any lists
 
 ### v0.5: Workflows and Initial Beta
 
