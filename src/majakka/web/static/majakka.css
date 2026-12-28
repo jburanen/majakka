@@ -172,6 +172,10 @@ h3 { font-size: 1rem; }
 .about-version .commit { color: var(--muted); font: inherit; font-size: .8rem; text-decoration: none; }
 .about-version .commit:hover { color: var(--fg); text-decoration: underline; }
 .about:hover .label { text-decoration: underline; }
+.about-version .copy { align-self: center; margin: 0 0 0 -.25rem; padding: .2rem; }
+.copy .icon { width: .95rem; height: .95rem; }
+.copy .icon + .icon, .copy.copied .icon { display: none; }
+.copy.copied .icon + .icon { display: inline; color: var(--ok); }
 .sidebar :focus-visible { outline-offset: -2px; }
 .sidebar-foot { padding: .5rem; border-top: 1px solid var(--line); }
 .who { display: flex; align-items: center; gap: .3rem; white-space: nowrap; }

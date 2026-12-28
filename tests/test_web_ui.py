@@ -11,11 +11,13 @@ from fastapi.testclient import TestClient
 
 from conftest import ADMIN_PASSWORD, READER_PASSWORD, csrf_from, login
 from majakka import __version__
+from majakka.build import Commit
 from majakka.config import Settings
 from majakka.core.auth.models import Principal, Role
 from majakka.core.db import JobRecord
 from majakka.core.plugins import PanelSpec, PluginManifest
 from majakka.main import create_app
+from majakka.web import templates
 from majakka.web.nav import nav_for, new_order
 
 
@@ -335,6 +337,17 @@ def test_sidebar_links_to_the_project(client: TestClient) -> None:
     assert links == ["https://majakka.dev/docs", "https://github.com/jburanen/majakka"]
     assert 'href="https://github.com/jburanen/majakka"' in page
     assert f'<span class="label">v{__version__}</span>' in page
+
+
+def test_the_full_build_number_can_be_copied(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for dirty, copied in ((False, "a" * 40), (True, "a" * 40 + "-dirty")):
+        monkeypatch.setitem(templates.env.globals, "commit", Commit("a" * 40, dirty))
+        page = client.get("/").text
+        assert f'data-copy="{copied}"' in page and f">{'a' * 7}{'+' if dirty else ''}</a>" in page
+    monkeypatch.setitem(templates.env.globals, "commit", None)
+    assert "data-copy" not in client.get("/").text
 
 
 def _add_jobs(client: TestClient) -> None:

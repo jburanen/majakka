@@ -19,7 +19,7 @@ Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 - **[core]** Hosts: adding and editing a host, trusting its SSH host key and creating its service account are drawers. The
   old addresses still work.
 - **[core]** Logs is in the System group of the sidebar again. Below the user are a link to the documentation and
-  the version. The link replaces those to the API docs and to plugin authoring.
+  the version, with a button to copy the full build number. The link replaces those to the API docs and to plugin authoring.
 - **[core]** Notifications: a bell in the title bar of every page opens the messages that were shown in the corner, also
   those that faded, until you dismiss them. It has a dot while there are any. As before, they are gone after a restart. Only
   what changed something, or needs you, is there: opening or reading something is not.

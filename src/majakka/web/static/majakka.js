@@ -1638,3 +1638,38 @@
     timer = setTimeout(read, JOB_EVERY);
   }
 })();
+
+// A button that copies its data-copy. It shows a check mark for a moment.
+(() => {
+  // Without HTTPS a browser has no navigator.clipboard.
+  const copy = async (text) => {
+    if (navigator.clipboard) return navigator.clipboard.writeText(text);
+    const field = document.createElement("textarea");
+    field.value = text;
+    field.style.cssText = "position: fixed; opacity: 0";
+    document.body.append(field);
+    field.focus({ preventScroll: true });
+    field.select();
+    const done = document.execCommand("copy");
+    field.remove();
+    if (!done) throw new Error("not copied");
+  };
+  document.addEventListener("click", async (e) => {
+    const button = e.target.closest("[data-copy]");
+    if (!button) return;
+    const { title } = button;
+    if (button.classList.contains("copied")) return;
+    try {
+      await copy(button.dataset.copy);
+      button.classList.add("copied");
+      button.title = "Copied";
+    } catch {
+      button.title = `Could not copy it: ${button.dataset.copy}`;
+    }
+    button.focus({ preventScroll: true });
+    setTimeout(() => {
+      button.classList.remove("copied");
+      button.title = title;
+    }, 2000);
+  });
+})();
