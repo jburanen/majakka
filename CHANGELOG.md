@@ -10,6 +10,12 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.3.25] - 2026-12-28
+
+- **[core]** Plugin API 9.0 (breaking): every plugin has to name the website of what it works with, its repository or
+  another resource about it, as `homepage` in the manifest. Plugins written for API 8 do not load until they have one, and
+  `api_version="9.0"`. The summary on the settings page of a plugin links to it. All bundled plugins have one.
+
 ## [0.3.24] - 2026-12-28
 
 - **[modular:nginx_ui]** **Certificates**: each one that Nginx UI has, when it ends, who renews it and the sites that use it,

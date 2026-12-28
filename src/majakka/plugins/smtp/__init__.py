@@ -45,13 +45,14 @@ class SmtpPlugin(Plugin):
         short_name="email",
         long_name="Email (SMTP)",
         icon=_ICON,
-        version="0.1.2",
+        version="0.1.3",
         author="Majakka contributors",
         capabilities=[Capability.MAJAKKA_NOTIFIER],
+        homepage="https://datatracker.ietf.org/doc/html/rfc5321",
         source_url="https://github.com/jburanen/majakka/tree/main/src/majakka/plugins/smtp",
         description="Send Majakka's notifications by email, through your SMTP server.",
         tier=PluginTier.CORE,
-        api_version="8.1",
+        api_version="9.0",
         notifier=NotifierSpec(label="Email", address=AddressKind.EMAIL),
         settings=[
             InputField(

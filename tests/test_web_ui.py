@@ -113,6 +113,7 @@ def test_order_of_plugin_pages(client: TestClient) -> None:
     def item(plugin_id: str) -> PluginManifest:
         return PluginManifest(
             author="Someone",
+            homepage="https://example.com",
             id=plugin_id,
             short_name=plugin_id,
             long_name=plugin_id,

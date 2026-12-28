@@ -31,6 +31,7 @@ ICON = "<path d='M4 4h16'/>"
 class LabPlugin(Plugin):
     manifest = PluginManifest(
         author="Someone",
+        homepage="https://example.com",
         icon=ICON,
         capabilities=["networking"],
         id="lab_tools",

@@ -109,6 +109,7 @@ def test_refresh_needs_an_action_that_can_run_by_itself() -> None:
     def manifest(refresh: RefreshSpec, **action: Any) -> PluginManifest:
         return PluginManifest(
             author="Someone",
+            homepage="https://example.com",
             icon="<path d='M4 4h16'/>",
             capabilities=["networking"],
             id="xx",
@@ -142,6 +143,7 @@ def test_a_plugin_without_hosts() -> None:
         "version": "1",
         "icon": '<path d="M3 4h18"/>',
         "author": "A",
+        "homepage": "https://example.com",
         "capabilities": ["backup"],
         "refresh": RefreshSpec(action="list"),
     }

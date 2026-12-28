@@ -39,10 +39,12 @@ class ExamplePlugin(Plugin):
         long_name="Example plugin",
         # Required: SVG shapes on a 24x24 grid, drawn as outlines in the text colour.
         icon='<path d="M12 4l2.4 5 5.6.8-4 3.9.9 5.5-4.9-2.6-4.9 2.6.9-5.5-4-3.9 5.6-.8z"/>',
-        version="0.5.0",
+        version="0.5.1",
         # Required: what it is for, from the list in docs/plugins.md.
         capabilities=[Capability.NETWORKING],
         author="Your name",  # required, for the Plugins page
+        # Required: the website, repository or documentation of what the plugin works with.
+        homepage="https://github.com/jburanen/majakka",
         source_url="https://github.com/jburanen/majakka/tree/main/examples/plugin-template",
         description="Logs job events; demonstrates the plugin API.",
         tier=PluginTier.MODULAR,

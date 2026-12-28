@@ -105,15 +105,16 @@ class NginxPlugin(Plugin):
         short_name="nginx",
         long_name="Nginx",
         icon=_ICON,
-        version="0.3.0",
+        version="0.3.1",
         author="Majakka contributors",
         capabilities=[Capability.WEB_SERVER, Capability.PROXY, Capability.CERTIFICATES],
+        homepage="https://nginx.org",
         source_url="https://github.com/jburanen/majakka/tree/main/src/majakka/plugins/nginx",
         description="Manages nginx on Linux hosts, installed or in Docker: static sites with their "
         "files, reverse proxies, access lists by address and password, and certificates from "
         "Let's Encrypt.",
         tier=PluginTier.CORE,
-        api_version="8.12",
+        api_version="9.0",
         uses_hosts=True,
         default_tag="nginx",
         sidebar=True,

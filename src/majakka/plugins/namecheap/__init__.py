@@ -163,15 +163,16 @@ class NamecheapPlugin(Plugin):
         short_name="namecheap",
         long_name="Namecheap DNS",
         icon=_ICON,
-        version="0.1.6",
+        version="0.1.7",
         author="Majakka contributors",
         capabilities=[Capability.DNS],
+        homepage="https://www.namecheap.com",
         source_url="https://github.com/jburanen/majakka/tree/main/src/majakka/plugins/namecheap",
         description="View, add, change and remove the public DNS records of the domains in a "
         "Namecheap account, over the Namecheap API, with a setup that walks you through the "
         "credentials.",
         tier=PluginTier.CORE,
-        api_version="8.0",
+        api_version="9.0",
         sidebar=True,
         settings=[
             InputField(

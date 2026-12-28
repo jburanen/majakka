@@ -34,6 +34,7 @@
   <div class="plugin-about">{{ plugin_icon(m) }}<div><strong>{{ m.long_name }}</strong> <span class="muted">{{ m.version }}</span>
     {% if m.description %}<p>{{ m.description }}</p>{% endif %}</div></div>
   <dl class="facts">
+    <div><dt>Website</dt><dd><a href="{{ m.homepage }}" target="_blank" rel="noopener">{{ m.homepage }}</a></dd></div>
     <div><dt>Author</dt><dd>{{ m.author }}{% if core %} <span class="tag">core</span>{% endif %}
       {%- if m.source_url %}<br><a href="{{ m.source_url }}" target="_blank" rel="noopener">{{ m.source_url }}</a>{% endif %}</dd></div>
   </dl>

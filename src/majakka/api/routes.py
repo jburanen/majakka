@@ -95,6 +95,7 @@ async def list_plugins(rt: RuntimeDep) -> dict[str, Any]:
                 "source": f.source,
                 "capabilities": sorted(f.manifest.capabilities),
                 "author": f.manifest.author,
+                "homepage": f.manifest.homepage,
                 "source_url": f.manifest.source_url,
             }
             for i, f in rt.plugins.found.items()

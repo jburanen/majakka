@@ -26,6 +26,7 @@ from majakka.core.models import Notification
 class P(Plugin):
     manifest = PluginManifest(
         author="Someone",
+        homepage="https://example.com",
         icon="<path d='M4 4h16'/>",
         capabilities=["majakka.notifier"],
         id="dropin_test", short_name="dropin", long_name="Drop-in", version="0.0.1",
@@ -43,6 +44,7 @@ from majakka.core.plugins import Plugin, PluginManifest
 class P(Plugin):
     manifest = PluginManifest(
         author="Someone",
+        homepage="https://example.com",
         icon="<path d='M4 4h16'/>",
         capabilities=["networking"],
         id="future", short_name="future", long_name="Future", version="1", api_version="99.0"
@@ -91,6 +93,7 @@ from majakka.core.plugins import Plugin, PluginManifest, OSTypeSpec
 class P(Plugin):
     manifest = PluginManifest(
         author="Someone",
+        homepage="https://example.com",
         icon="<path d='M4 4h16'/>",
         capabilities=["networking"],
         id="clash", short_name="clash", long_name="Clash", version="1",
@@ -118,6 +121,7 @@ def test_short_names_are_letters_and_hyphens(name: str) -> None:
         "long_name": "x",
         "version": "1",
         "author": "Someone",
+        "homepage": "https://example.com",
         "capabilities": ["dns"],
     }
     assert PluginManifest(**given, short_name="my-plugin").log_name("go") == ("my-plugin.go")
@@ -149,6 +153,7 @@ async def test_mistakes_in_names_and_actions(tmp_path: Path, problem: str) -> No
     (tmp_path / "other" / "__init__.py").write_text(
         "from majakka.core.plugins import ActionSpec, InputField, Plugin, PluginManifest\n"
         "class P(Plugin):\n    manifest = PluginManifest(author='Someone', "
+        "homepage='https://example.com', "
         f"icon={ICON!r}, capabilities=['dns'], {MISTAKES[problem]})\n"
         "PLUGIN = P\n"
     )
@@ -163,6 +168,7 @@ from majakka.core.plugins import Plugin, PluginManifest
 class P(Plugin):
     manifest = PluginManifest(
         author="Someone",
+        homepage="https://example.com",
         icon="<path d='M4 4h16'/>",
         capabilities=["networking"],
         id="checker", short_name="checker", long_name="Checker", version="1",
@@ -205,6 +211,7 @@ async def test_capabilities_are_required(
     (tmp_path / "other" / "__init__.py").write_text(
         "from majakka.core.plugins import Plugin, PluginManifest\n"
         "class P(Plugin):\n    manifest = PluginManifest(author='Someone', "
+        "homepage='https://example.com', "
         f"icon={ICON!r}, {given}id='other', short_name='other', long_name='x', version='1')\n"
         f"{body}PLUGIN = P\n"
     )
@@ -305,6 +312,7 @@ async def test_an_icon_is_required(tmp_path: Path, icon: str | None, problem: st
     (tmp_path / "other" / "__init__.py").write_text(
         "from majakka.core.plugins import Plugin, PluginManifest\n"
         "class P(Plugin):\n    manifest = PluginManifest(author='Someone', "
+        "homepage='https://example.com', "
         f"{given}{names})\nPLUGIN = P\n"
     )
     pm = PluginManager(_factory(tmp_path), directory=tmp_path, enabled=["o1"])

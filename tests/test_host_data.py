@@ -91,6 +91,7 @@ async def test_only_what_the_manifest_says(db: Database) -> None:
             capabilities=["networking"],
             version="1",
             author="A",
+            homepage="https://example.com",
             enriches=[U],
         )
 

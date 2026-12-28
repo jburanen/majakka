@@ -404,6 +404,7 @@ ICON = "<path d='M4 4h16'/>"
 class NasPlugin(Plugin):
     manifest = PluginManifest(
         author="Someone",
+        homepage="https://example.com",
         icon=ICON,
         capabilities=["networking"],
         id="nas",

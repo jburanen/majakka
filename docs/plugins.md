@@ -18,9 +18,10 @@ class MyPlugin(Plugin):
         version="0.1.0",
         capabilities=[Capability.PATCHING],  # required, see "Capabilities"
         author="Your name",  # required, shown on the Plugins page
+        homepage="https://tool.example.com",  # required: the website of what it works with
         source_url="https://github.com/example/my-plugin",  # optional, see "README and source"
         tier=PluginTier.MODULAR,  # CORE is only for plugins that ship with Majakka
-        api_version="8.0",  # PLUGIN_API_VERSION this was written for
+        api_version="9.0",  # PLUGIN_API_VERSION this was written for
         requires=[],  # other plugin ids that must load first
         uses_hosts=True,  # only if it works with hosts
         default_tag="my-tag",  # optional, see "Using hosts"
@@ -113,7 +114,7 @@ added to `core/plugins/capabilities.py`, and to this table.
 
 Every plugin has a page under **Plugins → Settings**, also without any settings. It has the categories **Summary**,
 **Hosts and Refresh**, **Actions Available** and **Data Enrichment**, and below a line those of the settings of the plugin. Users can choose
-another icon there. The summary shows the `description`, the `author` and the full `source_url`, and Actions Available
+another icon there. The summary shows the `description`, the `homepage`, the `author` and the full `source_url`, and Actions Available
 all `actions` with their descriptions, so write those for users. The Plugins page shows the author too, or "core" for
 plugins that ship with Majakka as core.
 
@@ -188,6 +189,10 @@ one, and it is recommended for yours. Cover:
 - what it needs: access, permissions, configuration
 - its panels and actions, and what they change on a host
 - what it stores, and which outside services it contacts
+
+Set `homepage` (required since plugin API 9.0) to the website of the tool, system or service that the plugin works with, or
+to its repository or documentation, such as `https://github.com/ytti/oxidized`. It is not about the plugin itself: that is
+the `source_url`.
 
 Set `source_url` to the place with that README. The Plugins page links to it, with the icon of
 GitHub, GitLab, Bitbucket or Codeberg, or a general one for another site.

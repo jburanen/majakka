@@ -41,6 +41,7 @@ SEND = Button(action="send", label="Send")
 class Album(Plugin):
     manifest = PluginManifest(
         author="Someone",
+        homepage="https://example.com",
         icon="<path d='M4 4h16'/>",
         capabilities=["storage"],
         id="album",

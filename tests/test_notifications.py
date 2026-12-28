@@ -540,6 +540,7 @@ def test_hosts_that_stop_answering_are_events(client: TestClient) -> None:
 def test_plugins_declare_their_events_and_notifiers() -> None:
     base: dict[str, Any] = {
         "author": "Someone",
+        "homepage": "https://example.com",
         "icon": ICON,
         "version": "1",
         "id": "demo",
