@@ -122,7 +122,6 @@ items are complete. Until then, changes are released as 0.3.x.
 
 ### v0.4: Core Plugins
 
-- Every item is complete.
 
 
 ### v0.5: Workflows and Initial Beta
@@ -146,6 +145,7 @@ items are complete. Until then, changes are released as 0.3.x.
 - 💡 | core | Authentication: API tokens for automation and scripts, scoped to a role
 - 💡 | core | Authentication: optional role per plugin, still mapped from groups
 - 💡 | core | Patch policies per group/tag (security-only, auto-reboot, ordering, serial vs parallel)
+- 💡 | core | Docker: add visibility of orphaned volumes and images no longer associated with any container, and of any crontab jobs related to docker
 - 🚧 | core | Proxmox VE: revisit authentication options to resolve the 403 error when launching console without an active session already established, read in and display/edit the start at boot settings including a dependency-style visualization
 - 🚧 | core | Restic: add restore capability, or command building for manual pasting
 - 💡 | core | Prometheus: target health monitoring (and config?)

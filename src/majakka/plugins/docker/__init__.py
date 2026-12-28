@@ -48,7 +48,7 @@ from majakka.core.plugins import (
     utc_text,
 )
 
-from . import crontab, daemon, pages, registry, relocate
+from . import daemon, pages, registry, relocate
 from .changes import Changes, Image, compare, images_command, parse_images, versions
 from .compose import Compose, ComposeError, check_project_name, join_image, split_image
 from .cves import (
@@ -193,7 +193,7 @@ class DockerPlugin(Plugin):
         short_name="docker",
         long_name="Docker",
         icon=ICON,
-        version="0.1.26",
+        version="0.1.25",
         author="Majakka contributors",
         capabilities=[Capability.CONTAINERS],
         homepage="https://www.docker.com",
@@ -500,30 +500,6 @@ class DockerPlugin(Plugin):
                 "update",
                 width=4.6667,
                 height=3.5,
-                dashboard=True,
-                shares=pages.FILTERS,
-                kind="table",
-            ),
-            _panel(
-                "unused",
-                "Unused Volumes and Images",
-                "The volumes and images on every host that no container uses, not even one that is "
-                "stopped, with the project that they belong to.",
-                "read",
-                width=6,
-                height=4,
-                dashboard=True,
-                shares=pages.FILTERS,
-                kind="table",
-            ),
-            _panel(
-                "cron",
-                "Crontab Jobs",
-                "The lines of crontabs, and the scripts that cron runs, that use Docker or the "
-                "folder of a compose project.",
-                "read",
-                width=6,
-                height=4,
                 dashboard=True,
                 shares=pages.FILTERS,
                 kind="table",
@@ -1139,7 +1115,6 @@ class DockerPlugin(Plugin):
                 texts = files((await self._run(t, host, files_command(paths), 180)).stdout)
                 for p in state.projects:
                     describe(p, texts.get(p.path))
-            await self._read_cron(t, state)
         _set_kinds(state.projects, (await self._kinds()).get(host.id, {}))
         self._states[host.id] = state
         self._errors.pop(host.id, None)
@@ -1148,32 +1123,6 @@ class DockerPlugin(Plugin):
         except ValueError as exc:  # too large: it stays in memory
             self.ctx.logger.warning("docker.not_cached", host=host.id, error=str(exc))
         return state
-
-    async def _read_cron(self, t: Any, state: HostState) -> None:
-        """What cron does with Docker. If that cannot be read, the rest of the host still counts."""
-        try:
-            sudo = True  # the crontabs of users are only for root
-            text = (await t.run(crontab.READ, timeout=60, sudo=True)).stdout
-            if "@@end" not in text:
-                sudo = False
-                text = (await t.run(crontab.READ, timeout=60)).stdout
-            read = crontab.parse(text)
-            using: list[str] = []
-            if read.scripts:
-                command = crontab.scripts_command(read.scripts)
-                using = (await t.run(command, timeout=60, sudo=sudo)).stdout.splitlines()
-        except (ValueError, TimeoutError, ConnectionError, OSError) as exc:
-            state.cron_note = f"The crontabs could not be read: {_text(exc)}"[:300]
-            return
-        paths = {c.name: p.path for c in state.containers if (p := state.project_of(c))}
-        state.cron = crontab.jobs(
-            read,
-            using,
-            {p.path: p.directory for p in state.projects},
-            {c.name: paths.get(c.name, "") for c in state.containers},
-        )
-        if not read.root:
-            state.cron_note = "Without root or sudo, the crontabs of other users cannot be read."
 
     async def _read_project(self, host: Host, project: Project) -> ProjectView:
         async with self._connect(host) as t:
@@ -1918,10 +1867,6 @@ class DockerPlugin(Plugin):
             scoped = pages.scope(known, view, pages.PROJECT)
             settings_ = await self._host_settings()
             return pages.projects(scoped, self._errors, view, self._scans, settings_)
-        if panel_id == "unused":
-            return pages.unused(pages.scope(known, view), self._errors, view)
-        if panel_id == "cron":
-            return pages.cron(pages.scope(known, view), self._errors, view)
         found = self._find(view.get("host", ""), view.get("path", ""))
         if found is None:
             return pages.message("There is no such project here. Go back to Docker and read again.")

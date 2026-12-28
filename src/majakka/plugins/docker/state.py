@@ -26,9 +26,8 @@ from pydantic import BaseModel, Field
 
 from majakka.core.plugins import check_cron
 
-from . import daemon, unused
+from . import daemon
 from .compose import Compose, ComposeError
-from .crontab import CronJob
 from .cves import SCHEDULE
 from .envfile import EnvFile, interpolate, masked
 
@@ -134,7 +133,6 @@ def read_command(folders: Sequence[str], added: Sequence[str], skip_hidden: bool
         "[ -n \"$iids\" ] && docker image inspect --format '{{.Id}} {{json .RepoDigests}}' $iids"
         " 2>/dev/null; "
         "echo @@projects; docker compose ls -a --format json 2>/dev/null; "
-        f"{unused.READ}"
         f"{daemon.READ}"
         f"echo @@files; {find}{extra}"
         "echo @@end"
@@ -279,12 +277,6 @@ class HostState(BaseModel):
     containers: list[Container] = Field(default_factory=list)
     projects: list[Project] = Field(default_factory=list)
     logging: daemon.Logging | None = None  # where the logs of its containers go
-    # What no container uses, and what cron does with Docker. None: not read, as in a cache from
-    # before this was.
-    volumes: list[unused.UnusedVolume] | None = None
-    images: list[unused.UnusedImage] | None = None
-    cron: list[CronJob] | None = None
-    cron_note: str = ""  # why some or all of the crontabs could not be read
 
     def project(self, path: str) -> Project | None:
         return next((p for p in self.projects if p.path == path), None)
@@ -455,8 +447,6 @@ def parse(text: str, address: str, now: datetime) -> HostState:
         ),
         projects=sorted(projects.values(), key=lambda p: p.path)[:MAX_FILES],
         logging=daemon.parse(parts),
-        volumes=unused.parse_volumes(parts.get("unused_volumes", "")),
-        images=unused.parse_images(parts.get("all_images", ""), parts.get("image_ids", "")),
     )
 
 

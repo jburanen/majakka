@@ -10,15 +10,6 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
-## [0.3.26] - 2026-12-28
-
-- **[modular:docker]** **Unused Volumes and Images**: what no container uses on any host, not even a stopped one, with
-  its size (images) and the project it belongs to. It says so if that project is only down and may need it again.
-- **[modular:docker]** **Crontab Jobs**: the lines of crontabs and the scripts in `/etc/cron.daily` and the like that use
-  Docker or the folder of a compose project, with their schedule. Passwords in them are neither shown nor kept.
-- **[modular:docker]** In Compose projects, the path of a project is on the second line, below the host and the buttons.
-- **[core]** Two second lines in one row of a table no longer cover each other.
-
 ## [0.3.25] - 2026-12-28
 
 - **[core]** Plugin API 9.0 (breaking): every plugin has to name the website of what it works with, its repository or

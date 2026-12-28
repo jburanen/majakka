@@ -743,9 +743,7 @@ def test_the_main_page_lists_containers_and_projects(
     assert "/plugins/docker/pages/project?host=t1" in projects
     # web has no name in its file: an info icon says so. Its path is the folder, not the file.
     assert 'class="cell-info"' in projects and "has no name" in projects
-    # On the second line of the host, below it and the buttons.
-    assert '<span class="cell-below" title="/opt/web">/opt/web</span>' in projects
-    assert "compose.yaml<" not in projects and "Project path" not in projects
+    assert ">/opt/web<" in projects and "compose.yaml<" not in projects
     assert 'class="star"' in projects  # favorites
     # db has exited
     assert (
