@@ -644,10 +644,10 @@ def test_secret_fields_only_in_forms_and_settings() -> None:
     base: dict[str, Any] = {"id": "demo", "short_name": "demo", "long_name": "Demo", "version": "1"}
     base["capabilities"] = ["dns"]
     base["icon"] = '<path d="M4 4h16"/>'
-    PluginManifest(**base, author="Someone", settings=[secret])
+    PluginManifest(**base, author="Someone", homepage="https://example.com", settings=[secret])
     key_ = InputField(name="ssh", label="Key", type=FieldType.SSH_KEY)
     with pytest.raises(ValueError, match="SSH keys"):
-        PluginManifest(**base, author="Someone", settings=[key_])
+        PluginManifest(**base, author="Someone", homepage="https://example.com", settings=[key_])
 
 
 def test_the_settings_api_never_takes_a_secret(client: TestClient, namecheap: Namecheap) -> None:

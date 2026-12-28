@@ -6,6 +6,12 @@
 <div class="field files" data-drop{% if f.when %} data-when="{{ f.when | tojson | forceescape }}"{% endif %}><span>{{ f.label }}</span>
   {{ upload('files-' ~ f.name, '', f.label, many=True) }}
   {% if f.help %}<p class="help">{{ f.help }}</p>{% endif %}</div>
+{% elif f.type.value == 'select' and f.buttons and kind == 'field' %}
+{# Radios that look like buttons. Not a label around them, as each has one of its own. #}
+{% set chosen = f.default if f.default is not none else f.choices | list | first %}
+<div class="field select"{% if f.when %} data-when="{{ f.when | tojson | forceescape }}"{% endif %}><span class="label">{{ f.label }}</span>
+  <div class="segmented" role="radiogroup" aria-label="{{ f.label }}">{% for value, label in f.choices.items() %}<label><input type="radio" name="{{ f.name }}" value="{{ value }}" data-field="{{ f.name }}"{% if value == chosen %} checked{% endif %}>{{ label }}</label>{% endfor %}</div>
+  {% if f.help %}<p class="help">{{ f.help }}</p>{% endif %}</div>
 {% else %}
 {% set attrs %}data-{{ kind }}="{{ f.name }}"{% if f.required %} required{% endif %}{% endset %}
 <div class="field {{ f.type.value }}{% if f.narrow %} narrow{% endif %}"{% if f.when %} data-when="{{ f.when | tojson | forceescape }}"{% endif %}><label>
@@ -14,6 +20,7 @@
   {% if f.type.value == 'select' %}<select {{ attrs }}>{% for value, label in f.choices.items() %}<option value="{{ value }}"{% if value == f.default %} selected{% endif %}>{{ label }}</option>{% endfor %}</select>
   {% elif f.type.value == 'secret' %}<input type="password" {{ attrs }} value="" placeholder="{{ f.placeholder }}" maxlength="{{ f.max_length }}" autocomplete="new-password" spellcheck="false">
   {% elif f.type.value == 'number' %}<input type="number" {{ attrs }} value="{{ f.default if f.default is not none else '' }}"{% if f.min is not none %} min="{{ f.min }}"{% endif %}{% if f.max is not none %} max="{{ f.max }}"{% endif %}>
+  {% elif f.lines > 1 %}<textarea {{ attrs }} rows="{{ f.lines }}" placeholder="{{ f.placeholder }}" maxlength="{{ f.max_length }}" autocomplete="off" spellcheck="false">{{ f.default or '' }}</textarea>
   {% else %}<input type="text" {{ attrs }}{% if f.cron %} data-cron{% endif %} value="{{ f.default or '' }}" placeholder="{{ f.placeholder }}"{% if f.placeholders %} data-placeholders="{{ f.placeholders | tojson | forceescape }}"{% endif %} maxlength="{{ f.max_length }}" autocomplete="off" spellcheck="false">{% endif %}
   {% endif %}</label>
   {% if f.help %}<p class="help">{{ f.help }}</p>{% endif %}</div>

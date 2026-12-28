@@ -24,6 +24,7 @@ dependencies = [
     "asyncssh>=2.18",
     "pypsrp>=0.8.1",             # Windows hosts: PowerShell over WinRM
     "httpx>=0.27",
+    "websockets>=15",            # APIs that tell how something goes while it runs
     "jinja2>=3.1",
     "structlog>=24.4",
     "cronsim>=2.6",              # crontab expressions
@@ -77,6 +78,7 @@ ntfy = "majakka.plugins.ntfy:NtfyPlugin"
 restic = "majakka.plugins.restic:ResticPlugin"
 oxidized = "majakka.plugins.oxidized:OxidizedPlugin"
 nginx = "majakka.plugins.nginx:NginxPlugin"
+nginx_ui = "majakka.plugins.nginx_ui:NginxUiPlugin"
 
 [tool.hatch.version]
 path = "src/majakka/__init__.py"

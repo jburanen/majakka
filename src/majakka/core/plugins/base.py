@@ -49,7 +49,8 @@ if TYPE_CHECKING:
 # Bump the major number on any breaking change to the plugin-facing API
 # (this package except manager.py, core/models.py, and PluginContext),
 # and the minor number when something is added.
-PLUGIN_API_VERSION = "8.12"
+PLUGIN_API_VERSION = "9.0"
+_WEB = r"^https?://[^\s/]+(/\S*)?$"
 
 
 class PluginTier(StrEnum):
@@ -93,9 +94,11 @@ class PluginManifest(BaseModel):
     api_version: str = PLUGIN_API_VERSION
     # Who made it, as the Plugins page shows it.
     author: str = Field(min_length=1, max_length=80)
-    homepage: str | None = None
+    # What it works with, for users who want to know more: the website of the tool, its repository
+    # or its documentation. Not that of the plugin itself. Required since 9.0.
+    homepage: str = Field(pattern=_WEB, max_length=500)
     # Where the source and its README are, for the link on the Plugins page.
-    source_url: str | None = Field(default=None, pattern=r"^https?://[^\s/]+(/\S*)?$")
+    source_url: str | None = Field(default=None, pattern=_WEB)
     # Other plugin ids that must be loaded first.
     requires: list[str] = Field(default_factory=list)
     # Pydantic model describing the plugin's config block (optional).

@@ -18,9 +18,10 @@ class MyPlugin(Plugin):
         version="0.1.0",
         capabilities=[Capability.PATCHING],  # required, see "Capabilities"
         author="Your name",  # required, shown on the Plugins page
+        homepage="https://tool.example.com",  # required: the website of what it works with
         source_url="https://github.com/example/my-plugin",  # optional, see "README and source"
         tier=PluginTier.MODULAR,  # CORE is only for plugins that ship with Majakka
-        api_version="8.0",  # PLUGIN_API_VERSION this was written for
+        api_version="9.0",  # PLUGIN_API_VERSION this was written for
         requires=[],  # other plugin ids that must load first
         uses_hosts=True,  # only if it works with hosts
         default_tag="my-tag",  # optional, see "Using hosts"
@@ -113,7 +114,7 @@ added to `core/plugins/capabilities.py`, and to this table.
 
 Every plugin has a page under **Plugins → Settings**, also without any settings. It has the categories **Summary**,
 **Hosts and Refresh**, **Actions Available** and **Data Enrichment**, and below a line those of the settings of the plugin. Users can choose
-another icon there. The summary shows the `description`, the `author` and the full `source_url`, and Actions Available
+another icon there. The summary shows the `description`, the `homepage`, the `author` and the full `source_url`, and Actions Available
 all `actions` with their descriptions, so write those for users. The Plugins page shows the author too, or "core" for
 plugins that ship with Majakka as core.
 
@@ -188,6 +189,10 @@ one, and it is recommended for yours. Cover:
 - what it needs: access, permissions, configuration
 - its panels and actions, and what they change on a host
 - what it stores, and which outside services it contacts
+
+Set `homepage` (required since plugin API 9.0) to the website of the tool, system or service that the plugin works with, or
+to its repository or documentation, such as `https://github.com/ytti/oxidized`. It is not about the plugin itself: that is
+the `source_url`.
 
 Set `source_url` to the place with that README. The Plugins page links to it, with the icon of
 GitHub, GitLab, Bitbucket or Codeberg, or a general one for another site.
@@ -686,6 +691,19 @@ certificate = pem(self.ctx.settings().get("certificate", ""))  # None if there i
 
 The [ntfy plugin](../src/majakka/plugins/ntfy/README.md) does this.
 
+**WebSockets** (since plugin API 8.14): some APIs tell how something goes while it runs. `open_socket()` opens a WebSocket on
+the same server, with the same headers and the same check of its certificate:
+
+```python
+async with asyncio.timeout(600), api.open_socket("/v1/deploy") as socket:
+    await socket.send('{"name": "web"}')
+    async for message in socket:  # until the server closes the connection
+        ...
+```
+
+It raises `SocketRefusedError`, with the `status` and `text` of the answer, if the server does not open one. That and
+`CertificateError` are in `majakka.core.plugins`, and are ConnectionErrors too.
+
 ## Notifications
 
 Core decides who is told of what: by the rules on **Settings › Notifications**, and by what each user chooses in
@@ -828,7 +846,7 @@ those that go in a column beside it.
 
 | Block | Shows |
 |---|---|
-| `Text` | A paragraph, with an optional heading and status icon. With `hint=True` it is smaller and gray. With `code=True` (since plugin API 7.17) it is in a fixed-width font with its lines and spaces kept, such as a file, and scrolls sideways if a line is too long |
+| `Text` | A paragraph, with an optional heading and status icon. With `hint=True` it is smaller and gray. With `code=True` (since plugin API 7.17) it is in a fixed-width font with its lines and spaces kept, such as a file, and scrolls sideways if a line is too long. With a `label` (since plugin API 8.14), that comes before it on the same line, small and gray, such as the name of a field before what was entered |
 | `Stats` | Headline numbers side by side, with optional notes, status and links. Since plugin API 7.17, `buttons=[...]` puts buttons to their right, in two rows |
 | `Table` | Rows of text, numbers, dates, or `Cell`s with a status icon or link, and a `note` after it that is not part of the link. With `dot=True` only a coloured dot, and the text as its tooltip (`color=` gives it a colour that means more than the status, as in `Chart.colors`), with `muted=True` grey text for a value that is not its own, such as an inherited one, and with `tooltip=` text on hover, or with `icon=True` only the status icon. With `os_logo=host.id`, the logo of the OS of that host is before the text. With `filter`, the text is a filter, see below. A `Button` in a row is about that row |
 | `Chart` | `line`, `area` or `bar` graph (bars can be stacked), up to 8 series. Or a `ring`: one series, any number of parts. |
@@ -836,7 +854,7 @@ those that go in a column beside it.
 | `Divider` | A line across the panel between its parts, such as a status and a form, which then need no panels of their own. Since plugin API 7.17 |
 | `Group` | A titled box around parts that belong together, as on the pages of Settings: `title`, `hint` (what it is for) and `blocks`, of `Text`, `Stats`, `Buttons`, `Form` and `Divider`. For a panel with settings on more than one subject, each with a form of its own. Since plugin API 8.5 |
 | `Diagram` | Boxes joined by arrows, laid out left to right. Each column of boxes is as wide as its longest label, up to about 50 characters |
-| `Buttons` | Buttons that call `panel_action()`, with an optional question first. `icon` shows an icon in place of the label, `last` adds a time to the tooltip; `icon="bug"` (since plugin API 7.17) is for a scan for vulnerabilities. With `icon="power"` and `on=True` or `False` it is a green or gray power button. `disabled=True` shows one that cannot be pressed: say why in its label. `status` makes one that is on orange with a "!" if it is a warning, and `note` says more in its tooltip |
+| `Buttons` | Buttons that call `panel_action()`, with an optional question first. `icon` shows an icon in place of the label, `last` adds a time to the tooltip; `icon="bug"` (since plugin API 7.17) is for a scan for vulnerabilities, and `shield` and `barrier` (since 8.13) are for protection and maintenance. With `icon="power"` and `on=True` or `False` it is a green or gray power button. `disabled=True` shows one that cannot be pressed: say why in its label. `status` makes one that is on orange with a "!" if it is a warning, and `note` says more in its tooltip |
 | `Filters` | Fields that choose what the panel shows, see below. With `buttons=True`, `BOOL` fields are buttons that are on or off |
 | `Form` | Fields with a button. `panel_action()` gets the values in `params`, as text (`"true"` or `"false"` for `BOOL`). `BOOL` fields at the end are next to the button. Since plugin API 7.17: `more=[...]` adds up to three buttons that send the same fields, and `instant=True` sends the form as soon as a field changes, with no button shown, for a choice that is saved at once. Since 7.22, `inline=True` puts the button beside one short field, such as a name and Update, in place of below it. A `Button` with `outline=True` is outlined in the theme colour, the second choice next to a `primary` one |
 
@@ -854,7 +872,8 @@ to be, and the other columns share the rest.
 **Heights that adapt:** on the pages of your plugin, a panel with `fit="height"` keeps its width, and is as low as it
 can be without a scroll bar. Those next to each other get the same height. One with `fit="window"` takes what is
 left of the window: put it last, for a long table that scrolls by itself. Both only apply until a user chooses another
-size, and on the dashboard the panel has its usual `width` and `height`.
+size, but one with `fit="height"` and no table or graph still grows where it would scroll, such as in the next step of a
+form. On the dashboard, the panel has its usual `width` and `height`.
 
 **Graphs:** a panel with a `Chart` and no `Table` or `Diagram` never gets a scroll bar. Users cannot make it
 smaller than its graphs need, and on a small screen the graphs shrink.
@@ -898,7 +917,8 @@ it. A field of the type `SELECT` is a menu there instead, without a label beside
 they show ("All containers (12)"). `panel_view()` gets a button as `"true"` or `"false"` and a menu as its chosen key,
 and leaves out the rows they hide. Since plugin API 7.17. With `buttons=True` a `SELECT` field is a row of buttons
 instead, of which one is pressed at a time, such as the time of the jobs on the Jobs page (since 7.21). Its label is
-the name of the group for screen readers.
+the name of the group for screen readers. Since 8.14, a `Form` can have such a field too, with its label above the buttons.
+Without a `default`, its first choice is pressed.
 
 **Sizes:** a column of sizes has no unit in its title: "Size", not "Size (MB)". Each cell is a whole number with its
 unit, such as `"22 MB"` or `"732 GB"`, and something that has a size is never 0: show at least 1. Keep one unit in a
@@ -968,6 +988,10 @@ column of a host that an action is working on (`Cell(text="Installing updates", 
 `list`, for something about layout that is not urgent. With an
 `href`, the symbol is the link, in the colour of links if it has no status.
 
+**A symbol before the text:** `Cell(text="Public", mark="globe")` (since plugin API 8.13) shows the symbol in the theme
+colour and then the text. Use it for something to notice that is neither good nor bad, and a `status` for what is. The
+symbols are the same, and `globe` is new.
+
 **A link that opens a window:** with `window=True`, a link to another site opens in a window of its own, and not in a
 tab, such as `Cell(text="Open the console", symbol="console", href="https://...", window=True)`. If the browser blocks
 that, it opens in a tab.
@@ -981,6 +1005,8 @@ with any number of links, each with a pill before it if you want. The first thre
 as a port; `shown=1` shows that many and then "N more", in place of as many as fit on two lines; and `tooltip` is shown
 on hover, such as all of them. Since 7.20, `fit=True` shows them all on one line while the table fits in its panel; if
 it would be wider, as many as fit on that line (at least `shown`, or one) and "N more", for the longest lists first.
+Since 8.13, `Link(text="shop.example.com", open="https://shop.example.com")` has a button after its text that opens that
+in a new tab.
 
 **Forms that follow a choice:** in a `Form`, fields can use `when` as in an OS type: they are only there, and only sent,
 for that choice of an earlier `SELECT` field. `placeholders={"type": {"A": "192.0.2.10", "TXT": "Any text"}}` changes the

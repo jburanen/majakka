@@ -57,7 +57,8 @@ plugins `PageSpec(title=..., about=...)`. Never put the name in the title itself
 
 ## Docs to keep current
 
-- Every bundled plugin has a `README.md` in its folder, and an `author` and a `source_url` in its manifest.
+- Every bundled plugin has a `README.md` in its folder, and an `author`, a `source_url` and a
+  `homepage` (the website or repository of the tool it works with) in its manifest.
   Update the README when what the plugin does changes.
 - `README.md`: roadmap tables. Update the status when work starts or finishes.
 - Version: every functional change (feature, fix, behavior) raises the third

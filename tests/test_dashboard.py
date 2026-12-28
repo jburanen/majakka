@@ -58,6 +58,7 @@ ICON = "<path d='M4 4h16'/>"
 class DemoPlugin(Plugin):
     manifest = PluginManifest(
         author="Someone",
+        homepage="https://example.com",
         icon=ICON,
         capabilities=["networking"],
         id="demo",
@@ -667,7 +668,13 @@ def _ring(values: list[float] | None = None, **changed: Any) -> Chart:
 
 def _with_pages(pages: list[PageSpec], page: str | None) -> PluginManifest:
     panels = [PanelSpec(id="a", title="A"), PanelSpec(id="c", title="C", page=page)]
-    about: dict[str, Any] = {"author": "Someone", "icon": ICON, "version": "1", "sidebar": True}
+    about: dict[str, Any] = {
+        "author": "Someone",
+        "homepage": "https://example.com",
+        "icon": ICON,
+        "version": "1",
+        "sidebar": True,
+    }
     about["capabilities"] = ["dns"]
     names = {"id": "demo", "short_name": "demo", "long_name": "Demo"}
     return PluginManifest(**about, **names, panels=panels, pages=pages)
@@ -704,6 +711,7 @@ async def test_declared_panels_must_be_implemented() -> None:
     class NoPanel(Plugin):
         manifest = PluginManifest(
             author="Someone",
+            homepage="https://example.com",
             icon=ICON,
             capabilities=["networking"],
             id="no_panel",
@@ -716,6 +724,7 @@ async def test_declared_panels_must_be_implemented() -> None:
     class NoAction(Plugin):
         manifest = PluginManifest(
             author="Someone",
+            homepage="https://example.com",
             icon=ICON,
             capabilities=["networking"],
             id="no_action",
@@ -752,6 +761,7 @@ async def test_declared_panels_must_be_implemented() -> None:
         lambda: PanelSpec(id="a", title="A", min_widht=300),
         lambda: PluginManifest(
             author="Someone",
+            homepage="https://example.com",
             icon=ICON,
             capabilities=["networking"],
             id="xx",
@@ -762,6 +772,7 @@ async def test_declared_panels_must_be_implemented() -> None:
         ),
         lambda: PluginManifest(  # the button's action is not declared
             author="Someone",
+            homepage="https://example.com",
             icon=ICON,
             capabilities=["networking"],
             id="xx",
@@ -772,6 +783,7 @@ async def test_declared_panels_must_be_implemented() -> None:
         ),
         lambda: PluginManifest(  # a page needs panels
             author="Someone",
+            homepage="https://example.com",
             icon=ICON,
             capabilities=["networking"],
             id="xx",
@@ -782,6 +794,7 @@ async def test_declared_panels_must_be_implemented() -> None:
         ),
         lambda: PluginManifest(
             author="Someone",
+            homepage="https://example.com",
             icon=ICON,
             capabilities=["dns"],
             id="xx",
@@ -801,6 +814,7 @@ async def test_declared_panels_must_be_implemented() -> None:
         ),
         lambda: PluginManifest(  # a panel that would be nowhere
             author="Someone",
+            homepage="https://example.com",
             icon=ICON,
             capabilities=["networking"],
             id="xx",
@@ -814,6 +828,7 @@ async def test_declared_panels_must_be_implemented() -> None:
         ),
         lambda: PluginManifest(  # its own page needs a panel too
             author="Someone",
+            homepage="https://example.com",
             icon=ICON,
             capabilities=["networking"],
             id="xx",
@@ -826,6 +841,7 @@ async def test_declared_panels_must_be_implemented() -> None:
         ),
         lambda: PluginManifest(  # without hosts there is nothing to show
             author="Someone",
+            homepage="https://example.com",
             icon=ICON,
             capabilities=["networking"],
             id="xx",

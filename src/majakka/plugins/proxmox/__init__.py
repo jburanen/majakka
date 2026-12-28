@@ -132,15 +132,16 @@ class ProxmoxPlugin(Plugin):
         long_name="Proxmox VE",
         icon='<path d="M4 6l5.5 6L4 18M20 6l-5.5 6L20 18M8.5 5L12 8.8 15.5 5M8.5 19l3.5-3.8 '
         '3.5 3.8"/>',
-        version="0.1.19",
+        version="0.1.20",
         author="Majakka contributors",
         capabilities=[Capability.VIRTUALIZATION, Capability.CONTAINERS, Capability.BACKUP],
+        homepage="https://www.proxmox.com/en/products/proxmox-virtual-environment/overview",
         source_url="https://github.com/jburanen/majakka/tree/main/src/majakka/plugins/proxmox",
         description="See the virtual machines, containers, storage and networks of Proxmox VE, "
         "start, stop, restart and snapshot guests, open their consoles, and change their ISO "
         "images.",
         tier=PluginTier.CORE,
-        api_version="8.10",
+        api_version="9.0",
         uses_hosts=True,
         enriches=[DataPoint.BACKUPS],  # of its guests, for the hosts that they are
         refresh=RefreshSpec(action="list"),

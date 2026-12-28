@@ -64,7 +64,7 @@ from majakka.core.plugins.panels import (
 )
 from majakka.core.plugins.ping import PingReply
 from majakka.core.schedule import check_cron, next_run
-from majakka.core.transport.https import CertificateError
+from majakka.core.transport.https import CertificateError, SocketRefusedError
 
 __all__ = [
     "CAPABILITIES",
@@ -124,6 +124,7 @@ __all__ = [
     "Question",
     "RefreshSpec",
     "Series",
+    "SocketRefusedError",
     "Stat",
     "Stats",
     "Table",

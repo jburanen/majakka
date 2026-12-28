@@ -84,6 +84,7 @@ def test_each_user_has_their_own_order_of_the_sidebar(setup_client: TestClient) 
         "/plugins/namecheap",
         "/plugins/nginx",
         "/plugins/npm",
+        "/plugins/nginx_ui",
         "/plugins/oxidized",
         "/plugins/proxmox",
         "/plugins/restic",
@@ -112,6 +113,7 @@ def test_order_of_plugin_pages(client: TestClient) -> None:
     def item(plugin_id: str) -> PluginManifest:
         return PluginManifest(
             author="Someone",
+            homepage="https://example.com",
             id=plugin_id,
             short_name=plugin_id,
             long_name=plugin_id,
@@ -504,7 +506,7 @@ def test_only_select_filters_of_a_table_can_be_buttons() -> None:
     Table(columns=["A"], rows=[], filters=[field()])
     with pytest.raises(ValidationError, match="buttons are for a select field"):
         field(FieldType.BOOL)
-    with pytest.raises(ValidationError, match="only the filters of a table"):
+    with pytest.raises(ValidationError, match="only a form and the filters of a table"):
         Filters(fields=[field()])
 
 

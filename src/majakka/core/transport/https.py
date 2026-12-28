@@ -11,17 +11,31 @@ from __future__ import annotations
 
 import json
 import ssl
-from collections.abc import Mapping
+from collections.abc import AsyncIterator, Mapping
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from typing import Any
 
 import httpx
+from websockets.asyncio.client import ClientConnection, connect
+from websockets.exceptions import ConnectionClosed, InvalidStatus, WebSocketException
+from websockets.typing import Origin
 
 TIMEOUT = 15  # seconds, unless a request sets another
+MAX_MESSAGE = 1_000_000  # bytes of one message of a WebSocket
 
 
 class CertificateError(ConnectionError):
     """The host has another certificate than the expected one, or one that is not trusted."""
+
+
+class SocketRefusedError(ConnectionError):
+    """The server answered, but opened no WebSocket."""
+
+    def __init__(self, message: str, status: int, text: str = "") -> None:
+        super().__init__(message)
+        self.status = status
+        self.text = text
 
 
 @dataclass(frozen=True, slots=True)
@@ -55,6 +69,36 @@ def tls_context(certificate: str | None) -> ssl.SSLContext:
     return context
 
 
+class _Connect(connect):
+    """The library follows redirects by itself. They could lead anywhere, so not here."""
+
+    def process_redirect(self, exc: Exception) -> Exception | str:
+        return exc
+
+
+class ApiSocket:
+    """A WebSocket that is open. Get it from ``HttpsApi.open_socket()``."""
+
+    def __init__(self, connection: ClientConnection, where: str) -> None:
+        self._connection, self._where = connection, where
+
+    async def send(self, text: str) -> None:
+        """Raises ConnectionError."""
+        try:
+            await self._connection.send(text)
+        except ConnectionClosed as exc:
+            raise ConnectionError(f"{self._where} closed the connection.") from exc
+
+    async def __aiter__(self) -> AsyncIterator[str]:
+        """The messages, until the server closes the connection. Raises ConnectionError if it is
+        lost. It waits for each as long as it takes: set a limit with asyncio.timeout()."""
+        try:
+            async for message in self._connection:
+                yield message if isinstance(message, str) else message.decode(errors="replace")
+        except ConnectionClosed as exc:
+            raise ConnectionError(f"The connection to {self._where} was lost.") from exc
+
+
 class HttpsApi:
     """Use it as ``async with``. Get it from ``ctx.transports.open_api()``."""
 
@@ -70,10 +114,13 @@ class HttpsApi:
         """``tls=False``: plain HTTP, which nothing protects on the way."""
         name = f"[{address}]" if ":" in address and not address.startswith("[") else address
         self._where = f"{name}:{port}"
+        self._origin = f"{'https' if tls else 'http'}://{self._where}"
+        self._headers = dict(headers or {})
+        self._tls = tls_context(certificate) if tls else None
         self._client = httpx.AsyncClient(
-            base_url=f"{'https' if tls else 'http'}://{self._where}",
-            headers=dict(headers or {}),
-            verify=tls_context(certificate) if tls else True,
+            base_url=self._origin,
+            headers=self._headers,
+            verify=self._tls or True,
             timeout=TIMEOUT,
             trust_env=False,
             follow_redirects=False,
@@ -113,6 +160,40 @@ class HttpsApi:
             raise ConnectionError(f"Cannot connect to {self._where}: {str(exc)[:300]}") from exc
         headers = {k.lower(): v for k, v in r.headers.items()}
         return ApiResponse(r.status_code, r.reason_phrase, r.text, headers)
+
+    @asynccontextmanager
+    async def open_socket(self, path: str) -> AsyncIterator[ApiSocket]:
+        """A WebSocket on the same server, with the same headers and check of its certificate, for
+        an API that tells how something goes while it runs (since plugin API 8.14). Raises
+        CertificateError, SocketRefusedError if the server answers but does not open it, or
+        ConnectionError."""
+        if not path.startswith("/"):
+            raise ValueError("the path must start with /")
+        try:
+            connection = await _Connect(
+                f"ws{self._origin.removeprefix('http')}{path}",
+                origin=Origin(self._origin),
+                additional_headers=self._headers,
+                ssl=self._tls,
+                proxy=None,
+                open_timeout=TIMEOUT,
+                max_size=MAX_MESSAGE,
+            )
+        except InvalidStatus as exc:
+            status, body = exc.response.status_code, exc.response.body or b""
+            said = f"{self._where} answered {status}, and opened no WebSocket."
+            raise SocketRefusedError(said, status, bytes(body).decode(errors="replace")) from exc
+        except TimeoutError as exc:
+            raise ConnectionError(f"{self._where} did not answer in time.") from exc
+        except (OSError, WebSocketException) as exc:
+            if _is_about_certificate(exc):
+                problem = f"{self._where} does not have the expected certificate."
+                raise CertificateError(problem) from exc
+            raise ConnectionError(f"Cannot connect to {self._where}: {str(exc)[:300]}") from exc
+        try:
+            yield ApiSocket(connection, self._where)
+        finally:
+            await connection.close()
 
 
 def _is_about_certificate(exc: BaseException | None) -> bool:

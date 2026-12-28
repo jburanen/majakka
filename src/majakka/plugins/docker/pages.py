@@ -882,28 +882,34 @@ def projects(
                     Cell(
                         text=p.title,
                         href=project_href(host, p),
-                        info=DERIVED if derived else "",
+                        info=" ".join(
+                            [
+                                *(
+                                    [f"Not in the preferred project folder, {of_host.preferred}."]
+                                    if elsewhere
+                                    else []
+                                ),
+                                *([DERIVED] if derived else []),
+                            ]
+                        )[:200],
                         below=below,
                         below_more=below_more,
                     ),
                     _project_status(p, state),
-                    len(p.services),
-                    p.networks,
-                    p.volumes,
-                    *fix_cells(_project_scans(state, p, scans.get(host.id))),
                     # A click on the row, but not on its links or buttons, shows only the
                     # containers of the project, and a second click all of them again.
                     Cell(
-                        text=p.directory,
-                        info=f"Not in the preferred project folder, {of_host.preferred}"[:200]
-                        if elsewhere
-                        else "",
+                        text=str(len(p.services)),
                         muted=True,
                         filter=PROJECT,
                         value=ALL if key == chosen else key,
                         chosen=key == chosen,
                     ),
-                    _host(host),
+                    p.networks,
+                    p.volumes,
+                    *fix_cells(_project_scans(state, p, scans.get(host.id))),
+                    # The path of its folder, below the host and the buttons.
+                    Cell(text=host.name, href=host_href(host), below=p.directory[:300]),
                     Button(
                         action="down" if running else "up",
                         label="Stop and remove the containers (down)" if running else START,
@@ -922,10 +928,9 @@ def projects(
         Table(
             columns=[
                 *("Project", "State", "Svcs", "Nets", "Vols", SEV, WITH_FIX, NO_FIX),
-                "Project path",
                 *("Host", "", "", "", ""),
             ],
-            fixed=["Project", "State", "Svcs", "Nets", "Vols", SEV, WITH_FIX, NO_FIX, "Host"],
+            fixed=["State", "Svcs", "Nets", "Vols", SEV, WITH_FIX, NO_FIX, "Host"],
             groups={"CVEs": [SEV, WITH_FIX, NO_FIX]},
             sort="+Project",  # running first, then stopped, then partly running and failing
             rows=rows,

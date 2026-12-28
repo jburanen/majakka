@@ -83,6 +83,7 @@ SNAPSHOTS = json.dumps(
 def test_what_an_action_that_backs_up_needs() -> None:
     about: dict[str, Any] = {
         "id": "x_y", "short_name": "x", "long_name": "X", "version": "1", "author": "A",
+        "homepage": "https://example.com",
         "icon": "<path d='M1 1h1'/>", "uses_hosts": True,
     }  # fmt: skip
     action = ActionSpec(short_name="go", name="Go", uses_hosts=True, workflow=True, backs_up=True)

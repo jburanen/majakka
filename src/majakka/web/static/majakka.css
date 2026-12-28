@@ -219,6 +219,7 @@ a.tile:hover { background: var(--hover); }
 .status .icon { width: 1rem; height: 1rem; stroke-width: 2.5; color: var(--muted); }
 .status .icon:has(circle) { width: 1.15rem; height: 1.15rem; stroke-width: 2; } /* symbols with round shapes */
 a.symbol .icon { color: var(--accent, currentColor); }
+.status.themed .icon { color: var(--accent); }
 a.symbol:hover .icon { opacity: .75; }
 .status.succeeded .icon, .status.ok .icon { color: var(--ok); }
 .status.partial .icon, .status.warning .icon { color: var(--warn); }
@@ -516,6 +517,7 @@ tbody tr:has(.choose[aria-pressed=true]) { background: var(--hover); box-shadow:
 .block figcaption { margin-bottom: .5rem; color: var(--muted); }
 .prose { margin: 0; white-space: pre-line; overflow-wrap: anywhere; }
 .prose .status { white-space: pre-line; }
+.block.labelled:has(+ .block.labelled) { margin-bottom: .15rem; }
 .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(8.5rem, 45%), 1fr)); gap: .5rem 1.25rem; }
 .stat { display: flex; flex-direction: column; }
 .stat > span, .stat small { color: var(--muted); }
@@ -585,6 +587,8 @@ form.panel-fields:not(:has(> .field ~ .field .help)) > .field:first-child .help 
 .panel-fields .field span { display: block; margin-bottom: .25rem; color: var(--muted); font-size: .9rem; }
 .table-tools { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .75rem; margin-bottom: .5rem; }
 .table-tools input[type=search] { flex: 0 1 18rem; width: auto; }
+/* The one in the theme colour, such as "Add Site", is at the right end, after all others. */
+.table-tools > button.with-icon:not(.secondary, .outline, .danger, .power) { order: 1; margin-left: auto; }
 .table-tools .field { margin: 0; }
 .table-tools > select { flex: none; width: auto; max-width: 100%; }
 .table-tools .field label { display: flex; align-items: center; gap: .5rem; color: var(--muted); white-space: nowrap; }
@@ -878,7 +882,8 @@ th, td { text-align: left; padding: .4rem .4rem; }
 .lines-2 tbody td { height: calc(2.9em + .8rem); }
 .cell-to { display: flex; align-items: center; gap: .2rem; white-space: nowrap; }
 .cell-to .icon { flex: none; width: 1em; height: 1em; color: var(--muted); stroke-width: 2.4; }
-/* Cell.below: the second line of a row, which may run on below the cells to its right. */
+/* Cell.below: the second line of a row, which may run on below the cells to its right. With two
+   in a row, dashboard.js keeps them apart. */
 tr:has(.cell-below) > td { vertical-align: top; }
 /* Every cell of such a row keeps the room of that line free, so that one that grows, such as
    Links opened, makes the row taller and pushes the line down, and never covers it. */
@@ -889,6 +894,8 @@ td:has(.cell-below) { position: relative; }
 /* Cell(below_wraps=True): all of the second line, wrapped to the width of its cell. */
 .cell-wraps { margin-top: .2rem; white-space: normal; overflow-wrap: anywhere; color: var(--muted); font-size: .85rem; }
 .cell-info { display: inline-flex; vertical-align: -.15em; margin-left: .3rem; color: var(--muted); cursor: help; }
+td .open-link { padding: .15rem; }
+.open-link .icon { width: 1rem; height: 1rem; }
 .cell-info .icon { width: 1em; height: 1em; stroke-width: 2.4; }
 .cell-hint { margin-left: .35rem; color: var(--muted); font-size: .8rem; white-space: nowrap; }
 tr { border-bottom: 1px solid var(--line); }

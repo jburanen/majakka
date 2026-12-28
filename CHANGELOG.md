@@ -10,6 +10,63 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.4.0] - 2026-12-28
+
+This completes the milestone v0.4: Core Plugins. A list of the unused volumes and images of Docker, and of crontab jobs
+that use it, moves to the later ideas.
+
+- **[modular:docker]** In Compose projects, the path of a project is on the second line, below its host and the buttons,
+  in place of a column.
+- **[core]** Two second lines in one row of a table no longer cover each other.
+
+## [0.3.25] - 2026-12-28
+
+- **[core]** Plugin API 9.0 (breaking): every plugin has to name the website of what it works with, its repository or
+  another resource about it, as `homepage` in the manifest. Plugins written for API 8 do not load until they have one, and
+  `api_version="9.0"`. The summary on the settings page of a plugin links to it. All bundled plugins have one.
+
+## [0.3.24] - 2026-12-28
+
+- **[modular:nginx_ui]** **Certificates**: each one that Nginx UI has, when it ends, who renews it and the sites that use it,
+  with a warning for those without a site.
+- **[modular:nginx_ui]** Add certificates that Let's Encrypt does not manage, such as a wildcard of your own authority, and
+  replace, rename or delete them. PEM, DER and PKCS #12 (.pfx) work, also with a password. Sites go on with the new one.
+- **[modular:nginx_ui]** The panel Nginx UI shows the versions of Nginx UI and nginx, in place of numbers of sites.
+  **Nginx Sites** (those enabled) and **Public Sites** are widgets for the title bar of the plugin and the dashboard.
+- **[modular:nginx_ui]** **Add a site** in three steps: the site, who gets in, and its certificate, which is one that is there,
+  one that you upload, or a new one from Let's Encrypt. The page of a site can set its certificate or turn on HTTPS too.
+- **[core]** Plugin API 8.14: `open_socket()` of an HTTPS API opens a WebSocket, with the same headers and check of the
+  certificate. `SocketRefusedError` says how the server refused it. `websockets` is now a dependency of its own.
+  A `SELECT` field with `buttons=True` can also be in a form. A `Text` can have a `label`, small and gray before it.
+- **[core]** A panel with a form or text that fits its height still grows where it would scroll, after a user chose its size.
+
+## [0.3.23] - 2026-12-27
+
+- **[modular:nginx_ui]** Put sites in **maintenance**, also from workflows: visitors see the maintenance page of Nginx UI.
+  Enable a site to end it.
+- **[modular:nginx_ui]** Rules can also be for **only networks** or **only a password**, next to networks or a password.
+  Snippets like that which are there already are now rules too.
+- **[modular:nginx_ui]** New rings **Sites by Access** (public, or by rule, access list or password file) and **Sites by
+  Type** (reverse proxy, files or redirect). Click a part to see only those sites.
+- **[modular:nginx_ui]** The Rules table fits in a narrow panel: who gets in and the password file are on a second line.
+- **[modular:nginx_ui]** Rename a rule, and the sites that use it follow.
+- **[modular:nginx_ui]** A rule of only networks takes the place of the access list of a site, with a warning if they let
+  in other networks.
+- **[modular:nginx_ui]** Each name of a site has a button that opens it in a new tab.
+- **[modular:nginx_ui]** Public sites have a globe in the theme colour and no longer a warning, as that is often on purpose.
+- **[core]** Plugin API 8.13: a table cell can show a symbol in the theme colour before its text (`mark`). There is a new
+  symbol, `globe`, and buttons can have the icons `shield` and `barrier`. A link in a table cell can have a button that opens
+  an address in a new tab (`Link.open`).
+
+## [0.3.22] - 2026-12-27
+
+- **[modular:nginx_ui]** New core plugin **Nginx UI**, for [nginxui.com](https://nginxui.com/) and its nodes, through its
+  API. It shows each site and who gets in, and which sites are public, and turns sites on and off.
+- **[modular:nginx_ui]** **Rules** let some networks in without a password, while everyone else signs in. Protect whole
+  sites, one server or one location, after a preview, also from workflows. Manage the users of their password files. Rules and
+  sites of the plugin Access Gate for Nginx UI are read and changed as they are.
+- **[core]** Forms in panels show a field with several lines as a box with that many lines, and keep its line breaks.
+
 ## [0.3.21] - 2026-12-27
 
 - **[modular:nginx]** **Add a site** goes step by step, up to a certificate from Let's Encrypt. It shows which DNS records

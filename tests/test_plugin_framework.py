@@ -52,6 +52,7 @@ GO = Button(action="go", label="Go")
 class Lab(Plugin):
     manifest = PluginManifest(
         author="Someone",
+        homepage="https://example.com",
         icon="<path d='M4 4h16'/>",
         capabilities=["networking"],
         id="lab",
@@ -287,7 +288,8 @@ def test_mistakes_in_blocks_are_reported(make: Any) -> None:
 DROPIN = """
 from majakka.core.plugins import Plugin, PluginManifest, PluginTier
 class P(Plugin):
-    manifest = PluginManifest(author="Someone", icon="<path d='M4 4h16'/>", id="{id}",
+    manifest = PluginManifest(author="Someone", homepage="https://example.com",
+        icon="<path d='M4 4h16'/>", id="{id}",
         capabilities=["networking"],
         short_name="{id}x", long_name="From elsewhere", version="9", tier=PluginTier.CORE)
 PLUGIN = P
@@ -312,6 +314,7 @@ def test_another_plugin_can_do_the_work_of_a_core_plugin(client: TestClient) -> 
     class OtherApt(Plugin):
         manifest = PluginManifest(
             author="Someone",
+            homepage="https://example.com",
             icon="<path d='M4 4h16'/>",
             capabilities=["networking"],
             id="other_apt",
@@ -405,8 +408,19 @@ def test_shipped_plugins_have_a_readme_and_a_source(client: TestClient) -> None:
         assert url and url.endswith(f"/src/majakka/plugins/{plugin_id}")
         assert f'href="{url}"' in page
     for bad in ("javascript:alert(1)", "example.lan/x", "https://"):
-        with pytest.raises(ValidationError):
-            PluginManifest(**{**Lab.manifest.model_dump(), "source_url": bad})
+        for link in ("source_url", "homepage"):
+            with pytest.raises(ValidationError):
+                PluginManifest(**{**Lab.manifest.model_dump(), link: bad})
+
+
+def test_every_plugin_links_to_what_it_works_with(client: TestClient) -> None:
+    for plugin_id, found in _rt(client).plugins.found.items():
+        url = found.manifest.homepage
+        assert f'<a href="{url}"' in client.get(f"/plugins/{plugin_id}/settings").text
+    given = Lab.manifest.model_dump()
+    del given["homepage"]
+    with pytest.raises(ValidationError, match="homepage"):
+        PluginManifest(**given)
 
 
 def test_every_plugin_names_its_author(client: TestClient, lab: Lab) -> None:
@@ -546,6 +560,7 @@ def test_not_while_it_works_or_others_need_it(client: TestClient, lab: Lab) -> N
     class Needy(Plugin):
         manifest = PluginManifest(
             author="Someone",
+            homepage="https://example.com",
             icon="<path d='M4 4h16'/>",
             capabilities=["networking"],
             id="needy",

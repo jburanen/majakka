@@ -74,6 +74,7 @@ class PanelSpec(_Strict):
     height: GridSize = Field(default=3, ge=1, le=MAX_ROWS)
     # At this size, shrink the panel to what its content needs. A user who resizes it gets
     # exactly the size they choose, the usual one too, until they double-click to fit again.
+    # But one with "height" and without a table or graph still grows where it would scroll.
     # The other two keep the width, and are only for the pages of the plugin: on the dashboard,
     # the panel has the size above. "height": as low as possible without a scroll bar, and as
     # high as the others in its row that have this too. "window": what is left of the window
@@ -151,9 +152,14 @@ class Text(_Strict):
     # In a fixed-width font, with its lines and spaces as they are, such as a file. It scrolls
     # sideways if a line is too long.
     code: bool = False
+    # Since plugin API 8.14: what the text is, before it on the same line, small and gray like a
+    # hint, such as the name of a field before what was entered. Several of them are a list.
+    label: str = Field(default="", max_length=100)
 
     @model_validator(mode="after")
     def _plain_hint(self) -> Text:
+        if self.label and (self.hint or self.status or self.code):
+            raise ValueError("a text with a label has no status, and is no hint or code")
         if self.hint and self.status:
             raise ValueError("a hint has no status")
         if self.code and (self.hint or self.status):
@@ -219,7 +225,8 @@ class Stat(_Strict):
 
 
 # spinner: something runs (since API 7.19). list: about layout, nothing urgent (since 7.22).
-CellSymbol = Literal["console", "disc", "spinner", "list"]
+# globe: anyone can reach it (since 8.13).
+CellSymbol = Literal["console", "disc", "spinner", "list", "globe"]
 # Colours that say something, in the colours of the theme: see Chart.colors and Cell.color.
 ChartColor = Literal["red", "orange", "yellow", "green", "blue", "grey"]
 
@@ -246,6 +253,9 @@ class Cell(_Strict):
     # Only this symbol, in the colour of the status, or grey without one. The text is its tooltip.
     # With ``href``, the symbol is the link.
     symbol: CellSymbol | None = None
+    # This symbol before the text, in the theme colour, for something to notice that is neither
+    # good nor bad, such as a site that is public (since API 8.13).
+    mark: CellSymbol | None = None
     # A bar that is this full, from 0 to 1, before the text, in the colour of the status.
     meter: float | None = Field(default=None, ge=0, le=1)
     # A click on the text, or on the rest of its row if it has no other filter, sets this name in
@@ -305,6 +315,17 @@ class Cell(_Strict):
             raise ValueError("a meter goes with a text, but no dot, icon, logo or filter")
         if self.symbol and (not self.text or self.dot or self.icon or self.note or self.os_logo):
             raise ValueError("a symbol needs a text, but no dot, icon, note or logo")
+        if self.mark and (
+            not self.text
+            or self.status
+            or self.dot
+            or self.icon
+            or self.symbol
+            or self.meter is not None
+            or self.os_logo
+            or self.filter
+        ):
+            raise ValueError("a mark goes with a text, but no status, other icon or filter")
         if self.window and (not self.href or self.href.startswith("/")):
             raise ValueError("a window is for a link to another site")
         if (self.muted or self.tooltip) and (self.dot or self.icon or self.symbol):
@@ -327,6 +348,8 @@ class Link(_Strict):
     pill: str = Field(default="", max_length=12)  # something short before it, such as a score
     status: HealthStatus | None = None  # the colour of the pill
     note: str = ""  # the tooltip of the pill
+    # A button after the text that opens this in a new tab (since plugin API 8.13).
+    open: Href | None = None
 
     @model_validator(mode="after")
     def _about_the_pill(self) -> Link:
@@ -353,6 +376,7 @@ class Links(_Strict):
 
 ButtonIcon = Literal[
     "add",
+    "barrier",  # maintenance (since plugin API 8.13, as "shield")
     "bug",
     "check",  # since plugin API 8.9, as "undo"
     "delete",
@@ -366,6 +390,7 @@ ButtonIcon = Literal[
     "run",
     "run_all",  # since plugin API 8.8
     "search",
+    "shield",
     "stop",
     "stop_now",
     "undo",
@@ -451,7 +476,8 @@ class Table(_Strict):
     empty: str = "Nothing to show."
     search: bool = False  # a search box, for the text in all columns
     # Buttons about the whole table, such as one that reads it again, next to the search box.
-    # One with ``last`` says when that was, in the browser's time zone, next to it.
+    # One with ``last`` says when that was, in the browser's time zone, next to it. One that is
+    # ``primary`` and has an icon with its label is at the right end of the row.
     # Read-only users see that time, but not the button.
     tools: list[Button] = Field(default_factory=list)
     # A short hint after the search box and the tools, such as how long the rows are kept.
@@ -652,8 +678,8 @@ class Buttons(_Strict):
 
 def _check_inputs(fields: list[InputField], *, form: bool = False, table: bool = False) -> None:
     check_fields(fields, files=form)
-    if not table and any(f.buttons for f in fields):
-        raise ValueError("only the filters of a table can be buttons of a select field")
+    if not (table or form) and any(f.buttons for f in fields):
+        raise ValueError("only a form and the filters of a table can have buttons for a select")
     # A form may ask for a one-line secret, for a secret setting of the plugin: see
     # ctx.save_setting_secret. It is never shown again, so it cannot have a default.
     allowed = (FieldType.SECRET,) if form else ()

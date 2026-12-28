@@ -69,13 +69,21 @@
     const low = panels().filter((p) => isAuto(p, "height") && loaded.has(p));
     const rows = new Map();
     // Without scroll bars until all heights are set: Chrome keeps one that makes the text just too narrow to fit.
-    for (const p of low) p.classList.add("fitting-height");
-    for (const p of low) {
+    // With a size that a user chose, forms and text still grow where they would scroll, such as in the next step.
+    const grown = panels().filter((p) => p.dataset.fit === "height" && loaded.has(p) && !low.includes(p)
+      && !p.querySelector("table, .plot"));
+    for (const p of [...low, ...grown]) p.classList.add("fitting-height");
+    const needed = (p) => {
       p.classList.add("measuring-height");
-      const rowsNeeded = rowsFor(p.getBoundingClientRect().height, m);
+      const height = rowsFor(p.getBoundingClientRect().height, m);
+      p.classList.remove("measuring-height");
+      return height;
+    };
+    for (const p of grown) p.style.setProperty("--h", tracks(Math.max(Number(p.dataset.height), needed(p))));
+    for (const p of low) {
+      const rowsNeeded = needed(p);
       // A long table scrolls in its panel; forms and text never do.
       rows.set(p, p.querySelector("table") ? Math.min(rowsNeeded, MAX_ROWS) : rowsNeeded);
-      p.classList.remove("measuring-height");
     }
     for (const [p, height] of rows) p.style.setProperty("--h", tracks(height));
     const tops = new Map(low.map((p) => [p, Math.round(top(p))]));
@@ -83,7 +91,7 @@
       const beside = low.filter((other) => tops.get(other) === tops.get(p));
       p.style.setProperty("--h", tracks(Math.max(...beside.map((other) => rows.get(other)))));
     }
-    for (const p of low) p.classList.remove("fitting-height");
+    for (const p of [...low, ...grown]) p.classList.remove("fitting-height");
     for (const p of panels().filter((one) => isAuto(one, "window"))) {
       const below = parseFloat(getComputedStyle(grid.parentElement).paddingBottom);
       const room = Math.floor(window.innerHeight - (top(p) + window.scrollY) - below);
@@ -240,6 +248,31 @@
           }
           shown += 1;
         }
+      }
+    }
+    partSecondLines(within);
+  };
+  // Two cells of a row with a second line (Cell.below): the last one ends at the edge of the table,
+  // further to the left if it is long, and each one before it ends where the next one starts.
+  const partSecondLines = (within) => {
+    for (const row of within.querySelectorAll("tbody tr")) {
+      const lines = [...row.querySelectorAll(".cell-below")].filter((line) => line.offsetParent);
+      if (lines.length < 2) continue;
+      for (const line of lines) line.style.left = line.style.maxWidth = "";
+      const { left, right, width } = row.getBoundingClientRect();
+      const starts = lines.map((line) => {
+        const cell = line.closest("td"); // in line with the text above it
+        return cell.getBoundingClientRect().left + parseFloat(getComputedStyle(cell).paddingLeft);
+      });
+      const wide = lines.map((line) => line.scrollWidth + 1);
+      const gap = 16;
+      let end = right - 6;
+      for (let i = lines.length - 1; i >= 0; i -= 1) {
+        // At most half of the row for those that move, so that the first keeps room.
+        const start = i ? Math.max(Math.min(starts[i], end - wide[i]), left + width / 2) : starts[0];
+        lines[i].style.left = `${start - lines[i].offsetParent.getBoundingClientRect().left}px`;
+        lines[i].style.maxWidth = `${Math.max(0, end - start)}px`;
+        end = start - gap;
       }
     }
   };
@@ -824,6 +857,8 @@
     }
   };
   const valueOf = (el) => (el.type === "checkbox" ? String(el.checked) : el.value);
+  // Of the radios of a field with buttons, only the chosen one has its value.
+  const counts = (el) => el.type !== "radio" || el.checked;
   const showTicks = (panel) => {
     for (const table of panel.querySelectorAll("[data-table]")) {
       const keys = ticksOf(panel, table.dataset.table);
@@ -876,7 +911,7 @@
   // In a form: fields with ``when`` are only there for some choices, and so are placeholders.
   const showFields = (root) => {
     for (const form of root.querySelectorAll("form.panel-fields")) {
-      const chosen = (name) => form.querySelector(`[data-field="${CSS.escape(name)}"]`)?.value;
+      const chosen = (name) => [...form.querySelectorAll(`[data-field="${CSS.escape(name)}"]`)].find(counts)?.value;
       for (const field of form.querySelectorAll("[data-when]")) {
         const when = Object.entries(JSON.parse(field.dataset.when));
         field.hidden = !when.every(([name, value]) => chosen(name) === value);
@@ -892,18 +927,21 @@
   // What someone typed in a form, or is typing in a filter, survives a reload.
   const keepInputs = (panel, body) => {
     const fields = [...body.querySelectorAll("[data-field]")];
-    const typed = fields.filter((f) => f.dataset.touched).map((f) => [f.dataset.field, valueOf(f)]);
+    const typed = fields.filter((f) => f.dataset.touched && counts(f)).map((f) => [f.dataset.field, valueOf(f)]);
     // By the id, which a panel does not change. Files can only move along, not be typed again.
     const uploads = [...body.querySelectorAll("[data-files]")].filter((f) => f.files.length);
     const active = body.contains(document.activeElement) ? document.activeElement : null;
     const attribute = ["data-filter", "data-field"].find((a) => active?.hasAttribute(a));
-    const at = attribute && `[${attribute}="${CSS.escape(active.getAttribute(attribute))}"]`;
+    const radio = active?.type === "radio" ? `[value="${CSS.escape(active.value)}"]` : "";
+    const at = attribute && `[${attribute}="${CSS.escape(active.getAttribute(attribute))}"]${radio}`;
     const caret = active?.matches("[type=text], [type=search]") ? active.selectionStart : null;
     return () => {
       for (const [name, value] of typed) {
-        const field = body.querySelector(`[data-field="${CSS.escape(name)}"]`);
+        const same = [...body.querySelectorAll(`[data-field="${CSS.escape(name)}"]`)];
+        const field = same.find((f) => f.type !== "radio" || f.value === value);
         if (!field) continue;
-        if (field.type === "checkbox") field.checked = value === "true";
+        if (field.type === "radio") field.checked = true;
+        else if (field.type === "checkbox") field.checked = value === "true";
         else if (field.tagName !== "SELECT" || [...field.options].some((o) => o.value === value)) field.value = value;
         field.dataset.touched = "1";
         if ("cron" in field.dataset && field !== document.activeElement) window.majakka.explainCron(field);
@@ -1266,7 +1304,7 @@
     // The button that was pressed, of those of a form (Form.more); Enter, the first.
     const button = e.submitter?.dataset.action ? e.submitter : e.target.querySelector("[data-action]");
     if (editing || !button || button.disabled) return;
-    const fields = [...e.target.querySelectorAll("[data-field]:enabled")];
+    const fields = [...e.target.querySelectorAll("[data-field]:enabled")].filter(counts);
     const files = [...(e.target.querySelector("[data-files]:enabled")?.files ?? [])];
     press(button, Object.fromEntries(fields.map((f) => [f.dataset.field, valueOf(f)])), files);
   });
@@ -1294,7 +1332,7 @@
     const el = e.target;
     const table = el.closest("[data-table]");
     if (el.dataset.filter) filter(el, 0);
-    if (el.matches("form.panel-fields select")) {
+    if (el.matches("form.panel-fields :is(select, [type=radio])")) {
       showFields(el.closest(".panel-body"));
       fit();
     }

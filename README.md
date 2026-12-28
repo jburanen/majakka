@@ -105,7 +105,7 @@ Majakka create its own service account with an administrator's login that it use
 
 Each feature is either **core** or **modular**:
 
-- **Core** ships with Majakka: in `majakka.core`, or as a core plugin such as `apt`, `msft_wu`, `msft_dns`, `msft_dhcp`, `restic`, `oxidized` or `nginx`.
+- **Core** ships with Majakka: in `majakka.core`, or as a core plugin such as `apt`, `msft_wu`, `msft_dns`, `msft_dhcp`, `restic`, `oxidized`, `nginx` or `nginx_ui`.
   Core plugins can be disabled, but not removed. They use the same
   plugin API as any other plugin.
 - **Modular** ships as an optional plugin. It can be bundled in
@@ -118,11 +118,7 @@ Each item reads `status | tier | feature`. Status key: 🚧 in progress · 📋 
 Completed items move to [CHANGELOG.md](CHANGELOG.md).
 
 Each version below is a milestone: Majakka moves to that version once all of its
-items are complete. Until then, changes are released as 0.3.x.
-
-### v0.4: Core Plugins
-
-- 📋 | core | Nginx UI: manage sites, certs, new site deployment, and access lists including satisfy-any lists
+items are complete. Until then, changes are released as 0.4.x.
 
 ### v0.5: Workflows and Initial Beta
 
@@ -145,18 +141,19 @@ items are complete. Until then, changes are released as 0.3.x.
 - 💡 | core | Authentication: API tokens for automation and scripts, scoped to a role
 - 💡 | core | Authentication: optional role per plugin, still mapped from groups
 - 💡 | core | Patch policies per group/tag (security-only, auto-reboot, ordering, serial vs parallel)
+- 💡 | core | Docker: add visibility of orphaned volumes and images no longer associated with any container, and of any crontab jobs related to docker
 - 🚧 | core | Proxmox VE: revisit authentication options to resolve the 403 error when launching console without an active session already established, read in and display/edit the start at boot settings including a dependency-style visualization
 - 🚧 | core | Restic: add restore capability, or command building for manual pasting
+- 💡 | core | Prometheus: target health monitoring (and config?)
 - 💡 | modular | `dnf` / `yum` patch provider (RHEL, Rocky, Alma, Fedora)
 - 💡 | modular | Authentik
-- 💡 | modular | Ubuntu
+- 💡 | modular | Ubuntu: interfaces, dns, ntp, etc
 - 💡 | modular | Home Assistant
 - 💡 | modular | GitHub
-- 💡 | modular | Windows Server
-- 💡 | modular | Windows 11
-- 💡 | modular | Raspberry Pi: updates via apt, docker, raspberry pi connect status, restic, version, headless or with display
-- 💡 | modular | Check Point Gaia DHCP Server
-- 💡 | modular | TrueNAS, pfSense/OPNsense, UniFi, Synology appliance plugins
+- 💡 | modular | Unifi: wireless/wired networks configured, device versions and patching
+- 💡 | modular | Raspberry Pi: updates via apt, docker, raspberry pi connect status, version, headless or with display, interfaces, dns, ntp, etc
+- 💡 | modular | Check Point Gaia: interfaces, dns, ntp, etc
+- 💡 | modular | TrueNAS, pfSense/OPNsense, Synology appliance plugins
 - 💡 | modular | Secret backends: HashiCorp Vault, 1Password, Bitwarden
 - 💡 | modular | Inventory sources: NetBox, DHCP leases, Tailscale
 - 💡 | core | Separate worker container + queue for large fleets

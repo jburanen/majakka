@@ -44,14 +44,15 @@ class NtfyPlugin(Plugin):
         short_name="ntfy",
         long_name="ntfy",
         icon=_ICON,
-        version="0.1.0",
+        version="0.1.1",
         author="Majakka contributors",
         capabilities=[Capability.MAJAKKA_NOTIFIER],
+        homepage="https://ntfy.sh",
         source_url="https://github.com/jburanen/majakka/tree/main/src/majakka/plugins/ntfy",
         description="Send Majakka's notifications as push messages, through ntfy.sh or your own "
         "ntfy server.",
         tier=PluginTier.CORE,
-        api_version="8.1",
+        api_version="9.0",
         notifier=NotifierSpec(
             label="ntfy",
             address=AddressKind.TEXT,
