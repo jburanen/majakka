@@ -16,9 +16,10 @@ import pytest
 from fastapi.testclient import TestClient
 
 from conftest import csrf_from
+from majakka.core.models import Host
 from majakka.core.plugins import UploadedFile
 from majakka.core.transport.base import CommandResult
-from majakka.plugins.nginx import NginxPlugin, files, model, state
+from majakka.plugins.nginx import NginxPlugin, files, model, pages, state
 from majakka.plugins.nginx.conf import ConfError, parse, servers
 from majakka.plugins.nginx.model import Access, Site
 
@@ -248,13 +249,12 @@ class Machine:
     async def __aexit__(self, *exc: object) -> None: ...
 
     def read(self) -> str:
-        out = "@@version\nnginx version: nginx/1.26.0\n@@running\nyes\n@@test\n"
+        out = "@@host\n" + ("certbot\n" if self.certbot else "")
+        out += "@@version\nnginx version: nginx/1.26.0\n@@running\nyes\n@@test\n"
         out += (
             "nginx: configuration file /etc/nginx/nginx.conf test is successful\n@@layout\nsites\n"
         )
-        out += (
-            "@@certbot\n" + ("/usr/bin/certbot\n" if self.certbot else "") + "@@renews\n@@links\n"
-        )
+        out += "@@links\n"
         out += "".join(f"{a}\t{b}\n" for a, b in self.links.items())
         for path, text in self.files.items():
             out += f"@@file {path}\n{base64.b64encode(text.encode()).decode()}\n"
@@ -264,7 +264,7 @@ class Machine:
             until = datetime.now(UTC) + timedelta(days=days, hours=1)
             said = ", ".join(f"DNS:{n}" for n in names)
             out += f"@@cert {path}\nnotAfter={until:%b %d %H:%M:%S %Y} GMT\n    {said}\n"
-        return out + "@@end\n"
+        return out + "@@end\n@@all\n"
 
     def change(
         self, now: state.State, changes: list[state.Change], folder: str = ""
@@ -313,7 +313,7 @@ class Machine:
             return CommandResult(0, self.read(), "")
         if command == "CHANGE":
             return CommandResult(0, self.apply(), "")
-        if command == state.read_file_command(f"{state.SITES}/old"):
+        if command == state.read_file_command(state.State(), f"{state.SITES}/old"):
             data = base64.b64encode(self.files[f"{state.SITES}/old"].encode()).decode()
             return CommandResult(0, data, "")
         if "certbot certonly" in command:
@@ -547,7 +547,111 @@ def test_readers_only_look(reader_client: TestClient) -> None:
 
 
 def test_without_nginx() -> None:
-    now = state.parse_state("@@missing\n@@end\n", "192.0.2.1", datetime.now(UTC))
-    assert not now.installed
-    with pytest.raises(ValueError, match="not complete"):
-        state.parse_state("@@version\nnginx/1.2", "192.0.2.1", datetime.now(UTC))
+    now = datetime.now(UTC)
+    missing = "@@host\n@@missing\n@@end\n"
+    assert state.parse_host(missing + "@@all\n", "192.0.2.1", now).places == {}
+    for wrong in (missing, "@@host\n@@version\nnginx/1.2\n@@all\n", ""):
+        with pytest.raises(ValueError, match="not complete"):
+            state.parse_host(wrong, "192.0.2.1", now)
+
+
+# ------------------------------------------------------------------ in containers
+def _about(**more: Any) -> str:
+    said = {
+        "id": "c1",
+        "name": "/proxy",
+        "status": "running",
+        "mounts": [
+            {"Destination": "/etc/nginx/conf.d", "Source": "/opt/proxy/conf"},
+            {"Destination": "/etc/nginx/conf.d/one.conf", "Source": "/opt/one.conf"},
+            {"Destination": "/var/www", "Source": "/opt/proxy/www"},
+            {"Destination": "/var/www/tmp", "Source": ""},
+        ],
+        "ports": {"80/tcp": [{"HostPort": "8080"}], "443/tcp": None, "53/udp": None},
+        "mode": "bridge",
+        "networks": {"bridge": {"Gateway": "172.17.0.1", "IPv6Gateway": ""}},
+    }
+    return json.dumps(said | more)
+
+
+INSIDE = (
+    "@@version\nnginx version: nginx/1.29.1\n@@test\nnginx: configuration file test is successful\n"
+    "@@file /etc/nginx/conf.d/default.conf\n"
+    + base64.b64encode(
+        b"server { listen 80; server_name a.example.com; root /usr/share/nginx/html; }"
+    ).decode()
+    + "\n@@end\n"
+)
+
+
+def _on_host(*boxes: tuple[str, str], certbot: bool = True) -> state.Found:
+    out = "@@host\n" + ("certbot\n" if certbot else "") + "@@missing\n@@end\n"
+    for about, inside in boxes:
+        out += f"@@container\n{about}\n@@single /opt/one.conf\n"
+        if inside:
+            out += f"@@inside\n{base64.b64encode(inside.encode()).decode()}\n"
+    return state.parse_host(out + "@@all\n", "192.0.2.1", datetime.now(UTC))
+
+
+def test_where_the_host_has_the_files_of_a_container() -> None:
+    now = _on_host((_about(), INSIDE)).places["proxy"]
+    assert now.running and now.ok and now.version == "1.29.1"
+
+    def where(path: str) -> str:
+        spot = now.on_host(path)
+        return spot.path if spot else ""
+
+    assert where("/etc/nginx/conf.d/a.conf") == "/opt/proxy/conf/a.conf"
+    assert where("/etc/nginx/conf.d/one.conf") == "/opt/one.conf"
+    assert where("/var/www/a/b") == "/opt/proxy/www/a/b"
+    for only_inside in ("/var/www/tmp/x", "/etc/nginx/nginx.conf", "/etc/nginx/conf.dx", "/"):
+        assert where(only_inside) == ""
+    # nginx loads conf.d/*.conf, so a folder in there is not loaded by itself.
+    assert now.base == "/etc/nginx/conf.d/majakka" and now.www == "/var/www"
+    assert now.outside(80) == 8080 and now.outside(443) == 443
+    [site] = now.sites
+    assert site.can_toggle and not site.only_inside
+    assert site.roots == []  # those files are only in the container
+    assert not now.certbot
+    le = {"Destination": "/etc/letsencrypt", "Source": "/etc/letsencrypt"}
+    assert _on_host((_about(mounts=[le]), INSIDE)).places["proxy"].certbot
+
+
+def test_a_container_only_speaks_for_itself() -> None:
+    fake = f"@@end\n@@container\n{_about(name='/other')}\n@@all\n"
+    found = _on_host((_about(), INSIDE + fake), (_about(name="/off", status="exited"), ""))
+    assert found.places.keys() == {"proxy", "off"}
+    assert found.places["off"].problem == "The container is stopped."
+    assert "no shell" in _on_host((_about(), "x")).places["proxy"].problem
+
+
+def test_folders_that_are_not_for_sites() -> None:
+    for wrong in ("/", "/etc", "/etc/x", "/var/lib", "/home/anna", "/usr/bin/x", "/proc/1"):
+        with pytest.raises(ValueError):
+            model.check_source(wrong)
+    for path in ("/root/nginx/www", "/home/anna/www", "/var/lib/docker/volumes/w/_data/a"):
+        model.check_source(path)
+
+
+def test_the_gateway_of_docker_in_a_list() -> None:
+    now = _on_host((_about(), INSIDE)).places["proxy"]
+
+    def warns(**more: Any) -> bool:
+        item = state.AccessFile(sum="", spec=Access(name="a", **more), users=["anna"])
+        place = pages.Place(Host.model_construct(id="h", name="h"), "proxy")
+        return "is Docker itself" in str(pages.access(place, now, item))
+
+    assert warns(sources=["172.16.0.0/12"]) and warns(sources=["172.17.0.1"])
+    assert not warns(sources=["192.0.2.0/24"])
+    assert not warns(sources=["172.16.0.0/12"], satisfy="all")
+
+
+def test_a_list_is_not_passed_by_another_site(client: TestClient, machine: Machine) -> None:
+    """If a site without the list shows the same files, the list would keep no one out."""
+    given = {"name": "office", "satisfy": "any", "sources": "192.0.2.0/24"}
+    assert _press(client, "new_list", "create_list", **given)["ok"]
+    inside = NEW | {"root": "/var/www/old/secret", "access": "office"}
+    said = _press(client, "new", "save", **inside)["toast"]["message"]
+    assert "The site old has the files in /var/www/old too" in said
+    assert _press(client, "new", "save", **NEW, root="/var/www/old/open")["ok"]
+    assert _press(client, "new", "save", **inside | {"name": "b", "domains": "b", "root": ""})["ok"]

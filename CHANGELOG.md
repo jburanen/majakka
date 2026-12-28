@@ -10,6 +10,16 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.3.19] - 2026-12-27
+
+- **[modular:nginx]** nginx **in a container** is managed too, on any host with Docker that Majakka reaches over SSH.
+  Majakka never needs the network of the container, or to run on the same host. Sites, files, access lists and
+  certificates are written in the folders and volumes that the container has from its host, so they stay when it is made
+  again. A host can have several, next to an nginx of its own.
+- **[modular:nginx]** A site with an access list cannot share its files with a site that lets others in, and a list that
+  allows the gateway of Docker has a warning.
+- **[modular:nginx]** The icon is the logo of nginx.
+
 ## [0.3.18] - 2026-12-27
 
 - **[modular:nginx]** New core plugin **Nginx**, for nginx on Linux hosts, over SSH:

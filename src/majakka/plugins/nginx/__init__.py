@@ -1,4 +1,5 @@
-"""nginx on Linux hosts, over SSH: its sites and their files, access lists and certificates.
+"""nginx on Linux hosts and in containers there, over SSH: its sites and their files, access lists
+and certificates.
 
 A core plugin: it ships with Majakka, and uses nothing but the public plugin API. Everything is in
 the configuration of nginx on the host. What was read is kept in the plugin's cache. See model.py
@@ -42,20 +43,27 @@ from majakka.core.plugins import (
 
 from . import files, model, pages, state
 from .conf import ConfError
+from .container import Spot
 from .model import Access
-from .state import AccessFile, Change, SiteFile, State
+from .pages import Place
+from .state import AccessFile, Change, Found, SiteFile, State
 
-# A server with a globe of its own.
+# The nginx logo: a hexagon with an N cut out of it, solid. From Simple Icons (CC0 1.0), a bit
+# smaller, so that it is as large as the outlines of other icons.
 _ICON = (
-    '<path d="M4 4h16v6H4zM4 14h7M4 20h7M4 14v6M7.5 7h.01M11 7h5"/>'
-    '<circle cx="17" cy="17" r="4"/>'
-    '<path d="M13 17h8M17 13c-2 2.5-2 5.5 0 8M17 13c2 2.5 2 5.5 0 8"/>'
+    '<path transform="translate(1.2 1.2) scale(.9)" fill="currentColor" stroke="none" '
+    'd="M12 0L1.605 6v12L12 24l10.395-6V6L12 0zm6 16.59c0 .705-.646 1.29-1.529 1.29-.631 0'
+    "-1.351-.255-1.801-.81l-6-7.141v6.66c0 .721-.57 1.29-1.274 1.29H7.32c-.721 0-1.29-.6"
+    "-1.29-1.29V7.41c0-.705.63-1.29 1.5-1.29.646 0 1.38.255 1.83.81l5.97 7.141V7.41"
+    'c0-.721.6-1.29 1.29-1.29h.075c.72 0 1.29.6 1.29 1.29v9.18H18z"/>'
 )
 _EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 _LOCAL = (".local", ".lan", ".internal", ".localhost", ".localdomain", ".home.arpa", ".test")
 _SECONDS = 25  # for what a button does: core waits 30
 _UPLOAD_SECONDS = 280  # and 300 for an upload
 _MAX_OUTPUT = 20_000
+_NO_CONTAINER = "-"  # no container has this name
+_CONTAINER = InputField(name="container", label="Container", max_length=200)
 
 
 class ChangeError(Exception):
@@ -68,12 +76,13 @@ class NginxPlugin(Plugin):
         short_name="nginx",
         long_name="Nginx",
         icon=_ICON,
-        version="0.1.0",
+        version="0.1.1",
         author="Majakka contributors",
         capabilities=[Capability.WEB_SERVER, Capability.PROXY, Capability.CERTIFICATES],
         source_url="https://github.com/jburanen/majakka/tree/main/src/majakka/plugins/nginx",
-        description="Manages nginx on Linux hosts: static sites with their files, reverse proxies, "
-        "access lists by address and password, and certificates from Let's Encrypt.",
+        description="Manages nginx on Linux hosts, installed or in Docker: static sites with their "
+        "files, reverse proxies, access lists by address and password, and certificates from "
+        "Let's Encrypt.",
         tier=PluginTier.CORE,
         api_version="8.12",
         uses_hosts=True,
@@ -126,6 +135,14 @@ class NginxPlugin(Plugin):
                 description="Load the configuration of nginx again, if nginx finds it valid.",
                 uses_hosts=True,
                 workflow=True,
+                inputs=[
+                    _CONTAINER.model_copy(
+                        update={
+                            "help": "Only this one, or - for that of the host itself. "
+                            "Empty: every nginx there."
+                        }
+                    )
+                ],
                 timeout_seconds=120,
             ),
             ActionSpec(
@@ -135,6 +152,7 @@ class NginxPlugin(Plugin):
                 uses_hosts=True,
                 inputs=[
                     InputField(name="path", label="Site", required=True),
+                    _CONTAINER,
                     InputField(name="dry_run", label="Only test", type=FieldType.BOOL),
                 ],
                 simulates_with="dry_run",
@@ -145,7 +163,10 @@ class NginxPlugin(Plugin):
                 name="Renew a certificate",
                 description="Renew a certificate from Let's Encrypt if it is due.",
                 uses_hosts=True,
-                inputs=[InputField(name="name", label="Certificate", required=True)],
+                inputs=[
+                    InputField(name="name", label="Certificate", required=True),
+                    _CONTAINER,
+                ],
                 timeout_seconds=900,
             ),
             ActionSpec(short_name="new", name="Add a site", description="Go to its page."),
@@ -304,7 +325,7 @@ class NginxPlugin(Plugin):
 
     def __init__(self, ctx: PluginContext) -> None:
         super().__init__(ctx)
-        self._states: dict[str, State] = {}  # by host id; a copy of the cache
+        self._states: dict[str, Found] = {}  # by host id; a copy of the cache
         self._errors: dict[str, str] = {}  # by host id: why it could not be read the last time
         self._locks: dict[str, asyncio.Lock] = {}  # by host id: one change at a time
 
@@ -313,7 +334,7 @@ class NginxPlugin(Plugin):
             entry = await self.ctx.cache.get(key)
             try:
                 if entry:
-                    self._states[key] = State.model_validate(entry.value)
+                    self._states[key] = Found.model_validate(entry.value)
             except ValidationError:  # from another version of this plugin
                 await self.ctx.cache.delete(key)
 
@@ -322,17 +343,27 @@ class NginxPlugin(Plugin):
         found = [h for h in self.ctx.hosts() if h.connection.transport == "ssh"]
         return sorted(found, key=lambda h: h.name.lower())
 
-    def _host(self, host_id: str | None) -> Host | None:
-        return next((h for h in self._hosts() if h.id == host_id), None)
-
-    def _state(self, host: Host) -> State | None:
+    def _read_of(self, host: Host) -> Found | None:
         found = self._states.get(host.id)
         return found if found and found.address == host.connection.address else None
 
-    def _found(self) -> list[tuple[Host, State]]:
-        """The hosts with nginx."""
-        found = [(h, self._state(h)) for h in self._hosts()]
-        return [(h, s) for h, s in found if s and s.installed]
+    def _state(self, place: Place) -> State | None:
+        found = self._read_of(place.host)
+        return found.places.get(place.container) if found else None
+
+    def _found(self) -> list[tuple[Place, State]]:
+        """Every nginx that can be managed: of hosts, and in containers on them."""
+        read = [(h, self._read_of(h)) for h in self._hosts()]
+        return [
+            (Place(h, name), s)
+            for h, found in read
+            if found
+            for name, s in found.places.items()
+            if not s.problem
+        ]
+
+    def _place(self, id_: str | None) -> Place | None:
+        return next((p for p, _ in self._found() if p.id == id_), None)
 
     @asynccontextmanager
     async def _connect(self, host: Host) -> AsyncIterator[Any]:
@@ -340,11 +371,11 @@ class NginxPlugin(Plugin):
         async with lock, await self.ctx.transports.open(host) as t:
             yield t
 
-    async def _read(self, t: Any, host: Host) -> State:
+    async def _read(self, t: Any, host: Host) -> Found:
         try:
-            result = await t.run(state.READ_COMMAND, sudo=True, timeout=60)
+            result = await t.run(state.READ_COMMAND, sudo=True, timeout=100)
             try:
-                found = state.parse_state(result.stdout, host.connection.address, datetime.now(UTC))
+                found = state.parse_host(result.stdout, host.connection.address, datetime.now(UTC))
             except ValueError as exc:
                 raise RuntimeError(result.stderr.strip()[-300:] or str(exc)) from exc
         except Exception as exc:
@@ -358,6 +389,12 @@ class NginxPlugin(Plugin):
             self.ctx.logger.warning("nginx.not_cached", host=host.id, error=str(exc))
         return found
 
+    async def _read_place(self, t: Any, place: Place) -> State:
+        now = (await self._read(t, place.host)).places.get(place.container)
+        if now is None or now.problem:
+            raise ChangeError(now.problem if now else "This nginx is no longer there.")
+        return now
+
     async def _read_after(self, t: Any, host: Host) -> None:
         """After a change. The result of the change counts, also if this fails."""
         try:
@@ -366,7 +403,7 @@ class NginxPlugin(Plugin):
             self.ctx.logger.warning("nginx.read_failed", host=host.id, error=repr(exc))
 
     async def _change(
-        self, t: Any, host: Host, now: State, changes: list[Change], folder: str = ""
+        self, t: Any, place: Place, now: State, changes: list[Change], folder: str = ""
     ) -> str:
         """Do it, and return what to add to the message. Raises ChangeError if nothing changed."""
         script, given = state.change_command(now, changes, folder)
@@ -376,11 +413,16 @@ class NginxPlugin(Plugin):
             raise ChangeError(
                 f"nginx did not accept this, so nothing was changed: {state.refusal(out)}"
             )
-        await self._read_after(t, host)
+        await self._read_after(t, place.host)
         if "@@changed" in out:
             raise ChangeError(
                 "The configuration on the host has changed meanwhile, so nothing was done. It was "
                 "read again: reload the page."
+            )
+        if "@@unsafe" in out:
+            raise ChangeError(
+                "A link in a folder of this container leads out of it on the host, so nothing was "
+                "done."
             )
         if "@@done" not in out:
             said = result.stderr.strip().splitlines()
@@ -398,33 +440,59 @@ class NginxPlugin(Plugin):
             return ActionResult(ok=False, message="This plugin is for hosts that use SSH.")
         if action == "list":
             async with self._connect(host) as t:
-                now = await self._read(t, host)
-            if not now.installed:
-                return ActionResult(message="nginx is not installed on this host.")
-            text = f"{len(now.sites)} sites, {len(now.access)} access lists."
-            if not now.ok:
-                text += " nginx refuses its configuration."
-            return ActionResult(message=text, output=now.test)
+                found = (await self._read(t, host)).places
+            if not found:
+                text = "There is no nginx on this host, and none in a container."
+                return ActionResult(message=text)
+            sites = sum(len(s.sites) for s in found.values())
+            text = f"{sites} sites, {sum(len(s.access) for s in found.values())} access lists."
+            said = []
+            for name, now in found.items():
+                where = Place(host, name).name
+                if now.problem:
+                    text += f" {where}: {now.problem}"
+                elif not now.ok:
+                    text += f" nginx refuses its configuration on {where}."
+                    said.append(now.test)
+            return ActionResult(message=text, output="\n".join(said))
         if action == "reload":
-            async with self._connect(host) as t:
-                result = await t.run(state.RELOAD_COMMAND, sudo=True, timeout=60)
-                await self._read_after(t, host)
-            if "@@refused" in result.stdout:
-                reason = state.refusal(result.stdout)
-                return ActionResult(ok=False, message=f"nginx refuses its configuration: {reason}")
-            if "@@done" not in result.stdout:
-                said = (result.stdout + result.stderr).strip()[-_MAX_OUTPUT:]
-                return ActionResult(ok=False, message="nginx did not reload.", output=said)
-            return ActionResult(message="nginx loaded its configuration again.")
+            return await self._reload(host, str(inputs.get("container") or ""))
+        place = Place(host, str(inputs.get("container") or ""))
         try:
             if action == "certificate":
                 dry_run = inputs.get("dry_run") is True
-                return await self._certificate(host, str(inputs.get("path", "")), dry_run)
+                return await self._certificate(place, str(inputs.get("path", "")), dry_run)
             if action == "renew":
-                return await self._renew(host, str(inputs.get("name", "")))
+                return await self._renew(place, str(inputs.get("name", "")))
         except (ChangeError, ValueError) as exc:
             return ActionResult(ok=False, message=str(exc))
         raise ValueError(f"Unknown action: {action}")
+
+    async def _reload(self, host: Host, only: str) -> ActionResult:
+        """All on the host, or only that of one container."""
+        problems, output, done = [], [], 0
+        async with self._connect(host) as t:
+            for name, now in (await self._read(t, host)).places.items():
+                if only and (name or _NO_CONTAINER) != only:
+                    continue
+                where = Place(host, name).name
+                if now.problem:
+                    problems += [f"{where}: {now.problem}"] if only else []
+                    continue
+                result = await t.run(state.reload_command(now), sudo=True, timeout=30)
+                if "@@refused" in result.stdout:
+                    reason = state.refusal(result.stdout)
+                    problems.append(f"nginx refuses its configuration on {where}: {reason}")
+                elif "@@done" not in result.stdout:
+                    problems.append(f"nginx did not reload on {where}.")
+                    output.append((result.stdout + result.stderr).strip()[-_MAX_OUTPUT:])
+                else:
+                    done += 1
+            await self._read_after(t, host)
+        if problems or not done:
+            text = " ".join(problems) or "There is no such nginx on this host."
+            return ActionResult(ok=False, message=text, output="\n".join(output))
+        return ActionResult(message="nginx loaded its configuration again.")
 
     def _no_certificate(self, now: State, site: SiteFile) -> str:
         """Why there cannot be one from Let's Encrypt, or an empty text."""
@@ -435,6 +503,12 @@ class NginxPlugin(Plugin):
                 "by hand since."
             )
         if not now.certbot:
+            certs = now.on_host(state.LETSENCRYPT)
+            if certs is None or certs.path != state.LETSENCRYPT:
+                return (
+                    f"First give the container the folder {state.LETSENCRYPT} of its host, at the "
+                    "same path: certbot runs on the host, and puts the certificates there."
+                )
             return "Install the package certbot on this host first."
         if not chosen.get("agreed") or not _EMAIL.fullmatch(str(chosen.get("email", ""))):
             return (
@@ -443,8 +517,11 @@ class NginxPlugin(Plugin):
             )
         if not site.enabled or not now.running:
             return "Turn on the site and start nginx first: Let's Encrypt visits it."
-        if spec.port != 80:
+        box = now.container
+        if spec.port != 80 if now.outside(spec.port) == spec.port else now.outside(spec.port) != 80:
             return "Let's Encrypt only visits port 80, and this site has another HTTP port."
+        if box and box.ports and box.outside(spec.port) is None:
+            return f"Let's Encrypt visits port 80 of the host. Publish port {spec.port} there."
         for d in spec.domains:
             try:
                 ipaddress.ip_address(d)
@@ -457,9 +534,9 @@ class NginxPlugin(Plugin):
                 )
         return ""
 
-    async def _certificate(self, host: Host, path: str, dry_run: bool) -> ActionResult:
-        async with self._connect(host) as t:
-            now = await self._read(t, host)
+    async def _certificate(self, place: Place, path: str, dry_run: bool) -> ActionResult:
+        async with self._connect(place.host) as t:
+            now = await self._read_place(t, place)
             site = now.site(path)
             if site is None or site.spec is None:
                 raise ChangeError("This site is no longer there.")
@@ -467,7 +544,7 @@ class NginxPlugin(Plugin):
                 raise ChangeError(blocked)
             spec = site.spec
             command = state.certificate_command(
-                spec.name, spec.domains, str(self.ctx.settings()["email"]), dry_run
+                now, spec.name, spec.domains, str(self.ctx.settings()["email"]), dry_run
             )
             result = await t.run(command, sudo=True, timeout=800)
             output = result.stdout.strip()[-_MAX_OUTPUT:]
@@ -476,7 +553,7 @@ class NginxPlugin(Plugin):
                 return ActionResult(ok=False, message=text, output=output)
             if dry_run:
                 return ActionResult(message="The test worked.", output=output)
-            now = await self._read(t, host)
+            now = await self._read_place(t, place)
             site = now.site(path)
             if site is None or site.spec != spec:
                 raise ChangeError(
@@ -486,16 +563,16 @@ class NginxPlugin(Plugin):
             if spec.certificate != spec.name:
                 spec = spec.model_copy(update={"certificate": spec.name})
                 text = model.render_site(spec, now.traits)
-                await self._change(t, host, now, [state.Write(path, text, site.sum)])
+                await self._change(t, place, now, [state.Write(path, text, site.sum)])
         return ActionResult(message=f"{spec.name} has a certificate, and HTTPS.", output=output)
 
-    async def _renew(self, host: Host, name: str) -> ActionResult:
-        now = self._state(host)
+    async def _renew(self, place: Place, name: str) -> ActionResult:
+        now = self._state(place)
         if now is None or name not in [c.lineage for c in now.certificates if c.lineage]:
             raise ChangeError("This certificate is no longer there.")
-        async with self._connect(host) as t:
+        async with self._connect(place.host) as t:
             result = await t.run(state.renew_command(name), sudo=True, timeout=800)
-            await self._read_after(t, host)
+            await self._read_after(t, place.host)
         output = result.stdout.strip()[-_MAX_OUTPUT:]
         if not result.ok:
             return ActionResult(ok=False, message="It was not renewed.", output=output)
@@ -515,38 +592,41 @@ class NginxPlugin(Plugin):
     async def panel_view(self, panel_id: str, view: dict[str, str]) -> PanelContent:
         hosts, found = self._hosts(), self._found()
         if panel_id == "hosts":
-            states = {h.id: s for h in hosts if (s := self._state(h))}
-            return pages.hosts(hosts, states, self._errors)
+            read = {h.id: x for h in hosts if (x := self._read_of(h))}
+            return pages.hosts(hosts, read, self._errors)
         if panel_id == "sites":
-            return pages.sites(hosts, found)
+            last = min((x.read_at for h in hosts if (x := self._read_of(h))), default=None)
+            return pages.sites(hosts, found, last)
         if panel_id == "access_lists":
             return pages.access_lists(found)
         if panel_id == "certificates":
             return pages.certificates(found)
-        host, now = next(((h, s) for h, s in found if h.id == view.get("host")), (None, None))
+        place, now = next(((p, s) for p, s in found if p.id == view.get("host")), (None, None))
         if panel_id in ("new", "new_list"):
-            if host is None and len(found) == 1:
-                host, now = found[0]
+            if place is None and len(found) == 1:
+                place, now = found[0]
             if panel_id == "new":
-                return pages.new_site(found, host, now)
-            return pages.new_list(found, host)
-        if host is None or now is None:
-            return pages.message("This host has no nginx, or was not read yet.")
+                return pages.new_site(found, place, now)
+            return pages.new_list(found, place)
+        if place is None or now is None:
+            return pages.message("There is no nginx here, or it was not read yet.")
         if panel_id == "access":
             item = now.list_(view.get("list", ""))
             if item is None:
                 return pages.message("This access list is no longer there.")
-            return pages.access(host, now, item)
+            return pages.access(place, now, item)
         site = now.site(view.get("path", ""))
         if site is None:
             return pages.message("This site is no longer there.")
         if panel_id == "site":
-            return pages.site(host, now, site)
+            return pages.site(place, now, site)
         if panel_id == "https":
-            return pages.https(host, now, site, self._no_certificate(now, site))
-        return await self._files(host, site, view)
+            return pages.https(place, now, site, self._no_certificate(now, site))
+        return await self._files(place, now, site, view)
 
-    async def _files(self, host: Host, site: SiteFile, view: dict[str, str]) -> PanelContent:
+    async def _files(
+        self, place: Place, now: State, site: SiteFile, view: dict[str, str]
+    ) -> PanelContent:
         """Read when the page shows them, and not kept."""
         if not site.roots:
             return pages.message("This site has no folder of its own whose files can be managed.")
@@ -554,13 +634,13 @@ class NginxPlugin(Plugin):
         if root not in site.roots:
             return pages.message("This is not a folder of the site.")
         try:
-            folder = files.check_folder(view.get("folder", ""))
+            folder, spot = files.check_folder(view.get("folder", "")), _site_spot(now, root)
         except ValueError as exc:
             return pages.message(str(exc))
-        async with await self.ctx.transports.open(host) as t:
-            result = await t.run(files.list_command(root, folder), sudo=True, timeout=8)
+        async with await self.ctx.transports.open(place.host) as t:
+            result = await t.run(files.list_command(spot, folder), sudo=True, timeout=8)
         entries = files.parse_list(result.stdout)
-        return pages.files(host, site, root, folder, entries, self._largest())
+        return pages.files(place, site, root, folder, entries, self._largest())
 
     def _largest(self) -> int:
         return int(self.ctx.settings().get("max_upload", 100))
@@ -582,56 +662,62 @@ class NginxPlugin(Plugin):
                 raise ValueError("There are no hosts to read.")
             job = await self.ctx.start_job("list", hosts)
             return ActionResult(message="Reading nginx…", job_id=job)
-        if (host := self._host(params.get("host"))) is None:
-            raise ValueError("No such host. Reload the page.")
+        if (place := self._place(params.get("host"))) is None:
+            raise ValueError("This nginx is not there now. Read it again, and reload the page.")
+        only: dict[str, Any] = {"container": place.container}
         if action == "reload":
-            job = await self.ctx.start_job("reload", [host])
-            return ActionResult(message=f"Reloading nginx on {host.name}…", job_id=job)
+            job = await self.ctx.start_job(
+                "reload", [place.host], {"container": place.container or _NO_CONTAINER}
+            )
+            return ActionResult(message=f"Reloading nginx on {place.name}…", job_id=job)
         if action == "renew":
-            job = await self.ctx.start_job("renew", [host], {"name": params.get("name", "")})
+            job = await self.ctx.start_job(
+                "renew", [place.host], only | {"name": params.get("name", "")}
+            )
             return ActionResult(message="Looking whether it is due…", job_id=job)
-        now = self._state(host)
-        if now is None or not now.installed:
+        if (now := self._state(place)) is None:
             raise ValueError("nginx was not read yet on this host.")
         if action == "save":
-            return await self._save(host, now, params)
+            return await self._save(place, now, params)
         if action == "create_list":
-            return await self._create_list(host, now, params)
+            return await self._create_list(place, now, params)
         if action in ("add_sources", "set_user", "remove_rules", "set_match", "delete_list"):
             if (item := now.list_(params.get("list", ""))) is None:
                 raise ValueError("This access list is no longer there. Reload the page.")
             if action == "delete_list":
-                return await self._delete_list(host, now, item)
-            return await self._edit_list(host, now, item, action, params)
+                return await self._delete_list(place, now, item)
+            return await self._edit_list(place, now, item, action, params)
         if (site := now.site(params.get("path", ""))) is None:
             raise ValueError("This site is no longer there. Reload the page.")
         if action == "certificate":
             if blocked := self._no_certificate(now, site):
                 raise ValueError(blocked)
-            inputs = {"path": site.path, "dry_run": params.get("dry_run") == "true"}
-            job = await self.ctx.start_job("certificate", [host], inputs)
+            inputs = only | {"path": site.path, "dry_run": params.get("dry_run") == "true"}
+            job = await self.ctx.start_job("certificate", [place.host], inputs)
             return ActionResult(message="Asking Let's Encrypt…", job_id=job)
         if action == "files":
-            return ActionResult(message="Opened.", href=pages.files_href(host, site))
+            return ActionResult(message="Opened.", href=pages.files_href(place, site))
         if action in ("enable", "disable"):
-            return await self._toggle(host, now, site, action == "enable")
+            return await self._toggle(place, now, site, action == "enable")
         if action == "attach":
-            return await self._attach(host, now, site, params.get("access", ""))
+            return await self._attach(place, now, site, params.get("access", ""))
         if action == "delete":
-            return await self._delete(host, now, site, params)
+            return await self._delete(place, now, site, params)
         if action == "upload":
             raise ValueError("Choose files to upload first.")
-        return await self._edit_files(host, site, action, params)
+        return await self._edit_files(place, now, site, action, params)
 
     # ------------------------------------------------------------------ sites
-    async def _save(self, host: Host, now: State, params: dict[str, str]) -> ActionResult:
+    async def _save(self, place: Place, now: State, params: dict[str, str]) -> ActionResult:
         path = params.get("path", "")
         old = now.site(path)
         if path and (old is None or old.spec is None):
             raise ValueError("This site is no longer there. Reload the page.")
         name = old.spec.name if old and old.spec else params.get("name", "")
         certificates = [c.lineage for c in now.certificates if c.lineage]
-        spec = model.check_site(params, name, certificates, [a.spec.name for a in now.access])
+        spec = model.check_site(
+            params, name, certificates, [a.spec.name for a in now.access], now.www
+        )
         if old is None and any(
             x.path.rsplit("/", 1)[1].startswith(f"{spec.name}.conf") for x in now.sites
         ):
@@ -639,6 +725,9 @@ class NginxPlugin(Plugin):
         for other in now.sites:
             if other.enabled and other.path != path and (both := _shared(spec, other)):
                 raise ValueError(f"The site {other.name} has {both} already.")
+        if spec.root:
+            _site_spot(now, spec.root)  # it says so if there can be no files
+            _check_overlap(spec, path, now)
         if old and old.edited and params.get("confirmed") != "true":
             text = "This file was changed by hand since Majakka wrote it. Overwrite those changes?"
             return ActionResult(message="", ask=Question(text=text))
@@ -653,15 +742,19 @@ class NginxPlugin(Plugin):
         else:
             path = f"{state.CONF_D}/{spec.name}.conf"
             changes = [state.Write(path, text)]
-        async with self._connect(host) as t:
-            more = await self._change(t, host, now, changes, folder=spec.root)
+        async with self._connect(place.host) as t:
+            more = await self._change(t, place, now, changes, folder=spec.root)
+        box = now.container
+        ports = [spec.port] + ([spec.https_port] if spec.certificate else [])
+        if box and box.ports and (closed := [str(p) for p in ports if box.outside(p) is None]):
+            more += f" The container does not publish port {' and '.join(closed)}."
         if old:
             return ActionResult(message=f"Saved {spec.name}.{more}")
         made = SiteFile(path=path, sum="", spec=spec)
-        to = pages.files_href(host, made) if spec.root else pages.site_href(host, made)
+        to = pages.files_href(place, made) if spec.root else pages.site_href(place, made)
         return ActionResult(message=f"Added {spec.name}.{more}", href=to)
 
-    async def _toggle(self, host: Host, now: State, site: SiteFile, on: bool) -> ActionResult:
+    async def _toggle(self, place: Place, now: State, site: SiteFile, on: bool) -> ActionResult:
         if not site.can_toggle or site.enabled == on:
             raise ValueError("This was done already, or cannot be. Reload the page.")
         changes: list[Change]
@@ -675,33 +768,34 @@ class NginxPlugin(Plugin):
             changes = [state.Move(site.path, site.path.removesuffix(state.OFF))]
         else:
             changes = [state.Move(site.path, site.path + state.OFF)]
-        async with self._connect(host) as t:
-            more = await self._change(t, host, now, changes)
+        async with self._connect(place.host) as t:
+            more = await self._change(t, place, now, changes)
         return ActionResult(message=f"Turned {'on' if on else 'off'} {site.name}.{more}")
 
-    async def _attach(self, host: Host, now: State, site: SiteFile, name: str) -> ActionResult:
+    async def _attach(self, place: Place, now: State, site: SiteFile, name: str) -> ActionResult:
+        now.spot(site.path)
         if site.spec or site.problem:
             raise ValueError("The access list of this site cannot be set here.")
         if name and now.list_(name) is None:
             raise ValueError("This access list is no longer there. Reload the page.")
-        async with self._connect(host) as t:
-            result = await t.run(state.read_file_command(site.path), sudo=True, timeout=10)
+        async with self._connect(place.host) as t:
+            result = await t.run(state.read_file_command(now, site.path), sudo=True, timeout=10)
             try:
                 data = base64.b64decode(result.stdout.strip(), validate=True)
-                text = state.set_access(data.decode(), name)
+                text = state.set_access(data.decode(), name, now.base)
             except (binascii.Error, UnicodeDecodeError, ConfError) as exc:
                 raise ValueError("This file cannot be read as text, so it stays as it is.") from exc
             if text.encode() == data:
                 return ActionResult(message="Nothing was changed.")
-            if name and f"{model.ACCESS}/{name}.conf" not in text:
+            if name and model.access_file(name, now.base) not in text:
                 raise ValueError("This site only redirects, so there is nothing to protect.")
             change = state.Write(site.path, text, model.digest(data))
-            more = await self._change(t, host, now, [change])
+            more = await self._change(t, place, now, [change])
         said = f"{site.name} uses the list {name}." if name else f"{site.name} has no list."
         return ActionResult(message=said + more)
 
     async def _delete(
-        self, host: Host, now: State, site: SiteFile, params: dict[str, str]
+        self, place: Place, now: State, site: SiteFile, params: dict[str, str]
     ) -> ActionResult:
         if site.spec is None:
             raise ValueError("Majakka only deletes sites that it made. Turn it off instead.")
@@ -710,54 +804,57 @@ class NginxPlugin(Plugin):
         roots = [
             f"{s.root}/" for x in now.sites if x.path != site.path for s in x.servers if s.root
         ]
-        alone = not any(r.startswith(f"{root}/") or f"{root}/".startswith(r) for r in roots)
+        alone = not now.is_mount(root) and not any(
+            r.startswith(f"{root}/") or f"{root}/".startswith(r) for r in roots
+        )
         if params.get("confirmed") != "true":
             options = []
             if root and alone:
                 label = f"Delete its files too, in {root}"
                 options = [InputField(name="with_files", label=label, type=FieldType.BOOL)]
-            text = f"Delete the site {site.name} on {host.name}?"
+            text = f"Delete the site {site.name} on {place.name}?"
             return ActionResult(message="", ask=Question(text=text, options=options))
         changes: list[Change] = [state.Remove(site.path, site.sum)]
         changes += [state.Remove(link) for link in site.links]
-        async with self._connect(host) as t:
-            more = await self._change(t, host, now, changes)
+        async with self._connect(place.host) as t:
+            more = await self._change(t, place, now, changes)
             if params.get("with_files") == "true" and root and alone:
-                command = files.remove_root_command(model.check_root(root))
+                command = files.remove_root_command(_site_spot(now, model.check_root(root)))
                 result = await t.run(command, sudo=True, timeout=_SECONDS)
                 if problem := files.failure(result.stdout, "But not all files could be deleted"):
                     more += f" {problem}"
         return ActionResult(message=f"Deleted {site.name}.{more}", href=pages.HOME)
 
     # ------------------------------------------------------------------ files
-    def _place(self, site: SiteFile, params: dict[str, str]) -> tuple[str, str]:
+    def _folder(self, now: State, site: SiteFile, params: dict[str, str]) -> tuple[str, Spot, str]:
+        """Of a site, as nginx calls it and as the host does, and the folder in it."""
         root = params.get("root", "")
         if root not in site.roots:
             raise ValueError("This is not a folder of the site. Reload the page.")
-        return root, files.check_folder(params.get("folder", ""))
+        return root, _site_spot(now, root), files.check_folder(params.get("folder", ""))
 
     async def _edit_files(
-        self, host: Host, site: SiteFile, action: str, params: dict[str, str]
+        self, place: Place, now: State, site: SiteFile, action: str, params: dict[str, str]
     ) -> ActionResult:
-        root, folder = self._place(site, params)
+        root, spot, folder = self._folder(now, site, params)
         chosen = [files.check_part(x) for x in params.get("selected", "").splitlines()]
         if action == "delete_files":
             if not chosen:
                 raise ValueError("Select what to delete.")
-            command = files.delete_command(root, folder, chosen)
+            command = files.delete_command(spot, folder, chosen)
             done = f"Deleted {_count(len(chosen))}."
         elif action == "rename":
             if len(chosen) != 1:
                 raise ValueError("Select one file or folder to rename.")
             new = files.check_part(params.get("new_name", "").strip())
-            command = files.rename_command(root, folder, chosen[0], new)
+            command = files.rename_command(spot, folder, chosen[0], new)
             done = f"Renamed {chosen[0]} to {new}."
         elif action == "make_folder":
             new = files.check_part(params.get("name", "").strip())
-            command, done = files.folder_command(root, folder, new), f"Created {new}."
+            command, done = files.folder_command(spot, folder, new), f"Created {new}."
         else:
             raise ValueError(f"Unknown action: {action}")
-        async with self._connect(host) as t:
+        async with self._connect(place.host) as t:
             result = await t.run(command, sudo=True, timeout=_SECONDS)
         if problem := files.failure(result.stdout, "This did not work"):
             raise ChangeError(problem)
@@ -774,20 +871,20 @@ class NginxPlugin(Plugin):
     async def _upload(
         self, params: dict[str, str], uploaded: Sequence[UploadedFile]
     ) -> ActionResult:
-        host = self._host(params.get("host"))
-        now = self._state(host) if host else None
+        place = self._place(params.get("host"))
+        now = self._state(place) if place else None
         site = now.site(params.get("path", "")) if now else None
-        if host is None or site is None:
+        if place is None or now is None or site is None:
             raise ValueError("This site is no longer there. Reload the page.")
-        root, folder = self._place(site, params)
+        root, spot, folder = self._folder(now, site, params)
         if sum(len(f.data) for f in uploaded) > self._largest() * 1_000_000:
             raise ValueError(f"At most {self._largest()} MB at a time.")
         unpack = params.get("unpack") == "true"
         archive, count = await asyncio.to_thread(
             files.pack, uploaded, unpack=unpack, top=not folder
         )
-        command = files.upload_command(root, folder, params.get("replace") == "true")
-        async with self._connect(host) as t:
+        command = files.upload_command(spot, folder, params.get("replace") == "true")
+        async with self._connect(place.host) as t:
             result = await t.run(command, sudo=True, timeout=_UPLOAD_SECONDS, stdin=archive)
         if problem := files.failure(result.stdout, "The upload did not work"):
             raise ChangeError(problem)
@@ -795,7 +892,7 @@ class NginxPlugin(Plugin):
         return ActionResult(message=said, view={"root": root, "folder": folder})
 
     # ------------------------------------------------------------------ access lists
-    async def _create_list(self, host: Host, now: State, params: dict[str, str]) -> ActionResult:
+    async def _create_list(self, place: Place, now: State, params: dict[str, str]) -> ActionResult:
         name = model.check_name(params.get("name", ""))
         if now.list_(name):
             raise ValueError("There is an access list with this name.")
@@ -804,25 +901,28 @@ class NginxPlugin(Plugin):
             satisfy=_satisfy(params),
             sources=_sources(params.get("sources", "")),
         )
+        now.spot(model.access_file(name, now.base or model.BASE))
         changes: list[Change] = []
         user, password = params.get("username", "").strip(), params.get("password", "")
         if user or password:
             changes.append(
                 state.SetUser(
-                    model.users_file(name), model.check_user(user), model.check_password(password)
+                    model.users_file(name, now.base),
+                    model.check_user(user),
+                    model.check_password(password),
                 )
             )
-        text = model.render_access(spec, bool(changes))
-        changes.append(state.Write(model.access_file(name), text))
-        async with self._connect(host) as t:
-            more = await self._change(t, host, now, changes)
+        text = model.render_access(spec, bool(changes), now.base)
+        changes.append(state.Write(model.access_file(name, now.base), text))
+        async with self._connect(place.host) as t:
+            more = await self._change(t, place, now, changes)
         return ActionResult(
             message=f"Added {name}. Choose it on the page of a site.{more}",
-            href=pages.list_href(host, name),
+            href=pages.list_href(place, name),
         )
 
     async def _edit_list(
-        self, host: Host, now: State, item: AccessFile, action: str, params: dict[str, str]
+        self, place: Place, now: State, item: AccessFile, action: str, params: dict[str, str]
     ) -> ActionResult:
         name, users = item.spec.name, set(item.users)
         spec = item.spec.model_copy(deep=True)
@@ -837,7 +937,7 @@ class NginxPlugin(Plugin):
             users.add(user)
             if len(users) > model.MAX_USERS:
                 raise ValueError(f"At most {model.MAX_USERS} users.")
-            changes.append(state.SetUser(model.users_file(name), user, password))
+            changes.append(state.SetUser(model.users_file(name, now.base), user, password))
         else:
             for key in params.get("selected", "").splitlines():
                 kind, _, who = key.partition(" ")
@@ -845,30 +945,30 @@ class NginxPlugin(Plugin):
                     spec.sources.remove(who)
                 elif kind == "user" and who in users:
                     users.remove(who)
-                    changes.append(state.RemoveUser(model.users_file(name), who))
+                    changes.append(state.RemoveUser(model.users_file(name, now.base), who))
                 else:
                     raise ValueError("The list has changed. Reload the page.")
         if item.edited and params.get("confirmed") != "true":
             text = "This list was changed by hand since Majakka wrote it. Overwrite those changes?"
             return ActionResult(message="", ask=Question(text=text))
-        text = model.render_access(spec, bool(users))
+        text = model.render_access(spec, bool(users), now.base)
         # Last, so that a list never asks for the password of someone who is not there yet.
-        changes.append(state.Write(model.access_file(name), text, item.sum))
-        async with self._connect(host) as t:
-            more = await self._change(t, host, now, changes)
+        changes.append(state.Write(model.access_file(name, now.base), text, item.sum))
+        async with self._connect(place.host) as t:
+            more = await self._change(t, place, now, changes)
         return ActionResult(message=f"Changed {name}.{more}")
 
-    async def _delete_list(self, host: Host, now: State, item: AccessFile) -> ActionResult:
+    async def _delete_list(self, place: Place, now: State, item: AccessFile) -> ActionResult:
         name = item.spec.name
-        async with self._connect(host) as t:
-            now = await self._read(t, host)  # a site that uses it would let nginx fail
+        async with self._connect(place.host) as t:
+            now = await self._read_place(t, place)  # a site that uses it would let nginx fail
             if used := now.uses(name):
                 raise ValueError(f"{used[0].name} uses this list.")
             changes: list[Change] = [
-                state.Remove(model.access_file(name), item.sum),
-                state.Remove(model.users_file(name)),
+                state.Remove(model.access_file(name, now.base), item.sum),
+                state.Remove(model.users_file(name, now.base)),
             ]
-            more = await self._change(t, host, now, changes)
+            more = await self._change(t, place, now, changes)
         return ActionResult(message=f"Deleted {name}.{more}", href=pages.HOME)
 
 
@@ -890,6 +990,31 @@ def _sources(value: str) -> list[str]:
     if len(found) > model.MAX_SOURCES:
         raise ValueError(f"At most {model.MAX_SOURCES} addresses.")
     return found
+
+
+def _site_spot(now: State, root: str) -> Spot:
+    """The folder of a site on the host. Raises ValueError if it cannot be one."""
+    spot = now.spot(root)
+    if now.container:
+        model.check_source(spot.path)
+    return spot
+
+
+def _check_overlap(spec: model.Site, path: str, now: State) -> None:
+    """Another site that has the same files would show them to those whom the list keeps out."""
+    mine = {spec.access} - {""}
+    for other in now.sites:
+        if other.path == path or not other.enabled or mine == set(other.access):
+            continue
+        for server in other.servers:
+            root = server.root.rstrip("/")
+            if root and (
+                f"{spec.root}/".startswith(f"{root}/") or root.startswith(spec.root + "/")
+            ):
+                raise ValueError(
+                    f"The site {other.name} has the files in {root} too, and lets others in than "
+                    "this one. Use a folder apart from it, or the same access list for both."
+                )
 
 
 def _shared(spec: model.Site, other: SiteFile) -> str:

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import ipaddress
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import quote, urlencode
@@ -26,6 +28,7 @@ from majakka.core.plugins import (
 
 from .files import Entry
 from .state import AccessFile, Certificate, Server, SiteFile, State
+from .state import Found as Everything
 
 HOME = "/plugins/nginx"
 SOON = timedelta(days=21)  # certbot renews 30 days before the end, so it did not work by then
@@ -39,23 +42,52 @@ SEEN = (
     "nginx looks at the address that connects to it. Behind another proxy or NAT that can be the "
     "address of the proxy for everyone, so do not allow that one."
 )
-Found = list[tuple[Host, State]]
 
 
-def href(page: str, host: Host, **query: str) -> str:
+@dataclass(frozen=True, slots=True)
+class Place:
+    """One nginx: that of a host, or that in a container there."""
+
+    host: Host
+    container: str = ""  # its name, as it is another one after an update
+
+    @property
+    def id(self) -> str:
+        return f"{self.host.id}/{self.container}" if self.container else self.host.id
+
+    @property
+    def name(self) -> str:
+        return f"{self.host.name} / {self.container}" if self.container else self.host.name
+
+
+Found = list[tuple[Place, State]]
+
+
+def seen(state: State | None) -> str:
+    box = state.container if state else None
+    if box is None or box.host_network:
+        return SEEN
+    which = f", {' and '.join(box.gateways)}," if box.gateways else ""
+    return (
+        f"{SEEN} In a container, nginx can also see the gateway of Docker{which} for visitors over "
+        "IPv6 or from the same host."
+    )
+
+
+def href(page: str, host: Place, **query: str) -> str:
     return f"{HOME}/pages/{page}?{urlencode({'host': host.id} | query)}"
 
 
-def site_href(host: Host, site: SiteFile) -> str:
+def site_href(host: Place, site: SiteFile) -> str:
     return href("site", host, site=site.name, path=site.path)
 
 
-def files_href(host: Host, site: SiteFile, root: str = "", folder: str = "") -> str:
+def files_href(host: Place, site: SiteFile, root: str = "", folder: str = "") -> str:
     more = {k: v for k, v in (("root", root), ("folder", folder)) if v}
     return href("files", host, site=site.name, path=site.path, **more)
 
 
-def list_href(host: Host, name: str) -> str:
+def list_href(host: Place, name: str) -> str:
     return href("access", host, list=name)
 
 
@@ -65,7 +97,8 @@ def message(text: str, status: HealthStatus | None = None) -> PanelContent:
 
 def no_hosts() -> PanelContent:
     return message(
-        "No host uses this plugin yet. Give a Linux host the tag nginx, or tick it there."
+        "No host uses this plugin yet. Give a Linux host with nginx, or with Docker and nginx in a "
+        "container, the tag nginx, or tick it there."
     )
 
 
@@ -73,71 +106,70 @@ def _host(host: Host) -> Cell:
     return Cell(text=host.name, href=f"/hosts/named/{quote(host.name, safe='')}", os_logo=host.id)
 
 
-def _read(found: Found) -> Button:
-    last = min((s.read_at for _, s in found), default=None)
+def _read(last: datetime | None) -> Button:
     return Button(action="list", label="Read again", icon="refresh", last=last)
 
 
 # ---------------------------------------------------------------- overview
-def hosts(all_hosts: list[Host], states: dict[str, State], errors: dict[str, str]) -> PanelContent:
+def hosts(
+    all_hosts: list[Host], read: dict[str, Everything], errors: dict[str, str]
+) -> PanelContent:
     if not all_hosts:
         return no_hosts()
     rows: list[list[Any]] = []
+
+    def nothing(h: Host, box: str, text: str, status: HealthStatus) -> None:
+        icon = Cell(text=text, status=status, icon=True)
+        rows.append([icon, _host(h), box, "-", text, "-", None])
+
     for h in all_hosts:
-        s = states.get(h.id)
-        if s is None:
-            text = errors.get(h.id) or "Not read yet"
-            status = HealthStatus.CRITICAL if h.id in errors else HealthStatus.UNKNOWN
-            rows.append([Cell(text=text, status=status, icon=True), _host(h), "-", text, "-", None])
-            continue
-        if not s.installed:
-            text = "nginx is not installed. One in a container is not managed."
+        found, error = read.get(h.id), errors.get(h.id, "")
+        if found is None:
+            status = HealthStatus.CRITICAL if error else HealthStatus.UNKNOWN
+            nothing(h, "-", error or "Not read yet", status)
+        elif not found.places:
+            text = error or "There is no nginx on this host, and none in a container"
+            nothing(h, "-", text, HealthStatus.UNKNOWN)
+        for name, s in found.places.items() if found else ():
+            box = name or "The host itself"
+            if s.problem:
+                nothing(h, box, error or s.problem, HealthStatus.WARNING)
+                continue
+            good = s.ok and s.running and not error
+            said = (
+                error
+                or ("" if s.ok else "nginx refuses its configuration")
+                or ("" if s.running else "Stopped")
+                or "Running"
+            )
+            status = HealthStatus.OK if good else HealthStatus.CRITICAL
+            renews: Any = "-" if not s.certbot else "Automatic"
+            if s.certbot and not s.renews:
+                renews = Cell(text="Not scheduled", status=HealthStatus.WARNING)
+            reload = Button(
+                action="reload",
+                label="Load the configuration again",
+                icon="restart",
+                params={"host": Place(h, name).id},
+            )
             rows.append(
                 [
-                    Cell(text=text, status=HealthStatus.UNKNOWN, icon=True),
+                    Cell(text=said, status=status, icon=True),
                     _host(h),
-                    "-",
-                    text,
-                    "-",
-                    None,
+                    box,
+                    s.version or "-",
+                    Cell(text=said, tooltip=s.test),
+                    renews,
+                    reload,
                 ]
             )
-            continue
-        good = s.ok and s.running and h.id not in errors
-        said = (
-            errors.get(h.id)
-            or ("" if s.ok else "nginx refuses its configuration")
-            or ("" if s.running else "Stopped")
-            or "Running"
-        )
-        renews = "-" if not s.certbot else "Automatic" if s.renews else "Not scheduled"
-        rows.append(
-            [
-                Cell(
-                    text=said, status=HealthStatus.OK if good else HealthStatus.CRITICAL, icon=True
-                ),
-                _host(h),
-                s.version or "-",
-                Cell(text=said, tooltip=s.test),
-                Cell(text=renews, status=HealthStatus.WARNING)
-                if renews == "Not scheduled"
-                else renews,
-                Button(
-                    action="reload",
-                    label="Load the configuration again",
-                    icon="restart",
-                    params={"host": h.id},
-                ),
-            ]
-        )
-    found = [(h, states[h.id]) for h in all_hosts if h.id in states]
     return PanelContent(
         blocks=[
             Table(
-                columns=["Status", "Host", "Version", "State", "Renewal", ""],
+                columns=["Status", "Host", "Container", "Version", "State", "Renewal", ""],
                 fixed=["Status", "Version", "Renewal"],
                 rows=rows,
-                tools=[_read(found)],
+                tools=[_read(min((f.read_at for f in read.values()), default=None))],
             )
         ]
     )
@@ -162,11 +194,12 @@ def _until(cert: Certificate, now: datetime) -> Cell | str:
     return Cell(text=text, status=status, tooltip=utc_text(cert.expires))
 
 
-def _address(server: Server, name: str) -> str | None:
+def _address(state: State, server: Server, name: str) -> str | None:
     if name.startswith(("*", "~", ".")) or name == "_" or not name:
         return None
     scheme, usual = ("https", "443") if server.tls else ("http", "80")
     port = next((port_of(x) for x in server.listens), usual)
+    port = str(state.outside(int(port)))
     return f"{scheme}://{name}" + ("" if port == usual else f":{port}")
 
 
@@ -176,12 +209,12 @@ def port_of(listen: str) -> str:
     return last if last.isdecimal() else "80"
 
 
-def _domains(site: SiteFile) -> Links:
+def _domains(state: State, site: SiteFile) -> Links:
     links: dict[str, Link] = {}
     for server in sorted(site.servers, key=lambda s: not s.tls):
         for name in server.names:
             if name and name != "_" and name not in links:
-                links[name] = Link(text=name, href=_address(server, name))
+                links[name] = Link(text=name, href=_address(state, server, name))
     return Links(links=list(links.values()), shown=2)
 
 
@@ -193,7 +226,7 @@ def _does(site: SiteFile) -> str:
     return server.upstream or server.root
 
 
-def sites(all_hosts: list[Host], found: Found) -> PanelContent:
+def sites(all_hosts: list[Host], found: Found, last: datetime | None) -> PanelContent:
     if not all_hosts:
         return no_hosts()
     now = datetime.now(UTC)
@@ -225,6 +258,8 @@ def sites(all_hosts: list[Host], found: Found) -> PanelContent:
                 if site.enabled and site.can_toggle
                 else "Turn on"
                 if site.can_toggle
+                else "It is only in the container, or a single file from the host"
+                if s.container
                 else "This file is always loaded",
                 icon="power",
                 on=site.enabled,
@@ -236,7 +271,9 @@ def sites(all_hosts: list[Host], found: Found) -> PanelContent:
             )
             files = Cell(text="Files", href=files_href(h, site)) if site.roots else None
             until: Any = _until(min(certs, key=_ends), now) if certs else "Yes" if tls else "-"
-            rows.append([toggle, name, _domains(site), h.name, _does(site), until, access, files])
+            rows.append(
+                [toggle, name, _domains(s, site), h.name, _does(site), until, access, files]
+            )
             keys.append(f"{h.id} {site.path}")
     return PanelContent(
         blocks=[
@@ -250,7 +287,7 @@ def sites(all_hosts: list[Host], found: Found) -> PanelContent:
                 page_size=50,
                 empty="No sites yet.",
                 tools=[
-                    _read(found),
+                    _read(last),
                     Button(
                         action="new", label="Add a site", icon="add", with_label=True, primary=True
                     ),
@@ -327,7 +364,7 @@ def certificates(found: Found) -> PanelContent:
 
 
 # ---------------------------------------------------------------- a site
-def _choose_host(found: Found, host: Host | None) -> Filters:
+def _choose_host(found: Found, host: Place | None) -> Filters:
     choices = {"": "Choose a host"} | {h.id: h.name for h, _ in found}
     default = host.id if host else ""
     return Filters(
@@ -337,6 +374,14 @@ def _choose_host(found: Found, host: Host | None) -> Filters:
             )
         ]
     )
+
+
+def _folder_help(state: State) -> str:
+    if state.container is None:
+        return "Made if it is not there."
+    if not state.shared:
+        return "This container has no folder of its host for files. Add a volume to it first."
+    return f"In the container, in one of its volumes: {', '.join(state.shared)}."[:200]
 
 
 def _site_fields(state: State, site: SiteFile | None) -> list[InputField]:
@@ -368,8 +413,8 @@ def _site_fields(state: State, site: SiteFile | None) -> list[InputField]:
             name="root",
             label="Folder",
             when=static,
-            placeholder="/var/www/ and the name",
-            help="Made if it is not there.",
+            placeholder=f"{state.www}/ and the name" if state.www else "",
+            help=_folder_help(state),
             max_length=250,
             default=spec.root if spec else None,
         ),
@@ -378,6 +423,9 @@ def _site_fields(state: State, site: SiteFile | None) -> list[InputField]:
             label="Forward to",
             when=proxy,
             placeholder="http://192.0.2.10:8080",
+            help="For nginx in a container, 127.0.0.1 is that container."
+            if state.container and not state.container.host_network
+            else "",
             max_length=300,
             default=spec.upstream if spec else None,
         ),
@@ -463,7 +511,7 @@ def _site_fields(state: State, site: SiteFile | None) -> list[InputField]:
     return sorted(fields, key=lambda f: f.type is FieldType.BOOL)
 
 
-def new_site(found: Found, host: Host | None, state: State | None) -> PanelContent:
+def new_site(found: Found, host: Place | None, state: State | None) -> PanelContent:
     if not found:
         return message("Nothing to add a site to: no host with nginx was read yet.")
     blocks: list[Any] = [_choose_host(found, host)]
@@ -480,11 +528,27 @@ def new_site(found: Found, host: Host | None, state: State | None) -> PanelConte
     return PanelContent(blocks=blocks)
 
 
-def site(host: Host, state: State, s: SiteFile) -> PanelContent:
+def site(host: Place, state: State, s: SiteFile) -> PanelContent:
     params = {"host": host.id, "path": s.path}
     blocks: list[Any] = []
     if s.problem:
         blocks.append(Text(text=s.problem, status=HealthStatus.WARNING))
+    if s.only_inside:
+        blocks.append(
+            Text(
+                text="This file is only in the container, so Majakka does not change it: it would "
+                "be lost with the container. Add a volume for the folder it is in.",
+                status=HealthStatus.WARNING,
+            )
+        )
+    elif state.container and not s.roots and any(x.root for x in s.servers):
+        blocks.append(
+            Text(
+                text="The files of this site are only in the container, so they cannot be managed "
+                "here.",
+                hint=True,
+            )
+        )
     if s.edited:
         blocks.append(
             Text(
@@ -496,7 +560,7 @@ def site(host: Host, state: State, s: SiteFile) -> PanelContent:
     if s.spec:
         button = Button(action="save", label="Save", primary=True, params=params)
         blocks.append(Form(fields=_site_fields(state, s), button=button))
-    elif not s.problem:
+    elif not s.problem and not s.only_inside:
         blocks.append(
             Text(
                 text="Majakka did not make this site, so it only changes who gets in, whether it "
@@ -524,7 +588,7 @@ def site(host: Host, state: State, s: SiteFile) -> PanelContent:
                     status=HealthStatus.WARNING,
                 ),
             )
-        blocks.append(Group(title="Who gets in", hint=SEEN, blocks=group))
+        blocks.append(Group(title="Who gets in", hint=seen(state), blocks=group))
     buttons = []
     if s.roots:
         buttons.append(Button(action="files", label="Files", params=params, outline=True))
@@ -535,7 +599,7 @@ def site(host: Host, state: State, s: SiteFile) -> PanelContent:
     return PanelContent(blocks=blocks, subtitle=f"{s.path} on {host.name}")
 
 
-def https(host: Host, state: State, s: SiteFile, blocked: str) -> PanelContent:
+def https(host: Place, state: State, s: SiteFile, blocked: str) -> PanelContent:
     now = datetime.now(UTC)
     blocks: list[Any] = []
     for cert in state.certificates:
@@ -576,7 +640,7 @@ def _size(size: int) -> str:
 
 
 def files(
-    host: Host,
+    host: Place,
     s: SiteFile,
     root: str,
     folder: str,
@@ -702,7 +766,7 @@ def _satisfy_field(now: str) -> InputField:
     )
 
 
-def new_list(found: Found, host: Host | None) -> PanelContent:
+def new_list(found: Found, host: Place | None) -> PanelContent:
     if not found:
         return message("Nothing to add a list to: no host with nginx was read yet.")
     blocks: list[Any] = [_choose_host(found, host)]
@@ -720,7 +784,8 @@ def new_list(found: Found, host: Host | None) -> PanelContent:
                 ),
             )
         )
-        blocks.append(Text(text=SEEN, hint=True))
+        state = next((s for p, s in found if p == host), None)
+        blocks.append(Text(text=seen(state), hint=True))
     return PanelContent(blocks=blocks)
 
 
@@ -741,7 +806,16 @@ def says(a: AccessFile) -> str:
     )
 
 
-def access(host: Host, state: State, a: AccessFile) -> PanelContent:
+def _docker(state: State, a: AccessFile) -> str:
+    """The gateway of Docker, if this list lets it in by its address alone."""
+    box = state.container
+    if box is None or box.host_network or a.spec.satisfy == "all":
+        return ""
+    allowed = [ipaddress.ip_network(x) for x in a.spec.sources]
+    return next((g for g in box.gateways if any(ipaddress.ip_address(g) in n for n in allowed)), "")
+
+
+def access(host: Place, state: State, a: AccessFile) -> PanelContent:
     params = {"host": host.id, "list": a.spec.name}
     rows, keys = [], []
     for source in a.spec.sources:
@@ -750,7 +824,17 @@ def access(host: Host, state: State, a: AccessFile) -> PanelContent:
     for user in a.users:
         rows.append(["User", user])
         keys.append(f"user {user}")
-    blocks: list[Any] = [Text(text=says(a)), Text(text=SEEN, hint=True)]
+    blocks: list[Any] = [Text(text=says(a)), Text(text=seen(state), hint=True)]
+    if docker := _docker(state, a):
+        blocks.insert(
+            1,
+            Text(
+                text=f"{docker} is Docker itself, and this list allows it. Visitors over IPv6 or "
+                "through a proxy on this host can all seem to come from there, and then get in "
+                "without a password.",
+                status=HealthStatus.WARNING,
+            ),
+        )
     if a.edited:
         blocks.append(
             Text(

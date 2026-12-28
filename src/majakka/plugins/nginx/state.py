@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import posixpath
 import re
 import shlex
 from collections.abc import Iterable
@@ -15,10 +16,26 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Literal
 
+from cryptography import x509
 from pydantic import BaseModel, Field
 
 from .conf import ConfError, Directive, parse, servers
-from .model import ACCESS, ACME, BASE, CERTS, Access, Site, check_root, digest, read_spec
+from .container import Container, Spot, find_command, parse_about
+from .model import (
+    ACME,
+    BASE,
+    CERTS,
+    CONF_D_BASE,
+    HTML,
+    WWW,
+    Access,
+    Site,
+    access_file,
+    check_root,
+    digest,
+    read_spec,
+    users_file,
+)
 from .model import Host as Traits
 
 SITES, ENABLED, CONF_D = (
@@ -30,37 +47,68 @@ MAIN = "/etc/nginx/nginx.conf"
 OFF = ".disabled"  # after the name of a file in conf.d that nginx is not to load
 MAX_FILE = 262_144
 _PATHS = "PATH=$PATH:/usr/sbin:/sbin:/usr/local/sbin; export PATH LC_ALL=C; "
-_INCLUDE = re.compile(rf"{re.escape(ACCESS)}/([a-z0-9._-]+)\.conf")
+_BASES = (BASE, CONF_D_BASE)
+_INCLUDE = re.compile(rf"(?:{'|'.join(re.escape(b) for b in _BASES)})/access/([a-z0-9._-]+)\.conf")
 _MARK = "  # from Majakka"
+LETSENCRYPT = "/etc/letsencrypt"
 
-# Files are in base64, so that nothing in them can look like the next section.
-READ_COMMAND = (
-    _PATHS + "if ! command -v nginx >/dev/null; then echo @@missing; echo @@end; exit 0; fi; "
-    "echo @@version; nginx -v 2>&1; "
-    "echo @@running; if pgrep -x nginx >/dev/null 2>&1 || "
-    "systemctl is-active -q nginx 2>/dev/null; then echo yes; fi; "
-    "echo @@test; nginx -t 2>&1 | tail -n 20; "
-    "echo @@ipv6; [ -e /proc/net/if_inet6 ] && echo yes; "
-    "echo @@certbot; command -v certbot; "
-    "echo @@renews; { systemctl is-active -q certbot.timer || "
-    "systemctl is-active -q certbot-renew.timer || "
-    "systemctl is-active -q snap.certbot.renew.timer || "
-    "{ [ ! -d /run/systemd/system ] && [ -e /etc/cron.d/certbot ]; }; } "
-    "2>/dev/null && echo yes; "
-    f"echo @@layout; [ -d {SITES} ] && [ -d {ENABLED} ] && echo sites; "
-    f'echo @@links; for f in {ENABLED}/*; do [ -L "$f" ] && [ -e "$f" ] && '
-    'printf \'%s\\t%s\\n\' "$f" "$(readlink -f "$f")"; done; '
-    f"for f in {MAIN} {SITES}/* {ENABLED}/* {CONF_D}/*.conf {CONF_D}/*.conf{OFF} {ACCESS}/*.conf; "
-    f'do [ -f "$f" ] || continue; case "$f" in {ENABLED}/*) [ -L "$f" ] && continue;; esac; '
-    f"printf '@@file %s\\n' \"$f\"; head -c {MAX_FILE} \"$f\" | base64 | tr -d '\\n'; echo; done; "
-    f'for f in {ACCESS}/*.htpasswd; do [ -f "$f" ] || continue; printf \'@@users %s\\n\' "$f"; '
-    'cut -d: -f1 "$f"; done; '
+# Is there an nginx of the host itself? One in a container is another matter.
+_UP = (
+    'up() { for p in $(pgrep -x nginx 2>/dev/null); do [ "$(readlink /proc/$p/ns/pid)" = '
+    '"$(readlink /proc/$$/ns/pid)" ] && return 0; done; return 1; }; '
+)
+
+
+def _look(folders: tuple[str, ...], links: str) -> str:
+    """The sites, access lists and usernames. Files are in base64, so that nothing in them can look
+    like the next section."""
+    lists = " ".join(f"{b}/access/*.conf" for b in folders)
+    users = " ".join(f"{b}/access/*.htpasswd" for b in folders)
+    return (
+        "echo @@version; nginx -v 2>&1; echo @@test; nginx -t 2>&1 | tail -n 20; "
+        "echo @@ipv6; [ -e /proc/net/if_inet6 ] && echo yes; "
+        f"echo @@layout; [ -d {SITES} ] && [ -d {ENABLED} ] && echo sites; "
+        f'echo @@links; for f in {ENABLED}/*; do [ -L "$f" ] && [ -e "$f" ] && '
+        f'printf \'%s\t%s\n\' "$f" "$({links})"; done; '
+        f"for f in {MAIN} {SITES}/* {ENABLED}/* {CONF_D}/*.conf {CONF_D}/*.conf{OFF} {lists}; "
+        f'do [ -f "$f" ] || continue; case "$f" in {ENABLED}/*) [ -L "$f" ] && continue;; esac; '
+        f"printf '@@file %s\n' \"$f\"; head -c {MAX_FILE} \"$f\" | base64 | tr -d '\n'; "
+        f'echo; done; for f in {users}; do [ -f "$f" ] || continue; '
+        'printf \'@@users %s\n\' "$f"; cut -d: -f1 "$f"; done; '
+    )
+
+
+_CERTIFICATES = (
     f"{{ ls -d {CERTS}/*/fullchain.pem; grep -rhE '^[[:space:]]*ssl_certificate[[:space:]]' "
     f"{MAIN} {SITES} {ENABLED} {CONF_D} | awk '{{print $2}}' | tr -d ';\"'; }} 2>/dev/null "
     '| sort -u | head -n 200 | while IFS= read -r f; do case "$f" in /*) ;; *) continue;; esac; '
-    '[ -f "$f" ] || continue; printf \'@@cert %s\\n\' "$f"; '
+    '[ -f "$f" ] || continue; '
+)
+_NATIVE = (
+    "if ! command -v nginx >/dev/null; then echo @@missing; echo @@end; exit 0; fi; "
+    "echo @@running; if systemctl is-active -q nginx 2>/dev/null || up; then echo yes; fi; "
+    + _look((BASE,), 'readlink -f "$f"')
+    + _CERTIFICATES
+    + "printf '@@cert %s\n' \"$f\"; "
     'openssl x509 -noout -enddate -ext subjectAltName -in "$f" 2>/dev/null; done; '
     "echo @@end"
+)
+# In a container, with what small images have: no openssl, so the certificate itself is read. Only
+# that: its file can have the private key too.
+_INSIDE = (
+    _PATHS
+    + "command -v nginx >/dev/null || exit 1; "
+    + _look(_BASES, 'readlink "$f"')
+    + _CERTIFICATES
+    + "printf '@@pem %s\n' \"$f\"; "
+    "awk '/BEGIN CERTIFICATE/ {p=1} p {print} /END CERTIFICATE/ {exit}' \"$f\"; done; echo @@end"
+)
+READ_COMMAND = (
+    f"{_PATHS}{_UP}echo @@host; command -v certbot >/dev/null && echo certbot; "
+    "{ systemctl is-active -q certbot.timer || systemctl is-active -q certbot-renew.timer || "
+    "systemctl is-active -q snap.certbot.renew.timer || "
+    "{ [ ! -d /run/systemd/system ] && [ -e /etc/cron.d/certbot ]; }; } "
+    f"2>/dev/null && echo renews; ( {_NATIVE} ); {find_command(_INSIDE)}echo @@all"
 )
 
 
@@ -89,6 +137,8 @@ class SiteFile(BaseModel):
     spec: Site | None = None
     edited: bool = False  # from Majakka, but changed by hand since
     problem: str = ""
+    roots: list[str] = Field(default_factory=list)  # the folders whose files Majakka may manage
+    only_inside: bool = False  # of a container, and not on the host: Majakka cannot change it
 
     @property
     def name(self) -> str:
@@ -97,17 +147,6 @@ class SiteFile(BaseModel):
     @property
     def domains(self) -> list[str]:
         found = [n for s in self.servers for n in s.names if n not in ("", "_")]
-        return list(dict.fromkeys(found))
-
-    @property
-    def roots(self) -> list[str]:
-        """The folders whose files Majakka may manage."""
-        found = []
-        for s in self.servers:
-            try:
-                found.append(check_root(s.root))
-            except ValueError:
-                continue
         return list(dict.fromkeys(found))
 
 
@@ -131,9 +170,11 @@ class Certificate(BaseModel):
 
 
 class State(BaseModel):
-    address: str  # of the host this was read from
-    read_at: datetime
+    """One nginx: that of the host itself, or one in a container."""
+
     installed: bool = True
+    container: Container | None = None
+    problem: str = ""  # why there is nothing more, such as a container that is stopped
     version: str = ""
     running: bool = False
     ok: bool = False
@@ -144,6 +185,7 @@ class State(BaseModel):
     layout: Literal["sites", "conf.d"] = "conf.d"
     group: str = ""  # that the workers of nginx run as, empty: that of the user
     user: str = "nobody"
+    base: str = BASE  # where the access lists are; empty: nowhere, as no folder is on the host
     sites: list[SiteFile] = Field(default_factory=list)
     access: list[AccessFile] = Field(default_factory=list)
     certificates: list[Certificate] = Field(default_factory=list)
@@ -151,7 +193,49 @@ class State(BaseModel):
     @property
     def traits(self) -> Traits:
         numbers = tuple(int(x) for x in self.version.split(".") if x.isdecimal())
-        return Traits(ipv6=self.ipv6, version=numbers)
+        ports = self.container.ports if self.container else {}
+        return Traits(
+            ipv6=self.ipv6,
+            version=numbers,
+            base=self.base or BASE,
+            acme=self.acme,
+            ports={p: self.outside(p) for p in ports},
+        )
+
+    @property
+    def acme(self) -> str:
+        return f"{self.base or BASE}/acme" if self.container else ACME
+
+    @property
+    def www(self) -> str:
+        """Where the folders of sites are usually; empty: nowhere, in this container."""
+        if self.container is None:
+            return WWW
+        return next((x for x in (WWW, HTML) if self.on_host(f"{x}/x")), "")
+
+    @property
+    def shared(self) -> list[str]:
+        """The folders for sites that a container has from its host."""
+        mounts = self.container.mounts if self.container else []
+        return [m.inside for m in mounts if m.source and not m.file and not _config(m.inside)]
+
+    def outside(self, port: int) -> int:
+        """The port that visitors use."""
+        return (self.container.outside(port) if self.container else None) or port
+
+    def on_host(self, path: str) -> Spot | None:
+        return self.container.spot(path) if self.container else Spot(path)
+
+    def spot(self, path: str) -> Spot:
+        if (found := self.on_host(path)) is None:
+            raise ValueError(
+                f"{path} is only in the container, so it would be lost with it. Add a folder or "
+                f"volume of the host for {_volume(path)} to the container first."
+            )
+        return found
+
+    def is_mount(self, path: str) -> bool:
+        return any(m.inside == path for m in self.container.mounts) if self.container else False
 
     def site(self, path: str) -> SiteFile | None:
         return next((s for s in self.sites if s.path == path), None)
@@ -161,6 +245,27 @@ class State(BaseModel):
 
     def uses(self, name: str) -> list[SiteFile]:
         return [s for s in self.sites if name in s.access]
+
+
+class Found(BaseModel):
+    """Every nginx of a host."""
+
+    address: str  # of the host this was read from
+    read_at: datetime
+    places: dict[str, State]  # by the name of the container; empty: the host itself
+
+
+def _config(path: str) -> bool:
+    return path == "/etc" or path.startswith(
+        ("/etc/", "/var/log", "/var/cache", "/run", "/var/run")
+    )
+
+
+def _volume(path: str) -> str:
+    """What to make a volume for."""
+    if path.startswith(("/etc/nginx/", "/var/www/")):
+        return CONF_D if path.startswith(f"{CONF_D}/") else "/".join(path.split("/")[:3])
+    return HTML if path.startswith(f"{HTML}/") else path
 
 
 # ---------------------------------------------------------------- reading
@@ -242,20 +347,92 @@ def _site(path: str, data: bytes, links: dict[str, str]) -> SiteFile | None:
     return site
 
 
-def parse_state(output: str, address: str, now: datetime) -> State:
+def parse_host(output: str, address: str, now: datetime) -> Found:
+    """Raises ValueError if the answer is not complete."""
+    first, native, rest = output.partition("@@end\n")
+    about, _, own = first.partition("@@host\n")[2].partition("@@")
+    if not native or not rest.rstrip().endswith("@@all"):
+        raise ValueError("The answer of the host is not complete.")
+    certbot, renews = "certbot" in about.split(), "renews" in about.split()
+    places = {"": parse_state(f"@@{own}{native}")}
+    if not places[""].installed:
+        del places[""]
+    for part in rest.rpartition("@@all")[0].split("@@container\n")[1:]:
+        text, _, inside = part.partition("@@inside\n")
+        lines = text.splitlines()
+        single = [x.removeprefix("@@single ") for x in lines if x.startswith("@@single ")]
+        try:
+            container = parse_about(lines[0] if lines else "", single)
+            places[container.name] = _in_container(container, inside.strip())
+        except ValueError:  # it was removed meanwhile
+            continue
+    for state in places.values():
+        # What certbot gets has to be what nginx in the container reads.
+        spot = state.on_host(LETSENCRYPT)
+        state.certbot = certbot and spot is not None and spot.path == LETSENCRYPT
+        state.renews = renews
+    return Found(address=address, read_at=now, places=places)
+
+
+def _in_container(container: Container, output: str) -> State:
+    if container.status != "running":
+        status = "stopped" if container.status == "exited" else container.status
+        return State(container=container, problem=f"The container is {status}.")
+    try:
+        said = base64.b64decode(output, validate=True).decode("utf-8", "replace")
+        state = parse_state(said, container)
+    except (binascii.Error, ValueError):
+        text = "Majakka cannot look into this container: it did not answer, or has no shell."
+        return State(container=container, problem=text)
+    state.running = True
+    return state
+
+
+def _certificate(path: str, text: str) -> Certificate:
+    try:
+        cert = x509.load_pem_x509_certificate(text.encode())
+        found = cert.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
+    except (ValueError, x509.ExtensionNotFound):
+        return Certificate(path=path)
+    names = [*found.get_values_for_type(x509.DNSName)]
+    names += [str(x) for x in found.get_values_for_type(x509.IPAddress)]
+    return Certificate(path=path, names=names, expires=cert.not_valid_after_utc)
+
+
+def _reach(state: State, site: SiteFile) -> None:
+    """What of a site Majakka can change."""
+    site.only_inside = state.on_host(site.path) is None
+    folder = site.path.rsplit("/", 1)[0]
+    # A single file from the host cannot be renamed, and links are in a folder of their own.
+    for need in (site.path, ENABLED if folder == SITES else folder):
+        if state.on_host(need) is None or (state.is_mount(site.path)):
+            site.can_toggle = False
+    for s in site.servers:
+        try:
+            root = check_root(s.root)
+        except ValueError:
+            continue
+        if root not in site.roots and state.on_host(root):
+            site.roots.append(root)
+
+
+def parse_state(output: str, container: Container | None = None) -> State:
     """Raises ValueError if the answer is not complete."""
     sections = _sections(output)
-    state = State(address=address, read_at=now)
+    state = State(container=container)
     if sections[0][0] == "missing":
         state.installed = False
         return state
     said = {kind: [x for x in lines if x.strip()] for kind, _, lines in sections}
     pairs = [x.partition("\t") for x in said.get("links", [])]
-    links = {link: to for link, _, to in pairs if link.startswith(f"{ENABLED}/")}
+    links = {
+        link: posixpath.normpath(posixpath.join(ENABLED, to))
+        for link, _, to in pairs
+        if link.startswith(f"{ENABLED}/")
+    }
     if found := re.search(r"nginx/([\d.]+)", " ".join(said.get("version", []))):
         state.version = found[1]
     state.running, state.ipv6 = bool(said.get("running")), bool(said.get("ipv6"))
-    state.certbot, state.renews = bool(said.get("certbot")), bool(said.get("renews"))
     test = said.get("test", [])
     state.ok = any("test is successful" in x for x in test)
     state.test = "" if state.ok else "\n".join(test)[-1500:]
@@ -271,12 +448,15 @@ def parse_state(output: str, address: str, now: datetime) -> State:
             state.certificates.append(
                 Certificate(path=about, names=names, expires=_date(until[1]) if until else None)
             )
+        elif kind == "pem":
+            state.certificates.append(_certificate(about, "\n".join(lines)))
         elif kind == "file":
             try:
                 data = base64.b64decode("".join(lines), validate=True)
             except binascii.Error as exc:
                 raise ValueError("The answer of the host is damaged.") from exc
-            if about.startswith(f"{ACCESS}/"):
+            if base := next((b for b in _BASES if about.startswith(f"{b}/access/")), ""):
+                state.base = base
                 spec, edited = read_spec(Access, data.decode("utf-8", "replace"))
                 if spec:
                     state.access.append(AccessFile(sum=digest(data), spec=spec, edited=edited))
@@ -284,9 +464,12 @@ def parse_state(output: str, address: str, now: datetime) -> State:
             if about == MAIN:
                 _read_user(state, data.decode("utf-8", "replace"))
             if site := _site(about, data, links):
+                _reach(state, site)
                 state.sites.append(site)
+    if not state.access:
+        state.base = next((b for b in _BASES if state.on_host(f"{b}/x")), "")
     for a in state.access:
-        a.users = users.get(f"{ACCESS}/{a.spec.name}.htpasswd", [])
+        a.users = users.get(users_file(a.spec.name, state.base), [])
     return state
 
 
@@ -300,7 +483,7 @@ def _read_user(state: State, text: str) -> None:
 
 
 # ---------------------------------------------------------------- the list of a site not from here
-def set_access(text: str, name: str) -> str:
+def set_access(text: str, name: str, base: str = BASE) -> str:
     """The same file, in which every server that does more than redirect includes this access list,
     or none if ``name`` is empty. Raises ConfError."""
     changes: list[tuple[int, int, str]] = []
@@ -316,7 +499,7 @@ def set_access(text: str, name: str) -> str:
                 )
                 changes.append((start, end, "") if alone else (d.start, d.end, ""))
         if name and not _server(block).redirect:
-            line = f"\n    include {ACCESS}/{name}.conf;{_MARK}\n"
+            line = f"\n    include {access_file(name, base)};{_MARK}\n"
             rest = text[block.body :]
             after = len(rest) - len(rest.lstrip(" \t"))
             skip = after + 1 if rest[after : after + 1] == "\n" else 0
@@ -372,26 +555,41 @@ Change = Write | Remove | Move | LinkTo | SetUser | RemoveUser
 
 def change_command(state: State, changes: list[Change], folder: str = "") -> tuple[str, bytes]:
     """The script, and what it reads from stdin: a line in base64 for each file and password, as
-    others on the host can see a command. ``folder``: make this one for a site, if it is new."""
-    q = shlex.quote
+    others on the host can see a command. ``folder``: make this one for a site, if it is new. Raises
+    ValueError if something is only in the container."""
+    q, box = shlex.quote, state.container
     checks, saves, does, given = [], [], [], []
     touched: list[str] = []
+    if box:
+        checks.append(box.guard("changed").removesuffix("; "))
+
+    def at(path: str, *, link: bool = False) -> str:
+        """Its path on the host. A container can put links in its folders, so not through one."""
+        spot = state.spot(path)
+        if spot.within and spot.path != spot.within:
+            kind = "link" if link else "file"
+            checks.append(f"stays {q(spot.path)} {q(spot.within)} {kind} || unsafe")
+        return spot.path
+
     for c in changes:
-        touched += [c.path, c.to] if isinstance(c, Move) else [c.path]
-        path = q(c.path)
+        real = at(c.path, link=isinstance(c, Remove | LinkTo))
+        touched.append(real)
+        path = q(real)
+        to = at(c.to) if isinstance(c, Move) else ""
+        touched += [to] if to else []
         if isinstance(c, Write | Remove) and c.was:
             checks.append(f"[ \"$(sha256sum < {path} | cut -d' ' -f1)\" = {q(c.was)} ] || changed")
         elif isinstance(c, Write | LinkTo):
             checks.append(f"[ ! -e {path} ] && [ ! -L {path} ] || changed")
         elif isinstance(c, Move):
-            checks.append(f"[ -f {path} ] && [ ! -e {q(c.to)} ] || changed")
+            checks.append(f"[ -f {path} ] && [ ! -e {q(to)} ] || changed")
         if isinstance(c, Write):
             given.append(c.text.encode())
             does.append(f'line; printf %s "$x" | base64 -d > "$t/new" && put {path} 644')
         elif isinstance(c, Remove):
             does.append(f"rm -f {path}")
         elif isinstance(c, Move):
-            does.append(f"mv {path} {q(c.to)}")
+            does.append(f"mv {path} {q(to)}")
         elif isinstance(c, LinkTo):
             does.append(f"ln -s {q(c.target)} {path}")
         else:
@@ -408,37 +606,80 @@ def change_command(state: State, changes: list[Change], folder: str = "") -> tup
     unique = list(dict.fromkeys(touched))
     for n, path in enumerate(unique):
         saves.append(f'if [ -e {q(path)} ] || [ -L {q(path)} ]; then cp -a {q(path)} "$t/{n}"; fi')
+    # In place if it is still there: a container can have a single file from the host, and would
+    # keep the one that was removed.
     back = "; ".join(
-        f'rm -f {q(p)}; if [ -e "$t/{n}" ] || [ -L "$t/{n}" ]; then cp -a "$t/{n}" {q(p)}; fi'
+        f'if [ -f "$t/{n}" ] && [ ! -L "$t/{n}" ] && [ -f {q(p)} ] && [ ! -L {q(p)} ]; '
+        f'then cat "$t/{n}" > {q(p)}; else rm -f {q(p)}; '
+        f'if [ -e "$t/{n}" ] || [ -L "$t/{n}" ]; then cp -a "$t/{n}" {q(p)}; fi; fi'
         for n, p in enumerate(unique)
     )
-    group = q(state.group) if state.group else f"$(id -gn {q(state.user)})"
-    made = f"if [ ! -e {q(folder)} ]; then mkdir -p {q(folder)} || undo; fi; " if folder else ""
+    made = ""
+    if folder:
+        new = q(at(folder))
+        made = f"if [ ! -e {new} ]; then mkdir -p {new} || undo; fi; "
+    own = [state.base, f"{state.base}/access"] if state.base else []
+    own += [state.acme] if box and state.base else [] if box else ["/var/lib/majakka", ACME]
+    # Not in the folders of nginx: a file for a moment there could be loaded.
+    ready = " ".join(q(at(x)) for x in own)
     script = (
-        f"{_PATHS}trap '' HUP PIPE; umask 022; "
-        "changed() { echo @@changed; exit 0; }; "
-        # Not in /etc/nginx: a file for a moment there could be loaded.
-        f"mkdir -p {ACCESS} {ACME} && chmod 755 {BASE} {ACCESS} /var/lib/majakka {ACME}; "
+        f"{_PATHS}{_UP}trap '' HUP PIPE; umask 022; "
+        "changed() { echo @@changed; exit 0; }; unsafe() { echo @@unsafe; exit 0; }; "
+        'stays() { r=$(realpath -e -- "$2") && p=$(realpath -m -- "$(dirname -- "$1")") && '
+        'case "$p/" in "$r"/*) ;; *) return 1;; esac && { [ "$3" = link ] || [ ! -L "$1" ]; }; }; '
         "t=$(mktemp -d) || exit 1; trap 'rm -rf \"$t\"' EXIT; "
         # In place, so that the owner and rights of a file that is there stay.
         'put() { if [ -e "$1" ]; then cat "$t/new" > "$1"; else cp "$t/new" "$1" && '
         'chmod "$2" "$1"; fi; }; '
-        f'secret() {{ chmod 640 "$t/new" && chgrp {group} "$t/new" && cp -p "$t/new" "$1.new" && '
-        'mv -f "$1.new" "$1"; }; '
+        f"group() {{ {_group(state)}; }}; "
+        'secret() { g=$(group) && [ -n "$g" ] && chmod 640 "$t/new" && chgrp "$g" "$t/new" && '
+        'rm -f "$1.new" && cp -p "$t/new" "$1.new" && mv -f "$1.new" "$1"; }; '
         "line() { IFS= read -r x; }; "
         + "".join(f"{c}; " for c in checks)
+        + (f"mkdir -p {ready} && chmod 755 {ready}; " if ready else "")
         + "".join(f"{s}; " for s in saves)
         + f'undo() {{ {back}; echo @@refused; tail -n 20 "$t/said"; exit 0; }}; '
         + 'touch "$t/said"; '
         + "".join(f'{{ {d}; }} 2>>"$t/said" || undo; ' for d in does)
-        + 'nginx -t >>"$t/said" 2>&1 || undo; '
+        + f'{_nginx(state, "-t")} >>"$t/said" 2>&1 || undo; '
         + made
-        + "echo @@done; if systemctl is-active -q nginx 2>/dev/null; then "
-        "systemctl reload nginx 2>&1 || echo @@notloaded; "
-        "elif pgrep -x nginx >/dev/null 2>&1; then nginx -s reload 2>&1 || echo @@notloaded; "
-        "else echo @@stopped; fi"
+        + "echo @@done; "
+        + _load(state)
     )
     return script, b"".join(base64.b64encode(x) + b"\n" for x in given)
+
+
+def _nginx(state: State, what: str) -> str:
+    box = state.container
+    return f"docker exec {shlex.quote(box.id)} nginx {what} </dev/null" if box else f"nginx {what}"
+
+
+def _group(state: State) -> str:
+    """Shell that says which group the workers of nginx have, for a file only they may read. That of
+    a container is a number, and can be another one on the host."""
+    q, box = shlex.quote, state.container
+    if box is None:
+        return f"echo {q(state.group)}" if state.group else f"id -gn {q(state.user)}"
+    if state.group:
+        script = f"awk -F: -v g={q(state.group)} '$1 == g {{print $3; exit}}' /etc/group"
+    else:
+        script = f"id -g {q(state.user)}"
+    script = f'if [ "$(id -u)" = 0 ]; then {script}; else id -g; fi'
+    return (
+        f'n=$(docker exec {q(box.id)} sh -c {q(script)} </dev/null) && [ -n "$n" ] && '
+        f"p=$(docker inspect -f '{{{{.State.Pid}}}}' {q(box.id)}) && "
+        'awk -v n="$n" \'n+0 >= $1 && n+0 < $1+$3 {print $2+n-$1; exit}\' "/proc/$p/gid_map"'
+    )
+
+
+def _load(state: State) -> str:
+    if state.container:
+        return f"{_nginx(state, '-s reload')} 2>&1 || echo @@notloaded"
+    return (
+        "if systemctl is-active -q nginx 2>/dev/null; then "
+        "systemctl reload nginx 2>&1 || echo @@notloaded; "
+        "elif up; then nginx -s reload 2>&1 || echo @@notloaded; else echo @@stopped; fi"
+    )
 
 
 def refusal(output: str) -> str:
@@ -449,17 +690,38 @@ def refusal(output: str) -> str:
     return re.sub(r"^.*?\[(?:emerg|error)\]\s*(?:\d+#\d+:\s*)?", "", said)[:400]
 
 
-def read_file_command(path: str) -> str:
-    return f"base64 < {shlex.quote(path)} | tr -d '\\n'"
+def read_file_command(state: State, path: str) -> str:
+    q, box = shlex.quote, state.container
+    read = f"docker exec {q(box.id)} cat {q(path)} </dev/null" if box else f"cat {q(path)}"
+    return f"{read} | base64 | tr -d '\n'"
+
+
+def reload_command(state: State) -> str:
+    test, load = _nginx(state, "-t"), _nginx(state, "-s reload")
+    if state.container is None:
+        load = (
+            "if systemctl is-active -q nginx 2>/dev/null; then systemctl reload nginx; "
+            f"else {load}; fi"
+        )
+    return (
+        f"{_PATHS}said=$({test} 2>&1) || {{ echo @@refused; printf '%s\n' \"$said\"; exit 0; }}; "
+        f"{{ {load}; }} 2>&1 && echo @@done"
+    )
 
 
 # ---------------------------------------------------------------- certbot
-def certificate_command(name: str, domains: list[str], email: str, dry_run: bool) -> str:
-    q = shlex.quote
+def certificate_command(
+    state: State, name: str, domains: list[str], email: str, dry_run: bool
+) -> str:
+    """certbot is on the host, also for nginx in a container."""
+    q, box = shlex.quote, state.container
+    acme = state.spot(state.acme).path
     hook = "nginx -t && { systemctl reload nginx || nginx -s reload; }"
+    if box:  # by its name: it is another one after an update
+        hook = " && ".join(f"docker exec {q(box.name)} nginx {x}" for x in ("-t", "-s reload"))
     return (
-        f"{_PATHS}mkdir -p {ACME} && chmod 755 /var/lib/majakka {ACME}; "
-        f"certbot certonly --non-interactive --agree-tos --webroot -w {ACME} "
+        f"{_PATHS}mkdir -p {q(acme)} && chmod 755 {'' if box else '/var/lib/majakka '}{q(acme)}; "
+        f"certbot certonly --non-interactive --agree-tos --webroot -w {q(acme)} "
         f"--cert-name {q(name)} -m {q(email)} --no-eff-email --keep-until-expiring "
         # Else certbot keeps the domains that the site no longer has.
         f"--renew-with-new-domains --deploy-hook {q(hook)} "
@@ -471,10 +733,3 @@ def certificate_command(name: str, domains: list[str], email: str, dry_run: bool
 
 def renew_command(name: str) -> str:
     return f"{_PATHS}certbot renew --non-interactive --cert-name {shlex.quote(name)} 2>&1"
-
-
-RELOAD_COMMAND = (
-    _PATHS + "if ! nginx -t 2>&1; then echo @@refused; nginx -t 2>&1; exit 0; fi; "
-    "if systemctl is-active -q nginx 2>/dev/null; then systemctl reload nginx 2>&1; "
-    "else nginx -s reload 2>&1; fi && echo @@done"
-)

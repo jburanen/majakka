@@ -19,6 +19,8 @@ from datetime import UTC, datetime
 
 from majakka.core.plugins import UploadedFile
 
+from .container import Spot
+
 MAX_UNPACKED = 500_000_000  # bytes, of all files of an upload
 MAX_FILES = 20_000
 MAX_LISTED = 5000
@@ -173,21 +175,34 @@ def pack(files: Sequence[UploadedFile], *, unpack: bool, top: bool) -> tuple[byt
 
 
 # ---------------------------------------------------------------- on the host
-def _enter(root: str, folder: str) -> str:
-    """Go to the folder, unless a link in it leads out of the site."""
-    q = shlex.quote
-    where = f"{root}/{folder}" if folder else root
+def _enter(root: str | Spot, folder: str) -> str:
+    """Go to the folder, unless a link in it leads out of the site, or out of what a container has
+    from the host."""
+    q, spot = shlex.quote, _spot(root)
+    where = f"{spot.path}/{folder}" if folder else spot.path
+    limit = (
+        f'all=$(realpath -e -- {q(spot.within)}) && case "$real/" in "$all"/*) ;; '
+        "*) echo @@gone; exit 0;; esac; "
+        if spot.within
+        else ""
+    )
     return (
+        f"{spot.guard}"
         "LC_ALL=C; export LC_ALL; umask 022; "
         "fail() { printf '@@failed %s\\n' \"$1\"; exit 0; }; "
-        f"real=$(realpath -e -- {q(root)}) && dest=$(realpath -e -- {q(where)}) && "
+        f"real=$(realpath -e -- {q(spot.path)}) && dest=$(realpath -e -- {q(where)}) && "
         '[ -d "$dest" ] || { echo @@gone; exit 0; }; '
         'case "$dest/" in "$real"/*) ;; *) echo @@gone; exit 0;; esac; '
-        'cd -- "$dest" || { echo @@gone; exit 0; }; '
+        + limit
+        + 'cd -- "$dest" || { echo @@gone; exit 0; }; '
     )
 
 
-def list_command(root: str, folder: str) -> str:
+def _spot(root: str | Spot) -> Spot:
+    return root if isinstance(root, Spot) else Spot(root)
+
+
+def list_command(root: str | Spot, folder: str) -> str:
     return (
         f"{_enter(root, folder)}echo @@files; find . -mindepth 1 -maxdepth 1 "
         "! -name '.majakka-*' -printf '%y\\t%s\\t%T@\\t%f\\0' "
@@ -197,7 +212,7 @@ def list_command(root: str, folder: str) -> str:
 
 def parse_list(output: str) -> list[Entry] | None:
     """None if there is no such folder. Raises ValueError."""
-    if "@@gone" in output:
+    if "@@gone" in output or "@@replaced" in output:
         return None
     _, found, rest = output.partition("@@files\n")
     text, done, _ = rest.partition("\n@@done")
@@ -213,7 +228,7 @@ def parse_list(output: str) -> list[Entry] | None:
     return sorted(entries, key=lambda e: (not e.folder, e.name.lower()))
 
 
-def upload_command(root: str, folder: str, replace: bool) -> str:
+def upload_command(root: str | Spot, folder: str, replace: bool) -> str:
     """Reads the archive from stdin. Links in the site that lead elsewhere are not followed, and
     files get the owner of the folder they are in."""
     others = "find . -mindepth 1 -maxdepth 1 ! -name '.majakka-*'"
@@ -253,17 +268,22 @@ def upload_command(root: str, folder: str, replace: bool) -> str:
             'something else"; '
         )
         + into
-        + "if command -v restorecon >/dev/null; then restorecon -R . >/dev/null 2>&1; fi; "
-        "echo @@done"
+        # Not for a container: its folders have a label of their own.
+        + (
+            ""
+            if _spot(root).within
+            else "if command -v restorecon >/dev/null; then restorecon -R . >/dev/null 2>&1; fi; "
+        )
+        + "echo @@done"
     )
 
 
-def delete_command(root: str, folder: str, names: list[str]) -> str:
+def delete_command(root: str | Spot, folder: str, names: list[str]) -> str:
     gone = " ".join(shlex.quote(f"./{n}") for n in names)
     return f"{_enter(root, folder)}rm -rf -- {gone} 2>&1 && echo @@done"
 
 
-def folder_command(root: str, folder: str, name: str) -> str:
+def folder_command(root: str | Spot, folder: str, name: str) -> str:
     new = shlex.quote(f"./{name}")
     return (
         f"{_enter(root, folder)}[ ! -e {new} ] && [ ! -L {new} ] || fail 'the name is taken'; "
@@ -271,7 +291,7 @@ def folder_command(root: str, folder: str, name: str) -> str:
     )
 
 
-def rename_command(root: str, folder: str, old: str, new: str) -> str:
+def rename_command(root: str | Spot, folder: str, old: str, new: str) -> str:
     before, after = shlex.quote(f"./{old}"), shlex.quote(f"./{new}")
     return (
         f"{_enter(root, folder)}[ -e {before} ] || [ -L {before} ] || fail 'it is gone'; "
@@ -280,14 +300,18 @@ def rename_command(root: str, folder: str, old: str, new: str) -> str:
     )
 
 
-def remove_root_command(root: str) -> str:
+def remove_root_command(root: str | Spot) -> str:
     """All files of a site that is deleted. Not through a link: only that would be removed."""
-    path = shlex.quote(root)
-    return f"[ -d {path} ] && [ ! -L {path} ] && rm -rf -- {path} 2>&1; echo @@done"
+    spot = _spot(root)
+    path = shlex.quote(spot.path)
+    enter = _enter(root, "") + "cd /; " if spot.within else ""
+    return f"{enter}[ -d {path} ] && [ ! -L {path} ] && rm -rf -- {path} 2>&1; echo @@done"
 
 
 def failure(output: str, what: str) -> str:
     """Why a change of files did not work, or an empty text if it did."""
+    if "@@replaced" in output:
+        return "The container is another one now. Read nginx again."
     if "@@gone" in output:
         return "The folder is no longer there, or leads out of the site."
     if "@@failed " in output:

@@ -18,8 +18,11 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 BASE = "/etc/nginx/majakka"
 ACCESS = f"{BASE}/access"
+# In a container of which only conf.d is on the host: nginx loads *.conf there, not folders.
+CONF_D_BASE = "/etc/nginx/conf.d/majakka"
 ACME = "/var/lib/majakka/acme"  # where Let's Encrypt finds the answers of certbot
 WWW = "/var/www"
+HTML = "/usr/share/nginx/html"  # of the image of nginx
 CERTS = "/etc/letsencrypt/live"
 HEAD = "# Managed by Majakka. Change it there: a change by hand is overwritten."
 _SPEC, _SUM = "# majakka: ", "# majakka-sum: "
@@ -72,6 +75,9 @@ class Host(BaseModel):
 
     ipv6: bool = False
     version: tuple[int, ...] = ()
+    base: str = BASE  # where the access lists are
+    acme: str = ACME
+    ports: dict[int, int] = Field(default_factory=dict)  # of a container: which one visitors use
 
 
 # ---------------------------------------------------------------- what a user enters
@@ -174,8 +180,25 @@ def _number(value: str, name: str, least: int, most: int) -> int:
     return int(value)
 
 
-def check_site(given: dict[str, str], name: str, certificates: list[str], lists: list[str]) -> Site:
-    """The site that a user entered. Raises ValueError with a message for them."""
+def check_source(path: str) -> None:
+    """Where the host has a folder that a container has for sites. It can be more places than one of
+    the host itself, as the user chose it for the container, but not one of the system."""
+    parts = path.rstrip("/").split("/")[1:]
+    system = set(_SYSTEM) - {"root", "tmp"}
+    if (
+        len(parts) < 2
+        or path in _SHARED
+        or (parts[0] in system and not path.startswith("/usr/local/"))
+        or (parts[0] == "home" and len(parts) < 3)
+    ):
+        raise ValueError(f"This folder is {path} on the host, which is not one for a site.")
+
+
+def check_site(
+    given: dict[str, str], name: str, certificates: list[str], lists: list[str], www: str = WWW
+) -> Site:
+    """The site that a user entered. Raises ValueError with a message for them. ``www``: where the
+    folder of a site is usually."""
     kind = given.get("kind", "static")
     if kind not in ("static", "proxy"):
         raise ValueError("Choose what the site does.")
@@ -191,7 +214,10 @@ def check_site(given: dict[str, str], name: str, certificates: list[str], lists:
         access=given.get("access", ""),
     )
     if site.kind == "static":
-        site.root = check_root(given.get("root", "").strip() or f"{WWW}/{site.name}")
+        root = given.get("root", "").strip() or (www and f"{www}/{site.name}")
+        if not root:
+            raise ValueError("Folder: enter one that is in a volume of the container.")
+        site.root = check_root(root)
         site.listing = given.get("listing") == "true"
         site.fallback = given.get("fallback") == "true"
     else:
@@ -228,15 +254,15 @@ def read_spec[T: BaseModel](kind: type[T], text: str) -> tuple[T | None, bool]:
     return spec, hashlib.sha256(rest.encode()).hexdigest() != lines[1].removeprefix(_SUM)
 
 
-def access_file(name: str) -> str:
-    return f"{ACCESS}/{name}.conf"
+def access_file(name: str, base: str = BASE) -> str:
+    return f"{base}/access/{name}.conf"
 
 
-def users_file(name: str) -> str:
-    return f"{ACCESS}/{name}.htpasswd"
+def users_file(name: str, base: str = BASE) -> str:
+    return f"{base}/access/{name}.htpasswd"
 
 
-def render_access(access: Access, users: bool) -> str:
+def render_access(access: Access, users: bool, base: str = BASE) -> str:
     """With "any", whoever comes from one of the addresses or signs in. nginx checks the addresses
     first, so it asks those from there for nothing. Without a match it is always "no": the list
     ends with "deny all", and that never lets anyone in by itself."""
@@ -250,7 +276,7 @@ def render_access(access: Access, users: bool) -> str:
     if users:
         lines += [
             'auth_basic "Restricted";',
-            f"auth_basic_user_file {users_file(access.name)};",
+            f"auth_basic_user_file {users_file(access.name, base)};",
         ]
     return _file(access, "\n".join(lines) + "\n")
 
@@ -267,22 +293,22 @@ def _listen(site: Site, host: Host, tls: bool) -> list[str]:
     return lines
 
 
-def _acme() -> list[str]:
+def _acme(host: Host) -> list[str]:
     """For everyone, whatever the access list says: Let's Encrypt comes from anywhere."""
     return [
         "location ^~ /.well-known/acme-challenge/ {",
         "    auth_basic off;",
         "    allow all;",
-        f"    root {ACME};",
+        f"    root {host.acme};",
         "    default_type text/plain;",
         "}",
     ]
 
 
-def _contents(site: Site) -> list[str]:
+def _contents(site: Site, host: Host) -> list[str]:
     lines = [f"client_max_body_size {site.max_body}m;"]
     if site.access:
-        lines.append(f"include {access_file(site.access)};")
+        lines.append(f"include {access_file(site.access, host.base)};")
     if site.kind == "static":
         last = "/index.html" if site.fallback else "=404"
         return [
@@ -331,13 +357,14 @@ def render_site(site: Site, host: Host) -> str:
             f"ssl_certificate_key {folder}/privkey.pem;",
             "ssl_protocols TLSv1.2 TLSv1.3;",
         ]
-        blocks.append([*tls, *_contents(site)])
-    plain = [*_listen(site, host, tls=False), names, *_acme()]
+        blocks.append([*tls, *_contents(site, host)])
+    plain = [*_listen(site, host, tls=False), names, *_acme(host)]
     if site.certificate and site.redirect:
-        port = "" if site.https_port == 443 else f":{site.https_port}"
+        outside = host.ports.get(site.https_port, site.https_port)
+        port = "" if outside == 443 else f":{outside}"
         plain += ["location / {", f"    return 301 https://$host{port}$request_uri;", "}"]
     else:
-        plain += _contents(site)
+        plain += _contents(site, host)
     blocks.append(plain)
     body = "\n".join(
         "server {\n" + "".join(f"    {line}\n" for line in block) + "}\n" for block in blocks

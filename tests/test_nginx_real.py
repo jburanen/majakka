@@ -40,7 +40,7 @@ def sh(script: str, stdin: bytes = b"") -> str:
 
 
 def read() -> State:
-    return state.parse_state(sh(state.READ_COMMAND), "", datetime.now(UTC))
+    return state.parse_host(sh(state.READ_COMMAND), "", datetime.now(UTC)).places[""]
 
 
 def change(*changes: Change, folder: str = "") -> str:
