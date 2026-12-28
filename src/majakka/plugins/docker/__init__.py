@@ -182,6 +182,7 @@ _PROJECT_ACTIONS = (
     "down",
     "restart",
     "pull",
+    "git_pull",
     "read_project",
 )
 _CONTAINER_ACTIONS = ("start", "stop", "restart_container", "remove", "logs")
@@ -193,14 +194,14 @@ class DockerPlugin(Plugin):
         short_name="docker",
         long_name="Docker",
         icon=ICON,
-        version="0.2.0",
+        version="0.2.1",
         author="Majakka contributors",
         capabilities=[Capability.CONTAINERS],
         homepage="https://www.docker.com",
         source_url="https://github.com/jburanen/majakka/tree/main/src/majakka/plugins/docker",
         description="Control containers, and manage compose projects and their files, over SSH.",
         tier=PluginTier.CORE,
-        api_version="9.1",
+        api_version="9.2",
         uses_hosts=True,
         default_tag="docker",
         refresh=RefreshSpec(action="read"),
@@ -247,6 +248,13 @@ class DockerPlugin(Plugin):
                 _FORCE,
                 timeout=3600,
                 patches=True,
+            ),
+            _action(
+                "git_pull",
+                "Pull the Git repository of a compose project",
+                "git pull --ff-only as root, in the folder of the compose file. What runs does "
+                "not change until the project is started again.",
+                _PROJECT,
             ),
             _action(
                 "update",
@@ -1458,6 +1466,8 @@ class DockerPlugin(Plugin):
                     message=f"{len(state.containers)} container(s), {running} running, "
                     f"{len(state.projects)} compose project(s)."
                 )
+            if action == "git_pull":
+                return await self._git_pull(host, str(inputs.get("project", "")))
             if action in ("up", "down", "restart", "pull", "rename", "relocate"):
                 return await self._project_job(action, host, inputs)
             if action in ("start", "stop", "restart_container", "remove"):
@@ -1615,6 +1625,34 @@ class DockerPlugin(Plugin):
             return await self._relocate(host, project.path, str(inputs.get("folder") or ""))
         return await self._rename(
             host, project, str(inputs.get("name", "")), bool(inputs.get("recreate"))
+        )
+
+    async def _git_pull(self, host: Host, path: str) -> ActionResult:
+        """As root, whoever owns the folder. Only forward: root never makes a merge commit."""
+        project = await self._project(host, path)
+        async with self._connect(host) as t:
+            result = await t.run(git_pull_command(project.directory), timeout=600, sudo=True)
+        self._views.pop((host.id, project.path), None)
+        output = hide_logins(result.stdout)[-MAX_OUTPUT:]
+        if not result.ok:
+            why = hide_logins(result.stderr).strip() or output.strip() or "no answer"
+            lines = why.splitlines()
+            first = next((x for x in lines if x.startswith(("error:", "fatal:"))), lines[-1])
+            return ActionResult(
+                ok=False,
+                message=f"git pull did not work: {first[:300]}",
+                output=f"{output}\n{why}".strip()[-MAX_OUTPUT:],
+            )
+        try:
+            await self._read(host)  # the compose file can be another one now
+        except Exception as exc:  # noqa: BLE001 - the pull still worked
+            self.ctx.logger.info("docker.not_read", host=host.id, error=_text(exc))
+        moved = re.search(r"^Updating (\w+)\.\.(\w+)$", output, re.M)
+        if not moved:
+            return ActionResult(message=f"{project.title} is up to date.", output=output)
+        return ActionResult(
+            message=f"Pulled {project.title}: {moved[1]} to {moved[2]}. Start (up) builds it.",
+            output=output,
         )
 
     async def _rename(
@@ -1962,6 +2000,9 @@ class DockerPlugin(Plugin):
             return ActionResult(
                 message=f"{verb.get(action, 'Updating')} {project.title}…", job_id=job
             )
+        if action == "git_pull":
+            job = await self.ctx.start_job("git_pull", [host], {"project": project.path})
+            return ActionResult(message=f"Pulling the code of {project.title}…", job_id=job)
         if action == "read_project":
             await self._read_project(host, project)
             return ActionResult(message=f"Read {project.title} again.", changed=False)
@@ -2227,6 +2268,21 @@ class DockerPlugin(Plugin):
 
 
 PLUGIN = DockerPlugin
+
+
+def git_pull_command(folder: str) -> str:
+    """Never asks for a login, which would wait forever. The folder can belong to another user,
+    which git refuses unless told: who can write there decides what Docker builds anyway.
+    Before git 2.38, safe.directory does not count here, but the owner in SUDO_UID does."""
+    return (
+        f"cd {shlex.quote(folder)} && SUDO_UID=$(stat -c %u .) LC_ALL=C GIT_TERMINAL_PROMPT=0 "
+        "git -c 'safe.directory=*' pull --ff-only"
+    )
+
+
+def hide_logins(text: str) -> str:
+    """Without the login that the address of a repository can have in it."""
+    return re.sub(r"://[^/\s'\"]+@", "://", text)
 
 
 def _runs(state: HostState, project: Project) -> bool:

@@ -21,7 +21,7 @@ class MyPlugin(Plugin):
         homepage="https://tool.example.com",  # required: the website of what it works with
         source_url="https://github.com/example/my-plugin",  # optional, see "README and source"
         tier=PluginTier.MODULAR,  # CORE is only for plugins that ship with Majakka
-        api_version="9.1",  # PLUGIN_API_VERSION this was written for
+        api_version="9.2",  # PLUGIN_API_VERSION this was written for
         requires=[],  # other plugin ids that must load first
         uses_hosts=True,  # only if it works with hosts
         default_tag="my-tag",  # optional, see "Using hosts"
@@ -1074,6 +1074,8 @@ seconds, also if someone is using it. Leave it out of the contents once the work
 **Since plugin API 8.8:** `Button(icon=..., with_label=True)` shows its label after the icon, `Buttons(hint=...)` has a
 small text after the buttons, `Form(stacked=True)` puts each field below the one before, and
 `PanelContent(title_hint=...)` is a small text beside the title, such as a version.
+
+**Since plugin API 9.2:** `Button(icon="github")` shows the GitHub logo.
 
 **Since plugin API 8.9:** `Group(collapsible=True)` is closed until the user clicks its title, or open at first with
 `open=True`. Use it for settings that are seldom needed.

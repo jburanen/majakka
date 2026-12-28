@@ -10,6 +10,12 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.4.2] - 2026-12-28
+
+- **[modular:docker]** Projects that build their images have a **Pull** button in Project Controls: `git pull` with sudo in
+  the folder of the project. Also as the action `docker.git_pull`, for workflows.
+- **[core]** Plugin API 9.2: buttons can have the icon `github`.
+
 ## [0.4.1] - 2026-12-28
 
 - **[core]** Drawers: what you add or edit slides in from the right edge, over the page, with its groups side by side and one

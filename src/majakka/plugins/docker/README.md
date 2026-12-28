@@ -148,7 +148,7 @@ They are only offered on the pages of projects.
 
 | Panel | What it does |
 |---|---|
-| Project Controls | Its buttons in one row below the title: start (`up -d`), restart (`down`, then `up -d`, so that it runs as the file now says), pull and recreate, down, and read it again. Below a line, its folder and its type: see [Projects that build their images](#projects-that-build-their-images) |
+| Project Controls | Its buttons in one row below the title: start (`up -d`), restart (`down`, then `up -d`, so that it runs as the file now says), pull and recreate, down, and read it again. A project that builds its images also has **Pull**, with the GitHub logo: see [Projects that build their images](#projects-that-build-their-images). Below a line, its folder and its type: see [Projects that build their images](#projects-that-build-their-images) |
 | Services | Values from the compose file are shown with their variables filled in, with what is written in small grey text next to them. A diagram of the order in which compose starts the services: each box has its step and its name, the services on the left start first, and arrows come from what a service depends on. Boxes are coloured by whether they run. Without dependencies, when all services start together, there is no diagram. Below it, a table of the services as Containers shows containers, without Project: the state of its container as a dot ("Not created" if it has none; for more containers, how many run), its name with its image below it, as in Containers, Exposed ports, its CVEs under CVEs (Sev, w/Fix, No fix), Mounts, Variables and Restart (hidden at first), the host, and buttons to edit it, start or stop, restart, or show the log of its containers. Select rows to start, stop, restart or remove them together. A click on a row, but not on its links or buttons, shows only that service in CVEs and Best practice, and a second click all again. Below the table, the networks, volumes and secrets of the file, each as a count with their names |
 | Compose file | Its path after the title. The compose file in a fixed-width font, as it is, or with **Resolved variables**: with the values of its variables filled in as compose fills them in, from the environment where compose runs and then `.env`, and with its comments and layout. Variables that are not set and have no default stay as they are written, and are named above it. Values of settings whose names look like secrets, and the values of such variables in `.env` and env files, are hidden either way, unless they only name a variable |
 | Running vs compose file | The row with its search and **Show what is the same** is hidden at first: the button with a magnifier in the title bar shows it. What Docker runs next to what the file says, setting by setting: whether the container is there and runs, whether its configuration is that of the file (by compose's own hash), the image, ports, mounts, restart policy and the variables of the file. Only the differences at first: **Show what is the same** shows all. The file side is what `docker compose config` makes of it, with the variables of `.env` filled in |
@@ -169,7 +169,11 @@ For a project that builds its images:
   creates the containers again;
 - start, restart, and pull and recreate ask each time whether to **force recreate** (`--force-recreate`), which also
   creates the containers again whose configuration and image did not change;
-- pulling leaves out the images that it builds (`--ignore-buildable`).
+- pulling leaves out the images that it builds (`--ignore-buildable`);
+- **Pull** in Project Controls gets the newest commit of its Git repository, from GitHub or elsewhere: `git pull --ff-only`
+  with sudo, in the folder of the compose file. What runs does not change until you start the project, which builds it.
+  For a private repository, root on the host needs access to it, as nothing asks for a login. New and changed files
+  belong to root. If you changed a file on the host that the pull would change too, git refuses, and nothing changes.
 
 In workflows and through the API, `docker.up`, `docker.restart` and `docker.pull` have **Force recreate** as an input,
 for every project.
@@ -266,6 +270,7 @@ Most run as jobs, and can be steps in workflows.
 | `docker.down` | `docker compose down`. Volumes stay |
 | `docker.restart` | `docker compose down`, then `docker compose up -d`, with the same options |
 | `docker.pull` | `docker compose pull`, and then `up -d`, which recreates the containers whose image changed, with the same options |
+| `docker.git_pull` | `git pull --ff-only` as root, in the folder of a compose file. What runs does not change until the project is started |
 | `docker.update` | On one host: `docker compose pull` and `up -d` for every running compose project, one after the other, and `docker pull` for the images of running containers outside projects. Those keep the older image until they are created again, as Docker cannot recreate them without the options they were started with. One that fails does not stop the others |
 | `docker.rename` | Write a new name to a compose file, and optionally recreate its containers under it |
 | `docker.relocate` | Move the folder of a project to the preferred project folder of the host, see [Moving a project](#moving-a-project) |
