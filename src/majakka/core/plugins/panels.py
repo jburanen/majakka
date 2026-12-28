@@ -342,7 +342,7 @@ class Link(_Strict):
     pill: str = Field(default="", max_length=12)  # something short before it, such as a score
     status: HealthStatus | None = None  # the colour of the pill
     note: str = ""  # the tooltip of the pill
-    # A button after the text that opens this in a window of its own (since plugin API 8.13).
+    # A button after the text that opens this in a new tab (since plugin API 8.13).
     open: Href | None = None
 
     @model_validator(mode="after")

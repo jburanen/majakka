@@ -45,7 +45,16 @@ KINDS: dict[str, str] = {
     "networks": "Only networks",
     "password": "Only password",
 }
-ACCESS = "access"  # in view: a part of the ring
+# The rings: their panels, and in view the part of each that is chosen.
+ACCESS, TYPE = "access", "types"
+FILTERS = [ACCESS, TYPE]
+TYPES = {
+    "proxy": "Reverse proxy",
+    "files": "Files on the server",
+    "redirect": "Redirect",
+    "app": "App (FastCGI)",
+    "other": "Other",
+}
 SHOW = {
     "all": "All sites",
     "public": "Public",
@@ -204,8 +213,27 @@ def _access(state: State, site: Site) -> tuple[str, str]:
     return "none", "Nothing to protect"
 
 
-def access_ring(state: State) -> PanelContent:
-    found = [_access(state, s) for s in state.sites]
+def _type(state: State, site: Site) -> tuple[str, str]:
+    return (site.serves, TYPES[site.serves]) if site.serves in TYPES else ("unknown", "Not known")
+
+
+_PART_OF = {ACCESS: _access, TYPE: _type}
+
+
+def _left(state: State, view: dict[str, str], skip: str = "") -> list[Site]:
+    """The sites that are chosen in the rings, but not by ``skip``, a ring itself: it still shows
+    all of its parts to choose from."""
+    left = state.sites
+    for by, part_of in _PART_OF.items():
+        parts = {s.key: part_of(state, s)[0] for s in state.sites}
+        chosen = None if by == skip else chosen_keys(view.get(by, ""), set(parts.values()))
+        if chosen is not None:
+            left = [s for s in left if parts[s.key] in chosen]
+    return left
+
+
+def ring(state: State, by: str, view: dict[str, str]) -> PanelContent:
+    found = [_PART_OF[by](state, s) for s in _left(state, view, skip=by)]
     if not found:
         return PanelContent(blocks=[Text(text="No sites to show.")])
     names, counts = dict(found), Counter(key for key, _ in found)
@@ -216,7 +244,7 @@ def access_ring(state: State) -> PanelContent:
         unit="sites",
         labels=[names[k] for k in keys],
         keys=keys,
-        filter=ACCESS,
+        filter=by,
         series=[Series(name="Sites", values=[counts[k] for k in keys])],
     )
     return PanelContent(blocks=[chart])
@@ -225,11 +253,9 @@ def access_ring(state: State) -> PanelContent:
 def sites(state: State, view: dict[str, str], read: Button) -> PanelContent:
     show = view.get("show", "all")
     show = show if show in SHOW else "all"
-    parts = {s.key: _access(state, s)[0] for s in state.sites}
-    chosen = chosen_keys(view.get(ACCESS, ""), set(parts.values()))
     rows, keys = [], []
-    for s in state.sites:
-        if not _shown(s, show) or (chosen is not None and parts[s.key] not in chosen):
+    for s in _left(state, view):
+        if not _shown(s, show):
             continue
         row: list[Any] = [_status(s), Cell(text=s.name, href=site_href(s.key))]
         if state.several:
@@ -331,56 +357,57 @@ def site(state: State, s: Site) -> PanelContent:
     return PanelContent(blocks=blocks)
 
 
-def rules(state: State) -> PanelContent:
-    rows = []
-    for file in state.files():
-        found = state.of(file)
-        rule = next((r.rule for r in found if r.rule), None)
-        used = state.users_of(file)
-        row: list[Any] = [Cell(text=title(file), href=rule_href(file))]
-        if rule is None:
-            row[0] = Cell(text=title(file), info="It has other settings too: change it in Nginx UI")
-        row += [
-            KINDS[rule.kind] if rule else "-",
-            Links(links=[Link(text=n.value) for n in rule.networks], shown=3) if rule else "-",
-            (rule.file if rule else "") or "-",
-            Links(
-                links=[
-                    Link(text=s.key if state.several else s.name, href=site_href(s.key))
-                    for s in used
-                ],
-                shown=3,
-            ),
-        ]
-        if state.several:
-            names = ", ".join(r.server for r in found)
-            row.append(
-                Cell(text=f"{names}: they differ", status=HealthStatus.WARNING)
-                if state.differs(file)
-                else names
-            )
-        row.append(
-            Button(
-                action="delete_rule",
-                label="In use: take it away from its sites first" if used else "Delete",
-                icon="delete",
-                danger=True,
-                disabled=bool(used),
-                confirm=f"Delete the rule {title(file)}?"
-                + (" The users in its password file stay." if rule is None or rule.file else ""),
-                params={"rule": file},
-            )
-        )
-        rows.append(row)
-    columns = ["Rule", "Who gets in", "Networks", "Password file", "Used by"]
+def _rule_name(state: State, file: str, rule: Rule | None) -> Cell:
+    """With the rest about it on a second line, so that the table fits in a narrow panel."""
+    if rule is None:
+        about = ["Other settings"]
+    else:
+        about = [KINDS[rule.kind], *([rule.file] if rule.file else [])]
     if state.several:
-        columns.append("Servers")
+        about.append(f"On {', '.join(r.server for r in state.of(file))}")
+    return Cell(
+        text=title(file),
+        href=rule_href(file) if rule else None,
+        info="" if rule else "It has other settings too: change it in Nginx UI",
+        below=" | ".join(about)[:300],
+        below_more="The servers differ" if state.differs(file) else "",
+    )
+
+
+def rules(state: State) -> PanelContent:
+    rows: list[list[Any]] = []
+    for file in state.files():
+        rule = next((r.rule for r in state.of(file) if r.rule), None)
+        used = state.users_of(file)
+        nets = [Link(text=n.value) for n in rule.networks] if rule else []
+        sites_ = [
+            Link(text=s.key if state.several else s.name, href=site_href(s.key)) for s in used
+        ]
+        delete = Button(
+            action="delete_rule",
+            label="In use: take it away from its sites first" if used else "Delete",
+            icon="delete",
+            danger=True,
+            disabled=bool(used),
+            confirm=f"Delete the rule {title(file)}?"
+            + (" The users in its password file stay." if rule is None or rule.file else ""),
+            params={"rule": file},
+        )
+        rows.append(
+            [
+                _rule_name(state, file, rule),
+                Links(links=nets, shown=1, fit=True),
+                Links(links=sites_, shown=1, fit=True),
+                delete,
+            ]
+        )
     return PanelContent(
         blocks=[
             Table(
-                columns=[*columns, ""],
-                fixed=["Who gets in"],
+                columns=["Rule", "Networks", "Used by", ""],
+                fixed=["Rule"],
                 rows=rows,
+                lines=2,
                 tools=[Button(action="new_rule", label="Add a rule", icon="add")],
                 empty="No rules yet: one says which networks get in, who has to sign in, or both.",
             )

@@ -369,6 +369,39 @@ def parts(text: str, files: list[str]) -> list[Part]:
     return out
 
 
+Serves = Literal["proxy", "app", "files", "redirect", "other"]
+_APPS = {"fastcgi_pass", "uwsgi_pass", "scgi_pass"}
+
+
+def serves(text: str) -> Serves:
+    """What visitors of a site mostly get: a site with several things is the first of these that it
+    has. Those only for Let's Encrypt do not count. Raises ConfError."""
+
+    def inside(block: Iterable[Directive]) -> Iterator[Directive]:
+        for d in block:
+            if d.name == "location" and ACME in " ".join(d.args):
+                continue
+            yield d
+            yield from inside(d.block)
+
+    found = [d for s in servers(parse(text)) for d in inside(s.block)]
+    names = {d.name for d in found}
+    if names & {"proxy_pass", "grpc_pass"}:
+        return "proxy"
+    if names & _APPS:
+        return "app"
+    if names & {"root", "alias"}:
+        return "files"
+    for d in found:
+        # "return https://..." alone is a redirect too.
+        if d.name == "return" and d.args:
+            if d.args[0] in _REDIRECTS or re.match(r"https?://|\$scheme", d.args[0]):
+                return "redirect"
+        if d.name == "rewrite" and d.args[-1:] in (["permanent"], ["redirect"]):
+            return "redirect"
+    return "other"
+
+
 def _find(text: str, at: str) -> Directive:
     level, found = servers(parse(text)), None
     for number in at.split("."):

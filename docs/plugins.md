@@ -986,7 +986,7 @@ as a port; `shown=1` shows that many and then "N more", in place of as many as f
 on hover, such as all of them. Since 7.20, `fit=True` shows them all on one line while the table fits in its panel; if
 it would be wider, as many as fit on that line (at least `shown`, or one) and "N more", for the longest lists first.
 Since 8.13, `Link(text="shop.example.com", open="https://shop.example.com")` has a button after its text that opens that
-in a window of its own.
+in a new tab.
 
 **Forms that follow a choice:** in a `Form`, fields can use `when` as in an OS type: they are only there, and only sent,
 for that choice of an earlier `SELECT` field. `placeholders={"type": {"A": "192.0.2.10", "TXT": "Any text"}}` changes the

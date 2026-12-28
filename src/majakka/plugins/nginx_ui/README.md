@@ -27,6 +27,7 @@ schedule in the settings.
 |---|---|
 | Nginx UI | How many sites there are, are enabled, have a rule and are public |
 | Sites by Access | A ring of all sites, also those that are off. Each counts once: as public if anyone gets in to a server of it, or else by its rule, access list or password file. Click a part to see only those sites |
+| Sites by Type | A ring of all sites, by what visitors get: another server (reverse proxy), an app (FastCGI, uWSGI or SCGI), files on the server of nginx, or a redirect. A site with several counts as the first of these |
 | Sites | Each site, who gets in, and what decides it. Protect sites, take rules away, turn sites on or off, or put them in maintenance |
 | Rules | Each rule, its networks, its password file, and the sites that use it |
 | Servers and locations (page of a site) | The same for each part of a site. Choose a rule for one of them |
@@ -36,7 +37,7 @@ schedule in the settings.
 - **Public** means that a server of an enabled site listens to others than its own machine, and has no rule, access list,
   password or `allow` and `deny` of its own. Servers that only send visitors on do not count. Majakka does not know of a
   firewall in front of nginx, or of limits in `nginx.conf` or in files that a site includes with `*`.
-- The button next to a name opens the site in a new window, at the port that nginx listens on, with https if it can. There is
+- The button next to a name opens the site in a new tab, at the port that nginx listens on, with https if it can. There is
   none for patterns such as `*.example.com`, and for sites that are off or that only their own machine reaches. If a container
   publishes another port, the address is wrong.
 - **Maintenance** shows visitors the maintenance page of Nginx UI in place of the site. Also a site that was off is then on,

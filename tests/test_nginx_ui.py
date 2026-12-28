@@ -19,7 +19,7 @@ from conftest import csrf_from
 from majakka.core.plugins import Chart
 from majakka.plugins.nginx_ui import NginxUiPlugin, passwords, rules
 from majakka.plugins.nginx_ui.api import ApiError, parse_url
-from majakka.plugins.nginx_ui.pages import _names, access_ring
+from majakka.plugins.nginx_ui.pages import _names, ring
 from majakka.plugins.nginx_ui.state import Site
 
 TOKEN = "write-token"
@@ -352,6 +352,23 @@ def test_compares_networks() -> None:
     assert rules.only_in(whole, rule("192.0.2.0/25")) == ["192.0.2.0/24"]
 
 
+@pytest.mark.parametrize(
+    ("inside", "kind"),
+    [
+        ("root /var/www; location /api { proxy_pass http://192.0.2.1; }", "proxy"),
+        ("root /var/www; location ~ x { fastcgi_pass unix:/x; }", "app"),
+        ("location / { alias /srv; }", "files"),
+        ("location / { return 302 /x; }", "redirect"),
+        ("return https://example.com;", "redirect"),
+        ("rewrite ^ /x permanent;", "redirect"),
+        ("return 404;", "other"),
+        ("location /.well-known/acme-challenge { root /x; } return 301 /y;", "redirect"),
+    ],
+)
+def test_what_a_site_serves(inside: str, kind: str) -> None:
+    assert rules.serves(f"server {{ listen 80; {inside} }}") == kind
+
+
 def test_one_line_servers_stay_valid() -> None:
     text = "server { listen 80; server_name a.example.com; "
     text += "location /.well-known/acme-challenge { root /x; } }"
@@ -434,7 +451,8 @@ def test_reads_sites_of_all_servers(client: TestClient, web: FakeNginxUi) -> Non
     page = _panel(client, "sites")
     assert page.count(">shop<") == 2 and "edge" in page and "Office" in page
     link = re.search(r'<a class="[^"]*open-link"[^>]*>', page)
-    assert link and "data-window" in link[0] and 'href="https://shop.example.com"' in link[0]
+    assert link and 'target="_blank"' in link[0] and "data-window" not in link[0]
+    assert 'href="https://shop.example.com"' in link[0]
     public = _panel(client, "sites", show="public")
     assert ">wiki<" not in public
     assert re.search(r'<span class="status themed"><svg.*?</svg>Public</span>', public)
@@ -654,7 +672,7 @@ def test_the_ring_has_each_site_once(client: TestClient, web: FakeNginxUi) -> No
     _run(client, "list")
     state = _plugin(client)._last
     assert state
-    chart = access_ring(state).blocks[0]
+    chart = ring(state, "access", {}).blocks[0]
     assert isinstance(chart, Chart)
     assert dict(zip(chart.labels, chart.series[0].values, strict=True)) == {
         "/etc/nginx/own.htpasswd": 2,
@@ -668,6 +686,12 @@ def test_the_ring_has_each_site_once(client: TestClient, web: FakeNginxUi) -> No
     page = _panel(client, "sites", access="file /etc/nginx/own.htpasswd")
     assert ">own<" in page and ">other<" in page and ">shop<" not in page
     assert ">shop<" in _panel(client, "sites", access="gone")
+    # The rings follow each other, and the table follows both.
+    kinds = ring(state, "types", {"access": "public"}).blocks[0]
+    assert isinstance(kinds, Chart) and kinds.labels == ["Reverse proxy"]
+    page = _panel(client, "sites", types="redirect")
+    assert ">moved<" in page and ">shop<" not in page
+    assert ">moved<" not in _panel(client, "sites", types="redirect", access="public")
 
 
 def test_users(client: TestClient, web: FakeNginxUi) -> None:

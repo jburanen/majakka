@@ -213,7 +213,7 @@ class NginxUiPlugin(Plugin):
                 title="Nginx UI",
                 description="How many sites there are, and how many are open to everyone.",
                 min_width=360,
-                width=9,
+                width=6,
                 height=2.5,
                 fit="height",
                 refresh_seconds=60,
@@ -229,7 +229,20 @@ class NginxUiPlugin(Plugin):
                 width=3,
                 height=2.5,
                 refresh_seconds=60,
-                shares=[pages.ACCESS],
+                shares=pages.FILTERS,
+                kind="ring",
+            ),
+            PanelSpec(
+                id="types",
+                title="Sites by Type",
+                description="A ring of all sites, by what visitors get: another server (reverse "
+                "proxy), files on the server of nginx, or a redirect. Click a part to see only "
+                "those sites.",
+                min_width=260,
+                width=3,
+                height=2.5,
+                refresh_seconds=60,
+                shares=pages.FILTERS,
                 kind="ring",
             ),
             PanelSpec(
@@ -243,7 +256,7 @@ class NginxUiPlugin(Plugin):
                 fit="height",
                 refresh_seconds=60,
                 actions=["list", *_ON_SITES],
-                shares=[pages.ACCESS],
+                shares=pages.FILTERS,
                 kind="table",
             ),
             PanelSpec(
@@ -437,6 +450,7 @@ class NginxUiPlugin(Plugin):
                 async with few:
                     whole = await api_.site(site.name)
                 site.parts = rules.parts(whole["config"], files)
+                site.serves = rules.serves(whole["config"])
             except (ApiError, ConfError) as exc:
                 site.problem = f"It cannot be read: {exc}"
                 return site
@@ -585,8 +599,8 @@ class NginxUiPlugin(Plugin):
         read = Button(action="list", label="Read again", icon="refresh", last=state.read_at)
         if panel_id == "overview":
             return pages.overview(state, self._error, read)
-        if panel_id == "access":
-            return pages.access_ring(state)
+        if panel_id in pages.FILTERS:
+            return pages.ring(state, panel_id, view)
         if panel_id == "sites":
             return pages.sites(state, view, read)
         if panel_id == "rules":

@@ -16,16 +16,17 @@ Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
   Enable a site to end it.
 - **[modular:nginx_ui]** Rules can also be for **only networks** or **only a password**, next to networks or a password.
   Snippets like that which are there already are now rules too.
-- **[modular:nginx_ui]** New ring **Sites by Access**: public, or by rule, access list or password file. Click a part to see
-  only those sites.
+- **[modular:nginx_ui]** New rings **Sites by Access** (public, or by rule, access list or password file) and **Sites by
+  Type** (reverse proxy, files or redirect). Click a part to see only those sites.
+- **[modular:nginx_ui]** The Rules table fits in a narrow panel: who gets in and the password file are on a second line.
 - **[modular:nginx_ui]** Rename a rule, and the sites that use it follow.
 - **[modular:nginx_ui]** A rule of only networks takes the place of the access list of a site, with a warning if they let
   in other networks.
-- **[modular:nginx_ui]** Each name of a site has a button that opens it in a new window.
+- **[modular:nginx_ui]** Each name of a site has a button that opens it in a new tab.
 - **[modular:nginx_ui]** Public sites have a globe in the theme colour and no longer a warning, as that is often on purpose.
 - **[core]** Plugin API 8.13: a table cell can show a symbol in the theme colour before its text (`mark`). There is a new
   symbol, `globe`, and buttons can have the icons `shield` and `barrier`. A link in a table cell can have a button that opens
-  an address in a new window (`Link.open`).
+  an address in a new tab (`Link.open`).
 
 ## [0.3.22] - 2026-12-27
 
