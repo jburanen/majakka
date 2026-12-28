@@ -118,11 +118,7 @@ Each item reads `status | tier | feature`. Status key: 🚧 in progress · 📋 
 Completed items move to [CHANGELOG.md](CHANGELOG.md).
 
 Each version below is a milestone: Majakka moves to that version once all of its
-items are complete. Until then, changes are released as 0.3.x.
-
-### v0.4: Core Plugins
-
-
+items are complete. Until then, changes are released as 0.4.x.
 
 ### v0.5: Workflows and Initial Beta
 

@@ -10,6 +10,15 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.4.0] - 2026-12-28
+
+This completes the milestone v0.4: Core Plugins. A list of the unused volumes and images of Docker, and of crontab jobs
+that use it, moves to the later ideas.
+
+- **[modular:docker]** In Compose projects, the path of a project is on the second line, below its host and the buttons,
+  in place of a column.
+- **[core]** Two second lines in one row of a table no longer cover each other.
+
 ## [0.3.25] - 2026-12-28
 
 - **[core]** Plugin API 9.0 (breaking): every plugin has to name the website of what it works with, its repository or

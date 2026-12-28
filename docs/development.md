@@ -172,7 +172,7 @@ of `__version__` in `src/majakka/__init__.py` and gets a section in
 
 Roadmap versions are milestones. The second number goes up, and the third goes
 back to 0, only when every item of that milestone is complete: releases stay on
-0.3.x until all v0.4 items are done, then 0.4.0 follows.
+0.4.x until all v0.5 items are done, then 0.5.0 follows.
 
 ## Release flow (planned)
 
