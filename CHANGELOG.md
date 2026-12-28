@@ -16,10 +16,13 @@ Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
   with a warning for those without a site.
 - **[modular:nginx_ui]** Add certificates that Let's Encrypt does not manage, such as a wildcard of your own authority, and
   replace, rename or delete them. PEM, DER and PKCS #12 (.pfx) work, also with a password. Sites go on with the new one.
+- **[modular:nginx_ui]** The panel Nginx UI shows the versions of Nginx UI and nginx, in place of numbers of sites.
+  **Nginx Sites** (those enabled) and **Public Sites** are widgets for the title bar of the plugin and the dashboard.
 - **[modular:nginx_ui]** **Add a site** in three steps: the site, who gets in, and its certificate, which is one that is there,
   one that you upload, or a new one from Let's Encrypt. The page of a site can set its certificate or turn on HTTPS too.
 - **[core]** Plugin API 8.14: `open_socket()` of an HTTPS API opens a WebSocket, with the same headers and check of the
   certificate. `SocketRefusedError` says how the server refused it. `websockets` is now a dependency of its own.
+  A `SELECT` field with `buttons=True` can also be in a form.
 
 ## [0.3.23] - 2026-12-27
 

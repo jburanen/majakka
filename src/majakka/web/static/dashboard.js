@@ -824,6 +824,8 @@
     }
   };
   const valueOf = (el) => (el.type === "checkbox" ? String(el.checked) : el.value);
+  // Of the radios of a field with buttons, only the chosen one has its value.
+  const counts = (el) => el.type !== "radio" || el.checked;
   const showTicks = (panel) => {
     for (const table of panel.querySelectorAll("[data-table]")) {
       const keys = ticksOf(panel, table.dataset.table);
@@ -876,7 +878,7 @@
   // In a form: fields with ``when`` are only there for some choices, and so are placeholders.
   const showFields = (root) => {
     for (const form of root.querySelectorAll("form.panel-fields")) {
-      const chosen = (name) => form.querySelector(`[data-field="${CSS.escape(name)}"]`)?.value;
+      const chosen = (name) => [...form.querySelectorAll(`[data-field="${CSS.escape(name)}"]`)].find(counts)?.value;
       for (const field of form.querySelectorAll("[data-when]")) {
         const when = Object.entries(JSON.parse(field.dataset.when));
         field.hidden = !when.every(([name, value]) => chosen(name) === value);
@@ -892,18 +894,21 @@
   // What someone typed in a form, or is typing in a filter, survives a reload.
   const keepInputs = (panel, body) => {
     const fields = [...body.querySelectorAll("[data-field]")];
-    const typed = fields.filter((f) => f.dataset.touched).map((f) => [f.dataset.field, valueOf(f)]);
+    const typed = fields.filter((f) => f.dataset.touched && counts(f)).map((f) => [f.dataset.field, valueOf(f)]);
     // By the id, which a panel does not change. Files can only move along, not be typed again.
     const uploads = [...body.querySelectorAll("[data-files]")].filter((f) => f.files.length);
     const active = body.contains(document.activeElement) ? document.activeElement : null;
     const attribute = ["data-filter", "data-field"].find((a) => active?.hasAttribute(a));
-    const at = attribute && `[${attribute}="${CSS.escape(active.getAttribute(attribute))}"]`;
+    const radio = active?.type === "radio" ? `[value="${CSS.escape(active.value)}"]` : "";
+    const at = attribute && `[${attribute}="${CSS.escape(active.getAttribute(attribute))}"]${radio}`;
     const caret = active?.matches("[type=text], [type=search]") ? active.selectionStart : null;
     return () => {
       for (const [name, value] of typed) {
-        const field = body.querySelector(`[data-field="${CSS.escape(name)}"]`);
+        const same = [...body.querySelectorAll(`[data-field="${CSS.escape(name)}"]`)];
+        const field = same.find((f) => f.type !== "radio" || f.value === value);
         if (!field) continue;
-        if (field.type === "checkbox") field.checked = value === "true";
+        if (field.type === "radio") field.checked = true;
+        else if (field.type === "checkbox") field.checked = value === "true";
         else if (field.tagName !== "SELECT" || [...field.options].some((o) => o.value === value)) field.value = value;
         field.dataset.touched = "1";
         if ("cron" in field.dataset && field !== document.activeElement) window.majakka.explainCron(field);
@@ -1266,7 +1271,7 @@
     // The button that was pressed, of those of a form (Form.more); Enter, the first.
     const button = e.submitter?.dataset.action ? e.submitter : e.target.querySelector("[data-action]");
     if (editing || !button || button.disabled) return;
-    const fields = [...e.target.querySelectorAll("[data-field]:enabled")];
+    const fields = [...e.target.querySelectorAll("[data-field]:enabled")].filter(counts);
     const files = [...(e.target.querySelector("[data-files]:enabled")?.files ?? [])];
     press(button, Object.fromEntries(fields.map((f) => [f.dataset.field, valueOf(f)])), files);
   });
@@ -1294,7 +1299,7 @@
     const el = e.target;
     const table = el.closest("[data-table]");
     if (el.dataset.filter) filter(el, 0);
-    if (el.matches("form.panel-fields select")) {
+    if (el.matches("form.panel-fields :is(select, [type=radio])")) {
       showFields(el.closest(".panel-body"));
       fit();
     }

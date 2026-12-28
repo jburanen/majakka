@@ -470,7 +470,8 @@ class Table(_Strict):
     empty: str = "Nothing to show."
     search: bool = False  # a search box, for the text in all columns
     # Buttons about the whole table, such as one that reads it again, next to the search box.
-    # One with ``last`` says when that was, in the browser's time zone, next to it.
+    # One with ``last`` says when that was, in the browser's time zone, next to it. One that is
+    # ``primary`` and has an icon with its label is at the right end of the row.
     # Read-only users see that time, but not the button.
     tools: list[Button] = Field(default_factory=list)
     # A short hint after the search box and the tools, such as how long the rows are kept.
@@ -671,8 +672,8 @@ class Buttons(_Strict):
 
 def _check_inputs(fields: list[InputField], *, form: bool = False, table: bool = False) -> None:
     check_fields(fields, files=form)
-    if not table and any(f.buttons for f in fields):
-        raise ValueError("only the filters of a table can be buttons of a select field")
+    if not (table or form) and any(f.buttons for f in fields):
+        raise ValueError("only a form and the filters of a table can have buttons for a select")
     # A form may ask for a one-line secret, for a secret setting of the plugin: see
     # ctx.save_setting_secret. It is never shown again, so it cannot have a default.
     allowed = (FieldType.SECRET,) if form else ()

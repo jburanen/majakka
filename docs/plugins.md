@@ -911,7 +911,8 @@ it. A field of the type `SELECT` is a menu there instead, without a label beside
 they show ("All containers (12)"). `panel_view()` gets a button as `"true"` or `"false"` and a menu as its chosen key,
 and leaves out the rows they hide. Since plugin API 7.17. With `buttons=True` a `SELECT` field is a row of buttons
 instead, of which one is pressed at a time, such as the time of the jobs on the Jobs page (since 7.21). Its label is
-the name of the group for screen readers.
+the name of the group for screen readers. Since 8.14, a `Form` can have such a field too, with its label above the buttons.
+Without a `default`, its first choice is pressed.
 
 **Sizes:** a column of sizes has no unit in its title: "Size", not "Size (MB)". Each cell is a whole number with its
 unit, such as `"22 MB"` or `"732 GB"`, and something that has a size is never 0: show at least 1. Keep one unit in a

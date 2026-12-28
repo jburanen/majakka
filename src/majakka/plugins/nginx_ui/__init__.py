@@ -40,6 +40,8 @@ from majakka.core.plugins import (
     RefreshSpec,
     Text,
     UploadedFile,
+    WidgetSpec,
+    WidgetValue,
     pem,
 )
 
@@ -264,11 +266,25 @@ class NginxUiPlugin(Plugin):
             PageSpec(id="certificate", title="Certificate", about="name"),
             PageSpec(id="add_certificate", title="Add a certificate"),
         ],
+        widgets=[
+            WidgetSpec(
+                id="sites",
+                title="Nginx Sites",
+                description="How many sites of Nginx UI are enabled.",
+                usual=True,
+            ),
+            WidgetSpec(
+                id="public",
+                title="Public Sites",
+                description="How many enabled sites are open to everyone, in whole or in part.",
+                usual=True,
+            ),
+        ],
         panels=[
             PanelSpec(
                 id="overview",
                 title="Nginx UI",
-                description="How many sites there are, and how many are open to everyone.",
+                description="The versions of Nginx UI and of its nginx.",
                 min_width=360,
                 width=6,
                 height=2.5,
@@ -345,7 +361,7 @@ class NginxUiPlugin(Plugin):
                 id="add_site",
                 title="New site",
                 page="add_site",
-                width=12,
+                width=6,
                 height=7,
                 fit="height",
                 actions=["next", "back", "add_site"],
@@ -517,6 +533,7 @@ class NginxUiPlugin(Plugin):
     async def _read_server(self, state: State, server: Server) -> None:
         try:
             async with self._open(server.id) as api_:
+                await self._read_versions(api_, server)
                 await self._read_all(api_, state, server.name)
         except ApiError as exc:
             if not server.id:
@@ -582,6 +599,15 @@ class NginxUiPlugin(Plugin):
         await asyncio.gather(*map(access, sorted({x for s in sites for x in s.lists()})))
         state.sites += sites
         state.rules += found
+
+    async def _read_versions(self, api_: Api, server: Server) -> None:
+        last = self._state()
+        before = next((s for s in last.servers if s.name == server.name), None) if last else None
+        try:
+            server.version = await api_.version()
+        except ApiError as exc:  # the rest is there without it
+            self.ctx.logger.warning("nginx_ui.no_version", error=str(exc))
+        server.nginx = await api_.nginx_version(before.nginx if before else "")
 
     async def _read_certificates(self, api_: Api, state: State, server: str) -> None:
         found = [certs.read(server, x) for x in await api_.all_rows("/certs")]
@@ -701,6 +727,18 @@ class NginxUiPlugin(Plugin):
         return "; ".join([said, *notes])
 
     # ------------------------------------------------------------------ panels
+    async def widget_value(self, widget_id: str) -> WidgetValue:
+        state = self._state()
+        if state is None:
+            raise LookupError("The sites were not read yet.")
+        if widget_id == "sites":
+            found = sum(s.status == "enabled" for s in state.sites)
+        elif widget_id == "public":
+            found = sum(s.public for s in state.sites)
+        else:
+            raise ValueError(f"Unknown widget: {widget_id}")
+        return WidgetValue(value=found, href=pages.HOME)
+
     async def panel_view(self, panel_id: str, view: dict[str, str]) -> PanelContent:
         if not self._ready():
             return PanelContent(blocks=[Text(text=NO_ADDRESS)])
@@ -1020,7 +1058,14 @@ class NginxUiPlugin(Plugin):
             site = _site(state, params.get("site", ""))
             key, server, names = site.key, site.server, sites.names_of(site.parts)
             inputs = {k: params[k] for k in ("site", "https", "redirect") if k in params}
-        _check_https(state, server, names, inputs.get("https", ""), action == "add_site")
+        have = _check_https(state, server, names, inputs.get("https", ""), action == "add_site")
+        wrong = certs.uncovered(have.names, names) if have else []
+        if have and wrong and params.get("confirmed") != "true":
+            text = (
+                f"{have.name} is for {', '.join(have.names)[:300]}, and not for "
+                f"{', '.join(wrong)[:300]}. Browsers will warn visitors. Use it anyway?"
+            )
+            return ActionResult(message="", ask=Question(text=text))
         if (now := self._work.get(key)) and not now.problem:
             raise ValueError("This is running already.")
         self._work[key] = Work(params=inputs | {"step": "2"})
@@ -1368,7 +1413,10 @@ def _check_https(
     if how == "have":
         found = state.certificate(f"{server}/{id_}")
         if found is None or found not in wizard.usable(state, server, names):
-            raise ValueError("Choose a certificate that is there, and for all names of the site.")
+            raise ValueError(
+                "Choose a certificate that is there and did not end: one of your own, or one "
+                "for all names of the site."
+            )
         return found
     if https != "http" and (how != "dns" or f"{server}/{id_}" not in state.credentials):
         raise ValueError("Choose a certificate.")
@@ -1501,7 +1549,7 @@ def _question(state: State, action: str, sites: list[Site], rule: str, part: str
             before = pages.title(p.rule) if p.rule else "No rule"
             after = pages.title(rule) if rule else "No rule"
             if action == "protect" and p.redirect and not part:
-                after = "Left alone: it only sends visitors on"
+                after = "Left alone: it only redirects"
             elif action == "protect" and (p.own or p.password):
                 after = "Left alone: it has access rules of its own"
             elif action == "protect" and p.lists:

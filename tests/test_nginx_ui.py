@@ -83,6 +83,11 @@ class FakeNginxUi:
         self.down: set[int] = set()
         self.certs: dict[int, dict[int, dict[str, Any]]] = {0: {}, 7: {}}
         self.url = ""
+        self.log = [
+            "2026/01/02 03:04:05 [notice] 1#1: nginx/1.27.0\n",
+            "2026/02/02 03:04:05 [notice] 1#1: nginx/1.29.4\nrest\n",
+            '2026/02/03 03:04:05 [error] 7#7: *1 open() failed, request: "GET /nginx/9.9.9"\n',
+        ]
         self.issues = ""  # what Let's Encrypt says in place of a certificate
         self.ordered: list[dict[str, Any]] = []
 
@@ -106,6 +111,13 @@ class FakeNginxUi:
             return 200, {"data": [{"id": 7, "name": "edge", "enabled": True}, {"id": 8}][:1]}
         if path == "/api/access_lists":
             return 200, {"data": [{"slug": "office", "name": "Office"}]}
+        if path == "/api/upgrade/current":
+            return 200, {"version": "3.4.0", "build_id": 1}
+        if path == "/api/nginx_log":
+            if not body["path"]:
+                return 500, {"error": "not a regular file"}
+            page = int(query["page"]) or len(self.log)
+            return 200, {"page": page, "content": self.log[page - 1] if self.log else ""}
         if path == "/api/dns_credentials":
             return 200, {"data": [{"id": 3, "name": "Our DNS", "provider": "x"}]}
         if path == "/api/templates/listen":
@@ -428,6 +440,27 @@ def test_protects_the_servers_of_a_site_and_undoes_it() -> None:
         rules.protect(SHOP, FILES[0], FILES, "4")
 
 
+@pytest.mark.parametrize(
+    ("to", "same"),
+    [
+        ("https://$host$request_uri", True),
+        ("https://$server_name$request_uri", True),
+        ("https://shop.example.com/", True),
+        ("https://$host:443$request_uri", True),
+        ("https://$host:8443$request_uri", False),
+        ("https://www.example.org$request_uri", False),
+        ("https://shop.example.com.example.org/", False),
+        ("http://$host/", False),
+    ],
+)
+def test_tells_a_redirect_to_https_from_others(to: str, same: bool) -> None:
+    text = SHOP.replace("https://$host$request_uri", to)
+    inside = text.replace(f"return 301 {to};", f"location / {{ return 301 {to}; }}")
+    for one in (text, inside):
+        first = rules.parts(one, FILES)[0]
+        assert first.redirect and first.to_https is same
+
+
 def test_rules_of_only_networks_or_only_a_password() -> None:
     nets = rules.Rule(kind="networks", networks=rules.networks("192.0.2.0/24 # office"))
     auth = rules.Rule(kind="password", realm="Staff", file="/etc/nginx/x.htpasswd")
@@ -588,7 +621,7 @@ def test_reads_sites_of_all_servers(client: TestClient, web: FakeNginxUi) -> Non
     assert ">shop<" not in _panel(client, "sites", show="rule")
     assert "internal-or-auth" in _panel(client, "rules")
     page = _panel(client, "site", site="main/shop")
-    assert "Only sends visitors on" in page and "Public" in page and "As the server" in page
+    assert "Redirects to 443" in page and "Public" in page and "As the server" in page
     assert "Asks for no password" in page
     # Nothing of the files is kept.
     state = _plugin(client)._last
@@ -615,7 +648,7 @@ def test_protects_after_a_question(client: TestClient, web: FakeNginxUi) -> None
     _run(client, "list")
     before = web.files[0]["sites-available/shop"]
     asked = _press(client, "sites", "protect", selected="main/shop", rule=FILES[0])
-    assert "Left alone: it only sends visitors on" in json.dumps(asked)
+    assert "Left alone: it only redirects" in json.dumps(asked)
     assert "may stay open" in json.dumps(asked)
     assert web.files[0]["sites-available/shop"] == before
     params = {"selected": "main/shop\nedge/shop", "rule": FILES[0], "confirmed": "true"}
@@ -761,7 +794,7 @@ def test_renames_a_rule(client: TestClient, web: FakeNginxUi) -> None:
         assert files["snippets/office.conf"] == SNIPPET and f"snippets/{FILES[0]}" not in files
         assert f"include {start}snippets/office.conf;" in files["sites-available/wiki"]
     # The old one goes last, on each server.
-    done = [(m, p) for m, p, _ in web.asked if m != "GET"]
+    done = [(m, p) for m, p, _ in web.asked if m != "GET" and p != "/api/nginx_log"]
     assert [m for m, _ in done[-2:]].count("DELETE") >= 1
     first = next(i for i, x in enumerate(done) if x[0] == "DELETE")
     assert first > max(i for i, x in enumerate(done) if x[1] == "/api/sites/wiki")
@@ -864,3 +897,38 @@ def test_without_settings(client: TestClient) -> None:
     assert "Enter the address" in _panel(client, "sites")
     assert not _plugin(client).can_refresh()
     assert not _run(client, "list").ok
+
+
+def test_shows_the_versions(client: TestClient, web: FakeNginxUi) -> None:
+    assert _run(client, "list").ok
+    page = _panel(client, "overview")
+    assert "Nginx UI on main" in page and "nginx on edge" in page
+    assert page.count("<strong>3.4.0</strong>") == page.count("<strong>1.29.4</strong>") == 2
+    assert 'data-action="list"' in page and "Certificates" not in page
+    # The line is gone from the log: it is still the one that was found.
+    web.log = []
+    assert _run(client, "list").ok
+    assert page.count("1.29.4") == _panel(client, "overview").count("1.29.4")
+    _plugin(client)._last = None
+    assert _run(client, "list").ok
+    assert "Not known" in _panel(client, "overview")
+
+
+def test_counts_enabled_and_public_sites_in_the_title_bar(
+    client: TestClient, web: FakeNginxUi
+) -> None:
+    assert client.get("/dashboard/widgets/nginx_ui/sites").status_code != 200  # not read yet
+    assert _run(client, "list").ok
+    state = _plugin(client)._last
+
+    def count(widget: str) -> int:
+        return client.get(f"/dashboard/widgets/nginx_ui/{widget}").json()["value"]
+
+    enabled = [s for s in state.sites if s.status == "enabled"]
+    opened = [s for s in enabled if s.open_servers()]
+    assert opened and count("sites") == len(enabled) and count("public") == len(opened)
+    for status in ("disabled", "maintenance"):  # neither counts
+        opened[0].status = status
+        assert count("sites") == len(enabled) - 1 and count("public") == len(opened) - 1
+    page = client.get("/plugins/nginx_ui").text
+    assert 'data-widget="nginx_ui/sites"' in page and 'data-widget="nginx_ui/public"' in page

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 import threading
 from pathlib import Path
 from typing import Any
@@ -249,7 +250,7 @@ def test_adds_a_site_with_the_wildcard_certificate(client: TestClient, web: Fake
     view = _steps(client, domains="app.example.lan", upstream="192.0.2.10:8080", rule=RULE)
     page = _panel(client, "add_site", **view)
     assert "Lab wildcard, until 2099-01-02" in page and "is not a public name" in page
-    assert "which visits the site" not in page  # Let's Encrypt cannot
+    assert "Encrypt, on port 80" not in page  # Let's Encrypt cannot
     said = _press(client, "add_site", "add_site", **view, https="have:1", redirect="true")
     assert said["ok"] and "site=main%2Fapp.example.lan" in said["href"]
     text = web.files[0]["sites-available/app.example.lan"]
@@ -261,6 +262,83 @@ def test_adds_a_site_with_the_wildcard_certificate(client: TestClient, web: Fake
     # Its name is taken now.
     said = _press(client, "add_site", "next", **view)
     assert not said["ok"]
+
+
+def test_websockets_and_the_redirect_can_be_turned_off(
+    client: TestClient, web: FakeNginxUi
+) -> None:
+    assert _run(client, "list").ok
+    given = {"server": "main", "domains": "app.example.lan", "upstream": "192.0.2.10:8080"}
+    page = _panel(client, "add_site", **given, step="1")
+    pair = re.findall(r'<input type="radio"[^>]*data-field="websockets"[^>]*>', page)
+    assert ["checked" in x for x in pair] == [True, False]
+    assert page.index('value="false"') < page.index('data-action="next"')
+    for on in ("true", "false"):
+        said = _press(client, "add_site", "next", **given, step="1", websockets=on)
+        assert said["view"]["websockets"] == on
+    back = _panel(client, "add_site", **(said["view"] | {"step": "1"}))
+    assert re.search(r'value="false" data-field="websockets" checked', back)
+    web.cert()
+    assert _run(client, "list").ok
+    page = _panel(client, "add_site", **said["view"])
+    assert page.index('value="false" data-field="redirect"') < page.index('data-action="add_site"')
+    given = said["view"] | {"https": "have:1", "redirect": "false"}
+    assert _press(client, "add_site", "add_site", **given)["ok"]
+    text = web.files[0]["sites-available/app.example.lan"]
+    assert "Upgrade" not in text and "443 ssl" in text and "return 301" not in text
+
+
+def test_offers_my_own_certificate_for_names_that_it_is_not_for(
+    client: TestClient, web: FakeNginxUi
+) -> None:
+    web.cert(name="Lab wildcard")
+    web.cert(name="Another site", auto_cert=1, challenge_method="http01")
+    assert _run(client, "list").ok
+    view = _steps(client, domains="app.example.org", upstream="192.0.2.10:8080")
+    page = _panel(client, "add_site", **view)
+    assert "Lab wildcard, until 2099-01-02 (not for these names)" in page
+    assert "Another site" not in page
+    assert re.search(r'value="dns:3" selected', page)  # what works comes first
+    given = view | {"https": "have:1", "redirect": "true"}
+    asked = _press(client, "add_site", "add_site", **given)
+    assert "not for app.example.org" in asked["ask"]["text"] and "app.example.org" not in web.status
+    assert _press(client, "add_site", "add_site", **given, confirmed="true")["ok"]
+    assert "ssl/1/fullchain.cer" in web.files[0]["sites-available/app.example.org"]
+    # The same on the page of a site that is there.
+    where = {"site": "main/wiki", "https": "have:1", "redirect": "true"}
+    assert "Use it anyway" in _press(client, "site", "secure", **where)["ask"]["text"]
+    assert _press(client, "site", "secure", **where, confirmed="true")["ok"]
+    assert "ssl/1/fullchain.cer" in web.files[0]["sites-available/wiki"]
+    assert 'value="have:1" selected' in _panel(client, "site", site="main/wiki")
+
+
+def test_shows_the_steps_that_are_done(client: TestClient, web: FakeNginxUi) -> None:
+    assert _run(client, "list").ok
+    assert "Step 2 of 3" not in _panel(client, "add_site")
+    view = _steps(client, domains="app.example.org", upstream="192.0.2.10:8080", rule=RULE)
+    page = _panel(client, "add_site", **view)
+    for text in (
+        "✓ Step 1 of 3: Site",
+        "Where it runs: 192.0.2.10:8080",
+        "Name of the site in Nginx UI: app.example.org",
+        "Who gets in: internal-or-auth",
+        "Largest upload in MB: What nginx allows",
+        "Websockets: Enabled",
+    ):
+        assert text in page, text
+    assert "Folder:" not in page
+    assert 'data-field="domains"' not in page and 'data-field="https"' in page
+    back = _press(client, "add_site", "back", **view)["view"]
+    page = _panel(client, "add_site", **back)
+    assert "Step 3 of 3" not in page and 'data-field="rule"' in page
+    # Each type has other fields.
+    for kind, more in (
+        ("files", {"root": "/var/www/app"}),
+        ("redirect", {"target": "https://www.example.com"}),
+    ):
+        given = {"domains": "app.example.org", "kind": kind, "step": "2"} | more
+        page = _panel(client, "add_site", **given)
+        assert next(iter(more.values())) in page and "Where it runs" not in page
 
 
 def test_adds_a_site_with_an_uploaded_certificate(
@@ -285,7 +363,7 @@ def test_adds_a_site_with_an_uploaded_certificate(
 def test_gets_a_certificate_for_a_new_site(client: TestClient, web: FakeNginxUi) -> None:
     assert _run(client, "list").ok
     view = _steps(client, domains="app.example.com", upstream="192.0.2.10:8080", rule=RULE)
-    assert "which visits the site" in _panel(client, "add_site", **view)
+    assert "Encrypt, on port 80" in _panel(client, "add_site", **view)
     assert _press(client, "add_site", "add_site", **view, https="http", redirect="true")["ok"]
     order = web.ordered[0]
     assert order["challenge_method"] == "http01" and order["server_name"] == ["app.example.com"]
@@ -295,7 +373,7 @@ def test_gets_a_certificate_for_a_new_site(client: TestClient, web: FakeNginxUi)
     # With a DNS record it has HTTPS from the start.
     view = _steps(client, domains="*.example.org", upstream="192.0.2.10:8080")
     page = _panel(client, "add_site", **view)
-    assert "Our DNS" in page and "which visits the site" not in page
+    assert "Our DNS" in page and "Encrypt, on port 80" not in page
     web.asked.clear()
     assert _press(client, "add_site", "add_site", **view, https="dns:3", redirect="true")["ok"]
     assert web.ordered[1]["dns_credential_id"] == 3 and web.ordered[1]["site"] == "example.org"
@@ -332,7 +410,7 @@ def test_a_site_that_nginx_refuses_is_gone(client: TestClient, web: FakeNginxUi)
     said = _press(client, "site", "try_again", site="main/app.example.com")
     assert said["href"].endswith("retry=main%2Fapp.example.com")
     again = _panel(client, "add_site", retry="main/app.example.com")
-    assert "3. HTTPS" in again and "nowhere" in again
+    assert "Step 3 of 3: HTTPS" in again and "nowhere" in again
 
 
 def test_what_cannot_be_added(client: TestClient, web: FakeNginxUi) -> None:

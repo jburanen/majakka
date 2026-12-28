@@ -505,7 +505,7 @@ def test_only_select_filters_of_a_table_can_be_buttons() -> None:
     Table(columns=["A"], rows=[], filters=[field()])
     with pytest.raises(ValidationError, match="buttons are for a select field"):
         field(FieldType.BOOL)
-    with pytest.raises(ValidationError, match="only the filters of a table"):
+    with pytest.raises(ValidationError, match="only a form and the filters of a table"):
         Filters(fields=[field()])
 
 

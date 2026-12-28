@@ -15,6 +15,13 @@ from majakka.core.plugins import SocketRefusedError
 
 ISSUE_TIME = 900  # seconds to get a certificate: a new DNS record can take minutes to show
 MAX_FILE = 1_000_000  # characters of a file
+MAX_LOG_PAGES = 10
+# At the start of a line, so that nothing in the request of a visitor looks like it.
+_STARTED = re.compile(
+    r"^\d{4}/\d\d/\d\d \d\d:\d\d:\d\d \[notice\] \d+#\d+: "
+    r"((?:nginx|openresty|tengine|freenginx|angie)/[\w.-]{1,30})",
+    re.ASCII | re.IGNORECASE | re.MULTILINE,
+)
 
 
 class ApiError(RuntimeError):
@@ -107,6 +114,35 @@ class Api:
             if not rows or not isinstance(total, int) or page >= total:
                 break
         return found
+
+    # -------------------------------------------------------------- versions
+    async def version(self) -> str:
+        """Of Nginx UI itself."""
+        found = await self.ask("GET", "/upgrade/current")
+        said = str(found.get("version") or "") if isinstance(found, dict) else ""
+        return said.removeprefix("v")[:40]
+
+    async def nginx_version(self, known: str) -> str:
+        """As nginx wrote it in its error log when it last started, such as nginx/1.29.4: no other
+        answer of Nginx UI has it. ``known``: what was found before, for when that line is no
+        longer in the log."""
+        for path in ("", "/var/log/nginx/error.local.log"):  # the second: in its container
+            page = 0  # the last one
+            for _ in range(2 if known else MAX_LOG_PAGES):
+                try:
+                    found = await self.ask(
+                        "POST", "/nginx_log", {"type": "error", "path": path}, {"page": str(page)}
+                    )
+                except ApiError:  # not a file, or the access token is only to read
+                    break
+                text = str(found.get("content") or "") if isinstance(found, dict) else ""
+                if started := _STARTED.findall(text):
+                    return str(started[-1])
+                at = found.get("page") if isinstance(found, dict) else None
+                if not isinstance(at, int) or at <= 1:
+                    break
+                page = at - 1
+        return known
 
     # -------------------------------------------------------------- files
     async def read(self, path: str) -> File | None:

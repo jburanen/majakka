@@ -291,6 +291,7 @@ class Part(BaseModel):
     password_file: str = ""  # with the users of that
     includes: list[str] = []  # other files, which may ask for a password too
     redirect: bool = False  # it only sends visitors on
+    to_https: bool = False  # and that to the same name on port 443
     local: bool = False  # only this machine reaches it
     acme: bool = False
     everyone: bool = False  # "allow all": whatever its server says
@@ -364,6 +365,18 @@ def only_redirects(d: Directive) -> bool:
     )
 
 
+def _to_https(d: Directive, names: list[str]) -> bool:
+    """Whether a server that only redirects does so to its own names, on the usual port."""
+    inside = [x for x in d.block if x.name == "location" and x.args == ["/"]]
+    found = [x for b in (d, *inside) for x in b.all("return") if len(x.args) == 2]
+    own = {"$host", "$server_name", "$http_host", *names}
+    return bool(found) and all(
+        (at := re.match(r"https://([^/:?]+?)(?::443)?(?:[/?]|\$request_uri|\$uri|$)", x.args[1]))
+        and at[1] in own
+        for x in found
+    )
+
+
 def parts(text: str, files: list[str]) -> list[Part]:
     """The servers of a site, each followed by its locations. Raises ConfError."""
     out = []
@@ -383,6 +396,7 @@ def parts(text: str, files: list[str]) -> list[Part]:
         part.listen = ", ".join(" ".join(x.args) for x in d.all("listen")) or "80"
         part.local = bool(listens) and all(map(is_local, listens))
         part.redirect = only_redirects(d)
+        part.to_https = part.redirect and _to_https(d, part.name.split())
         out.append(part)
         locations(d, part.at)
     return out

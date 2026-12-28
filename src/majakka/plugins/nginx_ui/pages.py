@@ -77,21 +77,13 @@ def title(file: str) -> str:
 
 
 def overview(state: State, error: str, read: Button) -> PanelContent:
-    on = [s for s in state.sites if s.status == "enabled"]
-    public = sum(s.public for s in state.sites)
-    ending = [c for c in state.certificates if c.health() in ("soon", "ended", "failed")]
-    items = [
-        Stat(label="Sites", value=len(state.sites)),
-        Stat(label="Enabled", value=len(on)),
-        Stat(label="With a rule", value=sum(bool(s.rules()) for s in on)),
-        Stat(label="Public", value=public),
-        Stat(label="Certificates", value=len(state.certificates)),
-        Stat(
-            label="Ending soon",
-            value=len(ending),
-            status=HealthStatus.WARNING if ending else None,
-        ),
-    ]
+    """The versions: of the first server, or of each if there are several."""
+    items = []
+    for server in state.servers:
+        on = f" on {server.name}" if state.several else ""
+        nginx, _, number = server.nginx.partition("/")
+        items.append(Stat(label=f"Nginx UI{on}", value=server.version or "Not known"))
+        items.append(Stat(label=f"{nginx or 'nginx'}{on}", value=number or "Not known"))
     blocks: list[Any] = [Stats(items=items, buttons=[read])]
     if error:
         blocks.append(Text(text=error, status=HealthStatus.CRITICAL))
@@ -285,6 +277,7 @@ def sites(state: State, view: dict[str, str], read: Button) -> PanelContent:
     select.append(Button(action="enable", label="Enable, or end maintenance", icon="run"))
     select.append(Button(action="maintenance", label="Put in maintenance", icon="barrier"))
     select.append(Button(action="disable", label="Disable", icon="stop", danger=True))
+    add = Button(action="new_site", label="Add Site", icon="add", with_label=True, primary=True)
     return PanelContent(
         blocks=[
             Table(
@@ -294,7 +287,7 @@ def sites(state: State, view: dict[str, str], read: Button) -> PanelContent:
                 keys=keys,
                 search=True,
                 page_size=50,
-                tools=[Button(action="new_site", label="Add a site", icon="add"), read],
+                tools=[add, read],
                 filters=[pick],
                 select=select,
                 fields=_choose(state),
@@ -326,7 +319,7 @@ def _own(state: State, site: Site, part: Part) -> Any:
     if "." in part.at:
         return Cell(text="As the server", muted=True)
     if part.redirect:
-        return Cell(text="Only sends visitors on", muted=True)
+        return Cell(text="Redirects to 443" if part.to_https else "Redirects", muted=True)
     if part.local:
         return Cell(text="Only from this machine", muted=True)
     return PUBLIC

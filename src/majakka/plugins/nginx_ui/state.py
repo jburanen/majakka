@@ -19,6 +19,8 @@ class Server(BaseModel):
     id: int
     name: str
     problem: str = ""
+    version: str = ""  # of Nginx UI
+    nginx: str = ""  # the version of nginx, such as nginx/1.29.4; empty if it is not known
 
 
 class Site(BaseModel):

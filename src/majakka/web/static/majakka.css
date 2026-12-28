@@ -586,6 +586,8 @@ form.panel-fields:not(:has(> .field ~ .field .help)) > .field:first-child .help 
 .panel-fields .field span { display: block; margin-bottom: .25rem; color: var(--muted); font-size: .9rem; }
 .table-tools { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .75rem; margin-bottom: .5rem; }
 .table-tools input[type=search] { flex: 0 1 18rem; width: auto; }
+/* The one in the theme colour, such as "Add Site", is at the right end, after all others. */
+.table-tools > button.with-icon:not(.secondary, .outline, .danger, .power) { order: 1; margin-left: auto; }
 .table-tools .field { margin: 0; }
 .table-tools > select { flex: none; width: auto; max-width: 100%; }
 .table-tools .field label { display: flex; align-items: center; gap: .5rem; color: var(--muted); white-space: nowrap; }

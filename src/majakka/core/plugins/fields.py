@@ -65,8 +65,8 @@ class InputField(BaseModel):
     # as label -> value: {"1m": 60, "1h": 3600}.
     presets: dict[str, str | int] = Field(default_factory=dict)
     narrow: bool = False  # SELECT: only as wide as its choices need
-    # SELECT, only in Table.filters: its choices as buttons side by side, of which one is pressed
-    # at a time, in place of a menu (since plugin API 7.21).
+    # SELECT, only in Table.filters and Form: its choices as buttons side by side, of which one is
+    # pressed at a time, in place of a menu (since plugin API 7.21, in a Form since 8.14).
     buttons: bool = False
     # TEXT: more than 1 for a box of this many lines, which keeps line breaks, as for a
     # certificate (since plugin API 7.25).

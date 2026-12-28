@@ -35,6 +35,7 @@ ASKS = (
 )
 NAMES = [n for asks in ASKS for n in asks]
 UPLOAD, NONE = "upload", ""
+ON_OFF = {"true": "Enabled", "false": "Disabled"}
 KINDS = {
     "proxy": "Another server or container (reverse proxy)",
     "files": "Files on the server of nginx",
@@ -51,7 +52,8 @@ class Work:
 
 
 def usable(state: State, server: str, names: list[str]) -> list[Certificate]:
-    """Those for all of these names, that end last first."""
+    """Those for all of these names, that end last first, and then the others of the user's own:
+    some use one for names that it is not for. The others of Let's Encrypt are for one site each."""
     now = datetime.now(UTC)
     good = [
         c
@@ -61,16 +63,18 @@ def usable(state: State, server: str, names: list[str]) -> list[Certificate]:
         and c.key_path
         and c.expires
         and not c.ended(now)
-        and c.covers(names)
+        and (c.covers(names) or c.kind == "own")
     ]
-    return sorted(good, key=lambda c: c.expires or now, reverse=True)
+    return sorted(good, key=lambda c: (c.covers(names), c.expires or now), reverse=True)
 
 
 def _https(state: State, server: str, names: list[str], new: bool) -> InputField:
-    choices = {}
+    choices, usual = {}, ""
     for c in usable(state, server, names):
-        choices[f"have:{c.id}"] = f"{c.name}, until {c.expires:%Y-%m-%d}"
-    usual = next(iter(choices), "")
+        good = c.covers(names)
+        note = "" if good else " (not for these names)"
+        choices[f"have:{c.id}"] = f"{c.name}, until {c.expires:%Y-%m-%d}{note}"
+        usual = usual or (f"have:{c.id}" if good else "")
     if names and not any(sites.why_not_public(n) for n in names):
         for key, name in state.credentials.items():
             where, _, id_ = key.rpartition("/")
@@ -78,7 +82,7 @@ def _https(state: State, server: str, names: list[str], new: bool) -> InputField
                 choices[f"dns:{id_}"] = f"New from Let's Encrypt, with a DNS record ({name})"
                 usual = usual or f"dns:{id_}"
         if not any(n.startswith("*.") for n in names):
-            choices["http"] = "New from Let's Encrypt, which visits the site on port 80"
+            choices["http"] = "New from Let's Encrypt, on port 80"
             usual = usual or "http"
     choices[UPLOAD] = "Upload one"
     if new:
@@ -112,8 +116,10 @@ def https_fields(
             InputField(
                 name="redirect",
                 label="Send visitors from HTTP to HTTPS",
-                type=FieldType.BOOL,
-                default=True,
+                type=FieldType.SELECT,
+                choices=ON_OFF,
+                default="true",
+                buttons=True,
             )
         )
     return fields
@@ -187,7 +193,14 @@ def _fields(state: State) -> dict[str, InputField]:
             max_length=7,
             help="Empty: what nginx allows, which is usually 1 MB.",
         ),
-        InputField(name="websockets", label="WebSockets", type=FieldType.BOOL, default=True),
+        InputField(
+            name="websockets",
+            label="Websockets",
+            type=FieldType.SELECT,
+            choices=ON_OFF,
+            default="true",
+            buttons=True,
+        ),
         InputField(
             name="fallback",
             label="Show index.html for pages that are not there",
@@ -229,31 +242,51 @@ def _typed(fields: list[InputField], view: dict[str, str]) -> list[InputField]:
     return found
 
 
+def _asked(state: State, view: dict[str, str], step: int) -> list[InputField]:
+    """The fields of one of the first two steps, with what was entered."""
+    fields, kind = _fields(state), view.get("kind", "proxy")
+    asked = [fields[n] for n in ASKS[step] if kind in _ONLY.get(n, (kind,))]
+    return _typed([f for f in asked if f.name != "server" or state.several], view)
+
+
+def _done(state: State, view: dict[str, str], step: int) -> Text:
+    """What was entered in a step before this one. It only changes after going back."""
+    kind, lines = view.get("kind", "proxy"), []
+    for f in _asked(state, view, step):
+        if f.when.get("kind", kind) != kind:
+            continue
+        value = "" if f.default is None else str(f.default)
+        if f.type is FieldType.BOOL:
+            value = "Enabled" if f.default else "Disabled"
+        elif f.choices:
+            value = f.choices.get(value, value)
+        elif not value:
+            value = {"name": sites.check(view).name, "max_body": "What nginx allows"}[f.name]
+        lines.append(f"{f.label}: {value}")
+    return Text(text="\n".join(lines))
+
+
 def page(state: State, view: dict[str, str]) -> PanelContent:
+    """The steps up to this one: those before it as they were entered, and this one to fill in."""
     text = view.get("step", "0")
     step = int(text) if text in ("0", "1", "2") else 0
-    steps = [
-        f"{'✓ ' if n < step else '➤ ' if n == step else ''}{n + 1}. {x}"
-        for n, x in enumerate(STEPS)
-    ]
-    blocks: list[Any] = [Text(text="   →   ".join(steps), hint=True)]
-    server, kind = view.get("server", MAIN), view.get("kind", "proxy")
-    if step == 2:
+    titles = [f"Step {n + 1} of {len(STEPS)}: {x}" for n, x in enumerate(STEPS)]
+    blocks: list[Any] = []
+    now: list[Any] = []
+    if step:
         try:
             spec = sites.check(view)
         except ValueError as exc:  # an old address
             return PanelContent(blocks=[Text(text=str(exc), status=HealthStatus.WARNING)])
-        blocks.append(Text(text=_summary(state, spec)))
-        if not state.several:
-            server = MAIN
-        asked = https_fields(state, server, spec.domains, new=True, redirect=True)
+        for n in range(step):
+            blocks.append(Group(title=f"✓ {titles[n]}", blocks=[_done(state, view, n)]))
+    if step == 2:
+        server = view.get("server", MAIN) if state.several else MAIN
+        asked = _typed(https_fields(state, server, spec.domains, new=True, redirect=True), view)
         if said := next(filter(None, map(sites.why_not_public, spec.domains)), ""):
-            blocks.append(Text(text=said, hint=True))
+            now.append(Text(text=said, hint=True))
     else:
-        fields = _fields(state)
-        asked = [fields[n] for n in ASKS[step] if kind in _ONLY.get(n, (kind,))]
-        if not state.several:
-            asked = [f for f in asked if f.name != "server"]
+        asked = _asked(state, view, step)
     here = {f.name for f in asked}
     # What the other steps have, so that nothing is lost on the way back either.
     params = {k: v for k, v in view.items() if k in NAMES and k not in here}
@@ -265,23 +298,9 @@ def page(state: State, view: dict[str, str]) -> PanelContent:
         primary=True,
         params=params,
     )
-    form = Form(fields=_typed(asked, view), button=button, more=more, stacked=True)
-    blocks.append(form)
+    now.append(Form(fields=asked, button=button, more=more, stacked=True))
+    blocks.append(Group(title=titles[step], blocks=now))
     return PanelContent(blocks=blocks)
-
-
-def _summary(state: State, spec: sites.Spec) -> str:
-    gives = {
-        "proxy": f"visitors get {spec.upstream}",
-        "files": f"visitors get the files in {spec.root}",
-        "redirect": f"visitors go to {spec.target}",
-    }[spec.kind]
-    who = "" if spec.kind == "redirect" else ". Everyone gets in"
-    if spec.rule:
-        who = f". The rule {title(spec.rule)} decides who gets in"
-    where = f" on {spec.server}" if state.several and spec.server else ""
-    names = "" if spec.domains == [spec.name] else f", for {', '.join(spec.domains)}"
-    return f"{spec.name}{where}{names}: {gives}{who}."
 
 
 def https_group(state: State, s: Site) -> Group | None:
@@ -290,13 +309,17 @@ def https_group(state: State, s: Site) -> Group | None:
     if s.made_by or s.problem or not s.servers:
         return None
     now = [
-        c.name
+        c
         for c in state.certificates
         if c.server == s.server and s.key in {x.key for x in state.sites_with(c)}
     ]
     has = sites.has_https(s.parts)
     if has:
-        hint = f"It uses {', '.join(now)}." if now else "It uses one that Nginx UI does not list."
+        hint = (
+            f"It uses {', '.join(c.name for c in now)}."
+            if now
+            else "It uses one that Nginx UI does not list."
+        )
     else:
         hint = "This site has only HTTP. It gets the same servers for HTTPS, on port 443."
     save = Button(
@@ -306,6 +329,8 @@ def https_group(state: State, s: Site) -> Group | None:
         params={"site": s.key},
     )
     fields = https_fields(state, s.server, names, new=False, redirect=not has)
+    if now:  # the one that it has
+        fields = _typed(fields, {"https": f"have:{now[0].id}"})
     return Group(title="HTTPS", hint=hint, blocks=[Form(fields=fields, button=save, stacked=True)])
 
 

@@ -25,7 +25,7 @@ schedule in the settings.
 
 | Panel | What it does |
 |---|---|
-| Nginx UI | How many sites there are, are enabled, have a rule and are public, and how many certificates there are and end soon |
+| Nginx UI | The version of Nginx UI and of its nginx, for each server |
 | Sites by Access | A ring of all sites, also those that are off. Each counts once: as public if anyone gets in to a server of it, or else by its rule, access list or password file. Click a part to see only those sites |
 | Sites by Type | A ring of all sites, by what visitors get: another server (reverse proxy), an app (FastCGI, uWSGI or SCGI), files on the server of nginx, or a redirect. A site with several counts as the first of these |
 | Sites | Each site, who gets in, and what decides it. Protect sites, take rules away, turn sites on or off, or put them in maintenance |
@@ -36,23 +36,29 @@ schedule in the settings.
 | Who gets in (page of a rule) | The networks, the password file and the title of the sign-in. Rename the rule |
 | Users (page of a rule) | Who can sign in. Add users, set passwords, and remove users |
 
+In the title bar at first, and for the dashboard too, two widgets: **Nginx Sites** (how many are enabled) and
+**Public Sites** (how many of those anyone can open, in whole or in part). Sites in maintenance do not count.
+
 - **Public** means that a server of an enabled site listens to others than its own machine, and has no rule, access list,
   password or `allow` and `deny` of its own. Servers that only send visitors on do not count. Majakka does not know of a
   firewall in front of nginx, or of limits in `nginx.conf` or in files that a site includes with `*`.
 - The button next to a name opens the site in a new tab, at the port that nginx listens on, with https if it can. There is
   none for patterns such as `*.example.com`, and for sites that are off or that only their own machine reaches. If a container
   publishes another port, the address is wrong.
+- **The version of nginx** comes from its error log, where nginx writes it when it starts, as Nginx UI does not tell it. That needs an
+  access token with `api:write` and a log with the level `notice`, as in the container of Nginx UI. Otherwise it is not known.
 - **Maintenance** shows visitors the maintenance page of Nginx UI in place of the site. Also a site that was off is then on,
   with that page. Enable the site to end it.
 - Majakka does not change sites that an ingress of Nginx UI makes.
 
 ## Adding a site
 
-**Add a site**, above the table of sites, has three steps. Nothing is made before the end of the last one.
+**Add Site**, above the table of sites, has three steps. Each appears below the last one, which stays to be read: **Back** changes it.
+Nothing is made before the end of the last step.
 
 1. **Site**: the names that visitors use, and what they get: another server or container, files, or a redirect.
 2. **Access and options**: a rule or everyone, the largest upload, WebSockets and the like.
-3. **HTTPS**: a certificate that is there and is for all names of the site, one that you upload, a new one from Let's Encrypt,
+3. **HTTPS**: a certificate that is there, one that you upload, a new one from Let's Encrypt,
    or none.
 
 A job then makes the site and turns it on. Its page shows how that went.
@@ -61,6 +67,8 @@ A job then makes the site and turns it on. Its page shows how that went.
   site has HTTPS from the start. It is the only way for names with a `*`.
 - **Let's Encrypt on port 80** has to reach the site from the internet, so the site first gets only HTTP, already with its rule.
   Without a certificate it stays that way: correct the problem, and turn on HTTPS on its page.
+- The certificates that are there are those for all names of the site, and your own. If one of your own is not for the names, the
+  list says so and Majakka asks first, as browsers warn visitors then.
 - For names such as `app.example.lan` there is no Let's Encrypt: use a certificate of your own.
 - If nginx refuses the site, it is deleted again, and the page has a way back to the filled-in form. After a certificate with
   a DNS record, it stays, but off: deleting it would drop the certificate too.
