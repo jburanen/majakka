@@ -80,14 +80,24 @@ def _mounts(name: str, items: Sequence[str] = (), shown_for: str = "") -> Rows:
 
 
 def _variables(
-    name: str, items: Sequence[tuple[str, str | None]] = (), shown_for: str = ""
+    name: str,
+    items: Sequence[tuple[str, str | None]] = (),
+    shown_for: str = "",
+    add: str = "Add variable",
+    example: tuple[str, str] = ("TZ", "Europe/Helsinki"),
 ) -> Rows:
     rows: list[list[str | None]] = [[key, _shown(key, value)] for key, value in items]
     columns = [
-        InputField(name="key", label="Variable", placeholder="TZ", max_length=128),
-        InputField(name="value", label="Value", placeholder="Europe/Helsinki", max_length=4000),
+        InputField(name="key", label="Variable", placeholder=example[0], max_length=128),
+        InputField(name="value", label="Value", placeholder=example[1], max_length=4000),
     ]
-    return Rows(name=name, columns=columns, rows=rows, add="Add variable", shown_for=shown_for)
+    return Rows(name=name, columns=columns, rows=rows, add=add, shown_for=shown_for)
+
+
+def _build_args(
+    name: str, items: Sequence[tuple[str, str | None]] = (), shown_for: str = ""
+) -> Rows:
+    return _variables(name, items, shown_for, "Add argument", ("APP_VERSION", "1.2.0"))
 
 
 def _shown(key: str, value: str | None) -> str | None:
@@ -258,6 +268,9 @@ def project(
             )
         )
     its = [(f"s{i}", name, compose.service(name)) for i, name in enumerate(names)]
+    build_args: list[DrawerPart] = [
+        _build_args(f"{at}_args", s.build_args, n) for at, n, s in its if s.build
+    ]
     chooser: list[DrawerPart] = [
         Switch(
             label="Service",
@@ -293,6 +306,18 @@ def project(
                     title="Environment",
                     hint="${NAME} takes a value from .env.",
                     parts=[_variables(f"{at}_env", s.environment, n) for at, n, s in its],
+                ),
+                *(
+                    [
+                        DrawerGroup(
+                            title="Build arguments",
+                            hint="For ARG in the Dockerfile, when the image is built. "
+                            "${NAME} takes a value from .env.",
+                            parts=build_args,
+                        )
+                    ]
+                    if build_args
+                    else []
                 ),
             ],
         ],
@@ -448,6 +473,15 @@ def _edit_service(
             params,
             lambda key, value: c.set_env(service, key, value),
             lambda key: c.remove_env(service, key),
+            wrong,
+        )
+    if s.build and f"{at}_args" in params:
+        _set_variables(
+            s.build_args,
+            _build_args(f"{at}_args"),
+            params,
+            lambda key, value: c.set_build_arg(service, key, value),
+            lambda key: c.remove_build_arg(service, key),
             wrong,
         )
 

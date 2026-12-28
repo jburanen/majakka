@@ -208,6 +208,7 @@ pencil of a service opens the same drawer with that service chosen.
 | Ports | Such as `8080:80` or `127.0.0.1:53:53/udp`. New ports are quoted in the file |
 | Mounts | Folders of the host and volumes, as `source:/path/in/container`, with `:ro` for read-only |
 | Environment | The variables in the compose file for this service. Values written as `${NAME}` come from `.env` |
+| Build arguments | Only for a service that builds its image: the `args` of its `build`, for `ARG` in the Dockerfile, such as the version or commit to build. They count from the next build: **Save and recreate** builds the image again, unless the project type is **Released images**. Arguments that services share with a YAML anchor can only be changed in the file |
 
 - **Save** writes everything at once, for all services. If versions change, it shows them first. What runs does not change
   yet: **up** recreates the containers whose configuration changed. Running vs compose file shows which those are.

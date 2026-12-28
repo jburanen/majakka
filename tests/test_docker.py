@@ -1101,6 +1101,85 @@ def test_one_save_changes_all_of_a_project(client: TestClient, docker: FakeDocke
     assert "docker.edit" in log and "s3cr3t" not in log and "a b" not in log
 
 
+def test_build_arguments_change_and_the_rest_of_the_build_stays() -> None:
+    c = Compose(
+        """services:
+  demo:
+    build:
+      context: ./demo
+      args:
+        # The commit to build
+        REF: abc
+  short:
+    build: ./short
+  listed:
+    build:
+      context: .
+      args:
+        - REF=abc
+  web:
+    image: nginx
+"""
+    )
+    c.set_build_arg("demo", "REF", "0123")
+    c.set_build_arg("short", "REF", "abc")
+    c.set_build_arg("listed", "REF", "def")
+    out = c.dump()
+    assert '        # The commit to build\n        REF: "0123"\n' in out
+    assert "    build:\n      context: ./short\n      args:\n        REF: abc\n" in out
+    assert "        - REF=def\n" in out
+    c.remove_build_arg("listed", "REF")
+    assert c.services["listed"]["build"] == {"context": "."}
+    with pytest.raises(ComposeError, match="not built"):
+        c.set_build_arg("web", "REF", "x")
+
+
+@pytest.mark.parametrize(
+    "other", ["build: *b", "build:\n      context: .\n      args: *a", "<<: *s"]
+)
+def test_build_arguments_that_services_share_are_not_changed(other: str) -> None:
+    text = f"""services:
+  one: &s
+    build: &b
+      context: .
+      args: &a
+        REF: abc
+  two:
+    {other}
+"""
+    c = Compose(text)
+    for service in ("one", "two"):
+        with pytest.raises(ComposeError, match="share"):
+            c.set_build_arg(service, "REF", "def")
+    assert c.dump() == Compose(text).dump()
+
+
+def test_edit_build_arguments(client: TestClient, docker: FakeDocker) -> None:
+    assert "Build arguments" not in _edit(client)  # nothing is built
+    path = WHERE["path"]
+    docker.files[path] = WEB.replace(
+        "    image: nginx:1.25   # pinned\n",
+        "    build:\n      context: ./web\n      args:\n        REF: abc  # commit\n"
+        "        API_TOKEN: s3cr3t\n",
+    )
+    form = _edit(client)
+    assert "Build arguments" in form and 'data-rows="s0_args"' in form
+    assert 'data-rows="s1_args"' not in form and "s3cr3t" not in form
+    body = _save(client, s0_args=[["REF", "def"], ["REF", "x"], ["1BAD", "x"]])
+    assert body["errors"].keys() == {"s0_args.1", "s0_args.2"}
+    args = [["REF", "def"], ["API_TOKEN", None], ["DEBUG", "yes"]]
+    body = _save(client, s0_args=args, confirmed="true")
+    assert body["ok"], body
+    text = docker.files[path]
+    assert "        REF: def  # commit\n        API_TOKEN: s3cr3t\n" in text
+    assert '        DEBUG: "yes"\n' in text
+    body = _save(client, "edit_up", s0_args=[["REF", "123"]], confirmed="true")
+    assert body["ok"] and body["toast"]["job"], body
+    _settle(client)
+    assert "API_TOKEN" not in docker.files[path]
+    assert any("up -d --build" in c for c in docker.ran)
+
+
 def test_what_is_wrong_is_said_at_the_field(client: TestClient, docker: FakeDocker) -> None:
     body = _save(
         client,

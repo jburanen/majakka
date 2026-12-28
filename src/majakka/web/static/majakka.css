@@ -1144,6 +1144,8 @@ table.stored td.fit { width: 1%; white-space: nowrap; }
 .drawer-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(20rem, 100%), 1fr)); gap: 0 1.25rem; align-items: start; }
 .drawer-cols > div { min-width: 0; }
 .drawer-cols fieldset, .drawer-cols details.group { min-width: 0; margin: 0 0 1.1rem; }
+/* A group with nothing for what the switch chose. */
+.drawer-cols :is(fieldset, details.group):has(> [data-shown-for]):not(:has(> div:not([hidden]))) { display: none; }
 .drawer-cols .fields { display: block; }
 /* The steps of a workflow get more room than what they are made of. */
 #drawer-content { container-type: inline-size; }

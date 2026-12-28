@@ -193,6 +193,7 @@ class Service:
     name: str
     image: str = ""
     build: bool = False
+    build_args: list[tuple[str, str | None]] = field(default_factory=list)
     container_name: str = ""
     restart: str = ""
     ports: list[str] = field(default_factory=list)
@@ -250,10 +251,12 @@ class Compose:
         raw = self._raw(name)
         image = _text(raw.get("image"))
         command = raw.get("command")
+        build = raw.get("build")
         return Service(
             name=name,
             image=image,
             build="build" in raw,
+            build_args=env_items(build.get("args")) if isinstance(build, dict) else [],
             container_name=_text(raw.get("container_name")),
             restart=_text(raw.get("restart")),
             ports=[port_text(p) for p in raw.get("ports") or []],
@@ -394,37 +397,75 @@ class Compose:
             volumes.setdefault(name, None)
 
     def set_env(self, service: str, key: str, value: str) -> None:
-        key, value = check_env(key, value)
-        raw = self._raw(service)
-        env = raw.get("environment")
-        if env is None:
-            env = CommentedMap()
-            raw["environment"] = env
-        if isinstance(env, CommentedMap):
-            env[key] = scalar(value)
-            return
-        if not isinstance(env, CommentedSeq):
-            raise ComposeError(f"The environment of {service} is neither a list nor a mapping.")
-        entry = f"{key}={value}"
-        for i, item in enumerate(env):
-            if _text(item).partition("=")[0] == key:
-                env[i] = entry
-                return
-        env.append(entry)
+        _set_variable(self._raw(service), "environment", key, value, service)
 
     def remove_env(self, service: str, key: str) -> None:
+        _remove_variable(self._raw(service), "environment", key, service)
+
+    def set_build_arg(self, service: str, key: str, value: str) -> None:
+        _set_variable(self._build(service), "args", key, value, service)
+
+    def remove_build_arg(self, service: str, key: str) -> None:
+        _remove_variable(self._build(service), "args", key, service)
+
+    def _build(self, service: str) -> CommentedMap:
+        """How a service is built, to change it. The short form, a folder, becomes a mapping."""
         raw = self._raw(service)
-        env = raw.get("environment")
-        if isinstance(env, CommentedMap) and key in env:
-            del env[key]
-        elif isinstance(env, CommentedSeq) and (
-            found := [i for i, x in enumerate(env) if _text(x).partition("=")[0] == key]
-        ):
-            del env[found[0]]
-        else:
-            raise ComposeError(f"{service} has no variable {key[:80]!r}. Reload the page.")
-        if not env:
-            del raw["environment"]
+        build = raw.get("build")
+        if isinstance(build, str) and build:
+            mapping = CommentedMap()
+            mapping["context"] = build
+            raw["build"] = mapping
+            return mapping
+        if not isinstance(build, CommentedMap):
+            raise ComposeError(f"{service} is not built from a Dockerfile.")
+        # With a YAML anchor, a change for one service would be one for the others too.
+        for name, other in self.services.items():
+            its = other.get("build") if name != service and isinstance(other, dict) else None
+            if its is build or (
+                isinstance(its, dict)
+                and build.get("args") is not None
+                and its.get("args") is build["args"]
+            ):
+                raise ComposeError(
+                    f"{service} and {name} share their build arguments with a YAML anchor. "
+                    "Change them in the file on the host."
+                )
+        return build
+
+
+def _set_variable(parent: CommentedMap, name: str, key: str, value: str, service: str) -> None:
+    """Set a variable in the mapping or list ``name`` of ``parent``, in the syntax it has."""
+    key, value = check_env(key, value)
+    variables = parent.get(name)
+    if variables is None:
+        variables = CommentedMap()
+        parent[name] = variables
+    if isinstance(variables, CommentedMap):
+        variables[key] = scalar(value)
+        return
+    if not isinstance(variables, CommentedSeq):
+        raise ComposeError(f"The {name} of {service} is neither a list nor a mapping.")
+    entry = f"{key}={value}"
+    for i, item in enumerate(variables):
+        if _text(item).partition("=")[0] == key:
+            variables[i] = entry
+            return
+    variables.append(entry)
+
+
+def _remove_variable(parent: CommentedMap, name: str, key: str, service: str) -> None:
+    variables = parent.get(name)
+    if isinstance(variables, CommentedMap) and key in variables:
+        del variables[key]
+    elif isinstance(variables, CommentedSeq) and (
+        found := [i for i, x in enumerate(variables) if _text(x).partition("=")[0] == key]
+    ):
+        del variables[found[0]]
+    else:
+        raise ComposeError(f"{service} has no variable {key[:80]!r}. Reload the page.")
+    if not variables:
+        del parent[name]
 
 
 # Of a service: how to write an item as text, and what checks a new one.

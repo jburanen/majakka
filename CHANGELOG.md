@@ -47,6 +47,7 @@ Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
   service with its image, ports, mounts and variables, and the variables in `.env`. One Save checks and writes all of it
   together, and shows first which versions change. **Save and recreate** also applies it. This replaces the page of a
   service, and the forms in Project Controls and Variables in .env file.
+- **[modular:docker]** Edit the build arguments of a service that builds its image, in the drawer of its project.
 - **[modular:docker]** **Add Project** creates a compose project on a host, and starts it if you want.
 
 ## [0.4.0] - 2026-12-28
