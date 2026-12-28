@@ -382,6 +382,7 @@ ButtonIcon = Literal[
     "delete",
     "disc",
     "download",
+    "github",  # the logo (since plugin API 9.2)
     "key",
     "pencil",
     "power",

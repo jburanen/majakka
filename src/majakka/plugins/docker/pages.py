@@ -1097,6 +1097,17 @@ def summary(
             last=view.read_at,
         ),
     ]
+    if project.built:
+        buttons.append(
+            Button(
+                action="git_pull",
+                label="Pull",
+                icon="github",
+                with_label=True,
+                note="Get the newest commit into its folder, with sudo git pull",
+                params=params,
+            )
+        )
     blocks: list[Block] = [Buttons(items=buttons)]
     if len(project.files) > 1:
         others = ", ".join(project.files[1:])

@@ -619,6 +619,8 @@ class FakeDocker:
         self.files: dict[str, str] = {"/opt/web/compose.yaml": WEB, "/opt/web/.env": "TZ=UTC\n"}
         self.ran: list[str] = []
         self.invalid = False
+        self.git = CommandResult(0, "", "")  # what git pull answers
+        self.as_root: list[str] = []
 
     async def __aenter__(self) -> FakeDocker:
         return self
@@ -627,6 +629,10 @@ class FakeDocker:
 
     async def run(self, command: str, *, timeout: float = 300, sudo: bool = False) -> CommandResult:
         self.ran.append(command)
+        if sudo:
+            self.as_root.append(command)
+        if "GIT_TERMINAL_PROMPT=0 git" in command:
+            return self.git
         if "echo @@version" in command:
             return CommandResult(0, READ, "")
         if "aquasec/trivy" in command and "--image-src remote" in command:
@@ -1178,6 +1184,38 @@ def test_edit_build_arguments(client: TestClient, docker: FakeDocker) -> None:
     _settle(client)
     assert "API_TOKEN" not in docker.files[path]
     assert any("up -d --build" in c for c in docker.ran)
+
+
+def test_git_pull_for_a_project_that_builds(client: TestClient, docker: FakeDocker) -> None:
+    _open_project(client)
+    assert 'data-action="git_pull"' not in _panel(client, "project", **WHERE)
+    assert _save(client, type="build")["ok"]  # set to it, though its file builds nothing
+    shown = _panel(client, "project", **WHERE)
+    button = re.search(r'<button[^>]*data-action="git_pull".*?</button>', shown, re.S)
+    assert button and button[0].endswith("</svg>Pull</button>"), shown
+    assert _save(client, type="release")["ok"]
+    assert 'data-action="git_pull"' not in _panel(client, "project", **WHERE)
+
+    docker.git = CommandResult(0, "Updating a1b2c3d..d4e5f6a\nFast-forward\n", "")
+    body = _press(client, "project", "git_pull", **WHERE)
+    assert body["ok"] and body["toast"]["job"]
+    _settle(client)
+    (command,) = docker.as_root
+    assert command.startswith("cd /opt/web && ") and command.endswith(" pull --ff-only")
+
+    def pull() -> Any:
+        given = {"project": WHERE["path"]}
+        return client.portal.call(_plugin(client).run_action, "git_pull", _t1(client), given)  # type: ignore[union-attr]
+
+    assert "a1b2c3d to d4e5f6a" in pull().message
+    docker.git = CommandResult(0, "Already up to date.\n", "")
+    assert pull().message.endswith("is up to date.")
+    # Why it failed, without the token in the address of the repository.
+    said = "hint: x\nfatal: unable to access 'https://me:t0ken@git.example.com/x/': no\n"
+    docker.git = CommandResult(128, "", said)
+    failed = pull()
+    assert not failed.ok and "https://git.example.com/x/" in failed.message
+    assert "t0ken" not in failed.message + failed.output
 
 
 def test_what_is_wrong_is_said_at_the_field(client: TestClient, docker: FakeDocker) -> None:
