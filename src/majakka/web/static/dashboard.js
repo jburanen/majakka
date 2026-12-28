@@ -250,6 +250,31 @@
         }
       }
     }
+    partSecondLines(within);
+  };
+  // Two cells of a row with a second line (Cell.below): the last one ends at the edge of the table,
+  // further to the left if it is long, and each one before it ends where the next one starts.
+  const partSecondLines = (within) => {
+    for (const row of within.querySelectorAll("tbody tr")) {
+      const lines = [...row.querySelectorAll(".cell-below")].filter((line) => line.offsetParent);
+      if (lines.length < 2) continue;
+      for (const line of lines) line.style.left = line.style.maxWidth = "";
+      const { left, right, width } = row.getBoundingClientRect();
+      const starts = lines.map((line) => {
+        const cell = line.closest("td"); // in line with the text above it
+        return cell.getBoundingClientRect().left + parseFloat(getComputedStyle(cell).paddingLeft);
+      });
+      const wide = lines.map((line) => line.scrollWidth + 1);
+      const gap = 16;
+      let end = right - 6;
+      for (let i = lines.length - 1; i >= 0; i -= 1) {
+        // At most half of the row for those that move, so that the first keeps room.
+        const start = i ? Math.max(Math.min(starts[i], end - wide[i]), left + width / 2) : starts[0];
+        lines[i].style.left = `${start - lines[i].offsetParent.getBoundingClientRect().left}px`;
+        lines[i].style.maxWidth = `${Math.max(0, end - start)}px`;
+        end = start - gap;
+      }
+    }
   };
   grid.addEventListener("click", (e) => {
     const toggle = e.target.closest(".links-toggle");

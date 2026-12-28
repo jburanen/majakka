@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Sequence
 from datetime import datetime
 from typing import Any
@@ -36,10 +37,10 @@ from majakka.core.plugins import (
     chosen_keys,
 )
 
-from . import daemon, relocate
+from . import daemon, registry, relocate
 from .changes import Changes
 from .compose import RESTART, split_image
-from .cves import HostScan, ImageScan, Severity, Vulnerability
+from .cves import TRIVY, VOLUME, HostScan, ImageScan, Severity, Vulnerability
 from .envfile import EnvFile, interpolate, is_secret, mask_secrets, masked
 from .lint import Finding, Level
 from .state import (
@@ -52,6 +53,7 @@ from .state import (
     ProjectView,
     differences,
 )
+from .unused import UnusedImage, UnusedVolume, size_text
 
 OTHER = "_other"  # the choice of a tag that is not in the list
 DOTENV = ".env"
@@ -882,28 +884,34 @@ def projects(
                     Cell(
                         text=p.title,
                         href=project_href(host, p),
-                        info=DERIVED if derived else "",
+                        info=" ".join(
+                            [
+                                *(
+                                    [f"Not in the preferred project folder, {of_host.preferred}."]
+                                    if elsewhere
+                                    else []
+                                ),
+                                *([DERIVED] if derived else []),
+                            ]
+                        )[:200],
                         below=below,
                         below_more=below_more,
                     ),
                     _project_status(p, state),
-                    len(p.services),
-                    p.networks,
-                    p.volumes,
-                    *fix_cells(_project_scans(state, p, scans.get(host.id))),
                     # A click on the row, but not on its links or buttons, shows only the
                     # containers of the project, and a second click all of them again.
                     Cell(
-                        text=p.directory,
-                        info=f"Not in the preferred project folder, {of_host.preferred}"[:200]
-                        if elsewhere
-                        else "",
+                        text=str(len(p.services)),
                         muted=True,
                         filter=PROJECT,
                         value=ALL if key == chosen else key,
                         chosen=key == chosen,
                     ),
-                    _host(host),
+                    p.networks,
+                    p.volumes,
+                    *fix_cells(_project_scans(state, p, scans.get(host.id))),
+                    # The path of its folder, below the host and the buttons.
+                    Cell(text=host.name, href=host_href(host), below=p.directory[:300]),
                     Button(
                         action="down" if running else "up",
                         label="Stop and remove the containers (down)" if running else START,
@@ -922,10 +930,9 @@ def projects(
         Table(
             columns=[
                 *("Project", "State", "Svcs", "Nets", "Vols", SEV, WITH_FIX, NO_FIX),
-                "Project path",
                 *("Host", "", "", "", ""),
             ],
-            fixed=["Project", "State", "Svcs", "Nets", "Vols", SEV, WITH_FIX, NO_FIX, "Host"],
+            fixed=["State", "Svcs", "Nets", "Vols", SEV, WITH_FIX, NO_FIX, "Host"],
             groups={"CVEs": [SEV, WITH_FIX, NO_FIX]},
             sort="+Project",  # running first, then stopped, then partly running and failing
             rows=rows,
@@ -959,6 +966,179 @@ def projects(
         )
     ]
     return PanelContent(blocks=blocks)
+
+
+# ------------------------------------------------------------------ what is left over, and cron
+VOLUMES, IMAGES = "volumes", "images"  # in view: what the table of unused things shows
+SCANNER = "Majakka uses it to scan for CVEs"
+
+
+def _narrowed(view: dict[str, str]) -> bool:
+    """A project or container is chosen in another panel, not only a host."""
+    return any(view.get(k, "") not in ("", ALL) for k in (PROJECT, CONTAINER))
+
+
+def _volume_project(volume: UnusedVolume, state: HostState) -> Project | None:
+    """The project that made it. One that is down has no name in Docker: then by the name that
+    compose gives it, of its file or else its folder."""
+    if not volume.project:
+        return None
+    for p in state.projects:
+        if p.docker_name == volume.project:
+            return p
+    for p in state.projects:
+        folder = re.sub(r"[^a-z0-9_-]", "", p.directory.rpartition("/")[2].lower())
+        if not p.docker_name and volume.project == (p.name if p.named else folder):
+            return p
+    return None
+
+
+def _image_project(image: UnusedImage, state: HostState) -> Project | None:
+    """The first project whose compose file names the image."""
+    names = {registry.ref(n) for n in image.names} - {None}
+    return next(
+        (p for p in state.projects if names & {registry.ref(i) for i in p.images}),
+        None,
+    )
+
+
+def _belongs(project: Project | None, state: HostState) -> str:
+    """What to know before it is removed."""
+    if project is None:
+        return ""
+    if not state.containers_of(project):
+        return "Its project is down, and may use it when it starts"
+    return "Its project has containers, but none uses it"
+
+
+def unused(known: Known, errors: dict[str, str], view: dict[str, str]) -> PanelContent:
+    """The volumes and images that no container uses."""
+    show = view.get("kind", "")
+    names = {"": "All", VOLUMES: "Volumes", IMAGES: "Images"}
+    counts = {"": 0, VOLUMES: 0, IMAGES: 0}
+    rows: list[Row] = []
+
+    def add(
+        kind: str, host: Host, project: Project | None, name: Cell, size: int, other: str = ""
+    ) -> None:
+        if _narrowed(view) and project is None:
+            return
+        counts[""] += 1
+        counts[kind] += 1
+        if show in (VOLUMES, IMAGES) and show != kind:
+            return
+        rows.append(
+            [
+                name,
+                "Volume" if kind == VOLUMES else "Image",
+                Links(links=[Link(text=size_text(size) if size else "-")], sort=size),
+                Cell(text=project.title, href=project_href(host, project))
+                if project
+                else Cell(text=other or "-", muted=True),
+                _host(host),
+            ]
+        )
+
+    for host, state in known:
+        if state is None:
+            continue
+        for v in state.volumes or []:
+            of = _volume_project(v, state)
+            about = SCANNER if v.name == VOLUME else _belongs(of, state)
+            if not about and v.project:
+                about = f"Its project, {v.project}, was not found on the host"[:200]
+            parts = [
+                "No name of its own" if v.anonymous else "",
+                f"driver {v.driver}" if v.driver != "local" else "",
+                f"created {v.created:%Y-%m-%d}" if v.created else "",
+            ]
+            text = ", ".join(p for p in parts if p)
+            name = Cell(
+                text=f"{v.name[:12]}…" if v.anonymous else v.name,
+                tooltip=v.name if v.anonymous else "",
+                below=(text[:1].upper() + text[1:] or "Volume")[:300],
+                below_more=about,
+            )
+            add(VOLUMES, host, of, name, 0, v.project)
+        for i in state.images or []:
+            of = _image_project(i, state)
+            built = f"Built {i.created:%Y-%m-%d}" if i.created else "Image"
+            also = f", also {', '.join(i.names[1:])}" if i.names[1:] else ""
+            name = Cell(
+                text=i.names[0] if i.names else f"No tag ({i.id.removeprefix('sha256:')[:12]})",
+                below=f"{built}{also}"[:300],
+                below_more=SCANNER if TRIVY in i.names else _belongs(of, state),
+            )
+            add(IMAGES, host, of, name, i.size)
+    not_read = [
+        Text(text=f"{h.name}: read it again to see what is unused.", status=UNKNOWN)
+        for h, s in known
+        if s and s.volumes is None and h.id not in errors
+    ]
+    table = Table(
+        columns=["Name", "Type", "Size", "Project", "Host"],
+        fixed=["Type", "Size", "Project", "Host"],
+        lines=2,
+        sort="+Name",
+        rows=rows,
+        search=True,
+        page_size=50,
+        empty="Containers use every volume and image." if not counts[""] else "None of this type.",
+        note=others_note(view),
+        tools=[_refresh(known)],
+        filters=[
+            InputField(
+                name="kind",
+                label="Show",
+                type=FieldType.SELECT,
+                choices={k: f"{v} ({counts[k]})" for k, v in names.items()},
+                default=show if show in names else "",
+            )
+        ],
+    )
+    return PanelContent(blocks=[*_problems(known, errors), *not_read, table])
+
+
+def cron(known: Known, errors: dict[str, str], view: dict[str, str]) -> PanelContent:
+    """What cron does with Docker on each host."""
+    rows: list[Row] = []
+    notes: list[Block] = []
+    for host, state in known:
+        if state is None:
+            continue
+        if state.cron_note:
+            notes.append(Text(text=f"{host.name}: {state.cron_note}", status=UNKNOWN))
+        elif state.cron is None and host.id not in errors:
+            notes.append(Text(text=f"{host.name}: read it again to see its jobs.", status=UNKNOWN))
+        for job in state.cron or []:
+            of = [p for p in state.projects if p.path in job.projects]
+            if _narrowed(view) and not of:
+                continue
+            rows.append(
+                [
+                    Cell(
+                        text=job.text,
+                        below=f"{job.source}, as {job.user}" if job.user else job.source,
+                    ),
+                    job.when,
+                    Links(links=[Link(text=p.title, href=project_href(host, p)) for p in of])
+                    if of
+                    else Cell(text="-", muted=True),
+                    _host(host),
+                ]
+            )
+    table = Table(
+        columns=["Runs", "Schedule", "Project", "Host"],
+        fixed=["Schedule", "Host"],
+        lines=2,
+        rows=rows,
+        search=True,
+        page_size=50,
+        empty="No crontab job that was read uses Docker.",
+        note=others_note(view),
+        tools=[_refresh(known)],
+    )
+    return PanelContent(blocks=[*_problems(known, errors), *notes, table])
 
 
 # ------------------------------------------------------------------ starting a project

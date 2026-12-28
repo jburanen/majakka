@@ -122,7 +122,7 @@ items are complete. Until then, changes are released as 0.3.x.
 
 ### v0.4: Core Plugins
 
-- 🚧 | core | Docker: add visibility of orphaned volumes and images no longer associated with any container, and of any crontab jobs related to docker
+- Every item is complete.
 
 
 ### v0.5: Workflows and Initial Beta
