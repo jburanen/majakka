@@ -26,7 +26,7 @@ when it is made again, so Majakka shows that, but does not change it.
 
 | Folder in the container | What for |
 |---|---|
-| `/etc/nginx/conf.d`, or all of `/etc/nginx` | Sites and access lists |
+| `/etc/nginx/conf.d`, or all of `/etc/nginx` | Sites and components |
 | `/var/www`, or `/usr/share/nginx/html` | The files of static sites. Another folder works too: enter it in the site |
 | `/etc/letsencrypt`, from `/etc/letsencrypt` of the host | Certificates from Let's Encrypt |
 
@@ -57,22 +57,46 @@ An empty `conf.d` hides the usual one of the image, with its default site.
 
 ## Sites
 
-A site that you add is a file of its own, made from the form: files on the host, or another server
-that nginx forwards to. Every change is written, tested with `nginx -t` and then loaded. If nginx
-refuses it, all files go back to what they were, and you see why.
+A site is one file of nginx. Its page shows the **servers** in it and their **locations**, whoever made the
+file, and the text of the file itself. What looks like a secret is hidden there. That goes by names, so it
+can miss one.
 
-The file has a checksum. If someone changed it by hand, Majakka says so, and asks before it overwrites
-that.
+- **Server:** its domains, ports, certificate, folder, and components.
+- **Location:** for which addresses of the server it is, and what they get: files, another server, a redirect or a
+  code. Locations inside locations have a page too.
+- **All settings:** each line of the server or location. You can remove any, and set the usual ones of nginx, but not
+  those that load code, or that read or write files.
 
-Sites that Majakka did not make are listed too. You can turn them on or off, choose their access list
-and manage their files. For the list, Majakka adds one `include` line to each server in the file, and
-changes nothing else in it.
+There is no text editor. Every form changes only its own lines, and leaves the rest of the file as it is, with its
+comments. The change is tested with `nginx -t` and then loaded. If nginx refuses it, all files go back to what they
+were, and you see why. If the file changed since you opened the page, nothing happens, and you reload the page.
+
+nginx does not test a site that is off, so mistakes there show when you turn it on.
+
+## Components
+
+A component is a part that any server or location of the same nginx can use. Change it once, and it counts for all.
+
+| Component | What it sets |
+|---|---|
+| Access list | Who gets in. See [Access lists](#access-lists) |
+| Redirect | Where visitors are sent |
+| Body size | The largest upload |
+| Response headers | Headers for browsers, such as HSTS |
+| Proxy settings | Time limits and WebSockets, for what is forwarded |
+
+Choose them on the page of a server or location. One takes the place of the same settings that are there, which is
+how to turn those of an existing site into a component. nginx passes those of a server on to its locations, but a
+location with settings of the same kind follows only its own.
+
+A component is a file with a checksum. If someone changed it by hand, Majakka says so, and asks before it
+overwrites that. What a site uses cannot be deleted.
 
 ## Files
 
 **Files** shows what is in the folder of a site. Upload one or more files, or a whole site as a `.zip`
 or `.tar.gz`, which is unpacked. If an archive has one folder with an `index.html`, its contents go to
-the top of the site. **Delete all that is in this folder now** replaces everything: if that fails, the
+the top of the site. Click a text file to read it, up to 256 kB. **Delete all that is in this folder now** replaces everything: if that fails, the
 old files go back.
 
 Uploads get the owner of the folder. Links in archives are refused, and links in a site that lead out
@@ -88,24 +112,24 @@ A list has addresses or ranges (CIDR), users with a password, or both, and says 
 | Any | Who comes from one of the addresses, without a password, and everyone else who signs in |
 | All | Who comes from one of the addresses and also signs in |
 
-A list belongs to one nginx, and any of its sites can use it. A change counts for all of them at once.
+It is a [component](#components), for any server or location of one nginx.
 
 - **The same files in two sites:** Majakka refuses a site with a list if another site shows its files to others,
   as that would pass the list by.
 - **Behind a proxy:** nginx looks at the address that connects to it. Behind another reverse proxy, a
   tunnel or NAT, that can be the same one for everyone. If you allow it, everyone gets in without a
   password.
-- In a site that Majakka did not make, a `location` with rules of its own (`allow`, `deny`, `satisfy`,
-  `auth_basic`) follows those, not the list. The page of the site says so.
+- A `location` with rules of its own (`allow`, `deny`, `satisfy`, `auth_basic`) follows those, not the list of its
+  server. The page of the site says so.
 - Passwords go over the network as they are with plain HTTP. Use a certificate.
 - What Let's Encrypt asks for is open to everyone, whatever the list says.
 
 ## Certificates
 
 An administrator first enters an email address in the settings of the plugin, and agrees to the terms
-of Let's Encrypt. Then **Get a certificate** on the page of a site runs `certbot` on the host, and turns
+of Let's Encrypt. Then **Get a certificate** on the page of a server runs `certbot` on the host, and turns
 on HTTPS. The domains must lead to the host on port 80 from the internet. **Test** tries it without
-getting one. Wildcards (`*.example.com`) need a check by DNS, which the plugin does not do.
+getting one. A server with only HTTP gets HTTPS, and a second one that sends visitors there. Wildcards (`*.example.com`) need a check by DNS, which the plugin does not do.
 
 certbot renews them by itself, with its timer. **Hosts** says if that is off, and the widget
 **Expiring** counts the certificates that end within three weeks, also those that are not from certbot.
@@ -115,13 +139,13 @@ certbot renews them by itself, with its timer. **Hosts** says if that is off, an
 | Where | What |
 |---|---|
 | `/etc/nginx/sites-available`, `sites-enabled` or `conf.d` | The sites |
-| `/etc/nginx/majakka/access` | The access lists, and hashes of passwords (SHA-512), readable for nginx only |
+| `/etc/nginx/majakka` | The components, one folder for each kind. `access` has the access lists, and hashes of passwords (SHA-512), readable for nginx only |
 | `/var/www/<name>` or the folder you choose | The files of a site |
 | `/var/lib/majakka/acme` | What Let's Encrypt asks for, while certbot runs |
 
-In a container of which only `conf.d` is on the host, the access lists and what Let's Encrypt asks for are in
+In a container of which only `conf.d` is on the host, the components and what Let's Encrypt asks for are in
 `/etc/nginx/conf.d/majakka`.
 
-Majakka keeps what it last read of sites, lists, usernames and certificates in its cache. It keeps no
+Majakka keeps what it last read of sites, components, usernames and certificates in its cache. It keeps no
 files, passwords or hashes: a new password goes to the host over SSH, not in a command. The only outside
 service is Let's Encrypt, which the host contacts.

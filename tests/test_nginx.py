@@ -4,6 +4,7 @@ only a few files in memory. What nginx makes of it is in test_nginx_real.py."""
 from __future__ import annotations
 
 import base64
+import html
 import io
 import json
 import tarfile
@@ -14,13 +15,15 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from pydantic import ValidationError
 
 from conftest import csrf_from
 from majakka.core.models import Host
 from majakka.core.plugins import UploadedFile
 from majakka.core.transport.base import CommandResult
-from majakka.plugins.nginx import NginxPlugin, files, model, pages, state
-from majakka.plugins.nginx.conf import ConfError, parse, servers
+from majakka.plugins.nginx import NginxPlugin, edit, entities, files, model, pages, state
+from majakka.plugins.nginx.components import KINDS
+from majakka.plugins.nginx.conf import ConfError, parse, servers, word, words
 from majakka.plugins.nginx.model import Access, Site
 
 OTHER = """# by hand
@@ -48,23 +51,114 @@ def test_parser() -> None:
             parse(wrong)
 
 
-def test_the_access_list_of_a_site_from_elsewhere() -> None:
-    line = f"    include {model.ACCESS}/office.conf;  # from Majakka\n"
-    once = state.set_access(OTHER, "office")
-    assert once == OTHER.replace("server {\n", "server {\n" + line)
-    assert state.set_access(once, "office") == once
-    assert state.set_access(once, "") == OTHER
-    other = state.set_access(once, "home")
-    assert "office" not in other and other.count("include") == 1
-    # On one line, and next to a comment.
-    short = "server { listen 80; }"
-    assert len(parse(state.set_access(short, "office"))[0].block) == 2
-    assert "include" not in state.set_access(state.set_access(short, "office"), "")
-    both = state.set_access("server { # mine\n listen 80; }", "office")
-    assert "# mine" in both and parse(both)[0].block[0].name == "include"
-    # A redirect has nothing to protect.
-    moved = "server { return 301 https://x.example.com$request_uri; }"
-    assert state.set_access(moved, "office") == moved
+MIXED = r"""# top
+server {
+    listen 80; # main
+    server_name a.example.com;   # names
+    # keep me
+    location / {
+        root /var/www/a;
+    }
+    location ~ \.php$ { return 404; }
+}
+server { listen 81; }
+"""
+
+
+def test_words() -> None:
+    for value in (
+        "a b",
+        "",
+        'x"y',
+        r"\.php$",
+        "a{2}",
+        "${x}y",
+        r"a\\b",
+        "$host",
+        "#x",
+        "a;b",
+        "\\",
+    ):
+        assert parse(f"d {word(value)};")[0].args == [value]
+    assert words('a "b c"') == ["a", "b c"]
+    for wrong in ("a; b", "{", "a # b", '"a'):
+        with pytest.raises(ConfError):
+            words(wrong)
+
+
+def test_a_change_leaves_the_rest() -> None:
+    new = edit.put(MIXED, "0", "listen", [["80"], ["443", "ssl"]])
+    assert new == MIXED.replace("# main\n", "# main\n    listen 443 ssl;\n")
+    assert edit.put(new, "0", "listen", [["80"]]) == MIXED
+    new = edit.insert(MIXED, "0", ["x on;"])
+    assert new == MIXED.replace("   # names\n", "   # names\n    x on;\n")
+    assert edit.remove(new, "0", lambda d: d.name == "x") == MIXED
+    new = edit.add_location(MIXED, "0", ["~", "a{2}"], ["deny all;"])
+    assert '    location ~ "a{2}" {\n        deny all;\n    }\n}\nserver' in new
+    assert edit.remove_block(new, "0.2") == MIXED
+    new = edit.put_args(MIXED, "0.0", ["^~", "/a b"])
+    assert new == MIXED.replace("location / {", 'location ^~ "/a b" {')
+    # On one line, and one more or less.
+    one = edit.insert("server { listen 81; }\n", "0", ["include /x;  # from Majakka"])
+    assert one == "server { listen 81;\n    include /x;  # from Majakka\n}\n"
+    one = edit.add_location(edit.insert(MIXED, "1", ["root /x;"]), "1", ["/y"])
+    assert [d.name for d in servers(parse(one))[1].block] == ["listen", "root", "location"]
+    more = edit.add_server(edit.add_server(MIXED, ["listen 82;"]), ["listen 79;"], before="0")
+    assert [d.first("listen") for d in servers(parse(more))] == ["79", "80", "81", "82"]
+    for wrong in ("2", "0.9", "x", "", "0..1", "-1"):
+        with pytest.raises(ValueError):
+            edit.find(MIXED, wrong)
+
+
+def test_secrets_are_not_shown() -> None:
+    text = """proxy_set_header Authorization "Basic s3cret"; proxy_set_header X-A $token;
+    # proxy_set_header X-Api-Key s3cret;
+    set $api_token s3cret; proxy_pass http://u:s3cret@h/; if ($http_x_token != "s3cret") { }
+    listen 80; # password s3cret
+    auth_basic "Restricted"; auth_basic_user_file /x; ssl_password_file /y;"""
+    shown = edit.shown(text)
+    assert "s3cret" not in shown and shown.count(edit.HIDDEN) == 6
+    for kept in ("Restricted", "$token", "/x;", "/y;", "listen 80;"):
+        assert kept in shown
+    assert "s3cret" not in edit.shown("server { " + text)  # it cannot be read as a configuration
+
+
+def test_an_alias_does_not_lead_out() -> None:
+    """With "location /i" and "alias /x/;", "/i../" would be the folder above."""
+    text = "server { location /i/ { alias /var/www/x/; } }"
+    given = {"address": "/i", "does": "static", "folder": "/var/www/x/", "folder_is": "alias"}
+    new = entities.save_location(text, "0.0", given | {"missing": entities.OWN})
+    assert "alias /var/www/x;" in new
+    new = entities.save_location(new, "0.0", given | {"address": "/i/", "missing": entities.OWN})
+    assert "alias /var/www/x/;" in new
+
+
+def test_https_for_any_server() -> None:
+    text = "# mine\nserver {\n    listen 80 default_server;\n    server_name a.example.com;\n"
+    text += "    root /x/y;\n}\n"
+    host = model.Host(version=(1, 26), ports={443: 8443})
+    assert entities.plain_server(text, "0", "80") == "0"
+    ready = entities.answer_certbot(text, "0", host)
+    assert "location ^~ /.well-known/acme-challenge/ {" in ready
+    assert entities.answer_certbot(ready, "0", host) == ready
+    done = entities.turn_on_https(ready, "0", "a", host)
+    plain, tls = servers(parse(done))
+    assert plain.first("listen") == "80" and "default_server" in plain.all("listen")[0].args
+    assert "return 301 https://$host:8443$request_uri;" in done and "# mine" in done
+    assert entities.listens(tls) == "443 ssl" and tls.first("root") == "/x/y"
+    assert entities.certificate(tls) == "a" and len(edit.locations(tls)) == 0
+    # Later, for the server with HTTPS, the other one answers.
+    assert entities.plain_server(done, "1", "80") == "0"
+    again = entities.turn_on_https(done, "1", "b", host)
+    assert len(servers(parse(again))) == 2 and "/live/b/privkey.pem" in again
+    for wrong in (
+        "server { listen 80; }",
+        "server { listen 8080; server_name a.example.com; }",
+        "server { listen 443 ssl; server_name a.example.com; }",
+        "server { listen 80; server_name a.example.com; return 301 https://$host; }",
+    ):
+        with pytest.raises(ValueError):
+            entities.plain_server(wrong, "0", "80")
 
 
 # ------------------------------------------------------------------ what users enter
@@ -161,12 +255,21 @@ def test_an_access_list_never_opens_by_itself() -> None:
 
 
 def test_a_change_by_hand_shows() -> None:
-    site = Site(name="web", domains=["web.example.com"], root="/var/www/web", access="office")
-    text = model.render_site(site, model.Host())
-    assert model.read_spec(Site, text) == (site, False)
-    assert model.read_spec(Site, text.replace("listen 80;", "listen 81;")) == (site, True)
-    assert model.read_spec(Site, OTHER) == (None, False)
-    assert model.read_spec(Site, text.replace('"name":"web"', '"nome":"web"')) == (None, False)
+    """Of a component: those are only made here. The file of a site can be changed anywhere."""
+    text = model.render_access(Access(name="a", sources=["192.0.2.1"]), False)
+    assert model.read_spec(Access, text) == (Access(name="a", sources=["192.0.2.1"]), False)
+    assert model.read_spec(Access, text + "allow all;\n")[1] is True
+    assert model.read_spec(Access, OTHER) == (None, False)
+    # As 0.3.19 wrote a site.
+    old = model.component_text(Site(name="w", domains=["w"]), "server { }\n")
+    assert model.is_made(old) and model.tidy(old) == f"{model.MADE}\n\nserver {{ }}\n"
+    assert model.tidy(OTHER) == OTHER
+
+
+def test_what_older_versions_kept_is_read_again() -> None:
+    kept = {"address": "192.0.2.1", "read_at": "2026-01-01T00:00:00Z", "places": {}}
+    with pytest.raises(ValidationError):
+        state.Found.model_validate(kept)
 
 
 def test_sites_by_version() -> None:
@@ -313,9 +416,12 @@ class Machine:
             return CommandResult(0, self.read(), "")
         if command == "CHANGE":
             return CommandResult(0, self.apply(), "")
-        if command == state.read_file_command(state.State(), f"{state.SITES}/old"):
-            data = base64.b64encode(self.files[f"{state.SITES}/old"].encode()).decode()
-            return CommandResult(0, data, "")
+        for path, text in self.files.items():
+            if command == state.read_file_command(state.State(), path):
+                return CommandResult(0, base64.b64encode(text.encode()).decode(), "")
+        if "@@text" in command:
+            data = base64.b64encode(b"<h1>Hello</h1>").decode()
+            return CommandResult(0, f"@@text\n{data}\n@@done\n", "")
         if "certbot certonly" in command:
             if "--dry-run" not in command:
                 self.certs[f"{model.CERTS}/web/fullchain.pem"] = (["web.example.com"], 89)
@@ -353,7 +459,7 @@ def machine(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> Machine:
 def _panel(client: TestClient, panel: str, **view: str) -> str:
     r = client.get(f"/dashboard/panels/nginx/{panel}", params=view)
     assert r.status_code == 200 and "could not be loaded" not in r.text, r.text
-    return r.text
+    return html.unescape(r.text)
 
 
 def _press(
@@ -390,13 +496,197 @@ def test_the_overview(client: TestClient, machine: Machine) -> None:
     page = _panel(client, "sites")
     assert "old.example.com" in page and "/var/www/old" in page and "Its own rules" in page
     assert "1.26.0" in _panel(client, "hosts")
-    assert "No access lists yet" in _panel(client, "access_lists")
-    for path in ("/plugins/nginx", "/plugins/nginx/pages/new", "/plugins/nginx/pages/new_list"):
+    assert "No components yet" in _panel(client, "components")
+    for path in (
+        "/plugins/nginx",
+        "/plugins/nginx/pages/new",
+        "/plugins/nginx/pages/new_component",
+    ):
         assert client.get(path).status_code == 200
-    # Of a site that Majakka did not make, only some things can change.
-    page = _panel(client, "site", host="t1", path=f"{state.SITES}/old")
-    assert "Majakka did not make this site" in page and "rules of their own" in page
-    assert not _press(client, "site", "delete", path=f"{state.SITES}/old")["ok"]
+
+
+OLD = f"{state.SITES}/old"
+NONE = {f"use_{kind}": "" for kind in KINDS}
+
+
+def _change(
+    client: TestClient, machine: Machine, panel: str, action: str, at: str = "", **given: str
+) -> dict[str, Any]:
+    """As with a page that was opened just now."""
+    path = given.pop("path", OLD)
+    now = {"path": path, "at": at, "sum": model.digest(machine.files[path].encode())}
+    return _press(client, panel, action, **now | given)
+
+
+def _defaults(fields: list[Any]) -> dict[str, str]:
+    """What a form sends if the user changes nothing."""
+    found = {}
+    for f in fields:
+        value = "" if f.default is None else f.default
+        found[f.name] = str(value).lower() if isinstance(value, bool) else str(value)
+    return found
+
+
+def test_servers_and_locations(client: TestClient, machine: Machine) -> None:
+    """Of a site that Majakka did not make."""
+    page = _panel(client, "structure", host="t1", path=OLD)
+    assert "old.example.com" in page and "/admin" in page and "80 default_server" in page
+    assert "Access: its own" in page and "Add a location" in page
+    page = _panel(client, "contents", host="t1", path=OLD)
+    assert "# by hand" in page and "allow 192.0.2.1;" in page
+    where = {"host": "t1", "path": OLD}
+    assert "Set one" in _panel(client, "server_settings", **where, at="0")
+    assert "2 rules" in _panel(client, "location", **where, at="0.0")
+    for panel in ("server", "location", "new_location"):
+        assert "no longer there" in _panel(client, panel, **where, at="7.1")
+
+    # Saving a form as it is changes nothing.
+    now, d = state.State(), edit.find(OTHER, "0")
+    assert entities.save_server(OTHER, "0", _defaults(entities.server_fields(d, now)), now) == OTHER
+    same = _defaults(entities.location_fields(edit.find(OTHER, "0.0")))
+    assert entities.save_location(OTHER, "0.0", same) == OTHER
+
+    given = {
+        "match": "^~",
+        "address": "/api/",
+        "does": "proxy",
+        "upstream": "http://192.0.2.9:81/v1",
+    }
+    done = _change(client, machine, "new_location", "add_location", "0", **given)
+    assert done["ok"] and "at=0.1" in done["href"] and "location=" in done["href"], done
+    new = "    location ^~ /api/ {\n        proxy_pass http://192.0.2.9:81/v1;\n    }\n}\n"
+    assert machine.files[OLD] == OTHER.removesuffix("}\n") + new
+    before = machine.files[OLD]
+    for wrong in ({"address": "api"}, {"upstream": "file:///etc"}, {"match": "x"}, {"does": "x"}):
+        assert not _change(client, machine, "location", "save_location", "0.1", **given | wrong)[
+            "ok"
+        ]
+    # A page from before the last change does nothing.
+    stale = given | {"path": OLD, "at": "0.1", "sum": model.digest(OTHER.encode())}
+    done = _press(client, "location", "save_location", **stale | {"does": "answer"})
+    assert "has changed since" in done["toast"]["message"] and machine.files[OLD] == before
+
+    given = {"address": "/api/", "does": "redirect", "to": "https://$host", "code": "302"}
+    assert _change(client, machine, "location", "save_location", "0.1", **given)["ok"]
+    assert "location /api/ {\n        return 302 https://$host;\n    }" in machine.files[OLD]
+    assert "proxy_pass" not in machine.files[OLD]
+    given = {"address": "/api/", "does": "static", "folder": "/etc", "missing": "404"}
+    assert not _change(client, machine, "location", "save_location", "0.1", **given)["ok"]
+    given |= {"folder": "/var/www/api", "folder_is": "alias"}
+    assert _change(client, machine, "location", "save_location", "0.1", **given)["ok"]
+    assert "alias /var/www/api/;" in machine.files[OLD]
+
+    given = {"domains": "old.example.com, www.example.com", "listen": "80 default_server, [::]:80"}
+    given |= {"root": "/var/www/old", "certificate": "", "does": ""}
+    assert not _change(
+        client, machine, "server", "save_server", "0", **given | {"listen": "443 ssl"}
+    )["ok"]
+    assert not _change(client, machine, "server", "save_server", "0", **given | {"domains": "a;b"})[
+        "ok"
+    ]
+    assert _change(client, machine, "server", "save_server", "0", **given)["ok"]
+    text = machine.files[OLD]
+    assert "listen [::]:80;" in text and "server_name old.example.com www.example.com;" in text
+
+    for name, value, ok in (
+        ("gzip", "on", True),
+        ("gzip", "off", True),
+        ("add_header", 'X-A "b c"', True),
+        ("add_header", "X-B b", True),
+        ("gzip", "on; load_module x", False),
+        ("error_log", "/etc/x", False),
+        ("include", "/etc/shadow", False),
+    ):
+        done = _change(
+            client, machine, "server_settings", "save_setting", "0", setting=name, value=value
+        )
+        assert done["ok"] is ok, done
+    text = machine.files[OLD]
+    assert text.count("gzip") == 1 and "gzip off;" in text
+    assert 'add_header X-A "b c";' in text and "add_header X-B b;" in text
+    number = next(n for n, d in enumerate(edit.find(text, "0").block) if d.name == "gzip")
+    assert _change(client, machine, "server_settings", "remove_setting", "0", number=str(number))[
+        "ok"
+    ]
+    assert "gzip" not in machine.files[OLD] and "# by hand" in machine.files[OLD]
+
+    assert not _change(client, machine, "structure", "remove_block", "0")["ok"]  # the only one
+    given = {"domains": "b.example.com", "listen": "80", "certificate": "", "does": "redirect"}
+    given |= {"to": "https://www.example.com", "code": "301", "keep_path": "true"}
+    done = _change(client, machine, "new_server", "add_server", **given)
+    assert done["ok"] and "at=1" in done["href"]
+    assert "return 301 https://www.example.com$request_uri;" in machine.files[OLD]
+    assert _change(client, machine, "structure", "remove_block", "1")["ok"]
+    assert _change(client, machine, "structure", "remove_block", "0.0")["ok"]
+    assert "/admin" not in machine.files[OLD] and "b.example.com" not in machine.files[OLD]
+
+
+def test_components(client: TestClient, machine: Machine) -> None:
+    """The same parts in any server and location."""
+    made = {
+        "redirect": {"to": "https://new.example.com", "code": "308", "keep_path": "true"},
+        "body_size": {"size": "50"},
+        "headers": {"hsts": "365", "nosniff": "true", "frames": "DENY", "referrer": ""},
+        "proxy": {"timeout": "300", "websockets": "true"},
+    }
+    for kind, given in made.items():
+        page = _panel(client, "new_component", host="t1", kind=kind)
+        assert 'data-action="save_component"' in page
+        done = _press(client, "new_component", "save_component", kind=kind, name="big", **given)
+        assert done["ok"], done
+        assert not _press(
+            client, "new_component", "save_component", kind=kind, name="big", **given
+        )["ok"]  # the name is taken, for this kind
+        assert "big" in _panel(client, "component", host="t1", kind=kind, component="big")
+    given = {"name": "office", "satisfy": "any", "sources": "192.0.2.0/24"}
+    assert _press(client, "new_component", "create_list", **given)["ok"]
+    body = f"{model.BASE}/body_size/big.conf"
+    assert "client_max_body_size 50m;" in machine.files[body]
+    assert "return 308 https://new.example.com$request_uri;" in str(machine.files)
+    for kind, wrong in (
+        ("redirect", {"to": "https://x;y", "code": "301"}),
+        ("redirect", {"to": "https://x", "code": "200"}),
+        ("body_size", {"size": "x"}),
+        ("headers", {"frames": "x"}),
+        ("headers", {}),
+        ("nothing", {}),
+    ):
+        done = _press(client, "new_component", "save_component", kind=kind, name="w", **wrong)
+        assert not done["ok"], done
+
+    # Chosen in a server and a location, in place of what they had of the same.
+    set_ = {"setting": "client_max_body_size", "value": "1m"}
+    assert _change(client, machine, "server_settings", "save_setting", "0", **set_)["ok"]
+    use = {"use_body_size": "big", "use_access": "office", "use_headers": "big"}
+    assert _change(client, machine, "server", "save_components", "0", **use)["ok"]
+    text = machine.files[OLD]
+    assert f"    include {body};{state.MARK}\n" in text and "client_max_body_size" not in text
+    assert _change(client, machine, "location", "save_components", "0.0", use_access="own")["ok"]
+    assert "allow 192.0.2.1;" in machine.files[OLD]
+    assert _change(
+        client, machine, "location", "save_components", "0.0", use_proxy="big", use_access=""
+    )["ok"]
+    location = edit.find(machine.files[OLD], "0.0")
+    assert state.included(location) == {"proxy": "big"} and "allow" not in str(location)
+    page = _panel(client, "structure", host="t1", path=OLD)
+    assert "Size: big" in page and "Access: office" in page and "Proxy: big" in page
+    done = _change(client, machine, "server", "save_components", "0", use_body_size="gone")
+    assert not done["ok"]
+
+    # One change counts for all, and what is used stays.
+    page = _panel(client, "components")
+    assert "Up to 50 MB" in page and "192.0.2.0/24" in page and "Redirect" in page
+    assert "Up to 50 MB" not in _panel(client, "components", only="redirect")
+    here = {"kind": "body_size", "component": "big"}
+    done = _press(client, "component", "save_component", **here, size="0")
+    assert "counts for 1 site" in done["toast"]["message"]
+    assert "client_max_body_size 0;" in machine.files[body]
+    done = _press(client, "component", "delete_component", **here)
+    assert "old uses this" in done["toast"]["message"]
+    assert _change(client, machine, "server", "save_components", "0", **NONE)["ok"]
+    assert "include" not in edit.find(machine.files[OLD], "0").block.__repr__().split("location")[0]
+    assert _press(client, "component", "delete_component", **here)["ok"]
+    assert body not in machine.files
 
 
 def test_a_site_from_start_to_end(client: TestClient, machine: Machine) -> None:
@@ -427,25 +717,26 @@ def test_a_site_from_start_to_end(client: TestClient, machine: Machine) -> None:
     assert _press(client, "files", "rename", **where, selected="css", new_name="styles")["ok"]
     assert _press(client, "files", "make_folder", **where, name="new")["ok"]
 
-    # A change by hand is not overwritten without asking.
-    machine.files[WEB] += "# mine\n"
-    edit = NEW | {"path": WEB, "kind": "proxy", "upstream": "http://192.0.2.10:8080"}
-    assert "has changed meanwhile" in _press(client, "site", "save", **edit)["toast"]["message"]
-    assert "Overwrite" in _press(client, "site", "save", **edit)["ask"]["text"]
-    assert machine.files[WEB].endswith("# mine\n")
-    assert _press(client, "site", "save", **edit, confirmed="true")["ok"]
-    assert "proxy_pass http://192.0.2.10:8080;" in machine.files[WEB]
+    page = _panel(client, "file", host="t1", path=WEB, root="/var/www/web", file="index.html")
+    assert "<h1>Hello</h1>" in page
+    page = _panel(client, "file", host="t1", path=WEB, root="/var/www/web", file=".env")
+    assert "Hidden files can have secrets" in page and "Hello" not in page
 
+    machine.files[WEB] += "# mine\n"
+    given = {"address": "/", "does": "proxy", "upstream": "http://192.0.2.10:8080"}
     machine.refuses = 'host not found in upstream "x"'
-    said = _press(client, "site", "save", **edit)["toast"]["message"]
+    done = _change(client, machine, "location", "save_location", "0.1", path=WEB, **given)
+    said = done["toast"]["message"]
     assert "nothing was changed" in said and "host not found" in said
     machine.refuses = ""
+    assert _change(client, machine, "location", "save_location", "0.1", path=WEB, **given)["ok"]
+    assert "proxy_pass http://192.0.2.10:8080;" in machine.files[WEB]
+    assert "try_files" not in machine.files[WEB] and machine.files[WEB].endswith("# mine\n")
 
     assert _press(client, "sites", "disable", path=WEB)["ok"]
     assert f"{state.ENABLED}/web.conf" not in machine.links
     assert _press(client, "sites", "enable", path=WEB)["ok"]
-    assert _press(client, "site", "delete", path=WEB)["ask"]["options"] == []  # a proxy
-    assert _press(client, "site", "delete", path=WEB, confirmed="true")["ok"]
+    assert _press(client, "structure", "delete", path=WEB, confirmed="true")["ok"]
     assert WEB not in machine.files and f"{state.ENABLED}/web.conf" not in machine.links
 
 
@@ -453,19 +744,21 @@ def test_deleting_a_site_keeps_files_that_another_one_has(
     client: TestClient, machine: Machine
 ) -> None:
     _press(client, "new", "save", **NEW, root="/var/www/web")
-    assert len(_press(client, "site", "delete", path=WEB)["ask"]["options"]) == 1
+    assert len(_press(client, "structure", "delete", path=WEB)["ask"]["options"]) == 1
     _press(client, "new", "save", **NEW | {"name": "in", "domains": "in"}, root="/var/www/web/in")
-    assert _press(client, "site", "delete", path=WEB)["ask"]["options"] == []
-    done = _press(client, "site", "delete", path=WEB, confirmed="true", with_files="true")
+    assert _press(client, "structure", "delete", path=WEB)["ask"]["options"] == []
+    done = _press(client, "structure", "delete", path=WEB, confirmed="true", with_files="true")
     assert done["ok"] and not any("rm -rf" in c for c, _ in machine.ran)
 
 
 def test_access_lists(client: TestClient, machine: Machine) -> None:
     login = {"username": "anna", "password": "correct-horse"}
     given = {"name": "office", "satisfy": "any", "sources": "192.0.2.0/24"} | login
-    assert not _press(client, "new_list", "create_list", **given | {"sources": "0.0.0.0/0"})["ok"]
-    assert not _press(client, "new_list", "create_list", name="x", satisfy="any")["ok"]
-    assert _press(client, "new_list", "create_list", **given)["ok"]
+    assert not _press(client, "new_component", "create_list", **given | {"sources": "0.0.0.0/0"})[
+        "ok"
+    ]
+    assert not _press(client, "new_component", "create_list", name="x", satisfy="any")["ok"]
+    assert _press(client, "new_component", "create_list", **given)["ok"]
     path = model.access_file("office")
     assert "satisfy any;" in machine.files[path] and "allow 192.0.2.0/24;" in machine.files[path]
     assert machine.users[model.users_file("office")] == {"anna": "correct-horse"}
@@ -487,14 +780,11 @@ def test_access_lists(client: TestClient, machine: Machine) -> None:
     assert "192.0.2.0" not in machine.files[path]
     assert list(machine.users[model.users_file("office")]) == ["bob"]
 
-    old = f"{state.SITES}/old"
-    assert _press(client, "site", "attach", path=old, access="office")["ok"]
-    assert "include " + path in machine.files[old] and "# by hand" in machine.files[old]
-    assert (
-        "old uses this list" in _press(client, "access", "delete_list", **here)["toast"]["message"]
-    )
-    assert _press(client, "site", "attach", path=old, access="")["ok"]
-    assert machine.files[old] == OTHER
+    assert _change(client, machine, "server", "save_components", "0", use_access="office")["ok"]
+    assert "include " + path in machine.files[OLD] and "# by hand" in machine.files[OLD]
+    assert "old uses this" in _press(client, "access", "delete_list", **here)["toast"]["message"]
+    assert _change(client, machine, "server", "save_components", "0", **NONE)["ok"]
+    assert machine.files[OLD] == OTHER
     assert _press(client, "access", "delete_list", **here)["ok"]
     assert path not in machine.files and not machine.users
 
@@ -509,30 +799,35 @@ def test_certificates(client: TestClient, machine: Machine) -> None:
     [host] = plugin.ctx.hosts()
     _press(client, "new", "save", **NEW)
 
-    def why() -> str:
+    def why(at: str = "0") -> str:
         call(plugin.run_action, "list", host, {})
-        return _panel(client, "https", host="t1", path=WEB)
+        return _panel(client, "https", host="t1", path=WEB, at=at)
 
     assert "Install the package certbot" in why()
     machine.certbot = True
     assert "agree to the terms" in why()
     call(plugin.ctx.save_settings, {"email": "admin@example.com", "agreed": True})
     assert "Get a certificate" in why()
-    test = call(plugin.run_action, "certificate", host, {"path": WEB, "dry_run": True})
+    given = {"path": WEB, "at": "0"}
+    test = call(plugin.run_action, "certificate", host, given | {"dry_run": True})
     assert test.ok and "listen 443" not in machine.files[WEB]
-    done = call(plugin.run_action, "certificate", host, {"path": WEB})
+    done = call(plugin.run_action, "certificate", host, given)
     assert done.ok, done
-    assert f"ssl_certificate {model.CERTS}/web/fullchain.pem;" in machine.files[WEB]
-    assert "return 301 https://$host$request_uri;" in machine.files[WEB]
+    text = machine.files[WEB]
+    assert f"ssl_certificate {model.CERTS}/web/fullchain.pem;" in text and "listen 443 ssl" in text
+    assert "return 301 https://$host$request_uri;" in text
     assert "89 days" in _panel(client, "certificates")
+    assert "Get a certificate" in why("1")
+    # One of another site gets there too, by way of a location for certbot.
+    assert "acme-challenge" not in machine.files[OLD]
+    done = call(plugin.run_action, "certificate", host, {"path": OLD, "at": "0", "dry_run": True})
+    assert done.ok and "acme-challenge" in machine.files[OLD]
     machine.certs[f"{model.CERTS}/web/fullchain.pem"] = (["web.example.com"], 5)
     call(plugin.run_action, "list", host, {})
     assert call(plugin.widget_value, "expiring").value == 1
-    assert "listen 443 ssl" in machine.files[WEB]
     # Not for a name that Let's Encrypt cannot see.
-    edit = NEW | {"path": WEB, "domains": "web.example.lan", "certificate": "web"}
-    assert _press(client, "site", "save", **edit)["ok"]
-    assert "cannot check web.example.lan" in _panel(client, "https", host="t1", path=WEB)
+    machine.files[WEB] = text.replace("web.example.com", "web.example.lan")
+    assert "cannot check web.example.lan" in why("1")
 
 
 def test_readers_only_look(reader_client: TestClient) -> None:
@@ -649,7 +944,7 @@ def test_the_gateway_of_docker_in_a_list() -> None:
 def test_a_list_is_not_passed_by_another_site(client: TestClient, machine: Machine) -> None:
     """If a site without the list shows the same files, the list would keep no one out."""
     given = {"name": "office", "satisfy": "any", "sources": "192.0.2.0/24"}
-    assert _press(client, "new_list", "create_list", **given)["ok"]
+    assert _press(client, "new_component", "create_list", **given)["ok"]
     inside = NEW | {"root": "/var/www/old/secret", "access": "office"}
     said = _press(client, "new", "save", **inside)["toast"]["message"]
     assert "The site old has the files in /var/www/old too" in said

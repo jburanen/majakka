@@ -14,11 +14,14 @@ import shlex
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Literal
+from itertools import product
+from typing import Any, Literal
 
 from cryptography import x509
 from pydantic import BaseModel, Field
 
+from .components import ACCESS as ACCESS_KIND
+from .components import KINDS
 from .conf import ConfError, Directive, parse, servers
 from .container import Container, Spot, find_command, parse_about
 from .model import (
@@ -29,10 +32,9 @@ from .model import (
     HTML,
     WWW,
     Access,
-    Site,
-    access_file,
     check_root,
     digest,
+    is_made,
     read_spec,
     users_file,
 )
@@ -48,8 +50,10 @@ OFF = ".disabled"  # after the name of a file in conf.d that nginx is not to loa
 MAX_FILE = 262_144
 _PATHS = "PATH=$PATH:/usr/sbin:/sbin:/usr/local/sbin; export PATH LC_ALL=C; "
 _BASES = (BASE, CONF_D_BASE)
-_INCLUDE = re.compile(rf"(?:{'|'.join(re.escape(b) for b in _BASES)})/access/([a-z0-9._-]+)\.conf")
-_MARK = "  # from Majakka"
+_INCLUDE = re.compile(
+    rf"(?:{'|'.join(re.escape(b) for b in _BASES)})/({'|'.join(KINDS)})/([a-z0-9._-]+)\.conf"
+)
+MARK = "  # from Majakka"
 LETSENCRYPT = "/etc/letsencrypt"
 
 # Is there an nginx of the host itself? One in a container is another matter.
@@ -62,7 +66,7 @@ _UP = (
 def _look(folders: tuple[str, ...], links: str) -> str:
     """The sites, access lists and usernames. Files are in base64, so that nothing in them can look
     like the next section."""
-    lists = " ".join(f"{b}/access/*.conf" for b in folders)
+    lists = " ".join(f"{b}/{k}/*.conf" for b in folders for k in KINDS)
     users = " ".join(f"{b}/access/*.htpasswd" for b in folders)
     return (
         "echo @@version; nginx -v 2>&1; echo @@test; nginx -t 2>&1 | tail -n 20; "
@@ -120,6 +124,9 @@ class Server(BaseModel):
     upstream: str = ""  # without a password that may be in it
     certificate: str = ""  # its file
     redirect: str = ""
+    access: str = ""  # the access list that it includes
+    # Where it and its locations have files, and the access list there.
+    files: list[tuple[str, str]] = Field(default_factory=list)
 
 
 class SiteFile(BaseModel):
@@ -131,18 +138,18 @@ class SiteFile(BaseModel):
     can_toggle: bool = False
     links: list[str] = Field(default_factory=list)  # in sites-enabled, that load it
     servers: list[Server] = Field(default_factory=list)
-    access: list[str] = Field(default_factory=list)  # the access lists that it includes
-    # Of someone else's file: some of its locations have rules of their own, which win.
-    own_rules: bool = False
-    spec: Site | None = None
-    edited: bool = False  # from Majakka, but changed by hand since
+    access: list[str] = Field(default_factory=list)  # the access lists of its servers
+    uses: list[str] = Field(default_factory=list)  # every component in it, as "access/office"
+    own_rules: bool = False  # some of its servers or locations have rules that are no component
+    made: bool = False  # by Majakka
     problem: str = ""
     roots: list[str] = Field(default_factory=list)  # the folders whose files Majakka may manage
     only_inside: bool = False  # of a container, and not on the host: Majakka cannot change it
 
     @property
     def name(self) -> str:
-        return self.spec.name if self.spec else self.path.rsplit("/", 1)[1].removesuffix(OFF)
+        name = self.path.rsplit("/", 1)[1].removesuffix(OFF)
+        return name.removesuffix(".conf") or name
 
     @property
     def domains(self) -> list[str]:
@@ -154,6 +161,16 @@ class AccessFile(BaseModel):
     sum: str
     spec: Access
     users: list[str] = Field(default_factory=list)
+    edited: bool = False
+
+
+class Component(BaseModel):
+    """Of any kind but an access list, which has users too."""
+
+    kind: str
+    name: str
+    sum: str
+    spec: dict[str, Any]
     edited: bool = False
 
 
@@ -188,6 +205,7 @@ class State(BaseModel):
     base: str = BASE  # where the access lists are; empty: nowhere, as no folder is on the host
     sites: list[SiteFile] = Field(default_factory=list)
     access: list[AccessFile] = Field(default_factory=list)
+    components: list[Component] = Field(default_factory=list)
     certificates: list[Certificate] = Field(default_factory=list)
 
     @property
@@ -243,13 +261,23 @@ class State(BaseModel):
     def list_(self, name: str) -> AccessFile | None:
         return next((a for a in self.access if a.spec.name == name), None)
 
-    def uses(self, name: str) -> list[SiteFile]:
-        return [s for s in self.sites if name in s.access]
+    def component(self, kind: str, name: str) -> Component | None:
+        return next((c for c in self.components if (c.kind, c.name) == (kind, name)), None)
+
+    def names(self, kind: str) -> list[str]:
+        if kind == ACCESS_KIND:
+            return [a.spec.name for a in self.access]
+        return [c.name for c in self.components if c.kind == kind]
+
+    def uses(self, name: str, kind: str = ACCESS_KIND) -> list[SiteFile]:
+        return [s for s in self.sites if f"{kind}/{name}" in s.uses]
 
 
 class Found(BaseModel):
     """Every nginx of a host."""
 
+    # Raise it when what is read changes: what an older version kept lacks that, and is read again.
+    form: Literal[2]
     address: str  # of the host this was read from
     read_at: datetime
     places: dict[str, State]  # by the name of the container; empty: the host itself
@@ -296,6 +324,22 @@ def _locations(server: Directive) -> Iterable[Directive]:
             yield from _locations(d)
 
 
+def included(block: Directive) -> dict[str, str]:
+    """The components of a server or location: their names by kind."""
+    found = [_INCLUDE.fullmatch(d.args[0]) for d in block.all("include") if d.args]
+    return {m[1]: m[2] for m in found if m}
+
+
+def _files(block: Directive, root: str, access: str) -> Iterable[tuple[str, str]]:
+    root = block.first("alias") or block.first("root") or root
+    access = included(block).get(ACCESS_KIND) or access
+    if root and not block.first("proxy_pass"):
+        yield root, access
+    for d in block.block:
+        if d.name == "location" and d.body >= 0 and d.args[-1:] != [ACME_PATH]:
+            yield from _files(d, root, access)
+
+
 def _server(d: Directive) -> Server:
     front = next((x for x in d.all("location") if x.args == ["/"]), None)
     root = d.first("root") or (front.first("root") if front else "")
@@ -311,17 +355,20 @@ def _server(d: Directive) -> Server:
         upstream=re.sub(r"//[^/@]*@", "//", upstream),
         certificate=d.first("ssl_certificate"),
         redirect=redirect,
+        access=included(d).get(ACCESS_KIND, ""),
+        files=list(dict.fromkeys(_files(d, "", ""))),
     )
 
 
 _REDIRECTS = {"301", "302", "303", "307", "308"}
 _RULES = {"allow", "deny", "satisfy", "auth_basic", "auth_request"}
+ACME_PATH = "/.well-known/acme-challenge/"
 
 
-def _site(path: str, data: bytes, links: dict[str, str]) -> SiteFile | None:
+def read_site(path: str, data: bytes, links: dict[str, str]) -> SiteFile | None:
     """None for a file without sites."""
     text = data.decode("utf-8", "replace")
-    site = SiteFile(path=path, sum=digest(data))
+    site = SiteFile(path=path, sum=digest(data), made=is_made(text))
     if path.startswith(f"{SITES}/"):
         site.links = [link for link, to in links.items() if to == path]
         site.enabled, site.can_toggle = bool(site.links), True
@@ -337,13 +384,12 @@ def _site(path: str, data: bytes, links: dict[str, str]) -> SiteFile | None:
     if not blocks:
         return None
     site.servers = [_server(b) for b in blocks]
-    included = [_INCLUDE.fullmatch(d.args[0]) for b in blocks for d in b.all("include") if d.args]
-    site.access = list(dict.fromkeys(m[1] for m in included if m))
-    site.spec, site.edited = read_spec(Site, text)
-    if site.spec is None:
-        site.own_rules = any(
-            d.name in _RULES for b in blocks for at in _locations(b) for d in at.block
-        )
+    every = [x for b in blocks for x in (b, *_locations(b))]
+    site.uses = sorted({f"{k}/{n}" for x in every for k, n in included(x).items()})
+    site.access = list(dict.fromkeys(s.access for s in site.servers if s.access))
+    site.own_rules = any(
+        d.name in _RULES for x in every if x.args[-1:] != [ACME_PATH] for d in x.block
+    )
     return site
 
 
@@ -371,7 +417,7 @@ def parse_host(output: str, address: str, now: datetime) -> Found:
         spot = state.on_host(LETSENCRYPT)
         state.certbot = certbot and spot is not None and spot.path == LETSENCRYPT
         state.renews = renews
-    return Found(address=address, read_at=now, places=places)
+    return Found(form=2, address=address, read_at=now, places=places)
 
 
 def _in_container(container: Container, output: str) -> State:
@@ -416,6 +462,45 @@ def _reach(state: State, site: SiteFile) -> None:
             site.roots.append(root)
 
 
+def reread(state: State, old: SiteFile, text: str) -> SiteFile:
+    """What the site is with this text in its file."""
+    links = {link: old.path for link in old.links}
+    site = read_site(old.path, text.encode(), links) or SiteFile(
+        path=old.path, sum=digest(text.encode()), enabled=old.enabled, can_toggle=old.can_toggle
+    )
+    _reach(state, site)
+    return site
+
+
+def conflicts(state: State, site: SiteFile) -> list[str]:
+    """What this site and the others that are on cannot both have."""
+    found = []
+    for other in state.sites if site.enabled else []:
+        if other.path == site.path or not other.enabled:
+            continue
+        for a, b in product(site.servers, other.servers):
+            ports = {port_of(x) for x in b.listens or ["80"]}
+            if ports & {port_of(x) for x in a.listens or ["80"]}:
+                both = [n for n in a.names if n in b.names and n not in ("", "_")]
+                # nginx would ignore one of the two.
+                found += [f"The site {other.name} has {n} already." for n in both]
+            for (mine, list_), (root, its) in product(a.files, b.files):
+                x, y = f"{mine.rstrip('/')}/", f"{root.rstrip('/')}/"
+                if list_ != its and (x.startswith(y) or y.startswith(x)):
+                    found.append(
+                        f"The site {other.name} has the files in {root} too, and lets others in "
+                        "than this one. Use a folder apart from it, or the same access list for "
+                        "both."
+                    )
+    return list(dict.fromkeys(found))
+
+
+def port_of(listen: str) -> str:
+    first = listen.split()[0] if listen.split() else "80"
+    last = first.rsplit(":", 1)[-1]
+    return last if last.isdecimal() else "80"
+
+
 def parse_state(output: str, container: Container | None = None) -> State:
     """Raises ValueError if the answer is not complete."""
     sections = _sections(output)
@@ -455,22 +540,35 @@ def parse_state(output: str, container: Container | None = None) -> State:
                 data = base64.b64decode("".join(lines), validate=True)
             except binascii.Error as exc:
                 raise ValueError("The answer of the host is damaged.") from exc
-            if base := next((b for b in _BASES if about.startswith(f"{b}/access/")), ""):
-                state.base = base
-                spec, edited = read_spec(Access, data.decode("utf-8", "replace"))
-                if spec:
-                    state.access.append(AccessFile(sum=digest(data), spec=spec, edited=edited))
+            if own := _INCLUDE.fullmatch(about):
+                state.base = about.removesuffix(f"/{own[1]}/{own[2]}.conf")
+                _component(state, own[1], own[2], data)
                 continue
             if about == MAIN:
                 _read_user(state, data.decode("utf-8", "replace"))
-            if site := _site(about, data, links):
+            if site := read_site(about, data, links):
                 _reach(state, site)
                 state.sites.append(site)
-    if not state.access:
+    if not state.access and not state.components:
         state.base = next((b for b in _BASES if state.on_host(f"{b}/x")), "")
     for a in state.access:
         a.users = users.get(users_file(a.spec.name, state.base), [])
     return state
+
+
+def _component(state: State, kind: str, name: str, data: bytes) -> None:
+    text, model = data.decode("utf-8", "replace"), KINDS[kind].spec
+    if model is None:
+        access, edited = read_spec(Access, text)
+        if access:
+            state.access.append(AccessFile(sum=digest(data), spec=access, edited=edited))
+        return
+    spec, edited = read_spec(model, text)
+    if spec:
+        item = Component(
+            kind=kind, name=name, sum=digest(data), spec=spec.model_dump(), edited=edited
+        )
+        state.components.append(item)
 
 
 def _read_user(state: State, text: str) -> None:
@@ -480,33 +578,6 @@ def _read_user(state: State, text: str) -> None:
         return
     if given and all(re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]*", x) for x in given):
         state.user, state.group = given[0], given[1] if len(given) > 1 else ""
-
-
-# ---------------------------------------------------------------- the list of a site not from here
-def set_access(text: str, name: str, base: str = BASE) -> str:
-    """The same file, in which every server that does more than redirect includes this access list,
-    or none if ``name`` is empty. Raises ConfError."""
-    changes: list[tuple[int, int, str]] = []
-    for block in servers(parse(text)):
-        for d in block.all("include"):
-            if d.args and _INCLUDE.fullmatch(d.args[0]):
-                start = text.rfind("\n", 0, d.start) + 1
-                end = text.find("\n", d.end)
-                end = len(text) if end < 0 else end + 1
-                alone = not text[start : d.start].strip() and text[d.end : end].strip() in (
-                    "",
-                    _MARK.strip(),
-                )
-                changes.append((start, end, "") if alone else (d.start, d.end, ""))
-        if name and not _server(block).redirect:
-            line = f"\n    include {access_file(name, base)};{_MARK}\n"
-            rest = text[block.body :]
-            after = len(rest) - len(rest.lstrip(" \t"))
-            skip = after + 1 if rest[after : after + 1] == "\n" else 0
-            changes.append((block.body, block.body + skip, line))
-    for start, end, new in sorted(changes, reverse=True):
-        text = text[:start] + new + text[end:]
-    return text
 
 
 # ---------------------------------------------------------------- changing
@@ -618,7 +689,7 @@ def change_command(state: State, changes: list[Change], folder: str = "") -> tup
     if folder:
         new = q(at(folder))
         made = f"if [ ! -e {new} ]; then mkdir -p {new} || undo; fi; "
-    own = [state.base, f"{state.base}/access"] if state.base else []
+    own = [state.base, *(f"{state.base}/{k}" for k in KINDS)] if state.base else []
     own += [state.acme] if box and state.base else [] if box else ["/var/lib/majakka", ACME]
     # Not in the folders of nginx: a file for a moment there could be loaded.
     ready = " ".join(q(at(x)) for x in own)

@@ -26,10 +26,11 @@ HTML = "/usr/share/nginx/html"  # of the image of nginx
 CERTS = "/etc/letsencrypt/live"
 HEAD = "# Managed by Majakka. Change it there: a change by hand is overwritten."
 _SPEC, _SUM = "# majakka: ", "# majakka-sum: "
+MADE = "# Made by Majakka. Changes by hand are fine: Majakka keeps them."  # a site
 
 NAME = re.compile(r"[a-z0-9](?:[a-z0-9._-]{0,62}[a-z0-9])?")
 _LABEL = r"[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?"
-_DOMAIN = re.compile(rf"(?:\*\.)?{_LABEL}(?:\.{_LABEL})*")
+DOMAIN = re.compile(rf"(?:\*\.)?{_LABEL}(?:\.{_LABEL})*")
 _USER = re.compile(r"[A-Za-z0-9][A-Za-z0-9._@-]{0,63}")
 _PATH = re.compile(r"/[A-Za-z0-9._/@+-]{1,250}")
 # Where no site has its files: what is there is of the system, or secret.
@@ -95,7 +96,7 @@ def check_domains(value: str) -> list[str]:
     if len(found) > MAX_DOMAINS:
         raise ValueError(f"At most {MAX_DOMAINS} domains.")
     for d in found:
-        if len(d) > 253 or not _DOMAIN.fullmatch(d):
+        if len(d) > 253 or not DOMAIN.fullmatch(d):
             raise ValueError(f"{d[:80]!r} is not a domain, such as www.example.com.")
     return found
 
@@ -136,7 +137,7 @@ def check_upstream(value: str) -> str:
         address = ipaddress.ip_address(host)
         shown = f"[{address}]" if address.version == 6 else str(address)
     except ValueError:
-        if not _DOMAIN.fullmatch(host) or host.startswith("*"):
+        if not DOMAIN.fullmatch(host) or host.startswith("*"):
             raise ValueError("Forward to: enter an address or a name.") from None
         shown = host
     return f"{parts.scheme}://{shown}" + (f":{port}" if port else "")
@@ -234,7 +235,7 @@ def check_site(
 
 
 # ---------------------------------------------------------------- the files
-def _file(spec: BaseModel, body: str) -> str:
+def component_text(spec: BaseModel, body: str) -> str:
     said = json.dumps(spec.model_dump(), separators=(",", ":"), ensure_ascii=True)
     rest = f"{_SPEC}{said}\n\n{body}"
     return f"{HEAD}\n{_SUM}{hashlib.sha256(rest.encode()).hexdigest()}\n{rest}"
@@ -254,8 +255,12 @@ def read_spec[T: BaseModel](kind: type[T], text: str) -> tuple[T | None, bool]:
     return spec, hashlib.sha256(rest.encode()).hexdigest() != lines[1].removeprefix(_SUM)
 
 
+def component_file(kind: str, name: str, base: str = BASE) -> str:
+    return f"{base}/{kind}/{name}.conf"
+
+
 def access_file(name: str, base: str = BASE) -> str:
-    return f"{base}/access/{name}.conf"
+    return component_file("access", name, base)
 
 
 def users_file(name: str, base: str = BASE) -> str:
@@ -278,10 +283,10 @@ def render_access(access: Access, users: bool, base: str = BASE) -> str:
             'auth_basic "Restricted";',
             f"auth_basic_user_file {users_file(access.name, base)};",
         ]
-    return _file(access, "\n".join(lines) + "\n")
+    return component_text(access, "\n".join(lines) + "\n")
 
 
-def _listen(site: Site, host: Host, tls: bool) -> list[str]:
+def listen_lines(site: Site, host: Host, tls: bool) -> list[str]:
     port = site.https_port if tls else site.port
     old = tls and host.version < (1, 25, 1)
     extra = (" ssl" if tls else "") + (" http2" if old else "")
@@ -293,7 +298,7 @@ def _listen(site: Site, host: Host, tls: bool) -> list[str]:
     return lines
 
 
-def _acme(host: Host) -> list[str]:
+def acme_lines(host: Host) -> list[str]:
     """For everyone, whatever the access list says: Let's Encrypt comes from anywhere."""
     return [
         "location ^~ /.well-known/acme-challenge/ {",
@@ -351,14 +356,14 @@ def render_site(site: Site, host: Host) -> str:
     if site.certificate:
         folder = f"{CERTS}/{site.certificate}"
         tls = [
-            *_listen(site, host, tls=True),
+            *listen_lines(site, host, tls=True),
             names,
             f"ssl_certificate {folder}/fullchain.pem;",
             f"ssl_certificate_key {folder}/privkey.pem;",
             "ssl_protocols TLSv1.2 TLSv1.3;",
         ]
         blocks.append([*tls, *_contents(site, host)])
-    plain = [*_listen(site, host, tls=False), names, *_acme(host)]
+    plain = [*listen_lines(site, host, tls=False), names, *acme_lines(host)]
     if site.certificate and site.redirect:
         outside = host.ports.get(site.https_port, site.https_port)
         port = "" if outside == 443 else f":{outside}"
@@ -369,7 +374,20 @@ def render_site(site: Site, host: Host) -> str:
     body = "\n".join(
         "server {\n" + "".join(f"    {line}\n" for line in block) + "}\n" for block in blocks
     )
-    return _file(site, body)
+    return f"{MADE}\n\n{body}"
+
+
+def is_made(text: str) -> bool:
+    return text.startswith((MADE, HEAD))
+
+
+def tidy(text: str) -> str:
+    """Majakka 0.3.18 and 0.3.19 wrote what a site was made from at its top. The file itself says
+    that now."""
+    lines = text.split("\n", 3)
+    if len(lines) == 4 and lines[0] == HEAD and lines[1].startswith(_SUM):
+        return f"{MADE}\n{lines[3]}"
+    return text
 
 
 def digest(data: bytes) -> str:

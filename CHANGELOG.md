@@ -10,6 +10,16 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.3.20] - 2026-12-27
+
+- **[modular:nginx]** The page of a site shows its **servers and locations**, also those of a site that Majakka did not
+  make, and the text of its configuration file with secrets hidden. Add, change and delete each with a form. A form changes
+  only its own lines, and does nothing if the file changed since the page was opened.
+- **[modular:nginx]** **Components** are parts that any server or location can use: access lists, redirects, body sizes,
+  response headers and proxy settings. A change to one counts wherever it is used.
+- **[modular:nginx]** Read the text files of a static site, and get a certificate for any server, also in sites from
+  elsewhere. Any site can be deleted.
+
 ## [0.3.19] - 2026-12-27
 
 - **[modular:nginx]** nginx **in a container** is managed too, on any host with Docker that Majakka reaches over SSH.

@@ -145,7 +145,7 @@ def test_from_the_pages(
     now = look()
     assert now.version and now.www
     done = press(
-        "new_list",
+        "new_component",
         "create_list",
         name="office",
         satisfy="any",
@@ -177,14 +177,16 @@ def test_from_the_pages(
     works(at)
     page = client.get("/dashboard/panels/nginx/files", params={"host": here} | where).text
     assert "index.html" in page
-    for panel in ("hosts", "sites", "access_lists"):
+    for panel in ("hosts", "sites", "components"):
         assert "majakka-test-web" in client.get(f"/dashboard/panels/nginx/{panel}").text
 
     # Refused: all goes back.
     listing = f"find {DIR} -type f | sort | xargs sha256sum"
     before = sh(listing)
-    edit = {"path": path, "kind": "proxy", "domains": "w.example.com", "port": str(port)}
-    done = press("site", "save", **edit, upstream="http://not-there.invalid")
+    text = sh(state.read_file_command(now, path)).strip()
+    sum_ = model.digest(base64.b64decode(text))
+    given = {"address": "/new/", "does": "proxy", "upstream": "http://not-there.invalid"}
+    done = press("new_location", "add_location", path=path, at="0", sum=sum_, **given)
     assert not done["ok"] and "host not found" in str(done) and sh(listing) == before
     works(at)
 
@@ -206,7 +208,7 @@ def test_from_the_pages(
     assert visit(f"{at}:{port}", "w.example.com")[1] != "from a container"
     assert press("sites", "enable", path=path + state.OFF)["ok"]
     assert call(plugin.run_action, "reload", host, {"container": "majakka-test-web"}).ok
-    done = press("site", "delete", path=path, confirmed="true", with_files="true")
+    done = press("structure", "delete", path=path, confirmed="true", with_files="true")
     assert done["ok"], done
     assert look().site(path) is None and sh(f"ls {DIR}/html/web 2>/dev/null") == ""
 

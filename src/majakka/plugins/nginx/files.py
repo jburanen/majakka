@@ -24,6 +24,7 @@ from .container import Spot
 MAX_UNPACKED = 500_000_000  # bytes, of all files of an upload
 MAX_FILES = 20_000
 MAX_LISTED = 5000
+MAX_SHOWN = 256_000  # bytes, of a file that is shown
 _ARCHIVES = (".zip", ".tar", ".tar.gz", ".tgz", ".tar.bz2", ".tbz2", ".tar.xz", ".txz")
 _JUNK = ("__MACOSX", ".DS_Store", "Thumbs.db", "desktop.ini")
 
@@ -208,6 +209,31 @@ def list_command(root: str | Spot, folder: str) -> str:
         "! -name '.majakka-*' -printf '%y\\t%s\\t%T@\\t%f\\0' "
         f"| head -z -n {MAX_LISTED + 1} | base64 | tr -d '\\n'; echo; echo @@done"
     )
+
+
+def read_command(root: str | Spot, folder: str, name: str) -> str:
+    """One file, if it is not a link."""
+    file = shlex.quote(f"./{name}")
+    return (
+        f"{_enter(root, folder)}[ -f {file} ] && [ ! -L {file} ] || {{ echo @@gone; exit 0; }}; "
+        f"echo @@text; head -c {MAX_SHOWN + 1} -- {file} | base64 | tr -d '\\n'; echo; echo @@done"
+    )
+
+
+def parse_text(output: str) -> str:
+    """Raises ValueError with a message for the user."""
+    if "@@done" not in output or "@@gone" in output or "@@replaced" in output:
+        raise ValueError("This file is no longer there, or cannot be read.")
+    data = base64.b64decode(output.partition("@@text\n")[2].partition("\n@@done")[0])
+    if len(data) > MAX_SHOWN:
+        raise ValueError(f"This file is larger than {MAX_SHOWN // 1000} KB, so it is not shown.")
+    try:
+        text = data.decode()
+    except UnicodeDecodeError:
+        text = "\0"
+    if "\0" in text:
+        raise ValueError("This file is not text, such as a picture.")
+    return text
 
 
 def parse_list(output: str) -> list[Entry] | None:

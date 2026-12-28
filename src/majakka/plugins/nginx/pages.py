@@ -26,13 +26,14 @@ from majakka.core.plugins import (
     utc_text,
 )
 
+from .components import ACCESS, KINDS
 from .files import Entry
-from .state import AccessFile, Certificate, Server, SiteFile, State
+from .state import AccessFile, Certificate, Component, Server, SiteFile, State, port_of
 from .state import Found as Everything
 
 HOME = "/plugins/nginx"
 SOON = timedelta(days=21)  # certbot renews 30 days before the end, so it did not work by then
-KINDS = {"static": "Files on this host", "proxy": "Another server (reverse proxy)"}
+VISITORS = {"static": "Files on this host", "proxy": "Another server (reverse proxy)"}
 SATISFY = {
     "any": "Any: from one of the addresses, or with a password",
     "all": "All: from one of the addresses, and with a password",
@@ -85,6 +86,10 @@ def site_href(host: Place, site: SiteFile) -> str:
 def files_href(host: Place, site: SiteFile, root: str = "", folder: str = "") -> str:
     more = {k: v for k, v in (("root", root), ("folder", folder)) if v}
     return href("files", host, site=site.name, path=site.path, **more)
+
+
+def file_href(host: Place, site: SiteFile, root: str, folder: str, name: str) -> str:
+    return href("file", host, file=name, path=site.path, root=root, folder=folder)
 
 
 def list_href(host: Place, name: str) -> str:
@@ -203,12 +208,6 @@ def _address(state: State, server: Server, name: str) -> str | None:
     return f"{scheme}://{name}" + ("" if port == usual else f":{port}")
 
 
-def port_of(listen: str) -> str:
-    first = listen.split()[0] if listen.split() else "80"
-    last = first.rsplit(":", 1)[-1]
-    return last if last.isdecimal() else "80"
-
-
 def _domains(state: State, site: SiteFile) -> Links:
     links: dict[str, Link] = {}
     for server in sorted(site.servers, key=lambda s: not s.tls):
@@ -246,10 +245,7 @@ def sites(all_hosts: list[Host], found: Found, last: datetime | None) -> PanelCo
             name = Cell(
                 text=site.name,
                 href=site_href(h, site),
-                info=(
-                    site.problem
-                    or ("Changed by hand since Majakka wrote it." if site.edited else "")
-                )[:200],
+                info=site.problem[:200],
             )
             params = {"host": h.id, "path": site.path}
             toggle = Button(
@@ -299,35 +295,6 @@ def sites(all_hosts: list[Host], found: Found, last: datetime | None) -> PanelCo
 
 def _ends(cert: Certificate) -> datetime:
     return cert.expires or datetime.max.replace(tzinfo=UTC)
-
-
-def access_lists(found: Found) -> PanelContent:
-    rows: list[list[Any]] = []
-    for h, s in found:
-        for a in s.access:
-            used = [Link(text=x.name, href=site_href(h, x)) for x in s.uses(a.spec.name)]
-            rows.append(
-                [
-                    Cell(text=a.spec.name, href=list_href(h, a.spec.name)),
-                    h.name,
-                    "Any" if a.spec.satisfy == "any" else "All",
-                    Links(links=[Link(text=x) for x in a.spec.sources], shown=3),
-                    Links(links=[Link(text=x) for x in a.users], shown=3),
-                    Links(links=used, shown=3),
-                ]
-            )
-    return PanelContent(
-        blocks=[
-            Table(
-                columns=["Name", "Host", "Match", "Addresses", "Users", "Used by"],
-                fixed=["Match"],
-                rows=rows,
-                search=True,
-                empty="No access lists yet.",
-                tools=[Button(action="new_list", label="Add an access list", icon="add")],
-            )
-        ]
-    )
 
 
 def certificates(found: Found) -> PanelContent:
@@ -384,22 +351,18 @@ def _folder_help(state: State) -> str:
     return f"In the container, in one of its volumes: {', '.join(state.shared)}."[:200]
 
 
-def _site_fields(state: State, site: SiteFile | None) -> list[InputField]:
-    spec = site.spec if site else None
+def _site_fields(state: State) -> list[InputField]:
     static, proxy = {"kind": "static"}, {"kind": "proxy"}
     lists = {"": NO_LIST} | {a.spec.name: a.spec.name for a in state.access}
     certs = {"": NO_CERTIFICATE} | {c.lineage: c.lineage for c in state.certificates if c.lineage}
-
-    def known(value: str, choices: dict[str, str]) -> str:
-        return value if value in choices else ""
 
     fields = [
         InputField(
             name="kind",
             label="Visitors get",
             type=FieldType.SELECT,
-            choices=KINDS,
-            default=spec.kind if spec else "static",
+            choices=VISITORS,
+            default="static",
         ),
         InputField(
             name="domains",
@@ -407,7 +370,7 @@ def _site_fields(state: State, site: SiteFile | None) -> list[InputField]:
             required=True,
             placeholder="www.example.com, example.com",
             max_length=5000,
-            default=", ".join(spec.domains) if spec else None,
+            default=None,
         ),
         InputField(
             name="root",
@@ -416,7 +379,7 @@ def _site_fields(state: State, site: SiteFile | None) -> list[InputField]:
             placeholder=f"{state.www}/ and the name" if state.www else "",
             help=_folder_help(state),
             max_length=250,
-            default=spec.root if spec else None,
+            default=None,
         ),
         InputField(
             name="upstream",
@@ -427,42 +390,42 @@ def _site_fields(state: State, site: SiteFile | None) -> list[InputField]:
             if state.container and not state.container.host_network
             else "",
             max_length=300,
-            default=spec.upstream if spec else None,
+            default=None,
         ),
         InputField(
             name="access",
             label="Who gets in",
             type=FieldType.SELECT,
             choices=lists,
-            default=known(spec.access, lists) if spec else "",
+            default="",
         ),
         InputField(
             name="certificate",
             label="Certificate for HTTPS",
             type=FieldType.SELECT,
             choices=certs,
-            default=known(spec.certificate, certs) if spec else "",
+            default="",
         ),
         InputField(
             name="listing",
             label="List the files of folders without an index.html",
             type=FieldType.BOOL,
             when=static,
-            default=spec.listing if spec else False,
+            default=False,
         ),
         InputField(
             name="fallback",
             label="Unknown addresses get index.html (single-page app)",
             type=FieldType.BOOL,
             when=static,
-            default=spec.fallback if spec else False,
+            default=False,
         ),
         InputField(
             name="websockets",
             label="WebSockets",
             type=FieldType.BOOL,
             when=proxy,
-            default=spec.websockets if spec else True,
+            default=True,
         ),
         InputField(
             name="pass_login",
@@ -470,7 +433,7 @@ def _site_fields(state: State, site: SiteFile | None) -> list[InputField]:
             type=FieldType.BOOL,
             when=proxy,
             help="Turn it off if the server is confused by the passwords of an access list.",
-            default=spec.pass_login if spec else True,
+            default=True,
         ),
         InputField(
             name="port",
@@ -478,7 +441,7 @@ def _site_fields(state: State, site: SiteFile | None) -> list[InputField]:
             type=FieldType.NUMBER,
             min=1,
             max=65535,
-            default=spec.port if spec else 80,
+            default=80,
         ),
         InputField(
             name="https_port",
@@ -486,7 +449,7 @@ def _site_fields(state: State, site: SiteFile | None) -> list[InputField]:
             type=FieldType.NUMBER,
             min=1,
             max=65535,
-            default=spec.https_port if spec else 443,
+            default=443,
         ),
         InputField(
             name="max_body",
@@ -495,18 +458,16 @@ def _site_fields(state: State, site: SiteFile | None) -> list[InputField]:
             min=0,
             max=100_000,
             help="0 for no limit.",
-            default=spec.max_body if spec else 1,
+            default=1,
         ),
         InputField(
             name="redirect",
             label="Send HTTP on to HTTPS, with a certificate",
             type=FieldType.BOOL,
-            default=spec.redirect if spec else True,
+            default=True,
         ),
     ]
-    if site is None:
-        name = InputField(name="name", label="Name", required=True, max_length=64)
-        fields.insert(0, name)
+    fields.insert(0, InputField(name="name", label="Name", required=True, max_length=64))
     # The checkboxes last: those are next to the button.
     return sorted(fields, key=lambda f: f.type is FieldType.BOOL)
 
@@ -517,7 +478,7 @@ def new_site(found: Found, host: Place | None, state: State | None) -> PanelCont
     blocks: list[Any] = [_choose_host(found, host)]
     if host and state:
         button = Button(action="save", label="Add", primary=True, params={"host": host.id})
-        blocks.append(Form(fields=_site_fields(state, None), button=button))
+        blocks.append(Form(fields=_site_fields(state), button=button))
         blocks.append(
             Text(
                 text="Get a certificate from Let's Encrypt on the page of the site, once it is "
@@ -528,89 +489,20 @@ def new_site(found: Found, host: Place | None, state: State | None) -> PanelCont
     return PanelContent(blocks=blocks)
 
 
-def site(host: Place, state: State, s: SiteFile) -> PanelContent:
-    params = {"host": host.id, "path": s.path}
-    blocks: list[Any] = []
-    if s.problem:
-        blocks.append(Text(text=s.problem, status=HealthStatus.WARNING))
-    if s.only_inside:
-        blocks.append(
-            Text(
-                text="This file is only in the container, so Majakka does not change it: it would "
-                "be lost with the container. Add a volume for the folder it is in.",
-                status=HealthStatus.WARNING,
-            )
-        )
-    elif state.container and not s.roots and any(x.root for x in s.servers):
-        blocks.append(
-            Text(
-                text="The files of this site are only in the container, so they cannot be managed "
-                "here.",
-                hint=True,
-            )
-        )
-    if s.edited:
-        blocks.append(
-            Text(
-                text="This file was changed by hand since Majakka wrote it. If you save here, "
-                "those changes are lost.",
-                status=HealthStatus.WARNING,
-            )
-        )
-    if s.spec:
-        button = Button(action="save", label="Save", primary=True, params=params)
-        blocks.append(Form(fields=_site_fields(state, s), button=button))
-    elif not s.problem and not s.only_inside:
-        blocks.append(
-            Text(
-                text="Majakka did not make this site, so it only changes who gets in, whether it "
-                "is on, and its files. The rest of its configuration stays as it is.",
-                hint=True,
-            )
-        )
-        lists = {"": NO_LIST} | {a.spec.name: a.spec.name for a in state.access}
-        now = s.access[0] if s.access and s.access[0] in lists else ""
-        field = InputField(
-            name="access",
-            label="Access list",
-            type=FieldType.SELECT,
-            choices=lists,
-            default=now,
-        )
-        save = Button(action="attach", label="Save", primary=True, params=params)
-        group: list[Any] = [Form(fields=[field], button=save)]
-        if s.own_rules:
-            group.insert(
-                0,
-                Text(
-                    text="Some locations in this file have access rules of their own. Those count "
-                    "there in place of the list.",
-                    status=HealthStatus.WARNING,
-                ),
-            )
-        blocks.append(Group(title="Who gets in", hint=seen(state), blocks=group))
-    buttons = []
-    if s.roots:
-        buttons.append(Button(action="files", label="Files", params=params, outline=True))
-    if s.spec:
-        buttons.append(Button(action="delete", label="Delete", danger=True, params=params))
-    if buttons:
-        blocks.append(Buttons(items=buttons))
-    return PanelContent(blocks=blocks, subtitle=f"{s.path} on {host.name}")
-
-
-def https(host: Place, state: State, s: SiteFile, blocked: str) -> PanelContent:
+def https(
+    host: Place, state: State, path: str, at: str, certificate: str, blocked: str
+) -> PanelContent:
+    """``certificate``: the file that the server has now."""
     now = datetime.now(UTC)
     blocks: list[Any] = []
-    for cert in state.certificates:
-        if any(v.certificate == cert.path for v in s.servers) and cert.expires:
-            late = expires_soon(cert, now)
-            blocks.append(
-                Text(
-                    text=f"{', '.join(cert.names)}: valid until {utc_text(cert.expires)}.",
-                    status=HealthStatus.WARNING if late else HealthStatus.OK,
-                )
+    if (cert := _expiry(state, certificate)) and cert.expires:
+        late = expires_soon(cert, now)
+        blocks.append(
+            Text(
+                text=f"{', '.join(cert.names)}: valid until {utc_text(cert.expires)}.",
+                status=HealthStatus.WARNING if late else HealthStatus.OK,
             )
+        )
     if blocked:
         return PanelContent(blocks=[*blocks, Text(text=blocked, hint=True)])
     if state.certbot and not state.renews:
@@ -621,17 +513,121 @@ def https(host: Place, state: State, s: SiteFile, blocked: str) -> PanelContent:
                 status=HealthStatus.WARNING,
             )
         )
-    params = {"host": host.id, "path": s.path}
+    params = {"host": host.id, "path": path, "at": at}
     test = Button(action="certificate", label="Test", params=params | {"dry_run": "true"})
     get = Button(action="certificate", label="Get a certificate", primary=True, params=params)
     blocks.append(
         Buttons(
             items=[get, test],
-            hint="From Let's Encrypt, for all domains of the site. They must lead to this host on "
-            "port 80 from the internet. HTTPS is then turned on.",
+            hint="From Let's Encrypt, for all domains of the server. They must lead to this host "
+            "on port 80 from the internet. HTTPS is then turned on, and HTTP sent on to it.",
         )
     )
     return PanelContent(blocks=blocks)
+
+
+# ---------------------------------------------------------------- components
+def component_href(host: Place, kind: str, name: str) -> str:
+    return href("component", host, component=name, kind=kind)
+
+
+def _component_row(h: Place, s: State, kind: str, name: str, says: Any, link: str) -> list[Any]:
+    used = [Link(text=x.name, href=site_href(h, x)) for x in s.uses(name, kind)]
+    return [Cell(text=name, href=link), KINDS[kind].title, says, Links(links=used, shown=3), h.name]
+
+
+def components(found: Found, only: str) -> PanelContent:
+    rows: list[list[Any]] = []
+    for kind in KINDS.values():
+        if only not in ("", kind.id):
+            continue
+        for h, s in found:
+            for a in s.access if kind.id == ACCESS else []:
+                name = a.spec.name
+                rows.append(_component_row(h, s, kind.id, name, short(a), list_href(h, name)))
+            for c in s.components:
+                if c.kind == kind.id and kind.spec:
+                    said = kind.says(kind.spec.model_validate(c.spec))
+                    link = component_href(h, kind.id, c.name)
+                    rows.append(_component_row(h, s, kind.id, c.name, said, link))
+    choices = {"": "All types"} | {k.id: k.title for k in KINDS.values()}
+    return PanelContent(
+        blocks=[
+            Table(
+                columns=["Name", "Type", "What it does", "Used by", "Host"],
+                fixed=["Type"],
+                rows=rows,
+                search=True,
+                page_size=50,
+                empty="No components yet.",
+                filters=[
+                    InputField(
+                        name="only",
+                        label="Type",
+                        type=FieldType.SELECT,
+                        choices=choices,
+                        default=only if only in choices else "",
+                    )
+                ],
+                tools=[Button(action="new_component", label="Add a component", icon="add")],
+            )
+        ]
+    )
+
+
+def new_component(found: Found, host: Place | None, kind: str) -> PanelContent:
+    if not found:
+        return message("Nothing to add a component to: no host with nginx was read yet.")
+    kind = kind if kind in KINDS else ACCESS
+    choose = _choose_host(found, host)
+    which = InputField(
+        name="kind",
+        label="Type",
+        type=FieldType.SELECT,
+        choices={k.id: k.title for k in KINDS.values()},
+        default=kind,
+    )
+    blocks: list[Any] = [Filters(fields=[*choose.fields, which])]
+    blocks.append(Text(text=f"{KINDS[kind].what}.", hint=True))
+    if host and kind == ACCESS:
+        blocks += new_list(found, host)
+    elif host:
+        name = InputField(name="name", label="Name", required=True, max_length=64)
+        params = {"host": host.id, "kind": kind}
+        button = Button(action="save_component", label="Add", primary=True, params=params)
+        blocks.append(Form(fields=[name, *KINDS[kind].fields(None)], button=button))
+    return PanelContent(blocks=blocks)
+
+
+def component(host: Place, state: State, c: Component) -> PanelContent:
+    kind = KINDS[c.kind]
+    assert kind.spec is not None
+    spec = kind.spec.model_validate(c.spec)
+    params = {"host": host.id, "kind": c.kind, "component": c.name}
+    blocks: list[Any] = [Text(text=f"{kind.title}: {kind.says(spec)}.")]
+    if c.edited:
+        text = "This file was changed by hand. If you save here, those changes are lost."
+        blocks.append(Text(text=text, status=HealthStatus.WARNING))
+    button = Button(action="save_component", label="Save", primary=True, params=params)
+    blocks.append(Form(fields=kind.fields(spec), button=button))
+    said = Text(text="\n".join(kind.lines(spec)), code=True)
+    blocks.append(Group(title="In nginx", blocks=[said]))
+    blocks.append(_delete_component(state, c.kind, c.name, params))
+    return PanelContent(blocks=blocks, subtitle=f"on {host.name}")
+
+
+def _delete_component(state: State, kind: str, name: str, params: dict[str, str]) -> Buttons:
+    used = state.uses(name, kind)
+    delete = Button(
+        action="delete_list" if kind == ACCESS else "delete_component",
+        label="Delete",
+        danger=True,
+        disabled=bool(used),
+        confirm=f"Delete the {KINDS[kind].title.lower()} {name}?",
+        params=params,
+    )
+    hint = f"Used by {', '.join(x.name for x in used)}." if used else "No site uses it."
+    return Buttons(items=[delete], hint=hint)
 
 
 # ---------------------------------------------------------------- files
@@ -675,7 +671,11 @@ def files(
             inside = f"{folder}/{e.name}" if folder else e.name
             if not e.name.isprintable():
                 continue  # nothing can be done with it here
-            link = files_href(host, s, root, inside) if e.folder else None
+            link = None
+            if e.folder:
+                link = files_href(host, s, root, inside)
+            elif not e.link and not e.name.startswith("."):
+                link = file_href(host, s, root, folder, e.name)
         except UnicodeError:
             continue
         kind = "Folder" if e.folder else "Link" if e.link else "File"
@@ -734,6 +734,14 @@ def files(
     return PanelContent(blocks=blocks, subtitle=subtitle)
 
 
+def file(host: Place, s: SiteFile, root: str, folder: str, name: str, text: str) -> PanelContent:
+    where = f"{root}/{folder}/{name}" if folder else f"{root}/{name}"
+    up = Links(links=[Link(text=f"Files of {s.name}", href=files_href(host, s, root, folder))])
+    blocks: list[Any] = [Table(columns=["In"], rows=[[up]])]
+    blocks.append(Text(text=text or "(empty)", code=True))
+    return PanelContent(blocks=blocks, subtitle=f"{where} on {host.name}"[:300])
+
+
 # ---------------------------------------------------------------- access lists
 def _user_fields(required: bool) -> list[InputField]:
     return [
@@ -766,27 +774,23 @@ def _satisfy_field(now: str) -> InputField:
     )
 
 
-def new_list(found: Found, host: Place | None) -> PanelContent:
-    if not found:
-        return message("Nothing to add a list to: no host with nginx was read yet.")
-    blocks: list[Any] = [_choose_host(found, host)]
-    if host:
-        blocks.append(
-            Form(
-                fields=[
-                    InputField(name="name", label="Name", required=True, max_length=64),
-                    _satisfy_field("any"),
-                    _sources_field(required=False),
-                    *_user_fields(required=False),
-                ],
-                button=Button(
-                    action="create_list", label="Add", primary=True, params={"host": host.id}
-                ),
-            )
-        )
-        state = next((s for p, s in found if p == host), None)
-        blocks.append(Text(text=seen(state), hint=True))
-    return PanelContent(blocks=blocks)
+def new_list(found: Found, host: Place) -> list[Any]:
+    state = next((s for p, s in found if p == host), None)
+    fields = [
+        InputField(name="name", label="Name", required=True, max_length=64),
+        _satisfy_field("any"),
+        _sources_field(required=False),
+        *_user_fields(required=False),
+    ]
+    button = Button(action="create_list", label="Add", primary=True, params={"host": host.id})
+    return [Form(fields=fields, button=button), Text(text=seen(state), hint=True)]
+
+
+def short(a: AccessFile) -> str:
+    people = "1 user" if len(a.users) == 1 else f"{len(a.users)} users"
+    places = ", ".join(a.spec.sources[:2]) + (" and more" if len(a.spec.sources) > 2 else "")
+    word = " and" if a.spec.satisfy == "all" else ", or"
+    return f"{places}{word} {people}" if places and a.users else places or people
 
 
 def says(a: AccessFile) -> str:
@@ -864,15 +868,5 @@ def access(host: Place, state: State, a: AccessFile) -> PanelContent:
         form("Add a user, or change a password", "set_user", "Save", _user_fields(required=True)),
         form("Match", "set_match", "Save", [_satisfy_field(a.spec.satisfy)]),
     ]
-    used = state.uses(a.spec.name)
-    delete = Button(
-        action="delete_list",
-        label="Delete the list",
-        danger=True,
-        disabled=bool(used),
-        confirm=f"Delete the access list {a.spec.name}?",
-        params=params,
-    )
-    hint = f"Used by {', '.join(x.name for x in used)}." if used else "No site uses it."
-    blocks.append(Buttons(items=[delete], hint=hint))
+    blocks.append(_delete_component(state, ACCESS, a.spec.name, params))
     return PanelContent(blocks=blocks, subtitle=f"on {host.name}")

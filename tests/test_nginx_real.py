@@ -23,7 +23,7 @@ from fastapi.testclient import TestClient
 from conftest import csrf_from
 from majakka.core.plugins import UploadedFile
 from majakka.core.transport.base import CommandResult
-from majakka.plugins.nginx import files, model, state
+from majakka.plugins.nginx import components, edit, entities, files, model, state
 from majakka.plugins.nginx.model import Access, Site
 from majakka.plugins.nginx.state import Change, State
 
@@ -174,13 +174,105 @@ def test_a_site_from_elsewhere_gets_a_list() -> None:
     assert visit("c.example.com")[0] == 200
     put_list(Access(name="t-p", sources=["127.0.0.8/30"]))
     path = f"{state.SITES}/t-c.conf"
-    new = state.set_access(text, "t-p")
+    now, use = read(), {"use_access": "t-p"}
+    new = text
+    for at in ("0", "1"):
+        new = entities.save_components(new, at, use, now)
     assert "@@done" in change(state.Write(path, new, model.digest(text.encode())))
     assert visit("c.example.com")[0] == 403
     assert visit("c.example.com", source="127.0.0.9")[0] == 200
     site = read().site(path)
-    assert site and site.access == ["t-p"] and site.spec is None
-    assert state.set_access(new, "") == text
+    assert site and site.access == ["t-p"] and not site.made
+    for at in ("0", "1"):
+        new = entities.save_components(new, at, {"use_access": ""}, now)
+    assert new == text.replace("example.com/; }", "example.com/;\n}")
+
+
+def test_every_component_and_location() -> None:
+    """nginx takes all that the forms can write, and does it."""
+    given = {
+        "redirect": {"to": "https://new.example.com", "code": "308", "keep_path": "true"},
+        "body_size": {"size": "1"},
+        "headers": {"hsts": "365", "nosniff": "true", "frames": "DENY", "referrer": "same-origin"},
+        "proxy": {"timeout": "30", "websockets": "true"},
+    }
+    for id_, values in given.items():
+        kind = components.KINDS[id_]
+        assert kind.check
+        lines = "\n".join(kind.lines(kind.check(values))) + "\n"
+        text = model.component_text(kind.check(values), lines)
+        path = model.component_file(id_, "t-all", read().base)
+        assert "@@done" in change(state.Write(path, text))
+    text = "server {\n    listen 80;\n    server_name l.example.com;\n    root /var/www/t-l;\n}\n"
+    add(Site(name="t-l", domains=[], root="/var/www/t-l"), text)
+    upload("/var/www/t-l", "", False, index_html="top")
+    now, new = read(), text
+    assert now.component("body_size", "t-all")
+    use = {"use_headers": "t-all", "use_body_size": "t-all"}
+    new = entities.save_components(new, "0", use, now)
+    for n, values in enumerate(
+        (
+            {"address": "/old", "does": "answer", "answer": "410"},
+            {"address": "/away/", "does": "static", "missing": "404"},
+            {"address": "/api/", "does": "proxy", "upstream": "http://127.0.0.1:80/"},
+            {"match": "~*", "address": r"\.(gif|x{2})$", "does": "answer", "answer": "403"},
+            {"address": "/files/", "does": "static", "folder": "/var/www/t-l", "missing": "404"}
+            | {"folder_is": "alias"},
+            {"match": "=", "address": "/go", "does": "redirect", "to": "https://x.example.com"}
+            | {"code": "302"},
+        )
+    ):
+        new = edit.add_location(new, "0", entities.location_args(values))
+        new = entities.save_location(new, f"0.{n}", values)
+    new = entities.save_components(new, "0.1", {"use_redirect": "t-all"}, now)
+    new = entities.save_components(new, "0.2", {"use_proxy": "t-all"}, now)
+    path = f"{state.SITES}/t-l.conf"
+    out = change(state.Write(path, new, model.digest(text.encode())))
+    assert "@@done" in out, state.refusal(out) + new
+    host = "l.example.com"
+    assert visit(host) == (200, "top")
+    codes = {
+        "/old": 410,
+        "/away/a": 308,
+        "/a.XX": 403,
+        "/files/index.html": 200,
+        "/files../": 404,
+        "/go": 302,
+        "/none": 404,
+    }
+    assert {x: visit(host, x)[0] for x in codes} == codes
+    head = sh(f"curl -sI -H 'Host: {host}' http://127.0.0.1/").lower()
+    assert "strict-transport" in head and "nosniff" in head
+    big = f"head -c 2000000 /dev/zero | curl -s -o /dev/null -w '%{{http_code}}' -H 'Host: {host}'"
+    assert sh(f"{big} --data-binary @- http://127.0.0.1/") == "413"
+    site = read().site(path)
+    assert site and "redirect/t-all" in site.uses and "body_size/t-all" in site.uses
+
+
+def test_https_for_a_site_from_elsewhere() -> None:
+    folder = f"{model.CERTS}/t-s"
+    sh(
+        f"mkdir -p {folder}; openssl req -x509 -newkey rsa:2048 -nodes -days 40 -subj /CN=s "
+        f"-addext subjectAltName=DNS:s.example.com -keyout {folder}/privkey.pem "
+        f"-out {folder}/fullchain.pem"
+    )
+    text = "server {\n    listen 80;\n    server_name s.example.com;\n    root /var/www/t-s;\n}\n"
+    add(Site(name="t-s", domains=[], root="/var/www/t-s"), text)
+    upload("/var/www/t-s", "", False, index_html="secure")
+    now, path = read(), f"{state.SITES}/t-s.conf"
+    ready = entities.answer_certbot(text, entities.plain_server(text, "0", "80"), now.traits)
+    assert "@@done" in change(state.Write(path, ready, model.digest(text.encode())))
+    token = f"{model.ACME}/.well-known/acme-challenge"
+    sh(f"mkdir -p {token}; echo hello > {token}/t-s; chmod -R a+rX {model.ACME}")
+    asked = "/.well-known/acme-challenge/t-s"
+    assert visit("s.example.com", asked) == (200, "hello\n")
+    done = entities.turn_on_https(ready, "0", "t-s", now.traits)
+    out = change(state.Write(path, done, model.digest(ready.encode())))
+    assert "@@done" in out, state.refusal(out) + done
+    assert visit("s.example.com")[0] == 301
+    assert visit("s.example.com", asked) == (200, "hello\n")
+    to = "--resolve s.example.com:443:127.0.0.1 https://s.example.com/"
+    assert sh(f"curl -sk {to}") == "secure"
 
 
 def test_a_refused_change_is_put_back() -> None:
@@ -216,7 +308,7 @@ def test_off_and_on() -> None:
     assert found and found.enabled and found.links == [f"{state.ENABLED}/t-f.conf"]
     assert "@@done" in change(*[state.Remove(x) for x in found.links])
     off = read().site(path)
-    assert off and not off.enabled and off.spec == site
+    assert off and not off.enabled
     assert "@@done" in change(state.LinkTo(found.links[0], path))
     # The same in conf.d, by name.
     one = f"{state.CONF_D}/t-g.conf"
@@ -345,7 +437,7 @@ def test_from_the_pages_of_majakka(client: TestClient, monkeypatch: pytest.Monke
         return r
 
     press(
-        "new_list",
+        "new_component",
         "create_list",
         name="t-web",
         satisfy="any",
@@ -369,5 +461,5 @@ def test_from_the_pages_of_majakka(client: TestClient, monkeypatch: pytest.Monke
         "/dashboard/panels/nginx/files", params={"host": "t1", "path": where["path"]}
     ).text
     assert "index.html" in page and "css" in page
-    press("site", "delete", path=where["path"], confirmed="true", with_files="true")
+    press("structure", "delete", path=where["path"], confirmed="true", with_files="true")
     assert sh("ls -d /var/www/t-web 2>/dev/null; true") == ""
