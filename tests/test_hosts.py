@@ -11,7 +11,7 @@ import asyncssh
 import pytest
 from fastapi.testclient import TestClient
 
-from conftest import csrf_from
+from conftest import csrf_from, drawer_get, drawer_post
 from majakka.config import Settings
 from majakka.core import ping as ping_module
 from majakka.core.plugins import FieldType, InputField, OSTypeSpec, Plugin, PluginManifest
@@ -50,7 +50,7 @@ def _runtime(c: TestClient) -> Runtime:
 
 
 def _post(c: TestClient, path: str, data: dict[str, str]) -> Any:
-    return c.post(path, data={**data, "csrf": csrf_from(c, "/hosts/new")})
+    return drawer_post(c, path, {**data, "csrf": csrf_from(c, "/hosts/new")})
 
 
 def _audit(c: TestClient) -> list[tuple[str, str, dict[str, Any]]]:
@@ -107,7 +107,7 @@ def test_secrets_are_encrypted_and_never_shown(client: TestClient, settings: Set
     path = f"/hosts/{WEB01['name']}/edit"
     for page in ("/api/hosts", "/hosts", path, "/api/audit"):
         assert PASSWORD not in c.get(page).text
-    assert "saved: leave empty to keep" in c.get(path).text
+    assert "saved: leave empty to keep" in drawer_get(c, path).text
     for file in settings.data_dir.rglob("*"):
         if file.is_file():
             assert PASSWORD.encode() not in file.read_bytes(), file
@@ -165,7 +165,7 @@ def test_plugin_hosts_are_read_only(client: TestClient) -> None:
     assert c.put("/api/hosts/t1", json=WEB01).status_code == 409
     assert c.delete("/api/hosts/t1").status_code == 409
     assert c.post("/api/hosts", json={**WEB01, "id": "t1"}).status_code == 409
-    assert c.get("/hosts/t1/edit").status_code == 404
+    assert drawer_get(c, "/hosts/t1/edit").status_code == 404
     assert "/hosts/t1/edit" not in c.get("/hosts").text
 
 
@@ -220,7 +220,7 @@ def test_web_form(client: TestClient) -> None:
     assert "Saved Web 01." in page.text
     assert str(page.url).endswith("/hosts/web-01/host-keys")  # accept it next
     assert 'href="/hosts/web-01/edit"' in c.get("/hosts").text
-    edit = c.get("/hosts/web-01/edit").text
+    edit = drawer_get(c, "/hosts/web-01/edit").text
     assert 'value="apt, lab"' in edit and 'value="2222"' in edit and "saved: leave empty" in edit
     assert KEY.splitlines()[1] not in edit
     _post(c, "/hosts/web-01/edit", {**FORM, "linux.ssh_key": "", "ping": "no"})
@@ -229,7 +229,7 @@ def test_web_form(client: TestClient) -> None:
     key = _runtime(c).secrets.get(saved["secret_refs"]["ssh_key"]).reveal()
     assert asyncssh.import_private_key(key + "\n") == asyncssh.import_private_key(KEY)
     assert "Deleted Web 01." in _post(c, "/hosts/web-01/delete", {}).text
-    assert c.get("/hosts/web-01/edit").status_code == 404
+    assert drawer_get(c, "/hosts/web-01/edit").status_code == 404
 
 
 def test_web_form_shows_errors_and_keeps_the_input(client: TestClient) -> None:
@@ -249,7 +249,7 @@ def test_readers_cannot_change_hosts(reader_client: TestClient) -> None:
     c = reader_client
     assert c.post("/api/hosts", json=WEB01).status_code == 403
     assert c.delete("/api/hosts/t1").status_code == 403
-    assert c.get("/hosts/new").status_code == 403
+    assert drawer_get(c, "/hosts/new").status_code == 403
     page = c.get("/plugins/apt/settings").text  # what it does, without the form
     assert "<code>apt.check</code>" in page and 'name="tag"' not in page
     data = {"csrf": csrf_from(c, "/hosts"), "tag": "x"}
@@ -333,7 +333,7 @@ def _used_by(c: TestClient, host_id: str = "web-01") -> list[str]:
 
 def test_plugins_are_chosen_on_the_host_or_claim_it_by_tag(client: TestClient) -> None:
     c, rt = client, _runtime(client)
-    form = c.get("/hosts/new").text
+    form = drawer_get(c, "/hosts/new").text
     assert 'name="plugins" value="apt"' in form and 'value="static_inventory"' not in form
     _post(c, "/hosts/new", {**FORM, "tags": "lab"})
     assert _used_by(c) == []
@@ -343,7 +343,7 @@ def test_plugins_are_chosen_on_the_host_or_claim_it_by_tag(client: TestClient) -
     _post(c, "/hosts/web-01/edit", {**FORM, "tags": "lab", "plugins": "apt"})
     assert _used_by(c) == ["apt"]
     assert 'data-claims="apt"' in form
-    assert 'value="apt" checked' in c.get("/hosts/web-01/edit").text
+    assert 'value="apt" checked' in drawer_get(c, "/hosts/web-01/edit").text
     apt = rt.plugins.get("apt")
     assert apt is not None
     assert {t.id for t in apt.ctx.hosts()} == {"t1", "web-01"}
@@ -391,7 +391,7 @@ def test_a_chosen_plugin_that_is_not_loaded_stays_chosen(client: TestClient) -> 
     c, rt = client, _runtime(client)
     _post(c, "/hosts/new", {**FORM, "tags": "", "plugins": "apt"})
     del rt.plugins.plugins["apt"]
-    assert "apt (not enabled)" in c.get("/hosts/web-01/edit").text
+    assert "apt (not enabled)" in drawer_get(c, "/hosts/web-01/edit").text
     _post(c, "/hosts/web-01/edit", {**FORM, "tags": "", "plugins": "apt"})
     saved = c.get("/api/hosts/web-01").json()
     assert (saved["plugins"], saved["used_by"]) == (["apt"], [])
@@ -434,7 +434,7 @@ def test_os_type_from_a_plugin(client: TestClient) -> None:
         "nginx_proxy_manager",
     }
     rt.plugins.plugins["nas"] = LoadedPlugin(NasPlugin(None), "test")  # type: ignore[arg-type]
-    form = c.get("/hosts/new").text
+    form = drawer_get(c, "/hosts/new").text
     assert "Storage box settings" in form and 'name="nas.token"' in form
     data = {"name": "nas01", "address": "192.0.2.30", "os_type": "nas", "ping": "no"}
     assert "Token: enter a value" in _post(c, "/hosts/new", data).text
@@ -447,7 +447,7 @@ def test_os_type_from_a_plugin(client: TestClient) -> None:
     del rt.plugins.plugins["nas"]
     c.post("/api/hosts/refresh")
     assert "nas (plugin not loaded)" in c.get("/hosts").text
-    assert "Choose an OS type" in c.get("/hosts/nas01/edit").text
+    assert "Choose an OS type" in drawer_get(c, "/hosts/nas01/edit").text
     assert c.delete("/api/hosts/nas01").status_code == 204
 
 
@@ -488,10 +488,10 @@ def test_ping_health(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> Non
     monkeypatch.setattr(ping_module, "ping", refused)
     assert check()["up"]["state"] == "unavailable"
     assert 'title="Majakka is not allowed to ping: no permission. Checked ' in c.get("/hosts").text
-    assert "Every minute, as set in" in c.get("/hosts/up/edit").text
+    assert "Every minute, as set in" in drawer_get(c, "/hosts/up/edit").text
     rt.system.ping_interval = 0  # disabled for all hosts in the settings
     assert check() == {"t1": None, "up": None, "down": None}
-    assert "Pinging is disabled for all hosts in" in c.get("/hosts/up/edit").text
+    assert "Pinging is disabled for all hosts in" in drawer_get(c, "/hosts/up/edit").text
 
 
 def _icmp_allowed() -> bool:
@@ -529,7 +529,7 @@ def test_a_host_has_a_location(client: TestClient) -> None:
     assert r.status_code in (200, 303)
     host = client.app.state.runtime.inventory.get("placed")  # type: ignore[attr-defined]
     assert host.location == "Springfield, IL"
-    page = client.get("/hosts/placed/edit").text
+    page = drawer_get(client, "/hosts/placed/edit").text
     assert 'value="Springfield, IL"' in page and '<li data-kind="city" class="match">' in page
     long = _post(client, "/hosts/placed/edit", {**FORM, "name": "placed", "location": "x" * 201})
     assert long.status_code == 400

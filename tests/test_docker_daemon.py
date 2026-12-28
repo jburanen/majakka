@@ -16,7 +16,17 @@ from fastapi.testclient import TestClient
 
 from majakka.core.transport.base import CommandResult
 from majakka.plugins.docker import daemon
-from test_docker import FakeDocker, _panel, _plugin, _press, _settle, _t1, docker
+from test_docker import (
+    FakeDocker,
+    _host_drawer,
+    _panel,
+    _plugin,
+    _press,
+    _press_once,
+    _settle,
+    _t1,
+    docker,
+)
 
 __all__ = ["docker"]  # the fixture
 
@@ -123,21 +133,24 @@ def _run(client: TestClient, **inputs: Any) -> Any:
 
 def test_the_form_changes_the_host(client: TestClient, host: Host) -> None:
     plugin = _plugin(client)
-    page = _panel(client, "host_settings", host="t1")
+    page = _host_drawer(client)
     for group in ("Project storage", "CVE scanning", "Syslog"):
         assert f"<legend>{group}</legend>" in page
-    assert (
-        "not known yet" in page and "Read now" in page
-    )  # the state in the test has nothing about it
+    assert "not known yet" in page  # the state in the test has nothing about it
+    assert "Read now" in _panel(client, "host_settings", host="t1")
     state = plugin._state(_t1(client))
     assert state
     state.logging = daemon.parse(_parts(host.text))
-    page = _panel(client, "host_settings", host="t1")
+    page = _host_drawer(client)
     assert "Log driver in use: json-file" in page and "Restart Docker now" in page
     assert "hunter2" not in page and "hunter2" not in state.model_dump_json()
-    refused = _press(client, "host_settings", "logging", host="t1", logs="syslog", server="")
-    assert not refused["ok"] and "syslog server" in refused["toast"]["message"]
-    done = _press(client, "host_settings", "logging", host="t1", restart="false", **SYSLOG)
+    refused = _press(client, "host", "host_settings", host="t1", logs="syslog", server="")
+    assert not refused["ok"] and "syslog server" in refused["errors"]["server"]
+    same = _press(client, "host", "host_settings", host="t1", logs="off", restart="false")
+    assert same["toast"]["message"] == "Nothing was changed."
+    asked = _press_once(client, "host", "host_settings", host="t1", **SYSLOG, restart="true")
+    assert "restart Docker on" in asked["ask"]["text"] and "syslog" not in host.text
+    done = _press(client, "host", "host_settings", host="t1", restart="false", **SYSLOG)
     assert done["ok"], done
     _settle(client)
     assert json.loads(host.text)["log-opts"]["syslog-address"] == "tcp://syslog.example.lan:1514"
@@ -160,8 +173,8 @@ def test_a_restart_that_fails_or_would_stop_majakka(
     assert not result.ok and "Majakka runs in Docker" in result.message and host.text == before
 
 
-def test_each_group_saves_only_its_own(client: TestClient, host: Host) -> None:
-    save = {"panel": "host_settings", "action": "host_settings", "host": "t1"}
+def test_what_is_not_sent_stays(client: TestClient, host: Host) -> None:
+    save = {"panel": "host", "action": "host_settings", "host": "t1"}
     assert _press(client, **save, folders="/srv/stacks", skip_hidden="false")["ok"]
     _settle(client)
     done = _press(client, **save, scan="false", schedule="0 2 * * *")

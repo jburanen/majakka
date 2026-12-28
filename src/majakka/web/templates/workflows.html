@@ -6,7 +6,7 @@
 {% set writer = principal.can_write() %}
 <div class="page-head">
   <h1>Workflows</h1>
-  {% if writer %}<a class="button with-icon" href="/workflows/new">{{ icon('add') }} Add Workflow</a>{% endif %}
+  <div class="actions">{% if writer %}<a class="button with-icon" href="/workflows/new">{{ icon('add') }} Add Workflow</a>{% endif %}{% include "_bell.html" %}</div>
 </div>
 <section class="card">
   {% if workflows %}
@@ -18,7 +18,7 @@
           {%- if w.description %}<br><small class="muted">{{ w.description }}</small>{% endif %}</td>
         <td>{% for s in w.steps %}<span class="tag">{{ loop.index }}. {{ labels.get((s.plugin, s.action), s.plugin ~ '.' ~ s.action ~ ' (not available)') }}</span>{% endfor %}</td>
         <td>{% for h in w.steps | map(attribute='hosts') | sum(start=[]) | unique %}<span class="tag">{{ names.get(h, h ~ ' (deleted)') }}</span>{% else %}-{% endfor %}</td>
-        {% if writer %}<td><form method="post" action="/workflows/{{ w.id }}/run" data-confirm="{{ questions[w.id] }}">
+        {% if writer %}<td class="row-actions"><a class="button secondary icon-button" href="/workflows/{{ w.id }}/edit" title="Edit {{ w.name }}" aria-label="Edit {{ w.name }}">{{ icon('pencil') }}</a><form method="post" action="/workflows/{{ w.id }}/run" data-confirm="{{ questions[w.id] }}">
           <input type="hidden" name="csrf" value="{{ csrf }}">
           {{ icon_button('run', 'Run ' ~ w.name) }}</form></td>{% endif %}
       </tr>

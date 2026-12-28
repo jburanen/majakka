@@ -21,7 +21,7 @@ With an address that starts with `http://`, others in the network can read the t
 Then open **Nginx UI** in the sidebar and read the sites. From then on, Majakka reads them along with the hosts, or on the
 schedule in the settings.
 
-## The pages
+## The page
 
 | Panel | What it does |
 |---|---|
@@ -31,10 +31,15 @@ schedule in the settings.
 | Sites | Each site, who gets in, and what decides it. Protect sites, take rules away, turn sites on or off, or put them in maintenance |
 | Certificates | Each certificate, when it ends, the sites that use it and who renews it. Add and delete them |
 | Rules | Each rule, its networks, its password file, and the sites that use it |
-| Servers and locations (page of a site) | The same for each part of a site. Choose a rule for one of them. Set the certificate of the site, or turn on HTTPS |
-| Certificate (its page) | The names it is for and what uses it. Replace or rename one of your own |
-| Who gets in (page of a rule) | The networks, the password file and the title of the sign-in. Rename the rule |
-| Users (page of a rule) | Who can sign in. Add users, set passwords, and remove users |
+
+What you add or edit is in a drawer on the right, with one Save. Click the name of a site, rule or certificate, or the pencil of its row:
+
+| Drawer | What is in it |
+|---|---|
+| Edit site | The rule of each server and location, and the certificate. Majakka first shows what changes about who gets in, and then changes all of it in one job |
+| Edit rule | Its name, networks, password file, title and servers. With a new name, the sites follow |
+| Edit certificate | Its name, and files to replace it. Only for your own |
+| Add a site, a rule, a certificate or a user | See below |
 
 In the title bar at first, and for the dashboard too, two widgets: **Nginx Sites** (how many are enabled) and
 **Public Sites** (how many of those anyone can open, in whole or in part). Sites in maintenance do not count.
@@ -53,26 +58,25 @@ In the title bar at first, and for the dashboard too, two widgets: **Nginx Sites
 
 ## Adding a site
 
-**Add Site**, above the table of sites, has three steps. Each appears below the last one, which stays to be read: **Back** changes it.
-Nothing is made before the end of the last step.
+**Add Site**, above the table of sites, has three groups. Nothing is made before everything in them is checked.
 
 1. **Site**: the names that visitors use, and what they get: another server or container, files, or a redirect.
 2. **Access and options**: a rule or everyone, the largest upload, WebSockets and the like.
 3. **HTTPS**: a certificate that is there, one that you upload, a new one from Let's Encrypt,
    or none.
 
-A job then makes the site and turns it on. Its page shows how that went.
+A job then makes the site and turns it on. The panel Sites shows how that went.
 
 - **Let's Encrypt with a DNS record** uses the access to a DNS that is set up in Nginx UI. The certificate comes first, so the
   site has HTTPS from the start. It is the only way for names with a `*`.
 - **Let's Encrypt on port 80** has to reach the site from the internet, so the site first gets only HTTP, already with its rule.
-  Without a certificate it stays that way: correct the problem, and turn on HTTPS on its page.
-- The certificates that are there are those for all names of the site, and your own. If one of your own is not for the names, the
-  list says so and Majakka asks first, as browsers warn visitors then.
+  Without a certificate it stays that way: correct the problem, and turn on HTTPS in its drawer.
+- **One that is there for all of these names** takes the certificate that is valid the longest. Your own are in the list too, with
+  their names: if you choose one that is not for the site, Majakka asks first, as browsers warn visitors then.
 - For names such as `app.example.lan` there is no Let's Encrypt: use a certificate of your own.
-- If nginx refuses the site, it is deleted again, and the page has a way back to the filled-in form. After a certificate with
+- If nginx refuses the site, it is deleted again, and Sites has a button back to the filled-in drawer. After a certificate with
   a DNS record, it stays, but off: deleting it would drop the certificate too.
-- For a site that is there, a server with a certificate gets the new one in its place. If there is none, each server on port 80
+- For a site that is there, the certificate is in its drawer. A server with a certificate gets the new one in its place. If there is none, each server on port 80
   gets a copy for HTTPS on port 443. Sites on other ports, or with several certificates, are changed in Nginx UI.
 
 ## Certificates
@@ -125,12 +129,12 @@ auth_basic_user_file /etc/nginx/.htpasswd;
 - **Access lists of Nginx UI**: a rule of only networks takes the place of the one that a server has, and first says which
   networks get in with only one of them. The list itself stays in Nginx UI. The other types of rule leave a server with an
   access list alone, and locations keep theirs.
-- **Locations can differ**: one with `allow`, `deny` or `auth_basic` of its own does not follow its server. The page of the
+- **Locations can differ**: one with `allow`, `deny` or `auth_basic` of its own does not follow its server. The drawer of the
   site shows which do.
 - A `return` or `rewrite` in a server answers before nginx looks at the rule.
 
 **Mind the address that nginx sees.** Behind another proxy it can be that of the proxy, and in a container that of the gateway
-of Docker, for every visitor. `172.16.0.0/12` includes the usual networks of Docker, so the page of the rule warns about it.
+of Docker, for every visitor. `172.16.0.0/12` includes the usual networks of Docker, so the drawer of the rule warns about it.
 Look in the access log of nginx.
 
 ## Users
@@ -141,7 +145,7 @@ UI only accepts users in such a file. Every rule and site that uses the file has
 - Majakka makes the hash (SHA-512) and sends only that. It does not keep passwords or hashes.
 - The hash works with nginx on Linux, but not on Windows, macOS or OpenWrt.
 - Nginx UI keeps earlier versions of files, so older hashes stay in its history.
-- With several servers, a password is set on each that has the rule. The page shows where users are missing or differ.
+- With several servers, a password is set on each that has the rule. The drawer shows where users are missing or differ.
 
 ## In place of Access Gate
 
@@ -160,8 +164,8 @@ They run as jobs. All but the last two can be steps in workflows.
 | `nginx-ui.unprotect` | Take rules away from sites |
 | `nginx-ui.enable`, `nginx-ui.disable` | Turn sites on or off. Both end maintenance |
 | `nginx-ui.maintenance` | Put sites in maintenance |
-| `nginx-ui.add_site` | Add a site, from the page for it |
-| `nginx-ui.secure` | Set the certificate of a site, or turn on HTTPS |
+| `nginx-ui.add_site` | Add a site |
+| `nginx-ui.edit_site` | Change who gets in to the parts of a site, and its certificate |
 
 A site is named by its name, for all servers, or as `node/name`. Nginx UI itself is `main`.
 

@@ -41,6 +41,7 @@ from majakka.core.logbook import ActivityLog, AuditLog
 from majakka.core.models import HealthStatus
 from majakka.core.os_types import check_value
 from majakka.core.plugins.actions import ActionSpec
+from majakka.core.plugins.drawers import DrawerContent, DrawerSpec
 from majakka.core.plugins.fields import FieldType, InputField
 from majakka.core.plugins.manager import PluginManager
 from majakka.core.plugins.panels import (
@@ -400,6 +401,17 @@ class AvailablePanel:
 
 
 @dataclass(frozen=True)
+class AvailableDrawer:
+    source: str  # plugin id
+    spec: DrawerSpec
+    icon: str = ""  # of the plugin
+
+    @property
+    def key(self) -> str:
+        return f"{self.source}/{self.spec.id}"
+
+
+@dataclass(frozen=True)
 class AvailableWidget:
     source: str  # plugin id, or CORE
     source_name: str
@@ -431,6 +443,10 @@ def kind_of(content: PanelContent) -> str:
 
 class PanelError(Exception):
     """A plugin's panel code failed, timed out, or returned the wrong thing."""
+
+
+class NotThere(PanelError):
+    """What a drawer should be about is not there: the message is for the user."""
 
 
 def _as_text(value: str | int | bool | None) -> str:
@@ -558,16 +574,95 @@ class DashboardService:
             plugin = self._plugins.plugins[panel.source].instance
             return await plugin.panel_view(panel.spec.id, defaults | (view or {}))
 
-        content = await self._guard(panel, load, PanelContent, PANEL_TIMEOUT)
+        content = await self._guard(panel.key, load, PanelContent, PANEL_TIMEOUT)
         shown = kind_of(content)
         if shown and panel.spec.kind is None:
             self._kinds[panel.key] = shown
         elif shown and shown != panel.spec.kind:
             log.warning("panel.other_kind", panel=panel.key, kind=panel.spec.kind, shows=shown)
+        drawers = self._drawer_ids(panel.source)
         for b in content.buttons():
-            if b.action not in panel.spec.actions:
+            if b.drawer and b.drawer not in drawers:
+                raise PanelError(f"drawer {b.drawer!r} is not in PluginManifest.drawers")
+            if b.action and b.action not in panel.spec.actions:
                 raise PanelError(f"action {b.action!r} is not in PanelSpec.actions")
         return content
+
+    # ------------------------------------------------------------------ drawers
+    def _drawer_ids(self, source: str) -> set[str]:
+        loaded = self._plugins.plugins.get(source)
+        return {d.id for d in loaded.instance.manifest.drawers} if loaded else set()
+
+    def drawers(self, principal: Principal) -> dict[str, AvailableDrawer]:
+        """Every drawer this user can open: they all change something."""
+        found = []
+        for plugin_id, loaded in self._plugins.plugins.items():
+            m = loaded.instance.manifest
+            for d in m.drawers:
+                may = principal.can_administer if d.admin_only else principal.can_write
+                if may(plugin_id):
+                    found.append(AvailableDrawer(plugin_id, d, m.icon))
+        return {d.key: d for d in found}
+
+    def page_drawers(self, principal: Principal, page: str) -> list[AvailableDrawer]:
+        """Those with a button in the title bar of this page of a plugin."""
+        return [
+            d
+            for d in self.drawers(principal).values()
+            if d.spec.button
+            and page == (f"{d.source}/pages/{d.spec.page}" if d.spec.page else d.source)
+        ]
+
+    async def drawer(self, drawer: AvailableDrawer, view: dict[str, str]) -> DrawerContent:
+        """Raises NotThere with a message for the user, or PanelError."""
+
+        async def load() -> Any:
+            plugin = self._plugins.plugins[drawer.source].instance
+            try:
+                return await plugin.drawer_view(drawer.spec.id, view)
+            except ValidationError:
+                raise  # a mistake of the plugin, though it is a ValueError too
+            except ValueError as exc:
+                raise NotThere(str(exc)) from exc
+
+        content = await self._guard(drawer.key, load, DrawerContent, PANEL_TIMEOUT)
+        for b in content.buttons():
+            if b.action not in drawer.spec.actions:
+                raise PanelError(f"action {b.action!r} is not in DrawerSpec.actions")
+        return content
+
+    async def run_drawer(
+        self,
+        drawer: AvailableDrawer,
+        action: str,
+        params: dict[str, str],
+        files: Sequence[UploadedFile] = (),
+    ) -> ActionResult:
+        async def run() -> Any:
+            if files:
+                return await plugin.drawer_upload(drawer.spec.id, action, params, files)
+            return await plugin.drawer_action(drawer.spec.id, action, params)
+
+        plugin = self._plugins.plugins[drawer.source].instance
+        label = plugin.manifest.log_name(action)
+        detail: dict[str, Any] = {"panel": drawer.spec.title}
+        try:
+            result = await self._guard(
+                drawer.key,
+                run,
+                ActionResult,
+                UPLOAD_TIMEOUT if files else ACTION_TIMEOUT,
+            )
+        except PanelError:
+            await self._activity.record(label, success=False, detail=detail)
+            raise
+        # Nothing was done after a question, or if the fields have to be corrected first.
+        if not (result.job_id or result.ask or result.errors):
+            detail["params"] = sorted(params)
+            if files:
+                detail["files"] = len(files)
+            await self._activity.record(label, success=result.ok, detail=detail)
+        return result
 
     def kinds(self, available: dict[str, AvailablePanel]) -> dict[str, str]:
         """What each panel shows, for its icon: as its PanelSpec says, or as it was last shown."""
@@ -595,7 +690,7 @@ class DashboardService:
             label = m.log_name(action)
         try:
             limit = UPLOAD_TIMEOUT if files else ACTION_TIMEOUT
-            result = await self._guard(panel, run, ActionResult, limit)
+            result = await self._guard(panel.key, run, ActionResult, limit)
         except PanelError:
             await self._activity.record(label, success=False, detail={"panel": panel.spec.title})
             raise
@@ -612,14 +707,16 @@ class DashboardService:
 
     @staticmethod
     async def _guard[T](
-        panel: AvailablePanel, call: Callable[[], Awaitable[Any]], expected: type[T], limit: float
+        key: str, call: Callable[[], Awaitable[Any]], expected: type[T], limit: float
     ) -> T:
-        """One broken panel must not take the dashboard down."""
+        """One broken panel must not take the dashboard down. ``key``: of the panel or drawer."""
         try:
             async with asyncio.timeout(limit):
                 result = await call()
+        except NotThere:
+            raise
         except Exception as exc:
-            log.error("panel.failed", panel=panel.key, error=repr(exc))
+            log.error("panel.failed", panel=key, error=repr(exc))
             raise PanelError(repr(exc)) from exc
         if not isinstance(result, expected):
             raise PanelError(f"returned {type(result).__name__}, not {expected.__name__}")

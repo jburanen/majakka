@@ -3,9 +3,9 @@
 A core plugin: it ships with Majakka, and uses nothing but the public plugin API. It runs the
 docker CLI on the host, with sudo if the user cannot reach the Docker socket.
 
-Compose files are changed on the user's behalf, one setting at a time, with forms: the file is
-read again, the one change is made with ruamel.yaml so that comments and layout stay, compose
-checks the result, and only then is it written, next to a copy of the old file.
+Compose files are changed on the user's behalf, in a drawer with one Save: the files are read
+again, only what the user changed is changed with ruamel.yaml so that comments and layout stay,
+compose checks the result, and only then is it written, next to copies of the old files.
 
 The cache holds what the lists show: containers, and the name and services of each project. File
 contents and variables, which can be secrets, are kept in memory only.
@@ -16,9 +16,11 @@ from __future__ import annotations
 import asyncio
 import base64
 import hashlib
+import hmac
 import platform
 import posixpath
 import re
+import secrets
 import shlex
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
@@ -30,6 +32,8 @@ from majakka.core.plugins import (
     ActionResult,
     ActionSpec,
     Capability,
+    DrawerContent,
+    DrawerSpec,
     FieldType,
     InputField,
     LinkedItem,
@@ -48,9 +52,9 @@ from majakka.core.plugins import (
     utc_text,
 )
 
-from . import daemon, pages, registry, relocate
+from . import daemon, edit, pages, registry, relocate
 from .changes import Changes, Image, compare, images_command, parse_images, versions
-from .compose import Compose, ComposeError, check_project_name, join_image, split_image
+from .compose import Compose, ComposeError, check_project_name, split_image
 from .cves import (
     SCAN_TIMEOUT,
     FixCheck,
@@ -64,9 +68,7 @@ from .cves import (
 from .envfile import EnvFile
 from .lint import findings, standardize
 from .state import (
-    BUILD,
     DENIED,
-    RELEASE,
     Container,
     HostSettings,
     HostState,
@@ -95,6 +97,7 @@ ICON = (
 MAX_WRITE = 96 * 1024  # bytes: a file goes to the host inside the command, which has a limit
 MAX_OUTPUT = 20_000
 COMPARE_TIMEOUT = 20  # seconds, to see what changes before asking: a button has 30 in all
+TAGS_TIMEOUT = 3  # seconds, for the tags of all images when a drawer opens
 VERSIONS_TIMEOUT = 7  # seconds after that, for the versions: without them, there are digests
 REGISTRY_TIMEOUT = 8
 RESTART_TIMEOUT = 600  # seconds: Docker first stops every container
@@ -180,9 +183,6 @@ _PROJECT_ACTIONS = (
     "restart",
     "pull",
     "read_project",
-    "rename",
-    "relocate",
-    "project_type",
 )
 _CONTAINER_ACTIONS = ("start", "stop", "restart_container", "remove", "logs")
 
@@ -193,14 +193,14 @@ class DockerPlugin(Plugin):
         short_name="docker",
         long_name="Docker",
         icon=ICON,
-        version="0.1.25",
+        version="0.2.0",
         author="Majakka contributors",
         capabilities=[Capability.CONTAINERS],
         homepage="https://www.docker.com",
         source_url="https://github.com/jburanen/majakka/tree/main/src/majakka/plugins/docker",
         description="Control containers, and manage compose projects and their files, over SSH.",
         tier=PluginTier.CORE,
-        api_version="9.0",
+        api_version="9.1",
         uses_hosts=True,
         default_tag="docker",
         refresh=RefreshSpec(action="read"),
@@ -353,19 +353,37 @@ class DockerPlugin(Plugin):
                 timeout=RESTART_TIMEOUT * 2,
             ),
             _inline("read_project", "Read a compose project again"),
-            _inline("project_type", "Say if a compose project builds its images"),
             _inline("host_settings", "Change the Docker settings of a host"),
-            _inline("edit", "Change a compose file"),
-            _inline("env_set", "Set a variable in an env file"),
-            _inline("env_remove", "Remove a variable from an env file"),
+            _inline("edit", "Change a compose project"),
+            _inline("edit_up", "Change a compose project and recreate it"),
+            _inline("create", "Add a compose project"),
+            _inline("create_up", "Add a compose project and start it"),
             _inline("layout", "See the standard layout of a compose file"),
             _inline("apply_layout", "Write a compose file in the standard layout"),
             _inline("back", "Go back to the project"),
         ],
         pages=[
             PageSpec(id="project", title="Project", about="project"),
-            PageSpec(id="service", title="Service", about="service"),
             PageSpec(id="layout", title="Standard layout", about="project"),
+        ],
+        drawers=[
+            DrawerSpec(
+                id="add_project",
+                title="Add a project",
+                columns=3,
+                actions=["create", "create_up"],
+                button="Add Project",
+            ),
+            DrawerSpec(
+                id="project",
+                title="Edit project",
+                columns=3,
+                actions=["edit", "edit_up"],
+                button="Edit project",
+                icon="pencil",
+                page="project",
+            ),
+            DrawerSpec(id="host", title="Docker settings", columns=2, actions=["host_settings"]),
         ],
         # On the page of each project at first, in place of numbers in Project Controls.
         widgets=[
@@ -510,11 +528,11 @@ class DockerPlugin(Plugin):
             _panel(
                 "project",
                 "Project Controls",
-                "How much of the project runs, its buttons, and its name.",
+                "The buttons of the project, its folder and its type.",
                 *_PROJECT_ACTIONS,
                 page="project",
                 width=4,
-                height=5.3333,
+                height=4,
             ),
             _panel(
                 "file",
@@ -533,7 +551,7 @@ class DockerPlugin(Plugin):
                 page="project",
                 refresh_seconds=60,
                 width=4,
-                height=6,
+                height=7.3333,
                 kind="table",
                 shares=[pages.SERVICE_PICK],
             ),
@@ -563,8 +581,6 @@ class DockerPlugin(Plugin):
                 "variables",
                 "Variables in .env file",
                 "The .env file of the project, and the env files of its services.",
-                "env_set",
-                "env_remove",
                 page="project",
                 refresh_seconds=None,  # changes only by what users do here
                 width=5,
@@ -581,50 +597,6 @@ class DockerPlugin(Plugin):
                 height=5,
                 hide_tools=True,
             ),
-            _panel(
-                "service",
-                "Service",
-                "The image and tag, the restart policy and the container name.",
-                "edit",
-                page="service",
-                refresh_seconds=None,  # changes only by what users do here
-                width=6,
-                height=5,
-                fit="height",
-            ),
-            _panel(
-                "ports",
-                "Ports",
-                "The ports that the service publishes.",
-                "edit",
-                page="service",
-                refresh_seconds=None,  # changes only by what users do here
-                width=6,
-                height=4,
-                fit="height",
-            ),
-            _panel(
-                "mounts",
-                "Mounts",
-                "Folders of the host and volumes in the container.",
-                "edit",
-                page="service",
-                refresh_seconds=None,  # changes only by what users do here
-                width=6,
-                height=4,
-                fit="height",
-            ),
-            _panel(
-                "environment",
-                "Environment",
-                "The variables in the compose file for this service.",
-                "edit",
-                page="service",
-                refresh_seconds=None,  # changes only by what users do here
-                width=6,
-                height=4,
-                fit="height",
-            ),
             PanelSpec(
                 id="host_settings",
                 title="Settings",
@@ -633,7 +605,7 @@ class DockerPlugin(Plugin):
                 height=4,
                 fit="height",
                 per_host=True,
-                actions=["host_settings", "scan", "logging", "read"],
+                actions=["scan", "read"],
             ),
             _panel(
                 "layout",
@@ -668,6 +640,7 @@ class DockerPlugin(Plugin):
         self._tried: dict[str, datetime] = {}  # host id -> when a scan last started
         self._started = datetime.now(UTC)  # a host never scanned waits for its schedule
         self._scheduler: asyncio.Task[None] | None = None
+        self._key = secrets.token_bytes(32)  # for _seen()
 
     # ------------------------------------------------------------------ lifecycle
     async def setup(self) -> None:
@@ -777,13 +750,12 @@ class DockerPlugin(Plugin):
         if state := self._state(host):
             _set_kinds(state.projects, of_host)
 
-    async def _save_host_settings(self, host_id: str, params: dict[str, str]) -> ActionResult:
-        host = self._host(host_id)
-        if host is None:
+    async def _save_host(self, params: dict[str, str]) -> ActionResult:
+        """All of its drawer: Majakka's own settings, and where Docker there sends logs."""
+        if (host := self._host(params.get("host", ""))) is None:
             return ActionResult(ok=False, message="No such host. Reload the page.")
         saved = await self._host_settings()
         now = saved.get(host.id, HostSettings())
-        # Each group has a form of its own, which sends only its own fields.
         given = {
             "folders": now.folders,
             "preferred": now.preferred,
@@ -791,22 +763,53 @@ class DockerPlugin(Plugin):
             "skip_hidden": str(now.skip_hidden).lower(),
             "scan": str(now.scan).lower(),
         } | params
-        try:
-            new = check_settings(
-                given["folders"],
-                given["skip_hidden"] == "true",
-                given["preferred"],
-                given["scan"] == "true",
-                given["schedule"],
-            )
-        except ValueError as exc:
-            return ActionResult(ok=False, message=str(exc))
+        wrong: dict[str, str] = {}
+        for name, values in (
+            ("folders", (given["folders"], True, "")),
+            ("preferred", ("", True, given["preferred"])),
+            ("schedule", ("", True, "", True, given["schedule"])),
+        ):
+            try:
+                check_settings(*values)
+            except ValueError as exc:
+                wrong[name] = str(exc)
+        # Where the logs go, if the user could see that and changed it.
+        state = self._state(host)
+        logging = state.logging if state else None
+        inputs: dict[str, Any] = {}
+        restart = params.get("restart") == "true"
+        if logging and "logs" in params and (restart or pages.logging_changed(logging, params)):
+            names = {f.name for f in LOGGING_INPUTS}
+            inputs = {k: v for k, v in params.items() if k in names} | {"restart": restart}
+            try:
+                daemon.check(inputs)
+            except ValueError as exc:
+                text = str(exc)
+                field = "port" if "port" in text else "tag" if "tag" in text else "server"
+                wrong[field] = text
+        if wrong:
+            raise edit.Wrong(wrong)
+        if logging and restart and params.get("confirmed") != "true":
+            return ActionResult(message="", ask=pages.logging_question(host, logging))
+        new = check_settings(
+            given["folders"],
+            given["skip_hidden"] == "true",
+            given["preferred"],
+            given["scan"] == "true",
+            given["schedule"],
+        )
+        if new == now and not inputs:
+            return ActionResult(message="Nothing was changed.", changed=False)
         saved[host.id] = new
         await self.ctx.store.set("hosts", {k: v.model_dump() for k, v in saved.items()})
-        if (new.folders_to_read, new.skip_hidden) == (now.folders_to_read, now.skip_hidden):
-            return ActionResult(message="Saved.")
-        job = await self.ctx.start_job("read", [host], {})
-        return ActionResult(message=f"Saved. Reading {host.name} again…", job_id=job)
+        job, said = "", "Saved."
+        if (new.folders_to_read, new.skip_hidden) != (now.folders_to_read, now.skip_hidden):
+            job = await self.ctx.start_job("read", [host], {})
+            said = f"Saved. Reading {host.name} again…"
+        if inputs:  # the toast is about this one: it can fail
+            job = await self.ctx.start_job("logging", [host], inputs)
+            said = f"Saved. Changing where {host.name} logs…"
+        return ActionResult(message=said, job_id=job or None)
 
     # ------------------------------------------------------------------ the logs of containers
     def _runs_majakka(self, host: Host) -> bool:
@@ -819,20 +822,6 @@ class DockerPlugin(Plugin):
             and state
             and any(c.id.startswith(name) for c in state.containers)
         )
-
-    async def _start_logging(self, host_id: str, params: dict[str, str]) -> ActionResult:
-        host = self._host(host_id)
-        if host is None:
-            return ActionResult(ok=False, message="No such host. Reload the page.")
-        names = {f.name for f in LOGGING_INPUTS}
-        inputs: dict[str, Any] = {k: v for k, v in params.items() if k in names}
-        inputs["restart"] = params.get("restart") == "true"
-        try:
-            daemon.check(inputs)
-            job = await self.ctx.start_job("logging", [host], inputs)
-        except ValueError as exc:
-            return ActionResult(ok=False, message=str(exc))
-        return ActionResult(message=f"Changing where {host.name} logs…", job_id=job)
 
     async def _logging(self, host: Host, inputs: dict[str, Any]) -> ActionResult:
         """Change the log driver in Docker's own settings on the host, and restart Docker if
@@ -1274,11 +1263,17 @@ class DockerPlugin(Plugin):
             self.ctx.logger.info("docker.no_versions", host=host.id, error=_text(exc))
 
     async def _question(
-        self, action: str, host: Host, project: Project | None = None, text: str = ""
+        self,
+        action: str,
+        host: Host,
+        project: Project | None = None,
+        text: str = "",
+        new: edit.Edited | None = None,
+        kind: str = "",
     ) -> Question | None:
         """What to ask before an action that creates containers again, with the versions that
         change. The host is read now: its files may have changed since. Without ``project``, for
-        all that run."""
+        all that run. ``new`` and ``kind``: what the user entered for it and is not saved yet."""
         pull = action in ("pull", "update")
         chosen = [project] if project else []
         done: dict[str, Changes] = {}
@@ -1288,6 +1283,8 @@ class DockerPlugin(Plugin):
                 state = await self._read(host)
                 if project:
                     chosen = [state.project(project.path) or project]
+                    if new:
+                        chosen = [chosen[0].model_copy(update={"kind": kind})]
                 else:
                     chosen = [p for p in state.projects if not p.error and _runs(state, p)]
                 few = asyncio.Semaphore(4)  # connections at a time
@@ -1295,6 +1292,8 @@ class DockerPlugin(Plugin):
                 async def one(p: Project) -> None:
                     async with few:
                         view = await self._read_project(host, p)
+                        if new:
+                            view = edit.as_edited(view, new)
                         done[p.path] = await compare(p, view, state, pull, self._fresh_digest)
 
                 async with asyncio.TaskGroup() as group:
@@ -1361,41 +1360,53 @@ class DockerPlugin(Plugin):
     async def _write(
         self, t: Any, host: Host, path: str, content: str, check: Project | None = None
     ) -> None:
-        """Write a file: to a new file next to it first, which compose checks if ``check`` is the
-        project, and then over the old one, which is kept with BACKUP after its name. A new
-        file can only be read by its owner, as it may hold secrets."""
-        data = content.encode()
-        if len(data) > MAX_WRITE:
-            raise ComposeError(f"The file would be larger than {MAX_WRITE // 1024} KiB.")
-        quoted = shlex.quote(path)
-        directory = posixpath.dirname(path)
-        validate = ""
+        await self._write_all(t, host, [(path, content)], check)
+
+    async def _write_all(
+        self, t: Any, host: Host, files: list[tuple[str, str]], check: Project | None = None
+    ) -> None:
+        """Write files, by their paths: each to a new file next to it first, which compose checks
+        together if ``check`` is the project, and then over the old ones, which are kept with
+        BACKUP after their names. If compose refuses them, none is written. A new file can only be
+        read by its owner, as it may hold secrets."""
+        sizes = [len(content.encode()) for _, content in files]
+        if sum(sizes) > MAX_WRITE:
+            raise ComposeError(f"The files would be larger than {MAX_WRITE // 1024} KiB.")
+        names = {path: "tmp" if i == 0 else f"tmp{i}" for i, (path, _) in enumerate(files)}
+        script = "set -e; trap 'rm -f " + " ".join(f'"${n}"' for n in names.values()) + "' EXIT; "
+        for path, content in files:
+            data = base64.b64encode(content.encode()).decode()
+            template = shlex.quote(posixpath.dirname(path) + "/.majakka-XXXXXX")
+            script += f"{names[path]}=$(mktemp {template}); "
+            script += f'printf %s {data} | base64 -d > "${names[path]}"; '
         if check is not None:
-            given = [f"-f {'"$tmp"' if f == path else shlex.quote(f)}" for f in check.files]
+            given = [
+                f"-f {f'"${names[f]}"' if f in names else shlex.quote(f)}" for f in check.files
+            ]
+            if (env := posixpath.join(check.directory, ".env")) in names:
+                given.append(f'--env-file "${names[env]}"')
             name = f" -p {shlex.quote(check.docker_name)}" if check.docker_name else ""
-            validate = (
+            script += (
                 f"docker compose {' '.join(given)}{name} "
-                f"--project-directory {shlex.quote(directory)} config -q "
+                f"--project-directory {shlex.quote(check.directory)} config -q "
                 "|| { echo @@invalid; exit 3; }; "
             )
-        script = (
-            "set -e; "
-            f"tmp=$(mktemp {shlex.quote(directory + '/.majakka-XXXXXX')}); "
-            "trap 'rm -f \"$tmp\"' EXIT; "
-            f'printf %s {base64.b64encode(data).decode()} | base64 -d > "$tmp"; '
-            f"{validate}"
-            f"if [ -e {quoted} ]; then cp -p {quoted} {shlex.quote(path + BACKUP)}; "
-            f"else (umask 077; : > {quoted}); fi; "
-            f'cat "$tmp" > {quoted}'
+        script += "; ".join(
+            f"if [ -e {shlex.quote(path)} ]; then "
+            f"cp -p {shlex.quote(path)} {shlex.quote(path + BACKUP)}; "
+            f"else (umask 077; : > {shlex.quote(path)}); fi; "
+            f'cat "${names[path]}" > {shlex.quote(path)}'
+            for path, _ in files
         )
         result = await self._run(t, host, script)
+        first = files[0][0]
         if "@@invalid" in result.stdout:
-            said = result.stderr.strip().replace(posixpath.basename(path), "")[:500]
+            said = result.stderr.strip().replace(posixpath.basename(first), "")[:500]
             raise ComposeError(
                 f"Compose does not accept this change, so nothing was written: {said}"
             )
         if not result.ok:
-            raise ComposeError(f"Cannot write {path}: {result.stderr.strip()[:300]}")
+            raise ComposeError(f"Cannot write {first}: {result.stderr.strip()[:300]}")
 
     async def _change(
         self,
@@ -1421,23 +1432,6 @@ class DockerPlugin(Plugin):
         await self._read_project(host, project)
         return ActionResult(message=done)
 
-    async def _change_env(
-        self, host: Host, project: Project, file: str, change: Callable[[EnvFile], str]
-    ) -> ActionResult:
-        view = self._views.get((host.id, project.path))
-        allowed = pages.env_choices(view) if view else {pages.DOTENV: ""}
-        if file not in allowed:
-            return ActionResult(ok=False, message="No such env file. Reload the page.")
-        name = ".env" if file == pages.DOTENV else file
-        path = resolve(project.directory, name)
-        async with self._connect(host) as t:
-            env = EnvFile(await self._cat(t, host, path) or "")
-            done = change(env)
-            await self._write(t, host, path, env.dump())
-        await self._read_project(host, project)
-        return ActionResult(message=f"{done} in {name}. Start (up) recreates what uses it.")
-
-    # ------------------------------------------------------------------ actions
     async def widget_view(self, widget_id: str, view: dict[str, str]) -> WidgetValue:
         """The widgets of the page of a project: ``view`` has its host and path."""
         found = self._find(view.get("host", ""), view.get("path", ""))
@@ -1824,19 +1818,15 @@ class DockerPlugin(Plugin):
             state = self._state(host)
             scan = self._scans.get(host.id)
             next_scan = self._next_scan(host, settings)
-            scans = pages.host_scans(
+            return pages.host_panel(
                 host,
                 settings,
-                self.ctx.time_zone(),
+                state.logging if state else None,
                 self._when(scan.at) if scan and scan.at else "",
                 ("scanning now" if host.id in self._scanning else self._when(next_scan))
                 if next_scan
                 else "",
             )
-            logging = pages.host_logging(
-                host, state.logging if state else None, self._runs_majakka(host)
-            )
-            return PanelContent(blocks=[pages.host_storage(host, settings), scans, logging])
         # All panels of the main page follow all filters, but those that they set themselves:
         # they still show all to choose from.
         if panel_id == "fixable_by_project":
@@ -1875,7 +1865,6 @@ class DockerPlugin(Plugin):
         project_view = self._view(host, project)
         if state is None or project_view is None:
             return pages.reading()
-        service = view.get("service", "")
         scan = self._scans.get(host.id)
         if panel_id == "project":
             move_to = relocate.destination(project, await self._settings_of(host))
@@ -1910,18 +1899,7 @@ class DockerPlugin(Plugin):
             )
             return PanelContent(blocks=blocks)
         if panel_id == "variables":
-            return pages.env(host, project, project_view, view.get("file", ""))
-        if panel_id == "service":
-            image = ""
-            if project_view.compose and service in project_view.compose.service_names:
-                image = project_view.compose.service(service).image
-            return pages.service(host, project, project_view, service, self._tags_of(image))
-        if panel_id == "ports":
-            return pages.ports(host, project, project_view, service)
-        if panel_id == "mounts":
-            return pages.mounts(host, project, project_view, service)
-        if panel_id == "environment":
-            return pages.environment(host, project, project_view, service)
+            return pages.env(project_view, view.get("file", ""))
         if panel_id == "layout":
             if project_view.compose is None:
                 return pages.message(project_view.error or "The file cannot be read.")
@@ -1942,10 +1920,6 @@ class DockerPlugin(Plugin):
             return ActionResult(ok=False, message=_text(exc), persistent=True)
 
     async def _panel_action(self, action: str, params: dict[str, str]) -> ActionResult:
-        if action == "host_settings":
-            return await self._save_host_settings(params.get("host", ""), params)
-        if action == "logging":
-            return await self._start_logging(params.get("host", ""), params)
         if action == "scan":
             host_ = self._host(params.get("host", ""))
             if host_ is None:
@@ -1988,59 +1962,18 @@ class DockerPlugin(Plugin):
             return ActionResult(
                 message=f"{verb.get(action, 'Updating')} {project.title}…", job_id=job
             )
-        if action == "rename":
-            name = check_project_name(params.get("name", ""))
-            inputs = {
-                "project": project.path,
-                "name": name,
-                "recreate": params.get("recreate") == "true",
-            }
-            job = await self.ctx.start_job("rename", [host], inputs)
-            return ActionResult(message=f"Renaming {project.title} to {name}…", job_id=job)
-        if action == "relocate":
-            state = self._state(host)
-            assert state is not None  # _find() found the project in it
-            folder = params.get("folder", "").strip()
-            new = relocate.check(project, state, await self._settings_of(host), folder)
-            if not confirmed:
-                stops = " It stops while it is moved, and starts again after that."
-                text = (
-                    f"Move {project.title} from {project.directory} to {new}, with everything in "
-                    f"its folder?{stops if _runs(state, project) else ''} Workflows and scripts "
-                    "that name the old folder need the new one."
-                )
-                ask = await self._question(action, host, project, text)
-                if ask:
-                    return ActionResult(message=ask.text, ask=ask)
-            inputs = {"project": project.path, "folder": folder}
-            job = await self.ctx.start_job("relocate", [host], inputs)
-            # The page of the project is about its old path, so not back to that one.
-            return ActionResult(
-                message=f"Moving {project.title} to {new}…", job_id=job, href="/plugins/docker"
-            )
-        if action == "project_type":
-            kind = params.get("type", "")
-            if kind not in ("", BUILD, RELEASE):
-                return ActionResult(ok=False, message="No such type. Reload the page.")
-            await self._save_kind(host, project.path, kind)
-            how = "builds its images" if project.built else "uses released images"
-            return ActionResult(message=f"Saved: {project.title} {how}.")
         if action == "read_project":
             await self._read_project(host, project)
-            return ActionResult(message=f"Read {project.title} again.")
+            return ActionResult(message=f"Read {project.title} again.", changed=False)
         if action == "back":
-            return ActionResult(message=project.title, href=pages.project_href(host, project))
+            return ActionResult(message="", href=pages.project_href(host, project))
         if action == "layout":
             return ActionResult(
-                message="The standard layout, to look at first.",
+                message="",
                 href=pages.layout_href(host, project),
             )
         if action == "apply_layout":
             return await self._apply_layout(host, project, params.get("hash", ""))
-        if action == "edit":
-            return await self._edit(host, project, params)
-        if action in ("env_set", "env_remove"):
-            return await self._edit_env(host, project, action, params)
         raise NotImplementedError(action)
 
     async def _press_containers(self, action: str, selected: str) -> ActionResult:
@@ -2080,75 +2013,220 @@ class DockerPlugin(Plugin):
             ok=result.ok, message=result.message, href=pages.project_href(host, project)
         )
 
-    async def _edit(self, host: Host, project: Project, params: dict[str, str]) -> ActionResult:
-        service = params.get("service", "")
-        what = params.get("what", "")
-        value = params.get("value", "").strip()
+    # ------------------------------------------------------------------ drawers
+    async def drawer_view(self, drawer_id: str, view: dict[str, str]) -> DrawerContent:
+        if drawer_id == "add_project":
+            hosts = {h.id: h.name for h in self._hosts()}
+            if not hosts:
+                raise ValueError("There are no Docker hosts yet.")
+            return edit.add(hosts, view.get("host") or view.get(pages.HOST, ""))
+        if drawer_id == "host":
+            if (of := self._host(view.get("host", ""))) is None:
+                raise ValueError("There is no such Docker host.")
+            state = self._state(of)
+            return pages.host_drawer(
+                of,
+                await self._settings_of(of),
+                state.logging if state else None,
+                self._runs_majakka(of),
+                self.ctx.time_zone(),
+            )
+        found = self._find(view.get("host", ""), view.get("path", ""))
+        if found is None:
+            raise ValueError("There is no such project here. Read Docker again.")
+        host, project = found
+        try:
+            now = await self._read_project(host, project)  # as it is now: a Save is about this
+        except (RuntimeError, ConnectionError, TimeoutError, OSError) as exc:
+            raise ValueError(_text(exc)) from exc
+        images = (
+            {s.name: now.resolved(s.image) for s in now.compose.all_services()}
+            if (now.compose)
+            else {}
+        )
+        try:
+            async with asyncio.timeout(TAGS_TIMEOUT):
+                await asyncio.gather(*(self._tags_now(i) for i in images.values() if i))
+        except TimeoutError:  # users type the tag instead
+            pass
+        tags = {name: self._tags_of(image) or [] for name, image in images.items()}
+        move_to = relocate.destination(project, await self._settings_of(host))
+        return edit.project(
+            host, project, now, tags, self._seen(now), move_to, view.get("service", "")
+        )
 
-        def change(c: Compose) -> str:
-            if what == "port_add":
-                c.add_port(service, value)
-                return f"Added the port {value} to {service}."
-            if what == "port_remove":
-                c.remove_port(service, value)
-                return f"Removed the port {value} from {service}."
-            if what == "volume_add":
-                c.add_volume(service, value)
-                return f"Added the mount {value} to {service}."
-            if what == "volume_remove":
-                c.remove_volume(service, value)
-                return f"Removed the mount {value} from {service}."
-            if what == "env_set":
-                c.set_env(service, params.get("key", ""), params.get("value", ""))
-                return f"Set {params.get('key', '').strip()} for {service}."
-            if what == "env_remove":
-                c.remove_env(service, params.get("key", ""))
-                return f"Removed {params.get('key', '')} from {service}."
-            if what:
-                raise ComposeError("Unknown change. Reload the page.")
-            return _save_service(c, service, params)
-
-        result = await self._change(host, project, change)
-        if result.ok and result.message != "Nothing to change.":
-            result = ActionResult(message=f"{result.message} Start (up) applies it.")
-        return result
-
-    async def _edit_env(
-        self, host: Host, project: Project, action: str, params: dict[str, str]
+    async def drawer_action(
+        self, drawer_id: str, action: str, params: dict[str, str]
     ) -> ActionResult:
-        key = params.get("key", "").strip()
+        try:
+            if action in ("create", "create_up"):
+                return await self._create(params, action == "create_up")
+            if action == "host_settings":
+                return await self._save_host(params)
+            found = self._find(params.get("host", ""), params.get("path", ""))
+            if found is None:
+                return ActionResult(ok=False, message="There is no such project. Reload the page.")
+            return await self._save_project(*found, params, action == "edit_up")
+        except edit.Wrong as exc:
+            return ActionResult(ok=False, message="", errors=exc.fields)
+        except (ValueError, RuntimeError, ConnectionError, TimeoutError, OSError) as exc:
+            return ActionResult(ok=False, message=_text(exc))
 
-        def change(env: EnvFile) -> str:
-            if action == "env_set":
-                env.set(key, params.get("value", ""))
-                return f"Set {key}"
-            env.remove(key)
-            return f"Removed {key}"
+    def _seen(self, view: ProjectView) -> str:
+        """Says that the files are still these. With a key of its own, as they hold secrets."""
+        texts = [view.text, *(f.dump() if f else "" for f in edit.files_of(view).values())]
+        return hmac.new(self._key, "\0".join(texts).encode(), hashlib.sha256).hexdigest()
 
-        return await self._change_env(host, project, params.get("file", pages.DOTENV), change)
+    async def _save_project(
+        self, host: Host, project: Project, params: dict[str, str], up: bool
+    ) -> ActionResult:
+        """All of the drawer at once: the compose file and the files with variables, then the
+        type, and what has to happen on the host after that."""
+        view = await self._read_project(host, project)
+        if params.get("seen") != self._seen(view):
+            raise ComposeError(
+                "The files changed on the host since you opened this. Close it and open it again."
+            )
+        new = edit.edited(project, view, params)
+        state = self._state(host)
+        assert state is not None  # _find() found the project in it
+        title, kind = project.title, params.get("type", project.kind)
+        folder = params.get("folder", "").strip()
+        moved_to = ""
+        if params.get("move") == "true":
+            assert view.compose is not None  # or edited() had refused
+            if new.compose.name_in_file != view.compose.name_in_file:
+                raise edit.Wrong({"name": "Move it or rename it, one after the other."})
+            if up and not _runs(state, project):
+                raise edit.Wrong({"move": "It does not run: move it first, and then start it."})
+            try:
+                moved_to = relocate.check(project, state, await self._settings_of(host), folder)
+            except ComposeError as exc:
+                raise edit.Wrong({"folder": str(exc)}) from exc
+        if params.get("confirmed") != "true":
+            ask = await self._ask_to_save(host, project, view, new, kind, moved_to, up)
+            if ask:
+                return ActionResult(message=ask.text, ask=ask)
+
+        files = [(resolve(project.directory, n), f.dump()) for n, f in new.files.items()]
+        text = new.compose.dump()
+        if text != view.text:
+            files.insert(0, (project.path, text))
+        if files:
+            async with self._connect(host) as t:
+                if await self._cat(t, host, project.path) != view.text:
+                    raise ComposeError("The compose file changed meanwhile. Open it again.")
+                await self._write_all(t, host, files, project)
+        if kind != project.kind:
+            await self._save_kind(host, project.path, kind)
+        elif not files and not up and not moved_to:
+            return ActionResult(message="Nothing to change.")
+        await self._read_project(host, project)
+        if moved_to:
+            inputs: dict[str, Any] = {"project": project.path, "folder": folder}
+            job = await self.ctx.start_job("relocate", [host], inputs)
+            # The page of the project is about its old path, so not back to that one.
+            return ActionResult(
+                message=f"Saved. Moving {title} to {moved_to}…", job_id=job, href="/plugins/docker"
+            )
+        there = pages.project_href(host, project) if project.title != title else None
+        if up:
+            # Under a new name, what runs as the old one is removed first.
+            action = "restart" if new.renamed and project.docker_name else "up"
+            inputs = {"project": project.path}
+            if params.get("force_recreate") == "true":
+                inputs["force_recreate"] = True
+            job = await self.ctx.start_job(action, [host], inputs)
+            message = f"Saved. Recreating {project.title}…"
+            return ActionResult(message=message, job_id=job, href=there)
+        note = " Start (up) applies it." if files and _runs(state, project) else ""
+        return ActionResult(message=f"Saved {project.title}.{note}", href=there)
+
+    async def _ask_to_save(
+        self,
+        host: Host,
+        project: Project,
+        view: ProjectView,
+        new: edit.Edited,
+        kind: str,
+        moved_to: str,
+        up: bool,
+    ) -> Question | None:
+        """With the versions that change, by what was entered and is not written yet."""
+        if moved_to:
+            text = self._move_text(host, project, moved_to)
+            return await self._question("relocate", host, project, text, new, kind)
+        if up:
+            text = f"Save {project.title}, and create the containers that changed again?"
+            if new.renamed and project.docker_name:
+                text = (
+                    f"Save {project.title} as {new.renamed}, and create its containers again under "
+                    "that name?"
+                )
+                if project.volumes:
+                    text += (
+                        f" It gets new, empty volumes: those of {project.docker_name} stay on the "
+                        "host, but it no longer uses them, unless the file gives them a name."
+                    )
+            action = "restart" if new.renamed and project.docker_name else "up"
+            return await self._question(action, host, project, text, new, kind)
+        if not (versions := edit.new_versions(view, new)):
+            return None
+        found = Changes(rows=list(versions), deployed=True)
+        text = f"Save {project.title}? Its containers get this when you start it again."
+        return pages.question("save", host, [(project, found)], text)
+
+    def _move_text(self, host: Host, project: Project, new: str) -> str:
+        state = self._state(host)
+        stops = " It stops while it is moved, and starts again after that."
+        return (
+            f"Move {project.title} from {project.directory} to {new}, with everything in its "
+            f"folder?{stops if state and _runs(state, project) else ''} Workflows and scripts that "
+            "name the old folder need the new one."
+        )
+
+    async def _create(self, params: dict[str, str], up: bool) -> ActionResult:
+        """A new project: a folder with a compose file, and a .env if it has variables."""
+        host = self._host(params.get("host", ""))
+        if host is None:
+            raise edit.Wrong({"host": "There is no such host. Reload the page."})
+        new = edit.created(params)
+        name = new.compose.name_in_file
+        settings = await self._settings_of(host)
+        parent = settings.preferred or next(iter(settings.folder_list), "/opt/stacks")
+        folder = edit.folder_of(params, parent)
+        path = posixpath.join(folder, "compose.yaml")
+        state = self._state(host) or await self._read(host)
+        if any(name in (p.docker_name, p.name if p.named else "") for p in state.projects):
+            raise edit.Wrong({"name": f"{host.name} has a project with this name already."})
+        project = Project(path=path, files=[path])
+        files = [(path, new.compose.dump())]
+        files += [(posixpath.join(folder, n), f.dump()) for n, f in new.files.items()]
+        async with self._connect(host) as t:
+            made = await self._run(t, host, _make_folder(folder))
+            if "@@taken" in made.stdout:
+                raise edit.Wrong({"folder": f"{folder} has a compose file or a .env already."})
+            if not made.ok:
+                raise ComposeError(f"Cannot make {folder}: {made.stderr.strip()[:300]}")
+            try:
+                await self._write_all(t, host, files, project)
+            except BaseException:
+                if "@@made" in made.stdout:  # only if it is empty
+                    await asyncio.shield(self._run(t, host, f"rmdir {shlex.quote(folder)}"))
+                raise
+        if posixpath.dirname(folder) not in settings.folders_to_read:  # or it is not found again
+            added = await self._added()
+            added[host.id] = sorted({*added.get(host.id, []), path})
+            await self.ctx.store.set("paths", added)
+        await self._read(host)
+        there = pages.project_href(host, Project(path=path, name=name))
+        if up:
+            job = await self.ctx.start_job("up", [host], {"project": path})
+            return ActionResult(message=f"Added {name}. Starting it…", job_id=job, href=there)
+        return ActionResult(message=f"Added {name} in {folder}.", href=there)
 
 
 PLUGIN = DockerPlugin
-
-
-def _save_service(c: Compose, service: str, params: dict[str, str]) -> str:
-    """The form of a service: the image and tag, the restart policy and the container name."""
-    current = c.service(service).image
-    repo = params.get("image", "").strip()
-    tag = params.get("tag", "").strip()
-    if tag == pages.OTHER:
-        tag = params.get("other_tag", "").strip()
-    if repo:
-        # A digest alone follows an @; a tag, also one with its digest, follows a colon.
-        image = f"{repo}@{tag}" if tag.startswith("sha256:") else join_image(repo, tag)
-        if image != current:
-            c.set_image(service, image)
-    elif current:
-        raise ComposeError("Give an image.")
-    for key in ("restart", "container_name"):
-        if key in params:
-            c.set_value(service, key, params[key])
-    return f"Saved {service}."
 
 
 def _runs(state: HostState, project: Project) -> bool:
@@ -2158,6 +2236,17 @@ def _runs(state: HostState, project: Project) -> bool:
 def _set_kinds(projects: list[Project], kinds: dict[str, str]) -> None:
     for p in projects:
         p.kind = kinds.get(p.path, "")
+
+
+def _make_folder(folder: str) -> str:
+    """Make the folder of a new project. One that is there may hold data, but no project."""
+    names = "compose.yaml compose.yml docker-compose.yaml docker-compose.yml .env"
+    return (
+        f"cd / && d={shlex.quote(folder)}; "
+        f'if [ -e "$d" ]; then for f in {names}; do '
+        'if [ -e "$d/$f" ] || [ ! -d "$d" ]; then echo @@taken; exit 0; fi; done; '
+        'else mkdir -p "$d" && echo @@made; fi'
+    )
 
 
 def _set_name(c: Compose, name: str) -> str:

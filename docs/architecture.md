@@ -172,6 +172,11 @@ If a plugin is not loaded, hosts with its OS types stay, but cannot be connected
 The database holds the settings, and for secrets only a reference name. The values
 are in the host vault, see [secrets.md](secrets.md).
 
+**Drawers** (`web/drawers.py`, `web/drawer_routes.py`, `static/drawer.js`): forms to add or edit one thing slide in over the
+page from the right. A drawer has an address, `/hosts/new` or `/drawers/<plugin>/<drawer>?...`. The script asks for it
+with the header `X-Majakka-Drawer` and gets only the contents. Without that header, the address redirects to its page with
+`?drawer=<address>`, which opens it there, so links, Back and a reload work.
+
 **Service accounts** (`core/bootstrap.py`): a host can be saved without credentials
 (`credentials_later`), and `POST /api/hosts/<id>/bootstrap` then creates an account
 on it with an administrator's login. This works for Linux, Windows, and OS types of plugins

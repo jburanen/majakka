@@ -32,6 +32,7 @@ from majakka.core.schedule import MIN_MINUTES
 from majakka.core.transport.certificate import fetch_certificate
 from majakka.web import render
 from majakka.web.dashboard_routes import job_range_of, layout_context
+from majakka.web.drawers import PARAM
 from majakka.web.nav import Crumb
 from majakka.web.security import flash, require_page, verify_csrf
 
@@ -276,7 +277,8 @@ async def plugin_extra_page(
     page = next((p for p in m.pages if p.id == page_id), None)
     if page is None:
         raise HTTPException(404, "this plugin has no such page")
-    key, query = f"{m.id}/pages/{page.id}", dict(request.query_params)
+    key = f"{m.id}/pages/{page.id}"
+    query = {k: v for k, v in request.query_params.items() if k != PARAM}  # not about the page
     context = await layout_context(request, principal, key, f"/plugins/{key}", query=query)
     about = query.get(page.about, "")[:MAX_ABOUT] if page.about else ""
     return await render(

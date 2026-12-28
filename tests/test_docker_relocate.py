@@ -19,7 +19,7 @@ from majakka.core.transport.base import CommandResult
 from majakka.plugins.docker import relocate
 from majakka.plugins.docker.compose import ComposeError
 from majakka.plugins.docker.state import HostSettings, HostState, Project
-from test_docker import WHERE, FakeDocker, _panel, _plugin, _press, _press_once, _settle, _t1
+from test_docker import WHERE, FakeDocker, _edit, _panel, _plugin, _press, _save, _settle, _t1
 from test_docker import docker as docker
 from test_docker import no_registry as no_registry
 
@@ -125,7 +125,7 @@ def moving(
         return fake
 
     monkeypatch.setattr(plugin.ctx.transports, "open", open_)
-    saved = _press(client, "host_settings", "host_settings", host="t1", preferred="/srv/stacks")
+    saved = _press(client, "host", "host_settings", host="t1", preferred="/srv/stacks")
     assert saved["ok"]
     _settle(client)
 
@@ -189,18 +189,20 @@ def test_the_button_moves_it(client: TestClient, moving: Any) -> None:
     note = "Not in the preferred project folder, /srv/stacks"
     assert note in _panel(client, "projects")
     page = _panel(client, "project", **WHERE)
-    assert "Move to /srv/stacks/" in page and 'value="web"' in page
-    ask = _press_once(client, "project", "relocate", **WHERE, folder="web")["ask"]
+    assert "not in the preferred folder /srv/stacks" in page
+    form = _edit(client)
+    assert "Move to /srv/stacks/" in form and 'value="web"' in form
+    ask = _save(client, move="true", folder="web")["ask"]
     assert "It stops while it is moved" in ask["text"] and ask["changes"]  # as the file now says
-    body = _press(client, "project", "relocate", **WHERE, folder="../x")
-    assert not body["ok"]
-    body = _press(client, "project", "relocate", **WHERE, folder="web")
-    assert body["ok"] and body["toast"]["job"]
+    assert _save(client, move="true", folder="../x")["errors"].keys() == {"folder"}
+    assert _save(client, move="true", name="shop")["errors"].keys() == {"name"}
+    body = _save(client, move="true", folder="web", confirmed="true")
+    assert body["ok"] and body["toast"]["job"] and body["href"] == "/plugins/docker"
     _settle(client)
-    assert _press(client, "host_settings", "host_settings", host="t1", preferred="")["ok"]
+    assert _press(client, "host", "host_settings", host="t1", preferred="")["ok"]
     _settle(client)
     _open_project(client)
-    assert "Move to" not in _panel(client, "project", **WHERE)
+    assert "Move to" not in _edit(client)
     assert "Not in the preferred" not in _panel(client, "projects")
 
 
@@ -279,7 +281,7 @@ def test_the_scripts(tmp_path: Path, copied: bool) -> None:
 
 
 def test_the_type_of_a_project_moves_with_it(client: TestClient, moving: Any) -> None:
-    assert _press(client, "project", "project_type", **WHERE, type="build")["ok"]
+    assert _save(client, type="build")["ok"]
     result, _ = moving()
     assert result.ok
     kinds = client.portal.call(_plugin(client)._kinds)  # type: ignore[union-attr]

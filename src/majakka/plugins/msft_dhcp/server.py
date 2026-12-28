@@ -22,6 +22,14 @@ MAX_TEXT = 200  # characters of a name or description
 MAX_LEASE = 1000 * 86400 - 1  # seconds; Windows takes up to 999 days and 23:59:59
 
 
+class Wrong(ValueError):
+    """What a user entered in a drawer, by the name of the field."""
+
+    def __init__(self, fields: dict[str, str]) -> None:
+        super().__init__(" ".join(fields.values()))
+        self.fields = fields
+
+
 class DhcpError(Exception):
     """The DHCP server refused something. The message is for the user."""
 

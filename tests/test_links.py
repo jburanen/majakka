@@ -10,7 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 from httpx import Response
 
-from conftest import READER_PASSWORD, csrf_from, login
+from conftest import READER_PASSWORD, csrf_from, drawer_get, login
 from majakka.core.links import link_icon, web_address
 
 PANEL = {"panel": "_core/links", "width": 3, "height": 3}
@@ -47,7 +47,7 @@ def test_links_panel(client: TestClient) -> None:
     # The pencil while customizing saves the dashboard and goes to the page of that panel.
     answer = _layout(c, {}, {}, edit="1")
     one, two = _ids(c)
-    assert one != two and answer.url.path == f"/dashboard/links/{two}"
+    assert one != two and str(answer.url).endswith(f"/?drawer=%2Fdashboard%2Flinks%2F{two}")
 
     wiki, nas = ("Wiki <b>", "https://wiki.example.com/a?b=1&c", "How to"), ("NAS", "nas:8080", "")
     page = _save(c, one, wiki, ("", "", ""), nas, title="Tools").text
@@ -62,7 +62,8 @@ def test_links_panel(client: TestClient) -> None:
     assert c.post("/dashboard/size", data=form).status_code == 204
     _layout(c, {"id": two}, {"id": one, "title": "Tools", "links": [{"url": "x", "text": "y"}]})
     assert _ids(c) == [two, one]
-    assert c.get(f"/dashboard/links/{one}").text.count('class="link-row"') == 3  # and the template
+    form = drawer_get(c, f"/dashboard/links/{one}").text
+    assert form.count('class="link-row"') == 3  # and the template
     # The same one twice: the second is a new panel.
     _layout(c, {"id": one}, {"id": one})
     assert _ids(c)[0] == one != _ids(c)[1]
@@ -114,13 +115,13 @@ def test_icons(client: TestClient) -> None:
     cdn = "https://cdn.jsdelivr.net/gh/selfhst/icons@main"
     assert f'<img class="link-icon" src="{cdn}/svg/proxmox.svg"' in page
     assert '<span class="link-icon"></span>' in page  # so that the texts are below each other
-    assert 'value="sh-proxmox.svg"' in client.get(f"/dashboard/links/{panel}").text
+    assert 'value="sh-proxmox.svg"' in drawer_get(client, f"/dashboard/links/{panel}").text
     page = _save(client, panel, *links, icon="mdi-router").text
     assert "url('https://cdn.jsdelivr.net/npm/@mdi/svg@latest/svg/router.svg')" in page
     assert "link-icon" not in _save(client, panel, *links).text
     bad = _save(client, panel, *links, icon="router")
     assert bad.status_code == 400 and "A: an icon is a name such as" in bad.text
-    page = client.get(f"/dashboard/links/{panel}").text  # the suggestions need these
+    page = drawer_get(client, f"/dashboard/links/{panel}").text  # the suggestions need these
     assert "&#34;mdi&#34;: {" in page and "/@mdi/svg@latest/meta.json" in page
 
 
@@ -133,7 +134,7 @@ def test_the_panel_has_its_own_subtitle_and_icon(client: TestClient) -> None:
     assert "<h2>Lab</h2><small>Our tools</small>" in page
     mdi = "url('https://cdn.jsdelivr.net/npm/@mdi/svg@latest/svg/router.svg')"
     assert f'<span class="link-icon mono" style="--icon: {mdi}">' in page
-    form = client.get(f"/dashboard/links/{panel}").text
+    form = drawer_get(client, f"/dashboard/links/{panel}").text
     assert 'value="Our tools"' in form and 'name="panel_icon" data-icon value="mdi-router"' in form
     _layout(client, {"id": panel, "title": "Lab"})  # saving the dashboard keeps them
     assert "<small>Our tools</small>" in client.get("/").text
@@ -183,7 +184,7 @@ def test_links_with_only_an_icon(client: TestClient) -> None:
     # The icon of a link with a text goes there too, but is no second stop for the keyboard.
     assert '<a class="link-image" href="https://wiki.example.com" target="_blank"' in items[1][1]
     assert 'tabindex="-1" aria-hidden="true"' in items[1][1]
-    assert 'value=""' in client.get(f"/dashboard/links/{panel}").text  # kept without a text
+    assert 'value=""' in drawer_get(client, f"/dashboard/links/{panel}").text  # kept without a text
 
 
 def test_a_link_that_was_only_a_deleted_icon_keeps_its_address(client: TestClient) -> None:

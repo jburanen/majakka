@@ -13,7 +13,7 @@ import asyncssh
 import pytest
 from fastapi.testclient import TestClient
 
-from conftest import csrf_from
+from conftest import csrf_from, drawer_get, drawer_post
 from majakka.config import Settings
 from majakka.core.host_keys import HostKeyError
 
@@ -115,7 +115,7 @@ def _host(sshd: Sshd, **settings: Any) -> dict[str, Any]:
 
 
 def _post(c: TestClient, path: str, **data: Any) -> Any:
-    return c.post(path, data={**data, "csrf": csrf_from(c, "/hosts/new")})
+    return drawer_post(c, path, {**data, "csrf": csrf_from(c, "/hosts/new")})
 
 
 def _accept(c: TestClient, page: str) -> Any:
@@ -180,11 +180,13 @@ def test_checking_can_be_turned_off_per_host(client: TestClient, sshd: Sshd) -> 
     c.put("/api/hosts/box", json=_host(sshd, skip_host_key_check=True))
     assert sshd.run() == "hello"
     assert ">off<" in _key_cell(c)
-    assert "sends it the password" in c.get("/hosts/box/host-keys").text
+    assert "sends it the password" in drawer_get(c, "/hosts/box/host-keys").text
     entry = c.get("/api/audit", params={"category": "host"}).json()["entries"][0]
     assert entry["detail"]["host_key_checking"] == "off"
     # The form shows it. A form without the field turns checking on again.
-    assert re.search(r'name="linux.skip_host_key_check" checked', c.get("/hosts/box/edit").text)
+    assert re.search(
+        r'name="linux.skip_host_key_check" checked', drawer_get(c, "/hosts/box/edit").text
+    )
     form = {"name": "box", "os_type": "linux", "address": "127.0.0.1", "ping": "no"}
     form |= {"linux.port": str(sshd.port), "linux.username": "majakka", "linux.auth": "password"}
     page = _post(c, "/hosts/box/edit", **form)
@@ -198,7 +200,9 @@ def test_known_hosts_file_and_precedence(
     file = settings.ssh_known_hosts
     file.write_text(f"{sshd.name} {sshd.public}\n", encoding="utf-8")  # no restart needed
     assert sshd.run() == "hello"
-    assert "From the <code>known_hosts</code> file" in client.get("/hosts/box/host-keys").text
+    assert (
+        "From the <code>known_hosts</code> file" in drawer_get(client, "/hosts/box/host-keys").text
+    )
     # A stored key is used instead of the file's.
     other = asyncssh.generate_private_key("ssh-ed25519").export_public_key().decode()
     assert client.put("/api/hosts/box/host-keys", json={"keys": [other]}).status_code == 204
@@ -267,10 +271,10 @@ def test_adding_a_host_asks_to_confirm_its_key(client: TestClient, sshd: Sshd) -
     assert sshd.key.get_fingerprint() in page.text and "Trust these keys" in page.text
     assert c.get("/api/host-keys").json() == []  # only fetched
     # Opening the page again does not connect again.
-    assert "Trust these keys" not in c.get("/hosts/box/host-keys").text
+    assert "Trust these keys" not in drawer_get(c, "/hosts/box/host-keys").text
     assert "is trusted." in _accept(c, page.text).text
     assert sshd.run() == "hello"
-    assert sshd.key.get_fingerprint() in c.get("/hosts/box/edit").text
+    assert sshd.key.get_fingerprint() in drawer_get(c, "/hosts/box/edit").text
 
     # Deleted with the host, so that adding it again asks again.
     _post(c, "/hosts/box/delete")
@@ -331,7 +335,7 @@ def test_trust_refuses_bad_input(client: TestClient, sshd: Sshd) -> None:
 
 def test_readers_can_look_but_not_change(reader_client: TestClient) -> None:
     c = reader_client
-    page = c.get("/hosts/t1/host-keys").text
+    page = drawer_get(c, "/hosts/t1/host-keys").text
     assert "Import" not in page and "Fetch host key" not in page
     for path in (
         "/hosts/t1/host-keys/import",

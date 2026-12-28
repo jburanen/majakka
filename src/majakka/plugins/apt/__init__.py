@@ -776,9 +776,11 @@ class AptPlugin(Plugin):
             return ActionResult(ok=False, message="Proxmox VE hosts always use full-upgrade.")
         if action == "preview":
             self._previews.start(host, mode)
-            return ActionResult(message="Simulating.", href=page)
+            return ActionResult(message="", href=page)
         if action == "cancel":
-            return ActionResult(message="Cancelled. Nothing has changed.", href="/plugins/apt")
+            return ActionResult(
+                message="Cancelled. Nothing has changed.", changed=False, href="/plugins/apt"
+            )
         preview = self._previews.get(host.id, mode)
         if preview is None or preview.step != "ready" or preview.nothing:
             return ActionResult(ok=False, message="Simulate it again first.")
@@ -806,7 +808,7 @@ class AptPlugin(Plugin):
             new = self._installer.start([names[n] for n in selected], params.get("query", ""))
         except ValueError as exc:
             return ActionResult(ok=False, message=str(exc))
-        return ActionResult(message="Searching.", href=f"/plugins/apt/pages/install?id={new.id}")
+        return ActionResult(message="", href=f"/plugins/apt/pages/install?id={new.id}")
 
     async def _continue(self, action: str, params: dict[str, str]) -> ActionResult:
         """A button on the page for installing. Each is about one group of hosts."""
@@ -824,7 +826,7 @@ class AptPlugin(Plugin):
                 return ActionResult(message="Finding out what is needed.")
             if action == "cancel":
                 self._installer.cancel(found, group)
-                return ActionResult(message="Cancelled.", href=self._after(found))
+                return ActionResult(message="Cancelled.", changed=False, href=self._after(found))
             return await self._install_group(found, group)
         except ValueError as exc:
             return ActionResult(ok=False, message=str(exc))

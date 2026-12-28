@@ -26,6 +26,8 @@ from majakka.core.plugins import (
     Buttons,
     Capability,
     DataPoint,
+    DrawerContent,
+    DrawerSpec,
     FieldType,
     InputField,
     LinkedItem,
@@ -82,14 +84,14 @@ class OxidizedPlugin(Plugin):
         short_name="oxidized",
         long_name="Oxidized",
         icon=_ICON,
-        version="0.2.1",
+        version="0.3.0",
         description="The network devices that Oxidized backs up: when it first and last did, "
         "whether it worked, the versions of their configurations, and the list of nodes itself.",
         author="Majakka contributors",
         homepage="https://github.com/ytti/oxidized",
         source_url="https://github.com/jburanen/majakka/tree/main/src/majakka/plugins/oxidized",
         tier=PluginTier.CORE,
-        api_version="9.0",
+        api_version="9.1",
         capabilities=[Capability.BACKUP, Capability.NETWORKING],
         enriches=[DataPoint.BACKUPS],
         refresh=RefreshSpec(action="list"),
@@ -151,7 +153,6 @@ class OxidizedPlugin(Plugin):
                 workflow=True,
                 timeout_seconds=900,
             ),
-            ActionSpec(short_name="new", name="Open the page to add a node"),
             ActionSpec(
                 short_name="add",
                 name="Add a node",
@@ -171,7 +172,17 @@ class OxidizedPlugin(Plugin):
         pages=[
             PageSpec(id="node", title="Node", about="node"),
             PageSpec(id="version", title="Configuration", about="node"),
-            PageSpec(id="add", title="Add node"),
+        ],
+        drawers=[
+            DrawerSpec(id="add", title="Add a node", actions=["add"]),
+            DrawerSpec(
+                id="node",
+                title="Edit node",
+                actions=["change", "remove"],
+                button="Edit node",
+                icon="pencil",
+                page="node",
+            ),
         ],
         panels=[
             PanelSpec(
@@ -217,7 +228,7 @@ class OxidizedPlugin(Plugin):
                 height=7,
                 fit="window",
                 refresh_seconds=60,
-                actions=["list", "backup", "reload", "new", "remove"],
+                actions=["list", "backup", "reload", "remove"],
                 shares=["status", "model"],
                 kind="table",
             ),
@@ -250,26 +261,6 @@ class OxidizedPlugin(Plugin):
                 width=12,
                 height=10,
                 fit="window",
-            ),
-            PanelSpec(
-                id="edit",
-                title="Settings",
-                page="node",
-                width=12,
-                height=6,
-                fit="height",
-                actions=["change", "remove"],
-                kind="form",
-            ),
-            PanelSpec(
-                id="add",
-                title="Node",
-                page="add",
-                width=12,
-                height=6,
-                fit="height",
-                actions=["add"],
-                kind="form",
             ),
         ],
     )
@@ -576,7 +567,9 @@ class OxidizedPlugin(Plugin):
                     names = [params.get("node", "")]
                     row = now.row_of(names[0])
                     if row is None or row.mark != params.get("was"):
-                        raise SourceError("This node was changed meanwhile. Reload the page.")
+                        raise SourceError(
+                            "This node was changed meanwhile. Close this and open it again."
+                        )
                 values = _values(found, row, params)
                 source.check_values(found, values)
                 new = _with(found, row, values)
@@ -587,7 +580,7 @@ class OxidizedPlugin(Plugin):
                     names, done = [found.full_name(new)], "added"
                     await self._write(t, source.add_command(found, checksum, values))
                 elif not values:
-                    return ActionResult(message="Nothing was changed.")
+                    return ActionResult(message="Nothing was changed.", changed=False)
                 else:
                     done = "changed"
                     order = source.change_command(found, checksum, row.line, values)
@@ -597,7 +590,9 @@ class OxidizedPlugin(Plugin):
         what = names[0] if len(names) == 1 else f"{len(names)} nodes"
         message = f"{what}: {done}. Oxidized loads its list again…"
         job = await self.ctx.start_job("reload")
-        return ActionResult(message=message, job_id=job, href=pages.HOME)
+        # The page of a node is gone if it is, or has another name.
+        left = action == "remove" or (action == "change" and found.full_name(new) != names[0])
+        return ActionResult(message=message, job_id=job, href=pages.HOME if left else None)
 
     # ------------------------------------------------------------------ panels
     async def panel_view(self, panel_id: str, view: dict[str, str]) -> PanelContent:
@@ -619,11 +614,7 @@ class OxidizedPlugin(Plugin):
             return pages.model_ring(state)
         if panel_id == "nodes":
             return pages.nodes(state, view)
-        if panel_id == "add":
-            return pages.node_form(state, None)
         name = view.get("node", "")
-        if panel_id == "edit":
-            return pages.node_form(state, state.row_of(name) if name else None, name or "-")
         node = state.node(name)
         if node is None:
             return PanelContent(blocks=[Text(text="Oxidized has no such node.")])
@@ -664,14 +655,29 @@ class OxidizedPlugin(Plugin):
             job = await self.ctx.start_job(action)
             doing = "Reading the nodes…" if action == "list" else "Oxidized loads its list again…"
             return ActionResult(message=doing, job_id=job)
-        if action == "new":
-            return ActionResult(message="Enter the node.", href=pages.ADD)
         try:
             if action == "backup":
                 names = _lines(params.get("selected", "")) or [params.get("node", "")]
                 job = await self.ctx.start_job("backup", inputs={"nodes": ", ".join(names)})
                 what = names[0] if len(names) == 1 else f"{len(names)} nodes"
                 return ActionResult(message=f"Backing up {what}…", job_id=job)
+            return await self._save(action, params)
+        except (ConnectionError, OSError, TimeoutError, ValueError) as exc:
+            return ActionResult(ok=False, message=_text(exc))
+
+    async def drawer_view(self, drawer_id: str, view: dict[str, str]) -> DrawerContent:
+        state = self._state()
+        if state is None:
+            raise ValueError(self._error or "The nodes were not read yet.")
+        if drawer_id == "add":
+            return pages.node_form(state, None)
+        name = view.get("node", "")
+        return pages.node_form(state, state.row_of(name), name or "-")
+
+    async def drawer_action(
+        self, drawer_id: str, action: str, params: dict[str, str]
+    ) -> ActionResult:
+        try:
             return await self._save(action, params)
         except (ConnectionError, OSError, TimeoutError, ValueError) as exc:
             return ActionResult(ok=False, message=_text(exc))

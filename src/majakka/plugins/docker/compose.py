@@ -9,8 +9,9 @@ from __future__ import annotations
 
 import io
 import re
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
+from difflib import SequenceMatcher
 from typing import Any
 
 from ruamel.yaml import YAML
@@ -192,6 +193,7 @@ class Service:
     name: str
     image: str = ""
     build: bool = False
+    build_args: list[tuple[str, str | None]] = field(default_factory=list)
     container_name: str = ""
     restart: str = ""
     ports: list[str] = field(default_factory=list)
@@ -249,10 +251,12 @@ class Compose:
         raw = self._raw(name)
         image = _text(raw.get("image"))
         command = raw.get("command")
+        build = raw.get("build")
         return Service(
             name=name,
             image=image,
             build="build" in raw,
+            build_args=env_items(build.get("args")) if isinstance(build, dict) else [],
             container_name=_text(raw.get("container_name")),
             restart=_text(raw.get("restart")),
             ports=[port_text(p) for p in raw.get("ports") or []],
@@ -355,71 +359,120 @@ class Compose:
         raw[key] = seq
         return seq
 
-    def add_port(self, service: str, spec: str) -> None:
-        spec = check_port(spec)
-        ports = self._list(service, "ports")
-        if spec in (port_text(p) for p in ports):
-            raise ComposeError(f"{service} already has the port {spec}.")
-        # Quoted: unquoted, YAML 1.1 reads 22:22 as a number in base 60.
-        ports.append(DoubleQuotedScalarString(spec))
+    def check_item(self, service: str, key: str, spec: str) -> None:
+        """A port or mount (``key``: ports or volumes) as set_items() takes it. What the file has
+        already is right, whatever it is, such as ${PORT}:80."""
+        as_text, check = _ITEMS[key]
+        if spec not in map(as_text, self._raw(service).get(key) or []):
+            check(spec)
 
-    def remove_port(self, service: str, spec: str) -> None:
-        self._remove(service, "ports", spec, port_text)
+    def set_items(self, service: str, key: str, specs: list[str]) -> None:
+        """All ports or mounts of a service. Those that stay are not touched, with their comments
+        and, in the long syntax, all that is not in their short form."""
+        as_text, check = _ITEMS[key]
+        now = [as_text(x) for x in self._raw(service).get(key) or []]
+        if now == specs:
+            return
+        items = self._list(service, key)
+        steps = SequenceMatcher(None, now, specs, autojunk=False).get_opcodes()
+        for step, start, end, first, last in reversed(steps):  # from the end: indexes stay right
+            if step == "equal":
+                continue
+            new = [check(s) for s in specs[first:last]]
+            # Quoted: unquoted, YAML 1.1 reads the port 22:22 as a number in base 60.
+            values = [DoubleQuotedScalarString(s) if key == "ports" else s for s in new]
+            both = min(end - start, len(values))
+            for i in range(both):
+                items[start + i] = values[i]
+            for _ in range(end - start - both):
+                del items[start + both]
+            for i, value in enumerate(values[both:]):
+                items.insert(start + both + i, value)
+        if not items:
+            del self._raw(service)[key]
 
-    def add_volume(self, service: str, spec: str) -> None:
-        spec = check_volume(spec)
-        volumes = self._list(service, "volumes")
-        if spec in (volume_text(v) for v in volumes):
-            raise ComposeError(f"{service} already has the mount {spec}.")
-        volumes.append(spec)
-
-    def remove_volume(self, service: str, spec: str) -> None:
-        self._remove(service, "volumes", spec, volume_text)
-
-    def _remove(self, service: str, key: str, spec: str, as_text: Any) -> None:
-        raw = self._raw(service)
-        items = raw.get(key)
-        if isinstance(items, CommentedSeq):
-            for i, item in enumerate(items):
-                if as_text(item) == spec:
-                    del items[i]
-                    if not items:
-                        del raw[key]
-                    return
-        raise ComposeError(f"{service} has no {key[:-1]} {spec[:80]!r}. Reload the page.")
+    def define_volume(self, name: str) -> None:
+        volumes = self.data.setdefault("volumes", CommentedMap())
+        if isinstance(volumes, CommentedMap):
+            volumes.setdefault(name, None)
 
     def set_env(self, service: str, key: str, value: str) -> None:
-        key, value = check_env(key, value)
-        raw = self._raw(service)
-        env = raw.get("environment")
-        if env is None:
-            env = CommentedMap()
-            raw["environment"] = env
-        if isinstance(env, CommentedMap):
-            env[key] = scalar(value)
-            return
-        if not isinstance(env, CommentedSeq):
-            raise ComposeError(f"The environment of {service} is neither a list nor a mapping.")
-        entry = f"{key}={value}"
-        for i, item in enumerate(env):
-            if _text(item).partition("=")[0] == key:
-                env[i] = entry
-                return
-        env.append(entry)
+        _set_variable(self._raw(service), "environment", key, value, service)
 
     def remove_env(self, service: str, key: str) -> None:
+        _remove_variable(self._raw(service), "environment", key, service)
+
+    def set_build_arg(self, service: str, key: str, value: str) -> None:
+        _set_variable(self._build(service), "args", key, value, service)
+
+    def remove_build_arg(self, service: str, key: str) -> None:
+        _remove_variable(self._build(service), "args", key, service)
+
+    def _build(self, service: str) -> CommentedMap:
+        """How a service is built, to change it. The short form, a folder, becomes a mapping."""
         raw = self._raw(service)
-        env = raw.get("environment")
-        if isinstance(env, CommentedMap) and key in env:
-            del env[key]
-        elif isinstance(env, CommentedSeq) and (
-            found := [i for i, x in enumerate(env) if _text(x).partition("=")[0] == key]
-        ):
-            del env[found[0]]
-        else:
-            raise ComposeError(f"{service} has no variable {key[:80]!r}. Reload the page.")
-        if not env:
-            del raw["environment"]
+        build = raw.get("build")
+        if isinstance(build, str) and build:
+            mapping = CommentedMap()
+            mapping["context"] = build
+            raw["build"] = mapping
+            return mapping
+        if not isinstance(build, CommentedMap):
+            raise ComposeError(f"{service} is not built from a Dockerfile.")
+        # With a YAML anchor, a change for one service would be one for the others too.
+        for name, other in self.services.items():
+            its = other.get("build") if name != service and isinstance(other, dict) else None
+            if its is build or (
+                isinstance(its, dict)
+                and build.get("args") is not None
+                and its.get("args") is build["args"]
+            ):
+                raise ComposeError(
+                    f"{service} and {name} share their build arguments with a YAML anchor. "
+                    "Change them in the file on the host."
+                )
+        return build
+
+
+def _set_variable(parent: CommentedMap, name: str, key: str, value: str, service: str) -> None:
+    """Set a variable in the mapping or list ``name`` of ``parent``, in the syntax it has."""
+    key, value = check_env(key, value)
+    variables = parent.get(name)
+    if variables is None:
+        variables = CommentedMap()
+        parent[name] = variables
+    if isinstance(variables, CommentedMap):
+        variables[key] = scalar(value)
+        return
+    if not isinstance(variables, CommentedSeq):
+        raise ComposeError(f"The {name} of {service} is neither a list nor a mapping.")
+    entry = f"{key}={value}"
+    for i, item in enumerate(variables):
+        if _text(item).partition("=")[0] == key:
+            variables[i] = entry
+            return
+    variables.append(entry)
+
+
+def _remove_variable(parent: CommentedMap, name: str, key: str, service: str) -> None:
+    variables = parent.get(name)
+    if isinstance(variables, CommentedMap) and key in variables:
+        del variables[key]
+    elif isinstance(variables, CommentedSeq) and (
+        found := [i for i, x in enumerate(variables) if _text(x).partition("=")[0] == key]
+    ):
+        del variables[found[0]]
+    else:
+        raise ComposeError(f"{service} has no variable {key[:80]!r}. Reload the page.")
+    if not variables:
+        del parent[name]
+
+
+# Of a service: how to write an item as text, and what checks a new one.
+_ITEMS: dict[str, tuple[Callable[[Any], str], Callable[[str], str]]] = {
+    "ports": (port_text, check_port),
+    "volumes": (volume_text, check_volume),
+}
 
 
 def merges(mapping: CommentedMap) -> bool:

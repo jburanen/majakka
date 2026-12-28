@@ -1,10 +1,7 @@
-{% extends "base.html" %}
-{% from "_crumbs.html" import crumbs with context %}
+{# The drawer to add or edit a host: see _drawer_parts.html. #}
+{% from "_drawer_parts.html" import head, cancel with context %}
+{% from "_icons.html" import icon %}
 {% from "_macros.html" import errors as error_list %}
-{% set title = 'Host ' ~ host.name if host else 'Add a host' %}
-{% block title %}{{ title }} · Majakka{% endblock %}
-{% block head %}<script src="/static/map.js?v={{ asset_version }}" defer></script>{% endblock %}
-{% block content %}
 {# One setting of an OS type. majakka.js shows the fields of the chosen type, and those with data-when. #}
 {% macro type_field(type, f) %}
 {% set name = type.id ~ '.' ~ f.name %}
@@ -34,24 +31,13 @@
   {% if f.help or f.is_secret %}<p class="help">{{ f.help }}{% if f.is_secret %} Stored encrypted. Or <code>secret:&lt;name&gt;</code> for a Docker secret.{% endif %}</p>{% endif %}
 </div>
 {% endmacro %}
-<div class="page-head">{{ crumbs('Host' if host else title, '/hosts', 'Hosts', name=host.name if host else '') }}
-  <div class="actions">
-    {% if can_bootstrap %}<a class="button secondary" href="/hosts/{{ host.id }}/bootstrap">{{ 'Set up' if host.connection.transport == 'winrm' else 'Create' }} service account</a>{% endif %}
-  </div>
-</div>
-{{ error_list(errors) }}
-{# One form for all categories, so that Save is about everything. majakka.js shows one category at a time. #}
-<div class="card settings" data-categories>
-  <nav class="settings-nav" aria-label="Categories"><div>
-    <a href="#general">General</a><a href="#login">Login</a><a href="#maintenance">Maintenance</a>{% if users %}<a href="#plugins">Plugins</a>{% endif %}
-    {%- if host %}<a href="#data">Data Enrichment</a><a href="#linked">Linked Items</a>{% endif %}
-    {%- if host and host.connection.transport == 'ssh' %}<a href="#host-key">SSH host key</a>{% endif %}
-  </div></nav>
-  <div class="settings-body">
-  <form method="post" id="host-form" action="{{ '/hosts/' ~ host.id ~ '/edit' if host else '/hosts/new' }}">
+{% call head('host', 3, 'Host' if host else 'Add a host', host.name if host else '', host.connection.address if host else '') %}{{ icon('server') }}{% endcall %}
+<div class="drawer-body">
+  <div data-answer>{{ error_list(errors) }}</div>
+  <form method="post" id="drawer-form" action="{{ '/hosts/' ~ host.id ~ '/edit' if host else '/hosts/new' }}" novalidate>
     <input type="hidden" name="csrf" value="{{ csrf }}">
-    <section id="general">
-      <h2>General</h2>
+    <div class="drawer-cols">
+    <div>
       <fieldset>
       <legend>Host</legend>
       <p class="help hint">What Majakka calls this host, where it reaches it, the OS type, which decides the settings under Login, and whether Majakka pings it to show that it is up.</p>
@@ -81,7 +67,6 @@
       <p class="help hint">To find and sort hosts. Plugins can claim hosts by their tags.</p>
       {% set place = read_location(v.location) %}
       <div class="fields">
-      <div>
       <div class="field"><label for="f-tags">Tags</label>
         <input id="f-tags" type="text" name="tags" value="{{ v.tags }}" placeholder="lab, web"></div>
       <div class="field"><label for="f-location">Physical location</label>
@@ -96,18 +81,17 @@
             <li data-kind="{{ k }}"{% if k == kind %} class="match"{% endif %}>{{ text }}</li>
             {%- endfor %}
           </ul></div></div>
-      </div>
       {# A small map of the location, if Majakka can place it: drawn by map.js. #}
       <div class="location-map" data-location-map></div>
       </div>
       </fieldset>
-    </section>
-    <section id="login">
-      <h2>Login</h2>
-      <p class="help">How Majakka signs in, with the settings of the OS type under General.</p>
+    </div>
+    <div>
+    {# How Majakka signs in, with the settings of the OS type. #}
     {% for k in os_types.values() if k.fields %}
     <fieldset data-os-type="{{ k.id }}">
       <legend>{{ k.label }} settings</legend>
+      {% if can_bootstrap and k.id == host.os_type %}<p><a class="button secondary" href="/hosts/{{ host.id }}/bootstrap">{{ 'Set up' if host.connection.transport == 'winrm' else 'Create' }} service account</a></p>{% endif %}
       {% if k.description %}<p class="help hint">{{ k.description }}</p>{% endif %}
       {% if k.service_account and needs_credentials %}
       <div class="inline" role="radiogroup" aria-label="Account">
@@ -130,9 +114,6 @@
         {% for f in k.fields %}{{ type_field(k, f) }}{% endfor %}</div>
     </fieldset>
     {% endfor %}
-    </section>
-    <section id="maintenance">
-      <h2>Maintenance</h2>
       <fieldset>
       <legend>Maintenance window</legend>
       <p class="help hint">When the plugins may restart this host. Without a window, they may at any time, if whoever starts a job allows it.</p>
@@ -165,10 +146,9 @@
         <p class="help" id="h-window-for"><strong>Only restarts</strong>: jobs run at any time, but outside the window they leave the host running and say that a restart is required. <strong>All jobs</strong>: outside the window, no job changes this host. Those that only read, such as a check for updates, always run.</p></div>
       </div>
       </fieldset>
-    </section>
+    </div>
+    <div>
     {% if users %}
-    <section id="plugins">
-      <h2>Plugins</h2>
       <fieldset>
       <legend>Plugins that may use this host</legend>
       <p class="help hint">Tick them one by one. Those that claim the host by its tags or OS type are ticked already.</p>
@@ -180,53 +160,47 @@
           {% endfor %}
         </div>
       </fieldset>
-    </section>
     {% endif %}
+    {% if host and host.connection.transport == 'ssh' %}
+      <fieldset id="host-key">
+      <legend>SSH host key</legend>
+      {% for k in host_keys %}<p class="detail">{{ k.algorithm }} <code>{{ k.fingerprint }}</code></p>
+      {% else %}<p class="muted">No key is trusted for this host yet.</p>{% endfor %}
+      <p><a class="button secondary" href="/hosts/{{ host.id }}/host-keys">Manage host key</a></p>
+      </fieldset>
+    {% endif %}
+    {% if host %}
+      <details class="group" id="linked"><summary>Linked items</summary>
+      {% if linked %}
+      <p class="help hint">What plugins know to run on this host. All that is running stops while this host restarts.</p>
+      <div class="table-wrap"><table><thead><tr><th>Name</th><th>Kind</th><th>Plugin</th><th class="fixed">Running</th><th>Host</th></tr></thead>
+        <tbody>{% for k in linked %}<tr><td>{% if k.depth %}<span class="muted">{{ '\u2014 ' * k.depth }}</span>{% endif %}{% if k.item.href %}<a href="{{ k.item.href }}">{{ k.item.name }}</a>{% else %}{{ k.item.name }}{% endif %}</td>
+          <td>{{ k.item.kind }}</td><td>{{ plugin_names.get(k.plugin_id, k.plugin_id) }}</td><td class="fixed">{{ 'yes' if k.item.running else 'no' }}</td>
+          <td>{% if k.host %}<a href="/hosts/{{ k.host.id }}/edit">{{ k.host.name }}</a>{% else %}<span class="muted">-</span>{% endif %}</td></tr>{% endfor %}</tbody>
+      </table></div>
+      {% else %}<p class="muted">No plugin knows of anything that runs on this host.</p>{% endif %}
+      </details>
+      <details class="group" id="data"><summary>Data from plugins</summary>
+      {% if reports %}
+      <p class="help hint">Majakka adds up what is used: the settings of each plugin choose which. The total is what Majakka and other plugins see.</p>
+      {% set totals = host.facts.get('data', {}) %}
+      <div class="table-wrap"><table><thead><tr><th>Data point</th><th>Plugin</th><th class="fixed">Value</th><th class="fixed">Used</th><th class="fixed">Total</th></tr></thead>
+        <tbody>{% for point, plugin_id, value, used in reports %}<tr><td title="{{ meanings[point] }}"><code>{{ point.value }}</code></td>
+          <td><a href="/plugins/{{ plugin_id }}/settings#data">{{ plugin_names.get(plugin_id, plugin_id) }}</a></td><td class="fixed">{{ value }}</td>
+          <td class="fixed">{{ 'yes' if used else 'no' }}</td><td class="fixed">{{ totals.get(point.value, '-') }}</td></tr>{% endfor %}</tbody>
+      </table></div>
+      {% else %}<p class="muted">No plugin provided data about this host yet.</p>{% endif %}
+      </details>
+    {% endif %}
+    </div>
+    </div>
   </form>
   {% if host %}
-  <section id="data">
-    <h2>Data Enrichment</h2>
-    {% if reports %}
-    <p class="help">The data points that plugins provided for this host, and from which plugin. Majakka adds up those that
-      are used: the settings of each plugin choose which. The total is what Majakka and other plugins see.</p>
-    {% set totals = host.facts.get('data', {}) %}
-    <div class="table-wrap"><table><thead><tr><th>Data point</th><th>Meaning</th><th>Plugin</th><th class="fixed">Value</th><th class="fixed">Used</th><th class="fixed">Total</th></tr></thead>
-      <tbody>{% for point, plugin_id, value, used in reports %}<tr><td><code>{{ point.value }}</code></td><td>{{ meanings[point] }}</td>
-        <td><a href="/plugins/{{ plugin_id }}/settings#data">{{ plugin_names.get(plugin_id, plugin_id) }}</a></td><td class="fixed">{{ value }}</td>
-        <td class="fixed">{{ 'yes' if used else 'no' }}</td><td class="fixed">{{ totals.get(point.value, '-') }}</td></tr>{% endfor %}</tbody>
-    </table></div>
-    {% else %}<p class="muted">No plugin provided data about this host yet.</p>{% endif %}
-  </section>
-  {% endif %}
-  {% if host %}
-  <section id="linked">
-    <h2>Linked Items</h2>
-    {% if linked %}
-    <p class="help">What plugins know to run on this host, and which of it is a host in Majakka too. All that is running stops while this host restarts.</p>
-    <div class="table-wrap"><table><thead><tr><th>Name</th><th>Kind</th><th>Plugin</th><th class="fixed">Running</th><th>Host</th></tr></thead>
-      <tbody>{% for k in linked %}<tr><td>{% if k.depth %}<span class="muted">{{ '\u2014 ' * k.depth }}</span>{% endif %}{% if k.item.href %}<a href="{{ k.item.href }}">{{ k.item.name }}</a>{% else %}{{ k.item.name }}{% endif %}</td>
-        <td>{{ k.item.kind }}</td><td>{{ plugin_names.get(k.plugin_id, k.plugin_id) }}</td><td class="fixed">{{ 'yes' if k.item.running else 'no' }}</td>
-        <td>{% if k.host %}<a href="/hosts/{{ k.host.id }}/edit#linked">{{ k.host.name }}</a>{% else %}<span class="muted">-</span>{% endif %}</td></tr>{% endfor %}</tbody>
-    </table></div>
-    {% else %}<p class="muted">No plugin knows of anything that runs on this host.</p>{% endif %}
-  </section>
-  {% endif %}
-  {% if host and host.connection.transport == 'ssh' %}
-  <section id="host-key">
-    <h2>SSH host key</h2>
-    {% if host_keys %}<ul>{% for k in host_keys %}<li class="detail">{{ k.algorithm }} <code>{{ k.fingerprint }}</code></li>{% endfor %}</ul>
-    {% else %}<p class="muted">No key is trusted for this host yet.</p>{% endif %}
-    <p><a class="button secondary" href="/hosts/{{ host.id }}/host-keys">Manage host key</a></p>
-  </section>
-  {% endif %}
-  {% if host %}
-  <form id="delete-form" method="post" action="/hosts/{{ host.id }}/delete"
-        onsubmit="return confirm('Delete this host, its stored credentials and its host key? Its job history is kept.')">
+  <form id="delete-form" method="post" action="/hosts/{{ host.id }}/delete" data-confirm="Delete this host, its stored credentials and its host key? Its job history is kept.">
     <input type="hidden" name="csrf" value="{{ csrf }}">
   </form>
   {% endif %}
-  </div>
-  <p class="actions settings-foot"><button type="submit" form="host-form">Save</button> <a href="/hosts">Cancel</a>
-    {%- if host %}<button type="submit" form="delete-form" class="danger end">Delete host</button>{% endif %}</p>
 </div>
-{% endblock %}
+<footer class="drawer-foot"><button type="submit" form="drawer-form">Save</button>
+  {{ cancel() }}
+  {% if host %}<button type="submit" form="delete-form" class="danger end">Delete host</button>{% endif %}</footer>

@@ -3,9 +3,11 @@ from __future__ import annotations
 import re
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from httpx import Response
 from ldap3 import MOCK_SYNC, OFFLINE_SLAPD_2_4, Connection, Server
 
 from majakka.config import PluginSettings, Settings
@@ -99,6 +101,28 @@ def csrf_from(client: TestClient, path: str) -> str:
     match = _CSRF_RE.search(html)
     assert match, f"no csrf token on {path}"
     return match.group(1)
+
+
+IN_DRAWER = {"X-Majakka-Drawer": "1"}
+
+
+def drawer_get(client: TestClient, path: str) -> Response:
+    """The contents of a drawer, as static/drawer.js asks for them."""
+    return client.get(path, headers=IN_DRAWER)
+
+
+def drawer_post(client: TestClient, path: str, data: dict[str, Any], **more: Any) -> Response:
+    """A form in a drawer of Majakka itself: what the user sees next, as drawer.js does it."""
+    r = client.post(path, data=data, headers=IN_DRAWER, **more)
+    if not r.headers.get("content-type", "").startswith("application/json") or r.is_error:
+        return r
+    answer = r.json()
+    if answer.get("done"):
+        return client.get("/hosts")
+    following = drawer_get(client, answer["drawer"])
+    said = "\n".join(m["message"] for m in answer["messages"])  # shown next to the drawer
+    following._content = following.content + said.encode()
+    return following
 
 
 def login(client: TestClient, username: str, password: str) -> None:

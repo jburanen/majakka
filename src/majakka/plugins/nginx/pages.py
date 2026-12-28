@@ -11,24 +11,22 @@ from urllib.parse import quote, urlencode
 from majakka.core.models import HealthStatus, Host
 from majakka.core.plugins import (
     Button,
-    Buttons,
     Cell,
     FieldType,
     Filters,
-    Form,
-    Group,
     InputField,
     Link,
     Links,
     PanelContent,
     Table,
     Text,
+    drawer_href,
     utc_text,
 )
 
 from .components import ACCESS, KINDS
 from .files import Entry
-from .state import AccessFile, Certificate, Component, Server, SiteFile, State, port_of
+from .state import AccessFile, Certificate, Server, SiteFile, State, port_of
 from .state import Found as Everything
 
 HOME = "/plugins/nginx"
@@ -93,7 +91,7 @@ def file_href(host: Place, site: SiteFile, root: str, folder: str, name: str) ->
 
 
 def list_href(host: Place, name: str) -> str:
-    return href("access", host, list=name)
+    return drawer_href("nginx", "access", {"host": host.id, "list": name})
 
 
 def message(text: str, status: HealthStatus | None = None) -> PanelContent:
@@ -285,7 +283,11 @@ def sites(all_hosts: list[Host], found: Found, last: datetime | None) -> PanelCo
                 tools=[
                     _read(last),
                     Button(
-                        action="new", label="Add a site", icon="add", with_label=True, primary=True
+                        drawer="add_site",
+                        label="Add Site",
+                        icon="add",
+                        with_label=True,
+                        primary=True,
                     ),
                 ],
             )
@@ -332,186 +334,40 @@ def certificates(found: Found) -> PanelContent:
 
 
 # ---------------------------------------------------------------- a site
-def choose_host(found: Found, host: Place | None) -> Filters:
-    choices = {"": "Choose a host"} | {h.id: h.name for h, _ in found}
-    default = host.id if host else ""
-    return Filters(
-        fields=[
-            InputField(
-                name="host", label="Host", type=FieldType.SELECT, choices=choices, default=default
-            )
-        ]
-    )
-
-
-def _folder_help(state: State) -> str:
-    if state.container is None:
-        return "Made if it is not there."
-    if not state.shared:
-        return "This container has no folder of its host for files. Add a volume to it first."
-    return f"In the container, in one of its volumes: {', '.join(state.shared)}."[:200]
-
-
-def site_fields(state: State) -> list[InputField]:
-    static, proxy = {"kind": "static"}, {"kind": "proxy"}
-    lists = {"": NO_LIST} | {a.spec.name: a.spec.name for a in state.access}
-    certs = {"": NO_CERTIFICATE} | {c.lineage: c.lineage for c in state.certificates if c.lineage}
-
-    fields = [
-        InputField(
-            name="kind",
-            label="Visitors get",
-            type=FieldType.SELECT,
-            choices=VISITORS,
-            default="static",
-        ),
-        InputField(
-            name="domains",
-            label="Domains",
-            required=True,
-            placeholder="www.example.com, example.com",
-            max_length=5000,
-            default=None,
-        ),
-        InputField(
-            name="root",
-            label="Folder",
-            when=static,
-            placeholder=f"{state.www}/ and the name" if state.www else "",
-            help=_folder_help(state),
-            max_length=250,
-            default=None,
-        ),
-        InputField(
-            name="upstream",
-            label="Forward to",
-            when=proxy,
-            placeholder="http://192.0.2.10:8080",
-            help="For nginx in a container, 127.0.0.1 is that container."
-            if state.container and not state.container.host_network
-            else "",
-            max_length=300,
-            default=None,
-        ),
-        InputField(
-            name="access",
-            label="Who gets in",
-            type=FieldType.SELECT,
-            choices=lists,
-            default="",
-        ),
-        InputField(
-            name="certificate",
-            label="Certificate for HTTPS",
-            type=FieldType.SELECT,
-            choices=certs,
-            default="",
-        ),
-        InputField(
-            name="listing",
-            label="List the files of folders without an index.html",
-            type=FieldType.BOOL,
-            when=static,
-            default=False,
-        ),
-        InputField(
-            name="fallback",
-            label="Unknown addresses get index.html (single-page app)",
-            type=FieldType.BOOL,
-            when=static,
-            default=False,
-        ),
-        InputField(
-            name="websockets",
-            label="WebSockets",
-            type=FieldType.BOOL,
-            when=proxy,
-            default=True,
-        ),
-        InputField(
-            name="pass_login",
-            label="Send sign-ins on to the server",
-            type=FieldType.BOOL,
-            when=proxy,
-            help="Turn it off if the server is confused by the passwords of an access list.",
-            default=True,
-        ),
-        InputField(
-            name="port",
-            label="HTTP port",
-            type=FieldType.NUMBER,
-            min=1,
-            max=65535,
-            default=80,
-        ),
-        InputField(
-            name="https_port",
-            label="HTTPS port",
-            type=FieldType.NUMBER,
-            min=1,
-            max=65535,
-            default=443,
-        ),
-        InputField(
-            name="max_body",
-            label="Largest request (MB)",
-            type=FieldType.NUMBER,
-            min=0,
-            max=100_000,
-            help="0 for no limit.",
-            default=1,
-        ),
-        InputField(
-            name="redirect",
-            label="With one that is there: send HTTP on to HTTPS",
-            type=FieldType.BOOL,
-            default=True,
-        ),
-    ]
-    fields.insert(0, InputField(name="name", label="Name", required=True, max_length=64))
-    # The checkboxes last: those are next to the button.
-    return sorted(fields, key=lambda f: f.type is FieldType.BOOL)
-
-
-def https(
-    host: Place, state: State, path: str, at: str, certificate: str, blocked: str
-) -> PanelContent:
-    """``certificate``: the file that the server has now."""
+def https(host: Place, state: State, path: str, found: list[tuple[str, str, str]]) -> PanelContent:
+    """``found``: for each server its title, the file of its certificate now, and why there can be
+    no new one."""
     now = datetime.now(UTC)
+    rows: list[list[Any]] = []
+    for n, (title, certificate, blocked) in enumerate(found):
+        cert = _expiry(state, certificate)
+        until: Any = _until(cert, now) if cert else "Yes" if certificate else "-"
+        manual = bool(cert and cert.manual)
+        about = blocked or (
+            "It needs a new DNS record each time, so it is not renewed by itself." if manual else ""
+        )
+        params = {"host": host.id, "path": path, "at": str(n), "how": "dns" if manual else "http"}
+        get = Button(
+            action="certificate_page",
+            label="Get it again" if cert and cert.lineage else "Get a certificate",
+            outline=True,
+            disabled=bool(blocked),
+            params=params,
+        )
+        rows.append([title, until, about or None, get])
     blocks: list[Any] = []
-    if (cert := _expiry(state, certificate)) and cert.expires:
-        late = expires_soon(cert, now)
-        blocks.append(
-            Text(
-                text=f"{', '.join(cert.names)}: valid until {utc_text(cert.expires)}.",
-                status=HealthStatus.WARNING if late else HealthStatus.OK,
-            )
-        )
-    if blocked:
-        return PanelContent(blocks=[*blocks, Text(text=blocked, hint=True)])
     if state.certbot and not state.renews:
-        blocks.append(
-            Text(
-                text="certbot does not renew certificates by itself on this host: its timer is "
-                "off.",
-                status=HealthStatus.WARNING,
-            )
-        )
-    params = {"host": host.id, "path": path, "at": at}
-    if cert and cert.manual:
-        text = "It needs a new DNS record each time, so it is not renewed by itself."
-        blocks.append(Text(text=text, hint=True))
-    label = "Get it again" if cert and cert.lineage else "Get a certificate"
-    how = "dns" if cert and cert.manual else "http"
-    get = Button(action="certificate_page", label=label, primary=True, params=params | {"how": how})
-    hint = "From Let's Encrypt. The next page shows which DNS records it needs."
-    blocks.append(Buttons(items=[get], hint=hint))
+        text = "certbot does not renew certificates by itself on this host: its timer is off."
+        blocks.append(Text(text=text, status=HealthStatus.WARNING))
+    blocks.append(
+        Table(columns=["Server", "Valid for", "", ""], fixed=["Server", "Valid for"], rows=rows)
+    )
     return PanelContent(blocks=blocks)
 
 
 # ---------------------------------------------------------------- components
 def component_href(host: Place, kind: str, name: str) -> str:
-    return href("component", host, component=name, kind=kind)
+    return drawer_href("nginx", "component", {"host": host.id, "kind": kind, "component": name})
 
 
 def _component_row(h: Place, s: State, kind: str, name: str, says: Any, link: str) -> list[Any]:
@@ -552,65 +408,10 @@ def components(found: Found, only: str) -> PanelContent:
                         default=only if only in choices else "",
                     )
                 ],
-                tools=[Button(action="new_component", label="Add a component", icon="add")],
+                tools=[Button(drawer="add_component", label="Add a component", icon="add")],
             )
         ]
     )
-
-
-def new_component(found: Found, host: Place | None, kind: str) -> PanelContent:
-    if not found:
-        return message("Nothing to add a component to: no host with nginx was read yet.")
-    kind = kind if kind in KINDS else ACCESS
-    choose = choose_host(found, host)
-    which = InputField(
-        name="kind",
-        label="Type",
-        type=FieldType.SELECT,
-        choices={k.id: k.title for k in KINDS.values()},
-        default=kind,
-    )
-    blocks: list[Any] = [Filters(fields=[*choose.fields, which])]
-    blocks.append(Text(text=f"{KINDS[kind].what}.", hint=True))
-    if host and kind == ACCESS:
-        blocks += new_list(found, host)
-    elif host:
-        name = InputField(name="name", label="Name", required=True, max_length=64)
-        params = {"host": host.id, "kind": kind}
-        button = Button(action="save_component", label="Add", primary=True, params=params)
-        blocks.append(Form(fields=[name, *KINDS[kind].fields(None)], button=button))
-    return PanelContent(blocks=blocks)
-
-
-def component(host: Place, state: State, c: Component) -> PanelContent:
-    kind = KINDS[c.kind]
-    assert kind.spec is not None
-    spec = kind.spec.model_validate(c.spec)
-    params = {"host": host.id, "kind": c.kind, "component": c.name}
-    blocks: list[Any] = [Text(text=f"{kind.title}: {kind.says(spec)}.")]
-    if c.edited:
-        text = "This file was changed by hand. If you save here, those changes are lost."
-        blocks.append(Text(text=text, status=HealthStatus.WARNING))
-    button = Button(action="save_component", label="Save", primary=True, params=params)
-    blocks.append(Form(fields=kind.fields(spec), button=button))
-    said = Text(text="\n".join(kind.lines(spec)), code=True)
-    blocks.append(Group(title="In nginx", blocks=[said]))
-    blocks.append(_delete_component(state, c.kind, c.name, params))
-    return PanelContent(blocks=blocks, subtitle=f"on {host.name}")
-
-
-def _delete_component(state: State, kind: str, name: str, params: dict[str, str]) -> Buttons:
-    used = state.uses(name, kind)
-    delete = Button(
-        action="delete_list" if kind == ACCESS else "delete_component",
-        label="Delete",
-        danger=True,
-        disabled=bool(used),
-        confirm=f"Delete the {KINDS[kind].title.lower()} {name}?",
-        params=params,
-    )
-    hint = f"Used by {', '.join(x.name for x in used)}." if used else "No site uses it."
-    return Buttons(items=[delete], hint=hint)
 
 
 # ---------------------------------------------------------------- files
@@ -624,7 +425,6 @@ def files(
     root: str,
     folder: str,
     entries: list[Entry] | None,
-    largest: int,
 ) -> PanelContent:
     params = {"host": host.id, "path": s.path, "root": root, "folder": folder}
     where = f"{root}/{folder}" if folder else root
@@ -678,6 +478,23 @@ def files(
             search=True,
             page_size=100,
             empty="No files yet.",
+            tools=[
+                Button(
+                    drawer="upload",
+                    label="Upload",
+                    icon="add",
+                    with_label=True,
+                    primary=True,
+                    params=params,
+                ),
+                Button(
+                    drawer="new_folder",
+                    label="New Folder",
+                    icon="add",
+                    with_label=True,
+                    params=params,
+                ),
+            ],
             fields=[InputField(name="new_name", label="New name", max_length=200)],
             select=[
                 Button(action="rename", label="Rename", params=params),
@@ -692,28 +509,6 @@ def files(
             ],
         )
     )
-    upload = Form(
-        fields=[
-            InputField(
-                name="files",
-                label="Files",
-                type=FieldType.FILES,
-                help=f"Up to {largest} MB together. For folders, use a .zip or .tar.gz.",
-            ),
-            InputField(name="unpack", label="Unpack archives", type=FieldType.BOOL, default=True),
-            InputField(
-                name="replace",
-                label="Delete all that is in this folder now",
-                type=FieldType.BOOL,
-            ),
-        ],
-        button=Button(action="upload", label="Upload", primary=True, params=params),
-    )
-    hint = "A file with the name of one that is there replaces it."
-    blocks.append(Group(title="Upload", hint=hint, blocks=[upload]))
-    name = InputField(name="name", label="New folder", required=True, max_length=200)
-    make = Button(action="make_folder", label="Create", params=params)
-    blocks.append(Form(fields=[name], button=make, inline=True))
     return PanelContent(blocks=blocks, subtitle=subtitle)
 
 
@@ -726,7 +521,7 @@ def file(host: Place, s: SiteFile, root: str, folder: str, name: str, text: str)
 
 
 # ---------------------------------------------------------------- access lists
-def _user_fields(required: bool) -> list[InputField]:
+def user_fields(required: bool) -> list[InputField]:
     return [
         InputField(name="username", label="Username", required=required, max_length=64),
         InputField(
@@ -740,7 +535,7 @@ def _user_fields(required: bool) -> list[InputField]:
     ]
 
 
-def _sources_field(required: bool) -> InputField:
+def sources_field(required: bool) -> InputField:
     return InputField(
         name="sources",
         label="Addresses",
@@ -751,22 +546,10 @@ def _sources_field(required: bool) -> InputField:
     )
 
 
-def _satisfy_field(now: str) -> InputField:
+def satisfy_field(now: str) -> InputField:
     return InputField(
         name="satisfy", label="Match", type=FieldType.SELECT, choices=SATISFY, default=now
     )
-
-
-def new_list(found: Found, host: Place) -> list[Any]:
-    state = next((s for p, s in found if p == host), None)
-    fields = [
-        InputField(name="name", label="Name", required=True, max_length=64),
-        _satisfy_field("any"),
-        _sources_field(required=False),
-        *_user_fields(required=False),
-    ]
-    button = Button(action="create_list", label="Add", primary=True, params={"host": host.id})
-    return [Form(fields=fields, button=button), Text(text=seen(state), hint=True)]
 
 
 def short(a: AccessFile) -> str:
@@ -802,54 +585,11 @@ def _docker(state: State, a: AccessFile) -> str:
     return next((g for g in box.gateways if any(ipaddress.ip_address(g) in n for n in allowed)), "")
 
 
-def access(host: Place, state: State, a: AccessFile) -> PanelContent:
-    params = {"host": host.id, "list": a.spec.name}
-    rows, keys = [], []
-    for source in a.spec.sources:
-        rows.append(["Address", source])
-        keys.append(f"address {source}")
-    for user in a.users:
-        rows.append(["User", user])
-        keys.append(f"user {user}")
-    blocks: list[Any] = [Text(text=says(a)), Text(text=seen(state), hint=True)]
+def docker_warning(state: State, a: AccessFile) -> str:
     if docker := _docker(state, a):
-        blocks.insert(
-            1,
-            Text(
-                text=f"{docker} is Docker itself, and this list allows it. Visitors over IPv6 or "
-                "through a proxy on this host can all seem to come from there, and then get in "
-                "without a password.",
-                status=HealthStatus.WARNING,
-            ),
+        return (
+            f"{docker} is Docker itself, and this list allows it. Visitors over IPv6 or through a "
+            "proxy on this host can all seem to come from there, and then get in without a "
+            "password."
         )
-    if a.edited:
-        blocks.append(
-            Text(
-                text="This list was changed by hand since Majakka wrote it. If you change it "
-                "here, those changes are lost.",
-                status=HealthStatus.WARNING,
-            )
-        )
-    remove = Button(
-        action="remove_rules",
-        label="Remove",
-        icon="delete",
-        danger=True,
-        confirm="Remove these from the list?",
-        params=params,
-    )
-    blocks.append(
-        Table(columns=["Type", "Who"], fixed=["Type"], rows=rows, keys=keys, select=[remove])
-    )
-
-    def form(title: str, action: str, label: str, fields: list[InputField]) -> Group:
-        button = Button(action=action, label=label, params=params)
-        return Group(title=title, blocks=[Form(fields=fields, button=button)])
-
-    blocks += [
-        form("Add addresses", "add_sources", "Add", [_sources_field(required=True)]),
-        form("Add a user, or change a password", "set_user", "Save", _user_fields(required=True)),
-        form("Match", "set_match", "Save", [_satisfy_field(a.spec.satisfy)]),
-    ]
-    blocks.append(_delete_component(state, ACCESS, a.spec.name, params))
-    return PanelContent(blocks=blocks, subtitle=f"on {host.name}")
+    return ""

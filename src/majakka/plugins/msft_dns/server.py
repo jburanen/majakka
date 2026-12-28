@@ -89,6 +89,14 @@ class Zone(BaseModel):
         return self.kind == "Primary" and not self.read_only
 
 
+class Wrong(ValueError):
+    """What a user entered in a drawer, by the name of the field."""
+
+    def __init__(self, fields: dict[str, str]) -> None:
+        super().__init__(" ".join(fields.values()))
+        self.fields = fields
+
+
 def _is_system(label: str) -> bool:
     return label.startswith("_") or label.casefold() in SYSTEM_NAMES
 
@@ -356,6 +364,17 @@ try {
         }
         'add_zone' {
             Add-DnsServerPrimaryZone -Name $asked.zone -ReplicationScope $asked.scope -DynamicUpdate $asked.updates
+        }
+        'edit_zone' {
+            # Each in a call of its own: the cmdlet does not take them together.
+            if ($asked.updates) { Set-DnsServerPrimaryZone -Name $asked.zone -DynamicUpdate $asked.updates }
+            if ($asked.scope) {
+                try { Set-DnsServerPrimaryZone -Name $asked.zone -ReplicationScope $asked.scope }
+                catch {
+                    if (-not $asked.updates) { throw }
+                    throw "The dynamic updates were changed, but not where it is replicated to: $($_.Exception.Message)"
+                }
+            }
         }
         'remove_zone' { Remove-DnsServerZone -Name $asked.zone -Force }
         default { throw 'Majakka asked for something unknown.' }

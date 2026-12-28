@@ -10,13 +10,14 @@ import subprocess
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlencode
 from zoneinfo import ZoneInfo
 
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
-from conftest import csrf_from
+from conftest import csrf_from, drawer_get
 from majakka.core.db import LayoutRecord
 from majakka.core.models import HealthStatus, Host
 from majakka.core.plugins import ActionSpec, PluginManifest
@@ -467,9 +468,19 @@ def _panel(client: TestClient, panel: str, **view: str) -> str:
     return r.text
 
 
+ASKS = ("Save to confirm.", "Where are the variables of restic?")  # what Setup may end with
+
+
+def _drawer(client: TestClient, drawer: str, status: int = 200, **view: str) -> str:
+    r = drawer_get(client, f"/drawers/restic/{drawer}?{urlencode(view)}")
+    assert r.status_code == status, r.text
+    return r.text
+
+
 def _press(client: TestClient, panel: str, action: str, **params: str) -> dict[str, Any]:
     data = {"csrf": csrf_from(client, "/hosts"), "params": json.dumps(params)}
-    r = client.post(f"/dashboard/panels/restic/{panel}/actions/{action}", data=data)
+    at = "drawers" if panel in ("line", "setup") else "dashboard/panels"
+    r = client.post(f"/{at}/restic/{panel}/actions/{action}", data=data)
     assert r.status_code == 200, r.text
     engine = client.app.state.runtime.jobs  # type: ignore[attr-defined]
 
@@ -507,18 +518,14 @@ def test_the_pages(client: TestClient, host: FakeHost) -> None:
     assert "How its last run went is not known" in page and "The last backup worked" not in page
     assert "cannot tell which folders" in _panel(client, "retention", host="t1")
     # What was found on the host is used until something else is saved.
+    assert "Find them: restic-backup.service" in _drawer(client, "setup", host="t1")
     page = _panel(client, "setup", host="t1")
-    assert "Find them: restic-backup.service" in page
-    assert "Find them: restic-backup.service" in page
-    assert (
-        "Both crontab and systemd scheduling detected" in page
-        and '<details class="block group" open>' in page
-    )
+    assert "Both crontab and systemd scheduling detected" in page and ASKS[0] in page
     assert "live values unit restic-backup.service" in host.ran[0]
     assert _press(client, "setup", "setup", host="t1", source="cron /etc/cron.d/restic 1")["ok"]
     assert "live values cron /etc/cron.d/restic 1" in host.ran[-1]
     page = _panel(client, "setup", host="t1")
-    assert '<details class="block group">' in page  # it was decided
+    assert ASKS[0] not in page  # it was decided
     page = _panel(client, "snapshots", host="t1")
     assert OURS in page and OTHERS not in page and "Also 1 of other hosts" in page
     assert OTHERS in _panel(client, "snapshots", host="t1", others="true")
@@ -600,7 +607,7 @@ def test_restic_is_just_run_if_nothing_was_found(client: TestClient, host: FakeH
     assert _run(client, "list").message == "0 active schedules, 1 snapshots of this host."
     assert _plugin(client)._states["t1"].shell == "shell root"
     page = _panel(client, "setup", host="t1")
-    assert "Find them: The shell of root" in page
+    assert "Find them: The shell of root" in _drawer(client, "setup", host="t1")
     assert "found no backup that it can run" in page and "No crontab line or systemd timer" in page
     # The same way is used to remove them.
     assert _press(client, "snapshots", "forget", host="t1", selected=OURS)["ok"]
@@ -609,7 +616,7 @@ def test_restic_is_just_run_if_nothing_was_found(client: TestClient, host: FakeH
     host.read = READ
     assert _run(client, "list").ok and _plugin(client)._states["t1"].shell == "shell root"
     client.portal.call(  # type: ignore[union-attr]
-        _plugin(client).panel_action, "setup", "setup", {"host": "t1", "source": "login"}
+        _plugin(client).drawer_action, "setup", "setup", {"host": "t1", "source": "login"}
     )
     assert "specify repository" in _run(client, "list").message
 
@@ -766,8 +773,10 @@ def test_what_the_setup_says() -> None:
     used = HostSettings(source="login", how="schedule")
 
     def said() -> tuple[list[str], bool]:
-        *texts, group = pages.setup(host, found, None, used).blocks
-        return [t.text for t in texts], group.open  # type: ignore[union-attr]
+        *texts, _ = pages.setup(host, found, None, used).blocks
+        asks = [t.text for t in texts if t.text.endswith(ASKS)]  # type: ignore[union-attr]
+        rest = [t.text for t in texts if t.text not in asks]  # type: ignore[union-attr]
+        return rest, bool(asks)
 
     (scheduling,), is_open = said()
     assert scheduling == (
@@ -777,9 +786,10 @@ def test_what_the_setup_says() -> None:
     assert not is_open
     # If the repository cannot be read, it says what may be the reason.
     found.problem, found.sources[0].unknown = "Cannot read the repository", ["RESTIC_PASSWORD"]
-    group = pages.setup(host, found, None, used).blocks[-1]
-    assert group.type == "group" and group.open
-    assert "a command works them out: RESTIC_PASSWORD." in group.hint
+    assert said()[1]
+    assert "a command works them out: RESTIC_PASSWORD." in str(
+        pages.setup(host, found, None, used).blocks
+    )
     found.problem, found.sources[0].unknown = "", []
     found.sources.append(_source("script /etc/cron.daily/restic"))
     assert said()[1]  # which repository?
@@ -1169,16 +1179,12 @@ PATH=/usr/bin:/bin
     assert [p.name for p in path.parent.iterdir()] == [path.name]
 
 
-def test_a_crontab_line_is_edited_on_its_page(client: TestClient, host: FakeHost) -> None:
+def test_a_crontab_line_is_edited_in_its_drawer(client: TestClient, host: FakeHost) -> None:
     assert _run(client, "list").ok
     line = next(s for s in _plugin(client)._states["t1"].schedules if s.editable)
-    opened = _press(client, "schedule", "open", host="t1", line=line.run)
-    assert opened["ok"] and opened["href"].startswith(
-        "/plugins/restic/pages/line?host=t1&line=cron"
-    )
-    assert client.get(opened["href"]).status_code == 200
-    assert "Remove the line" in _panel(client, "line", host="t1", line=line.run)
-    assert "no longer there" in _panel(client, "line", host="t1", line="cron /etc/shadow 1")
+    assert "Edit this line" in _panel(client, "schedule", host="t1")
+    assert "Remove the line" in _drawer(client, "line", host="t1", line=line.run)
+    assert "no longer there" in _drawer(client, "line", 404, host="t1", line="cron /etc/shadow 1")
 
     host.ran.clear()
     given = {"host": "t1", "line": line.run, "was": line.command}
@@ -1189,7 +1195,7 @@ def test_a_crontab_line_is_edited_on_its_page(client: TestClient, host: FakeHost
         assert not _press(client, "line", "edit_line", **sent)["ok"]
     assert not host.ran
     done = _press(client, "line", "edit_line", **given, when="@daily", command="restic check -v")
-    assert done["ok"] and done["href"] == pages.href(_t1(client)), done
+    assert done["ok"] and not done.get("href"), done
     assert "restic check -v" in host.ran[0] and "live values edit" in host.ran[0]
     host.ran.clear()
     assert _press(client, "line", "remove_line", **given)["ok"]
@@ -1200,11 +1206,11 @@ def test_a_crontab_line_is_edited_on_its_page(client: TestClient, host: FakeHost
 
 def test_only_administrators_edit_crontab_lines(client: TestClient, host: FakeHost) -> None:
     manifest = ResticPlugin.manifest
-    assert next(p for p in manifest.panels if p.id == "line").admin_only
+    assert all(d.admin_only for d in manifest.drawers)
     for name in ("edit_line", "remove_line"):
         action = manifest.action(name)
         assert action and not action.workflow
-        assert [p.id for p in manifest.panels if name in p.actions] == ["line"]
+        assert [d.id for d in manifest.drawers if name in d.actions] == ["line"]
 
 
 def _with_issues() -> state.HostState:

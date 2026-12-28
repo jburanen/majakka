@@ -1,0 +1,15 @@
+{# The drawer behind the bell: the toasts that the user did not dismiss, newest first. majakka.js dismisses them,
+   and drawer.js replaces data-notices when others come. #}
+{% from "_drawer_parts.html" import head, cancel with context %}
+{% from "_icons.html" import icon, icon_button with context %}
+{% call head('_core/notifications', 1, 'Notifications') %}{{ icon('bell') }}{% endcall %}
+<div class="drawer-body">
+  <ul class="notices" data-notices>{% for t in toasts %}
+    <li class="toast toast-{{ t.level }}" data-notice="{{ t.id }}"><span>
+      <small>{% if t.source %}{{ t.source }} · {% endif %}{{ t.at | local_time(ago=true) }}</small>{{ t.message }}
+      {%- if t.job %} <a href="/jobs/{{ t.job }}">Show the job</a>{% endif %}</span>
+      <button type="button" data-dismiss title="Dismiss" aria-label="Dismiss">&times;</button></li>
+  {% endfor %}</ul>
+  <p class="muted no-notices">No notifications.</p>
+</div>
+<footer class="drawer-foot"><button type="button" class="secondary" data-dismiss-all>Dismiss all</button>{{ cancel('Close') }}</footer>

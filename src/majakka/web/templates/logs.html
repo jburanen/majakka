@@ -10,7 +10,7 @@
 {% block title %}{% if host %}Host {{ host_name }} · {% endif %}Logs · Majakka{% endblock %}
 {% block content %}
 {% set writer = principal.can_write() %}
-<div class="page-head">{% if host %}{{ crumbs('Host', '/logs', 'Logs', name=host_name) }}{% else %}<h1>Logs</h1>{% endif %}</div>
+<div class="page-head">{% if host %}{{ crumbs('Host', '/logs', 'Logs', name=host_name) }}{% else %}<h1>Logs</h1>{% endif %}{% include "_bell.html" %}</div>
 <div class="tiles">
   {% for log, s in stats.items() %}
   <div class="tile" title="{{ hints[log] }}"><span>{{ names[log] }} log: size on disk</span><strong>{{ s.size | filesizeformat(true) }}</strong>

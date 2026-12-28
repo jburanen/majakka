@@ -21,6 +21,8 @@ from majakka.core.plugins import (
     ActionResult,
     ActionSpec,
     Capability,
+    DrawerContent,
+    DrawerSpec,
     FieldType,
     InputField,
     PageSpec,
@@ -67,6 +69,7 @@ from .records import (
 DOMAINS_FRESH = 600  # seconds that the list of domains is recent enough
 RECORDS_FRESH = 60  # and the records of a domain
 INFO_FRESH = 3600  # and what getInfo says
+SHOW_TIME = 6  # seconds that a drawer waits for the records of a domain
 JUST = 5  # seconds in which a job that a button started should have begun
 MAX_SELECTED = 500  # records removed at once
 
@@ -163,7 +166,7 @@ class NamecheapPlugin(Plugin):
         short_name="namecheap",
         long_name="Namecheap DNS",
         icon=_ICON,
-        version="0.1.7",
+        version="0.2.0",
         author="Majakka contributors",
         capabilities=[Capability.DNS],
         homepage="https://www.namecheap.com",
@@ -172,7 +175,7 @@ class NamecheapPlugin(Plugin):
         "Namecheap account, over the Namecheap API, with a setup that walks you through the "
         "credentials.",
         tier=PluginTier.CORE,
-        api_version="9.0",
+        api_version="9.1",
         sidebar=True,
         settings=[
             InputField(
@@ -275,11 +278,6 @@ class NamecheapPlugin(Plugin):
                 description="Go to the setup of the Namecheap API. Changes nothing by itself.",
             ),
             ActionSpec(
-                short_name="open",
-                name="Open a record",
-                description="Go to the page to change a record. Changes nothing by itself.",
-            ),
-            ActionSpec(
                 short_name="mail",
                 name="Choose how a domain receives mail",
                 description="Say what Namecheap shows under Mail Settings, where Majakka cannot "
@@ -304,7 +302,18 @@ class NamecheapPlugin(Plugin):
         pages=[
             PageSpec(id="setup", title="Set up"),
             PageSpec(id="domain", title="Domain", about="domain"),
-            PageSpec(id="record", title="Record", about="name"),
+        ],
+        drawers=[
+            DrawerSpec(id="connect", title="Credentials", actions=["connect"], admin_only=True),
+            DrawerSpec(
+                id="add_record",
+                title="Add a record",
+                button="Add Record",
+                page="domain",
+                actions=["add"],
+            ),
+            DrawerSpec(id="record", title="Record", actions=["edit", "remove_many"]),
+            DrawerSpec(id="mail", title="Mail", actions=["mail"]),
         ],
         panels=[
             _panel(
@@ -364,7 +373,7 @@ class NamecheapPlugin(Plugin):
                 width=5,
                 height=6,
                 fit="height",
-                actions=["connect", "test", "use_ip"],
+                actions=["test", "use_ip"],
                 admin_only=True,
             ),
             _panel(
@@ -377,20 +386,8 @@ class NamecheapPlugin(Plugin):
                 height=8,
                 fit="window",
                 refresh_seconds=15,
-                actions=["read", "open", "remove_many"],
+                actions=["read", "remove_many"],
                 kind="table",
-            ),
-            _panel(
-                "add_record",
-                "Add a record",
-                "Add a record to the domain.",
-                page="domain",
-                min_width=300,
-                width=4,
-                height=5,
-                fit="height",
-                actions=["add"],
-                kind="form",
             ),
             _panel(
                 "mail",
@@ -401,18 +398,6 @@ class NamecheapPlugin(Plugin):
                 width=4,
                 height=3,
                 fit="height",
-                actions=["mail"],
-            ),
-            _panel(
-                "record",
-                "Record",
-                "Change a record.",
-                page="record",
-                min_width=300,
-                width=12,
-                height=5,
-                fit="height",
-                actions=["edit"],
             ),
         ],
     )
@@ -660,17 +645,54 @@ class NamecheapPlugin(Plugin):
             busy = self._busy() or r.domain in self._reading
             if panel_id == "records":
                 return pages.records(r, view, busy)
-            if panel_id == "add_record":
-                return pages.add_record(r, busy)
-            if r.hosts is None:  # the mail and the page of a record need them too
+            if r.hosts is None:  # the mail needs them too
                 return pages.not_read(r, busy)
-            if panel_id == "mail":
-                chosen = await self._chosen_mail(r.domain)
-                return pages.mail(r, chosen, r.email_type)
-            h = self._record(r, view.get("key", ""))
-            return pages.record(r, h)
+            return pages.mail(r, await self._chosen_mail(r.domain), r.email_type)
         except ValueError as exc:
             return pages.message(str(exc), pages.WARNING)
+
+    async def _read_state(self, domain: str) -> pages.Records:
+        """With its records, also if they were not read yet. Raises ValueError."""
+        r = await self._state(domain)
+        self._in_background(r.domain, wait=RECORDS_FRESH)
+        if r.hosts is None and (task := self._reading.get(r.domain)):
+            await asyncio.wait([task], timeout=SHOW_TIME)
+            r = await self._state(domain)
+        if r.hosts is None:
+            text = "The records of this domain are not read yet. Try again in a moment."
+            raise ValueError(r.problem or text)
+        return r
+
+    async def drawer_view(self, drawer_id: str, view: dict[str, str]) -> DrawerContent:
+        if drawer_id == "connect":
+            return pages.credentials(self._progress())
+        self._client()  # set up?
+        r = await self._read_state(view.get("domain", ""))
+        if drawer_id == "add_record":
+            return pages.add_record(r)
+        if drawer_id == "mail":
+            return pages.mail_choice(r, await self._chosen_mail(r.domain))
+        return pages.record(r, self._record(r, view.get("record", "")))
+
+    async def drawer_action(
+        self, drawer_id: str, action: str, params: dict[str, str]
+    ) -> ActionResult:
+        """Check what was entered. Changes at Namecheap are jobs."""
+        try:
+            if action == "connect":
+                return await self._setup_step(action, params)
+            r = await self._state(params.get("domain", ""))
+            if action == "mail":
+                choice = params.get("email_type", "")
+                if choice not in EMAIL_TYPES or choice == "MXE":
+                    raise ValueError("Choose one from the list.")
+                await self.ctx.store.set(f"mail:{r.domain}", choice)
+                return ActionResult(message=f"Saved how {r.domain} receives mail.")
+            if r.blocked:
+                raise ValueError(r.blocked)
+            return await self._start_change(action, r, params)
+        except ValueError as exc:
+            return ActionResult(ok=False, message=str(exc))
 
     @staticmethod
     def _record(r: pages.Records, wanted: str) -> Host:
@@ -684,26 +706,15 @@ class NamecheapPlugin(Plugin):
     ) -> ActionResult:
         """Check what comes from the browser. Changes at Namecheap are jobs."""
         try:
-            if action in ("connect", "test", "use_ip"):
+            if action in ("test", "use_ip"):
                 return await self._setup_step(action, params)
             if action == "read":
                 return self._read_now(params.get("domain", ""))
             if action == "setup":
-                return ActionResult(message="Opened the setup.", href=pages.SETUP)
+                return ActionResult(message="", href=pages.SETUP)
             r = await self._state(params.get("domain", ""))
-            if action == "mail":
-                choice = params.get("email_type", "")
-                if choice not in EMAIL_TYPES or choice == "MXE":
-                    raise ValueError("Choose one from the list.")
-                await self.ctx.store.set(f"mail:{r.domain}", choice)
-                return ActionResult(message=f"Saved how {r.domain} receives mail.")
             if r.blocked:
                 raise ValueError(r.blocked)
-            if action == "open":
-                h = self._record(r, params.get("record", ""))
-                return ActionResult(
-                    message="Opened the record.", href=pages.record_link(r.domain, h)
-                )
             return await self._start_change(action, r, params)
         except ValueError as exc:
             return ActionResult(ok=False, message=str(exc))
@@ -715,7 +726,8 @@ class NamecheapPlugin(Plugin):
         self._in_background(what, wait=0, forced=True)
         self._pressed = time.monotonic()
         return ActionResult(
-            message=f"Reading {'the records of ' + what if what else 'the domains'}."
+            message=f"Reading {'the records of ' + what if what else 'the domains'}.",
+            changed=False,
         )
 
     async def _start_change(
@@ -732,18 +744,16 @@ class NamecheapPlugin(Plugin):
             if any(k not in known for k in chosen):
                 raise ValueError("Some of these are no longer there. Reload the page.")
             inputs: dict[str, Any] = {**here, "records": json.dumps(chosen)}
-            back = None
         else:
             inputs = {**here, **_entered(params, action)}
             # Checked now, so that the user sees a mistake right away. The job checks again.
             old = self._record(r, params.get("record", "")) if action == "edit" else None
             _new_host(r.domain, inputs, old)
-            back = pages.domain_link(r.domain) if action == "edit" else None
         spec = self.manifest.action(action)
         assert spec is not None
         job = await self.ctx.start_job(action, [], inputs)
         self._pressed = time.monotonic()
-        return ActionResult(message=f"{spec.name}: started for {r.domain}.", job_id=job, href=back)
+        return ActionResult(message=f"{spec.name}: started for {r.domain}.", job_id=job)
 
     async def _setup_step(self, action: str, params: Mapping[str, str]) -> ActionResult:
         if action == "use_ip":

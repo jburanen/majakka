@@ -35,16 +35,16 @@ from majakka.core.dashboard import (
 )
 from majakka.core.jobs import backup_choice
 from majakka.core.links import MAX_LINKS, Link, icon_sources, icon_tag
-from majakka.core.models import ToastLevel
-from majakka.core.plugins import ActionResult, UploadedFile
+from majakka.core.plugins import ActionResult, UploadedFile, drawer_href
 from majakka.core.runtime import Runtime
 from majakka.core.workflows import BackupChoice
 from majakka.web import column_choices, render, templates
 from majakka.web.diagram import layout as diagram_layout
 from majakka.web.diff import diff_rows
+from majakka.web.drawers import fragment, go, over, wanted
 from majakka.web.security import Forbidden, flash, require_page, verify_csrf
 from majakka.web.tables import column_groups, column_looks, table_page
-from majakka.web.toast_routes import toast_json
+from majakka.web.toast_routes import result_toast
 
 router = APIRouter(include_in_schema=False)
 # Saving a layout only needs read-only: it changes nothing but the user's own view.
@@ -64,6 +64,7 @@ _widget_keys = TypeAdapter(
 _keys = TypeAdapter(Annotated[list[str], Field(max_length=1000)])
 _places = TypeAdapter(Annotated[list[int], Field(max_length=1000)])
 templates.env.globals["diagram_layout"] = diagram_layout
+templates.env.globals["drawer_href"] = drawer_href
 templates.env.globals["diff_rows"] = diff_rows
 templates.env.globals["table_page"] = table_page
 templates.env.globals["column_looks"] = column_looks
@@ -101,6 +102,7 @@ async def layout_context(
     return {
         "available": service.available(principal, page),
         "layout": await service.layout(principal, page),
+        "page_drawers": service.page_drawers(principal, page),
         "panel_page": page,
         "panel_page_url": f"{url}?{urlencode(query)}" if query else url,
         "panel_host": host,
@@ -220,6 +222,7 @@ async def panel_content(request: Request, source: str, panel: str, principal: Re
             "content": content,
             "error": error,
             "can_write": can_write,
+            "own_drawers": rt.dashboard.drawers(principal),
             # The buttons whose question also asks whether to make a backup first.
             "backup_actions": updates if backs_up is not None else [],
             "backs_up": backs_up,
@@ -229,6 +232,14 @@ async def panel_content(request: Request, source: str, panel: str, principal: Re
             "column_choices": await column_choices(_rt(request).db, principal),
         },
     )
+
+
+async def uploaded(form: FormData) -> list[UploadedFile]:
+    return [
+        UploadedFile(name=f.filename or "", data=await f.read())
+        for f in form.getlist("files")
+        if isinstance(f, UploadFile)
+    ]
 
 
 @router.post("/dashboard/panels/{source}/{panel}/actions/{action}")
@@ -256,11 +267,7 @@ async def panel_action(
     backup = str(form.get("backup", ""))
     if backup not in ("", "yes", "no"):
         raise HTTPException(400, "invalid backup")
-    files = [
-        UploadedFile(name=f.filename or "", data=await f.read())
-        for f in form.getlist("files")
-        if isinstance(f, UploadFile)
-    ]
+    files = await uploaded(form)
     chosen = backup_choice.set(cast(BackupChoice, backup))
     try:
         result = await rt.dashboard.run_action(found, action, params, files)
@@ -270,17 +277,8 @@ async def panel_action(
         backup_choice.reset(chosen)
     if result.ask:
         return JSONResponse({"ok": True, "ask": result.ask.model_dump(mode="json")})
-    level = ToastLevel.SUCCESS if result.ok else ToastLevel.ERROR
-    # For the user who pressed the button; a persistent one follows them to other pages.
-    toast = rt.toasts.add(
-        source,
-        result.message,
-        level=level,
-        persistent=result.persistent,
-        owner=principal.key,
-        job_id=result.job_id,
-    )
-    answer = {"ok": result.ok, "toast": toast_json(rt, toast)}
+    toast = result_toast(rt, principal, source, action, result)
+    answer = {"ok": result.ok, "toast": toast}
     return JSONResponse(answer | {"view": result.view, "href": result.href})
 
 
@@ -398,6 +396,8 @@ async def edit_links(request: Request, panel_id: str, principal: Reader) -> Resp
     panel = await _rt(request).dashboard.links_panel(principal, panel_id)
     if panel is None:
         raise HTTPException(404, "panel not found")
+    if not wanted(request):
+        return over("/", request)
     rows = [link.model_dump() for link in panel.links]
     head = {"title": panel.title, "subtitle": panel.subtitle, "icon": panel.icon}
     return await _links_form(request, panel_id, head, rows, [])
@@ -410,10 +410,10 @@ async def _links_form(
     rows: list[dict[str, str]],
     errors: list[str],
 ) -> Response:
-    return await render(
+    return await fragment(
         request,
         "links.html",
-        status_code=400 if errors else 200,
+        400 if errors else 200,
         panel_id=panel_id,
         title=head["title"],
         subtitle=head["subtitle"],
@@ -465,4 +465,4 @@ async def save_links(request: Request, panel_id: str, principal: Reader) -> Resp
     if errors:
         return await _links_form(request, panel_id, head, rows, errors)
     flash(request, f"Saved {title or LINKS_PANEL.title}.", "success")
-    return RedirectResponse("/", 303)
+    return await go(request, "/")

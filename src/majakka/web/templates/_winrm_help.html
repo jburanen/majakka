@@ -1,7 +1,6 @@
 {# How to let Majakka connect to WinRM on a host. "winrm": https, and problem, which is why
    it did not work just now (WinRMProblem), if that is so. #}
 {% set edit = '/hosts/' ~ host.id ~ '/edit' %}
-<section class="card compact">
   <details class="winrm-help"{% if winrm.problem %} open{% endif %}>
     <summary>How to give Majakka access to WinRM</summary>
     {% if winrm.problem == 'name' %}
@@ -52,4 +51,3 @@ New-NetFirewallRule -DisplayName 'WinRM over HTTPS' -Direction Inbound -Protocol
     </ul>
     {% endif %}
   </details>
-</section>

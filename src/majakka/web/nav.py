@@ -114,12 +114,11 @@ NAV = (
         "System",
         (
             NavItem("Plugins", "/plugins", "plugin"),
+            NavItem("Logs", "/logs", "history"),
             NavItem("Settings", "/settings", "settings", Role.OPERATOR),
         ),
     ),
 )
-# In the footer of the sidebar, as small links, below the user.
-FOOTER = (NavItem("Logs", "/logs", "history"),)
 
 
 def nav_for(
@@ -238,7 +237,7 @@ def back_to(nav: list[NavSection], address: str) -> Crumb | None:
         return None
     if given.scheme or given.netloc or len(address) > 1000:
         return None
-    for item in (*(i for s in nav for i in s.entries), *FOOTER):
+    for item in (i for s in nav for i in s.entries):
         about_host = item.plugin and given.path.startswith(f"{item.href}/hosts/")
         if about_host:
             return Crumb(item.label, given.path)
@@ -250,7 +249,7 @@ def back_to(nav: list[NavSection], address: str) -> Crumb | None:
 def active_item(nav: list[NavSection], path: str) -> NavItem | None:
     """The entry a page belongs to: the one with the longest matching address, as
     /plugins/apt is below /plugins."""
-    items = [*(i for s in nav for i in s.entries), *FOOTER]
+    items = [i for s in nav for i in s.entries]
     found = [
         i for i in items if path == i.href or (i.href != "/" and path.startswith(f"{i.href}/"))
     ]

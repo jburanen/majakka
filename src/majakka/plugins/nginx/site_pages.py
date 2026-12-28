@@ -1,4 +1,4 @@
-"""The pages of a site: its servers, the locations in each, and the file itself. What they show was
+"""The page of a site: its servers, the locations in each, and the file itself. What they show was
 read from the host just now, and each button sends the checksum of that along."""
 
 from __future__ import annotations
@@ -11,15 +11,12 @@ from majakka.core.plugins import (
     Buttons,
     Cell,
     Divider,
-    FieldType,
-    Form,
-    Group,
-    InputField,
     Link,
     Links,
     PanelContent,
     Table,
     Text,
+    drawer_href,
 )
 
 from . import edit, entities, pages
@@ -38,16 +35,15 @@ class Live:
         self.place, self.state, self.site = place, state, site
         self.text, self.sum = text, sum_
 
-    def params(self, at: str = "") -> dict[str, str]:
-        found = {"host": self.place.id, "path": self.site.path, "sum": self.sum}
-        return found | ({"at": at} if at else {})
+    def where(self, at: str = "") -> dict[str, str]:
+        return {"host": self.place.id, "path": self.site.path} | ({"at": at} if at else {})
 
-    def href(self, page: str, at: str, d: Directive | None = None) -> str:
-        more = {"at": at, "path": self.site.path}
-        if d:
-            title = entities.server_title(d) if d.name == "server" else entities.location_title(d)
-            more[d.name] = title[:200]
-        return pages.href(page, self.place, **more)
+    def params(self, at: str = "") -> dict[str, str]:
+        return self.where(at) | {"sum": self.sum}
+
+    def href(self, drawer: str, at: str) -> str:
+        """Of a server or location."""
+        return drawer_href("nginx", drawer, self.where(at))
 
     @property
     def can_edit(self) -> bool:
@@ -94,7 +90,7 @@ def _rows(live: Live, block: Directive, at: str, depth: int) -> list[list[Any]]:
         name = "\u2003" * depth + title
         rows.append(
             [
-                Cell(text=name, href=live.href("location", here, d)),
+                Cell(text=name, href=live.href("location", here)),
                 entities.says(d),
                 _uses(live, d),
                 remove,
@@ -109,11 +105,11 @@ def _table(live: Live, d: Directive, at: str, empty: str) -> Table:
     if live.can_edit:
         tools = [
             Button(
-                action="new_location",
+                drawer="add_location",
                 label="Add a location",
                 icon="add",
                 with_label=True,
-                params=live.params(at),
+                params=live.where(at),
             )
         ]
     return Table(
@@ -138,7 +134,7 @@ def structure(live: Live) -> PanelContent:
             columns=["Server", "Listens on", "Visitors get", "Components", ""],
             rows=[
                 [
-                    Cell(text=entities.server_title(d), href=live.href("server", at, d)),
+                    Cell(text=entities.server_title(d), href=live.href("server", at)),
                     Cell(text=entities.listens(d), note=tls),
                     entities.says(d),
                     _uses(live, d),
@@ -160,11 +156,11 @@ def structure(live: Live) -> PanelContent:
     if live.can_edit:
         items.append(
             Button(
-                action="new_server",
+                drawer="add_server",
                 label="Add a server",
                 icon="add",
                 with_label=True,
-                params=live.params(),
+                params=live.where(),
             )
         )
     if live.site.roots:
@@ -212,117 +208,3 @@ def contents(live: Live) -> PanelContent:
 def unreadable(live: Live, exc: ConfError) -> PanelContent:
     text = f"Majakka cannot read this file: {exc}. Its text is below."
     return PanelContent(blocks=[Text(text=text, status=HealthStatus.WARNING)])
-
-
-# ---------------------------------------------------------------- one server or location
-def settings(live: Live, at: str) -> PanelContent:
-    """Each line of a server or location, one by one."""
-    d = edit.find(live.text, at)
-    rows: list[list[Any]] = []
-    for n, x in enumerate(d.block):
-        if x.name == "location" and x.body >= 0:
-            continue
-        remove = None
-        if live.can_edit and x.body < 0:
-            remove = Button(
-                action="remove_setting",
-                label=f"Remove {x.name}",
-                icon="delete",
-                confirm=f"Remove {x.name} from here?",
-                params=live.params(at) | {"number": str(n)},
-            )
-        value = edit.value(x) + (" { … }" if x.body >= 0 else "")
-        rows.append([x.name, value, remove])
-    blocks: list[Any] = [
-        Table(
-            columns=["Setting", "Value", ""],
-            fixed=["Setting"],
-            rows=rows,
-            search=True,
-            empty="Nothing is set here.",
-        ),
-    ]
-    if live.can_edit:
-        fields = [
-            InputField(
-                name="setting",
-                label="Setting",
-                type=FieldType.SELECT,
-                choices={x: x for x in sorted(entities.SETTINGS)},
-                default="gzip",
-            ),
-            InputField(name="value", label="Value", required=True, placeholder="on"),
-        ]
-        button = Button(action="save_setting", label="Set", params=live.params(at))
-        hint = (
-            "In place of the value that is there. Those that can be there more than once, such as "
-            "add_header, are added. nginx tests it before it counts."
-        )
-        blocks.append(
-            Group(title="Set one", hint=hint, blocks=[Form(fields=fields, button=button)])
-        )
-    return PanelContent(blocks=blocks)
-
-
-def _up(text: str, href: str) -> Table:
-    return Table(columns=["In"], rows=[[Links(links=[Link(text=text, href=href)])]])
-
-
-def _components(live: Live, d: Directive, at: str) -> Group:
-    button = Button(action="save_components", label="Save", primary=True, params=live.params(at))
-    return Group(
-        title="Components",
-        hint="Parts that any server and location can share. One that you choose comes in place of "
-        "rules of its own for the same.",
-        blocks=[Form(fields=entities.component_fields(d, live.state), button=button)],
-    )
-
-
-def server(live: Live, at: str) -> PanelContent:
-    d = edit.find(live.text, at)
-    up = _up(f"Site {live.site.name}", pages.site_href(live.place, live.site))
-    blocks: list[Any] = [*_notes(live), up]
-    if live.can_edit:
-        button = Button(action="save_server", label="Save", primary=True, params=live.params(at))
-        form = Form(fields=entities.server_fields(d, live.state), button=button)
-        blocks += [Group(title="Server", blocks=[form]), _components(live, d, at)]
-    blocks += [
-        Text(heading="Locations", text="The parts of its addresses that have rules of their own."),
-        _table(live, d, at, "No locations yet."),
-    ]
-    return PanelContent(blocks=blocks, subtitle=live.subtitle)
-
-
-def location(live: Live, at: str) -> PanelContent:
-    d = edit.find(live.text, at)
-    if "." not in at:
-        raise ValueError("This location is no longer there.")
-    blocks: list[Any] = _notes(live)
-    top = edit.find(live.text, at.split(".")[0])
-    href = live.href("server", at.split(".")[0], top)
-    blocks.append(_up(f"Server {entities.server_title(top)}", href))
-    if entities.is_acme(d):
-        text = "certbot needs this location to renew the certificate, so leave it as it is."
-        blocks.append(Text(text=text, status=HealthStatus.WARNING))
-    elif live.can_edit:
-        button = Button(action="save_location", label="Save", primary=True, params=live.params(at))
-        form = Form(fields=entities.location_fields(d), button=button)
-        blocks += [Group(title="Location", blocks=[form]), _components(live, d, at)]
-    if edit.locations(d):
-        blocks.append(_table(live, d, at, ""))
-    return PanelContent(blocks=blocks, subtitle=live.subtitle)
-
-
-def new_location(live: Live, at: str) -> PanelContent:
-    edit.find(live.text, at)
-    button = Button(action="add_location", label="Add", primary=True, params=live.params(at))
-    form = Form(fields=entities.location_fields(None), button=button)
-    hint = "You choose its components, such as an access list, after this."
-    return PanelContent(blocks=[form, Text(text=hint, hint=True)], subtitle=live.subtitle)
-
-
-def new_server(live: Live) -> PanelContent:
-    button = Button(action="add_server", label="Add", primary=True, params=live.params())
-    form = Form(fields=entities.server_fields(None, live.state), button=button)
-    hint = "You add its locations and components after this."
-    return PanelContent(blocks=[form, Text(text=hint, hint=True)], subtitle=live.subtitle)

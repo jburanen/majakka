@@ -1,32 +1,22 @@
-{% extends "base.html" %}
-{% from "_crumbs.html" import crumbs with context %}
+{# The drawer with the SSH host keys of a host: see _drawer_parts.html. #}
+{% from "_drawer_parts.html" import head, cancel with context %}
 {% from "_tables.html" import table_head with context %}
-{% from "_icons.html" import icon_button, icon_link %}
+{% from "_icons.html" import icon, icon_button %}
 {% from "_macros.html" import errors as error_list %}
 {% from "_upload.html" import upload %}
-{% block title %}Host key: {{ host.name }} · Majakka{% endblock %}
-{% block content %}
 {% set writer = principal.can_write() %}
-<div class="page-head">
-  {{ crumbs('Host key of', '/hosts', 'Hosts', name=host.name) }}
-  <div class="actions">
-    {% if writer and own %}{{ icon_link('pencil', 'Edit host', '/hosts/' ~ host.id ~ '/edit') }}{% endif %}
-    {% if writer %}
-    <form method="post" action="/hosts/{{ host.id }}/host-keys/scan">
-      <input type="hidden" name="csrf" value="{{ csrf }}">
-      <button type="submit">Fetch host key</button>
-    </form>
-    {% endif %}
-  </div>
-</div>
-{{ error_list(errors) }}
+{% set to_trust = offered and not up_to_date and writer %}
+{% call head('host-key', 2, ('Trust host key of' if to_trust else 'Host key of'), host.name, address) %}{{ icon('key') }}{% endcall %}
+<div class="drawer-body">
+<div data-answer>{{ error_list(errors) }}</div>
 {% if not host.connection.verify_host_key %}
 <div class="flash warn">Host key checking is off for this host. Majakka connects to whatever answers at this
   address{% if host.connection.options.auth == 'password' %} and sends it the password{% endif %}.</div>
 {% endif %}
+<div class="drawer-cols one">
 {% if offered %}
-<section class="card">
-  <h2>Presented by <code>{{ address }}</code> now</h2>
+<fieldset>
+  <legend>Presented by {{ address }} now</legend>
   {% if not known %}<p>Majakka does not know this host yet. Confirm that these are its keys before Majakka signs in to it.</p>{% endif %}
   {% if changed %}
   <div class="flash error"><strong>The host key has changed.</strong> This is expected after a reinstall. Otherwise,
@@ -43,18 +33,16 @@
   <p>These keys are already trusted.</p>
   {% else %}
   <p class="help">To compare, run this on the machine: <code>for f in /etc/ssh/ssh_host_*_key.pub; do ssh-keygen -lf $f; done</code></p>
-  <form method="post" action="/hosts/{{ host.id }}/host-keys/trust">
+  <form method="post" id="trust-form" action="/hosts/{{ host.id }}/host-keys/trust">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <input type="hidden" name="address" value="{{ address }}">
     {% for k in offered %}<input type="hidden" name="key" value="{{ k.public_key }}">{% endfor %}
-    <p class="actions"><button type="submit"{% if changed %} class="danger"{% endif %}>{{ 'Accept the changed key' if changed else 'Trust these keys' }}</button>
-      <a href="/hosts/{{ host.id }}/host-keys">Cancel</a></p>
   </form>
   {% endif %}
-</section>
+</fieldset>
 {% endif %}
-<section class="card">
-  <h2>Trusted for <code>{{ address }}</code></h2>
+<fieldset>
+  <legend>Trusted for {{ address }}</legend>
   {% if stored %}
   <div class="table-wrap">{{ table_head('host-keys/stored', ['Type', 'Fingerprint', 'Added'] + ([''] if writer else []), sort='+Type') }}
     <tbody>
@@ -78,8 +66,9 @@
   <p class="muted">No key yet{% if host.connection.verify_host_key %}, so Majakka does not connect{% endif %}.
     {% if writer %}Fetch the host key and accept it, or import it below.{% endif %}</p>
   {% endif %}
+</fieldset>
   {% if writer %}
-  <details>
+  <details class="group">
     <summary>Import host keys</summary>
     <form method="post" action="/hosts/{{ host.id }}/host-keys/import" enctype="multipart/form-data">
       <input type="hidden" name="csrf" value="{{ csrf }}">
@@ -92,5 +81,13 @@
     </form>
   </details>
   {% endif %}
-</section>
-{% endblock %}
+</div>
+{% if writer %}<form method="post" id="scan-form" action="/hosts/{{ host.id }}/host-keys/scan">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+</form>{% endif %}
+</div>
+<footer class="drawer-foot">
+  {% if to_trust %}<button type="submit" form="trust-form"{% if changed %} class="danger"{% endif %}>{{ 'Accept the changed key' if changed else 'Trust these keys' }}</button>{% endif %}
+  {% if writer %}<button type="submit" form="scan-form"{% if to_trust %} class="secondary"{% endif %}>Fetch host key</button>{% endif %}
+  {% if writer and own %}<a class="button secondary" href="/hosts/{{ host.id }}/edit">Edit host</a>{% endif %}
+  {{ cancel('Close') }}</footer>

@@ -51,7 +51,7 @@ An empty `conf.d` hides the usual one of the image, with its default site.
   or an address.
 - **Certificates:** certbot runs on the host, not in the container.
 - **Visitors behind Docker:** nginx can see the gateway of Docker, such as `172.17.0.1`, for visitors over IPv6 or
-  from the same host. A list that allows it lets them all in without a password. Its page warns about that.
+  from the same host. A list that allows it lets them all in without a password. Its drawer warns about that.
 - Docker has to run as root. The container needs a shell, which small images such as distroless ones lack. Nginx Proxy
   Manager has a plugin of its own. Images that keep their configuration outside of `/etc/nginx`, such as SWAG, do not work.
 
@@ -61,9 +61,15 @@ A site is one file of nginx. Its page shows the **servers** in it and their **lo
 file, and the text of the file itself. What looks like a secret is hidden there. That goes by names, so it
 can miss one.
 
+Click the name of a server, location, component or access list to edit it, in a drawer with one Save: also its
+components, any other setting, and the users of a list. **Upload** and **New Folder** open one too.
+
+**Add Site**, **Add a server**, **Add a location** and **Add a component** open a drawer on the right, with all of
+their settings and one button to add it.
+
 - **Server:** its domains, ports, certificate, folder, and components.
 - **Location:** for which addresses of the server it is, and what they get: files, another server, a redirect or a
-  code. Locations inside locations have a page too.
+  code. Locations inside locations can be edited too.
 - **All settings:** each line of the server or location. You can remove any, and set the usual ones of nginx, but not
   those that load code, or that read or write files.
 
@@ -85,7 +91,7 @@ A component is a part that any server or location of the same nginx can use. Cha
 | Response headers | Headers for browsers, such as HSTS |
 | Proxy settings | Time limits and WebSockets, for what is forwarded |
 
-Choose them on the page of a server or location. One takes the place of the same settings that are there, which is
+Choose them where you edit a server or location. One takes the place of the same settings that are there, which is
 how to turn those of an existing site into a component. nginx passes those of a server on to its locations, but a
 location with settings of the same kind follows only its own.
 
@@ -127,14 +133,11 @@ It is a [component](#components), for any server or location of one nginx.
 ## Certificates
 
 An administrator first enters an email address in the settings of the plugin, and agrees to the terms of Let's
-Encrypt. The host needs `certbot`. **Add a site** then goes through these steps, and **Get a certificate** on the page
-of a server has the last two for a site that is there.
+Encrypt. The host needs `certbot`. **Add Site** can then ask for a new certificate, and goes on to these two steps when
+the site is there. **Get a certificate** beside a server, on the page of its site, opens them for a site that you have.
 
-1. **Site:** its name and domains, and whether visitors get files or another server.
-2. **Options:** who gets in, ports and limits.
-3. **HTTPS:** how to get a certificate, or which one that is there to use. The site is made after this step.
-4. **DNS records:** which records there must be, and which are there now.
-5. **Certificate:** test, and get it. Majakka turns on HTTPS, and sends HTTP on to that.
+1. **DNS records:** which records there must be, and which are there now.
+2. **Certificate:** test, and get it. Majakka turns on HTTPS, and sends HTTP on to that.
 
 Let's Encrypt can check a domain in two ways:
 

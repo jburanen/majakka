@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from conftest import csrf_from
+from conftest import csrf_from, drawer_get
 from majakka.core.models import Host
 from majakka.core.plugins import (
     ActionResult,
@@ -228,7 +228,7 @@ def test_steps_of_a_plugin_that_is_off_stay(client: TestClient, lab: LabPlugin) 
     steps = c.get(f"/api/workflows/{workflow}").json()["steps"]
     del _rt(c).plugins.plugins["lab_tools"]
     assert "lab_tools.rename (not available)" in c.get("/workflows").text
-    assert c.get(f"/workflows/{workflow}/edit").status_code == 200
+    assert drawer_get(c, f"/workflows/{workflow}/edit").status_code == 200
     body = {"name": "Renamed", "steps": steps}
     assert c.put(f"/api/workflows/{workflow}", json=body).status_code == 200
     job = _run(c, workflow)
@@ -245,14 +245,17 @@ def _data(page: str) -> Any:
 
 def test_editor(client: TestClient, lab: LabPlugin) -> None:
     c = client
-    page = c.get("/workflows/new").text
+    page = drawer_get(c, "/workflows/new").text
     assert "<script>alert" not in page
+    # A browser that goes there gets the drawer over the page.
+    r = c.get("/workflows/new", follow_redirects=False)
+    assert r.headers["location"] == "/workflows?drawer=%2Fworkflows%2Fnew"
     data = _data(page)
     assert data["hosts"]["lab_tools"] == [{"id": "t1", "name": "t1.example.lan"}]
     assert next(a for a in data["actions"] if a["label"] == "lab.rename")["description"] == EVIL
 
     def post(path: str, steps: str) -> Any:
-        form = {"csrf": csrf_from(c, "/workflows/new"), "name": "Nightly", "steps": steps}
+        form = {"csrf": csrf_from(c, "/workflows"), "name": "Nightly", "steps": steps}
         return c.post(path, data=form)
 
     assert "Add at least one action." in post("/workflows/new", "[]").text
@@ -264,10 +267,10 @@ def test_editor(client: TestClient, lab: LabPlugin) -> None:
     assert "Saved Nightly." in post("/workflows/new", json.dumps([_step()])).text
     made = c.get("/api/workflows").json()[0]["id"]
     edit = f"/workflows/{made}/edit"
-    assert _data(c.get(edit).text)["steps"] == [{**_step(), "backup": ""}]
+    assert _data(drawer_get(c, edit).text)["steps"] == [{**_step(), "backup": ""}]
     assert "Saved Nightly." in post(edit, json.dumps([_step("announce")])).text
     assert c.post(f"/workflows/{made}/run").status_code == 400  # no CSRF
-    token = {"csrf": csrf_from(c, "/workflows/new")}
+    token = {"csrf": csrf_from(c, "/workflows")}
     r = c.post(f"/workflows/{made}/run", data=token, follow_redirects=False)
     assert r.headers["location"].startswith("/jobs/")
     assert "Deleted Nightly." in c.post(f"/workflows/{made}/delete", data=token).text

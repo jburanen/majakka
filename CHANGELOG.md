@@ -10,6 +10,46 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.4.1] - 2026-12-28
+
+- **[core]** Drawers: what you add or edit slides in from the right edge, over the page, with its groups side by side and one
+  Save for all of them. The page behind it is dimmed and cannot be used meanwhile. Drag the left edge to resize it. It
+  opens at once, with a spinner while its contents are read, such as from a host. What is wrong is said at the field, and
+  closing asks first if something is not saved. Back, a reload and a copied link work.
+- **[core]** Hosts: adding and editing a host, trusting its SSH host key and creating its service account are drawers. The
+  old addresses still work.
+- **[core]** Logs is in the System group of the sidebar again. Below the user are a link to the documentation and
+  the version, with a button to copy the full build number. The link replaces those to the API docs and to plugin authoring.
+- **[core]** Notifications: a bell in the title bar of every page opens the messages that were shown in the corner, also
+  those that faded, until you dismiss them. It has a dot while there are any. As before, they are gone after a restart. Only
+  what changed something, or needs you, is there: opening or reading something is not.
+- **[core]** Link widgets in the title bar have an icon that says that they open another site.
+- **[core]** Plugin API 9.1: `PluginManifest.drawers`, `Plugin.drawer_view()`, `drawer_action()` and `drawer_upload()`, `Button.drawer`,
+  `drawer_href()`, and `ActionResult.errors` to say what is wrong at a field. `ActionResult(message="")` shows no toast, and
+  `changed=False` keeps one out of the notifications.
+- **[core]** Links panels are edited in a drawer.
+- **[modular:msft_dns]** Add and edit zones and entries in drawers. New: change where a zone is replicated to, and which
+  dynamic updates it takes. Three rings: ping results, entries by type, and entries per zone.
+- **[modular:nginx_ui]** Sites, rules, certificates and users are added and edited in drawers, in place of pages and forms:
+  click a name to open its drawer. New:
+  one Save for who gets in to every server and location of a site and for its certificate. Adding a site has no steps any more.
+- **[modular:oxidized]** Add and edit nodes in drawers, also from the table of nodes.
+- **[modular:nginx]** Servers, locations, components and access lists are edited in drawers too, by a click on their name, in
+  place of pages. One Save covers the components and other settings of a server, and the users of a list.
+- **[modular:msft_dhcp]** Add and edit scopes, reservations and server options in drawers.
+- **[modular:namecheap]** Add and edit records, the mail settings and the credentials in drawers.
+- **[modular:restic]** Edit crontab lines and the setup of a host in drawers.
+- **[modular:docker]** The settings of a host are in one drawer with one Save.
+- **[modular:nginx]** Add sites, servers, locations and components in drawers. A site is added in one go, on any host. Then
+  come the two steps for its certificate, if you want a new one.
+- **[core]** Workflows: the editor is a drawer. Closing it asks first if steps are not saved.
+- **[modular:docker]** Edit a compose project in one drawer, opened by its pencil: its name, type and location, every
+  service with its image, ports, mounts and variables, and the variables in `.env`. One Save checks and writes all of it
+  together, and shows first which versions change. **Save and recreate** also applies it. This replaces the page of a
+  service, and the forms in Project Controls and Variables in .env file.
+- **[modular:docker]** Edit the build arguments of a service that builds its image, in the drawer of its project.
+- **[modular:docker]** **Add Project** creates a compose project on a host, and starts it if you want.
+
 ## [0.4.0] - 2026-12-28
 
 This completes the milestone v0.4: Core Plugins. A list of the unused volumes and images of Docker, and of crontab jobs

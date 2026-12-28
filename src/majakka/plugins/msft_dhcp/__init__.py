@@ -11,7 +11,7 @@ import asyncio
 import contextlib
 import json
 import time
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import UTC, datetime
 from ipaddress import IPv4Address, IPv4Network
 from typing import Any
@@ -23,6 +23,8 @@ from majakka.core.plugins import (
     ActionResult,
     ActionSpec,
     Capability,
+    DrawerContent,
+    DrawerSpec,
     FieldType,
     InputField,
     PageSpec,
@@ -43,6 +45,7 @@ from .server import (
     DhcpError,
     Scope,
     ServerState,
+    Wrong,
     change,
     client_id,
     differences,
@@ -136,7 +139,7 @@ class MsftDhcpPlugin(Plugin):
         # A folder with a clock on a network, like that of the DHCP console of Windows.
         icon='<path d="M11 3.5h3.5L16 5h5v10H11zM11 7.5h10M16 15v4.5M3 19.5h18M5 19.5v2.5'
         'M19 19.5v2.5"/><circle cx="6.5" cy="8" r="4.5"/><path d="M6.5 5.5V8l1.7 1.3"/>',
-        version="0.1.10",
+        version="0.2.0",
         author="Majakka contributors",
         capabilities=[Capability.DHCP],
         homepage="https://learn.microsoft.com/en-us/windows-server/networking/technologies/dhcp/dhcp-top",
@@ -144,7 +147,7 @@ class MsftDhcpPlugin(Plugin):
         description="View, add, change and remove the scopes and reservations of Windows DHCP "
         "servers, see their leases, and which addresses in use answer to ping.",
         tier=PluginTier.CORE,
-        api_version="9.0",
+        api_version="9.1",
         uses_hosts=True,
         default_tag="msft-dhcp",
         refresh=RefreshSpec(action="list"),
@@ -300,11 +303,6 @@ class MsftDhcpPlugin(Plugin):
                 inputs=[_SCOPE],
             ),
             ActionSpec(
-                short_name="open",
-                name="Open a scope or address",
-                description="Go to the page to change it. Changes nothing by itself.",
-            ),
-            ActionSpec(
                 short_name="ping_on",
                 name="Ping scopes or addresses",
                 description="Ping them again after that was turned off.",
@@ -317,13 +315,40 @@ class MsftDhcpPlugin(Plugin):
         ],
         pages=[
             PageSpec(id="scope", title="Scope", about="scope"),
-            PageSpec(id="edit_scope", title="Edit scope", about="scope"),
-            PageSpec(id="address", title="Address", about="address"),
-            PageSpec(id="server_option", title="Server option"),
+        ],
+        drawers=[
+            DrawerSpec(
+                id="add_scope",
+                title="Add a scope",
+                columns=2,
+                button="Add Scope",
+                actions=["add_scope"],
+            ),
+            DrawerSpec(
+                id="scope",
+                title="Scope",
+                columns=2,
+                button="Edit scope",
+                icon="pencil",
+                page="scope",
+                actions=["edit_scope", "remove_scope"],
+            ),
+            DrawerSpec(id="server_option", title="Server option", actions=["server_option"]),
+            DrawerSpec(
+                id="add_reservation",
+                title="Add a reservation",
+                button="Add Reservation",
+                page="scope",
+                actions=["add_reservation"],
+            ),
+            DrawerSpec(
+                id="address",
+                title="Address",
+                actions=["add_reservation", "edit_reservation", "remove_addresses"],
+            ),
         ],
         panels=[
-            # The main page: servers and server options in a row, the scopes below them, and
-            # adding a scope in a column on the right, down to the bottom of the window.
+            # The main page: servers and server options in a row, and the scopes below them.
             PanelSpec(
                 id="servers",
                 title="DHCP servers",
@@ -347,33 +372,6 @@ class MsftDhcpPlugin(Plugin):
                 fit="height",
                 refresh_seconds=15,
                 shares=["host"],
-                actions=["open"],
-            ),
-            PanelSpec(
-                id="add_scope",
-                title="Add a scope",
-                description="Create a scope on the chosen server.",
-                min_width=300,
-                width=2.6667,
-                height=5,
-                fit="window",
-                dashboard=False,
-                shares=["host"],
-                actions=["add_scope"],
-                kind="form",
-            ),
-            PanelSpec(
-                id="server_option",
-                title="Server option",
-                description="Change an option of the server.",
-                page="server_option",
-                min_width=300,
-                width=6,
-                height=3,
-                fit="height",
-                dashboard=False,
-                shares=["host"],
-                actions=["server_option"],
             ),
             PanelSpec(
                 id="scopes",
@@ -399,8 +397,7 @@ class MsftDhcpPlugin(Plugin):
                 actions=["enable_scope", "disable_scope", "ping_on", "ping_off"],
                 kind="table",
             ),
-            # The scope page: servers, options and deleting it in a row, and below them the
-            # addresses, with adding a reservation beside them.
+            # The scope page: servers and options in a row, and below them the addresses.
             PanelSpec(
                 id="scope_servers",
                 title="DHCP servers",
@@ -413,7 +410,7 @@ class MsftDhcpPlugin(Plugin):
                 fit="height",
                 refresh_seconds=15,
                 shares=["host"],
-                actions=["list", "open"],
+                actions=["list"],
             ),
             PanelSpec(
                 id="scope_options",
@@ -429,18 +426,6 @@ class MsftDhcpPlugin(Plugin):
                 shares=["host"],
             ),
             PanelSpec(
-                id="delete_scope",
-                title="Delete scope",
-                description="Delete the scope with all of its leases and reservations.",
-                page="scope",
-                min_width=150,
-                width=2,
-                height=4,
-                fit="height",
-                shares=["host"],
-                actions=["remove_scope"],
-            ),
-            PanelSpec(
                 id="addresses",
                 title="Addresses",
                 description="The leases and reservations of a scope.",
@@ -451,43 +436,8 @@ class MsftDhcpPlugin(Plugin):
                 fit="window",
                 refresh_seconds=15,
                 shares=["host"],
-                actions=["open", "remove_addresses", "copy_scope", "ping_on", "ping_off"],
+                actions=["remove_addresses", "copy_scope", "ping_on", "ping_off"],
                 kind="table",
-            ),
-            PanelSpec(
-                id="add_reservation",
-                title="Add a reservation",
-                description="Always give the same address to a device.",
-                page="scope",
-                min_width=300,
-                width=2.3333,
-                height=4,
-                fit="height",
-                shares=["host"],
-                actions=["add_reservation"],
-                kind="form",
-            ),
-            PanelSpec(
-                id="edit_scope",
-                title="Scope",
-                description="Change a scope.",
-                page="edit_scope",
-                min_width=300,
-                width=12,
-                height=6,
-                fit="height",
-                actions=["edit_scope"],
-            ),
-            PanelSpec(
-                id="address",
-                title="Address",
-                description="Change a reservation, or reserve a leased address.",
-                page="address",
-                min_width=300,
-                width=12,
-                height=5,
-                fit="height",
-                actions=["add_reservation", "edit_reservation"],
             ),
         ],
     )
@@ -887,16 +837,12 @@ class MsftDhcpPlugin(Plugin):
             return pages.no_hosts()
         busy = self._running > 0 or time.monotonic() - self._pressed < JUST
         try:
-            if panel_id in ("servers", "add_scope", "scopes", "options", "server_option"):
+            if panel_id in ("servers", "scopes", "options"):
                 chosen = self._shown(view, servers)
                 if panel_id == "servers":
                     return pages.servers(servers, chosen, busy)
-                if panel_id == "add_scope":
-                    return pages.add_scope(chosen)
                 if panel_id == "options":
                     return pages.server_options(chosen)
-                if panel_id == "server_option":
-                    return pages.server_option(chosen, view.get("option", ""))
                 partners = {c.id: self._partner(chosen, c, servers) for c in chosen.scopes}
                 return pages.scopes(chosen, self._pings(), busy, partners)
             if panel_id == "scope_servers":
@@ -908,15 +854,7 @@ class MsftDhcpPlugin(Plugin):
             if panel_id == "addresses":
                 kinds = {k for k in pages.KINDS if view.get(k) == "true"}
                 return pages.addresses(server, scope, self._pings(), busy, kinds, partner)
-            if panel_id == "delete_scope":
-                return pages.delete_scope(server, scope)
-            if panel_id == "scope_options":
-                return pages.scope_options(server, scope)
-            if panel_id == "add_reservation":
-                return pages.add_reservation(server, scope, partner)
-            if panel_id == "edit_scope":
-                return pages.edit_scope(server, scope, partner)
-            return pages.address(server, scope, self._address(view.get("address"), scope), partner)
+            return pages.scope_options(server, scope)
         except ValueError as exc:
             return pages.message(str(exc), pages.WARNING)
 
@@ -928,18 +866,74 @@ class MsftDhcpPlugin(Plugin):
         try:
             if action == "list":
                 return await self._start(action, self._server(params, servers), {})
+            server, scope = self._scope(params, servers)
+            if action in ("ping_on", "ping_off"):
+                return await self._switch(panel_id, action == "ping_on", params, server, scope)
+            if action == "copy_scope":
+                partner = self._partner(server, scope, servers)
+                if partner is None or partner.server is None:
+                    raise ValueError("The failover partner of this scope is not known.")
+                return await self._start(action, partner.server, {"scope": scope.id})
+            return await self._change_scope(action, params, server, scope, servers)
+        except ValueError as exc:
+            return ActionResult(ok=False, message=str(exc))
+
+    async def _change_scope(
+        self,
+        action: str,
+        params: Mapping[str, str],
+        server: pages.Server,
+        scope: Scope,
+        servers: Sequence[pages.Server],
+    ) -> ActionResult:
+        """What the partner in failover gets too."""
+        partner = self._partner(server, scope, servers)
+        also = partner.follows if partner else None
+        inputs: dict[str, Any] = {"scope": scope.id}
+        if action == "remove_addresses":
+            inputs["addresses"] = _as_json(self._chosen(params, scope))
+        elif action == "edit_scope":
+            _scope_order(params, scope.network)
+            inputs |= _settings(params)
+        elif action in ("add_reservation", "edit_reservation"):
+            order = _reservation_order(params, scope.network)
+            inputs |= {**order, "hostname": order["name"]}
+            del inputs["name"]
+            if action == "edit_reservation":
+                old = self._address(params.get("was"), scope)
+                if not old.reserved:
+                    raise ValueError(f"{old.address} is no longer reserved.")
+                inputs |= {"was": old.address, "was_client": old.client}
+        return await self._start(action, server, inputs, also=also)
+
+    # ------------------------------------------------------------------ drawers
+    async def drawer_view(self, drawer_id: str, view: dict[str, str]) -> DrawerContent:
+        servers = self._servers()
+        if not servers:
+            raise ValueError(pages.NO_HOSTS)
+        if drawer_id == "add_scope":
+            return pages.add_scope(self._shown(view, servers), servers)
+        if drawer_id == "server_option":
+            return pages.server_option(self._server(view, servers), view.get("option", ""))
+        server, scope = self._scope(view, servers)
+        partner = self._partner(server, scope, servers)
+        if drawer_id == "scope":
+            return pages.edit_scope(server, scope, partner)
+        if drawer_id == "add_reservation":
+            return pages.add_reservation(server, scope, partner)
+        return pages.address(server, scope, self._address(view.get("address"), scope), partner)
+
+    async def drawer_action(
+        self, drawer_id: str, action: str, params: dict[str, str]
+    ) -> ActionResult:
+        """Check what was entered. Changes on a server are jobs."""
+        servers = self._servers()
+        try:
             if action == "server_option":
-                server = self._server(params, servers)
-                option = params.get("option", "")
+                server, option = self._server(params, servers), params.get("option", "")
                 given: dict[str, Any] = {"option": option, "value": params.get(option, "")}
-                _option_order(given)
-                return await self._start(action, server, given, "/plugins/msft_dhcp")
-            if action == "open" and panel_id == "options":
-                server = self._server(params, servers)
-                return ActionResult(
-                    message="Opened the option.",
-                    href=pages.option_link(server.host, params.get("option", "")),
-                )
+                _at(option, lambda: _option_order(given))
+                return await self._start(action, server, given)
             if action == "add_scope":
                 server = self._server(params, servers)
                 _new_scope(params)
@@ -947,41 +941,12 @@ class MsftDhcpPlugin(Plugin):
                 inputs = {**_settings(params), "network": params["network"], "active": active}
                 return await self._start(action, server, inputs)
             server, scope = self._scope(params, servers)
-            if action in ("ping_on", "ping_off"):
-                return await self._switch(panel_id, action == "ping_on", params, server, scope)
-            if action == "open":
-                return self._open(panel_id, params, server, scope)
-            here = {"scope": scope.id}
             if action == "remove_scope":  # Windows refuses this for one in failover
                 # The page of the scope is about to be empty.
-                return await self._start(action, server, here, "/plugins/msft_dhcp")
-            partner = self._partner(server, scope, servers)
-            if action == "copy_scope":
-                if partner is None or partner.server is None:
-                    raise ValueError("The failover partner of this scope is not known.")
-                return await self._start(action, partner.server, here)
-            also = partner.follows if partner else None
-            if action in SCOPE_ACTIONS:
-                return await self._start(action, server, here, also=also)
-            if action == "remove_addresses":
-                inputs = {**here, "addresses": _as_json(self._chosen(params, scope))}
-                return await self._start(action, server, inputs, also=also)
-            back = pages.link("scope", server.host, scope.id)
-            if action == "edit_scope":
-                _scope_order(params, scope.network)
-                inputs = {**here, **_settings(params)}
-                return await self._start(action, server, inputs, back, also=also)
-            order = _reservation_order(params, scope.network)
-            inputs = {**here, **order, "hostname": order["name"]}
-            del inputs["name"]
-            if action == "edit_reservation":
-                old = self._address(params.get("was"), scope)
-                if not old.reserved:
-                    raise ValueError(f"{old.address} is no longer reserved.")
-                inputs |= {"was": old.address, "was_client": old.client}
-            # Away from the page of an address: that may be another one now.
-            href = back if panel_id == "address" else None
-            return await self._start(action, server, inputs, href, also=also)
+                return await self._start(action, server, {"scope": scope.id}, "/plugins/msft_dhcp")
+            return await self._change_scope(action, params, server, scope, servers)
+        except Wrong as exc:
+            return ActionResult(ok=False, message="", errors=exc.fields)
         except ValueError as exc:
             return ActionResult(ok=False, message=str(exc))
 
@@ -1002,16 +967,6 @@ class MsftDhcpPlugin(Plugin):
         self._pressed = time.monotonic()
         message = f"{spec.name}: started on {' and '.join(s.name for s in both)}."
         return ActionResult(message=message, job_id=job, href=href)
-
-    def _open(
-        self, panel_id: str, params: Mapping[str, str], server: pages.Server, scope: Scope
-    ) -> ActionResult:
-        if panel_id == "scope_servers":
-            link = pages.link("edit_scope", server.host, scope.id)
-            return ActionResult(message="Opened the scope.", href=link)
-        a = self._address(params.get("address"), scope)
-        link = pages.link("address", server.host, scope.id, address=a.address)
-        return ActionResult(message="Opened the address.", href=link)
 
     def _chosen(self, params: Mapping[str, str], scope: Scope) -> list[Address]:
         """The address of a row, or those that were selected."""
@@ -1069,23 +1024,35 @@ def _entered(given: Mapping[str, Any], name: str) -> str:
     return str(given.get(name) or "")
 
 
+def _at[T](field: str, check: Callable[[], T]) -> T:
+    """What it returns. What is wrong is said at the field."""
+    try:
+        return check()
+    except ValueError as exc:
+        raise Wrong({field: str(exc)}) from None
+
+
 def _scope_order(given: Mapping[str, Any], network: IPv4Network | None) -> dict[str, Any]:
-    first, last = _entered(given, "first"), _entered(given, "last")
+    def at[T](field: str, check: Callable[[str], T]) -> T:
+        return _at(field, lambda: check(_entered(given, field)))
+
+    def within(what: str) -> Callable[[str], str]:
+        return lambda x: usable(x, network, what) if network else ip(x, what)
+
+    first, last = at("first", within("The first address")), at("last", within("The last address"))
     if network:
-        first, last = new_range(first, last, network)
-    else:
-        first, last = ip(first, "The first address"), ip(last, "The last address")
+        _at("first", lambda: new_range(first, last, network))
     return {
-        "name": plain(_entered(given, "name"), "a name", required=True),
-        "description": plain(_entered(given, "description"), "the description"),
+        "name": at("name", lambda x: plain(x, "a name", required=True)),
+        "description": at("description", lambda x: plain(x, "the description")),
         "first": first,
         "last": last,
-        "excluded": exclusions(_entered(given, "excluded"), first, last),
-        "router": ips(_entered(given, "router"), "The router"),
-        "dns": ips(_entered(given, "dns"), "The DNS server"),
-        "domain": domain_name(_entered(given, "domain")),
-        "search": search_list(_entered(given, "search")),
-        "lease": lease_time(_entered(given, "lease_time")),
+        "excluded": at("excluded", lambda x: exclusions(x, first, last)),
+        "router": at("router", lambda x: ips(x, "The router")),
+        "dns": at("dns", lambda x: ips(x, "The DNS server")),
+        "domain": at("domain", domain_name),
+        "search": at("search", search_list),
+        "lease": at("lease_time", lease_time),
     }
 
 
@@ -1098,23 +1065,26 @@ def _option_order(given: Mapping[str, Any]) -> dict[str, Any]:
         return {"option": option, "domain": domain_name(value)}
     if option == "search":
         return {"option": option, "search": search_list(value)}
-    raise ValueError("Choose the option dns, domain or search.")
+    raise ValueError("There is no such option.")
 
 
 def _new_scope(given: Mapping[str, Any]) -> tuple[str, dict[str, Any]]:
-    network = new_network(_entered(given, "network"))
+    network = _at("network", lambda: new_network(_entered(given, "network")))
     order = _scope_order(given, network)
     order |= {"mask": str(network.netmask), "active": given.get("active") not in (False, "false")}
     return str(network.network_address), order
 
 
 def _reservation_order(given: Mapping[str, Any], network: IPv4Network | None) -> dict[str, Any]:
-    address, what = _entered(given, "address"), "The address"
+    def at[T](field: str, check: Callable[[str], T]) -> T:
+        return _at(field, lambda: check(_entered(given, field)))
+
+    what = "The address"
     return {
-        "address": usable(address, network, what) if network else ip(address, what),
-        "client": client_id(_entered(given, "client")),
-        "name": plain(_entered(given, "hostname"), "a name", required=True),
-        "description": plain(_entered(given, "description"), "the description"),
+        "address": at("address", lambda x: usable(x, network, what) if network else ip(x, what)),
+        "client": at("client", client_id),
+        "name": at("hostname", lambda x: plain(x, "a name", required=True)),
+        "description": at("description", lambda x: plain(x, "the description")),
     }
 
 

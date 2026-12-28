@@ -11,13 +11,18 @@ from majakka.core.models import HealthStatus, Host
 from majakka.core.plugins import (
     Block,
     Button,
-    Buttons,
     Cell,
+    Chart,
+    ChartColor,
+    DrawerContent,
+    DrawerGroup,
+    DrawerPart,
+    Fields,
     FieldType,
     Filters,
-    Form,
     InputField,
     PanelContent,
+    Series,
     Table,
     Text,
     utc_text,
@@ -53,6 +58,9 @@ REPLICATED = {
     "Custom": ("Custom partition", "a custom partition"),
 }
 KINDS = {"forward": "Forward", "reverse": "Reverse", "forwarder": "Forwarder"}
+# As Windows calls the choices of REPLICATION and UPDATES.
+SCOPES = {"domain": "Domain", "forest": "Forest"}
+ALLOWED = {"none": "None", "secure": "Secure", "any": "NonsecureAndSecure"}
 UPDATES = {
     "none": "None",
     "secure": "Only secure ones",
@@ -131,11 +139,6 @@ def zone_link(host: Host, zone: str) -> str:
     return "/plugins/msft_dns/pages/zone?" + urlencode({"host": host.id, "zone": zone})
 
 
-def entry_link(host: Host, zone: str, id: str) -> str:
-    query = urlencode({"host": host.id, "zone": zone, "entry": id})
-    return f"/plugins/msft_dns/pages/entry?{query}"
-
-
 def count(number: int, one: str, more: str) -> str:
     return f"{number} {one if number == 1 else more}"
 
@@ -144,11 +147,14 @@ def message(text: str, status: HealthStatus | None = None) -> PanelContent:
     return PanelContent(blocks=[Text(text=text, status=status)])
 
 
+NO_HOSTS = (
+    "No DNS servers yet. On the Hosts page, add a Windows host that is a DNS server, and choose "
+    "this plugin on it or give it the plugin's tag."
+)
+
+
 def no_hosts() -> PanelContent:
-    return message(
-        "No DNS servers yet. On the Hosts page, add a Windows host that is a DNS server, and "
-        "choose this plugin on it or give it the plugin's tag."
-    )
+    return message(NO_HOSTS)
 
 
 def _problems(servers: Sequence[Server]) -> list[Block]:
@@ -220,6 +226,54 @@ def _kind(z: Zone) -> str:
     return "forwarder" if z.kind == "Forwarder" else "reverse" if z.reverse else "forward"
 
 
+# ------------------------------------------------------------------ rings of the chosen server
+def _ring(
+    s: Server, counts: Iterable[tuple[str, int, ChartColor | None]], what: str, busy: bool
+) -> PanelContent:
+    title = f"{what} on {s.name}"
+    parts = [c for c in counts if c[1]]
+    if not parts:
+        text = "Nothing to show." if s.state else "This server was not read yet."
+        return PanelContent(title=title, blocks=[Text(text=text, hint=True)])
+    chart = Chart(
+        kind="ring",
+        title="",
+        labels=[label for label, _, _ in parts],
+        series=[Series(name=what, values=[n for _, n, _ in parts])],
+        colors=[c for _, _, c in parts if c],
+    )
+    return PanelContent(title=title, blocks=[chart], reload_seconds=2 if busy else None)
+
+
+def _largest(counts: Counter[str]) -> list[tuple[str, int, ChartColor | None]]:
+    ordered = sorted(counts.items(), key=lambda c: (-c[1], c[0].casefold()))
+    return [(label, n, None) for label, n in ordered]
+
+
+def ping_ring(s: Server, pings: Pings, busy: bool) -> PanelContent:
+    """Of the A entries that are pinged."""
+    if not pings.enabled:
+        text = "Pings are off in the settings of the plugin."
+        return PanelContent(title=f"Ping results on {s.name}", blocks=[Text(text=text, hint=True)])
+    states = Counter(state for z in s.zones for state in _replies(s, z, pings))
+    parts: list[tuple[str, int, ChartColor | None]] = [
+        ("Answers", states[True], "green"),
+        ("No answer", states[False], "red"),
+        ("Unknown", states[None], "grey"),
+    ]
+    return _ring(s, parts, "Ping results", busy)
+
+
+def types_ring(s: Server, busy: bool) -> PanelContent:
+    found = Counter(e.type for z in s.zones for e in s.entries(z))
+    return _ring(s, _largest(found), "Entries by type", busy)
+
+
+def zones_ring(s: Server, busy: bool) -> PanelContent:
+    found = Counter({z.name: len(s.entries(z)) for z in s.zones})
+    return _ring(s, _largest(found), "Entries per zone", busy)
+
+
 def _power(on: bool, what: str, params: dict[str, str], unavailable: str = "") -> Button:
     """Turns pings on or off. ``unavailable``: why that is not possible."""
     if unavailable:
@@ -233,20 +287,27 @@ def _power(on: bool, what: str, params: dict[str, str], unavailable: str = "") -
     )
 
 
+def _replies(s: Server, z: Zone, pings: Pings) -> list[bool | None]:
+    """Whether each of its entries that are pinged answers. None: not known."""
+    if not z.pingable or not pings.zone_on(s.host, z):
+        return []
+    replies = [
+        pings.check(address).reply
+        for e in s.entries(z)
+        if pings.entry_on(s.host, z, e) and (address := pings.address(s.host, z, e))
+    ]
+    return [r.ok if r else None for r in replies]
+
+
 def _answers(s: Server, z: Zone, pings: Pings) -> Cell | str | None:
     """How many of the entries that are pinged answer."""
     if not z.pingable:
         return None
     if not pings.zone_on(s.host, z):
         return "off"
-    replies = [
-        pings.check(address).reply
-        for e in s.entries(z)
-        if pings.entry_on(s.host, z, e) and (address := pings.address(s.host, z, e))
-    ]
-    if not replies:
+    states = _replies(s, z, pings)
+    if not states:
         return None
-    states = [r.ok if r else None for r in replies]
     status = WARNING if False in states else UNKNOWN if None in states else OK
     return Cell(text=f"{states.count(True)} of {len(states)}", status=status)
 
@@ -290,12 +351,13 @@ def zones(s: Server, pings: Pings, busy: bool, kinds: set[str]) -> PanelContent:
             _zone_type(z),
             replicated[0] if replicated else None,
             z.updates.replace("And", " and "),  # NonsecureAndSecure
+            Button(drawer="zone", label=f"Edit {z.name}", icon="pencil", params=here),
         ]
         rows.append(row)
     ping = ["Ping", "Status"] if pings.enabled else []
     empty = "No zones to show." if s.state else "This server was not read yet."
     table = Table(
-        columns=["Entries", "Zone", *ping, "Type", "Replicated to", "Dynamic updates"],
+        columns=["Entries", "Zone", *ping, "Type", "Replicated to", "Dynamic updates", ""],
         fixed=["Entries", "Zone", *ping, "Type"],
         rows=rows,
         keys=keys,
@@ -316,34 +378,102 @@ def zones(s: Server, pings: Pings, busy: bool, kinds: set[str]) -> PanelContent:
     return PanelContent(title=title, blocks=blocks, reload_seconds=2 if busy else None)
 
 
-def add_zone(s: Server) -> PanelContent:
-    fields = [
-        InputField(
-            name="domain",
-            label="Zone",
-            required=True,
-            placeholder="example.lan",
-            help="For a reverse zone, enter the network, such as 192.0.2.0/24.",
-            max_length=253,
-        ),
-        InputField(
-            name="storage",
-            label="Replicated to",
-            type=FieldType.SELECT,
-            choices=REPLICATION,
-            default="domain",
-        ),
-        InputField(
-            name="updates",
-            label="Dynamic updates",
-            type=FieldType.SELECT,
-            choices=UPDATES,
-            default="none",
-        ),
+def _select(name: str, label: str, choices: dict[str, str], default: str, help: str = "") -> Fields:
+    field = InputField(
+        name=name, label=label, type=FieldType.SELECT, choices=choices, default=default, help=help
+    )
+    return Fields(fields=[field])
+
+
+UPDATES_HELP = "Whether machines may register their own entries."
+
+
+def add_zone(s: Server, servers: Sequence[Server]) -> DrawerContent:
+    """``s``: the server that is chosen on the page."""
+    name = InputField(
+        name="domain",
+        label="Zone",
+        required=True,
+        placeholder="example.lan",
+        help="For a reverse zone, enter the network, such as 192.0.2.0/24.",
+        max_length=253,
+    )
+    choices = {x.host.id: x.name for x in servers}
+    return DrawerContent(
+        columns=[
+            [
+                DrawerGroup(
+                    title="Zone",
+                    parts=[Fields(fields=[name]), _select("host", "Server", choices, s.host.id)],
+                ),
+                DrawerGroup(
+                    title="Active Directory",
+                    parts=[
+                        _select("storage", "Replicated to", REPLICATION, "domain"),
+                        _select("updates", "Dynamic updates", UPDATES, "none", help=UPDATES_HELP),
+                    ],
+                ),
+            ]
+        ],
+        save=Button(action="add_zone", label="Add zone"),
+    )
+
+
+def zone(s: Server, z: Zone, pings: Pings) -> DrawerContent:
+    """The drawer to change a zone."""
+    here = {"host": s.host.id, "zone": z.name}
+    replicated = _replicated(z)
+    facts: list[DrawerPart] = [
+        Text(label="Server", text=s.name),
+        Text(label="Type", text=_zone_type(z)),
+        Text(label="Entries", text=str(len(s.entries(z)))),
     ]
-    button = Button(action="add_zone", label="Add zone", params={"host": s.host.id})
-    title = f"Add a zone on {s.name}"
-    return PanelContent(title=title, blocks=[Form(fields=fields, button=button)])
+    first = [DrawerGroup(title="Zone", parts=facts)]
+    changes = z.editable
+    if pings.enabled and z.pingable:
+        ping = InputField(
+            name="ping",
+            label="Ping its A entries",
+            type=FieldType.SELECT,
+            choices={"yes": "Ping", "no": "Don't ping"},
+            default="yes" if pings.zone_on(s.host, z) else "no",
+            buttons=True,
+            help="Single entries can still be left out.",
+        )
+        first.append(DrawerGroup(title="Ping", parts=[Fields(fields=[ping])]))
+        changes = True
+    where = replicated[0] if replicated else "Only on this server"
+    parts: list[DrawerPart] = []
+    if z.editable:
+        if z.integrated:
+            scope = next((k for k, v in SCOPES.items() if v == z.scope), "")
+            choices = REPLICATION if scope else {"": where} | REPLICATION
+            parts.append(_select("storage", "Replicated to", choices, scope))
+        else:
+            parts.append(Text(label="Replicated to", text=where))
+        update = next((k for k, v in ALLOWED.items() if v == z.updates), "")
+        allowed = {k: v for k, v in UPDATES.items() if z.integrated or k != "secure"}
+        choices = allowed if update in allowed else {"": z.updates or "Unknown"} | allowed
+        now = update if update in allowed else ""
+        parts.append(_select("updates", "Dynamic updates", choices, now, help=UPDATES_HELP))
+    else:
+        parts += [
+            Text(label="Replicated to", text=where),
+            Text(text="Change the rest of this zone on its primary server.", hint=True),
+        ]
+    return DrawerContent(
+        name=z.name,
+        subtitle=f"{z.kind} zone on {s.name}",
+        columns=[first, [DrawerGroup(title="Active Directory", parts=parts)]],
+        save=Button(action="edit_zone", label="Save", params=here) if changes else None,
+        delete=Button(
+            action="remove_zone",
+            label="Delete zone",
+            danger=True,
+            confirm=_zone_warning(z, s.name),
+            params=here,
+        ),
+    )
 
 
 # ------------------------------------------------------------------ the page of a zone
@@ -393,7 +523,7 @@ def _entry_buttons(here: dict[str, str], z: Zone, e: Entry) -> Row:
     """Those for its row, in two columns."""
     params = {**here, "entry": id_of(z, e)}
     what = f"{e.name} {e.type}"
-    edit = Button(action="open", label=f"Edit {what}", icon="pencil", params=params)
+    edit = Button(drawer="entry", label=f"Edit {what}", icon="pencil", params=params)
     remove = Button(
         action="remove_entries",
         label=f"Remove {what}",
@@ -480,23 +610,6 @@ def entries(s: Server, z: Zone, pings: Pings, busy: bool) -> PanelContent:
     )
 
 
-def delete_zone(s: Server, z: Zone) -> PanelContent:
-    what = f" and its {count(len(z.entries), 'entry', 'entries')}" if z.entries else ""
-    blocks: list[Block] = [
-        Text(text=f"This deletes {z.name}{what} on {s.name}. It cannot be undone.")
-    ]
-    if z.integrated:
-        blocks.append(Text(text=SYNCED, hint=True))
-    button = Button(
-        action="remove_zone",
-        label="Delete zone",
-        danger=True,
-        confirm=_zone_warning(z, s.name),
-        params={"host": s.host.id, "zone": z.name},
-    )
-    return PanelContent(blocks=[*blocks, Buttons(items=[button])])
-
-
 def _entry_fields(e: Entry | None, ping: bool | None) -> list[InputField]:
     """``e``: None for a new one. ``ping``: whether it is pinged, or None to leave that out."""
     fields = [
@@ -552,37 +665,51 @@ def _entry_fields(e: Entry | None, ping: bool | None) -> list[InputField]:
     return fields
 
 
-def add_entry(s: Server, z: Zone, pings: Pings) -> PanelContent:
-    title = f"Add an entry on {s.name}"
+def add_entry(s: Server, z: Zone, pings: Pings) -> DrawerContent:
     if not z.editable:
-        text = "Entries cannot be added to this zone here."
-        return PanelContent(title=title, blocks=[Text(text=text)])
-    params = {"host": s.host.id, "zone": z.name}
+        raise ValueError(f"Entries cannot be added to {z.name} on {s.name}.")
     can_ping = pings.enabled and z.pingable and pings.zone_on(s.host, z)
     fields = _entry_fields(None, True if can_ping else None)
-    button = Button(action="add_entry", label="Add entry", params=params)
-    blocks: list[Block] = [Form(fields=fields, button=button)]
-    if s.hide_system:
-        text = f"Types other than A and PTR are hidden once they are added. {HIDDEN}"
-        blocks.insert(0, Text(text=text, hint=True))
-    return PanelContent(title=title, blocks=blocks)
-
-
-# ------------------------------------------------------------------ the page of an entry
-def entry(s: Server, z: Zone, e: Entry, pings: Pings) -> PanelContent:
-    zone = Cell(text=z.name, href=zone_link(s.host, z.name))
-    dynamic = "yes" if e.dynamic else "no"
-    facts = Table(
-        columns=["Zone", "Server", "Type", "Dynamic"], rows=[[zone, s.name, e.type, dynamic]]
+    hidden = f"Types other than A and PTR are hidden once they are added. {HIDDEN}"
+    group = DrawerGroup(
+        title="Entry", hint=hidden if s.hide_system else "", parts=[Fields(fields=fields)]
     )
-    if not (z.editable and e.editable):
-        return PanelContent(blocks=[facts, Text(text="Majakka cannot change this entry.")])
-    blocks: list[Block] = [facts]
-    if e.dynamic:
-        text = "The machine registers this entry by itself, and may change it back."
-        blocks.append(Text(text=text, status=WARNING))
-    can_ping = pings.enabled and pings.address(s.host, z, e) is not None
-    fields = _entry_fields(e, pings.entry_on(s.host, z, e) if can_ping else None)
+    params = {"host": s.host.id, "zone": z.name}
+    return DrawerContent(
+        subtitle=f"To {z.name} on {s.name}",
+        columns=[[group]],
+        save=Button(action="add_entry", label="Add entry", params=params),
+    )
+
+
+def entry(s: Server, z: Zone, e: Entry, pings: Pings) -> DrawerContent:
+    """The drawer to change an entry."""
     params = {"host": s.host.id, "zone": z.name, "entry": id_of(z, e)}
-    save = Button(action="edit_entry", label="Save", params=params)
-    return PanelContent(blocks=[*blocks, Form(fields=fields, button=save)])
+    parts: list[DrawerPart] = [Text(label="Type", text=e.type)]
+    changes = z.editable and e.editable
+    if changes:
+        if e.dynamic:
+            text = "The machine registers this entry by itself, and may change it back."
+            parts.append(Text(text=text, status=WARNING))
+        can_ping = pings.enabled and pings.address(s.host, z, e) is not None
+        ping = pings.entry_on(s.host, z, e) if can_ping else None
+        parts.append(Fields(fields=_entry_fields(e, ping)))
+    else:
+        parts += [
+            Text(label="Value", text=e.value),
+            Text(text="Majakka cannot change this entry.", hint=True),
+        ]
+    remove = Button(
+        action="remove_entries",
+        label="Remove entry",
+        danger=True,
+        confirm=f"Remove {e.name} {e.type} {e.value[:200]} from {z.name}?",
+        params=params,
+    )
+    return DrawerContent(
+        name=e.name,
+        subtitle=f"In {z.name} on {s.name}",
+        columns=[[DrawerGroup(title="Entry", parts=parts)]],
+        save=Button(action="edit_entry", label="Save", params=params) if changes else None,
+        delete=remove if z.editable and e.removable else None,
+    )

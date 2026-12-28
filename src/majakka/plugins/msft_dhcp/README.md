@@ -14,16 +14,17 @@ reservations, and pings the addresses in use. Only IPv4.
 
 ## The pages
 
+What you add or change is in a drawer on the right, with one Save: **Add Scope**, the pencil of a scope (which also deletes
+it), **Add Reservation** on the page of a scope, and the pencil and + of an address.
+
 | Panel | What it does |
 |---|---|
 | DHCP servers | Click the row of a server to see its scopes: the other panels are about that one, and name it in their titles. The arrow reads it again, and shows when that was last done |
 | Add a scope | Creates a scope on the chosen server, with its excluded addresses, router, DNS servers, DNS domain and DNS search list |
-| Server options | The DNS servers, DNS domain and DNS search list of the chosen server, for scopes that have none of their own. The pencil changes one of them, on this server only: a failover partner keeps its own server options |
+| Server options | The DNS servers, DNS domain and DNS search list of the chosen server, for scopes that have none of their own. The pencil changes one of them in a drawer, on this server only: a failover partner keeps its own server options |
 | Scopes | The scopes of the chosen server, such as 192.0.2.0/24, with a bar of how full they are, how many of the addresses in use answer to ping, their DNS servers, routers, lease time and description. DNS servers and routers that a scope inherits from the server options are grey, and say so on hover. The partner in failover is a column to turn on. The power button under Active activates or deactivates a scope. Click a scope for its addresses, and to change it |
 | Options (page of a scope) | The DNS servers, DNS domain and DNS search list that the scope gives out, and whether they are its own or those of the server |
 | DHCP servers (page of a scope) | Those that have this scope. Click one to see its copy, and its pencil to change the scope there |
-| Add a reservation (page of a scope) | Always gives the same address to a device |
-| Delete scope (page of a scope) | Deletes the scope with its leases and reservations on the chosen server, after a question |
 | Addresses (page of a scope) | The leases and reservations. The + reserves the address of a lease for its device, the pencil changes a reservation, and the bin removes either. Select rows to remove several |
 
 On the dashboard, Scopes follows DHCP servers too. Or enter a server in its settings, to always show that one. You can add
@@ -106,7 +107,6 @@ Pings are on by default. You can turn them off:
 | `msft-dhcp.edit_scope` | no | Changes the name, range, excluded addresses, lease time and options of a scope. Only what differs is set |
 | `msft-dhcp.copy_scope` | no | Makes a scope the same as on the failover partner. Runs on the server that is changed |
 | `msft-dhcp.remove_scope` | no | Removes a scope with its leases and reservations |
-| `msft-dhcp.open` | no | The pencil and the +. Changes nothing |
 | `msft-dhcp.ping_on`, `msft-dhcp.ping_off` | no | Changes what Majakka pings, and nothing on the server |
 
 All changes on a server are jobs. The activity log has their names and addresses.

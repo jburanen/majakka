@@ -21,6 +21,17 @@ from majakka.core.plugins.capabilities import (
 )
 from majakka.core.plugins.certificates import CertificateSource, pem
 from majakka.core.plugins.data import DATA_POINTS, DataPoint
+from majakka.core.plugins.drawers import (
+    DrawerContent,
+    DrawerGroup,
+    DrawerPart,
+    DrawerSpec,
+    Fields,
+    Rows,
+    Switch,
+    drawer_href,
+    rows_of,
+)
 from majakka.core.plugins.fields import FieldType, InputField
 from majakka.core.plugins.linked import AffectedItem, Impact, LinkedItem
 from majakka.core.plugins.notify import AddressKind, EventSpec, NotifierSpec
@@ -91,9 +102,14 @@ __all__ = [
     "Diagram",
     "Diff",
     "Divider",
+    "DrawerContent",
+    "DrawerGroup",
+    "DrawerPart",
+    "DrawerSpec",
     "Edge",
     "EventSpec",
     "FieldType",
+    "Fields",
     "Filters",
     "Form",
     "Group",
@@ -123,10 +139,12 @@ __all__ = [
     "PluginTier",
     "Question",
     "RefreshSpec",
+    "Rows",
     "Series",
     "SocketRefusedError",
     "Stat",
     "Stats",
+    "Switch",
     "Table",
     "Text",
     "UploadedFile",
@@ -135,7 +153,9 @@ __all__ = [
     "WidgetValue",
     "check_cron",
     "chosen_keys",
+    "drawer_href",
     "next_run",
     "pem",
+    "rows_of",
     "utc_text",
 ]

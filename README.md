@@ -128,8 +128,10 @@ items are complete. Until then, changes are released as 0.4.x.
 - 📋 | modular | Workflows: an action that adds the DNS records that Let's Encrypt needs, as a step before the one that gets a certificate
 - 📋 | core | Agentic independent code security review
 - 📋 | core | Update hint text throughout project
-- 📋 | core | Add optional interface style with capabilities in the sidebar and applicable plugins as tabs on the top
-- 📋 | core | Review the usefulness of mobile device interaction and likely limit the display on small screens to limited core functions like the dashboard with only graph and link panels, the workflows page, and the hosts page but limited to graphs again unless there is a useful way to display tables on a narrow screen
+- 📋 | core | User: Add optional interface style with capabilities in the sidebar and applicable plugins as tabs on the top
+- 📋 | core | User: choose date and number formats
+- 📋 | core | Global Search: in header, or invoke with keystroke, include documentation in results
+- 📋 | core | Review the usefulness of mobile device interaction and likely limit the display on small screens to limited core functions like the dashboard with only graph and link panels, the workflows page, and the hosts page but limited to graphs again unless there is a useful way to display tables on a narrow screen, maybe hide widgets
 
 ### Later / ideas
 
@@ -151,6 +153,7 @@ items are complete. Until then, changes are released as 0.4.x.
 - 💡 | modular | Home Assistant
 - 💡 | modular | GitHub
 - 💡 | modular | Unifi: wireless/wired networks configured, device versions and patching
+- 💡 | core | FreeRADIUS: republish https://github.com/jburanen/docker-freeradius-ldap as plugin
 - 💡 | modular | Raspberry Pi: updates via apt, docker, raspberry pi connect status, version, headless or with display, interfaces, dns, ntp, etc
 - 💡 | modular | Check Point Gaia: interfaces, dns, ntp, etc
 - 💡 | modular | TrueNAS, pfSense/OPNsense, Synology appliance plugins
@@ -159,6 +162,8 @@ items are complete. Until then, changes are released as 0.4.x.
 - 💡 | core | Separate worker container + queue for large fleets
 - 💡 | core | Prometheus `/metrics` endpoint, and publish a Grafana dashboard
 - 💡 | core | Plugin marketplace / registry listing
+- 💡 | core | Topology: visualize the relationship of containers to projects to VMs to hypervisors, interfaces to switch ports, etc
+- 📋 | core | Hosts: add terminal/ssh access
 
 ## Development
 

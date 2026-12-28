@@ -465,26 +465,56 @@ def save_components(text: str, at: str, given: dict[str, str], state: State) -> 
     return text
 
 
-def save_setting(text: str, at: str, name: str, value: str) -> str:
+def settings(d: Directive) -> list[tuple[str, str, Directive]]:
+    """The lines that no other field of its form is about: the name, the value as it may be shown,
+    and where it is. Also those that a component could take the place of."""
+    if d.name == "server":
+        above = {"listen", "server_name", "ssl_certificate", "ssl_certificate_key", "root"}
+        kept = [x for x in d.block if x.name not in above and not is_redirect(x)]
+    else:
+        above = {"proxy_pass", "return", "root", "alias"} if does(d) != "other" else set()
+        if does(d) == "static" and _missing(d) != OWN:
+            above.add("try_files")
+        kept = [x for x in d.block if x.name not in above]
+    parts = [x for x in kept if x.body < 0 and not any(_uses(x, k) for k in KINDS)]
+    return [(x.name, edit.value(x), x) for x in parts]
+
+
+def save_settings(text: str, at: str, rows: list[tuple[str, str]]) -> tuple[str, dict[int, str]]:
+    """``rows``: all that there should be, as a name and a value. What is not changed stays as it
+    is, also if it can not be set here. Returns what is wrong too, by the number of the row."""
+    left = settings(edit.find(text, at))
+    new: list[tuple[int, str, str]] = []
+    for n, (name, value) in enumerate(rows):
+        same = next((x for x in left if x[:2] == (name, value)), None)
+        if same:
+            left.remove(same)
+        else:
+            new.append((n, name, value))
+    # One that can be there once is changed where it is, with the remark behind it.
+    changed = {name for _, name, _ in new if SETTINGS.get(name) is False}
+    gone = {x.start for name, _, x in left if name not in changed}
+    if gone:
+        text = edit.remove(text, at, lambda d: d.start in gone)
+    wrong: dict[int, str] = {}
+    for n, name, value in new:
+        try:
+            text = _save_setting(text, at, name, value)
+        except ValueError as exc:
+            wrong[n] = str(exc)
+    return text, wrong
+
+
+def _save_setting(text: str, at: str, name: str, value: str) -> str:
     if name not in SETTINGS:
-        raise ValueError("Choose a setting.")
+        raise ValueError(f"{name[:40] or 'This'} cannot be set here.")
     if edit.HIDDEN in value:
         raise ValueError("Enter the hidden value again.")
     if not value.isprintable() or not (args := words(value)):
         raise ValueError("Enter a value.")
     if not SETTINGS[name]:
         return edit.put(text, at, name, [args])
-    if any(d.args == args for d in edit.find(text, at).all(name)):
-        return text
     return edit.insert(text, at, [f"{name} {' '.join(map(word, args))};"])
-
-
-def remove_setting(text: str, at: str, number: str) -> str:
-    block = edit.find(text, at).block
-    if not number.isdecimal() or int(number) >= len(block) or block[int(number)].body >= 0:
-        raise ValueError("This setting is no longer there. Reload the page.")
-    gone = block[int(number)]
-    return edit.remove(text, at, lambda d: d.start == gone.start)
 
 
 # ---------------------------------------------------------------- HTTPS

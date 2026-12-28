@@ -21,7 +21,7 @@ class MyPlugin(Plugin):
         homepage="https://tool.example.com",  # required: the website of what it works with
         source_url="https://github.com/example/my-plugin",  # optional, see "README and source"
         tier=PluginTier.MODULAR,  # CORE is only for plugins that ship with Majakka
-        api_version="9.0",  # PLUGIN_API_VERSION this was written for
+        api_version="9.1",  # PLUGIN_API_VERSION this was written for
         requires=[],  # other plugin ids that must load first
         uses_hosts=True,  # only if it works with hosts
         default_tag="my-tag",  # optional, see "Using hosts"
@@ -1103,6 +1103,76 @@ change: see `core/plugins/panels.py`.
 - `panel_action()` has a 30 second limit. Start longer work in the background.
 - If a panel fails, only that panel shows an error.
 
+## Drawers
+
+A drawer slides in from the right edge, over the page, to add or edit one thing, such as a zone. Use panels for tables and
+graphs, and a drawer for what users fill in. Only operators and administrators can open one. Since plugin API 9.1; it
+needs `sidebar=True`. It opens at once, with a spinner until `drawer_view()` returns, so that may read from a host.
+
+```python
+# in the manifest:
+drawers = [
+    DrawerSpec(id="add_zone", title="Add a zone", actions=["add_zone"], button="Add Zone"),
+    DrawerSpec(id="zone", title="Zone", columns=2, actions=["edit_zone", "remove_zone"]),
+]
+
+
+# in the plugin:
+async def drawer_view(self, drawer_id, view):
+    zone = self._zone(view)  # raise ValueError with a message for the user if it is not there
+    return DrawerContent(
+        name=zone.name,
+        columns=[
+            [
+                DrawerGroup(
+                    title="Zone",
+                    parts=[
+                        Text(label="Server", text=zone.server),
+                        Fields(fields=[InputField(name="ttl", label="TTL", default=zone.ttl)]),
+                    ],
+                )
+            ],
+            [DrawerGroup(title="Servers", parts=[SERVERS])],  # Rows, see below
+        ],
+        save=Button(action="edit_zone", label="Save", params=view),
+        delete=Button(action="remove_zone", label="Delete zone", params=view, confirm="Delete it?"),
+    )
+
+
+async def drawer_action(self, drawer_id, action, params):
+    if not params["ttl"].isdecimal():
+        return ActionResult(ok=False, message="", errors={"ttl": "Give a number of seconds."})
+    servers = rows_of(params, SERVERS)
+    ...
+    return ActionResult(message="Saved the zone.")
+```
+
+To open one:
+
+- `DrawerSpec.button` puts a button in the title bar of the main page, or of `page`: with `icon="add"` on the right, left
+  of the pencil that customizes the page, in the theme colour with its text, and with another icon beside the name of what the page is about. `drawer_view()` gets what
+  follows "?" in the address of the page, and the values that its panels share.
+- `Button(drawer="zone", label="Edit example.lan", icon="pencil", params={...})` in a panel, usually in the row of a table.
+- `drawer_href("dns", "zone", {...})` for `Cell.href`. Users who cannot open it see plain text.
+
+| Part of a group | Shows |
+|---|---|
+| `Text` | As in a panel. With a `label`, it is one line of facts |
+| `Fields` | `InputField`s, as in a form |
+| `Rows` | Rows of one or more text fields that users add, change and remove, such as ports. A column can be a `SECRET`: give `None` as its values. `rows_of(params, rows)` reads what they sent. A value of `None` is not shown, such as a password, and comes back as `None` if it stays as it is |
+| `Switch` | Chooses which `Fields` and `Rows` are shown: those with this `shown_for`, such as those of one service. The others are still sent. A group with nothing to show for the choice is hidden |
+
+**Save** is at the bottom left and sends all fields. `more=[...]` adds up to two buttons that send them too, and `delete`
+is at the right end and sends only its own `params`. If the result is `ok=False`, the drawer stays open, with `message`
+at the bottom and `errors` at the fields: by the name of the field or of the `Rows`, or `"ports.0"` for the first row that
+was sent. Otherwise it closes and the panels of the plugin load again, or the page at `href` opens. That can also be
+another drawer. `ask` and `job_id` work as for `panel_action()`.
+
+A `FILES` field works as in a form. If the user chose files, `drawer_upload(drawer_id, action, params, files)` is called in place
+of `drawer_action()`, and again with the same files after a question.
+
+Check in `drawer_action()` that what the user saw is still so, if a change made elsewhere meanwhile would be lost.
+
 ## Widgets
 
 A widget is a number in the title bar of a page, to the left of its buttons: a short title, and an integer below it,
@@ -1188,6 +1258,8 @@ long it stays:
 - **Persistent** (`persistent=True`) stays on every page until the user
   dismisses it. Use it for something they should not miss.
 
+Both stay in the notifications, behind the bell in the title bar, until the user dismisses them.
+
 ```python
 from majakka.core.models import ToastLevel
 
@@ -1199,6 +1271,10 @@ self.ctx.toast("nas01 is almost full.", level=ToastLevel.WARNING, persistent=Tru
 # As the result of a panel button. Only shown to the user who pressed it.
 return ActionResult(message="Scan started.", persistent=False)
 ```
+
+The bell in the title bar lists what changed something or needs the user. Return `ActionResult(message="")` if a button only
+opens something: that shows no toast. `changed=False` shows the toast, but keeps it out of that list, such as for "Nothing was
+changed." The same goes for actions with `reads_only=True`. Persistent toasts are always in it.
 
 Levels are `INFO`, `SUCCESS`, `WARNING` and `ERROR`. Never put secrets in a
 toast: read-only users see them too. Toasts are kept in memory, the latest 20

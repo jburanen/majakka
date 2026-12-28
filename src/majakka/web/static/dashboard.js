@@ -856,6 +856,12 @@
       typing.set(panel, setTimeout(() => load(panel), wait));
     }
   };
+  // What the panels share, such as the chosen host: for a drawer that is opened from the page.
+  window.addEventListener("majakka:view", ({ detail }) => {
+    for (const panel of panels()) {
+      for (const name of panel.dataset.shares.split(" ")) if (name && viewOf(panel)[name]) detail[name] = viewOf(panel)[name];
+    }
+  });
   const valueOf = (el) => (el.type === "checkbox" ? String(el.checked) : el.value);
   // Of the radios of a field with buttons, only the chosen one has its value.
   const counts = (el) => el.type !== "radio" || el.checked;
@@ -909,21 +915,7 @@
     if (e.persisted) for (const panel of [...unanswered.keys()]) stopWaiting(panel);
   });
   // In a form: fields with ``when`` are only there for some choices, and so are placeholders.
-  const showFields = (root) => {
-    for (const form of root.querySelectorAll("form.panel-fields")) {
-      const chosen = (name) => [...form.querySelectorAll(`[data-field="${CSS.escape(name)}"]`)].find(counts)?.value;
-      for (const field of form.querySelectorAll("[data-when]")) {
-        const when = Object.entries(JSON.parse(field.dataset.when));
-        field.hidden = !when.every(([name, value]) => chosen(name) === value);
-        for (const el of field.querySelectorAll("[data-field], [data-files]")) el.disabled = field.hidden;
-      }
-      for (const el of form.querySelectorAll("[data-placeholders]")) {
-        el.dataset.usualPlaceholder ??= el.placeholder;
-        const texts = Object.entries(JSON.parse(el.dataset.placeholders)).map(([name, by]) => by[chosen(name)]);
-        el.placeholder = texts.find(Boolean) ?? el.dataset.usualPlaceholder;
-      }
-    }
-  };
+  const showFields = (root) => root.querySelectorAll("form.panel-fields").forEach(window.majakka.showForm);
   // What someone typed in a form, or is typing in a filter, survives a reload.
   const keepInputs = (panel, body) => {
     const fields = [...body.querySelectorAll("[data-field]")];
@@ -1067,6 +1059,7 @@
       }
       showTicks(panel);
       window.majakka.localTimes(body);
+      window.majakka.markOpener?.();
       loaded.add(panel);
       if ("fit" in panel.dataset) fit();
       body.querySelectorAll("details").forEach((d, i) => (d.open = open[i] ?? d.open));
@@ -1106,70 +1099,6 @@
     load(panel);
   };
 
-  // Question.changes: a table with what each is now, and after an arrow below that, what it will be.
-  const changesTable = ({ columns, changes }) => {
-    const wrap = html("div", "ask-changes");
-    const table = html("table", "", null, wrap);
-    const head = html("tr", "", null, html("thead", "", null, table));
-    for (const title of columns) html("th", "", title, head).scope = "col";
-    const body = html("tbody", "", null, table);
-    for (const { name, detail, before, after } of changes) {
-      const row = html("tr", "", null, body);
-      const what = html("td", "", name, row);
-      if (detail) html("div", "help", detail, what);
-      const version = html("td", "", before, row);
-      const to = html("span", "cell-to", null, version);
-      const arrow = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-      arrow.setAttribute("class", "icon");
-      arrow.setAttribute("viewBox", "0 0 24 24");
-      arrow.setAttribute("role", "img");
-      arrow.setAttribute("aria-label", "becomes");
-      const line = document.createElementNS("http://www.w3.org/2000/svg", "path");
-      line.setAttribute("d", "M6 4v5.5a5 5 0 0 0 5 5h8.5M15 10.5l4 4-4 4"); // "turn" in _icons.html
-      arrow.append(line);
-      to.append(arrow, after);
-    }
-    return wrap;
-  };
-  // A question with checkboxes below it, each { name, label, help, checked }, and what else is
-  // between them. Returns whether each is checked, by name, or null if the user does not go on.
-  const askWithOptions = (question, options, between = []) =>
-    new Promise((answer) => {
-      const dialog = html("dialog", "card ask");
-      const text = html("p", "ask-text", question);
-      text.id = "ask-text";
-      dialog.setAttribute("aria-labelledby", text.id);
-      const boxes = new Map();
-      const fields = options.flatMap(({ name, label, help, checked }) => {
-        const toggle = html("label", "toggle");
-        const box = html("input");
-        box.type = "checkbox";
-        box.checked = checked;
-        boxes.set(name, box);
-        toggle.append(box, label);
-        return help ? [toggle, html("p", "help", help)] : [toggle];
-      });
-      const form = html("form");
-      form.method = "dialog";
-      const go = html("button", "", "OK");
-      go.value = "go";
-      const cancel = html("button", "secondary", "Cancel");
-      cancel.type = "button";
-      cancel.addEventListener("click", () => dialog.close());
-      const actions = html("p", "actions");
-      actions.append(go, cancel);
-      form.append(text, ...between, ...fields, actions);
-      dialog.append(form);
-      dialog.addEventListener("close", () => {
-        dialog.remove();
-        const chosen = Object.fromEntries([...boxes].map(([name, box]) => [name, box.checked]));
-        answer(dialog.returnValue === "go" ? chosen : null);
-      });
-      document.body.append(dialog);
-      dialog.showModal();
-      go.focus();
-    });
-
   const press = async (button, extra = {}, files = []) => {
     const panel = button.closest(".panel");
     const params = { ...JSON.parse(button.dataset.params), ...extra };
@@ -1196,45 +1125,22 @@
         help: "Of hosts that a plugin can back up. If it fails, nothing is installed on that host.",
         checked: usual === "yes",
       };
-      const answer = await askWithOptions(question, [backup]);
+      const answer = await window.majakka.ask(question, [backup]);
       if (answer === null) return;
       const chosen = answer.backup ? "yes" : "no";
       if (chosen !== usual) form.set("backup", chosen);
     } else if (question && !window.confirm(question)) return;
     form.set("csrf", csrf);
     for (const file of files) form.append("files", file, file.name);
-    let result;
-    for (;;) {
-      form.set("params", JSON.stringify(params));
-      wait(panel, button);
-      result = {
-        ok: false,
-        toast: { message: "The request failed. Reload the page and try again.", level: "error", persistent: true },
-      };
-      try {
-        const response = await fetch(`${url(panel)}/actions/${button.dataset.action}`, {
-          method: "POST",
-          body: form,
-        });
-        if (leftTheApp(response)) return;
-        if (response.ok) result = await response.json();
-      } catch {
-        // keep the result above
-      }
-      // ActionResult.ask: nothing was done yet. Ask, and send the same again with the answer. The
-      // panel may load again meanwhile, so nothing below relies on the button being in it.
-      if (!result.ask) break;
-      stopWaiting(panel);
-      const { text, changes, note, options } = result.ask;
-      const between = changes.length ? [changesTable(result.ask)] : [];
-      if (note) between.push(html("p", "help", note));
-      const boxes = options.map((o) => ({ name: o.name, label: o.label, help: o.help, checked: o.default === true }));
-      const answer = await askWithOptions(text, boxes, between);
-      if (answer === null) return;
-      for (const [name, checked] of Object.entries(answer)) params[name] = String(checked);
-      params.confirmed = "true";
-    }
+    // The panel may load again meanwhile, so nothing below relies on the button being in it.
+    const result = await window.majakka.sendAction(`${url(panel)}/actions/${button.dataset.action}`, form, params, {
+      start: () => wait(panel, button),
+      stop: () => stopWaiting(panel),
+      left: leftTheApp,
+    });
+    if (!result) return;
     if (result.ok && result.href) {
+      if (window.majakka.openDrawer(result.href, button)) return void stopWaiting(panel);
       location.assign(result.href);
       return;
     }
@@ -1775,7 +1681,8 @@
     value.rel = "noopener noreferrer";
     const preview = linkDialog.querySelector(".icon-preview").cloneNode(true).childNodes;
     const text = link.text.trim() ? [html("span", "", link.text)] : [];
-    value.replaceChildren(...[...preview].filter((n) => n.nodeType === 1), ...text);
+    const mark = value.querySelector(":scope > .icon"); // that it goes elsewhere: drawn by the server
+    value.replaceChildren(...[...preview].filter((n) => n.nodeType === 1), ...text, mark);
     const name = link.text.trim() || link.url;
     widget.title = name;
     if (text.length) value.removeAttribute("aria-label");

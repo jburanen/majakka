@@ -1,15 +1,11 @@
-{% extends "base.html" %}
-{% from "_crumbs.html" import crumbs with context %}
-{% from "_icons.html" import icon_button, icon_link %}
+{# The drawer to set up the account that Majakka signs in with: see _drawer_parts.html. #}
+{% from "_drawer_parts.html" import head, cancel with context %}
+{% from "_icons.html" import icon %}
 {% from "_macros.html" import errors as error_list %}
-{% block title %}Service account: {{ host.name }} · Majakka{% endblock %}
-{% block content %}
-<div class="page-head">{{ crumbs('Create a service account on' if linux else 'Service account on', '/hosts', 'Hosts', name=host.name) }}
-  <div class="actions">{{ icon_link('pencil', 'Edit host', '/hosts/' ~ host.id ~ '/edit') }}</div>
-</div>
-{{ error_list(errors) }}
-{% if winrm %}{% include "_winrm_help.html" %}{% endif %}
-<section class="card compact">
+{% call head('account', 2, 'Create a service account on' if linux else 'Service account on', host.name, host.connection.address) %}{{ icon('key') }}{% endcall %}
+<div class="drawer-body">
+  <div data-answer>{{ error_list(errors) }}
+  {% if winrm %}{% include "_winrm_help.html" %}{% endif %}</div>
   {% if needs_host_key %}
   <p>First <a href="/hosts/{{ host.id }}/host-keys">accept the host key of {{ host.name }}</a>. The administrator's
     password is only sent to a machine that Majakka knows.</p>
@@ -18,8 +14,9 @@
     password and SSH key.{% else %}Majakka signs in once as an administrator, and creates its own account with a generated
     password or gives a domain account access.{% endif %} After checking that the account works, it saves the login
     encrypted and uses it for this host from then on.</p>
-  <form method="post" action="/hosts/{{ host.id }}/bootstrap" autocomplete="off" data-choices>
+  <form method="post" id="drawer-form" action="/hosts/{{ host.id }}/bootstrap" autocomplete="off" data-choices novalidate>
     <input type="hidden" name="csrf" value="{{ csrf }}">
+    <div class="drawer-cols"><div>
     <fieldset>
       <legend>{{ 'New account' if linux else 'Account for Majakka' }}</legend>
       {% if not linux %}
@@ -58,6 +55,7 @@
           <p class="help">Gives it a new password{% if linux %} and key{% endif %}, and only the access chosen here.</p></div>
       </div>
     </fieldset>
+    </div><div>
     <fieldset>
       <legend>Temporary administrator login</legend>
       <p class="help hint">Used once, never stored.</p>
@@ -76,8 +74,9 @@
         {% endif %}
       </div>
     </fieldset>
-    <p class="actions"><button type="submit">{{ 'Create account' if linux else 'Set up account' }}</button> <a href="/hosts">Cancel</a></p>
+    </div></div>
   </form>
   {% endif %}
-</section>
-{% endblock %}
+</div>
+<footer class="drawer-foot">{% if not needs_host_key %}<button type="submit" form="drawer-form">{{ 'Create account' if linux else 'Set up account' }}</button>{% endif %}
+  {{ cancel('Close' if needs_host_key else 'Cancel') }}</footer>

@@ -19,7 +19,7 @@ import requests
 from fastapi.testclient import TestClient
 from urllib3.exceptions import MaxRetryError, NewConnectionError
 
-from conftest import csrf_from
+from conftest import csrf_from, drawer_get, drawer_post
 from majakka.config import Settings
 from majakka.core import bootstrap
 from majakka.core.access import READ_FACTS
@@ -139,7 +139,7 @@ def _request(**change: Any) -> dict[str, Any]:
 
 
 def _post(c: TestClient, path: str, data: dict[str, str]) -> Any:
-    return c.post(path, data={**data, "csrf": csrf_from(c, "/hosts/new")})
+    return drawer_post(c, path, {**data, "csrf": csrf_from(c, "/hosts/new")})
 
 
 def _last_activity(c: TestClient) -> dict[str, Any]:
@@ -218,7 +218,7 @@ def test_host_key_comes_first(client: TestClient, machine: Machine) -> None:
 def test_web_flow(client: TestClient, machine: Machine) -> None:
     c = client
     assert "create its account" in c.get("/hosts").text
-    page = c.get("/hosts/box/bootstrap").text
+    page = drawer_get(c, "/hosts/box/bootstrap").text
     assert "accept the host key of box" in page and "admin_password" not in page
     port = str(c.get("/api/hosts/box").json()["settings"]["port"])
     form = {"name": "box", "address": "127.0.0.1", "os_type": "linux", "ping": "no"}
@@ -398,7 +398,7 @@ def test_a_domain_account(client: TestClient, domain: Domain) -> None:
     c, rt = client, _runtime(client)
     one = "one.example.lan"
     _windows(c, "one", one)
-    page = c.get("/hosts/one/bootstrap").text
+    page = drawer_get(c, "/hosts/one/bootstrap").text
     assert "Use a domain account" in page and 'name="same_as"' not in page
 
     # It is only an administrator after it has signed in, and gets no access if that fails.
@@ -421,7 +421,7 @@ def test_a_domain_account(client: TestClient, domain: Domain) -> None:
 
     # The next host in that domain gets it offered.
     _windows(c, "two", "two.example.lan")
-    page = c.get("/hosts/two/bootstrap").text
+    page = drawer_get(c, "/hosts/two/bootstrap").text
     assert re.search(r'value="domain" checked', page) and Domain.PASSWORD not in page
     assert '<option value="one" selected>EXAMPLE\\svc (example.lan, on 1 host)</option>' in page
     form = {"kind": "domain", "same_as": "one", "administrator": "on"}
@@ -443,7 +443,7 @@ def test_one_new_password_for_all_hosts(client: TestClient, domain: Domain) -> N
         assert _use(c, name).status_code == 200
     account = {"name": "EXAMPLE\\svc", "domain": "example.lan", "hosts": names}
     assert c.get("/api/domain-accounts").json() == [account]
-    assert "used on 3 hosts" in c.get("/hosts/one/edit").text
+    assert "used on 3 hosts" in drawer_get(c, "/hosts/one/edit").text
 
     def saved() -> set[str]:
         return {rt.secrets.get(f"host.{name}.password").reveal() for name in names}
@@ -475,10 +475,10 @@ def test_one_new_password_for_all_hosts(client: TestClient, domain: Domain) -> N
 
 def test_adding_a_host_with_a_saved_domain_account(client: TestClient, domain: Domain) -> None:
     c, rt = client, _runtime(client)
-    assert "windows.same_as" not in c.get("/hosts/new").text  # there is none yet
+    assert "windows.same_as" not in drawer_get(c, "/hosts/new").text  # there is none yet
     _windows(c, "one", "one.example.lan")
     assert _use(c, "one").status_code == 200
-    page = c.get("/hosts/new").text
+    page = drawer_get(c, "/hosts/new").text
     assert (
         '<option value="one" data-domain="example.lan" >EXAMPLE\\svc (example.lan)</option>' in page
     )
@@ -538,7 +538,7 @@ def test_where_domain_accounts_are_offered(client: TestClient, domain: Domain) -
 
     def offered(name: str, address: str) -> tuple[bool, bool]:
         _windows(c, name, address)
-        page = c.get(f"/hosts/{name}/bootstrap").text
+        page = drawer_get(c, f"/hosts/{name}/bootstrap").text
         return '<option value="one"' in page, bool(re.search(r'value="domain" checked', page))
 
     assert offered("same", "same.example.lan") == (True, True)
@@ -647,10 +647,10 @@ def test_generated_passwords() -> None:
 
 def test_only_writers_and_only_supported_hosts(reader_client: TestClient) -> None:
     assert reader_client.post("/api/hosts/t1/bootstrap", json=_request()).status_code == 403
-    assert reader_client.get("/hosts/t1/bootstrap").status_code == 403
+    assert drawer_get(reader_client, "/hosts/t1/bootstrap").status_code == 403
 
 
 def test_hosts_of_a_plugin_are_left_alone(client: TestClient) -> None:
     assert client.post("/api/hosts/t1/bootstrap", json=_request()).status_code == 422
-    assert client.get("/hosts/t1/bootstrap").status_code == 404
+    assert drawer_get(client, "/hosts/t1/bootstrap").status_code == 404
     assert client.post("/api/hosts/nope/bootstrap", json=_request()).status_code == 404

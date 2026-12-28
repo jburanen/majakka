@@ -12,13 +12,14 @@ from collections.abc import Iterator
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlencode
 from xml.sax.saxutils import quoteattr
 
 import pytest
 from fastapi.testclient import TestClient
 from httpx import Response
 
-from conftest import csrf_from
+from conftest import csrf_from, drawer_get
 from majakka.config import Settings
 from majakka.core.models import HealthStatus
 from majakka.core.plugins import Button, Chart, Table, Text
@@ -442,7 +443,8 @@ def namecheap(
 
 def _press(client: TestClient, panel: str, action: str, **params: str) -> Any:
     data = {"csrf": csrf_from(client, "/hosts"), "params": json.dumps(params)}
-    r: Response = client.post(f"/dashboard/panels/namecheap/{panel}/actions/{action}", data=data)
+    at = "drawers" if action in ("connect", "add", "edit", "mail") else "dashboard/panels"
+    r: Response = client.post(f"/{at}/namecheap/{panel}/actions/{action}", data=data)
     assert r.status_code == 200, r.text
     return r.json()
 
@@ -450,6 +452,12 @@ def _press(client: TestClient, panel: str, action: str, **params: str) -> Any:
 def _panel(client: TestClient, panel: str, **view: str) -> str:
     r = client.get(f"/dashboard/panels/namecheap/{panel}", params=view)
     assert r.status_code == 200 and "could not be loaded" not in r.text, r.text
+    return r.text
+
+
+def _drawer(client: TestClient, drawer: str, status: int = 200, **view: str) -> str:
+    r = drawer_get(client, f"/drawers/namecheap/{drawer}?{urlencode(view)}")
+    assert r.status_code == status, r.text
     return r.text
 
 
@@ -583,7 +591,7 @@ def test_records_page_and_a_change_as_a_job(client: TestClient, namecheap: Namec
     # Other DNS: read-only.
     _panel(client, "records", domain="example.co.uk")
     _settle(client)
-    assert "only shown here" in _panel(client, "add_record", domain="example.co.uk")
+    assert "only shown here" in _drawer(client, "add_record", 404, domain="example.co.uk")
 
 
 def test_panels_opened_before_the_read_load_again_until_it_is_done(
@@ -593,14 +601,30 @@ def test_panels_opened_before_the_read_load_again_until_it_is_done(
     assert _press(client, "connect", "test")["ok"]
     _settle(client)  # the domains, not yet their records
     plugin = _plugin(client)
-    for panel, view in (("add_record", {}), ("mail", {}), ("record", {"key": "x"})):
+    plugin._records.pop("example.com", None)
+    plugin._tried.pop("example.com", None)
+    page = _panel(client, "records", domain="example.com")  # starts reading them
+    assert "records of example.com" in page and "data-reload" in page
+    _settle(client)
+    page = _panel(client, "records", domain="example.com")
+    assert "letsencrypt.org" in page and "data-reload" not in page
+
+
+def test_a_record_is_changed_in_its_drawer(client: TestClient, namecheap: Namecheap) -> None:
+    """It reads the records first, if they are not there yet."""
+    _connect(client)
+    assert _press(client, "connect", "test")["ok"]
+    _settle(client)
+    plugin = _plugin(client)
+    for drawer in ("add_record", "mail"):
         plugin._records.pop("example.com", None)
         plugin._tried.pop("example.com", None)
-        page = _panel(client, panel, domain="example.com", **view)  # starts reading them
-        assert "records of example.com" in page and "data-reload" in page, panel
-        _settle(client)
-    page = _panel(client, "add_record", domain="example.com")
-    assert "Add record" in page and "data-reload" not in page
+        assert "example.com" in _drawer(client, drawer, domain="example.com")
+    assert "example.com" in plugin._records
+    [first, *_] = plugin._records["example.com"][0].hosts
+    page = _drawer(client, "record", domain="example.com", record=key(first))
+    assert 'value="' in page and first.name in page
+    assert "no longer there" in _drawer(client, "record", 404, domain="example.com", record="x")
 
 
 def test_a_workflow_step_removes_one_record(client: TestClient, namecheap: Namecheap) -> None:

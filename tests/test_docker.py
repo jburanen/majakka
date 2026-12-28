@@ -7,20 +7,24 @@ import base64
 import json
 import re
 import shlex
+import subprocess
+import sys
 from datetime import UTC, datetime
 from html import unescape
+from pathlib import Path
 from typing import Any
+from urllib.parse import urlencode
 
 import pytest
 from fastapi.testclient import TestClient
 from httpx import Response
 
-from conftest import csrf_from
+from conftest import csrf_from, drawer_get
 from majakka.core.models import Connection, HealthStatus, Host
 from majakka.core.plugins import Cell, Links
 from majakka.core.transport.base import CommandResult
 from majakka.core.transport.https import ApiResponse
-from majakka.plugins.docker import DockerPlugin, pages, registry
+from majakka.plugins.docker import DockerPlugin, _make_folder, pages, registry
 from majakka.plugins.docker.changes import images_command, parse_images
 from majakka.plugins.docker.compose import Compose, ComposeError, split_image
 from majakka.plugins.docker.cves import Severity, parse_scan, scan_command
@@ -213,9 +217,8 @@ def test_changes_keep_comments_and_indentation() -> None:
     c = Compose(WEB)
     c.set_name("stack")
     c.set_image("web", "nginx:1.27")
-    c.add_port("web", "443:443")
-    c.remove_port("web", "8080:80")
-    c.add_volume("web", "./html:/usr/share/nginx/html:ro")
+    c.set_items("web", "ports", ["443:443"])
+    c.set_items("web", "volumes", ["./html:/usr/share/nginx/html:ro"])
     c.set_env("web", "FLAG", "yes")
     c.set_env("db", "POSTGRES_PASSWORD", "${DB_PASSWORD}")
     c.set_value("db", "restart", "no")
@@ -232,19 +235,45 @@ def test_changes_keep_comments_and_indentation() -> None:
     assert "environment" not in c.services["web"]
 
 
+def test_ports_and_mounts_that_stay_are_not_touched() -> None:
+    c = Compose(
+        """services:
+  web:
+    image: nginx
+    ports:
+      - "80:80"  # plain
+      - target: 443
+        published: "443"
+        mode: host
+      - ${PORT}:81  # for later
+      - "82:82"
+"""
+    )
+    assert c.service("web").ports == ["80:80", "443:443", "${PORT}:81", "82:82"]
+    before = c.dump()
+    c.set_items("web", "ports", c.service("web").ports)
+    assert c.dump() == before
+    c.set_items("web", "ports", ["8080:80", "443:443", "${PORT}:81", "83:83", "84:84"])
+    out = c.dump()
+    assert "mode: host" in out and "# for later" in out
+    assert c.service("web").ports == ["8080:80", "443:443", "${PORT}:81", "83:83", "84:84"]
+    c.set_items("web", "ports", ["${PORT}:81"])
+    assert c.service("web").ports == ["${PORT}:81"]
+    c.set_items("web", "ports", [])
+    assert "ports" not in c.dump()
+
+
 @pytest.mark.parametrize(
     ("method", "args"),
     [
         ("set_name", ("Not Valid",)),
-        ("add_port", ("web", "99999:80")),
-        ("add_port", ("web", "8080:80")),  # there already
-        ("add_port", ("web", "80;rm -rf /")),
-        ("add_volume", ("web", "relative/only")),
+        ("set_items", ("web", "ports", ["99999:80"])),
+        ("check_item", ("web", "ports", "80;rm -rf /")),
+        ("set_items", ("web", "volumes", ["relative/only"])),
         ("set_env", ("web", "1BAD", "x")),
         ("set_env", ("web", "OK", "two\nlines")),
         ("set_value", ("web", "restart", "sometimes")),
         ("set_image", ("web", "nginx latest")),
-        ("remove_port", ("web", "1:1")),
         ("set_image", ("nope", "nginx")),
     ],
 )
@@ -616,7 +645,13 @@ class FakeDocker:
             )
             return CommandResult(0, out + "@@end\n", "")
         if "echo @@compose" in command:
-            return CommandResult(0, _project_output(self.files["/opt/web/compose.yaml"]), "")
+            path = shlex.split(command.split("base64 < ")[1].split("|")[0])[0]
+            dotenv = self.files.get(path.replace("compose.yaml", ".env"), "")
+            return CommandResult(0, _project_output(self.files[path], dotenv), "")
+        if "echo @@taken" in command:
+            folder = shlex.split(command.split("d=", 1)[1].split(";")[0])[0]
+            there = any(f.startswith(f"{folder}/") for f in self.files)
+            return CommandResult(0, "@@taken\n" if there else "@@made\n", "")
         if "|| exit 4" in command:
             path = shlex.split(command)[2]
             if path not in self.files:
@@ -625,10 +660,11 @@ class FakeDocker:
         if "mktemp" in command:
             if self.invalid and "config -q" in command:
                 return CommandResult(3, "@@invalid\n", "services.web: bad")
-            data = re.search(r"printf %s (\S+) \|", command)
-            target = re.search(r'cat "\$tmp" > (.+)$', command)
-            assert data and target
-            self.files[shlex.split(target[1])[0]] = base64.b64decode(data[1]).decode()
+            data = dict(re.findall(r"""printf %s (\S+) \| base64 -d > "\$(\w+)\"""", command))
+            targets = dict(re.findall(r"""cat "\$(\w+)" > ([^;\s]+)""", command))
+            assert data and len(data) == len(targets)
+            for content, name in data.items():
+                self.files[targets[name]] = base64.b64decode(content).decode()
             return CommandResult(0, "", "")
         return CommandResult(0, "done\n", "")
 
@@ -665,6 +701,12 @@ def _panel(client: TestClient, panel: str, **view: str) -> str:
     return r.text
 
 
+def _host_drawer(client: TestClient) -> str:
+    r = drawer_get(client, "/drawers/docker/host?host=t1")
+    assert r.status_code == 200, r.text
+    return r.text
+
+
 def _press(client: TestClient, panel: str, action: str, **params: str) -> dict[str, Any]:
     """Press a button, and go on if it asks first, as its dialog does."""
     body = _press_once(client, panel, action, **params)
@@ -673,7 +715,8 @@ def _press(client: TestClient, panel: str, action: str, **params: str) -> dict[s
 
 def _press_once(client: TestClient, panel: str, action: str, **params: str) -> dict[str, Any]:
     data = {"csrf": csrf_from(client, "/hosts"), "params": json.dumps(params)}
-    r: Response = client.post(f"/dashboard/panels/docker/{panel}/actions/{action}", data=data)
+    at = "drawers" if panel == "host" else "dashboard/panels"
+    r: Response = client.post(f"/{at}/docker/{panel}/actions/{action}", data=data)
     assert r.status_code == 200, r.text
     return r.json()  # type: ignore[no-any-return]
 
@@ -686,6 +729,28 @@ def _settle(client: TestClient) -> None:
             await task
 
     client.portal.call(settle)  # type: ignore[union-attr]
+
+
+def _edit(client: TestClient, **view: str) -> str:
+    """The drawer of the project, as its pencil opens it."""
+    r = drawer_get(client, f"/drawers/docker/project?{urlencode({**WHERE, **view})}")
+    assert r.status_code == 200, r.text
+    return r.text
+
+
+def _save(client: TestClient, action: str = "edit", **fields: Any) -> dict[str, Any]:
+    """Save the drawer of the project, with these fields changed."""
+    found = re.search(r"&#34;seen&#34;: &#34;([0-9a-f]+)&#34;", _edit(client))
+    assert found
+    return _send(client, "project", action, **WHERE, seen=found[1], **fields)
+
+
+def _send(client: TestClient, drawer: str, action: str, **fields: Any) -> dict[str, Any]:
+    params = {k: v if isinstance(v, str) else json.dumps(v) for k, v in fields.items()}
+    data = {"csrf": csrf_from(client, "/hosts"), "params": json.dumps(params)}
+    r: Response = client.post(f"/drawers/docker/{drawer}/actions/{action}", data=data)
+    assert r.status_code == 200, r.text
+    return r.json()  # type: ignore[no-any-return]
 
 
 WHERE = {"host": "t1", "path": "/opt/web/compose.yaml"}
@@ -778,12 +843,13 @@ def test_the_main_page_lists_containers_and_projects(
 def test_each_host_has_settings_on_its_page(client: TestClient, docker: FakeDocker) -> None:
     assert 'href="/plugins/docker/hosts/t1"' in _panel(client, "projects")
     assert client.get("/plugins/docker/hosts/t1").status_code == 200
-    form = _panel(client, "host_settings", host="t1")
+    assert "Compose files" in _panel(client, "host_settings", host="t1")
+    form = _host_drawer(client)
     assert "/opt, /srv" in form and "Preferred project folder" in form
     assert 'data-field="skip_hidden" checked' in form
     body = _press(
         client,
-        "host_settings",
+        "host",
         "host_settings",
         host="t1",
         folders="/srv/stacks, /home/me/.stacks",
@@ -795,13 +861,13 @@ def test_each_host_has_settings_on_its_page(client: TestClient, docker: FakeDock
     read = next(c for c in reversed(docker.ran) if "echo @@version" in c)
     assert "for d in /srv/stacks /home/me/.stacks;" in read and "-prune" not in read
     assert "-maxdepth 2" in read
-    form = _panel(client, "host_settings", host="t1")
+    form = _host_drawer(client)
     assert (
         "/srv/stacks, /home/me/.stacks" in form and 'data-field="skip_hidden" checked' not in form
     )
     for bad in ({"folders": "relative/path"}, {"folders": "/a", "preferred": "/x/../etc"}):
-        body = _press(client, "host_settings", "host_settings", host="t1", **bad)
-        assert not body["ok"] and "full path" in body["toast"]["message"]
+        body = _press(client, "host", "host_settings", host="t1", **bad)
+        assert not body["ok"] and "full path" in str(body["errors"])
 
 
 def test_rings_of_what_runs_by_host_filter_the_tables(
@@ -936,14 +1002,13 @@ def test_the_page_of_a_project(client: TestClient, docker: FakeDocker) -> None:
         assert f'data-widget="docker/{widget}"' in page.text
     assert _widget(client, "running") == {"value": 1, "href": None, "total": 2}
     assert 'data-widget="docker/running"' not in client.get("/plugins/docker").text
-    assert re.search(r'<button type="submit" class=""[^>]*>Update</button>', summary)
-    assert "Update and Restart" not in summary and 'class="block panel-fields inline"' in summary
+    # Nothing to fill in: that is in the drawer, from a button in the title bar.
+    assert "<form" not in summary and "Released images (detected)" in summary
     assert summary.count('<hr class="block divider">') == 1 and "Start mode" not in summary
-    # web has no name in its file: a hint below the form says to set one, without an icon.
-    assert "Set a project name - it will be added" in summary
-    assert summary.index("</form>") < summary.index("Set a project name")
+    assert "It has no name in its compose file yet" in summary
+    assert "drawer=%2Fdrawers%2Fdocker%2Fproject%3F" in page.text and "Edit project" in page.text
     services = _panel(client, "services", **WHERE)
-    assert "nginx:1.25" in services and "pages/service?" in services
+    assert "nginx:1.25" in services and "service%3Ddb" in services  # its pencil
     # Boxes: the step in which compose starts each service, and its name. db starts first.
     assert "<span>1. db</span>" in services and "<span>2. web</span>" in services
     assert "Start order: the services on the left start first" in services
@@ -981,58 +1046,255 @@ def test_a_project_that_was_not_found_is_not_read(client: TestClient, docker: Fa
     text = _panel(client, "services", host="t1", path="/etc/shadow")
     assert "no such project" in text
     assert not any("/etc/shadow" in c for c in docker.ran)
-    body = _press(client, "variables", "env_set", host="t1", path="/etc/x.yaml", key="A")
-    assert not body["ok"]
+    other = "/drawers/docker/project?host=t1&path=/etc/shadow"
+    assert "no such project" in drawer_get(client, other).text
+    body = _send(client, "project", "edit", host="t1", path="/etc/shadow", seen="x")
+    assert not body["ok"] and not any("/etc/shadow" in c for c in docker.ran)
 
 
-def test_settings_of_a_service_are_changed_in_the_file(
-    client: TestClient, docker: FakeDocker
-) -> None:
-    _open_project(client)
-    plugin = _plugin(client)
-    plugin._tags["docker.io/library/nginx"] = (["1.27", "1.25"], datetime.now(UTC))
-    form = _panel(client, "service", **WHERE, service="web")
-    assert "1.27" in form and "Another" in form
-    body = _press(
-        client,
-        "service",
-        "edit",
-        **WHERE,
-        service="web",
-        image="nginx",
-        tag="1.27",
-        restart="unless-stopped",
-        container_name="",
-    )
-    assert body["ok"], body
-    text = docker.files["/opt/web/compose.yaml"]
+def test_one_save_changes_all_of_a_project(client: TestClient, docker: FakeDocker) -> None:
+    path = WHERE["path"]
+    docker.files["/opt/web/.env"] = "# mine\nTZ=UTC\nDB_PASSWORD=s3cr3t\nOLD=1\n"
+    _plugin(client)._tags["docker.io/library/nginx"] = (["1.27", "1.25"], datetime.now(UTC))
+    form = _edit(client, service="db")
+    assert ">1.27</option>" in form and "Another…" in form
+    assert re.search(r'value="db" data-switch checked', form)
+    assert "s3cr3t" not in form and "hunter2" not in form and "data-kept" in form
+    assert _save(client)["toast"]["message"] == "Nothing to change."
+    assert docker.files[path] == WEB and not any("mktemp" in c for c in docker.ran)
+
+    fields: dict[str, Any] = {
+        "name": "web",
+        "type": "",
+        "file0": [["TZ", "UTC"], ["DB_PASSWORD", None], ["NEW", "a b"]],
+        "s0_image": "nginx",
+        "s0_tag": "1.27",
+        "s0_restart": "unless-stopped",
+        "s0_container": "",
+        "s0_ports": [["443:443"], ["8080:80"], [""]],
+        "s0_mounts": [["./a:/a"]],
+        "s0_env": [["TZ", "Europe/Helsinki"], ["FLAG", "yes"]],
+        "s1_image": "postgres",
+        "s1_tag": "",
+        "s1_env": [["POSTGRES_PASSWORD", None]],
+    }
+    body = _save(client, **fields)
+    change = {"name": "web", "detail": "nginx", "before": "1.25", "after": "1.27"}
+    assert body["ask"]["changes"] == [change] and body["ask"]["options"] == []
+    assert docker.files[path] == WEB  # nothing yet
+    docker.ran.clear()
+    body = _save(client, **fields, confirmed="true")
+    assert body["ok"] and "Start (up) applies it" in body["toast"]["message"], body
+    text = docker.files[path]
+    assert text.startswith("# The web stack\nname: web\n")
     assert "image: nginx:1.27   # pinned" in text and "restart: unless-stopped" in text
-    assert any("majakka-backup" in c for c in docker.ran)  # the old file is kept
-    body = _press(client, "ports", "edit", **WHERE, service="web", what="port_add", value="443:443")
-    assert body["ok"] and '"443:443"' in docker.files["/opt/web/compose.yaml"]
-    body = _press(client, "ports", "edit", **WHERE, service="web", what="port_add", value="nope")
-    assert not body["ok"] and "Not a port" in body["toast"]["message"]
-    docker.invalid = True
-    body = _press(
-        client, "mounts", "edit", **WHERE, service="web", what="volume_add", value="./a:/a"
-    )
-    assert not body["ok"] and "nothing was written" in body["toast"]["message"]
-    assert "./a:/a" not in docker.files["/opt/web/compose.yaml"]
-
-
-def test_variables_of_the_env_file(client: TestClient, docker: FakeDocker) -> None:
-    _open_project(client)
-    body = _press(
-        client, "variables", "env_set", **WHERE, file=".env", key="DB_PASSWORD", value="s3cr3t"
-    )
-    assert body["ok"], body
-    assert docker.files["/opt/web/.env"] == "TZ=UTC\nDB_PASSWORD=s3cr3t\n"
+    assert Compose(text).service("web").ports == ["443:443", "8080:80"]
+    assert "- ./a:/a" in text and 'FLAG: "yes"' in text and "POSTGRES_PASSWORD=hunter2" in text
+    env = docker.files["/opt/web/.env"]
+    assert env == '# mine\nTZ=UTC\nDB_PASSWORD=s3cr3t\nNEW="a b"\n'
+    # Both in one command, checked together before either is written, with copies of the old ones.
+    (wrote,) = [c for c in docker.ran if "mktemp" in c]
+    check = wrote.index('-f "$tmp" --env-file "$tmp1" -p web')
+    assert check < wrote.index("config -q") < wrote.index('cat "$tmp" >')
+    assert wrote.count("majakka-backup") == 2
     log = client.get("/logs", params={"kind": "activity"}).text
-    assert "s3cr3t" not in log
-    body = _press(client, "variables", "env_remove", **WHERE, file=".env", key="TZ")
-    assert body["ok"] and docker.files["/opt/web/.env"] == "DB_PASSWORD=s3cr3t\n"
-    body = _press(client, "variables", "env_set", **WHERE, file="../../etc/passwd", key="A")
-    assert not body["ok"]
+    assert "docker.edit" in log and "s3cr3t" not in log and "a b" not in log
+
+
+def test_build_arguments_change_and_the_rest_of_the_build_stays() -> None:
+    c = Compose(
+        """services:
+  demo:
+    build:
+      context: ./demo
+      args:
+        # The commit to build
+        REF: abc
+  short:
+    build: ./short
+  listed:
+    build:
+      context: .
+      args:
+        - REF=abc
+  web:
+    image: nginx
+"""
+    )
+    c.set_build_arg("demo", "REF", "0123")
+    c.set_build_arg("short", "REF", "abc")
+    c.set_build_arg("listed", "REF", "def")
+    out = c.dump()
+    assert '        # The commit to build\n        REF: "0123"\n' in out
+    assert "    build:\n      context: ./short\n      args:\n        REF: abc\n" in out
+    assert "        - REF=def\n" in out
+    c.remove_build_arg("listed", "REF")
+    assert c.services["listed"]["build"] == {"context": "."}
+    with pytest.raises(ComposeError, match="not built"):
+        c.set_build_arg("web", "REF", "x")
+
+
+@pytest.mark.parametrize(
+    "other", ["build: *b", "build:\n      context: .\n      args: *a", "<<: *s"]
+)
+def test_build_arguments_that_services_share_are_not_changed(other: str) -> None:
+    text = f"""services:
+  one: &s
+    build: &b
+      context: .
+      args: &a
+        REF: abc
+  two:
+    {other}
+"""
+    c = Compose(text)
+    for service in ("one", "two"):
+        with pytest.raises(ComposeError, match="share"):
+            c.set_build_arg(service, "REF", "def")
+    assert c.dump() == Compose(text).dump()
+
+
+def test_edit_build_arguments(client: TestClient, docker: FakeDocker) -> None:
+    assert "Build arguments" not in _edit(client)  # nothing is built
+    path = WHERE["path"]
+    docker.files[path] = WEB.replace(
+        "    image: nginx:1.25   # pinned\n",
+        "    build:\n      context: ./web\n      args:\n        REF: abc  # commit\n"
+        "        API_TOKEN: s3cr3t\n",
+    )
+    form = _edit(client)
+    assert "Build arguments" in form and 'data-rows="s0_args"' in form
+    assert 'data-rows="s1_args"' not in form and "s3cr3t" not in form
+    body = _save(client, s0_args=[["REF", "def"], ["REF", "x"], ["1BAD", "x"]])
+    assert body["errors"].keys() == {"s0_args.1", "s0_args.2"}
+    args = [["REF", "def"], ["API_TOKEN", None], ["DEBUG", "yes"]]
+    body = _save(client, s0_args=args, confirmed="true")
+    assert body["ok"], body
+    text = docker.files[path]
+    assert "        REF: def  # commit\n        API_TOKEN: s3cr3t\n" in text
+    assert '        DEBUG: "yes"\n' in text
+    body = _save(client, "edit_up", s0_args=[["REF", "123"]], confirmed="true")
+    assert body["ok"] and body["toast"]["job"], body
+    _settle(client)
+    assert "API_TOKEN" not in docker.files[path]
+    assert any("up -d --build" in c for c in docker.ran)
+
+
+def test_what_is_wrong_is_said_at_the_field(client: TestClient, docker: FakeDocker) -> None:
+    body = _save(
+        client,
+        name="Not Valid",
+        file0=[["TZ", "UTC"], ["TZ", "x"], ["1BAD", "x"], ["RENAMED_KEY", None]],
+        s0_image="",
+        s0_tag="1.27",
+        s0_ports=[["8080:80"], ["nope"], ["8080:80"]],
+        s1_env=[["", "x"]],
+    )
+    assert not body["ok"] and body["errors"].keys() == {
+        *("name", "file0.1", "file0.2", "file0.3", "s0_image", "s0_ports.1", "s0_ports.2"),
+        "s1_env.0",
+    }
+    assert docker.files[WHERE["path"]] == WEB
+    docker.invalid = True
+    body = _save(client, s0_mounts=[["./a:/a"]])
+    assert not body["ok"] and "nothing was written" in body["message"]
+    docker.invalid = False
+    body = _send(client, "project", "edit", **WHERE, seen="0" * 64, name="shop")
+    assert not body["ok"] and "changed on the host" in body["message"]
+    assert docker.files[WHERE["path"]] == WEB
+
+
+def test_save_and_recreate(client: TestClient, docker: FakeDocker) -> None:
+    body = _save(client, "edit_up", s0_tag="1.28", s0_image="nginx")
+    assert {"1.25", "1.28"} <= {x for c in body["ask"]["changes"] for x in c.values()}
+    assert docker.files[WHERE["path"]] == WEB
+    body = _save(client, "edit_up", s0_tag="1.28", s0_image="nginx", confirmed="true")
+    assert body["ok"] and body["toast"]["job"]
+    _settle(client)
+    assert "nginx:1.28" in docker.files[WHERE["path"]]
+    assert any("-p web up -d" in c for c in docker.ran)
+
+    docker.ran.clear()
+    ask = _save(client, "edit_up", name="shop")["ask"]
+    assert "under that name" in ask["text"] and "new, empty volumes" in ask["text"]
+    body = _save(client, "edit_up", name="shop", confirmed="true")
+    assert body["ok"] and "project=shop" in body["href"]
+    _settle(client)
+    assert "\nname: shop\n" in docker.files[WHERE["path"]]
+    # Down under its old name, and up without -p: compose takes the new one from the file.
+    restart = "-p web down && docker compose -f /opt/web/compose.yaml up -d"
+    assert any(restart in c for c in docker.ran)
+
+
+NEW = {
+    "host": "t1",
+    "name": "wiki",
+    "service": "app",
+    "s0_image": "example/wiki",
+    "s0_tag": "25.12",
+    "s0_restart": "unless-stopped",
+    "s0_ports": [["6875:80"]],
+    "s0_mounts": [["./config:/config"], ["data:/data"]],
+    "s0_env": [["DB_PASS", "${DB_PASS}"]],
+    "file0": [["DB_PASS", "s3cr3t"]],
+}
+
+
+def test_add_a_project(client: TestClient, docker: FakeDocker) -> None:
+    assert "Add Project" in client.get("/plugins/docker").text
+    form = drawer_get(client, "/drawers/docker/add_project").text
+    assert 'data-field="host"' in form and "Save and start" in form
+    body = _send(client, "add_project", "create", **NEW, folder="/opt/stacks/wiki")
+    assert body["ok"], body
+    assert body["href"].startswith("/plugins/docker/pages/project?")
+    assert (
+        docker.files["/opt/stacks/wiki/compose.yaml"]
+        == """name: wiki
+services:
+  app:
+    image: example/wiki:25.12
+    restart: unless-stopped
+    ports:
+      - "6875:80"
+    volumes:
+      - ./config:/config
+      - data:/data
+    environment:
+      DB_PASS: "${DB_PASS}"
+volumes:
+  data:
+"""
+    )
+    assert docker.files["/opt/stacks/wiki/.env"] == "DB_PASS=s3cr3t\n"
+    # Not in a folder that is looked through: its path is remembered.
+    added = client.portal.call(_plugin(client)._added)  # type: ignore[union-attr]
+    assert added == {"t1": ["/opt/stacks/wiki/compose.yaml"]}
+
+    body = _send(client, "add_project", "create_up", **{**NEW, "name": "more"})
+    assert body["ok"] and body["toast"]["job"]
+    assert "/opt/more/compose.yaml" in docker.files  # the first folder of the host
+    _settle(client)
+    assert any("docker compose -f /opt/more/compose.yaml up -d" in c for c in docker.ran)
+
+
+def test_a_project_that_cannot_be_added(client: TestClient, docker: FakeDocker) -> None:
+    files = dict(docker.files)
+    for fields, wrong in (
+        ({"name": "Not Valid"}, {"name"}),
+        ({"service": "a b", "s0_image": ""}, {"service", "s0_image"}),
+        ({"folder": "opt/x"}, {"folder"}),
+        ({"folder": "/opt/../etc/x"}, {"folder"}),
+        ({"folder": "/opt/web"}, {"folder"}),  # it has one
+        ({"host": "nope"}, {"host"}),
+        ({"s0_ports": [["x"]], "file0": [["1", "x"]]}, {"s0_ports.0", "file0.0"}),
+    ):
+        body = _send(client, "add_project", "create", **{**NEW, **fields})
+        assert not body["ok"] and body["errors"].keys() == wrong, body
+    docker.invalid = True
+    body = _send(client, "add_project", "create", **NEW)
+    assert not body["ok"] and "nothing was written" in body["message"]
+    assert docker.ran[-1] == "rmdir /opt/wiki"  # which it made
+    assert docker.files == files
 
 
 def test_the_standard_layout_is_shown_first_and_applied_on_request(
@@ -1063,9 +1325,9 @@ def test_buttons_start_jobs(client: TestClient, docker: FakeDocker) -> None:
     assert body["ok"] and body["toast"]["job"]
     body = _press(client, "projects", "pull", **WHERE)
     assert body["ok"]
-    body = _press(client, "project", "rename", **WHERE, name="shop", recreate="true")
-    assert body["ok"]
     _settle(client)
+    given = {"project": WHERE["path"], "name": "shop", "recreate": True}  # as in a workflow
+    assert client.portal.call(_plugin(client).run_action, "rename", _t1(client), given).ok  # type: ignore[union-attr]
     ran = "\n".join(docker.ran)
     assert "docker compose -f /opt/web/compose.yaml -p web stop web && docker stop scratch" in ran
     assert "docker stop web-web-1" not in ran
@@ -1098,6 +1360,8 @@ def test_readers_see_the_pages_but_cannot_change_anything(
     data = {"csrf": csrf_from(client, "/hosts"), "params": json.dumps(WHERE)}
     r = client.post("/dashboard/panels/docker/projects/actions/up", data=data)
     assert r.status_code == 403
+    assert "drawer" not in _panel(client, "projects") + _panel(client, "services", **WHERE)
+    assert drawer_get(client, "/drawers/docker/add_project").status_code == 403
 
 
 # ---------------------------------------------------------------------- CVEs
@@ -1380,9 +1644,7 @@ def test_new_images_are_scanned_after_a_pull(client: TestClient, docker: FakeDoc
     _settle(client)
     assert scans()
     # Not on a host whose scans are turned off.
-    saved = _press(
-        client, "host_settings", "host_settings", host="t1", folders="/opt", scan="false"
-    )
+    saved = _press(client, "host", "host_settings", host="t1", folders="/opt", scan="false")
     assert saved["ok"], saved
     docker.ran.clear()
     result = client.portal.call(plugin.run_action, "pull", t1, {"project": WHERE["path"]})
@@ -1392,17 +1654,16 @@ def test_new_images_are_scanned_after_a_pull(client: TestClient, docker: FakeDoc
 
 
 def test_scans_can_be_turned_off_and_started_now(client: TestClient, docker: FakeDocker) -> None:
-    settings = _panel(client, "host_settings", host="t1")
+    settings = _host_drawer(client)
     assert "Scan images for CVEs" in settings and "0 1 * * 0" in settings
+    settings = _panel(client, "host_settings", host="t1")
     assert "Scan for CVEs now" in settings and re.search(
         r"Next: 20\d\d-\d\d-\d\d \d\d:\d\d:00 UTC", settings
     )
     started = _press(client, "host_settings", "scan", host="t1")
     assert started["ok"] and "Scanning" in started["toast"]["message"]
     _settle(client)
-    saved = _press(
-        client, "host_settings", "host_settings", host="t1", folders="/opt", scan="false"
-    )
+    saved = _press(client, "host", "host_settings", host="t1", folders="/opt", scan="false")
     assert saved["ok"], saved
     assert "Scan for CVEs now" not in _panel(client, "host_settings", host="t1")
     result = client.portal.call(_plugin(client).run_action, "scan", _t1(client), {})
@@ -1543,14 +1804,14 @@ def test_projects_that_build_their_images(client: TestClient, docker: FakeDocker
 
     path = WHERE["path"]
     _open_project(client)
-    assert "Detect (released images)" in _panel(client, "project", **WHERE)
+    assert "Detect (released images)" in _edit(client)
     assert options("restart") == []
     assert "--build" not in ran("up") and "--force-recreate" not in ran("restart")
     # Detected from the file.
     docker.files[path] = docker.files[path].replace("image: nginx:1.25", "build: .\n    image: x")
     read()
     _open_project(client)
-    assert "Detect (builds its images)" in _panel(client, "project", **WHERE)
+    assert "Detect (builds its images)" in _edit(client)
     for action in ("up", "restart", "pull"):
         assert options(action) == ["force_recreate"]
     assert "-p web up -d --build 2>&1" in ran("up", force_recreate="false")
@@ -1565,11 +1826,11 @@ def test_projects_that_build_their_images(client: TestClient, docker: FakeDocker
     _settle(client)
     assert "up -d --build 2>&1" in "\n".join(docker.ran)
     # What the user says goes before what the file says, also after it is read again.
-    assert _press(client, "project", "project_type", **WHERE, type="release")["ok"]
+    assert _save(client, type="release")["ok"]
     read()
     assert "--build" not in ran("up")
-    assert not _press(client, "project", "project_type", **WHERE, type="x")["ok"]
-    assert _press(client, "project", "project_type", **WHERE, type="")["ok"]
+    assert not _save(client, type="x")["ok"]
+    assert _save(client, type="")["ok"]
     assert "--build" in ran("up")
 
 
@@ -1642,3 +1903,52 @@ def test_versions_of_images_on_the_host() -> None:
         "postgres": ({"org.opencontainers.image.version": "19.0"}, POSTGRES_DIGEST)
     }
     assert parse_images("@@image x\nnull\nnull\n") == {"x": ({}, "")}
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="needs a Linux shell with GNU tools")
+def test_the_script_that_writes_files(
+    client: TestClient, docker: FakeDocker, tmp_path: Path
+) -> None:
+    """In a real shell, with a docker that refuses files with "bad" in them."""
+    tool = tmp_path / "bin" / "docker"
+    tool.parent.mkdir()
+    tool.write_text(
+        '#!/bin/sh\nfor f in "$@"; do case "$f" in */.majakka-*) '
+        'if grep -q bad "$f"; then echo no >&2; exit 1; fi;; esac; done\n'
+    )
+    tool.chmod(0o755)
+    folder = tmp_path / "it's a folder"
+
+    def shell(command: str) -> subprocess.CompletedProcess[str]:
+        env = {"PATH": f"{tool.parent}:/usr/bin:/bin"}
+        return subprocess.run(["sh", "-c", command], capture_output=True, text=True, env=env)
+
+    class Real(FakeDocker):
+        async def run(
+            self, command: str, *, timeout: float = 300, sudo: bool = False
+        ) -> CommandResult:
+            done = shell(command)
+            return CommandResult(done.returncode, done.stdout, done.stderr)
+
+    def write(*texts: str) -> None:
+        files = [(f"{folder}/{n}", t) for n, t in zip(("compose.yaml", ".env"), texts, strict=True)]
+        project = Project(path=files[0][0], files=[files[0][0]])
+        client.portal.call(plugin._write_all, Real(), _t1(client), files, project)  # type: ignore[union-attr]
+
+    def make() -> str:
+        return client.portal.call(Real().run, _make_folder(str(folder))).stdout  # type: ignore[union-attr,no-any-return]
+
+    plugin = _plugin(client)
+    assert make() == "@@made\n" and make() == ""  # there, but empty
+    write("one\n", "A=1\n")
+    assert (folder / ".env").stat().st_mode & 0o777 == 0o600
+    assert make() == "@@taken\n"
+    write("two\n", "A=2\n")
+    with pytest.raises(ComposeError, match="nothing was written: no"):
+        write("three\n", "A=bad\n")
+    assert {f.name: f.read_text() for f in folder.iterdir()} == {
+        "compose.yaml": "two\n",
+        ".env": "A=2\n",
+        "compose.yaml.majakka-backup": "one\n",
+        ".env.majakka-backup": "A=1\n",
+    }

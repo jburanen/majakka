@@ -15,9 +15,11 @@ from majakka.core.plugins import (
     Chart,
     Diff,
     Divider,
+    DrawerContent,
+    DrawerGroup,
+    Fields,
     FieldType,
     Filters,
-    Form,
     InputField,
     PanelContent,
     Series,
@@ -41,9 +43,6 @@ _LOOK = {
     Health.FAILED: ("Failed", "red", HealthStatus.CRITICAL),
     Health.WAITING: ("Waiting", "grey", HealthStatus.UNKNOWN),
 }
-
-
-ADD = f"{HOME}/pages/add"
 
 
 def node_href(full_name: str) -> str:
@@ -179,6 +178,17 @@ def nodes(state: State, view: dict[str, str]) -> PanelContent:
             n.stats.failures if n.stats else "-",
             _seconds(n.stats.average if n.stats else n.seconds),
         ]
+        if state.source.editable:
+            there = state.row_of(n.full_name) is not None
+            row.append(
+                Button(
+                    drawer="node",
+                    label=f"Edit {n.name}" if there else "It is not in the file that Majakka found",
+                    icon="pencil",
+                    disabled=not there,
+                    params=params,
+                )
+            )
         row.append(Button(action="backup", label="Back up now", icon="run", params=params))
         rows.append(row)
         keys.append(n.full_name)
@@ -188,7 +198,7 @@ def nodes(state: State, view: dict[str, str]) -> PanelContent:
     ]
     select = [Button(action="backup", label="Back up now", icon="run")]
     if state.source.editable:
-        tools.append(Button(action="new", label="Add a node", icon="add"))
+        tools.append(Button(drawer="add", label="Add a node", icon="add"))
         select.append(
             Button(
                 action="remove",
@@ -205,7 +215,7 @@ def nodes(state: State, view: dict[str, str]) -> PanelContent:
     return PanelContent(
         blocks=[
             Table(
-                columns=[*columns, ""],
+                columns=[*columns, *([""] if state.source.editable else []), ""],
                 hidden=["Address"],
                 fixed=[*fixed, "Average time"],
                 rows=rows,
@@ -431,48 +441,34 @@ def _field(column: Column, source: Source, state: State, row: Row | None) -> Inp
     )
 
 
-def node_form(state: State, row: Row | None, full_name: str = "") -> PanelContent:
-    """To change a node, or to add one without ``row``."""
+def node_form(state: State, row: Row | None, full_name: str = "") -> DrawerContent:
+    """To change a node, or to add one without ``row``. Raises ValueError."""
     source = state.source
     if not source.editable:
-        return PanelContent(blocks=[Text(text=source.problem or "The list was not read yet.")])
+        raise ValueError(source.problem or "The list was not read yet.")
     if full_name and row is None:
-        text = "This node is not in the file that Majakka found. Read the nodes again."
-        return PanelContent(blocks=[Text(text=text)])
+        raise ValueError("This node is not in the file that Majakka found. Read the nodes again.")
     fields = [_field(c, source, state, row) for c in source.columns]
     fields += [
         InputField(name=clear_name(c), label=f"Clear: {c.label}", type=FieldType.BOOL)
         for c in source.columns
         if c.secret and row and row.get(c)
     ]
-    blocks: list[Any] = []
-    if row:
-        params = {"node": full_name, "was": row.mark}
-        blocks.append(
-            Form(
-                fields=fields,
-                button=Button(action="change", label="Save", primary=True, params=params),
-            )
-        )
-        blocks += [
-            Divider(),
-            Buttons(
-                items=[
-                    Button(
-                        action="remove",
-                        label="Remove from the list",
-                        icon="delete",
-                        with_label=True,
-                        danger=True,
-                        params={"node": full_name},
-                        confirm=f"Remove {full_name} from the list of Oxidized? It stops backing "
-                        "it up. It keeps the backups it has, unless its setting "
-                        "clean_obsolete_nodes is on.",
-                    )
-                ]
-            ),
-        ]
-    else:
-        button = Button(action="add", label="Add node", primary=True)
-        blocks.append(Form(fields=fields, button=button))
-    return PanelContent(blocks=blocks, subtitle=f"{source.file} on {state.server}")
+    params = {"node": full_name, "was": row.mark} if row else {}
+    remove = Button(
+        action="remove",
+        label="Remove from the list",
+        danger=True,
+        params={"node": full_name},
+        confirm=f"Remove {full_name} from the list of Oxidized? It stops backing it up. It keeps "
+        "the backups it has, unless its setting clean_obsolete_nodes is on.",
+    )
+    return DrawerContent(
+        name=full_name,
+        subtitle=f"{source.file} on {state.server}"[:300],
+        columns=[[DrawerGroup(title="Node", parts=[Fields(fields=fields)])]],
+        save=Button(
+            action="change" if row else "add", label="Save" if row else "Add", params=params
+        ),
+        delete=remove if row else None,
+    )

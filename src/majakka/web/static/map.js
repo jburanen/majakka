@@ -218,6 +218,11 @@
     window.addEventListener("resize", fit);
   };
   const start = (root) => {
+    const location = root.querySelector("input[data-locate]:not([data-ready])");
+    if (location) {
+      location.dataset.ready = "";
+      drawLocation(location);
+    }
     for (const box of root.querySelectorAll(".host-map[data-places]:not([data-ready])")) {
       box.dataset.ready = "";
       if (box.classList.contains("full")) fitWindow(box);
@@ -226,9 +231,7 @@
   };
   document.addEventListener("DOMContentLoaded", () => {
     start(document);
-    const location = document.querySelector("input[data-locate]");
-    if (location) drawLocation(location);
-    // Panels added while customizing the dashboard come from templates.
+    // Panels added while customizing the dashboard, and the form of a host in its drawer.
     new MutationObserver((changes) => {
       for (const c of changes) for (const n of c.addedNodes) if (n instanceof Element) start(n.parentElement ?? n);
     }).observe(document.body, { childList: true, subtree: true });

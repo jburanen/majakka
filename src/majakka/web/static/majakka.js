@@ -193,6 +193,41 @@
     const SEEN = "majakka_toast_seen"; // per tab: newest transient toast shown
     const seen = () => Number(sessionStorage.getItem(SEEN) ?? 0);
 
+    // The bell in the title bar has a dot while there are toasts that the user did not dismiss.
+    let notices = 0;
+    const showNotices = (n) => {
+      notices = n;
+      const bell = document.getElementById("bell");
+      if (!bell) return;
+      bell.querySelector(".bell-dot").hidden = !n;
+      bell.setAttribute("aria-label", n ? `Notifications, ${n} not dismissed` : "Notifications");
+    };
+    // If this fails, they are back in the notifications, and a persistent toast with the next poll.
+    const dismiss = (address, fields = {}) => {
+      const body = new FormData();
+      body.set("csrf", toasts.dataset.csrf);
+      for (const [name, value] of Object.entries(fields)) body.set(name, value);
+      return fetch(address, { method: "POST", body, keepalive: true }).then(poll, () => {});
+    };
+    // In the drawer with the notifications.
+    document.addEventListener("click", (e) => {
+      const button = e.target instanceof Element ? e.target.closest("[data-dismiss], [data-dismiss-all]") : null;
+      if (!button) return;
+      const all = "dismissAll" in button.dataset;
+      const drawer = button.closest("#drawer");
+      const items = all ? [...drawer.querySelectorAll("[data-notice]")] : [button.closest("[data-notice]")];
+      const [{ dataset: { notice: newest } }] = items;
+      const next = all ? null : items[0].nextElementSibling ?? items[0].previousElementSibling;
+      for (const item of items) {
+        toasts.querySelector(`[data-id="${item.dataset.notice}"], [data-flash="${item.dataset.notice}"]`)?.remove();
+        item.remove();
+      }
+      (next?.querySelector("[data-dismiss]") ?? drawer).focus();
+      showNotices(Math.max(0, notices - items.length));
+      if (all) dismiss("/notifications/dismiss", { until: newest });
+      else dismiss(`/toasts/${newest}/dismiss`);
+    });
+
     const activate = (el, persistent, id) => {
       const close = document.createElement("button");
       close.type = "button";
@@ -200,11 +235,7 @@
       close.textContent = "\u00d7";
       close.addEventListener("click", () => {
         el.remove();
-        if (!persistent || !id) return;
-        const body = new FormData();
-        body.set("csrf", toasts.dataset.csrf);
-        // If this fails the toast comes back with the next poll.
-        fetch(`/toasts/${id}/dismiss`, { method: "POST", body, keepalive: true }).catch(() => {});
+        if (id) dismiss(`/toasts/${id}/dismiss`);
       });
       el.append(close);
       if (persistent) return;
@@ -218,7 +249,9 @@
       wait();
     };
 
-    const toast = ({ id, source, message, level = "info", persistent = false, job = null }) => {
+    // Nothing for a button that only opened something: the answer has no toast then.
+    const toast = (given) => given && showToast(given);
+    const showToast = ({ id, source, message, level = "info", persistent = false, job = null }) => {
       if (id) {
         if (!persistent) sessionStorage.setItem(SEEN, Math.max(seen(), id));
         if (toasts.querySelector(`[data-id="${id}"]`)) return;
@@ -246,7 +279,11 @@
     };
     window.majakka = { toast };
 
-    for (const el of toasts.querySelectorAll(".toast")) activate(el, "persistent" in el.dataset);
+    // Those that came with the page. The poll does not have to bring them again.
+    for (const el of toasts.querySelectorAll(".toast")) {
+      sessionStorage.setItem(SEEN, Math.max(seen(), el.dataset.flash));
+      activate(el, "persistent" in el.dataset, el.dataset.flash);
+    }
 
     // Settings: entering a theme colour as hex chooses "another colour", and shows it.
     document.addEventListener("input", (e) => {
@@ -306,6 +343,10 @@
         showPlugins((response.headers.get("X-Majakka-Plugins") ?? "").split(",").filter(Boolean));
         if (response.ok) {
           const found = await response.json();
+          const count = Number(response.headers.get("X-Majakka-Notices") ?? 0);
+          const other = count !== notices || found.some((t) => !toasts.querySelector(`[data-id="${t.id}"]`));
+          showNotices(count);
+          if (other) document.dispatchEvent(new CustomEvent("majakka:notices"));
           found.forEach(toast);
           // Dismissed in another tab.
           const ids = new Set(found.map((t) => String(t.id)));
@@ -438,6 +479,122 @@
   localTimes(document);
   window.majakka = { ...window.majakka, localTimes, localTime, ago }; // for contents that are loaded later
 
+  const html = (name, className, text, parent) => {
+    const el = document.createElement(name);
+    if (className) el.className = className;
+    if (text != null) el.textContent = text; // never innerHTML: names may come from hosts
+    parent?.append(el);
+    return el;
+  };
+  // Question.changes: a table with what each is now, and after an arrow below that, what it will be.
+  const changesTable = ({ columns, changes }) => {
+    const wrap = html("div", "ask-changes");
+    const table = html("table", "", null, wrap);
+    const head = html("tr", "", null, html("thead", "", null, table));
+    for (const title of columns) html("th", "", title, head).scope = "col";
+    const body = html("tbody", "", null, table);
+    for (const { name, detail, before, after } of changes) {
+      const row = html("tr", "", null, body);
+      const what = html("td", "", name, row);
+      if (detail) html("div", "help", detail, what);
+      const version = html("td", "", before, row);
+      const to = html("span", "cell-to", null, version);
+      const arrow = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      arrow.setAttribute("class", "icon");
+      arrow.setAttribute("viewBox", "0 0 24 24");
+      arrow.setAttribute("role", "img");
+      arrow.setAttribute("aria-label", "becomes");
+      const line = document.createElementNS("http://www.w3.org/2000/svg", "path");
+      line.setAttribute("d", "M6 4v5.5a5 5 0 0 0 5 5h8.5M15 10.5l4 4-4 4"); // "turn" in _icons.html
+      arrow.append(line);
+      to.append(arrow, after);
+    }
+    return wrap;
+  };
+  // A question with checkboxes below it, each { name, label, help, checked }, and what else is
+  // between them. Returns whether each is checked, by name, or null if the user does not go on.
+  const ask = (question, options = [], between = [], yes = "OK") =>
+    new Promise((answer) => {
+      const dialog = html("dialog", "card ask");
+      const text = html("p", "ask-text", question);
+      text.id = "ask-text";
+      dialog.setAttribute("aria-labelledby", text.id);
+      const boxes = new Map();
+      const fields = options.flatMap(({ name, label, help, checked }) => {
+        const toggle = html("label", "toggle");
+        const box = html("input");
+        box.type = "checkbox";
+        box.checked = checked;
+        boxes.set(name, box);
+        toggle.append(box, label);
+        return help ? [toggle, html("p", "help", help)] : [toggle];
+      });
+      const form = html("form");
+      form.method = "dialog";
+      const go = html("button", "", yes);
+      go.value = "go";
+      const cancel = html("button", "secondary", "Cancel");
+      cancel.type = "button";
+      cancel.addEventListener("click", () => dialog.close());
+      const actions = html("p", "actions");
+      actions.append(go, cancel);
+      form.append(text, ...between, ...fields, actions);
+      dialog.append(form);
+      dialog.addEventListener("close", () => {
+        dialog.remove();
+        const chosen = Object.fromEntries([...boxes].map(([name, box]) => [name, box.checked]));
+        answer(dialog.returnValue === "go" ? chosen : null);
+      });
+      document.body.append(dialog);
+      dialog.showModal();
+      go.focus();
+    });
+
+  // Sends an action of a plugin, and asks what it asks first (ActionResult.ask). ``form`` has the
+  // csrf token and files. Returns the answer, or null if the user does not go on, or is signed out.
+  const sendAction = async (address, form, params, { start, stop, left }) => {
+    for (;;) {
+      form.set("params", JSON.stringify(params));
+      start();
+      const message = "The request failed. Reload the page and try again.";
+      let result = { ok: false, message, toast: { message, level: "error", persistent: true } };
+      try {
+        const response = await fetch(address, { method: "POST", body: form });
+        if (left(response)) return null;
+        if (response.ok) result = await response.json();
+      } catch {
+        // keep the result above
+      }
+      if (!result.ask) return result;
+      // Nothing was done yet. Ask, and send the same again with the answer.
+      stop();
+      const { text, changes, note, options } = result.ask;
+      const between = changes.length ? [changesTable(result.ask)] : [];
+      if (note) between.push(html("p", "help", note));
+      const boxes = options.map((o) => ({ name: o.name, label: o.label, help: o.help, checked: o.default === true }));
+      const answer = await ask(text, boxes, between);
+      if (answer === null) return null;
+      for (const [name, checked] of Object.entries(answer)) params[name] = String(checked);
+      params.confirmed = "true";
+    }
+  };
+  // In a form of a plugin: fields with ``when`` are only there for some choices, and so are placeholders.
+  const showForm = (form) => {
+    const counts = (el) => el.type !== "radio" || el.checked;
+    const chosen = (name) => [...form.querySelectorAll(`[data-field="${CSS.escape(name)}"]`)].find(counts)?.value;
+    for (const field of form.querySelectorAll("[data-when]")) {
+      const when = Object.entries(JSON.parse(field.dataset.when));
+      field.hidden = !when.every(([name, value]) => chosen(name) === value);
+      for (const el of field.querySelectorAll("[data-field], [data-files]")) el.disabled = field.hidden;
+    }
+    for (const el of form.querySelectorAll("[data-placeholders]")) {
+      el.dataset.usualPlaceholder ??= el.placeholder;
+      const texts = Object.entries(JSON.parse(el.dataset.placeholders)).map(([name, by]) => by[chosen(name)]);
+      el.placeholder = texts.find(Boolean) ?? el.dataset.usualPlaceholder;
+    }
+  };
+  Object.assign(window.majakka, { html, ask, sendAction, showForm });
+
   // Put the children of `list` in another order: drag one by its grip, or move it with the arrow keys.
   window.majakka.sortable = (list, grips, moved = () => {}) => {
     const itemOf = (grip) => [...list.children].find((item) => item.contains(grip));
@@ -483,134 +640,145 @@
     });
   };
 
-  // The host form has the settings of every OS type: show those of the chosen one,
-  // and fields with data-when only for the choices they belong to.
-  const typeSelect = document.querySelector("[data-os-type-select]");
-  if (typeSelect) {
-    const form = typeSelect.form;
-    const sync = () => {
-      for (const set of form.querySelectorAll("[data-os-type]")) {
-        set.hidden = set.disabled = set.dataset.osType !== typeSelect.value;
-        const chosen = (name) => form.elements[`${set.dataset.osType}.${name}`]?.value;
-        // Majakka makes the credentials itself: don't ask for them.
-        const later = chosen("credentials") === "later";
-        // An account that is saved already has a username and password.
-        const known = later || Boolean(chosen("same_as"));
-        for (const field of set.querySelectorAll("[data-when], [data-login], [data-account]")) {
-          const when = Object.entries(JSON.parse(field.dataset.when ?? "{}"));
-          field.hidden = (later && "account" in field.dataset) || (known && "login" in field.dataset) || !when.every(([name, value]) => chosen(name) === value);
-          for (const el of field.querySelectorAll("input, select, textarea")) el.disabled = field.hidden;
+  // The forms in ``root``: the page, or what a drawer shows.
+  const setUpForms = (root) => {
+    // The host form has the settings of every OS type: show those of the chosen one,
+    // and fields with data-when only for the choices they belong to.
+    const typeSelect = root.querySelector("[data-os-type-select]");
+    if (typeSelect) {
+      const form = typeSelect.form;
+      const sync = () => {
+        for (const set of form.querySelectorAll("[data-os-type]")) {
+          set.hidden = set.disabled = set.dataset.osType !== typeSelect.value;
+          const chosen = (name) => form.elements[`${set.dataset.osType}.${name}`]?.value;
+          // Majakka makes the credentials itself: don't ask for them.
+          const later = chosen("credentials") === "later";
+          // An account that is saved already has a username and password.
+          const known = later || Boolean(chosen("same_as"));
+          for (const field of set.querySelectorAll("[data-when], [data-login], [data-account]")) {
+            const when = Object.entries(JSON.parse(field.dataset.when ?? "{}"));
+            field.hidden = (later && "account" in field.dataset) || (known && "login" in field.dataset) || !when.every(([name, value]) => chosen(name) === value);
+            for (const el of field.querySelectorAll("input, select, textarea")) el.disabled = field.hidden;
+          }
         }
-      }
-    };
-    form.addEventListener("change", sync);
-    // Offer the domain account that fits the address, until someone chooses.
-    const address = form.elements.address;
-    const offer = () => {
-      const at = address.value.trim().toLowerCase().replace(/\.$/, "");
-      for (const list of form.querySelectorAll("[data-domain-accounts]:not([data-chosen])")) {
-        const fits = [...list.options].find((o) => o.dataset.domain && at.endsWith(`.${o.dataset.domain}`));
-        list.value = fits?.value ?? "";
-      }
-      sync();
-    };
-    form.addEventListener("change", (e) => {
-      if (e.target.matches("[data-domain-accounts]")) e.target.dataset.chosen = "";
-    });
-    address.addEventListener("input", offer);
-    offer();
-  }
-
-  // [data-categories]: a menu of links to the parts of a page, such as "#summary". Only one part is
-  // shown at a time. The address keeps which one, also after a form that has to be corrected.
-  for (const page of document.querySelectorAll("[data-categories]")) {
-    const links = [...page.querySelectorAll(".settings-nav a")];
-    const partOf = (link) => document.getElementById(link.hash.slice(1));
-    const show = (chosen) => {
-      for (const link of links) {
-        partOf(link).hidden = link !== chosen;
-        if (link === chosen) link.setAttribute("aria-current", "true");
-        else link.removeAttribute("aria-current");
-      }
-      const form = page.querySelector("form");
-      if (form) form.action = form.action.replace(/#.*$/, "") + chosen.hash;
-    };
-    for (const link of links) {
-      link.addEventListener("click", (e) => {
-        e.preventDefault();
-        history.replaceState(history.state, "", link.hash);
-        show(link);
-      });
-    }
-    // The browser cannot point at a field in a part that is hidden.
-    page.addEventListener("invalid", (e) => {
-      const link = links.find((l) => partOf(l).contains(e.target));
-      if (partOf(link).hidden && !page.querySelector("section:not([hidden]) :invalid")) show(link);
-    }, true);
-    show(links.find((l) => l.hash === location.hash) ?? links[0]);
-  }
-
-  // Parts of a form that belong to a choice in it: data-show-when has the values by name. A field
-  // that is not there does not count.
-  for (const form of document.querySelectorAll("form[data-choices]")) {
-    const sync = () => {
-      for (const part of form.querySelectorAll("[data-show-when]")) {
-        const when = Object.entries(JSON.parse(part.dataset.showWhen));
-        part.hidden = !when.every(([name, value]) => !form.elements[name] || form.elements[name].value === value);
-        for (const el of part.querySelectorAll("input, select, textarea")) el.disabled = part.hidden;
-      }
-    };
-    form.addEventListener("change", sync);
-    sync();
-  }
-
-  // The host form: tick the plugins that claim the host by one of its tags, or its OS type. A click
-  // on the box of a plugin with a tag adds that tag, or takes it away. Only the plugins chosen
-  // without their tag are sent, as the tag says enough.
-  const tagInput = document.getElementById("f-tags");
-  const claims = [...document.querySelectorAll("#plugin-list [data-claims]")].map((row) => {
-    const box = row.querySelector("input");
-    const note = row.querySelector("small");
-    const chosen = document.createElement("input");
-    chosen.type = "hidden";
-    chosen.name = box.name;
-    chosen.value = box.value;
-    box.removeAttribute("name");
-    row.append(chosen);
-    return { row, box, note, chosen, tag: row.dataset.claims, text: note?.innerHTML, byHand: box.checked };
-  });
-  if (tagInput && claims.length) {
-    const tags = () => tagInput.value.split(",").map((t) => t.trim()).filter(Boolean);
-    const sync = () => {
-      const entered = new Set(tags().map((t) => t.toLowerCase()));
-      for (const { row, box, note, chosen, tag, text, byHand } of claims) {
-        const byType = row.dataset.claimsTypes.split(" ").includes(typeSelect?.value || "-");
-        const byTag = entered.has(tag.toLowerCase());
-        row.classList.toggle("claimed", byType || byTag);
-        box.disabled = byType; // only another OS type changes that
-        box.checked = byType || byTag || byHand;
-        chosen.disabled = !byHand;
-        if (!note) continue;
-        if (byType) note.textContent = "✓ selected by the OS type";
-        else if (byTag) note.textContent = `✓ selected by the tag ${tag}`;
-        else note.innerHTML = text;
-      }
-    };
-    for (const one of claims) {
-      one.box.addEventListener("change", () => {
-        const { checked } = one.box;
-        one.byHand = checked && !one.tag;
-        if (one.tag) {
-          const others = tags().filter((t) => t.toLowerCase() !== one.tag.toLowerCase());
-          tagInput.value = [...others, ...(checked ? [one.tag] : [])].join(", ");
+      };
+      form.addEventListener("change", sync);
+      // Offer the domain account that fits the address, until someone chooses.
+      const address = form.elements.address;
+      const offer = () => {
+        const at = address.value.trim().toLowerCase().replace(/\.$/, "");
+        for (const list of form.querySelectorAll("[data-domain-accounts]:not([data-chosen])")) {
+          const fits = [...list.options].find((o) => o.dataset.domain && at.endsWith(`.${o.dataset.domain}`));
+          list.value = fits?.value ?? "";
         }
         sync();
+      };
+      form.addEventListener("change", (e) => {
+        if (e.target.matches("[data-domain-accounts]")) e.target.dataset.chosen = "";
+      });
+      address.addEventListener("input", offer);
+      offer();
+    }
+
+    // [data-categories]: a menu of links to the parts of a page, such as "#summary". Only one part is
+    // shown at a time. The address keeps which one, also after a form that has to be corrected.
+    for (const page of root.querySelectorAll("[data-categories]")) {
+      const links = [...page.querySelectorAll(".settings-nav a")];
+      const partOf = (link) => document.getElementById(link.hash.slice(1));
+      const show = (chosen) => {
+        for (const link of links) {
+          partOf(link).hidden = link !== chosen;
+          if (link === chosen) link.setAttribute("aria-current", "true");
+          else link.removeAttribute("aria-current");
+        }
+        const form = page.querySelector("form");
+        if (form) form.action = form.action.replace(/#.*$/, "") + chosen.hash;
+      };
+      for (const link of links) {
+        link.addEventListener("click", (e) => {
+          e.preventDefault();
+          history.replaceState(history.state, "", link.hash);
+          show(link);
+        });
+      }
+      // The browser cannot point at a field in a part that is hidden.
+      page.addEventListener("invalid", (e) => {
+        const link = links.find((l) => partOf(l).contains(e.target));
+        if (partOf(link).hidden && !page.querySelector("section:not([hidden]) :invalid")) show(link);
+      }, true);
+      show(links.find((l) => l.hash === location.hash) ?? links[0]);
+    }
+
+    // Parts of a form that belong to a choice in it: data-show-when has the values by name. A field
+    // that is not there does not count.
+    for (const form of root.querySelectorAll("form[data-choices]")) {
+      const sync = () => {
+        for (const part of form.querySelectorAll("[data-show-when]")) {
+          const when = Object.entries(JSON.parse(part.dataset.showWhen));
+          part.hidden = !when.every(([name, value]) => !form.elements[name] || form.elements[name].value === value);
+          for (const el of part.querySelectorAll("input, select, textarea")) el.disabled = part.hidden;
+        }
+      };
+      form.addEventListener("change", sync);
+      sync();
+    }
+
+    // The host form: tick the plugins that claim the host by one of its tags, or its OS type. A click
+    // on the box of a plugin with a tag adds that tag, or takes it away. Only the plugins chosen
+    // without their tag are sent, as the tag says enough.
+    const tagInput = root.querySelector("#f-tags");
+    const claims = [...root.querySelectorAll("#plugin-list [data-claims]")].map((row) => {
+      const box = row.querySelector("input");
+      const note = row.querySelector("small");
+      const chosen = document.createElement("input");
+      chosen.type = "hidden";
+      chosen.name = box.name;
+      chosen.value = box.value;
+      box.removeAttribute("name");
+      row.append(chosen);
+      return { row, box, note, chosen, tag: row.dataset.claims, text: note?.innerHTML, byHand: box.checked };
+    });
+    if (tagInput && claims.length) {
+      const tags = () => tagInput.value.split(",").map((t) => t.trim()).filter(Boolean);
+      const sync = () => {
+        const entered = new Set(tags().map((t) => t.toLowerCase()));
+        for (const { row, box, note, chosen, tag, text, byHand } of claims) {
+          const byType = row.dataset.claimsTypes.split(" ").includes(typeSelect?.value || "-");
+          const byTag = entered.has(tag.toLowerCase());
+          row.classList.toggle("claimed", byType || byTag);
+          box.disabled = byType; // only another OS type changes that
+          box.checked = byType || byTag || byHand;
+          chosen.disabled = !byHand;
+          if (!note) continue;
+          if (byType) note.textContent = "✓ selected by the OS type";
+          else if (byTag) note.textContent = `✓ selected by the tag ${tag}`;
+          else note.innerHTML = text;
+        }
+      };
+      for (const one of claims) {
+        one.box.addEventListener("change", () => {
+          const { checked } = one.box;
+          one.byHand = checked && !one.tag;
+          if (one.tag) {
+            const others = tags().filter((t) => t.toLowerCase() !== one.tag.toLowerCase());
+            tagInput.value = [...others, ...(checked ? [one.tag] : [])].join(", ");
+          }
+          sync();
+        });
+      }
+      tagInput.addEventListener("input", sync);
+      typeSelect?.addEventListener("change", sync);
+      sync();
+    }
+    // <form data-confirm="question">
+    for (const form of root.querySelectorAll("form[data-confirm]")) {
+      form.addEventListener("submit", (e) => {
+        if (!window.confirm(form.dataset.confirm)) e.preventDefault();
       });
     }
-    tagInput.addEventListener("input", sync);
-    typeSelect?.addEventListener("change", sync);
-    sync();
-  }
+  };
+  setUpForms(document);
+  window.majakka.setUpForms = setUpForms;
 
   // A click on the title of a column sorts the table, and a second one turns that around. Not for
   // the tables of panels: they can have more pages, so the server sorts them (dashboard.js). The
@@ -1172,13 +1340,6 @@
     if (e.target instanceof Element && e.target.matches("input[data-cron]")) cronHint(e.target)?.remove();
   });
 
-  // <form data-confirm="question">
-  for (const form of document.querySelectorAll("form[data-confirm]")) {
-    form.addEventListener("submit", (e) => {
-      if (!window.confirm(form.dataset.confirm)) e.preventDefault();
-    });
-  }
-
   // A form that is sent: its button is a spinner until the next page is there. On the window, so
   // that it comes after what else may stop the form, such as a question. The button is not
   // disabled, because its name and value would then not be sent.
@@ -1476,4 +1637,39 @@
     window.addEventListener("pageshow", (e) => e.persisted && read());
     timer = setTimeout(read, JOB_EVERY);
   }
+})();
+
+// A button that copies its data-copy. It shows a check mark for a moment.
+(() => {
+  // Without HTTPS a browser has no navigator.clipboard.
+  const copy = async (text) => {
+    if (navigator.clipboard) return navigator.clipboard.writeText(text);
+    const field = document.createElement("textarea");
+    field.value = text;
+    field.style.cssText = "position: fixed; opacity: 0";
+    document.body.append(field);
+    field.focus({ preventScroll: true });
+    field.select();
+    const done = document.execCommand("copy");
+    field.remove();
+    if (!done) throw new Error("not copied");
+  };
+  document.addEventListener("click", async (e) => {
+    const button = e.target.closest("[data-copy]");
+    if (!button) return;
+    const { title } = button;
+    if (button.classList.contains("copied")) return;
+    try {
+      await copy(button.dataset.copy);
+      button.classList.add("copied");
+      button.title = "Copied";
+    } catch {
+      button.title = `Could not copy it: ${button.dataset.copy}`;
+    }
+    button.focus({ preventScroll: true });
+    setTimeout(() => {
+      button.classList.remove("copied");
+      button.title = title;
+    }, 2000);
+  });
 })();

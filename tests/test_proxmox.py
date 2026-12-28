@@ -21,7 +21,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from fastapi.testclient import TestClient
 from httpx import Response
 
-from conftest import csrf_from
+from conftest import csrf_from, drawer_get
 from majakka.config import Settings
 from majakka.core.access import READ_FACTS
 from majakka.core.plugins import (
@@ -913,9 +913,9 @@ def test_a_new_service_account_is_used_at_once(client: TestClient, pve: Pve) -> 
     c, rt = client, _rt(client)
     later = {**HOST, "settings": {"api_port": pve.port}, "credentials_later": True}
     assert c.post("/api/hosts", json=later).json()["needs_credentials"] is True
-    assert "First" in c.get("/hosts/pve1/bootstrap").text  # the host key
+    assert "First" in drawer_get(c, "/hosts/pve1/bootstrap").text  # the host key
     c.put("/api/hosts/pve1/host-keys", json={"keys": [KEY]})
-    page = c.get("/hosts/pve1/bootstrap").text
+    page = drawer_get(c, "/hosts/pve1/bootstrap").text
     assert 'name="install_sudo"' in page and 'name="admin_ssh_key"' in page
     assert re.search(r'name="administrator"\s+checked', page)
 
@@ -980,7 +980,7 @@ def test_majakka_reads_the_os_for_everyone(client: TestClient, pve: Pve) -> None
 def test_a_linux_host_can_become_a_proxmox_host(client: TestClient, pve: Pve) -> None:
     c, rt = client, _rt(client)
     c.post("/api/hosts", json={**HOST, "os_type": "linux"})
-    form = c.get("/hosts/pve1/edit").text
+    form = drawer_get(c, "/hosts/pve1/edit").text
     proxmox_part = form.split('data-os-type="proxmox"')[1]
     assert 'name="proxmox.username" value="majakka"' in proxmox_part
     assert "(saved: leave empty to keep)" in proxmox_part
@@ -1151,7 +1151,7 @@ def test_a_guest_can_be_added_as_a_host(client: TestClient, pve: Pve) -> None:
     body = _press(c, "guests", "add_host", host="pve1", guest="101").json()
     assert body["ok"], body
     href = next(v for v in _strings(body) if v.startswith("/hosts/new?"))
-    page = c.get(href).text
+    page = drawer_get(c, href).text
     assert 'value="web&lt;b&gt;"' in page and 'value="192.0.2.21"' in page
     assert 'value="prod, web"' in page
     assert re.search(r'<option value="windows" selected', page)
@@ -1160,7 +1160,9 @@ def test_a_guest_can_be_added_as_a_host(client: TestClient, pve: Pve) -> None:
     assert offered() == {"102", "103"}
     assert "<td>web</td>" in _panel(c, "guests")  # the host that it is
     # What a link fills in is checked.
-    assert re.search(r'<option value="linux" selected', c.get("/hosts/new?os_type=nope").text)
+    assert re.search(
+        r'<option value="linux" selected', drawer_get(c, "/hosts/new?os_type=nope").text
+    )
 
 
 def test_the_question_before_updates_asks_about_a_backup(
@@ -1203,7 +1205,7 @@ def test_the_question_before_updates_asks_about_a_backup(
     data["backup"] = "maybe"
     assert c.post(f"{url}/actions/apply", data=data).status_code == 400
     assert started == ["no", "yes", ""]
-    assert '"backs_up": true' in c.get("/workflows/new").text
+    assert '"backs_up": true' in drawer_get(c, "/workflows/new").text
 
 
 def test_addresses_that_are_set_in_proxmox() -> None:
@@ -1255,7 +1257,7 @@ def test_backup_jobs_count_for_the_hosts_that_guests_are(client: TestClient, pve
     assert "0 scheduled backups, from Proxmox VE." in page
     shop = rt.inventory.get("shop")
     assert shop and "proxmox" not in rt.host_use.plugins_for(shop)
-    assert "<code>backups</code>" in client.get("/hosts/shop/edit").text
+    assert "<code>backups</code>" in drawer_get(client, "/hosts/shop/edit").text
     # Turned off in the settings of the plugin.
     _call(client, rt.host_data.save_used, "proxmox", True, set())
     assert backups() == [None, None, None]

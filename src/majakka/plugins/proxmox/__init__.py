@@ -804,7 +804,7 @@ class ProxmoxPlugin(Plugin):
             "tags": ", ".join(filter(None, g.tags.split(";"))),
         }
         return ActionResult(
-            message=f"Adding {about['name']}: check it, and enter its login.",
+            message="",
             href=f"/hosts/new?{urlencode(about)}",
         )
 
@@ -825,7 +825,7 @@ class ProxmoxPlugin(Plugin):
             self._read_images.pop(host.id, None)  # read them again: one may have been uploaded
             about = {"guest": g.name or str(g.vmid), "host": host.id, "id": g.vmid}
             return ActionResult(
-                message="Reading the ISO images.",
+                message="",
                 href=f"/plugins/proxmox/pages/iso?{urlencode(about)}",
             )
         image = params.get("image", "")

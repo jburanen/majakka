@@ -515,8 +515,13 @@ def test_from_the_pages_of_majakka(client: TestClient, monkeypatch: pytest.Monke
     csrf = csrf_from(client, "/hosts")
 
     def press(panel: str, action: str, *uploads: tuple[str, bytes], **params: str) -> Any:
+        at = (
+            "drawers"
+            if panel in ("access", "upload") or panel.startswith("add_")
+            else "dashboard/panels"
+        )
         r = client.post(
-            f"/dashboard/panels/nginx/{panel}/actions/{action}",
+            f"/{at}/nginx/{panel}/actions/{action}",
             data={"csrf": csrf, "params": json.dumps({"host": "t1"} | params)},
             files=[("files", x) for x in uploads] or None,
         ).json()
@@ -525,25 +530,34 @@ def test_from_the_pages_of_majakka(client: TestClient, monkeypatch: pytest.Monke
         return r
 
     press(
-        "new_component",
-        "create_list",
+        "add_component",
+        "add_component",
+        kind="access",
         name="t-web",
-        satisfy="any",
-        sources="127.0.0.8/30",
-        username="anna",
-        password="correct horse",
+        access_satisfy="any",
+        access_sources="127.0.0.8/30",
+        access_username="anna",
+        access_password="correct horse",
     )
-    press("new", "save", name="t-web", domains="w.example.com", access="t-web")
+    press("add_site", "add_site", name="t-web", domains="w.example.com", access="t-web")
     where = {"path": f"{state.SITES}/t-web.conf", "root": "/var/www/t-web"}
     out = io.BytesIO()
     with zipfile.ZipFile(out, "w") as z:
         z.writestr("dist/index.html", "from a zip")
         z.writestr("dist/css/a.css", "css")
-    press("files", "upload", ("site.zip", out.getvalue()), unpack="true", replace="true", **where)
+    press("upload", "upload", ("site.zip", out.getvalue()), unpack="true", replace="true", **where)
     assert visit("w.example.com", source="127.0.0.9") == (200, "from a zip")
     assert visit("w.example.com", "/css/a.css", login="anna:correct horse") == (200, "css")
     assert visit("w.example.com")[0] == 401
-    press("access", "add_sources", list="t-web", sources="127.0.0.1")
+    press(
+        "access",
+        "save_list",
+        list="t-web",
+        satisfy="any",
+        sources="127.0.0.8/30\n127.0.0.1",
+        had="anna",
+        users='[["anna", null]]',
+    )
     assert visit("w.example.com")[0] == 200
     page = client.get(
         "/dashboard/panels/nginx/files", params={"host": "t1", "path": where["path"]}

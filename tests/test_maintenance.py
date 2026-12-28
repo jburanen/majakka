@@ -8,6 +8,7 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
+from conftest import drawer_get
 from majakka.core.jobs import JobKind
 from majakka.core.maintenance import describe, is_open
 from majakka.core.models import MaintenanceScope, MaintenanceWindow, PatchOptions, PatchResult
@@ -68,14 +69,14 @@ def test_it_is_in_the_time_zone_of_majakka() -> None:
 
 
 def test_set_and_remove_it_on_the_host_form(client: TestClient) -> None:
-    page = client.get("/hosts/new").text
+    page = drawer_get(client, "/hosts/new").text
     assert 'name="window_applies_to" value="reboots" checked' in page
     assert _post(client, "/hosts/new", {**FORM, "name": "w1", **FORM_WINDOW}).status_code == 200
     host = _runtime(client).inventory.get("w1")
     assert host is not None and host.maintenance == _window(
         "22:00", "02:00", SAT, SUN, applies_to=MaintenanceScope.ALL
     )
-    page = client.get("/hosts/w1/edit").text
+    page = drawer_get(client, "/hosts/w1/edit").text
     assert 'name="window" value="yes" checked' in page
     assert 'name="window_applies_to" value="all" checked' in page
     assert 'name="window_start" value="22:00"' in page

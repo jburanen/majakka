@@ -3,28 +3,28 @@
 from __future__ import annotations
 
 from typing import Any
-from urllib.parse import urlencode
 
 from majakka.core.models import HealthStatus
 from majakka.core.plugins import (
     Button,
     Cell,
+    DrawerContent,
+    DrawerGroup,
+    Fields,
     FieldType,
-    Form,
-    Group,
     InputField,
     Link,
     Links,
     PanelContent,
     Table,
     Text,
+    drawer_href,
 )
 
 from .certs import Certificate
-from .pages import HOME, on_name, site_href
+from .pages import on_name, site_href
 from .state import State
 
-ADD = f"{HOME}/pages/add_certificate"
 SHOW = {
     "all": "All certificates",
     "unused": "Without a site",
@@ -42,7 +42,7 @@ _LOOK = {
 
 
 def href(c: Certificate) -> str:
-    return f"{HOME}/pages/certificate?{urlencode({'name': c.name, 'certificate': c.key})}"
+    return drawer_href("nginx_ui", "certificate", {"certificate": c.key})
 
 
 def managed(c: Certificate) -> str:
@@ -87,6 +87,17 @@ def _delete(state: State, c: Certificate, label: str = "Delete") -> Button:
     )
 
 
+def _edit(c: Certificate) -> Button:
+    own = c.kind == "own"
+    return Button(
+        drawer="certificate",
+        label=f"Edit {c.name}" if own else f"{managed(c)} manages it",
+        icon="pencil",
+        disabled=not own,
+        params={"certificate": c.key},
+    )
+
+
 def _shown(state: State, c: Certificate, show: str) -> bool:
     return {
         "unused": state.unused(c),
@@ -106,7 +117,8 @@ def certificates(state: State, view: dict[str, str], read: Button) -> PanelConte
         if state.several:
             row.append(c.server)
         names = Links(links=[Link(text=n) for n in c.names], shown=2) if c.names else "-"
-        row += [names, _expires(c), _uses(state, c), managed(c), c.issuer or "-", _delete(state, c)]
+        row += [names, _expires(c), _uses(state, c), managed(c), c.issuer or "-"]
+        row += [_edit(c), _delete(state, c)]
         rows.append(row)
     where = ["Server"] if state.several else []
     pick = InputField(
@@ -126,13 +138,14 @@ def certificates(state: State, view: dict[str, str], read: Button) -> PanelConte
                     "Managed by",
                     "Issuer",
                     "",
+                    "",
                 ],
                 fixed=fixed,
                 rows=rows,
                 search=True,
                 page_size=50,
                 tools=[
-                    Button(action="new_certificate", label="Add a certificate", icon="add"),
+                    Button(drawer="add_certificate", label="Add a certificate", icon="add"),
                     read,
                 ],
                 filters=[pick],
@@ -164,89 +177,83 @@ def file_fields(when: dict[str, str] | None = None) -> list[InputField]:
     ]
 
 
-def add_form(state: State) -> PanelContent:
-    fields = [
-        InputField(
-            name="cert_name",
-            label="Name",
-            required=True,
-            max_length=60,
-            placeholder="Lab wildcard",
-        ),
-        *file_fields(),
-    ]
-    if state.several:
-        fields += [
-            InputField(
-                name=on_name(s.id), label=f"On {s.name}", type=FieldType.BOOL, default=not s.id
-            )
-            for s in state.servers
-        ]
+def add_drawer(state: State) -> DrawerContent:
+    name = InputField(
+        name="cert_name", label="Name", required=True, max_length=60, placeholder="Lab wildcard"
+    )
     text = (
         "For a certificate that Let's Encrypt does not manage, such as one of your own authority. "
         "Replace it here before it ends."
     )
-    save = Button(action="add_certificate", label="Add", primary=True)
-    return PanelContent(
-        blocks=[Text(text=text, hint=True), Form(fields=fields, button=save, stacked=True)]
-    )
-
-
-def certificate(state: State, c: Certificate) -> PanelContent:
-    status, said = _LOOK[c.health()]
-    blocks: list[Any] = []
-    if c.health() != "ok":
-        blocks.append(Text(text=f"{said}.", status=status))
-    if c.error:
-        blocks.append(Text(heading="What Nginx UI said last", text=c.error))
-    if state.unused(c):
-        blocks.append(Text(text="No site uses this certificate.", status=HealthStatus.WARNING))
-    rows: list[list[Any]] = [
-        ["Names", Links(links=[Link(text=n) for n in c.names]) if c.names else "-"],
-        ["Expires", _expires(c)],
-        ["Issuer", c.issuer or "-"],
-        ["Managed by", managed(c)],
-        ["Used by", _uses(state, c)],
-        ["File", c.path or "-"],
+    groups = [
+        DrawerGroup(title="Certificate", hint=text, parts=[Fields(fields=[name, *file_fields()])])
     ]
     if state.several:
-        rows.insert(0, ["Server", c.server])
-    blocks.append(Table(columns=["What", "Value"], fixed=["What"], rows=rows))
-    params = {"certificate": c.key}
-    if c.kind == "own":
-        fields = file_fields()
-        fields += [
-            InputField(
-                name=on_name(s.id),
-                label=f"Also on {s.name}",
-                type=FieldType.BOOL,
-                default=True,
-                help="It has one with the same name.",
-            )
+        on = [
+            InputField(name=on_name(s.id), label=s.name, type=FieldType.BOOL, default=not s.id)
             for s in state.servers
-            if s.name in {t.server for t in twins(state, c)}
         ]
-        replace = Button(action="replace_certificate", label="Replace", primary=True, params=params)
-        blocks.append(
-            Group(
-                title="Replace",
-                hint="Its sites go on with the new one: nothing changes in them.",
-                blocks=[Form(fields=fields, button=replace, stacked=True)],
-            )
-        )
-        name = InputField(
-            name="cert_name", label="Name", required=True, max_length=60, default=c.name
-        )
-        rename = Button(action="rename_certificate", label="Rename", params=params)
-        blocks.append(
-            Group(title="Rename", blocks=[Form(fields=[name], button=rename, inline=True)])
-        )
-    else:
-        text = f"{managed(c)} renews it, so there is nothing to replace here."
+        groups.append(DrawerGroup(title="On these servers", parts=[Fields(fields=on)]))
+    return DrawerContent(columns=[groups], save=Button(action="add_certificate", label="Add"))
+
+
+def _about(state: State, c: Certificate) -> DrawerGroup:
+    status, said = _LOOK[c.health()]
+    parts: list[Any] = [Text(text=f"{said}.", status=status)] if c.health() != "ok" else []
+    if c.error:
+        parts.append(Text(label="What Nginx UI said last", text=c.error))
+    uses = [s.name for s in state.sites_with(c)] + list(state.others_with(c))
+    used = ", ".join(uses) or ("No site" if c.tells_use else "Not known")
+    facts = {
+        "Names": ", ".join(c.names) or "-",
+        "Expires": f"{c.expires:%Y-%m-%d}" if c.expires else "Not known",
+        "Issuer": c.issuer or "-",
+        "Managed by": managed(c),
+        "Used by": used,
+        "File": c.path or "-",
+    }
+    parts += [Text(label=k, text=v) for k, v in facts.items()]
+    return DrawerGroup(title="About it", parts=parts)
+
+
+def edit_drawer(state: State, c: Certificate) -> DrawerContent:
+    """What is known about it, and for one of the user's own, what can be changed."""
+    subtitle = f"On {c.server}" if state.several else ""
+    delete = _delete(state, c, "Delete") if state.unused(c) else None
+    if c.kind != "own":
+        text = f"{managed(c)} renews it, so there is nothing to change here."
         if c.kind == "acme" and not c.renews:
             text = "Turn its renewal on in Nginx UI, or it ends."
-        blocks.append(Text(text=text, hint=True))
-    return PanelContent(blocks=blocks)
+        group = _about(state, c)
+        group.parts.append(Text(text=text, hint=True))
+        return DrawerContent(name=c.name, subtitle=subtitle, columns=[[group]], delete=delete)
+    name = InputField(name="cert_name", label="Name", required=True, max_length=60, default=c.name)
+    fields = file_fields()
+    fields += [
+        InputField(
+            name=on_name(s.id),
+            label=f"Also on {s.name}",
+            type=FieldType.BOOL,
+            default=True,
+            help="It has one with the same name.",
+        )
+        for s in state.servers
+        if s.name in {t.server for t in twins(state, c)}
+    ]
+    hint = "Its sites go on with the new one: nothing changes in them. Without files, it stays."
+    return DrawerContent(
+        name=c.name,
+        subtitle=subtitle,
+        columns=[
+            [
+                DrawerGroup(title="Certificate", parts=[Fields(fields=[name])]),
+                DrawerGroup(title="Replace it", hint=hint, parts=[Fields(fields=fields)]),
+                _about(state, c),
+            ]
+        ],
+        save=Button(action="edit_certificate", label="Save", params={"certificate": c.key}),
+        delete=delete,
+    )
 
 
 def twins(state: State, c: Certificate) -> list[Certificate]:
