@@ -153,7 +153,7 @@ def why_not_public(name: str) -> str:
     """Why no public authority gives a certificate for this name, or an empty text."""
     plain = name.removeprefix("*.")
     if "." not in plain or plain.endswith(_LOCAL) or re.fullmatch(r"[\d.]+", plain):
-        return f"{name} is not a public name, so Let's Encrypt cannot check it."
+        return "Let's Encrypt is not supported on internal domains"
     return ""
 
 

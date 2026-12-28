@@ -30,6 +30,7 @@ from pydantic import BaseModel
 SOON = timedelta(days=30)  # to replace one by hand
 MAX_FILE = 200_000  # bytes, of an upload
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._-]{0,59}", re.ASCII)
+_DNS_NAME = re.compile(r"(\*\.)?[a-z0-9_-]+(\.[a-z0-9_-]+)+", re.ASCII | re.IGNORECASE)
 _PEM = re.compile(rb"-----BEGIN ([A-Z0-9 ]+)-----.*?-----END \1-----", re.S)
 
 # Who gets the next one. "acme": Nginx UI, from Let's Encrypt or another authority like it.
@@ -123,7 +124,13 @@ def read(server: str, row: dict[str, Any]) -> Certificate | None:
         kind = "synced"
     elif auto in (1, -2) or how in ("http01", "dns01"):
         kind = "acme"
-    names = info.get("subject_alt_names") or row.get("domains") or [info.get("subject_name")]
+    # Nginx UI leaves the name of the subject out of the others. Browsers do not look at that one,
+    # but it is nearly always among those that the certificate is for.
+    first = str(info.get("subject_name") or "")
+    others = info.get("subject_alt_names") or row.get("domains") or []
+    if others and not _DNS_NAME.fullmatch(first):  # such as "Our web server"
+        first = ""
+    names = dict.fromkeys(str(n) for n in (first, *others) if n)
     uses = [
         Use(
             kind=str(u.get("kind") or "site"),
@@ -137,7 +144,7 @@ def read(server: str, row: dict[str, Any]) -> Certificate | None:
         server=server,
         id=int(row["id"]),
         name=str(row.get("name") or f"Certificate {row['id']}")[:200],
-        names=[str(n) for n in names if n][:200],
+        names=list(names)[:200],
         issuer=str(info.get("issuer_organization") or info.get("issuer_name") or "")[:200],
         expires=_time(info.get("not_after")),
         kind=kind,

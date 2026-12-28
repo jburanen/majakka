@@ -44,6 +44,8 @@
 {% for b in content.blocks recursive %}
 {% if b.type == 'text' and b.code %}
 <div class="block">{% if b.heading %}<h3>{{ b.heading }}</h3>{% endif %}<pre class="code">{{ b.text }}</pre></div>
+{% elif b.type == 'text' and b.label %}
+<div class="block labelled">{% if b.heading %}<h3>{{ b.heading }}</h3>{% endif %}<p class="prose"><span class="help">{{ b.label }}:</span> {{ b.text }}</p></div>
 {% elif b.type == 'text' %}
 <div class="block">{% if b.heading %}<h3>{{ b.heading }}</h3>{% endif %}
   <p class="{{ 'help' if b.hint else 'prose' }}">{% if b.status %}{{ mark(b.status, b.text) }}{% else %}{{ b.text }}{% endif %}</p></div>

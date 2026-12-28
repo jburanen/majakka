@@ -22,7 +22,8 @@ Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
   one that you upload, or a new one from Let's Encrypt. The page of a site can set its certificate or turn on HTTPS too.
 - **[core]** Plugin API 8.14: `open_socket()` of an HTTPS API opens a WebSocket, with the same headers and check of the
   certificate. `SocketRefusedError` says how the server refused it. `websockets` is now a dependency of its own.
-  A `SELECT` field with `buttons=True` can also be in a form.
+  A `SELECT` field with `buttons=True` can also be in a form. A `Text` can have a `label`, small and gray before it.
+- **[core]** A panel with a form or text that fits its height still grows where it would scroll, after a user chose its size.
 
 ## [0.3.23] - 2026-12-27
 

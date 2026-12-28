@@ -249,7 +249,7 @@ def _asked(state: State, view: dict[str, str], step: int) -> list[InputField]:
     return _typed([f for f in asked if f.name != "server" or state.several], view)
 
 
-def _done(state: State, view: dict[str, str], step: int) -> Text:
+def _done(state: State, view: dict[str, str], step: int) -> list[Text]:
     """What was entered in a step before this one. It only changes after going back."""
     kind, lines = view.get("kind", "proxy"), []
     for f in _asked(state, view, step):
@@ -262,8 +262,8 @@ def _done(state: State, view: dict[str, str], step: int) -> Text:
             value = f.choices.get(value, value)
         elif not value:
             value = {"name": sites.check(view).name, "max_body": "What nginx allows"}[f.name]
-        lines.append(f"{f.label}: {value}")
-    return Text(text="\n".join(lines))
+        lines.append(Text(label=f.label, text=value))
+    return lines
 
 
 def page(state: State, view: dict[str, str]) -> PanelContent:
@@ -279,7 +279,7 @@ def page(state: State, view: dict[str, str]) -> PanelContent:
         except ValueError as exc:  # an old address
             return PanelContent(blocks=[Text(text=str(exc), status=HealthStatus.WARNING)])
         for n in range(step):
-            blocks.append(Group(title=f"✓ {titles[n]}", blocks=[_done(state, view, n)]))
+            blocks.append(Group(title=f"✓ {titles[n]}", blocks=[*_done(state, view, n)]))
     if step == 2:
         server = view.get("server", MAIN) if state.several else MAIN
         asked = _typed(https_fields(state, server, spec.domains, new=True, redirect=True), view)

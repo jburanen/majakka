@@ -841,7 +841,7 @@ those that go in a column beside it.
 
 | Block | Shows |
 |---|---|
-| `Text` | A paragraph, with an optional heading and status icon. With `hint=True` it is smaller and gray. With `code=True` (since plugin API 7.17) it is in a fixed-width font with its lines and spaces kept, such as a file, and scrolls sideways if a line is too long |
+| `Text` | A paragraph, with an optional heading and status icon. With `hint=True` it is smaller and gray. With `code=True` (since plugin API 7.17) it is in a fixed-width font with its lines and spaces kept, such as a file, and scrolls sideways if a line is too long. With a `label` (since plugin API 8.14), that comes before it on the same line, small and gray, such as the name of a field before what was entered |
 | `Stats` | Headline numbers side by side, with optional notes, status and links. Since plugin API 7.17, `buttons=[...]` puts buttons to their right, in two rows |
 | `Table` | Rows of text, numbers, dates, or `Cell`s with a status icon or link, and a `note` after it that is not part of the link. With `dot=True` only a coloured dot, and the text as its tooltip (`color=` gives it a colour that means more than the status, as in `Chart.colors`), with `muted=True` grey text for a value that is not its own, such as an inherited one, and with `tooltip=` text on hover, or with `icon=True` only the status icon. With `os_logo=host.id`, the logo of the OS of that host is before the text. With `filter`, the text is a filter, see below. A `Button` in a row is about that row |
 | `Chart` | `line`, `area` or `bar` graph (bars can be stacked), up to 8 series. Or a `ring`: one series, any number of parts. |
@@ -867,7 +867,8 @@ to be, and the other columns share the rest.
 **Heights that adapt:** on the pages of your plugin, a panel with `fit="height"` keeps its width, and is as low as it
 can be without a scroll bar. Those next to each other get the same height. One with `fit="window"` takes what is
 left of the window: put it last, for a long table that scrolls by itself. Both only apply until a user chooses another
-size, and on the dashboard the panel has its usual `width` and `height`.
+size, but one with `fit="height"` and no table or graph still grows where it would scroll, such as in the next step of a
+form. On the dashboard, the panel has its usual `width` and `height`.
 
 **Graphs:** a panel with a `Chart` and no `Table` or `Diagram` never gets a scroll bar. Users cannot make it
 smaller than its graphs need, and on a small screen the graphs shrink.

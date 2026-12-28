@@ -74,6 +74,7 @@ class PanelSpec(_Strict):
     height: GridSize = Field(default=3, ge=1, le=MAX_ROWS)
     # At this size, shrink the panel to what its content needs. A user who resizes it gets
     # exactly the size they choose, the usual one too, until they double-click to fit again.
+    # But one with "height" and without a table or graph still grows where it would scroll.
     # The other two keep the width, and are only for the pages of the plugin: on the dashboard,
     # the panel has the size above. "height": as low as possible without a scroll bar, and as
     # high as the others in its row that have this too. "window": what is left of the window
@@ -151,9 +152,14 @@ class Text(_Strict):
     # In a fixed-width font, with its lines and spaces as they are, such as a file. It scrolls
     # sideways if a line is too long.
     code: bool = False
+    # Since plugin API 8.14: what the text is, before it on the same line, small and gray like a
+    # hint, such as the name of a field before what was entered. Several of them are a list.
+    label: str = Field(default="", max_length=100)
 
     @model_validator(mode="after")
     def _plain_hint(self) -> Text:
+        if self.label and (self.hint or self.status or self.code):
+            raise ValueError("a text with a label has no status, and is no hint or code")
         if self.hint and self.status:
             raise ValueError("a hint has no status")
         if self.code and (self.hint or self.status):

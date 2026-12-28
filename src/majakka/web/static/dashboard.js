@@ -69,13 +69,21 @@
     const low = panels().filter((p) => isAuto(p, "height") && loaded.has(p));
     const rows = new Map();
     // Without scroll bars until all heights are set: Chrome keeps one that makes the text just too narrow to fit.
-    for (const p of low) p.classList.add("fitting-height");
-    for (const p of low) {
+    // With a size that a user chose, forms and text still grow where they would scroll, such as in the next step.
+    const grown = panels().filter((p) => p.dataset.fit === "height" && loaded.has(p) && !low.includes(p)
+      && !p.querySelector("table, .plot"));
+    for (const p of [...low, ...grown]) p.classList.add("fitting-height");
+    const needed = (p) => {
       p.classList.add("measuring-height");
-      const rowsNeeded = rowsFor(p.getBoundingClientRect().height, m);
+      const height = rowsFor(p.getBoundingClientRect().height, m);
+      p.classList.remove("measuring-height");
+      return height;
+    };
+    for (const p of grown) p.style.setProperty("--h", tracks(Math.max(Number(p.dataset.height), needed(p))));
+    for (const p of low) {
+      const rowsNeeded = needed(p);
       // A long table scrolls in its panel; forms and text never do.
       rows.set(p, p.querySelector("table") ? Math.min(rowsNeeded, MAX_ROWS) : rowsNeeded);
-      p.classList.remove("measuring-height");
     }
     for (const [p, height] of rows) p.style.setProperty("--h", tracks(height));
     const tops = new Map(low.map((p) => [p, Math.round(top(p))]));
@@ -83,7 +91,7 @@
       const beside = low.filter((other) => tops.get(other) === tops.get(p));
       p.style.setProperty("--h", tracks(Math.max(...beside.map((other) => rows.get(other)))));
     }
-    for (const p of low) p.classList.remove("fitting-height");
+    for (const p of [...low, ...grown]) p.classList.remove("fitting-height");
     for (const p of panels().filter((one) => isAuto(one, "window"))) {
       const below = parseFloat(getComputedStyle(grid.parentElement).paddingBottom);
       const room = Math.floor(window.innerHeight - (top(p) + window.scrollY) - below);

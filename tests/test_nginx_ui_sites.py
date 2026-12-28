@@ -18,7 +18,7 @@ from majakka.core.plugins import CertificateError, SocketRefusedError
 from majakka.core.transport.https import HttpsApi
 from majakka.plugins.nginx_ui import certs, rules, sites
 from test_https import _issue, _key, _pem
-from test_nginx_ui import SHOP, FakeNginxUi, _panel, _press, _run, web
+from test_nginx_ui import SHOP, FakeNginxUi, _panel, _plugin, _press, _run, web
 
 __all__ = ["web"]
 CA = _issue("Our CA", days=900)
@@ -249,7 +249,9 @@ def test_adds_a_site_with_the_wildcard_certificate(client: TestClient, web: Fake
     assert _run(client, "list").ok
     view = _steps(client, domains="app.example.lan", upstream="192.0.2.10:8080", rule=RULE)
     page = _panel(client, "add_site", **view)
-    assert "Lab wildcard, until 2099-01-02" in page and "is not a public name" in page
+    assert (
+        "Lab wildcard, until 2099-01-02" in page and "is not supported on internal domains" in page
+    )
     assert "Encrypt, on port 80" not in page  # Let's Encrypt cannot
     said = _press(client, "add_site", "add_site", **view, https="have:1", redirect="true")
     assert said["ok"] and "site=main%2Fapp.example.lan" in said["href"]
@@ -317,15 +319,15 @@ def test_shows_the_steps_that_are_done(client: TestClient, web: FakeNginxUi) -> 
     assert "Step 2 of 3" not in _panel(client, "add_site")
     view = _steps(client, domains="app.example.org", upstream="192.0.2.10:8080", rule=RULE)
     page = _panel(client, "add_site", **view)
-    for text in (
-        "✓ Step 1 of 3: Site",
-        "Where it runs: 192.0.2.10:8080",
-        "Name of the site in Nginx UI: app.example.org",
-        "Who gets in: internal-or-auth",
-        "Largest upload in MB: What nginx allows",
-        "Websockets: Enabled",
-    ):
-        assert text in page, text
+    assert "✓ Step 1 of 3: Site" in page
+    for label, text in {
+        "Where it runs": "192.0.2.10:8080",
+        "Name of the site in Nginx UI": "app.example.org",
+        "Who gets in": "internal-or-auth",
+        "Largest upload in MB": "What nginx allows",
+        "Websockets": "Enabled",
+    }.items():
+        assert f'<span class="help">{label}:</span> {text}</p>' in page, label
     assert "Folder:" not in page
     assert 'data-field="domains"' not in page and 'data-field="https"' in page
     back = _press(client, "add_site", "back", **view)["view"]
@@ -428,7 +430,7 @@ def test_what_cannot_be_added(client: TestClient, web: FakeNginxUi) -> None:
         given = base | {"domains": "x.example.com", "https": https}
         assert not _press(client, "add_site", "add_site", **given)["ok"]
     given = base | {"domains": "x.example.lan", "https": "http"}
-    assert "public name" in _press(client, "add_site", "add_site", **given)["toast"]["message"]
+    assert "internal domains" in _press(client, "add_site", "add_site", **given)["toast"]["message"]
     assert set(web.status) == {"shop", "wiki", "old"}
 
 
@@ -511,3 +513,24 @@ def test_a_websocket_does_not_follow_a_redirect_and_checks_the_certificate(tmp_p
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_a_certificate_is_for_the_name_of_its_subject_too(
+    client: TestClient, web: FakeNginxUi
+) -> None:
+    """Nginx UI does not repeat that one in the list of the others."""
+    info = {
+        "subject_name": "*.example.lan",
+        "subject_alt_names": ["*.example.dmz", "*.example.iot"],
+        "not_after": "2099-01-02T03:04:05Z",
+    }
+    web.cert(name="Three", certificate_info=info)
+    web.cert(name="Words", certificate_info=info | {"subject_name": "Our web server"})
+    assert _run(client, "list").ok
+    three, words = (
+        next(c for c in _plugin(client)._last.certificates if c.name == n)
+        for n in ("Three", "Words")
+    )
+    assert three.names == ["*.example.lan", "*.example.dmz", "*.example.iot"]
+    assert three.covers(["test.example.lan", "a.example.iot"])
+    assert words.names == ["*.example.dmz", "*.example.iot"]
