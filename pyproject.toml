@@ -77,6 +77,7 @@ ntfy = "majakka.plugins.ntfy:NtfyPlugin"
 restic = "majakka.plugins.restic:ResticPlugin"
 oxidized = "majakka.plugins.oxidized:OxidizedPlugin"
 nginx = "majakka.plugins.nginx:NginxPlugin"
+nginx_ui = "majakka.plugins.nginx_ui:NginxUiPlugin"
 
 [tool.hatch.version]
 path = "src/majakka/__init__.py"

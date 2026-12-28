@@ -10,6 +10,15 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.3.22] - 2026-12-27
+
+- **[modular:nginx_ui]** New core plugin **Nginx UI**, for [nginxui.com](https://nginxui.com/) and its nodes, through its
+  API. It shows each site and who gets in, and which sites are public, and turns sites on and off.
+- **[modular:nginx_ui]** **Rules** let some networks in without a password, while everyone else signs in. Protect whole
+  sites, one server or one location, after a preview, also from workflows. Manage the users of their password files. Rules and
+  sites of the plugin Access Gate for Nginx UI are read and changed as they are.
+- **[core]** Forms in panels show a field with several lines as a box with that many lines, and keep its line breaks.
+
 ## [0.3.21] - 2026-12-27
 
 - **[modular:nginx]** **Add a site** goes step by step, up to a certificate from Let's Encrypt. It shows which DNS records

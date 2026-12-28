@@ -105,7 +105,7 @@ Majakka create its own service account with an administrator's login that it use
 
 Each feature is either **core** or **modular**:
 
-- **Core** ships with Majakka: in `majakka.core`, or as a core plugin such as `apt`, `msft_wu`, `msft_dns`, `msft_dhcp`, `restic`, `oxidized` or `nginx`.
+- **Core** ships with Majakka: in `majakka.core`, or as a core plugin such as `apt`, `msft_wu`, `msft_dns`, `msft_dhcp`, `restic`, `oxidized`, `nginx` or `nginx_ui`.
   Core plugins can be disabled, but not removed. They use the same
   plugin API as any other plugin.
 - **Modular** ships as an optional plugin. It can be bundled in
@@ -122,7 +122,7 @@ items are complete. Until then, changes are released as 0.3.x.
 
 ### v0.4: Core Plugins
 
-- 📋 | core | Nginx UI: manage sites, certs, new site deployment, and access lists including satisfy-any lists
+- 🚧 | core | Nginx UI: manage sites, certs, new site deployment, and access lists including satisfy-any lists. Sites, satisfy-any rules and their users are there
 
 ### v0.5: Workflows and Initial Beta
 

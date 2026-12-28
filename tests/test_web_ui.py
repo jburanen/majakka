@@ -84,6 +84,7 @@ def test_each_user_has_their_own_order_of_the_sidebar(setup_client: TestClient) 
         "/plugins/namecheap",
         "/plugins/nginx",
         "/plugins/npm",
+        "/plugins/nginx_ui",
         "/plugins/oxidized",
         "/plugins/proxmox",
         "/plugins/restic",

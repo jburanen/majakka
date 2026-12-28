@@ -14,6 +14,7 @@
   {% if f.type.value == 'select' %}<select {{ attrs }}>{% for value, label in f.choices.items() %}<option value="{{ value }}"{% if value == f.default %} selected{% endif %}>{{ label }}</option>{% endfor %}</select>
   {% elif f.type.value == 'secret' %}<input type="password" {{ attrs }} value="" placeholder="{{ f.placeholder }}" maxlength="{{ f.max_length }}" autocomplete="new-password" spellcheck="false">
   {% elif f.type.value == 'number' %}<input type="number" {{ attrs }} value="{{ f.default if f.default is not none else '' }}"{% if f.min is not none %} min="{{ f.min }}"{% endif %}{% if f.max is not none %} max="{{ f.max }}"{% endif %}>
+  {% elif f.lines > 1 %}<textarea {{ attrs }} rows="{{ f.lines }}" placeholder="{{ f.placeholder }}" maxlength="{{ f.max_length }}" autocomplete="off" spellcheck="false">{{ f.default or '' }}</textarea>
   {% else %}<input type="text" {{ attrs }}{% if f.cron %} data-cron{% endif %} value="{{ f.default or '' }}" placeholder="{{ f.placeholder }}"{% if f.placeholders %} data-placeholders="{{ f.placeholders | tojson | forceescape }}"{% endif %} maxlength="{{ f.max_length }}" autocomplete="off" spellcheck="false">{% endif %}
   {% endif %}</label>
   {% if f.help %}<p class="help">{{ f.help }}</p>{% endif %}</div>
