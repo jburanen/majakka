@@ -219,6 +219,7 @@ a.tile:hover { background: var(--hover); }
 .status .icon { width: 1rem; height: 1rem; stroke-width: 2.5; color: var(--muted); }
 .status .icon:has(circle) { width: 1.15rem; height: 1.15rem; stroke-width: 2; } /* symbols with round shapes */
 a.symbol .icon { color: var(--accent, currentColor); }
+.status.themed .icon { color: var(--accent); }
 a.symbol:hover .icon { opacity: .75; }
 .status.succeeded .icon, .status.ok .icon { color: var(--ok); }
 .status.partial .icon, .status.warning .icon { color: var(--warn); }
@@ -889,6 +890,8 @@ td:has(.cell-below) { position: relative; }
 /* Cell(below_wraps=True): all of the second line, wrapped to the width of its cell. */
 .cell-wraps { margin-top: .2rem; white-space: normal; overflow-wrap: anywhere; color: var(--muted); font-size: .85rem; }
 .cell-info { display: inline-flex; vertical-align: -.15em; margin-left: .3rem; color: var(--muted); cursor: help; }
+td .open-link { padding: .15rem; }
+.open-link .icon { width: 1rem; height: 1rem; }
 .cell-info .icon { width: 1em; height: 1em; stroke-width: 2.4; }
 .cell-hint { margin-left: .35rem; color: var(--muted); font-size: .8rem; white-space: nowrap; }
 tr { border-bottom: 1px solid var(--line); }

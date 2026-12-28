@@ -16,8 +16,11 @@ import pytest
 from fastapi.testclient import TestClient
 
 from conftest import csrf_from
+from majakka.core.plugins import Chart
 from majakka.plugins.nginx_ui import NginxUiPlugin, passwords, rules
 from majakka.plugins.nginx_ui.api import ApiError, parse_url
+from majakka.plugins.nginx_ui.pages import _names, access_ring
+from majakka.plugins.nginx_ui.state import Site
 
 TOKEN = "write-token"
 SNIPPET = """# Listed networks get in without a password, everyone else must log in.
@@ -56,6 +59,14 @@ server {
 WIKI = (
     "server {\n    listen 80;\n    server_name wiki.example.com;\n    %s\n    location / { }\n}\n"
 )
+OFFICE = """# Managed by Nginx UI: access list "Office" (office).
+allow 192.0.2.0/25; # here
+# >>> Home (home)
+allow 192.0.2.128/25;
+allow 203.0.113.7;
+# <<< Home (home)
+deny all;
+"""
 FILES = ["internal-or-auth.conf"]
 
 
@@ -76,6 +87,7 @@ class FakeNginxUi:
             "sites-available/old": WIKI % "include /etc/nginx/nginx-ui/access/office.conf;",
             "snippets/internal-or-auth.conf": SNIPPET,
             "snippets/ssl.conf": "ssl_protocols TLSv1.3;\n",
+            "nginx-ui/access/office.conf": OFFICE,
             ".htpasswd": "# staff\nann:$apr1$x$y:her remark\n",
         }
 
@@ -108,7 +120,7 @@ class FakeNginxUi:
         if found := re.fullmatch(r"/api/sites/(\w+)(?:/(\w+))?", path):
             name, verb = found[1], found[2]
             if verb:
-                self.status[name] = f"{verb}d"
+                self.status[name] = verb if verb == "maintenance" else f"{verb}d"
                 return 200, {"message": "ok"}
             if method == "GET":
                 more = {"description": "Ours", "namespace_id": 4, "dns_domain_id": 5}
@@ -287,6 +299,59 @@ def test_protects_the_servers_of_a_site_and_undoes_it() -> None:
         rules.protect(SHOP, FILES[0], FILES, "4")
 
 
+def test_rules_of_only_networks_or_only_a_password() -> None:
+    nets = rules.Rule(kind="networks", networks=rules.networks("192.0.2.0/24 # office"))
+    auth = rules.Rule(kind="password", realm="Staff", file="/etc/nginx/x.htpasswd")
+    for rule, absent in ((nets, "auth_basic"), (auth, "allow")):
+        text = rules.new_rule(rule)
+        assert rules.read_rule(text) == rule and absent not in text and "satisfy" not in text
+        assert rules.change_rule(text, rule) == text
+        with pytest.raises(ValueError, match="another type"):
+            rules.change_rule(SNIPPET, rule)
+    more = nets.model_copy(update={"networks": rules.networks("198.51.100.1")})
+    changed = rules.change_rule(rules.new_rule(nets), more)
+    assert rules.read_rule(changed) == more
+    assert rules.read_rule("auth_basic off; auth_basic_user_file /x.htpasswd;") is None
+    assert rules.read_rule("allow all; deny all;") is None and rules.read_rule("deny all;") is None
+    # Let's Encrypt gets in with each type, also after another one takes the place of the first.
+    files = [*FILES, "auth.conf"]
+    first, _ = rules.protect(SHOP, FILES[0], files)
+    second, _ = rules.protect(first, "auth.conf", files, kind="password")
+    assert "auth_basic off; # access-gate:acme" in second and "allow all" not in second
+    assert rules.protect(second, FILES[0], files)[0] == first
+    assert rules.unprotect(second, files) == SHOP
+
+
+def test_a_rule_of_networks_replaces_an_access_list() -> None:
+    files = [*FILES, "lan.conf"]
+    text = SHOP.replace("# the shop\n", "# the shop\n    include nginx-ui/access/office.conf;\n")
+    text = text.replace(
+        "acme-challenge {\n",
+        "acme-challenge {\n        # nginx-ui: keep the ACME challenge reachable\n"
+        "        allow all;\n",
+    )
+    assert rules.protect(text, FILES[0], files)[0] == text  # another type leaves it alone
+    new, notes = rules.protect(text, "lan.conf", files, kind="networks")
+    # As if the list had never been there.
+    assert not notes and new == rules.protect(SHOP, "lan.conf", files, kind="networks")[0]
+    assert rules.unprotect(new, files) == SHOP
+    # Next to rules of its own, nothing changes.
+    own = text.replace("listen 443 ssl;", "listen 443 ssl;\n    deny 192.0.2.9;")
+    assert rules.protect(own, "lan.conf", files, kind="networks")[0] == own
+
+
+def test_compares_networks() -> None:
+    def rule(text: str) -> rules.Rule:
+        return rules.Rule(kind="networks", networks=rules.networks(text))
+
+    halves, whole = rule("192.0.2.0/25 192.0.2.128/25"), rule("192.0.2.0/24")
+    assert not rules.only_in(halves, whole) and not rules.only_in(whole, halves)
+    more = rule("192.0.2.0/24 2001:db8::1 198.51.100.4")
+    assert rules.only_in(more, whole) == ["198.51.100.4", "2001:db8::1"]
+    assert not rules.only_in(whole, more)
+    assert rules.only_in(whole, rule("192.0.2.0/25")) == ["192.0.2.0/24"]
+
+
 def test_one_line_servers_stay_valid() -> None:
     text = "server { listen 80; server_name a.example.com; "
     text += "location /.well-known/acme-challenge { root /x; } }"
@@ -294,6 +359,36 @@ def test_one_line_servers_stay_valid() -> None:
     found = rules.parts(new, FILES)
     assert found[0].rule == FILES[0] and "allow all; # access-gate:acme\n" in new
     assert found[1].name == rules.ACME
+
+
+@pytest.mark.parametrize(
+    ("listens", "name", "address"),
+    [
+        (["80", "443 ssl", "443 quic"], "a.example.com", "https://a.example.com"),
+        (["[::]:80"], "a.example.com", "http://a.example.com"),
+        (["192.0.2.1:8443 ssl http2"], "a.example.com", "https://a.example.com:8443"),
+        (["192.0.2.1"], "a.example.com", "http://a.example.com"),
+        (["[2001:db8::5]:8080"], "a.example.com", "http://a.example.com:8080"),
+        (["127.0.0.1:80"], "a.example.com", None),
+        (["80"], "*.example.com", None),
+        (["80"], "_", None),
+        (["80"], r"~^x\.example\.com$", None),
+        ([], "a.example.com", "http://a.example.com"),
+    ],
+)
+def test_the_address_of_a_name(listens: list[str], name: str, address: str | None) -> None:
+    listen = "".join(f"listen {x}; " for x in listens)
+    text = f"server {{ {listen} server_name {name}; }}"
+    site = Site(server="main", name="a", status="enabled", parts=rules.parts(text, []))
+    assert [(x.text, x.open) for x in _names(site).links] == [(name, address)]
+    site.status = "disabled"
+    assert _names(site).links[0].open is None
+
+
+def test_a_name_on_two_servers_opens_with_https() -> None:
+    site = Site(server="main", name="shop", status="enabled", parts=rules.parts(SHOP, []))
+    found = [(x.text, x.open) for x in _names(site).links]
+    assert found == [("shop.example.com", "https://shop.example.com")]
 
 
 def test_what_only_this_machine_reaches_is_not_public() -> None:
@@ -338,7 +433,11 @@ def test_reads_sites_of_all_servers(client: TestClient, web: FakeNginxUi) -> Non
     assert result.ok and result.message == "6 sites, 2 of which are public."
     page = _panel(client, "sites")
     assert page.count(">shop<") == 2 and "edge" in page and "Office" in page
-    assert ">wiki<" not in _panel(client, "sites", show="public")
+    link = re.search(r'<a class="[^"]*open-link"[^>]*>', page)
+    assert link and "data-window" in link[0] and 'href="https://shop.example.com"' in link[0]
+    public = _panel(client, "sites", show="public")
+    assert ">wiki<" not in public
+    assert re.search(r'<span class="status themed"><svg.*?</svg>Public</span>', public)
     assert ">shop<" not in _panel(client, "sites", show="rule")
     assert "internal-or-auth" in _panel(client, "rules")
     page = _panel(client, "site", site="main/shop")
@@ -398,6 +497,18 @@ def test_workflows_name_sites(client: TestClient, web: FakeNginxUi) -> None:
     assert _run(client, "disable", sites="main/shop").ok and web.status["shop"] == "disabled"
 
 
+def test_maintenance(client: TestClient, web: FakeNginxUi) -> None:
+    _run(client, "list")
+    chosen = {"selected": "main/shop"}
+    asked = _press(client, "sites", "maintenance", **chosen)
+    assert "maintenance page" in json.dumps(asked) and web.status["shop"] == "enabled"
+    assert _press(client, "sites", "maintenance", **chosen, confirmed="true")["ok"]
+    assert web.status["shop"] == "maintenance"
+    assert "In maintenance" in _panel(client, "sites")
+    assert "is in maintenance" in _panel(client, "site", site="main/shop")
+    assert _press(client, "sites", "enable", **chosen)["ok"] and web.status["shop"] == "enabled"
+
+
 def test_a_change_that_nginx_refuses(client: TestClient, web: FakeNginxUi) -> None:
     _run(client, "list")
     web.refuse = "nginx: [emerg] unknown directive"
@@ -431,6 +542,132 @@ def test_adds_changes_and_deletes_a_rule(client: TestClient, web: FakeNginxUi) -
     assert not _press(client, "rules", "delete_rule", rule=FILES[0])["ok"]  # sites use it
     assert _press(client, "rules", "delete_rule", rule="vpn.conf")["ok"]
     assert "snippets/vpn.conf" not in web.files[0]
+
+
+def test_adds_rules_of_each_type(client: TestClient, web: FakeNginxUi) -> None:
+    _run(client, "list")
+    form = _panel(client, "add_rule")
+    assert 'data-field="networks_networks"' in form and 'data-field="file_password"' in form
+    on = {"on_0": "true", "on_7": "true"}
+    only = {"kind": "networks", "networks_networks": "192.0.2.0/24"}
+    assert _press(client, "add_rule", "add_rule", name="lan", **only, **on)["ok"]
+    assert "auth_basic" not in web.files[0]["snippets/lan.conf"]
+    who = {"kind": "password", "file_password": "/etc/nginx/.htpasswd", "realm_password": "Hi"}
+    assert _press(client, "add_rule", "add_rule", name="staff", **who, **on)["ok"]
+    assert "allow" not in web.files[0]["snippets/staff.conf"]
+    assert not _press(client, "add_rule", "add_rule", name="x", kind="none", **on)["ok"]
+    page = _panel(client, "rules")
+    assert "Only networks" in page and "Only password" in page
+    assert "has no users" in _panel(client, "users", rule="lan")
+    assert not _press(client, "users", "set_user", rule="lan.conf", user="a", password="b" * 12)[
+        "ok"
+    ]
+    assert "ann" in _panel(client, "users", rule="staff")
+    # The type stays, whatever the browser sends.
+    sent = {"rule": "lan.conf", "kind": "any", "networks_networks": "198.51.100.0/24"}
+    assert _press(client, "rule", "save_rule", **sent, **on)["ok"]
+    assert "allow 198.51.100.0/24;" in web.files[7]["snippets/lan.conf"]
+    # Let's Encrypt has to get in without the password, in the site of each server.
+    assert _run(client, "protect", sites="shop", rule="staff").ok
+    assert "auth_basic off; # access-gate:acme" in web.files[7]["sites-available/shop"]
+    assert ">shop<" in _panel(client, "sites", show="password")
+
+
+def test_replaces_an_access_list_with_a_warning(client: TestClient, web: FakeNginxUi) -> None:
+
+    same = "192.0.2.0/24\n203.0.113.7"
+    for name, nets in (("same", same), ("other", "192.0.2.0/24\n198.51.100.0/24")):
+        web.files[0][f"snippets/{name}.conf"] = web.files[7][f"snippets/{name}.conf"] = (
+            rules.new_rule(rules.Rule(kind="networks", networks=rules.networks(nets)))
+        )
+    _run(client, "list")
+    chosen = {"selected": "main/old"}
+    asked = json.dumps(_press(client, "sites", "protect", **chosen, rule="same.conf"))
+    assert "Access list Office" in asked and "Warning" not in asked
+    asked = json.dumps(_press(client, "sites", "protect", **chosen, rule="other.conf"))
+    assert "Warning: Office and other differ: 203.0.113.7 no longer gets in" in asked
+    assert "198.51.100.0/24 now gets in too" in asked
+    asked = json.dumps(_press(client, "sites", "protect", **chosen, rule=FILES[0]))
+    assert "Left alone" in asked and "Warning" not in asked
+    result = _run(client, "protect", sites="main/old", rule="other")
+    assert result.ok and "replaces the access list Office. Warning" in result.message
+    site = web.files[0]["sites-available/old"]
+    assert "include snippets/other.conf;" in site and "office" not in site
+    # A list with more than networks cannot be compared.
+    web.files[7]["nginx-ui/access/office.conf"] = "deny 192.0.2.1;\nallow all;\n"
+    _run(client, "list")
+    asked = _press(client, "sites", "protect", selected="edge/old", rule="same.conf")
+    assert "could not be compared" in json.dumps(asked)
+
+
+def test_renames_a_rule(client: TestClient, web: FakeNginxUi) -> None:
+    _run(client, "list")
+    wiki = web.files[0]["sites-available/wiki"]
+    web.files[7]["sites-available/wiki"] = wiki.replace("snippets/", "/etc/nginx/snippets/")
+    given = {"rule": FILES[0], "name": "office"}
+    asked = json.dumps(_press(client, "rule", "rename", **given))
+    assert "main/wiki" in asked and "snippets/office.conf" not in web.files[0]
+    web.asked.clear()
+    assert _press(client, "rule", "rename", **given, confirmed="true")["ok"]
+    for node, start in ((0, ""), (7, "/etc/nginx/")):
+        files = web.files[node]
+        assert files["snippets/office.conf"] == SNIPPET and f"snippets/{FILES[0]}" not in files
+        assert f"include {start}snippets/office.conf;" in files["sites-available/wiki"]
+    # The old one goes last, on each server.
+    done = [(m, p) for m, p, _ in web.asked if m != "GET"]
+    assert [m for m, _ in done[-2:]].count("DELETE") >= 1
+    first = next(i for i, x in enumerate(done) if x[0] == "DELETE")
+    assert first > max(i for i, x in enumerate(done) if x[1] == "/api/sites/wiki")
+    for name in ("office", "../x", "Office", ""):
+        assert not _press(client, "rule", "rename", rule="office.conf", name=name)["ok"]
+
+
+def test_a_rename_that_stops_leaves_the_sites_protected(
+    client: TestClient, web: FakeNginxUi
+) -> None:
+    _run(client, "list")
+    web.files[0]["snippets/taken.conf"] = "gzip on;\n"
+    result = _run(client, "rename", rule=FILES[0], name="taken")
+    assert not result.ok and "already" in result.message
+    assert f"snippets/{FILES[0]}" in web.files[0]
+    web.refuse = "nginx: [emerg] no"
+    assert not _run(client, "rename", rule=FILES[0], name="office").ok
+    assert f"include snippets/{FILES[0]};" in web.files[0]["sites-available/wiki"]
+    assert f"snippets/{FILES[0]}" in web.files[0]
+    web.refuse = ""
+    assert _run(client, "rename", rule=FILES[0], name="office").ok
+
+
+def test_the_ring_has_each_site_once(client: TestClient, web: FakeNginxUi) -> None:
+    web.down = {7}
+    for name, line in {
+        "own": "auth_basic Hi; auth_basic_user_file /etc/nginx/own.htpasswd;",
+        "other": "include auth.inc;",
+        "here": "deny 192.0.2.9;",
+        "moved": "return 301 https://example.com;",
+    }.items():
+        web.files[0][f"sites-available/{name}"] = WIKI % line
+        web.status[name] = "enabled"
+    text = web.files[0]["sites-available/moved"].replace("location / { }", "")
+    web.files[0]["sites-available/moved"] = text
+    web.files[0]["auth.inc"] = "auth_basic Hi;\nauth_basic_user_file /etc/nginx/own.htpasswd;\n"
+    _run(client, "list")
+    state = _plugin(client)._last
+    assert state
+    chart = access_ring(state).blocks[0]
+    assert isinstance(chart, Chart)
+    assert dict(zip(chart.labels, chart.series[0].values, strict=True)) == {
+        "/etc/nginx/own.htpasswd": 2,
+        "internal-or-auth": 1,
+        "Office (access list)": 1,
+        "Public": 1,
+        "Rules of their own": 1,
+        "Nothing to protect": 1,
+    }
+    assert "internal-or-auth" in _panel(client, "access")
+    page = _panel(client, "sites", access="file /etc/nginx/own.htpasswd")
+    assert ">own<" in page and ">other<" in page and ">shop<" not in page
+    assert ">shop<" in _panel(client, "sites", access="gone")
 
 
 def test_users(client: TestClient, web: FakeNginxUi) -> None:

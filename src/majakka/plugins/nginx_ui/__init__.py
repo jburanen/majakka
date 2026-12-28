@@ -42,7 +42,7 @@ from majakka.core.plugins import (
 )
 
 from . import pages, passwords, rules
-from .api import Address, Api, ApiError, parse_url
+from .api import Address, Api, ApiError, File, parse_url
 from .conf import ConfError
 from .rules import Rule
 from .state import MAIN, Found, Server, Site, State
@@ -55,6 +55,7 @@ _ICON = (  # the N of Nginx UI's logo, a little bolder so it can be read when sm
     'h-27.06V60.38h28.38Z"/>'
 )
 _KEY = "nginx_ui"
+_ON_SITES = ("protect", "unprotect", "enable", "maintenance", "disable")
 _AT_ONCE = 6  # requests at the same time
 SHOW_TIME = 9  # seconds to read what a page shows
 NO_ADDRESS = "Enter the address of Nginx UI and an access token in the settings of this plugin."
@@ -87,13 +88,13 @@ class NginxUiPlugin(Plugin):
         short_name="nginx-ui",
         long_name="Nginx UI",
         icon=_ICON,
-        version="0.1.0",
+        version="0.1.1",
         description="The sites of Nginx UI and its nodes, and who gets in to each: networks that "
         "need no password, and users for everyone else.",
         author="Majakka contributors",
         source_url="https://github.com/jburanen/majakka/tree/main/src/majakka/plugins/nginx_ui",
         tier=PluginTier.CORE,
-        api_version="8.12",
+        api_version="8.13",
         capabilities=[Capability.PROXY, Capability.WEB_SERVER],
         refresh=RefreshSpec(action="list"),
         sidebar=True,
@@ -143,7 +144,7 @@ class NginxUiPlugin(Plugin):
             ActionSpec(
                 short_name="protect",
                 name="Protect sites with a rule",
-                description="Let the networks of the rule in, and ask everyone else to sign in.",
+                description="Only let in who the rule lets in: its networks, its users, or both.",
                 workflow=True,
                 inputs=[
                     _SITES,
@@ -169,6 +170,15 @@ class NginxUiPlugin(Plugin):
                 timeout_seconds=900,
             ),
             ActionSpec(
+                short_name="maintenance",
+                name="Put sites in maintenance",
+                description="Visitors see the maintenance page of Nginx UI, until the sites are "
+                "enabled again.",
+                workflow=True,
+                inputs=[_SITES],
+                timeout_seconds=900,
+            ),
+            ActionSpec(
                 short_name="disable",
                 name="Disable sites",
                 workflow=True,
@@ -178,6 +188,16 @@ class NginxUiPlugin(Plugin):
             ActionSpec(short_name="new_rule", name="Open the page to add a rule"),
             ActionSpec(short_name="add_rule", name="Add a rule"),
             ActionSpec(short_name="save_rule", name="Change a rule"),
+            ActionSpec(
+                short_name="rename",
+                name="Rename a rule",
+                description="Also in the sites that use it.",
+                inputs=[
+                    InputField(name="rule", label="Rule", required=True, max_length=100),
+                    InputField(name="name", label="New name", required=True, max_length=60),
+                ],
+                timeout_seconds=1800,
+            ),
             ActionSpec(short_name="delete_rule", name="Delete a rule"),
             ActionSpec(short_name="set_user", name="Set a user"),
             ActionSpec(short_name="remove_users", name="Remove users"),
@@ -193,12 +213,24 @@ class NginxUiPlugin(Plugin):
                 title="Nginx UI",
                 description="How many sites there are, and how many are open to everyone.",
                 min_width=360,
-                width=12,
-                height=2,
+                width=9,
+                height=2.5,
                 fit="height",
                 refresh_seconds=60,
                 actions=["list"],
                 kind="glance",
+            ),
+            PanelSpec(
+                id="access",
+                title="Sites by Access",
+                description="A ring of all sites, by what decides who gets in: public, or a rule, "
+                "an access list or a password file. Click a part to see only those sites.",
+                min_width=260,
+                width=3,
+                height=2.5,
+                refresh_seconds=60,
+                shares=[pages.ACCESS],
+                kind="ring",
             ),
             PanelSpec(
                 id="sites",
@@ -210,13 +242,14 @@ class NginxUiPlugin(Plugin):
                 height=7,
                 fit="height",
                 refresh_seconds=60,
-                actions=["list", "protect", "unprotect", "enable", "disable"],
+                actions=["list", *_ON_SITES],
+                shares=[pages.ACCESS],
                 kind="table",
             ),
             PanelSpec(
                 id="rules",
                 title="Rules",
-                description="Networks that get in without a password, while others sign in.",
+                description="Which networks get in, who has to sign in, or both.",
                 min_width=480,
                 width=12,
                 height=4,
@@ -238,12 +271,12 @@ class NginxUiPlugin(Plugin):
             ),
             PanelSpec(
                 id="rule",
-                title="Networks",
+                title="Who gets in",
                 page="rule",
                 width=6,
                 height=7,
                 fit="height",
-                actions=["save_rule"],
+                actions=["save_rule", "rename"],
                 kind="form",
             ),
             PanelSpec(
@@ -379,21 +412,22 @@ class NginxUiPlugin(Plugin):
     async def _read_all(self, api_: Api, state: State, server: str) -> None:
         found = await self._read_rules(api_, server)
         files = [r.file for r in found]
+        signs_in = {r.file for r in found if r.rule and r.rule.kind == "password"}
         try:
             for x in await api_.rows("/access_lists"):
                 state.lists[f"{server}/{x.get('slug')}"] = str(x.get("name") or x.get("slug"))
         except ApiError:  # older versions have none
             pass
         few = asyncio.Semaphore(_AT_ONCE)
-        asked: dict[str, Awaitable[bool]] = {}
+        asked: dict[str, Awaitable[str | None]] = {}
 
-        async def asks(path: str) -> bool:
+        async def asks(path: str) -> str | None:
             try:
                 async with few:
                     file = await api_.read(path)
             except ApiError:
-                return False
-            return bool(file and rules.asks_password(file.content))
+                return None
+            return rules.password_file(file.content) if file else None
 
         async def one(row: dict[str, Any]) -> Site:
             site = Site(server=server, name=str(row.get("name") or ""))
@@ -406,15 +440,31 @@ class NginxUiPlugin(Plugin):
             except (ApiError, ConfError) as exc:
                 site.problem = f"It cannot be read: {exc}"
                 return site
+            files_ = [p.password_file for p in site.parts if p.password]
+            site.passwords += [f for f in site.rules() if f in signs_in]
             for path in dict.fromkeys(i for p in site.parts for i in p.includes):
                 if path not in asked:
                     asked[path] = asyncio.ensure_future(asks(path))
-                if await asked[path]:
+                if (users := await asked[path]) is not None:
                     site.passwords.append(path)
+                    files_.append(users)
+            site.files = list(dict.fromkeys(files_))
             return site
 
         rows = [r for r in await api_.rows("/sites") if r.get("name")]
-        state.sites += await asyncio.gather(*map(one, rows))
+        sites = await asyncio.gather(*map(one, rows))
+
+        async def access(slug: str) -> None:
+            try:
+                async with few:
+                    file = await api_.read(f"{rules.LISTS}/{slug}.conf")
+            except ApiError:
+                file = None
+            rule = rules.read_rule(file.content) if file else None
+            state.access[f"{server}/{slug}"] = rule if rule and rule.kind == "networks" else None
+
+        await asyncio.gather(*map(access, sorted({x for s in sites for x in s.lists()})))
+        state.sites += sites
         state.rules += found
 
     async def _read_rules(self, api_: Api, server: str) -> list[Found]:
@@ -430,8 +480,11 @@ class NginxUiPlugin(Plugin):
             if row.get("is_dir") or not name.endswith(".conf"):
                 continue
             file = await api_.read(f"{rules.FOLDER}/{name}")
-            if file and rules.is_any(file.content):
-                out.append(Found(server=server, file=name, rule=rules.read_rule(file.content)))
+            if not file:
+                continue
+            rule = rules.read_rule(file.content)
+            if rule or rules.is_any(file.content):
+                out.append(Found(server=server, file=name, rule=rule))
         return out
 
     # ------------------------------------------------------------------ jobs
@@ -445,8 +498,10 @@ class NginxUiPlugin(Plugin):
                     public = sum(s.public for s in state.sites)
                     text = f"{len(state.sites)} sites, {public} of which are public."
                     return ActionResult(message=text, output=_problems(state))
-                if action in ("protect", "unprotect", "enable", "disable"):
+                if action in _ON_SITES:
                     return await self._change_sites(action, inputs)
+                if action == "rename":
+                    return await self._rename(str(inputs["rule"]), str(inputs["name"]))
         except Exception as exc:  # noqa: BLE001 - shown in the job, and on the page
             if action == "list":
                 self._error = _text(exc)
@@ -467,6 +522,9 @@ class NginxUiPlugin(Plugin):
                     if action in ("enable", "disable"):
                         await api_.turn(site.name, action == "enable")
                         said = f"{action}d"
+                    elif action == "maintenance":
+                        await api_.maintain(site.name)
+                        said = "in maintenance"
                     else:
                         said = await self._edit(api_, state, site, action, rule, part)
                 done += 1
@@ -488,10 +546,17 @@ class NginxUiPlugin(Plugin):
         files = state.files()
         text: str = now["config"]
         notes: list[str] = []
+        replaced: list[str] = []  # access lists
         if action == "protect":
-            if not any(r.server == site.server for r in state.of(rule)):
+            found = state.on(rule, site.server)
+            here = found.rule if found else None
+            if here is None:
                 raise ValueError(f"the rule {pages.title(rule)} is not on {site.server}")
-            new, notes = rules.protect(text, rule, files, part)
+            had = rules.parts(text, files)
+            new, notes = rules.protect(text, rule, files, part, here.kind)
+            for was, now_ in zip(had, rules.parts(new, files), strict=True):
+                if gone := [x for x in was.lists if x not in now_.lists]:
+                    replaced += [x for x in gone if x not in replaced]
         else:
             new = rules.unprotect(text, files, part)
         if new == text:
@@ -500,6 +565,10 @@ class NginxUiPlugin(Plugin):
             return "nothing to change"
         await api_.save_site(site.name, now, new)
         said = f"protected by {pages.title(rule)}" if action == "protect" else "rule taken away"
+        for slug in replaced:
+            name = state.lists.get(f"{site.server}/{slug}", slug)
+            differs = _difference(state, site.server, slug, rule)
+            said += f"; it replaces the access list {name}" + (f". {differs}" if differs else "")
         return "; ".join([said, *notes])
 
     # ------------------------------------------------------------------ panels
@@ -516,6 +585,8 @@ class NginxUiPlugin(Plugin):
         read = Button(action="list", label="Read again", icon="refresh", last=state.read_at)
         if panel_id == "overview":
             return pages.overview(state, self._error, read)
+        if panel_id == "access":
+            return pages.access_ring(state)
         if panel_id == "sites":
             return pages.sites(state, view, read)
         if panel_id == "rules":
@@ -533,6 +604,9 @@ class NginxUiPlugin(Plugin):
             return pages.rule_form(state, file)
         if rule is None:
             return PanelContent(blocks=[Text(text="There is no such rule.")])
+        if rule.kind == "networks":
+            text = "This rule has no users: it only looks at the network that visitors come from."
+            return PanelContent(blocks=[Text(text=text)])
         return await self._show_users(state, file, rule)
 
     async def _show_users(self, state: State, file: str, rule: Rule) -> PanelContent:
@@ -561,8 +635,16 @@ class NginxUiPlugin(Plugin):
             state = self._state()
             if state is None:
                 raise ValueError("The sites were not read yet.")
-            if action in ("protect", "unprotect", "enable", "disable"):
+            if action in _ON_SITES:
                 return await self._press_sites(state, panel_id, action, params)
+            if action == "rename":
+                old, new = _new_name(state, params.get("rule", ""), params.get("name", ""))
+                if params.get("confirmed") != "true":
+                    return ActionResult(message="", ask=_ask_rename(state, old, new))
+                job = await self.ctx.start_job("rename", inputs={"rule": old, "name": new})
+                return ActionResult(
+                    message=f"Renaming {pages.title(old)}…", job_id=job, href=pages.HOME
+                )
             async with self._lock:
                 if action in ("add_rule", "save_rule"):
                     return await self._save_rule(state, params)
@@ -618,14 +700,10 @@ class NginxUiPlugin(Plugin):
         if file and not there:
             raise ValueError("This rule is gone. Read the sites again.")
         name = file or rules.check_name(params.get("name", "").strip()) + ".conf"
-        realm = " ".join(params.get("realm", "").split())[:100]
-        if not realm or not realm.isprintable() or "$" in realm or realm == "off":
-            raise ValueError("Enter a title for the sign-in, without $.")
-        rule = Rule(
-            networks=rules.networks(params.get("networks", "")),
-            realm=realm,
-            file=rules.check_file(params.get("file", "")),
-        )
+        now = next((r.rule for r in state.of(file) if r.rule), None)
+        if file and now is None:
+            raise ValueError("This rule has other settings too: change it in Nginx UI.")
+        rule = _entered(now.kind if now else params.get("kind", "any"), params)
         servers = [
             s.name
             for s in state.servers
@@ -640,7 +718,8 @@ class NginxUiPlugin(Plugin):
             )
 
         async def save(api_: Api, _: str) -> None:
-            await api_.inside(rule.file)  # or its users could not be changed
+            if rule.file:
+                await api_.inside(rule.file)  # or its users could not be changed
             path = f"{rules.FOLDER}/{name}"
             old = await api_.read(path)
             if old and not file:
@@ -658,6 +737,58 @@ class NginxUiPlugin(Plugin):
             href=pages.rule_href(name),
             persistent=bool(note),
         )
+
+    async def _rename(self, rule: str, name: str) -> ActionResult:
+        """First the new file on every server, then the sites, and the old file last: whatever
+        fails, each site always has the one or the other. Trying again goes on from there."""
+        state = await self._read()
+        old, new = _new_name(state, rule, name)
+        servers = [r.server for r in state.of(old)]
+        path, to = f"{rules.FOLDER}/{old}", f"{rules.FOLDER}/{new}"
+        files: dict[str, File] = {}
+
+        async def add(api_: Api, server: str) -> None:
+            file, there = await api_.read(path), await api_.read(to)
+            if file is None:
+                raise ValueError("this rule is gone.")
+            if there and there.content != file.content:
+                raise ValueError(f"there is a snippet {new} already.")
+            files[server] = file
+            if not there:
+                await api_.write(to, file.content, None)
+
+        async def change(api_: Api, server: str) -> None:
+            for site in sites:
+                if site.server != server:
+                    continue
+                try:
+                    now = await api_.site(site.name)
+                    text = rules.rename(now["config"], old, new)
+                    if text != now["config"]:
+                        await api_.save_site(site.name, now, text)
+                except (ApiError, ConfError) as exc:
+                    raise ApiError(f"{_label(state, site)}: {exc}") from exc
+
+        async def drop(api_: Api, server: str) -> None:
+            if files[server].sync_node_ids:  # Nginx UI goes on copying it to where it did
+                await api_.write(to, files[server].content, files[server])
+            # Refused if anything else still includes it.
+            await api_.ask("DELETE", f"/snippets/{old}")
+
+        sites = state.users_of(old)
+        try:
+            await self._each(servers, add)
+            await self._each(servers, change)
+            try:
+                await self._each(servers, drop)
+            except ApiError as exc:
+                raise ApiError(
+                    f"The sites use {pages.title(new)} now, but {old} is still there. {exc}"
+                ) from exc
+        finally:
+            await self._read()
+        many = f" {len(sites)} sites follow." if len(sites) != 1 else " 1 site follows."
+        return ActionResult(message=f"{pages.title(old)} is now {pages.title(new)}.{many}")
 
     async def _delete_rule(self, state: State, file: str) -> ActionResult:
         if not state.of(file):
@@ -679,6 +810,8 @@ class NginxUiPlugin(Plugin):
         rule = next((r.rule for r in state.of(file) if r.rule), None)
         if rule is None:
             raise ValueError("This rule is gone. Read the sites again.")
+        if rule.kind == "networks":
+            raise ValueError("This rule has no users.")
         path = rules.check_file(rule.file)
         hash_ = ""
         if action == "set_user":
@@ -728,6 +861,53 @@ def _find(state: State, text: str) -> list[Site]:
     return list(found.values())
 
 
+def _entered(kind: str, params: dict[str, str]) -> Rule:
+    """The rule in the form. Raises ValueError."""
+    try:
+        rule = Rule.model_validate({"kind": kind})
+    except ValidationError as exc:
+        raise ValueError("Choose who gets in.") from exc
+
+    def given(name: str) -> str:
+        return params.get(pages.field_name(name, kind), "")
+
+    if kind != "password":
+        rule.networks = rules.networks(given("networks"))
+    if kind != "networks":
+        rule.realm = " ".join(given("realm").split())[:100]
+        if not rule.realm or not rule.realm.isprintable() or "$" in rule.realm:
+            raise ValueError("Enter a title for the sign-in, without $.")
+        if rule.realm == "off":
+            raise ValueError("The title of the sign-in cannot be off: that turns it off.")
+        rule.file = rules.check_file(given("file"))
+    return rule
+
+
+def _new_name(state: State, rule: str, name: str) -> tuple[str, str]:
+    """The old and the new file. Raises ValueError if the rule cannot have this name."""
+    old = _rule_file(state, rule)
+    new = rules.check_name(name.strip().removesuffix(".conf")) + ".conf"
+    if new.lower() == old.lower():
+        raise ValueError("Enter another name, that differs in more than capitals.")
+    if any(r.rule != o.rule for r in state.of(new) if (o := state.on(old, r.server))):
+        raise ValueError(f"There is a rule {pages.title(new)} already.")
+    if made := next((s for s in state.users_of(old) if s.made_by), None):
+        raise ValueError(f"{made.made_by} makes {_label(state, made)}, so it cannot follow.")
+    return old, new
+
+
+def _ask_rename(state: State, old: str, new: str) -> Question:
+    before, after = pages.title(old), pages.title(new)
+    return Question(
+        text=f"Rename {before} to {after}?",
+        columns=("Site", "Rule"),
+        changes=[
+            Change(name=_label(state, s), before=before, after=after) for s in state.users_of(old)
+        ][:200],
+        note="Workflows that name this rule do not follow: change them after this.",
+    )
+
+
 def _rule_file(state: State, name: str) -> str:
     file = name.strip().removesuffix(".conf") + ".conf"
     if not any(r.rule for r in state.of(file)):
@@ -735,11 +915,37 @@ def _rule_file(state: State, name: str) -> str:
     return file
 
 
+def _difference(state: State, server: str, slug: str, rule: str) -> str:
+    """How an access list and the rule that takes its place differ. Empty if they do not."""
+    name, title = state.lists.get(f"{server}/{slug}", slug), pages.title(rule)
+    old, found = state.access.get(f"{server}/{slug}"), state.on(rule, server)
+    if old is None or found is None or found.rule is None:
+        return (
+            f"Warning: {name} could not be compared with {title}. It has more than networks that "
+            "get in, or was not read yet."
+        )
+
+    def some(nets: list[str]) -> str:
+        return ", ".join(nets[:10]) + (f" and {len(nets) - 10} more" if len(nets) > 10 else "")
+
+    said = []
+    if lost := rules.only_in(old, found.rule):
+        said.append(f"{some(lost)} no longer gets in")
+    if new := rules.only_in(found.rule, old):
+        said.append(f"{some(new)} now gets in too")
+    return f"Warning: {name} and {title} differ: {'; '.join(said)}." if said else ""
+
+
 def _question(state: State, action: str, sites: list[Site], rule: str, part: str) -> Question:
     if action == "disable":
         names = ", ".join(_label(state, s) for s in sites)[:500]
         return Question(text=f"Disable {names}? Visitors no longer reach it.")
+    if action == "maintenance":
+        names = ", ".join(_label(state, s) for s in sites)[:500]
+        text = f"Put {names} in maintenance? Visitors see the maintenance page of Nginx UI until "
+        return Question(text=text + "you enable it again.")
     changes, note = [], ""
+    warnings: list[str] = []
     for site in sites:
         for p in site.parts:
             if part:
@@ -751,8 +957,21 @@ def _question(state: State, action: str, sites: list[Site], rule: str, part: str
             after = pages.title(rule) if rule else "No rule"
             if action == "protect" and p.redirect and not part:
                 after = "Left alone: it only sends visitors on"
-            elif action == "protect" and (p.own or p.password or p.lists):
+            elif action == "protect" and (p.own or p.password):
                 after = "Left alone: it has access rules of its own"
+            elif action == "protect" and p.lists:
+                shown = [state.lists.get(f"{site.server}/{x}", x) for x in p.lists]
+                before = f"Access list {', '.join(shown)}"
+                found = state.on(rule, site.server)
+                if found and found.rule and found.rule.kind == "networks":
+                    for x in p.lists:
+                        said = _difference(state, site.server, x, rule)
+                        if said and state.several:
+                            said = f"{site.server}: {said}"
+                        if said and said not in warnings:
+                            warnings.append(said)
+                else:
+                    after = "Left alone: only a rule of only networks replaces an access list"
             if before != after:
                 name = p.name if "." not in p.at else f"location {p.name}"
                 changes.append(
@@ -761,7 +980,7 @@ def _question(state: State, action: str, sites: list[Site], rule: str, part: str
     if action == "unprotect":
         note = "Without another limit, everyone who can reach them gets in."
     elif any(
-        p.own or p.password or p.no_password or (p.everyone and not p.acme)
+        p.own or p.password or p.lists or ((p.no_password or p.everyone) and not p.acme)
         for s in sites
         for p in s.parts
         if "." in p.at
@@ -775,6 +994,9 @@ def _question(state: State, action: str, sites: list[Site], rule: str, part: str
     )
     if not changes:
         text += " There is nothing to change."
+    text = " ".join([text, *warnings[:5]])
+    if len(warnings) > 5:
+        text += f" {len(warnings) - 5} more access lists differ."
     return Question(text=text, columns=("Server", "Rule"), changes=changes[:200], note=note)
 
 

@@ -125,6 +125,9 @@ def test_a_form_has_more_buttons_or_is_sent_at_once() -> None:
 
 
 def test_a_second_line_can_open() -> None:
+    assert Cell(text="Public", mark="globe").mark == "globe"
+    with pytest.raises(ValueError):
+        Cell(text="Public", mark="globe", status=HealthStatus.OK)
     assert Cell(text="web", below="A long finding", below_wraps=True).below_wraps
     for bad in ({"below_wraps": True}, {"below": "a", "below_more": "b", "below_wraps": True}):
         with pytest.raises(ValidationError, match="below_wraps"):

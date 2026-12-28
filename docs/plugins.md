@@ -836,7 +836,7 @@ those that go in a column beside it.
 | `Divider` | A line across the panel between its parts, such as a status and a form, which then need no panels of their own. Since plugin API 7.17 |
 | `Group` | A titled box around parts that belong together, as on the pages of Settings: `title`, `hint` (what it is for) and `blocks`, of `Text`, `Stats`, `Buttons`, `Form` and `Divider`. For a panel with settings on more than one subject, each with a form of its own. Since plugin API 8.5 |
 | `Diagram` | Boxes joined by arrows, laid out left to right. Each column of boxes is as wide as its longest label, up to about 50 characters |
-| `Buttons` | Buttons that call `panel_action()`, with an optional question first. `icon` shows an icon in place of the label, `last` adds a time to the tooltip; `icon="bug"` (since plugin API 7.17) is for a scan for vulnerabilities. With `icon="power"` and `on=True` or `False` it is a green or gray power button. `disabled=True` shows one that cannot be pressed: say why in its label. `status` makes one that is on orange with a "!" if it is a warning, and `note` says more in its tooltip |
+| `Buttons` | Buttons that call `panel_action()`, with an optional question first. `icon` shows an icon in place of the label, `last` adds a time to the tooltip; `icon="bug"` (since plugin API 7.17) is for a scan for vulnerabilities, and `shield` and `barrier` (since 8.13) are for protection and maintenance. With `icon="power"` and `on=True` or `False` it is a green or gray power button. `disabled=True` shows one that cannot be pressed: say why in its label. `status` makes one that is on orange with a "!" if it is a warning, and `note` says more in its tooltip |
 | `Filters` | Fields that choose what the panel shows, see below. With `buttons=True`, `BOOL` fields are buttons that are on or off |
 | `Form` | Fields with a button. `panel_action()` gets the values in `params`, as text (`"true"` or `"false"` for `BOOL`). `BOOL` fields at the end are next to the button. Since plugin API 7.17: `more=[...]` adds up to three buttons that send the same fields, and `instant=True` sends the form as soon as a field changes, with no button shown, for a choice that is saved at once. Since 7.22, `inline=True` puts the button beside one short field, such as a name and Update, in place of below it. A `Button` with `outline=True` is outlined in the theme colour, the second choice next to a `primary` one |
 
@@ -968,6 +968,10 @@ column of a host that an action is working on (`Cell(text="Installing updates", 
 `list`, for something about layout that is not urgent. With an
 `href`, the symbol is the link, in the colour of links if it has no status.
 
+**A symbol before the text:** `Cell(text="Public", mark="globe")` (since plugin API 8.13) shows the symbol in the theme
+colour and then the text. Use it for something to notice that is neither good nor bad, and a `status` for what is. The
+symbols are the same, and `globe` is new.
+
 **A link that opens a window:** with `window=True`, a link to another site opens in a window of its own, and not in a
 tab, such as `Cell(text="Open the console", symbol="console", href="https://...", window=True)`. If the browser blocks
 that, it opens in a tab.
@@ -981,6 +985,8 @@ with any number of links, each with a pill before it if you want. The first thre
 as a port; `shown=1` shows that many and then "N more", in place of as many as fit on two lines; and `tooltip` is shown
 on hover, such as all of them. Since 7.20, `fit=True` shows them all on one line while the table fits in its panel; if
 it would be wider, as many as fit on that line (at least `shown`, or one) and "N more", for the longest lists first.
+Since 8.13, `Link(text="shop.example.com", open="https://shop.example.com")` has a button after its text that opens that
+in a window of its own.
 
 **Forms that follow a choice:** in a `Form`, fields can use `when` as in an OS type: they are only there, and only sent,
 for that choice of an earlier `SELECT` field. `placeholders={"type": {"A": "192.0.2.10", "TXT": "Any text"}}` changes the

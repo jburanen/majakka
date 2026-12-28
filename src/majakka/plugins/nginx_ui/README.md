@@ -26,20 +26,35 @@ schedule in the settings.
 | Panel | What it does |
 |---|---|
 | Nginx UI | How many sites there are, are enabled, have a rule and are public |
-| Sites | Each site, who gets in, and what decides it. Protect sites, take rules away, turn sites on or off |
+| Sites by Access | A ring of all sites, also those that are off. Each counts once: as public if anyone gets in to a server of it, or else by its rule, access list or password file. Click a part to see only those sites |
+| Sites | Each site, who gets in, and what decides it. Protect sites, take rules away, turn sites on or off, or put them in maintenance |
 | Rules | Each rule, its networks, its password file, and the sites that use it |
 | Servers and locations (page of a site) | The same for each part of a site. Choose a rule for one of them |
-| Networks (page of a rule) | The networks, the password file and the title of the sign-in |
+| Who gets in (page of a rule) | The networks, the password file and the title of the sign-in. Rename the rule |
 | Users (page of a rule) | Who can sign in. Add users, set passwords, and remove users |
 
 - **Public** means that a server of an enabled site listens to others than its own machine, and has no rule, access list,
   password or `allow` and `deny` of its own. Servers that only send visitors on do not count. Majakka does not know of a
   firewall in front of nginx, or of limits in `nginx.conf` or in files that a site includes with `*`.
+- The button next to a name opens the site in a new window, at the port that nginx listens on, with https if it can. There is
+  none for patterns such as `*.example.com`, and for sites that are off or that only their own machine reaches. If a container
+  publishes another port, the address is wrong.
+- **Maintenance** shows visitors the maintenance page of Nginx UI in place of the site. Also a site that was off is then on,
+  with that page. Enable the site to end it.
 - Majakka does not change sites that an ingress of Nginx UI makes.
 
 ## Rules
 
-A rule is a snippet of Nginx UI, such as `snippets/internal-or-auth.conf`:
+There are three types. Choose one when you add the rule: it cannot be changed later.
+
+| Who gets in | Networks | Password |
+|---|---|---|
+| Networks or password | Get in without one | Everyone else signs in |
+| Only networks | Everyone else is refused | None |
+| Only password | Any | Everyone signs in |
+
+A rule is a snippet of Nginx UI, such as `snippets/internal-or-auth.conf` of the first type. The second has only the lines
+with `allow` and `deny`, and the third only those with `auth_basic`:
 
 ```nginx
 satisfy any;
@@ -52,12 +67,18 @@ auth_basic           "Restricted";
 auth_basic_user_file /etc/nginx/.htpasswd;
 ```
 
-- Snippets like this that are there already are rules too. One with other settings is listed, but only changed in Nginx UI.
+- Snippets like these that are there already are rules too. One with `satisfy any` and other settings is listed, but only
+  changed in Nginx UI.
 - A change adds, replaces or removes only the lines that differ. Nginx UI tests each change with nginx, and puts the old file
   back if nginx refuses it.
 - **Protecting a site** adds `include snippets/<rule>.conf;` to each of its servers, but not to those that only send visitors
-  on, and `allow all;` to locations for `/.well-known/acme-challenge`, so that Let's Encrypt can still renew certificates.
+  on, and `allow all;` (or `auth_basic off;`, if the rule only has a password) to locations for `/.well-known/acme-challenge`, so that Let's Encrypt can still renew certificates.
   Servers with access rules of their own are left alone.
+- **Renaming a rule** makes the new snippet, changes the sites that use it, and then deletes the old one, so sites are never
+  without it. Workflows that name the rule do not follow. Access Gate does not either: it only knows its own name.
+- **Access lists of Nginx UI**: a rule of only networks takes the place of the one that a server has, and first says which
+  networks get in with only one of them. The list itself stays in Nginx UI. The other types of rule leave a server with an
+  access list alone, and locations keep theirs.
 - **Locations can differ**: one with `allow`, `deny` or `auth_basic` of its own does not follow its server. The page of the
   site shows which do.
 - A `return` or `rewrite` in a server answers before nginx looks at the rule.
@@ -91,7 +112,8 @@ They run as jobs, and all can be steps in workflows.
 | `nginx-ui.list` | Read the sites, rules and access lists |
 | `nginx-ui.protect` | Protect sites with a rule, or one server or location |
 | `nginx-ui.unprotect` | Take rules away from sites |
-| `nginx-ui.enable`, `nginx-ui.disable` | Turn sites on or off |
+| `nginx-ui.enable`, `nginx-ui.disable` | Turn sites on or off. Both end maintenance |
+| `nginx-ui.maintenance` | Put sites in maintenance |
 
 A site is named by its name, for all servers, or as `node/name`. Nginx UI itself is `main`.
 

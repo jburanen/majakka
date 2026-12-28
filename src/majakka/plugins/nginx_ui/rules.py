@@ -1,4 +1,4 @@
-"""Rules: networks that get in without a password, while everyone else signs in ("satisfy any").
+"""Rules: who gets in. Some networks, users with a password, or either of them ("satisfy any").
 
 Each is a snippet in the folder of nginx, as the plugin Access Gate for Nginx UI makes it, and sites
 include it. Changes add, replace or remove single lines: the rest of a file stays as it is.
@@ -9,21 +9,37 @@ from __future__ import annotations
 import ipaddress
 import re
 from collections.abc import Iterable, Iterator
+from typing import Literal
 
 from pydantic import BaseModel
 
 from .conf import ConfError, Directive, parse, servers, word
 
 FOLDER = "snippets"
+ANY_NAME = "(any name)"  # of a server without one
 ACME = "/.well-known/acme-challenge"
 MARK = "access-gate:acme"  # as Access Gate writes it, so that each can remove what the other added
+# What Nginx UI writes above its own "allow all" for Let's Encrypt, in sites with an access list.
+MARK_UI = "# nginx-ui: keep the ACME challenge reachable"
 _OWN = {"satisfy", "allow", "deny", "auth_basic", "auth_basic_user_file", "auth_request"}
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,59}", re.ASCII)
 _FILE = re.compile(r"[\w./@+-]{1,300}", re.ASCII)
 _LIST = re.compile(r"(?:.*/)?nginx-ui/access/([A-Za-z0-9._-]+)\.conf")
+LISTS = "nginx-ui/access"  # the folder of access lists
 _REDIRECTS = {"301", "302", "303", "307", "308"}
 _DOCKER = ipaddress.ip_network("172.16.0.0/12")
-HEAD = "# Listed networks get in without a password, everyone else must sign in."
+Kind = Literal["any", "networks", "password"]
+HEADS: dict[Kind, str] = {
+    "any": "# Listed networks get in without a password, everyone else must sign in.",
+    "networks": "# Only listed networks get in.",
+    "password": "# Everyone must sign in.",
+}
+# The settings of each kind, all of them and no others.
+_HAS: dict[Kind, set[str]] = {
+    "any": {"satisfy", "deny", "allow", "auth_basic", "auth_basic_user_file"},
+    "networks": {"deny", "allow"},
+    "password": {"auth_basic", "auth_basic_user_file"},
+}
 _GATE_HEAD = "# Managed by the Access Gate plugin for Nginx UI; edits here are overwritten."
 
 
@@ -34,8 +50,9 @@ class Network(BaseModel):
 
 
 class Rule(BaseModel):
-    networks: list[Network] = []
-    realm: str = "Restricted"
+    kind: Kind = "any"
+    networks: list[Network] = []  # not for "password"
+    realm: str = "Restricted"  # this and the file: not for "networks"
     file: str = ""  # with the users
 
     @property
@@ -80,11 +97,11 @@ def networks(text: str) -> list[Network]:
                     f"{one[:60]!r} is not an address or range, such as 192.0.2.0/24."
                 ) from exc
             if net.prefixlen == 0:
-                raise ValueError(f"{one} is everyone: nobody would need a password.")
-            said = str(net.network_address) if net.prefixlen == net.max_prefixlen else str(net)
+                raise ValueError(f"{one} is everyone: that keeps nobody out.")
+            said = _short(net)
             found.setdefault(said, Network(value=said, note=note))
     if not found:
-        raise ValueError("Enter at least one network that gets in without a password.")
+        raise ValueError("Enter at least one network that gets in.")
     return list(found.values())
 
 
@@ -118,16 +135,19 @@ def read_rule(text: str) -> Rule | None:
     for d in found:
         by.setdefault(d.name, []).append(d)
     once = {"satisfy": ["any"], "deny": ["all"]}
-    if by.keys() != {"satisfy", "deny", "allow", "auth_basic", "auth_basic_user_file"}:
+    kind = next((k for k, names in _HAS.items() if by.keys() == names), None)
+    if kind is None:
         return None
     if any(len(v) != 1 for k, v in by.items() if k != "allow") or any(d.body >= 0 for d in found):
         return None
-    if any(by[k][0].args != v for k, v in once.items()):
+    if any(k in by and by[k][0].args != v for k, v in once.items()):
         return None
-    if any(len(d.args) != 1 for d in found) or by["auth_basic"][0].args == ["off"]:
+    if any(len(d.args) != 1 for d in found):
         return None
-    allowed = by["allow"]
-    if max(d.start for d in allowed) > by["deny"][0].start:
+    if kind != "networks" and by["auth_basic"][0].args == ["off"]:
+        return None
+    allowed = by.get("allow", [])
+    if allowed and max(d.start for d in allowed) > by["deny"][0].start:
         return None
     for d in allowed:
         try:
@@ -135,7 +155,12 @@ def read_rule(text: str) -> Rule | None:
                 return None
         except ValueError:  # "all" lets everyone in, and "unix:" is not for this form
             return None
+    if kind == "networks":
+        return Rule(
+            kind=kind, networks=[Network(value=d.args[0], note=_note(text, d)) for d in allowed]
+        )
     return Rule(
+        kind=kind,
         networks=[Network(value=d.args[0], note=_note(text, d)) for d in allowed],
         realm=by["auth_basic"][0].args[0],
         file=by["auth_basic_user_file"][0].args[0],
@@ -146,10 +171,39 @@ def _allow(n: Network) -> str:
     return f"allow {n.value};" + (f"  # {n.note}" if n.note else "")
 
 
+def _nets(rule: Rule) -> list[ipaddress.IPv4Network | ipaddress.IPv6Network]:
+    all_ = [ipaddress.ip_network(n.value, strict=False) for n in rule.networks]
+    four = [n for n in all_ if isinstance(n, ipaddress.IPv4Network)]
+    six = [n for n in all_ if isinstance(n, ipaddress.IPv6Network)]
+    return [*ipaddress.collapse_addresses(four), *ipaddress.collapse_addresses(six)]
+
+
+def only_in(one: Rule, other: Rule) -> list[str]:
+    """The networks that the first lets in and the second does not, or not all of it."""
+    covers = _nets(other)
+
+    def covered(n: ipaddress.IPv4Network | ipaddress.IPv6Network) -> bool:
+        return any(
+            n.version == m.version and n.network_address in m and n.prefixlen >= m.prefixlen
+            for m in covers
+        )
+
+    return [_short(n) for n in _nets(one) if not covered(n)]
+
+
+def _short(net: ipaddress.IPv4Network | ipaddress.IPv6Network) -> str:
+    return str(net.network_address) if net.prefixlen == net.max_prefixlen else str(net)
+
+
 def new_rule(rule: Rule) -> str:
-    lines = [HEAD, "satisfy any;", "", *map(_allow, rule.networks), "deny  all;", ""]
-    lines += [f"auth_basic           {word(rule.realm)};"]
-    lines += [f"auth_basic_user_file {word(rule.file)};", ""]
+    lines = [HEADS[rule.kind]]
+    if rule.kind == "any":
+        lines += ["satisfy any;", ""]
+    if rule.kind != "password":
+        lines += [*map(_allow, rule.networks), "deny  all;", ""]
+    if rule.kind != "networks":
+        lines += [f"auth_basic           {word(rule.realm)};"]
+        lines += [f"auth_basic_user_file {word(rule.file)};", ""]
     return "\n".join(lines)
 
 
@@ -158,6 +212,8 @@ def change_rule(text: str, rule: Rule) -> str:
     old = read_rule(text)
     if old is None:
         raise ValueError("This snippet has other settings too: change it in Nginx UI.")
+    if old.kind != rule.kind:
+        raise ValueError("This snippet is a rule of another type. Reload the page.")
     found = parse(text)
     allowed = [d for d in found if d.name == "allow"]
     wanted = {_same(n.value): n for n in rule.networks}
@@ -169,14 +225,12 @@ def change_rule(text: str, rule: Rule) -> str:
         elif new.note != was.note:
             end = text.find("\n", d.end)
             edits.append((d.start, len(text) if end < 0 else end, _allow(new)))
-    deny = next(d for d in found if d.name == "deny")
     if wanted:
+        deny = next(d for d in found if d.name == "deny")
         added = "".join(f"{_allow(n)}\n" for n in wanted.values())
         edits.append((deny.start, deny.start, added))
     for name, value in (("auth_basic", rule.realm), ("auth_basic_user_file", rule.file)):
-        d = next(d for d in found if d.name == name)
-        if d.args != [value]:
-            edits.append((*d.spans[0], word(value)))
+        edits += [(*d.spans[0], word(value)) for d in found if d.name == name and d.args != [value]]
     text = _splice(text, edits)
     if text.startswith(_GATE_HEAD):  # not true any more
         text = text.removeprefix(_GATE_HEAD).lstrip("\r\n")
@@ -234,6 +288,7 @@ class Part(BaseModel):
     lists: list[str] = []  # access lists of Nginx UI
     own: bool = False  # allow, deny and the like in the site itself
     password: bool = False  # auth_basic in the site itself
+    password_file: str = ""  # with the users of that
     includes: list[str] = []  # other files, which may ask for a password too
     redirect: bool = False  # it only sends visitors on
     local: bool = False  # only this machine reaches it
@@ -276,6 +331,8 @@ def _part(d: Directive, at: str, files: list[str]) -> Part:
                 part.includes.append(path)
         elif x.name in ("auth_basic", "auth_basic_user_file"):
             part.password |= x.name == "auth_basic" and x.args != ["off"]
+            if x.name == "auth_basic_user_file" and x.args:
+                part.password_file = x.args[0]
             part.no_password |= x.name == "auth_basic" and x.args == ["off"]
         elif x.name == "allow" and x.args == ["all"]:
             part.everyone = True
@@ -300,7 +357,7 @@ def parts(text: str, files: list[str]) -> list[Part]:
 
     for i, d in enumerate(servers(parse(text))):
         part = _part(d, str(i), files)
-        part.name = " ".join(a for x in d.all("server_name") for a in x.args) or "(any name)"
+        part.name = " ".join(a for x in d.all("server_name") for a in x.args) or ANY_NAME
         listens = [x.args[0] for x in d.all("listen") if x.args]
         part.listen = ", ".join(" ".join(x.args) for x in d.all("listen")) or "80"
         part.local = bool(listens) and all(map(_is_local, listens))
@@ -324,23 +381,42 @@ def _find(text: str, at: str) -> Directive:
 
 
 # ------------------------------------------------------------------ protecting
-def protect(text: str, rule: str, files: list[str], at: str = "") -> tuple[str, list[str]]:
+def _for_acme(d: Directive) -> str:
+    """What this line lets Let's Encrypt past, if it could be one that protect() adds."""
+    line = f"{d.name} {' '.join(d.args)};"
+    return line if line in ("allow all;", "auth_basic off;") else ""
+
+
+def _marked_by_ui(text: str, d: Directive) -> tuple[int, int] | None:
+    """Where the "allow all" of Nginx UI for Let's Encrypt is, with the line above it."""
+    start, end = _line(text, d)
+    above = text.rfind("\n", 0, max(start - 1, 0)) + 1
+    if d.name == "allow" and d.args == ["all"] and text[above:start].strip() == MARK_UI:
+        return above, end
+    return None
+
+
+def protect(
+    text: str, rule: str, files: list[str], at: str = "", kind: Kind = "any"
+) -> tuple[str, list[str]]:
     """The site with this rule in one server or location, or in all servers that do more than send
-    visitors on. Also what could not be done, and why."""
+    visitors on. Also what could not be done, and why. A rule of only networks takes the place of
+    access lists, as it does the same."""
     all_ = parts(text, files)
     chosen = [p for p in all_ if (p.at == at if at else "." not in p.at and not p.redirect)]
     if at and not chosen:
         raise ValueError("This is no longer there. Reload the page.")
     edits, notes = [], []
     for part in chosen:
-        if part.rule == rule:
+        replaces = bool(part.lists) and kind == "networks"
+        if part.rule == rule and not replaces:
             continue
         block = _find(text, part.at)
-        if any(d.name in _OWN for d in block.block) or part.lists:
+        if any(d.name in _OWN for d in block.block) or (part.lists and not replaces):
             notes.append(f"{part.name}: left alone, it has access rules of its own")
             continue
         line = f"include {FOLDER}/{rule};"
-        if old := [d for d in block.block if rule_of(d, files)]:
+        if old := [d for d in block.block if rule_of(d, files) or _LIST.fullmatch(_included(d))]:
             edits.append((old[0].start, old[0].end, line))
             edits += [(*_line(text, d), "") for d in old[1:]]
         else:
@@ -351,12 +427,23 @@ def protect(text: str, rule: str, files: list[str], at: str = "") -> tuple[str, 
             edits.append(_after(text, names[-1].end if names else block.body, pad, line))
         if "." in part.at:
             continue
+        # Let's Encrypt cannot sign in, and visits from addresses that nobody knows before.
+        open_ = "auth_basic off;" if kind == "password" else "allow all;"
         for d in _walk(block.block):
-            # Let's Encrypt cannot sign in.
             if d.name == "location" and d.body >= 0 and ACME in " ".join(d.args):
-                if not any(x.name in _OWN or rule_of(x, files) for x in d.block):
+                ours = [x for x in d.block if _for_acme(x) and MARK in _note(text, x)]
+                theirs = [s for x in d.block if replaces and (s := _marked_by_ui(text, x))]
+                rest = [x for x in d.block if x not in ours and not _marked_by_ui(text, x)]
+                if not theirs:
+                    rest = [x for x in d.block if x not in ours]
+                if any(x.name in _OWN or rule_of(x, files) for x in rest):
+                    continue
+                edits += [(*span, "") for span in theirs]
+                # Those of a rule of another type that this one replaces.
+                edits += [(*_line(text, x), "") for x in ours if _for_acme(x) != open_]
+                if not any(_for_acme(x) == open_ for x in ours):
                     pad = _indent(text, d.start) + "    "
-                    edits.append(_after(text, d.body, pad, f"allow all; # {MARK}"))
+                    edits.append(_after(text, d.body, pad, f"{open_} # {MARK}"))
     return _splice(text, edits), notes
 
 
@@ -371,16 +458,28 @@ def unprotect(text: str, files: list[str], at: str = "") -> str:
         if "." in at:
             continue
         for d in _walk(block.block):
-            if d.name == "allow" and d.args == ["all"] and MARK in _note(text, d):
+            if _for_acme(d) and MARK in _note(text, d):
                 edits.append((*_line(text, d), ""))
     return _splice(text, edits)
 
 
-def asks_password(text: str) -> bool:
-    """Whether a file that a site includes turns on a password."""
+def rename(text: str, old: str, new: str) -> str:
+    """A site that includes the file ``new`` in place of ``old``, with the path as it was."""
+    edits = [
+        (*d.spans[0], word(d.args[0][: -len(old)] + new))
+        for d in _walk(parse(text))
+        if rule_of(d, [old])
+    ]
+    return _splice(text, edits)
+
+
+def password_file(text: str) -> str | None:
+    """Of a file that a site includes, and that turns on a password. Empty if it does not say
+    which, and None if it asks for no password."""
     try:
-        return any(
-            d.name == "auth_basic" and d.args not in ([], ["off"]) for d in _walk(parse(text))
-        )
+        found = list(_walk(parse(text)))
     except ConfError:
-        return False
+        return None
+    if not any(d.name == "auth_basic" and d.args not in ([], ["off"]) for d in found):
+        return None
+    return next((d.args[0] for d in found if d.name == "auth_basic_user_file" and d.args), "")

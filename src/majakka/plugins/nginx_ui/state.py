@@ -25,7 +25,9 @@ class Site(BaseModel):
     name: str
     status: str = ""  # enabled, disabled or maintenance
     parts: list[Part] = []
-    passwords: list[str] = []  # of its includes: those that ask for a password
+    # Of its includes, and its rules that let nobody in without one: those that ask for a password.
+    passwords: list[str] = []
+    files: list[str] = []  # the password files of the site and its includes, not of rules
     made_by: str = ""  # an ingress, which would undo changes
     problem: str = ""
 
@@ -45,7 +47,7 @@ class Site(BaseModel):
 
     def asks(self, part: Part) -> bool:
         """For a password, in the site or a file that it includes."""
-        return part.password or any(i in self.passwords for i in part.includes)
+        return part.password or any(i in self.passwords for i in (part.rule, *part.includes))
 
     def open_servers(self) -> list[Part]:
         """Those that anyone who reaches them gets into."""
@@ -78,9 +80,14 @@ class State(BaseModel):
     sites: list[Site] = []
     rules: list[Found] = []
     lists: dict[str, str] = {}  # names of access lists, by "<server>/<slug>"
+    # Those that sites use, as a rule. None: more than networks that get in, or not readable.
+    access: dict[str, Rule | None] = {}
 
     def site(self, key: str) -> Site | None:
         return next((s for s in self.sites if s.key == key), None)
+
+    def on(self, file: str, server: str) -> Found | None:
+        return next((r for r in self.rules if r.file == file and r.server == server), None)
 
     def files(self) -> list[str]:
         return sorted({r.file for r in self.rules})
@@ -103,4 +110,4 @@ class State(BaseModel):
 def _bare(rule: Rule | None) -> tuple[object, ...] | None:
     if rule is None:
         return None
-    return sorted(n.value for n in rule.networks), rule.realm, rule.file
+    return rule.kind, sorted(n.value for n in rule.networks), rule.realm, rule.file

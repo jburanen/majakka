@@ -172,6 +172,10 @@ class Api:
     async def turn(self, name: str, on: bool) -> None:
         await self.ask("POST", f"/sites/{quote(name, safe='')}/{'enable' if on else 'disable'}")
 
+    async def maintain(self, name: str) -> None:
+        """Nginx UI answers visitors with its maintenance page. enable and disable end it."""
+        await self.ask("POST", f"/sites/{quote(name, safe='')}/maintenance", {})
+
 
 def _problem(method: str, status: int, said: str) -> str:
     said = " ".join(said.split())[:600]
