@@ -1,7 +1,7 @@
 # Nginx UI
 
-Shows the sites of [Nginx UI](https://nginxui.com/) and who gets in to each, and protects them with rules: some networks get
-in without a password, and everyone else signs in. It works for Nginx UI itself and for the nodes of its cluster.
+Shows the sites and certificates of [Nginx UI](https://nginxui.com/) and who gets in to each site, adds sites with their
+certificate, and protects them with rules: some networks get in without a password, and everyone else signs in. It works for Nginx UI itself and for the nodes of its cluster.
 
 It is another plugin than **Nginx**, which works on hosts over SSH, without Nginx UI. Use one of them for each nginx.
 
@@ -25,12 +25,14 @@ schedule in the settings.
 
 | Panel | What it does |
 |---|---|
-| Nginx UI | How many sites there are, are enabled, have a rule and are public |
+| Nginx UI | How many sites there are, are enabled, have a rule and are public, and how many certificates there are and end soon |
 | Sites by Access | A ring of all sites, also those that are off. Each counts once: as public if anyone gets in to a server of it, or else by its rule, access list or password file. Click a part to see only those sites |
 | Sites by Type | A ring of all sites, by what visitors get: another server (reverse proxy), an app (FastCGI, uWSGI or SCGI), files on the server of nginx, or a redirect. A site with several counts as the first of these |
 | Sites | Each site, who gets in, and what decides it. Protect sites, take rules away, turn sites on or off, or put them in maintenance |
+| Certificates | Each certificate, when it ends, the sites that use it and who renews it. Add and delete them |
 | Rules | Each rule, its networks, its password file, and the sites that use it |
-| Servers and locations (page of a site) | The same for each part of a site. Choose a rule for one of them |
+| Servers and locations (page of a site) | The same for each part of a site. Choose a rule for one of them. Set the certificate of the site, or turn on HTTPS |
+| Certificate (its page) | The names it is for and what uses it. Replace or rename one of your own |
 | Who gets in (page of a rule) | The networks, the password file and the title of the sign-in. Rename the rule |
 | Users (page of a rule) | Who can sign in. Add users, set passwords, and remove users |
 
@@ -43,6 +45,41 @@ schedule in the settings.
 - **Maintenance** shows visitors the maintenance page of Nginx UI in place of the site. Also a site that was off is then on,
   with that page. Enable the site to end it.
 - Majakka does not change sites that an ingress of Nginx UI makes.
+
+## Adding a site
+
+**Add a site**, above the table of sites, has three steps. Nothing is made before the end of the last one.
+
+1. **Site**: the names that visitors use, and what they get: another server or container, files, or a redirect.
+2. **Access and options**: a rule or everyone, the largest upload, WebSockets and the like.
+3. **HTTPS**: a certificate that is there and is for all names of the site, one that you upload, a new one from Let's Encrypt,
+   or none.
+
+A job then makes the site and turns it on. Its page shows how that went.
+
+- **Let's Encrypt with a DNS record** uses the access to a DNS that is set up in Nginx UI. The certificate comes first, so the
+  site has HTTPS from the start. It is the only way for names with a `*`.
+- **Let's Encrypt on port 80** has to reach the site from the internet, so the site first gets only HTTP, already with its rule.
+  Without a certificate it stays that way: correct the problem, and turn on HTTPS on its page.
+- For names such as `app.example.lan` there is no Let's Encrypt: use a certificate of your own.
+- If nginx refuses the site, it is deleted again, and the page has a way back to the filled-in form. After a certificate with
+  a DNS record, it stays, but off: deleting it would drop the certificate too.
+- For a site that is there, a server with a certificate gets the new one in its place. If there is none, each server on port 80
+  gets a copy for HTTPS on port 443. Sites on other ports, or with several certificates, are changed in Nginx UI.
+
+## Certificates
+
+- A triangle marks those that **no site** uses, also none that is off, and no stream. Older versions of Nginx UI do not say what
+  uses a certificate: then it says "Not known", and they cannot be deleted here.
+- Nginx UI renews those of Let's Encrypt. Majakka warns if that failed. Your own have a warning from 30 days before the end.
+- **Your own**, such as a wildcard for the lab: choose its files, in any order and as PEM, DER or PKCS #12 (.pfx), with the
+  certificates of the authority that signed it. Majakka checks that the key belongs to it and that it did not end, and puts
+  them in the order that nginx needs, in `ssl/<name>` in the folder of nginx.
+- **Replacing** one writes the new one to the same files and reloads nginx, so sites need no change. With several servers, it can
+  replace those with the same name on each. It asks first if the new one is not for a name that a site has.
+- **Deleting** one only takes it out of Nginx UI. Its files stay on the server.
+- Majakka sends the private key to Nginx UI and does not keep it: not in jobs, logs or the cache. A password on it is
+  taken away, as nginx could not start with it.
 
 ## Rules
 
@@ -106,7 +143,7 @@ first: that would open the sites.
 
 ## Actions
 
-They run as jobs, and all can be steps in workflows.
+They run as jobs. All but the last two can be steps in workflows.
 
 | Action | What it does |
 |---|---|
@@ -115,14 +152,12 @@ They run as jobs, and all can be steps in workflows.
 | `nginx-ui.unprotect` | Take rules away from sites |
 | `nginx-ui.enable`, `nginx-ui.disable` | Turn sites on or off. Both end maintenance |
 | `nginx-ui.maintenance` | Put sites in maintenance |
+| `nginx-ui.add_site` | Add a site, from the page for it |
+| `nginx-ui.secure` | Set the certificate of a site, or turn on HTTPS |
 
 A site is named by its name, for all servers, or as `node/name`. Nginx UI itself is `main`.
 
 ## What it keeps
 
-The last state it read, in the cache: names of sites, servers and locations, and the rules. Not the text of
+The last state it read, in the cache: names of sites, servers and locations, the rules, and the names and dates of certificates. Not the text of
 configurations. The access token is in the encrypted settings of the plugin.
-
-## Not there yet
-
-Adding and editing sites, and certificates.

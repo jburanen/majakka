@@ -10,14 +10,15 @@ see rules.py, so both can be used side by side.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from typing import Any
+from urllib.parse import urlencode
 
 from pydantic import ValidationError
 
-from majakka.core.models import Host
+from majakka.core.models import HealthStatus, Host
 from majakka.core.plugins import (
     ActionResult,
     ActionSpec,
@@ -38,14 +39,16 @@ from majakka.core.plugins import (
     Question,
     RefreshSpec,
     Text,
+    UploadedFile,
     pem,
 )
 
-from . import pages, passwords, rules
+from . import cert_pages, certs, pages, passwords, rules, sites, wizard
 from .api import Address, Api, ApiError, File, parse_url
 from .conf import ConfError
 from .rules import Rule
 from .state import MAIN, Found, Server, Site, State
+from .wizard import Work
 
 # A window with the N of nginx.
 _ICON = (  # the N of Nginx UI's logo, a little bolder so it can be read when small
@@ -59,6 +62,7 @@ _ON_SITES = ("protect", "unprotect", "enable", "maintenance", "disable")
 _AT_ONCE = 6  # requests at the same time
 SHOW_TIME = 9  # seconds to read what a page shows
 NO_ADDRESS = "Enter the address of Nginx UI and an access token in the settings of this plugin."
+NO_FILES = "Choose the files of the certificate and its key."
 PLAIN = (
     "The address starts with http://, so anyone on the way could read the access token. Use "
     "https://, or allow it in the settings of this plugin."
@@ -80,6 +84,16 @@ _PART = InputField(
     "Empty: all servers.",
     max_length=20,
 )
+_HTTPS = [
+    InputField(
+        name="https",
+        label="Certificate",
+        max_length=40,
+        help="have:<id> for one that Nginx UI has. For a new one from Let's Encrypt: http, or "
+        "dns:<id> of the access to the DNS.",
+    ),
+    InputField(name="redirect", label="Send HTTP to HTTPS", max_length=5),
+]
 
 
 class NginxUiPlugin(Plugin):
@@ -88,13 +102,13 @@ class NginxUiPlugin(Plugin):
         short_name="nginx-ui",
         long_name="Nginx UI",
         icon=_ICON,
-        version="0.1.1",
-        description="The sites of Nginx UI and its nodes, and who gets in to each: networks that "
-        "need no password, and users for everyone else.",
+        version="0.2.0",
+        description="The sites and certificates of Nginx UI and its nodes, and who gets in to each "
+        "site: networks that need no password, and users for everyone else.",
         author="Majakka contributors",
         source_url="https://github.com/jburanen/majakka/tree/main/src/majakka/plugins/nginx_ui",
         tier=PluginTier.CORE,
-        api_version="8.13",
+        api_version="8.14",
         capabilities=[Capability.PROXY, Capability.WEB_SERVER],
         refresh=RefreshSpec(action="list"),
         sidebar=True,
@@ -185,6 +199,46 @@ class NginxUiPlugin(Plugin):
                 inputs=[_SITES],
                 timeout_seconds=900,
             ),
+            ActionSpec(short_name="new_site", name="Open the page to add a site"),
+            ActionSpec(short_name="next", name="Next step of adding a site"),
+            ActionSpec(short_name="back", name="Step back in adding a site"),
+            ActionSpec(short_name="try_again", name="Open the steps to add a site again"),
+            ActionSpec(
+                short_name="add_site",
+                name="Add a site",
+                description="With its certificate, and turned on.",
+                inputs=[
+                    InputField(name="server", label="Server", required=True, max_length=100),
+                    InputField(name="name", label="Name", required=True, max_length=100),
+                    InputField(name="domains", label="Domains", required=True, max_length=5000),
+                    InputField(name="kind", label="Kind", max_length=20),
+                    InputField(name="upstream", label="Upstream", max_length=300),
+                    InputField(name="root", label="Folder", max_length=300),
+                    InputField(name="target", label="Redirect to", max_length=500),
+                    InputField(name="keep_path", label="Keep the path", max_length=5),
+                    InputField(name="rule", label="Rule", max_length=100),
+                    InputField(name="max_body", label="Largest upload in MB", max_length=7),
+                    InputField(name="websockets", label="WebSockets", max_length=5),
+                    InputField(name="fallback", label="Fall back to index.html", max_length=5),
+                    *_HTTPS,
+                ],
+                timeout_seconds=1800,
+            ),
+            ActionSpec(
+                short_name="secure",
+                name="Set the certificate of a site",
+                description="And turn on HTTPS, if the site has only HTTP.",
+                inputs=[
+                    InputField(name="site", label="Site", required=True, max_length=300),
+                    *_HTTPS,
+                ],
+                timeout_seconds=1800,
+            ),
+            ActionSpec(short_name="new_certificate", name="Open the page to add a certificate"),
+            ActionSpec(short_name="add_certificate", name="Add a certificate"),
+            ActionSpec(short_name="replace_certificate", name="Replace a certificate"),
+            ActionSpec(short_name="rename_certificate", name="Rename a certificate"),
+            ActionSpec(short_name="delete_certificate", name="Delete a certificate"),
             ActionSpec(short_name="new_rule", name="Open the page to add a rule"),
             ActionSpec(short_name="add_rule", name="Add a rule"),
             ActionSpec(short_name="save_rule", name="Change a rule"),
@@ -206,6 +260,9 @@ class NginxUiPlugin(Plugin):
             PageSpec(id="site", title="Site", about="site"),
             PageSpec(id="rule", title="Rule", about="rule"),
             PageSpec(id="add_rule", title="Add a rule"),
+            PageSpec(id="add_site", title="Add a site"),
+            PageSpec(id="certificate", title="Certificate", about="name"),
+            PageSpec(id="add_certificate", title="Add a certificate"),
         ],
         panels=[
             PanelSpec(
@@ -255,7 +312,7 @@ class NginxUiPlugin(Plugin):
                 height=7,
                 fit="height",
                 refresh_seconds=60,
-                actions=["list", *_ON_SITES],
+                actions=["list", "new_site", *_ON_SITES],
                 shares=pages.FILTERS,
                 kind="table",
             ),
@@ -272,6 +329,49 @@ class NginxUiPlugin(Plugin):
                 kind="table",
             ),
             PanelSpec(
+                id="certificates",
+                title="Certificates",
+                description="Each certificate that Nginx UI has, when it ends, and the sites that "
+                "use it. Add and replace those that Let's Encrypt does not manage.",
+                min_width=480,
+                width=12,
+                height=5,
+                fit="height",
+                refresh_seconds=60,
+                actions=["list", "new_certificate", "delete_certificate"],
+                kind="table",
+            ),
+            PanelSpec(
+                id="add_site",
+                title="New site",
+                page="add_site",
+                width=12,
+                height=7,
+                fit="height",
+                actions=["next", "back", "add_site"],
+                kind="form",
+            ),
+            PanelSpec(
+                id="certificate",
+                title="Certificate",
+                page="certificate",
+                width=12,
+                height=7,
+                fit="height",
+                actions=["replace_certificate", "rename_certificate"],
+                kind="table",
+            ),
+            PanelSpec(
+                id="add_certificate",
+                title="Certificate",
+                page="add_certificate",
+                width=12,
+                height=6,
+                fit="height",
+                actions=["add_certificate"],
+                kind="form",
+            ),
+            PanelSpec(
                 id="site",
                 title="Servers and locations",
                 page="site",
@@ -279,7 +379,7 @@ class NginxUiPlugin(Plugin):
                 height=6,
                 fit="height",
                 refresh_seconds=30,
-                actions=["protect", "unprotect"],
+                actions=["protect", "unprotect", "secure", "try_again"],
                 kind="table",
             ),
             PanelSpec(
@@ -320,6 +420,7 @@ class NginxUiPlugin(Plugin):
         self._last: State | None = None
         self._error = ""  # why the last read failed
         self._lock = asyncio.Lock()  # one change at a time
+        self._work: dict[str, Work] = {}  # by the key of the site
 
     # ------------------------------------------------------------------ lifecycle
     async def setup(self) -> None:
@@ -426,6 +527,7 @@ class NginxUiPlugin(Plugin):
         found = await self._read_rules(api_, server)
         files = [r.file for r in found]
         signs_in = {r.file for r in found if r.rule and r.rule.kind == "password"}
+        await self._read_certificates(api_, state, server)
         try:
             for x in await api_.rows("/access_lists"):
                 state.lists[f"{server}/{x.get('slug')}"] = str(x.get("name") or x.get("slug"))
@@ -481,6 +583,17 @@ class NginxUiPlugin(Plugin):
         state.sites += sites
         state.rules += found
 
+    async def _read_certificates(self, api_: Api, state: State, server: str) -> None:
+        found = [certs.read(server, x) for x in await api_.all_rows("/certs")]
+        state.certificates += sorted(filter(None, found), key=lambda c: c.name.lower())
+        try:
+            for x in await api_.rows("/dns_credentials"):
+                name = str(x.get("name") or x.get("provider") or x.get("id"))[:80]
+                if str(x.get("id") or "").isdecimal():
+                    state.credentials[f"{server}/{x['id']}"] = name
+        except ApiError as exc:  # sites and certificates are there without it
+            self.ctx.logger.warning("nginx_ui.no_dns_credentials", error=str(exc))
+
     async def _read_rules(self, api_: Api, server: str) -> list[Found]:
         try:
             listed = await api_.rows("/configs", {"dir": rules.FOLDER})
@@ -506,6 +619,8 @@ class NginxUiPlugin(Plugin):
         self, action: str, host: Host | None, inputs: dict[str, Any]
     ) -> ActionResult:
         try:
+            if action in ("add_site", "secure"):  # they wait for a certificate without the lock
+                return await self._make(action, {k: str(v or "") for k, v in inputs.items()})
             async with self._lock:
                 if action == "list":
                     state = await self._read()
@@ -605,13 +720,21 @@ class NginxUiPlugin(Plugin):
             return pages.sites(state, view, read)
         if panel_id == "rules":
             return pages.rules(state)
+        if panel_id == "certificates":
+            return cert_pages.certificates(state, view, read)
+        if panel_id == "add_certificate":
+            return cert_pages.add_form(state)
+        if panel_id == "certificate":
+            if c := state.certificate(view.get("certificate", "")):
+                return cert_pages.certificate(state, c)
+            return PanelContent(blocks=[Text(text="Nginx UI has no such certificate.")])
         if panel_id == "add_rule":
             return pages.rule_form(state, "")
+        if panel_id == "add_site":
+            before = self._work.get(view.get("retry", ""))
+            return wizard.page(state, (before.params if before else {}) | view)
         if panel_id == "site":
-            site = state.site(view.get("site", ""))
-            if site is None:
-                return PanelContent(blocks=[Text(text="Nginx UI has no such site.")])
-            return pages.site(state, site)
+            return self._show_site(state, view.get("site", ""))
         file = f"{view.get('rule', '')}.conf"
         rule = next((r.rule for r in state.of(file) if r.rule), None)
         if panel_id == "rule":
@@ -622,6 +745,23 @@ class NginxUiPlugin(Plugin):
             text = "This rule has no users: it only looks at the network that visitors come from."
             return PanelContent(blocks=[Text(text=text)])
         return await self._show_users(state, file, rule)
+
+    def _show_site(self, state: State, key: str) -> PanelContent:
+        site, work = state.site(key), self._work.get(key)
+        if site is None:
+            if work:
+                return wizard.waiting(work)
+            return PanelContent(blocks=[Text(text="Nginx UI has no such site.")])
+        shown = pages.site(state, site)
+        if work and not work.problem:
+            text = "The certificate of this site is being set. It can take a few minutes."
+            shown.blocks.append(Text(text=text))
+            return shown.model_copy(update={"reload_seconds": 3})
+        if work:
+            shown.blocks.insert(0, Text(text=work.problem, status=HealthStatus.CRITICAL))
+        if group := wizard.https_group(state, site):
+            shown.blocks.append(group)
+        return shown
 
     async def _show_users(self, state: State, file: str, rule: Rule) -> PanelContent:
         """Read now: Majakka does not keep hashes of passwords."""
@@ -646,11 +786,26 @@ class NginxUiPlugin(Plugin):
                 return ActionResult(message="Reading the sites…", job_id=job)
             if action == "new_rule":
                 return ActionResult(message="Enter the rule.", href=pages.ADD)
+            if action == "new_site":
+                return ActionResult(message="Enter the site.", href=wizard.ADD)
+            if action == "new_certificate":
+                return ActionResult(message="Choose its files.", href=cert_pages.ADD)
             state = self._state()
             if state is None:
                 raise ValueError("The sites were not read yet.")
             if action in _ON_SITES:
                 return await self._press_sites(state, panel_id, action, params)
+            if action in ("next", "back"):
+                return self._step(state, action, params)
+            if action == "try_again":
+                query = urlencode({"retry": params.get("site", "")})
+                return ActionResult(message="Change what is needed.", href=f"{wizard.ADD}?{query}")
+            if action in ("add_site", "secure"):
+                if params.get("https") == wizard.UPLOAD:
+                    raise ValueError(NO_FILES)
+                return await self._press_make(state, action, params)
+            if action in ("add_certificate", "replace_certificate"):
+                raise ValueError(NO_FILES)
             if action == "rename":
                 old, new = _new_name(state, params.get("rule", ""), params.get("name", ""))
                 if params.get("confirmed") != "true":
@@ -660,6 +815,8 @@ class NginxUiPlugin(Plugin):
                     message=f"Renaming {pages.title(old)}…", job_id=job, href=pages.HOME
                 )
             async with self._lock:
+                if action in ("rename_certificate", "delete_certificate"):
+                    return await self._change_certificate(action, params)
                 if action in ("add_rule", "save_rule"):
                     return await self._save_rule(state, params)
                 if action == "delete_rule":
@@ -693,6 +850,313 @@ class NginxUiPlugin(Plugin):
         job = await self.ctx.start_job(action, inputs=inputs)
         what = _label(state, sites[0]) if len(sites) == 1 else f"{len(sites)} sites"
         return ActionResult(message=f"Changing {what}…", job_id=job)
+
+    # ------------------------------------------------------------------ certificates
+    async def panel_upload(
+        self, panel_id: str, action: str, params: dict[str, str], files: Sequence[UploadedFile]
+    ) -> ActionResult:
+        """The private key only goes to Nginx UI: not to a job, which would keep its inputs."""
+        try:
+            state = self._state()
+            if state is None:
+                raise ValueError("The sites were not read yet.")
+            password = params.pop("cert_password", "")
+            pair = await asyncio.to_thread(certs.read_upload, [f.data for f in files], password)
+            if action == "add_certificate":
+                servers = [
+                    s.name
+                    for s in state.servers
+                    if not state.several or params.get(pages.on_name(s.id)) == "true"
+                ]
+                if not servers:
+                    raise ValueError("Choose at least one server.")
+                name = certs.check_name(params.get("cert_name", ""))
+                await self._add_certificate(state, servers, name, pair)
+                return ActionResult(
+                    message=f"Certificate {name} added.{_chain_note(pair)}",
+                    href=f"{pages.HOME}",
+                    persistent=not pair.signed,
+                )
+            if action == "replace_certificate":
+                return await self._replace_certificate(state, params, pair)
+            if action in ("add_site", "secure"):
+                return await self._upload_and_make(state, action, params, pair)
+        except (ApiError, ConfError, OSError, TimeoutError, ValueError) as exc:
+            return ActionResult(ok=False, message=_text(exc), persistent=True)
+        raise ValueError(f"Unknown action: {action}")
+
+    async def _add_certificate(
+        self, state: State, servers: list[str], name: str, pair: certs.Pair
+    ) -> dict[str, int]:
+        """The id that it got on each server."""
+        folder = certs.folder(name)
+        ids: dict[str, int] = {}
+        for c in state.certificates:
+            if c.server in servers and certs.folder(c.name) == folder:
+                raise ValueError(
+                    f"There is a certificate {c.name} already. Choose another name, or replace "
+                    "that one on its page."
+                )
+
+        async def add(api_: Api, server: str) -> None:
+            ids[server] = await api_.add_certificate(name, folder, pair.chain, pair.key)
+
+        async with self._lock:
+            try:
+                await self._each(servers, add)
+            finally:
+                if ids:
+                    await self.ctx.record(
+                        "add_certificate", by_user=True, certificate=name, on=", ".join(ids)
+                    )
+                await self._read()
+        return ids
+
+    async def _replace_certificate(
+        self, state: State, params: dict[str, str], pair: certs.Pair
+    ) -> ActionResult:
+        first = state.certificate(params.get("certificate", ""))
+        if first is None or first.kind != "own":
+            raise ValueError("This certificate is gone, or not yours to replace.")
+        ids = {s.name: s.id for s in state.servers}
+        chosen = [first] + [
+            c
+            for c in cert_pages.twins(state, first)
+            if params.get(pages.on_name(ids[c.server])) == "true"
+        ]
+        lost: list[str] = []
+        for c in chosen:
+            for s in state.sites_with(c):
+                before = [n for n in sites.names_of(s.parts) if c.covers([n])]
+                lost += certs.uncovered(pair.names, before)
+        if lost and params.get("confirmed") != "true":
+            names = ", ".join(dict.fromkeys(lost))[:500]
+            text = f"The new certificate is not for {names}. Browsers will refuse these. Replace?"
+            return ActionResult(message="", ask=Question(text=text))
+        by = {c.server: c for c in chosen}
+
+        async def replace(api_: Api, server: str) -> None:
+            c = by[server]
+            await api_.replace_certificate(c.id, c.name, c.path, c.key_path, pair.chain, pair.key)
+
+        async with self._lock:
+            try:
+                await self._each(list(by), replace)
+            finally:
+                await self.ctx.record(
+                    "replace_certificate", by_user=True, certificate=first.name, on=", ".join(by)
+                )
+                await self._read()
+        return ActionResult(
+            message=f"Certificate {first.name} replaced. It now ends on {pair.expires:%Y-%m-%d}."
+            + _chain_note(pair),
+            href=cert_pages.href(first),
+            persistent=not pair.signed,
+        )
+
+    async def _change_certificate(self, action: str, params: dict[str, str]) -> ActionResult:
+        state = await self._read()  # a site may use it by now
+        c = state.certificate(params.get("certificate", ""))
+        if c is None:
+            raise ValueError("This certificate is gone.")
+        async with self._open(self._node(c.server)) as api_:
+            if action == "delete_certificate":
+                if not state.unused(c):
+                    raise ValueError(f"{c.name} is in use.")
+                await api_.ask("DELETE", f"/certs/{c.id}")
+                said, to = f"Certificate {c.name} deleted.", ""
+            else:
+                name = certs.check_name(params.get("cert_name", ""))
+                if c.kind != "own":
+                    raise ValueError("Only a certificate of your own can be renamed here.")
+                if any(
+                    x.server == c.server and x.name == name and x.id != c.id
+                    for x in state.certificates
+                ):
+                    raise ValueError(f"There is a certificate {name} already.")
+                await api_.rename_certificate(c.id, name, c.path, c.key_path)
+                said, to = f"{c.name} is now {name}.", name
+        await self.ctx.record(action, by_user=True, certificate=c.name, on=c.server)
+        await self._read()
+        new = c.model_copy(update={"name": to})
+        return ActionResult(message=said, href=cert_pages.href(new) if to else None)
+
+    # ------------------------------------------------------------------ adding sites, and HTTPS
+    def _step(self, state: State, action: str, params: dict[str, str]) -> ActionResult:
+        step = int(params["step"]) if params.get("step") in ("0", "1", "2") else 0
+        if action == "next":
+            _check_new(state, params)
+        view = {k: v for k, v in params.items() if k in wizard.NAMES}
+        number = max(0, min(2, step + (1 if action == "next" else -1)))
+        text = f"Step {number + 1} of {len(wizard.STEPS)}: {wizard.STEPS[number]}."
+        return ActionResult(message=text, view=view | {"step": str(number)})
+
+    async def _upload_and_make(
+        self, state: State, action: str, params: dict[str, str], pair: certs.Pair
+    ) -> ActionResult:
+        """What can be wrong with the site is said before the certificate is added."""
+        if action == "add_site":
+            spec = _check_new(state, params)
+            server, names, name = spec.server, spec.domains, spec.name
+        else:
+            site = _site(state, params.get("site", ""))
+            server, names, name = site.server, sites.names_of(site.parts), site.name
+        if missing := certs.uncovered(pair.names, names):
+            raise ValueError(f"This certificate is not for {', '.join(missing)[:500]}.")
+        name = certs.check_name(params.get("cert_name", "").strip() or name[:60])
+        ids = await self._add_certificate(state, [server], name, pair)
+        params = params | {"https": f"have:{ids[server]}"}
+        made = await self._press_make(self._state() or state, action, params)
+        note = _chain_note(pair)
+        return made.model_copy(update={"message": made.message + note, "persistent": bool(note)})
+
+    async def _press_make(self, state: State, action: str, params: dict[str, str]) -> ActionResult:
+        if action == "add_site":
+            spec = _check_new(state, params)
+            key, server, names = f"{spec.server}/{spec.name}", spec.server, spec.domains
+            inputs = {k: params[k] for k in wizard.NAMES if k in params}
+            inputs |= {"server": server, "name": spec.name, "domains": ", ".join(names)}
+        else:
+            site = _site(state, params.get("site", ""))
+            key, server, names = site.key, site.server, sites.names_of(site.parts)
+            inputs = {k: params[k] for k in ("site", "https", "redirect") if k in params}
+        _check_https(state, server, names, inputs.get("https", ""), action == "add_site")
+        if (now := self._work.get(key)) and not now.problem:
+            raise ValueError("This is running already.")
+        self._work[key] = Work(params=inputs | {"step": "2"})
+        try:
+            job = await self.ctx.start_job(action, inputs=inputs)
+        except BaseException:
+            del self._work[key]
+            raise
+        said = f"Adding {key.partition('/')[2]}…" if action == "add_site" else "Setting HTTPS…"
+        return ActionResult(message=said, job_id=job, href=pages.site_href(key))
+
+    async def _make(self, action: str, inputs: dict[str, str]) -> ActionResult:
+        lines: list[str] = []
+        key = inputs.get("site") or f"{inputs.get('server')}/{inputs.get('name')}"
+        work = self._work.setdefault(key, Work(params=inputs | {"step": "2"}))
+        work.problem = ""
+        try:
+            if action == "add_site":
+                said = await self._add_site(inputs, lines)
+            else:
+                said = await self._secure(inputs, lines)
+        except BaseException as exc:
+            work.problem = _text(exc) if isinstance(exc, Exception) else "It was stopped."
+            if not isinstance(exc, Exception):
+                raise
+            async with self._lock:
+                try:
+                    await self._read()  # some of it may be there
+                except (ApiError, ValueError) as again:
+                    self._error = _text(again)
+            return ActionResult(ok=False, message=work.problem, output="\n".join(lines))
+        del self._work[key]
+        return ActionResult(message=said, output="\n".join(lines))
+
+    async def _add_site(self, inputs: dict[str, str], lines: list[str]) -> str:
+        """The certificate comes first where it can, so that the site is never there without."""
+        async with self._lock:
+            state = await self._read()
+        spec = _check_new(state, inputs)
+        https, redirect = inputs.get("https", ""), inputs.get("redirect", "true") == "true"
+        have = _check_https(state, spec.server, spec.domains, https, True)
+        found = state.on(spec.rule, spec.server) if spec.rule else None
+        how, _, id_ = https.partition(":")
+        async with self._open(self._node(spec.server)) as api_:
+            # Also for one that is there and that Let's Encrypt renews by a visit to its names.
+            visits = how == "http" or (have and have.kind == "acme" and not have.dns)
+            port = await api_.challenge_port() if visits else 0
+            text = sites.render(spec, await api_.listens(), found.rule if found else None, port)
+            if have:
+                text = sites.secure(text, have.path, have.key_path, redirect)
+            elif how == "dns":
+                file, key, said = await api_.issue(spec.name, spec.domains, "dns01", int(id_))
+                lines += [*said, "Certificate received."]
+                text = sites.secure(text, file, key, redirect)
+            async with self._lock:
+                await api_.add_site(spec.name, text)
+                try:
+                    await api_.turn(spec.name, True)
+                except ApiError as exc:
+                    if how == "dns":  # deleting the site would drop its new certificate too
+                        raise ApiError(f"It is there, but off: nginx refused it. {exc}") from exc
+                    await api_.delete_site(spec.name)
+                    raise ApiError(f"nginx refused it. {exc}") from exc
+            lines.append("Site added and enabled.")
+            if how == "http":
+                try:
+                    file, key, said = await api_.issue(spec.name, spec.domains, "http01")
+                    lines += [*said, "Certificate received."]
+                    async with self._lock:
+                        now = await api_.site(spec.name)
+                        text = sites.secure(now["config"], file, key, redirect)
+                        await api_.save_site(spec.name, now, text)
+                except (ApiError, ConfError, ValueError) as exc:
+                    raise ApiError(
+                        f"The site works, but only with HTTP: {exc} Correct that, and turn on "
+                        "HTTPS on the page of the site."
+                    ) from exc
+                lines.append("HTTPS is on.")
+        async with self._lock:
+            await self._read()
+        return f"{spec.name} is there" + (", with HTTPS." if https else ", with HTTP only.")
+
+    async def _secure(self, inputs: dict[str, str], lines: list[str]) -> str:
+        async with self._lock:
+            state = await self._read()
+        site = _site(state, inputs.get("site", ""))
+        https, redirect = inputs.get("https", ""), inputs.get("redirect", "true") == "true"
+        names = sites.names_of(site.parts)
+        have = _check_https(state, site.server, names, https, False)
+        how, _, id_ = https.partition(":")
+        async with self._open(self._node(site.server)) as api_:
+            now = await api_.site(site.name)
+            before: str = now["config"]
+            text = before
+            if have:
+                file, key = have.path, have.key_path
+                sites.secure(text, file, key, redirect)
+            else:
+                sites.secure(text, "/new.cer", "/new.key", redirect)  # says now if it cannot
+                if how == "http":
+                    if site.status != "enabled":
+                        raise ValueError("Enable the site first: Let's Encrypt has to visit it.")
+                    if not sites.challenged(text):
+                        text = sites.with_challenge(text, await api_.challenge_port())
+                        async with self._lock:
+                            await api_.save_site(site.name, now, text)
+                        lines.append("Let's Encrypt can visit the site on port 80.")
+                try:
+                    file, key, said = await api_.issue(site.name, names, f"{how}01", int(id_ or 0))
+                except ApiError as exc:
+                    if text != before:
+                        async with self._lock:
+                            await self._put_back(api_, site.name, text, before, lines)
+                    raise ApiError(f"There is no new certificate. {exc}") from exc
+                lines += [*said, "Certificate received."]
+            async with self._lock:
+                now = await api_.site(site.name)
+                await api_.save_site(
+                    site.name, now, sites.secure(now["config"], file, key, redirect)
+                )
+        lines.append("The site uses the certificate.")
+        async with self._lock:
+            await self._read()
+        return f"{_label(state, site)} has HTTPS with this certificate."
+
+    async def _put_back(
+        self, api_: Api, name: str, ours: str, before: str, lines: list[str]
+    ) -> None:
+        """Unless someone changed the site meanwhile."""
+        try:
+            now = await api_.site(name)
+            if now["config"] == ours:
+                await api_.save_site(name, now, before)
+                lines.append("The site is as it was.")
+        except ApiError as exc:
+            lines.append(f"The site still has the location for Let's Encrypt: {exc}")
 
     # ------------------------------------------------------------------ rules and users
     async def _each(self, servers: list[str], work: Callable[[Api, str], Awaitable[None]]) -> None:
@@ -772,7 +1236,7 @@ class NginxUiPlugin(Plugin):
                 await api_.write(to, file.content, None)
 
         async def change(api_: Api, server: str) -> None:
-            for site in sites:
+            for site in users:
                 if site.server != server:
                     continue
                 try:
@@ -789,7 +1253,7 @@ class NginxUiPlugin(Plugin):
             # Refused if anything else still includes it.
             await api_.ask("DELETE", f"/snippets/{old}")
 
-        sites = state.users_of(old)
+        users = state.users_of(old)
         try:
             await self._each(servers, add)
             await self._each(servers, change)
@@ -801,7 +1265,7 @@ class NginxUiPlugin(Plugin):
                 ) from exc
         finally:
             await self._read()
-        many = f" {len(sites)} sites follow." if len(sites) != 1 else " 1 site follows."
+        many = f" {len(users)} sites follow." if len(users) != 1 else " 1 site follows."
         return ActionResult(message=f"{pages.title(old)} is now {pages.title(new)}.{many}")
 
     async def _delete_rule(self, state: State, file: str) -> ActionResult:
@@ -858,6 +1322,73 @@ PLUGIN = NginxUiPlugin
 # ------------------------------------------------------------------ helpers
 def _label(state: State, site: Site) -> str:
     return site.key if state.several else site.name
+
+
+def _site(state: State, key: str) -> Site:
+    site = state.site(key)
+    if site is None:
+        raise ValueError("This site is gone. Read the sites again.")
+    if site.made_by:
+        raise ValueError(f"{site.made_by} makes this site, so it is left alone.")
+    if site.problem:
+        raise ValueError(site.problem)
+    return site
+
+
+def _check_new(state: State, params: dict[str, str]) -> sites.Spec:
+    """What was entered so far. Raises ValueError."""
+    spec = sites.check(params)
+    spec.server = spec.server or MAIN
+    server = next((s for s in state.servers if s.name == spec.server), None)
+    if server is None or server.problem:
+        raise ValueError("Choose a server that is there.")
+    there = [s for s in state.sites if s.server == spec.server]
+    # Then nginx.conf probably only includes files with that ending.
+    if there and all(s.name.endswith(".conf") for s in there) and spec.name[-5:] != ".conf":
+        spec.name += ".conf"
+    if any(s.name.lower() == spec.name.lower() for s in there):
+        raise ValueError(f"There is a site {spec.name} already. Choose another name for it.")
+    if said := sites.taken(state.sites, spec.server, spec.domains):
+        raise ValueError(said)
+    if spec.rule:
+        spec.rule = _rule_file(state, spec.rule)
+        found = state.on(spec.rule, spec.server)
+        if found is None or found.rule is None:
+            raise ValueError(f"The rule {pages.title(spec.rule)} is not on {spec.server}.")
+    return spec
+
+
+def _check_https(
+    state: State, server: str, names: list[str], https: str, new: bool
+) -> certs.Certificate | None:
+    """The certificate, if it is one that is there. Raises ValueError."""
+    how, _, id_ = https.partition(":")
+    if not https and new:
+        return None
+    if how == "have":
+        found = state.certificate(f"{server}/{id_}")
+        if found is None or found not in wizard.usable(state, server, names):
+            raise ValueError("Choose a certificate that is there, and for all names of the site.")
+        return found
+    if https != "http" and (how != "dns" or f"{server}/{id_}" not in state.credentials):
+        raise ValueError("Choose a certificate.")
+    if not names:
+        raise ValueError("The site has no names that a certificate could be for.")
+    for name in names:
+        if said := sites.why_not_public(name):
+            raise ValueError(said)
+        if https == "http" and name.startswith("*."):
+            raise ValueError(f"{name} has a *, which only works with a DNS record.")
+    return None
+
+
+def _chain_note(pair: certs.Pair) -> str:
+    if pair.signed:
+        return ""
+    return (
+        " Note: the certificate of who signed it was not in the files. If that is not one that "
+        "visitors trust directly, some of them will refuse it."
+    )
 
 
 def _find(state: State, text: str) -> list[Site]:

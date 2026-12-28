@@ -3,6 +3,7 @@ the old one back if nginx refuses it. A request can be for a node: Nginx UI pass
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 from typing import Any
@@ -10,6 +11,9 @@ from urllib.parse import quote, urlsplit
 
 from pydantic import BaseModel
 
+from majakka.core.plugins import SocketRefusedError
+
+ISSUE_TIME = 900  # seconds to get a certificate: a new DNS record can take minutes to show
 MAX_FILE = 1_000_000  # characters of a file
 
 
@@ -88,6 +92,22 @@ class Api:
             raise ApiError("Nginx UI did not answer with a list. Is its version too old?")
         return [x for x in data if isinstance(x, dict)]
 
+    async def all_rows(self, path: str) -> list[dict[str, Any]]:
+        """Of each page of a list that has several."""
+        found: list[dict[str, Any]] = []
+        for page in range(1, 101):
+            query = {"page": str(page), "page_size": "100"}
+            answer = await self.ask("GET", path, query=query)
+            rows = answer.get("data") if isinstance(answer, dict) else None
+            if rows is not None and not isinstance(rows, list):
+                raise ApiError("Nginx UI did not answer with a list. Is its version too old?")
+            found += [x for x in rows or [] if isinstance(x, dict)]
+            pages = answer.get("pagination") if isinstance(answer, dict) else None
+            total = pages.get("total_pages") if isinstance(pages, dict) else None
+            if not rows or not isinstance(total, int) or page >= total:
+                break
+        return found
+
     # -------------------------------------------------------------- files
     async def read(self, path: str) -> File | None:
         """None if it is not there. ``path``: in the folder of nginx, or a full one."""
@@ -144,7 +164,128 @@ class Api:
         # Without overwrite: it is refused if someone made it meanwhile.
         await self.ask("POST", "/configs", body | {"overwrite": False, "sync_node_ids": []})
 
+    # -------------------------------------------------------------- certificates
+    async def add_certificate(self, name: str, folder: str, chain: str, key: str) -> int:
+        """Its id. ``folder``: in that of nginx, and not there yet."""
+        found = await self.ask("GET", "/config_base_path")
+        base = str(found.get("base_path") or "").rstrip("/") if isinstance(found, dict) else ""
+        if not base:
+            raise ApiError("Nginx UI did not say where the folder of nginx is.")
+        if await self.there(folder):
+            raise ApiError(f"There is a folder {base}/{folder} already. Choose another name.")
+        path = f"{base}/{folder}/fullchain.cer"
+        try:
+            made = await self._put_certificate(
+                "/certs", name, path, f"{base}/{folder}/private.key", chain, key
+            )
+        except ApiError:
+            # It keeps the entry, also if it could not write the files.
+            for row in await self.all_rows("/certs"):
+                if row.get("ssl_certificate_path") == path:
+                    await self.ask("DELETE", f"/certs/{row['id']}")
+            raise
+        if not isinstance(made, dict) or not isinstance(made.get("id"), int):
+            raise ApiError("Nginx UI did not say which certificate it added.")
+        return int(made["id"])
+
+    async def replace_certificate(
+        self, id_: int, name: str, path: str, key_path: str, chain: str, key: str
+    ) -> None:
+        """The files stay where they are, so sites need no change. nginx only reads them again
+        when it is reloaded, which Nginx UI leaves to the caller."""
+        await self._put_certificate(f"/certs/{id_}", name, path, key_path, chain, key)
+        await self.reload()
+
+    async def _put_certificate(
+        self, to: str, name: str, path: str, key_path: str, chain: str, key: str
+    ) -> Any:
+        body = {"name": name, "ssl_certificate_path": path, "ssl_certificate_key_path": key_path}
+        if chain:
+            body |= {"ssl_certificate": chain, "ssl_certificate_key": key}
+        return await self.ask("POST", to, body)
+
+    async def rename_certificate(self, id_: int, name: str, path: str, key_path: str) -> None:
+        await self._put_certificate(f"/certs/{id_}", name, path, key_path, "", "")
+
+    async def reload(self) -> None:
+        for wait in (3, 6, 0):
+            try:
+                await self.ask("POST", "/nginx/reload")
+                return
+            except ApiError as exc:
+                # It just did it, or is busy with something else.
+                if exc.status not in (409, 429) or not wait:
+                    raise
+            await asyncio.sleep(wait)
+
+    async def issue(
+        self, site: str, names: list[str], how: str, credential: int = 0
+    ) -> tuple[str, str, list[str]]:
+        """Get a certificate from Let's Encrypt, which Nginx UI then renews. ``how``: "http01" or
+        "dns01", with the id of its access to the DNS. Its files, and what Nginx UI said."""
+        order = {
+            "server_name": names,
+            "challenge_method": how,
+            "dns_credential_id": credential,
+            "key_type": "",
+        }
+        lines: list[str] = []
+        path = f"{self._base}/domain/{quote(site, safe='')}/cert"
+        try:
+            async with asyncio.timeout(ISSUE_TIME), self._http.open_socket(path) as socket:
+                await socket.send(json.dumps(order))
+                async for text in socket:
+                    said = json.loads(text)
+                    line = _filled(said)
+                    if said.get("status") == "success":
+                        return said["ssl_certificate"], said["ssl_certificate_key"], lines
+                    if said.get("status") == "error":
+                        hint = said.get("hint")
+                        more = _filled(hint) if isinstance(hint, dict) else ""
+                        problem = ". ".join(x.rstrip(".") for x in (line, more) if x)
+                        raise ApiError(f"{problem or 'It did not work'}.")
+                    lines.append(line)
+        except SocketRefusedError as exc:
+            # Only the scope for changes opens it, though it is a GET.
+            raise ApiError(_problem("POST", exc.status, ""), exc.status) from exc
+        except TimeoutError as exc:
+            raise ApiError("There was no certificate after 15 minutes.") from exc
+        except ConnectionError as exc:
+            raise ApiError(str(exc)) from exc
+        except (ValueError, KeyError, AttributeError) as exc:
+            raise ApiError("Nginx UI answered something else than expected.") from exc
+        raise ApiError("Nginx UI stopped before there was a certificate.")
+
+    async def listens(self) -> list[str]:
+        """What a new site listens on, for HTTP."""
+        try:
+            found = await self.ask("GET", "/templates/listen")
+        except ApiError as exc:
+            if exc.status != 404:  # older versions do not say
+                raise
+            found = None
+        rows = found.get("http") if isinstance(found, dict) else None
+        good = [x for x in rows or [] if re.fullmatch(r"[\w.:\[\]]{1,60}", str(x), re.ASCII)]
+        return good or ["80", "[::]:80"]
+
+    async def challenge_port(self) -> int:
+        """Where Nginx UI answers Let's Encrypt itself, behind nginx."""
+        found = await self.ask("GET", "/templates/block/letsencrypt.conf")
+        port = re.search(r"proxy_pass http://127\.0\.0\.1:(\d{1,5})", json.dumps(found))
+        if port is None:
+            raise ApiError("Nginx UI did not say how it answers Let's Encrypt.")
+        return int(port[1])
+
     # -------------------------------------------------------------- sites
+    async def add_site(self, name: str, content: str) -> None:
+        """Off at first. Refused if there is one with this name."""
+        body = {"content": content, "overwrite": False, "post_action": "reload_nginx"}
+        await self.ask("POST", f"/sites/{quote(name, safe='')}", body)
+
+    async def delete_site(self, name: str) -> None:
+        """One that is off. Nginx UI also forgets the certificates that it got for it."""
+        await self.ask("DELETE", f"/sites/{quote(name, safe='')}")
+
     async def site(self, name: str) -> dict[str, Any]:
         found = await self.ask("GET", f"/sites/{quote(name, safe='')}")
         if not isinstance(found, dict) or not isinstance(found.get("config"), str):
@@ -175,6 +316,16 @@ class Api:
     async def maintain(self, name: str) -> None:
         """Nginx UI answers visitors with its maintenance page. enable and disable end it."""
         await self.ask("POST", f"/sites/{quote(name, safe='')}/maintenance", {})
+
+
+def _filled(said: dict[str, Any]) -> str:
+    """A text of Nginx UI, such as "Site %{name} saved", with what goes in it."""
+    args = said.get("args") or said.get("params")
+    args = args if isinstance(args, dict) else {}
+    text = re.sub(
+        r"%\{(\w+)\}", lambda m: str(args.get(m[1], m[0])), str(said.get("message") or "")
+    )
+    return " ".join(text.split())[:1000]
 
 
 def _problem(method: str, status: int, said: str) -> str:

@@ -10,6 +10,17 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.3.24] - 2026-12-28
+
+- **[modular:nginx_ui]** **Certificates**: each one that Nginx UI has, when it ends, who renews it and the sites that use it,
+  with a warning for those without a site.
+- **[modular:nginx_ui]** Add certificates that Let's Encrypt does not manage, such as a wildcard of your own authority, and
+  replace, rename or delete them. PEM, DER and PKCS #12 (.pfx) work, also with a password. Sites go on with the new one.
+- **[modular:nginx_ui]** **Add a site** in three steps: the site, who gets in, and its certificate, which is one that is there,
+  one that you upload, or a new one from Let's Encrypt. The page of a site can set its certificate or turn on HTTPS too.
+- **[core]** Plugin API 8.14: `open_socket()` of an HTTPS API opens a WebSocket, with the same headers and check of the
+  certificate. `SocketRefusedError` says how the server refused it. `websockets` is now a dependency of its own.
+
 ## [0.3.23] - 2026-12-27
 
 - **[modular:nginx_ui]** Put sites in **maintenance**, also from workflows: visitors see the maintenance page of Nginx UI.

@@ -231,14 +231,14 @@ def change_rule(text: str, rule: Rule) -> str:
         edits.append((deny.start, deny.start, added))
     for name, value in (("auth_basic", rule.realm), ("auth_basic_user_file", rule.file)):
         edits += [(*d.spans[0], word(value)) for d in found if d.name == name and d.args != [value]]
-    text = _splice(text, edits)
+    text = splice(text, edits)
     if text.startswith(_GATE_HEAD):  # not true any more
         text = text.removeprefix(_GATE_HEAD).lstrip("\r\n")
     return text
 
 
 # ------------------------------------------------------------------ edits
-def _splice(text: str, edits: Iterable[tuple[int, int, str]]) -> str:
+def splice(text: str, edits: Iterable[tuple[int, int, str]]) -> str:
     for start, end, new in sorted(edits, reverse=True):
         text = text[:start] + new + text[end:]
     return text
@@ -255,12 +255,12 @@ def _line(text: str, d: Directive) -> tuple[int, int]:
     return start, end
 
 
-def _indent(text: str, at: int) -> str:
+def indent(text: str, at: int) -> str:
     line = text[text.rfind("\n", 0, at) + 1 : at]
     return line[: len(line) - len(line.lstrip())]
 
 
-def _after(text: str, at: int, pad: str, line: str) -> tuple[int, int, str]:
+def after(text: str, at: int, pad: str, line: str) -> tuple[int, int, str]:
     """A new line after what ends at ``at``, and after a remark there."""
     end = text.find("\n", at)
     end = len(text) if end < 0 else end
@@ -295,6 +295,7 @@ class Part(BaseModel):
     acme: bool = False
     everyone: bool = False  # "allow all": whatever its server says
     no_password: bool = False  # "auth_basic off"
+    certificates: list[str] = []  # their files, as they are written there
 
     @property
     def limited(self) -> bool:
@@ -311,7 +312,7 @@ def rule_of(d: Directive, files: Iterable[str]) -> str:
     return next((f for f in files if path and f"/{path}".endswith(f"/{FOLDER}/{f}")), "")
 
 
-def _is_local(listen: str) -> bool:
+def is_local(listen: str) -> bool:
     at = listen.lower()
     if at.startswith("unix:"):
         return True
@@ -321,6 +322,7 @@ def _is_local(listen: str) -> bool:
 
 def _part(d: Directive, at: str, files: list[str]) -> Part:
     part = Part(at=at, name=" ".join(d.args))
+    part.certificates = [x.args[0] for x in d.all("ssl_certificate") if x.args]
     for x in d.block:
         if rule := rule_of(x, files):
             part.rule = rule
@@ -343,6 +345,25 @@ def _part(d: Directive, at: str, files: list[str]) -> Part:
     return part
 
 
+def only_redirects(d: Directive) -> bool:
+    """A server that only sends visitors on: by itself, or with a "location /" for that next to
+    the one for Let's Encrypt."""
+
+    def sends(block: list[Directive]) -> bool:
+        return any(x.name == "return" and x.args[:1] and x.args[0] in _REDIRECTS for x in block)
+
+    inside = [x for x in d.block if x.name == "location"]
+    if not inside:
+        return sends(d.block)
+    rest = [x for x in inside if ACME not in " ".join(x.args)]
+    return (
+        len(rest) == 1
+        and rest[0].args == ["/"]
+        and all(x.name == "return" for x in rest[0].block)
+        and sends(rest[0].block)
+    )
+
+
 def parts(text: str, files: list[str]) -> list[Part]:
     """The servers of a site, each followed by its locations. Raises ConfError."""
     out = []
@@ -360,10 +381,8 @@ def parts(text: str, files: list[str]) -> list[Part]:
         part.name = " ".join(a for x in d.all("server_name") for a in x.args) or ANY_NAME
         listens = [x.args[0] for x in d.all("listen") if x.args]
         part.listen = ", ".join(" ".join(x.args) for x in d.all("listen")) or "80"
-        part.local = bool(listens) and all(map(_is_local, listens))
-        part.redirect = not any(x.name == "location" for x in d.block) and any(
-            x.name == "return" and x.args[:1] and x.args[0] in _REDIRECTS for x in d.block
-        )
+        part.local = bool(listens) and all(map(is_local, listens))
+        part.redirect = only_redirects(d)
         out.append(part)
         locations(d, part.at)
     return out
@@ -455,9 +474,9 @@ def protect(
         else:
             plain = [d for d in block.block if d.name in ("server_name", "listen")]
             names = [d for d in plain if d.name == "server_name"] or plain
-            pad = _indent(text, names[-1].start if names else block.start)
+            pad = indent(text, names[-1].start if names else block.start)
             pad += "" if names else "    "
-            edits.append(_after(text, names[-1].end if names else block.body, pad, line))
+            edits.append(after(text, names[-1].end if names else block.body, pad, line))
         if "." in part.at:
             continue
         # Let's Encrypt cannot sign in, and visits from addresses that nobody knows before.
@@ -475,9 +494,9 @@ def protect(
                 # Those of a rule of another type that this one replaces.
                 edits += [(*_line(text, x), "") for x in ours if _for_acme(x) != open_]
                 if not any(_for_acme(x) == open_ for x in ours):
-                    pad = _indent(text, d.start) + "    "
-                    edits.append(_after(text, d.body, pad, f"{open_} # {MARK}"))
-    return _splice(text, edits), notes
+                    pad = indent(text, d.start) + "    "
+                    edits.append(after(text, d.body, pad, f"{open_} # {MARK}"))
+    return splice(text, edits), notes
 
 
 def unprotect(text: str, files: list[str], at: str = "") -> str:
@@ -493,7 +512,7 @@ def unprotect(text: str, files: list[str], at: str = "") -> str:
         for d in _walk(block.block):
             if _for_acme(d) and MARK in _note(text, d):
                 edits.append((*_line(text, d), ""))
-    return _splice(text, edits)
+    return splice(text, edits)
 
 
 def rename(text: str, old: str, new: str) -> str:
@@ -503,7 +522,7 @@ def rename(text: str, old: str, new: str) -> str:
         for d in _walk(parse(text))
         if rule_of(d, [old])
     ]
-    return _splice(text, edits)
+    return splice(text, edits)
 
 
 def password_file(text: str) -> str | None:

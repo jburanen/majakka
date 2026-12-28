@@ -79,11 +79,18 @@ def title(file: str) -> str:
 def overview(state: State, error: str, read: Button) -> PanelContent:
     on = [s for s in state.sites if s.status == "enabled"]
     public = sum(s.public for s in state.sites)
+    ending = [c for c in state.certificates if c.health() in ("soon", "ended", "failed")]
     items = [
         Stat(label="Sites", value=len(state.sites)),
         Stat(label="Enabled", value=len(on)),
         Stat(label="With a rule", value=sum(bool(s.rules()) for s in on)),
         Stat(label="Public", value=public),
+        Stat(label="Certificates", value=len(state.certificates)),
+        Stat(
+            label="Ending soon",
+            value=len(ending),
+            status=HealthStatus.WARNING if ending else None,
+        ),
     ]
     blocks: list[Any] = [Stats(items=items, buttons=[read])]
     if error:
@@ -287,7 +294,7 @@ def sites(state: State, view: dict[str, str], read: Button) -> PanelContent:
                 keys=keys,
                 search=True,
                 page_size=50,
-                tools=[read],
+                tools=[Button(action="new_site", label="Add a site", icon="add"), read],
                 filters=[pick],
                 select=select,
                 fields=_choose(state),

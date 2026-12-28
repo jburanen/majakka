@@ -686,6 +686,19 @@ certificate = pem(self.ctx.settings().get("certificate", ""))  # None if there i
 
 The [ntfy plugin](../src/majakka/plugins/ntfy/README.md) does this.
 
+**WebSockets** (since plugin API 8.14): some APIs tell how something goes while it runs. `open_socket()` opens a WebSocket on
+the same server, with the same headers and the same check of its certificate:
+
+```python
+async with asyncio.timeout(600), api.open_socket("/v1/deploy") as socket:
+    await socket.send('{"name": "web"}')
+    async for message in socket:  # until the server closes the connection
+        ...
+```
+
+It raises `SocketRefusedError`, with the `status` and `text` of the answer, if the server does not open one. That and
+`CertificateError` are in `majakka.core.plugins`, and are ConnectionErrors too.
+
 ## Notifications
 
 Core decides who is told of what: by the rules on **Settings › Notifications**, and by what each user chooses in

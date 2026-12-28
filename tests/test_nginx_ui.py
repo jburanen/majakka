@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import base64
+import hashlib
 import json
 import re
 import shutil
 import subprocess
 import threading
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlsplit
@@ -17,7 +19,7 @@ from fastapi.testclient import TestClient
 
 from conftest import csrf_from
 from majakka.core.plugins import Chart
-from majakka.plugins.nginx_ui import NginxUiPlugin, passwords, rules
+from majakka.plugins.nginx_ui import NginxUiPlugin, certs, passwords, rules
 from majakka.plugins.nginx_ui.api import ApiError, parse_url
 from majakka.plugins.nginx_ui.pages import _names, ring
 from majakka.plugins.nginx_ui.state import Site
@@ -79,6 +81,10 @@ class FakeNginxUi:
         self.asked: list[tuple[str, str, Any]] = []
         self.refuse = ""  # what nginx says about the next change
         self.down: set[int] = set()
+        self.certs: dict[int, dict[int, dict[str, Any]]] = {0: {}, 7: {}}
+        self.url = ""
+        self.issues = ""  # what Let's Encrypt says in place of a certificate
+        self.ordered: list[dict[str, Any]] = []
 
     def _files(self) -> dict[str, str]:
         return {
@@ -100,6 +106,18 @@ class FakeNginxUi:
             return 200, {"data": [{"id": 7, "name": "edge", "enabled": True}, {"id": 8}][:1]}
         if path == "/api/access_lists":
             return 200, {"data": [{"slug": "office", "name": "Office"}]}
+        if path == "/api/dns_credentials":
+            return 200, {"data": [{"id": 3, "name": "Our DNS", "provider": "x"}]}
+        if path == "/api/templates/listen":
+            return 200, {"http": ["80", "[::]:80"], "https": ["443 ssl"]}
+        if path == "/api/templates/block/letsencrypt.conf":
+            inside = [{"name": "proxy_pass", "params": "http://127.0.0.1:9180"}]
+            text = "proxy_pass http://127.0.0.1:9180;"
+            return 200, {"locations": [{"path": "~ /x", "content": text}], "x": inside}
+        if path == "/api/nginx/reload":
+            return 200, {"message": "ok"}
+        if found := re.fullmatch(r"/api/certs(?:/(\d+))?", path):
+            return self._certs(method, int(found[1] or 0), query, body, node)
         if path == "/api/config_base_path":
             return 200, {"base_path": "/etc/nginx"}
         if path == "/api/configs" and method == "GET":
@@ -117,8 +135,13 @@ class FakeNginxUi:
             return 200, {"content": files[name], "sync_node_ids": [3], "sync_overwrite": True}
         if path == "/api/sites":
             return 200, {"data": [{"name": n, "status": s} for n, s in self.status.items()]}
-        if found := re.fullmatch(r"/api/sites/(\w+)(?:/(\w+))?", path):
+        if found := re.fullmatch(r"/api/sites/([\w.-]+)(?:/(\w+))?", path):
             name, verb = found[1], found[2]
+            if verb == "enable" and self.refuse:
+                return 500, {"message": self.refuse}
+            if method == "DELETE":
+                del self.status[name], files[f"sites-available/{name}"]
+                return 200, {"message": "ok"}
             if verb:
                 self.status[name] = verb if verb == "maintenance" else f"{verb}d"
                 return 200, {"message": "ok"}
@@ -126,6 +149,10 @@ class FakeNginxUi:
                 more = {"description": "Ours", "namespace_id": 4, "dns_domain_id": 5}
                 more["dns_records"] = [{"id": "r1"}]  # type: ignore[assignment]
                 return 200, {"config": files[f"sites-available/{name}"], "name": name} | more
+            if name not in self.status:
+                files[f"sites-available/{name}"] = body["content"]
+                self.status[name] = "disabled"
+                return 200, {"message": "ok"}
             return self._save(files, f"sites-available/{name}", body["content"])
         if path == "/api/config":
             return self._save(files, body["path"].removeprefix("/etc/nginx/"), body["content"])
@@ -139,6 +166,72 @@ class FakeNginxUi:
             return 200, {"message": "ok"}
         return 404, {"message": "not found"}
 
+    def cert(self, node: int = 0, **more: Any) -> int:
+        id_ = max([*self.certs[0], *self.certs[7], 0]) + 1
+        row = {
+            "id": id_,
+            "name": f"cert {id_}",
+            "auto_cert": -1,
+            "challenge_method": "",
+            "renewal_method": "upload",
+            "state": "valid",
+            "ssl_certificate_path": f"/etc/nginx/ssl/{id_}/fullchain.cer",
+            "ssl_certificate_key_path": f"/etc/nginx/ssl/{id_}/private.key",
+            "certificate_info": {
+                "subject_alt_names": ["*.example.lan"],
+                "issuer_organization": "Our CA",
+                "not_after": "2099-01-02T03:04:05Z",
+            },
+        }
+        self.certs[node][id_] = row | more
+        return id_
+
+    def _certs(self, method: str, id_: int, query: Any, body: Any, node: int) -> Any:
+        mine = self.certs[node]
+        if method == "GET":  # one on each page
+            rows, page = list(mine.values()), int(query["page"])
+            more = {"total": len(rows), "current_page": page, "total_pages": len(rows)}
+            return 200, {"data": rows[page - 1 : page], "pagination": more}
+        if method == "DELETE":
+            del mine[id_]
+            return 204, None
+        made = id_ or self.cert(node)
+        mine[made] |= {k: body[k] for k in body if k == "name" or k.endswith("_path")}
+        if body.get("ssl_certificate"):
+            if self.refuse:
+                return 500, {"message": self.refuse}
+            pair = certs.read_upload(
+                [body["ssl_certificate"].encode(), body["ssl_certificate_key"].encode()]
+            )
+            mine[made]["certificate_info"] = {
+                "subject_alt_names": pair.names,
+                "not_after": pair.expires.isoformat(),
+            }
+            for kind in ("ssl_certificate", "ssl_certificate_key"):
+                path = body[f"{kind}_path"].removeprefix("/etc/nginx/")
+                self.files[node][path] = body[kind]
+        return 200, mine[made]
+
+    def issue(self, name: str, order: dict[str, Any], node: int) -> list[dict[str, Any]]:
+        """What Nginx UI says over the WebSocket."""
+        self.ordered.append(order | {"site": name})
+        said = [{"message": "Getting it for %{name}", "args": {"name": name}}]
+        if self.issues:
+            hint = {"message": "Look at port %{port}", "args": {"port": "80"}}
+            return [*said, {"status": "error", "message": self.issues, "hint": hint}]
+        folder = f"/etc/nginx/ssl/{name}_2048"
+        info = {"subject_alt_names": order["server_name"], "not_after": "2099-01-01T00:00:00Z"}
+        paths = {
+            "ssl_certificate_path": f"{folder}/fullchain.cer",
+            "ssl_certificate_key_path": f"{folder}/private.key",
+        }
+        how = order["challenge_method"]
+        self.cert(
+            node, name=name, auto_cert=1, challenge_method=how, certificate_info=info, **paths
+        )
+        done = {k.removesuffix("_path"): v for k, v in paths.items()}
+        return [*said, {"status": "success", "message": "Done"} | done]
+
     def _save(self, files: dict[str, str], name: str, content: str) -> Any:
         if self.refuse:
             return 500, {"message": self.refuse}
@@ -151,8 +244,38 @@ def web(client: TestClient) -> Iterator[FakeNginxUi]:
     fake = FakeNginxUi()
 
     class Handler(BaseHTTPRequestHandler):
+        def _socket(self, name: str) -> None:
+            """As much of a WebSocket as it takes: a short message in, and some out."""
+            key = self.headers["Sec-WebSocket-Key"] + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+            self.protocol_version = "HTTP/1.1"
+            good = self.headers.get("Authorization") == f"Bearer {TOKEN}"
+            if not good or self.headers.get("Origin") != fake.url:
+                self.send_response(403)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            self.send_response(101)
+            self.send_header("Upgrade", "websocket")
+            self.send_header("Connection", "Upgrade")
+            accept = base64.b64encode(hashlib.sha1(key.encode()).digest())
+            self.send_header("Sec-WebSocket-Accept", accept.decode())
+            self.end_headers()
+            size = self.rfile.read(2)[1] & 127
+            if size == 126:
+                size = int.from_bytes(self.rfile.read(2), "big")
+            mask, data = self.rfile.read(4), self.rfile.read(size)
+            order = json.loads(bytes(b ^ mask[i % 4] for i, b in enumerate(data)))
+            for one in fake.issue(name, order, int(self.headers.get("X-Node-ID") or 0)):
+                out = json.dumps(one).encode()
+                self.wfile.write(b"\x81\x7e" + len(out).to_bytes(2, "big") + out)
+            self.wfile.write(b"\x88\x02\x03\xe8")
+            self.close_connection = True
+
         def _do(self) -> None:
             at = urlsplit(self.path)
+            if found := re.fullmatch(r"/api/domain/([^/]+)/cert", at.path):
+                self._socket(unquote(found[1]))
+                return
             size = int(self.headers.get("Content-Length") or 0)
             body = json.loads(self.rfile.read(size)) if size else None
             given = self.headers.get("Authorization")
@@ -166,7 +289,8 @@ def web(client: TestClient) -> Iterator[FakeNginxUi]:
                 status, said = fake.answer(self.command, unquote(at.path), query, body, node)
             self.send_response(status)
             self.end_headers()
-            self.wfile.write(json.dumps(said).encode())
+            if said is not None:
+                self.wfile.write(json.dumps(said).encode())
 
         do_GET = do_POST = do_DELETE = _do
 
@@ -174,7 +298,8 @@ def web(client: TestClient) -> Iterator[FakeNginxUi]:
 
     http = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     threading.Thread(target=http.serve_forever, daemon=True).start()
-    _set(client, url=f"http://127.0.0.1:{http.server_port}", plain=True)
+    fake.url = f"http://127.0.0.1:{http.server_port}"
+    _set(client, url=fake.url, plain=True)
     _token(client, TOKEN)
     yield fake
     http.shutdown()
@@ -208,9 +333,13 @@ def _panel(client: TestClient, panel: str, **view: str) -> str:
     return r.text
 
 
-def _press(client: TestClient, panel: str, action: str, **params: str) -> dict[str, Any]:
+def _press(
+    client: TestClient, panel: str, action: str, files: Sequence[bytes] = (), **params: str
+) -> dict[str, Any]:
     data = {"csrf": csrf_from(client, "/hosts"), "params": json.dumps(params)}
-    r = client.post(f"/dashboard/panels/nginx_ui/{panel}/actions/{action}", data=data)
+    given = [("files", (f"{i}.pem", f)) for i, f in enumerate(files)]
+    address = f"/dashboard/panels/nginx_ui/{panel}/actions/{action}"
+    r = client.post(address, data=data, files=given or None)
     assert r.status_code == 200, r.text
     engine = client.app.state.runtime.jobs  # type: ignore[attr-defined]
 

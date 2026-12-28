@@ -8,6 +8,8 @@ MAJAKKA_TEST_NGINX_UI=http://127.0.0.1:9000, and MAJAKKA_TEST_NGINX_UI_TOKEN wit
 from __future__ import annotations
 
 import os
+import ssl
+import time
 from typing import Any
 
 import httpx
@@ -15,7 +17,9 @@ import pytest
 from fastapi.testclient import TestClient
 
 from majakka.plugins.nginx_ui import passwords
+from test_https import _issue, _key, _pem
 from test_nginx_ui import _panel, _plugin, _press, _run, _set, _token
+from test_nginx_ui_sites import CA, STAR
 
 URL = os.environ.get("MAJAKKA_TEST_NGINX_UI", "")
 pytestmark = pytest.mark.skipif(not URL, reason="needs MAJAKKA_TEST_NGINX_UI")
@@ -95,3 +99,91 @@ def test_a_token_that_only_reads(client: TestClient) -> None:
     assert not result.ok and "api:write" in result.message
     _token(client, "nonsense")
     assert "does not accept the access token" in _run(client, "list").message
+
+
+def test_a_new_site_with_its_certificate(client: TestClient) -> None:
+    """Needs a Nginx UI that gets its certificates from a test server such as Pebble, for which
+    app.example.org leads to its nginx, and something on port 8099 that answers with "the app"."""
+    http = os.environ.get("MAJAKKA_TEST_NGINX_UI_80")
+    https = os.environ.get("MAJAKKA_TEST_NGINX_UI_443")
+    if not http or not https:
+        pytest.skip("needs MAJAKKA_TEST_NGINX_UI_80 and _443")
+
+    def visit(at: str, name: str, scheme: str = "https", path: str = "/") -> httpx.Response:
+        more = {"sni_hostname": name}
+        with httpx.Client(verify=False, trust_env=False, timeout=10) as c:
+            return c.get(f"{scheme}://{at}{path}", headers={"Host": name}, extensions=more)
+
+    def add(name: str, https: str, files: Any = (), **more: str) -> dict[str, Any]:
+        given = {"server": "main", "domains": name, "kind": "proxy", "redirect": "true"}
+        given |= {"upstream": "http://127.0.0.1:8099", "https": https}
+        return _press(client, "add_site", "add_site", files, **given, **more)
+
+    _set(client, url=URL, plain=True)
+    _token(client, os.environ["MAJAKKA_TEST_NGINX_UI_TOKEN"])
+    assert _run(client, "list").ok
+
+    # One of our own, and then the next one in its place.
+    said = add("lab.example.lan", "upload", [STAR], cert_name="Real wildcard")
+    assert said["ok"], said
+    page = _panel(client, "site", site="main/lab.example.lan")
+    assert "was not added" not in page and "443 ssl" in page, page
+    assert "the app" in visit(https, "lab.example.lan").text
+    moved = visit(http, "lab.example.lan", "http")
+    assert moved.status_code == 301
+    assert moved.headers["location"] == "https://lab.example.lan/"
+    page = _panel(client, "certificates")
+    assert ">lab.example.lan<" in page and "No site" not in page
+    state = _plugin(client)._state()
+    assert state
+    mine = next(c for c in state.certificates if c.name == "Real wildcard")
+    assert mine.kind == "own" and not state.unused(mine)
+    where = {"certificate": mine.key}
+    assert not _press(client, "certificates", "delete_certificate", **where)["ok"]
+    new, key = _issue("*.example.lan", CA, days=300)
+    files = [_pem(new), _key(key), _pem(CA[0])]
+    said = _press(client, "certificate", "replace_certificate", files, **where)
+    assert said["ok"], said
+    host, _, port = https.rpartition(":")
+    for _ in range(20):  # nginx takes a moment to load it
+        if ssl.get_server_certificate((host, int(port))) == _pem(new).decode():
+            break
+        time.sleep(0.3)
+    else:
+        pytest.fail("nginx still has the old certificate")
+
+    # One from the authority, for a site with a rule that lets nobody from here in.
+    given = {"name": "new-site-rule", "kind": "networks", "networks_networks": "192.0.2.0/24"}
+    assert _press(client, "add_rule", "add_rule", **given)["ok"]
+    said = add("app.example.org", "http", rule="new-site-rule.conf")
+    assert said["ok"], said
+    page = _panel(client, "site", site="main/app.example.org")
+    assert "only with HTTP" not in page and "443 ssl" in page, page
+    assert visit(https, "app.example.org").status_code == 403
+    assert visit(http, "app.example.org", "http").status_code == 301
+    state = _plugin(client)._state()
+    assert state
+    got = next(c for c in state.certificates if "app.example.org" in c.names)
+    assert got.kind == "acme" and got.renews and not state.unused(got)
+
+    # A site that nginx refuses leaves nothing behind.
+    said = _press(
+        client,
+        "add_site",
+        "add_site",
+        server="main",
+        domains="bad.example.lan",
+        upstream="http://no..name:80",
+        https="",
+    )
+    assert "was not added" in _panel(client, "site", site="main/bad.example.lan")
+    assert "Back to the form" in _panel(client, "site", site="main/bad.example.lan")
+
+    # HTTPS for one that only has HTTP.
+    assert add("plain.example.org", "")["ok"]
+    where = {"site": "main/plain.example.org"}
+    assert _press(client, "site", "secure", **where, https="http", redirect="false")["ok"]
+    page = _panel(client, "site", **where)
+    assert "443 ssl" in page, page
+    assert "the app" in visit(http, "plain.example.org", "http").text
+    assert "the app" in visit(https, "plain.example.org").text

@@ -122,7 +122,8 @@ items are complete. Until then, changes are released as 0.3.x.
 
 ### v0.4: Core Plugins
 
-- 🚧 | core | Nginx UI: manage sites, certs, new site deployment, and access lists including satisfy-any lists. Sites, satisfy-any rules and their users are there
+- 🚧 | core | Docker: add visibility of orphaned volumes and images no longer associated with any container, and of any crontab jobs related to docker
+
 
 ### v0.5: Workflows and Initial Beta
 
