@@ -21,7 +21,16 @@ from conftest import csrf_from
 from majakka.core.models import Host
 from majakka.core.plugins import UploadedFile
 from majakka.core.transport.base import CommandResult
-from majakka.plugins.nginx import NginxPlugin, edit, entities, files, model, pages, state
+from majakka.plugins.nginx import (
+    NginxPlugin,
+    edit,
+    entities,
+    files,
+    letsencrypt,
+    model,
+    pages,
+    state,
+)
 from majakka.plugins.nginx.components import KINDS
 from majakka.plugins.nginx.conf import ConfError, parse, servers, word, words
 from majakka.plugins.nginx.model import Access, Site
@@ -342,7 +351,10 @@ class Machine:
         self.links = {f"{state.ENABLED}/old": f"{state.SITES}/old"}
         self.users: dict[str, dict[str, str]] = {}
         self.certs: dict[str, tuple[list[str], int]] = {}
-        self.refuses, self.certbot = "", False
+        self.refuses, self.certbot, self.manual = "", False, ""
+        self.dns: dict[str, list[list[Any]]] = {}  # "name type": what the resolver answers
+        self.run_: dict[str, Any] = {}  # certbot, while it waits for DNS records
+        self.asked: list[list[str]] = []
         self.ran: list[tuple[str, bytes | None]] = []
         self.folders: list[str] = []
 
@@ -352,7 +364,7 @@ class Machine:
     async def __aexit__(self, *exc: object) -> None: ...
 
     def read(self) -> str:
-        out = "@@host\n" + ("certbot\n" if self.certbot else "")
+        out = "@@host\n" + (f"certbot{self.manual}\n" if self.certbot else "")
         out += "@@version\nnginx version: nginx/1.26.0\n@@running\nyes\n@@test\n"
         out += (
             "nginx: configuration file /etc/nginx/nginx.conf test is successful\n@@layout\nsites\n"
@@ -402,6 +414,22 @@ class Machine:
                 del self.users[c.path][c.user]
         return "@@done\n"
 
+    def with_dns(self, command: str) -> str:
+        if "rm -rf" in command:
+            self.run_ = {}
+            return "@@done\n"
+        if "certbot certonly" in command:
+            self.run_ = {"waits": True, "wanted": "_acme-challenge.web.example.com\tabc\n"}
+        elif "touch go" in command:
+            self.run_ |= {"waits": False, "exit": 0}
+            names = ["web.example.com"]
+            self.certs[f"{model.CERTS}/web/fullchain.pem"] = (names, 89)
+            self.manual = " manual:web"
+        if not self.run_:
+            return ""
+        out = "@@runs\n@@waits\n" if self.run_["waits"] else f"@@exit {self.run_['exit']}\n"
+        return f"{out}@@wanted\n{self.run_['wanted']}@@log\nsaid\n@@end\n"
+
     async def run(
         self,
         command: str,
@@ -410,8 +438,16 @@ class Machine:
         sudo: bool = False,
         stdin: bytes | None = None,
     ) -> CommandResult:
-        assert sudo
         self.ran.append((command, stdin))
+        if command == letsencrypt.LOOKUP_COMMAND:
+            asked = json.loads(stdin or b"")
+            self.asked += asked
+            said = [[n, t, self.dns.get(f"{n} {t}", [])] for n, t in asked]
+            line = json.dumps({"ip4": "198.51.100.7", "ip6": "", "answers": said})
+            return CommandResult(0, f"@@dns {line}\n", "")
+        assert sudo
+        if letsencrypt.FOLDER in command:
+            return CommandResult(0, self.with_dns(command), "")
         if command == state.READ_COMMAND:
             return CommandResult(0, self.read(), "")
         if command == "CHANGE":
@@ -817,7 +853,7 @@ def test_certificates(client: TestClient, machine: Machine) -> None:
     assert f"ssl_certificate {model.CERTS}/web/fullchain.pem;" in text and "listen 443 ssl" in text
     assert "return 301 https://$host$request_uri;" in text
     assert "89 days" in _panel(client, "certificates")
-    assert "Get a certificate" in why("1")
+    assert "Get it again" in why("1")
     # One of another site gets there too, by way of a location for certbot.
     assert "acme-challenge" not in machine.files[OLD]
     done = call(plugin.run_action, "certificate", host, {"path": OLD, "at": "0", "dry_run": True})
@@ -827,7 +863,114 @@ def test_certificates(client: TestClient, machine: Machine) -> None:
     assert call(plugin.widget_value, "expiring").value == 1
     # Not for a name that Let's Encrypt cannot see.
     machine.files[WEB] = text.replace("web.example.com", "web.example.lan")
-    assert "cannot check web.example.lan" in why("1")
+    assert "web.example.lan is not a public name" in why("1")
+
+
+def _ready(client: TestClient, machine: Machine) -> tuple[Any, Any, Any]:
+    plugin, call = _plugin(client), client.portal.call  # type: ignore[union-attr]
+    [host] = plugin.ctx.hosts()
+    machine.certbot = True
+    call(plugin.ctx.save_settings, {"email": "admin@example.com", "agreed": True})
+    call(plugin.run_action, "list", host, {})
+    return plugin, call, host
+
+
+def test_adding_a_site_step_by_step(client: TestClient, machine: Machine) -> None:
+    plugin, call, host = _ready(client, machine)
+    page = _panel(client, "new", host="t1")
+    assert "➤ 1. Site" in page and "Who gets in" not in page
+
+    def go(action: str, **given: str) -> Any:
+        return _press(client, "new", action, **given)
+
+    first = {"name": "web", "domains": "web.example.com", "kind": "static", "step": "0"}
+    assert not go("next", **first | {"domains": "a;b c{"})["ok"]
+    assert not go("next", **first | {"name": "old"} | {"root": "/etc"})["ok"]
+    view = go("next", **first)["view"]
+    assert view["step"] == "1" and view["domains"] == "web.example.com"
+    page = _panel(client, "new", **view)
+    assert "Who gets in" in page and "single-page app" in page and "WebSockets" not in page
+    back = go("back", **view)["view"]
+    assert back["step"] == "0" and 'value="web.example.com"' in _panel(client, "new", **back)
+    view = go("next", **view | {"max_body": "25", "port": "80", "https_port": "443"})["view"]
+    page = _panel(client, "new", **view)
+    assert "An A record (IPv4)" in page and "TXT record" in page
+    # Nothing is on the host before the last of these.
+    assert set(machine.files) == {OLD} and not machine.asked
+
+    assert not go("save", **view | {"https": "http", "domains": "web.example.lan"})["ok"]
+    assert not go("save", **view | {"https": "http", "domains": "*.example.com"})["ok"]
+    done = go("save", **view | {"https": "http"})
+    assert done["ok"] and "/pages/certificate?" in done["href"] and "how=http" in done["href"]
+    assert "client_max_body_size 25m;" in machine.files[WEB]
+    here = {"host": "t1", "path": WEB, "at": "0", "how": "http", "new": "1"}
+    page = _panel(client, "lets_encrypt", **here, step="3")
+    assert "➤ 4. DNS records" in page and "198.51.100.7" in page and "Not there yet" in page
+    machine.dns["web.example.com A"] = [[5, "x.example.com."], [1, "198.51.100.7"]]
+    machine.dns["example.com CAA"] = [[257, '0 issue "other.example"']]
+    assert _press(client, "lets_encrypt", "check_dns", **here)["ok"]
+    page = _panel(client, "lets_encrypt", **here, step="3")
+    assert "Leads to this host" in page and '0 issue "letsencrypt.org"' in page
+    machine.dns["example.com CAA"] += [
+        [257, "\\# 22 00 05 69 73 73 75 65 6c 65 74 73 65 6e 63 72 79 70 74 2e 6f 72 67"]
+    ]
+    assert _press(client, "lets_encrypt", "check_dns", **here)["ok"]
+    assert "Lets Let's Encrypt" in _panel(client, "lets_encrypt", **here, step="3")
+    assert "Get the certificate" in _panel(client, "lets_encrypt", **here, step="4")
+    assert call(plugin.run_action, "certificate", host, {"path": WEB, "at": "0"}).ok
+    page = _panel(client, "lets_encrypt", **here, step="4")
+    assert "HTTPS is on" in page and "Upload files" in page
+    before = machine.files[WEB]  # again, from the same page: no second server for HTTPS
+    assert call(plugin.run_action, "certificate", host, {"path": WEB, "at": "0"}).ok
+    assert machine.files[WEB] == before
+
+
+def test_a_certificate_with_a_dns_record(client: TestClient, machine: Machine) -> None:
+    plugin, call, host = _ready(client, machine)
+    done = _press(client, "new", "save", **NEW, https="dns")
+    assert done["ok"] and "how=dns" in done["href"]
+    here = {"host": "t1", "path": WEB, "at": "0", "how": "dns"}
+    assert "Press Start" in _panel(client, "lets_encrypt", **here)
+    given = {"path": WEB, "at": "0"}
+    assert not call(plugin.run_action, "dns_finish", host, given).ok  # it was not started
+    assert call(plugin.run_action, "dns_start", host, given).ok
+    page = _panel(client, "lets_encrypt", **here)
+    assert "_acme-challenge.web.example.com" in page and "abc" in page and "Not there yet" in page
+    assert "listen 443" not in machine.files[WEB]
+    assert "does not see all" in str(_press(client, "lets_encrypt", "dns_finish", **here)["ask"])
+    machine.dns["_acme-challenge.web.example.com TXT"] = [[16, '"other"'], [16, '"abc"']]
+    assert _press(client, "lets_encrypt", "check_dns", **here)["ok"]
+    assert "It is there" in _panel(client, "lets_encrypt", **here)
+    assert call(plugin.run_action, "dns_finish", host, given).ok
+    assert "listen 443 ssl" in machine.files[WEB] and not machine.run_
+    page = _panel(client, "lets_encrypt", **here)
+    assert "not renewed by itself" in page and "Press Start" in page
+    page = _panel(client, "certificates")
+    assert "By you, with a DNS record" in page and 'data-action="renew"' not in page
+    assert call(plugin.run_action, "dns_start", host, given).ok
+    assert _press(client, "lets_encrypt", "dns_stop", **here)["ok"] and not machine.run_
+
+
+def test_the_steps_of_a_workflow(client: TestClient, machine: Machine) -> None:
+    plugin, call, host = _ready(client, machine)
+    offered = {a.short_name for a in plugin.manifest.actions if a.workflow}
+    assert {"check_dns", "get_certificate"} <= offered
+    given: dict[str, Any] = {"domains": "web.example.com", "wait": 0}
+    done = call(plugin.run_action, "check_dns", host, given)
+    assert not done.ok and "It should be 198.51.100.7" in done.message
+    machine.dns["web.example.com A"] = [[1, "198.51.100.8"]]
+    assert not call(plugin.run_action, "check_dns", host, given).ok
+    assert call(plugin.run_action, "check_dns", host, given | {"address": "198.51.100.8"}).ok
+    machine.dns["web.example.com AAAA"] = [[28, "2001:db8::1"]]
+    done = call(plugin.run_action, "check_dns", host, given | {"address": "198.51.100.8"})
+    assert not done.ok and "tries IPv6 first" in done.message
+    done = call(plugin.run_action, "get_certificate", host, given)
+    assert not done.ok and "No site that is on" in done.message
+    _press(client, "new", "save", **NEW)
+    assert call(plugin.run_action, "get_certificate", host, given | {"dry_run": True}).ok
+    assert "listen 443" not in machine.files[WEB]
+    assert call(plugin.run_action, "get_certificate", host, given).ok
+    assert "listen 443 ssl" in machine.files[WEB]
 
 
 def test_readers_only_look(reader_client: TestClient) -> None:

@@ -13,6 +13,7 @@ import base64
 import binascii
 import ipaddress
 import re
+import time
 from collections.abc import AsyncIterator, Callable, Sequence
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
@@ -41,9 +42,21 @@ from majakka.core.plugins import (
     WidgetValue,
 )
 
-from . import components, edit, entities, files, model, pages, site_pages, state
-from .conf import ConfError, parse, servers
+from . import (
+    components,
+    edit,
+    entities,
+    files,
+    letsencrypt,
+    model,
+    pages,
+    site_pages,
+    state,
+    wizard,
+)
+from .conf import ConfError, Directive, parse, servers
 from .container import Spot
+from .letsencrypt import Seen
 from .model import Access
 from .pages import Place
 from .site_pages import Live
@@ -59,14 +72,27 @@ _ICON = (
     'c0-.721.6-1.29 1.29-1.29h.075c.72 0 1.29.6 1.29 1.29v9.18H18z"/>'
 )
 _EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
-_LOCAL = (".local", ".lan", ".internal", ".localhost", ".localdomain", ".home.arpa", ".test")
 _SECONDS = 25  # for what a button does: core waits 30
 _UPLOAD_SECONDS = 280  # and 300 for an upload
 _MAX_OUTPUT = 20_000
+_DOMAINS = InputField(
+    name="domains",
+    label="Domains",
+    required=True,
+    placeholder="www.example.com, example.com",
+    max_length=5000,
+)
 # What the pages of servers and of locations both have.
 _ENTITY = ["save_components", "remove_block", "new_location"]
+_DNS_AGAIN = 30  # seconds between two looks at the DNS records
+_MAX_IN_STEPS = 900  # characters: what panels can pass on
 _NO_CONTAINER = "-"  # no container has this name
 _CONTAINER = InputField(name="container", label="Container", max_length=200)
+_OF_SERVER = [
+    InputField(name="path", label="Site", required=True),
+    InputField(name="at", label="Server", required=True),
+    _CONTAINER,
+]
 
 
 class ChangeError(Exception):
@@ -79,7 +105,7 @@ class NginxPlugin(Plugin):
         short_name="nginx",
         long_name="Nginx",
         icon=_ICON,
-        version="0.2.0",
+        version="0.3.0",
         author="Majakka contributors",
         capabilities=[Capability.WEB_SERVER, Capability.PROXY, Capability.CERTIFICATES],
         source_url="https://github.com/jburanen/majakka/tree/main/src/majakka/plugins/nginx",
@@ -163,6 +189,69 @@ class NginxPlugin(Plugin):
                 timeout_seconds=900,
             ),
             ActionSpec(
+                short_name="dns_start",
+                name="Ask which DNS records Let's Encrypt wants",
+                description="Start certbot, which then waits until the records are there.",
+                uses_hosts=True,
+                inputs=_OF_SERVER,
+                timeout_seconds=180,
+            ),
+            ActionSpec(
+                short_name="dns_finish",
+                name="Get a certificate with DNS records",
+                description="Let certbot go on, now that the records are there, and turn on HTTPS.",
+                uses_hosts=True,
+                inputs=_OF_SERVER,
+                timeout_seconds=600,
+            ),
+            ActionSpec(
+                short_name="check_dns",
+                name="Check the DNS records for Let's Encrypt",
+                description="See whether the domains lead to the host with nginx, and whether "
+                "Let's Encrypt may give certificates for them. Waits until that is so, as new "
+                "records take some time. The host asks a public resolver.",
+                uses_hosts=True,
+                workflow=True,
+                reads_only=True,
+                inputs=[
+                    _DOMAINS,
+                    InputField(
+                        name="address",
+                        label="Public IPv4 address",
+                        max_length=15,
+                        placeholder="192.0.2.10",
+                        help="Where the domains have to lead. Empty: the address that the host has "
+                        "on the internet.",
+                    ),
+                    InputField(
+                        name="wait",
+                        label="Wait up to (minutes)",
+                        type=FieldType.NUMBER,
+                        min=0,
+                        max=60,
+                        default=15,
+                    ),
+                ],
+                timeout_seconds=4200,
+            ),
+            ActionSpec(
+                short_name="get_certificate",
+                name="Get a certificate from Let's Encrypt",
+                description="For a site that is there and on, by its domains, and turn on HTTPS. "
+                "Let's Encrypt visits it on port 80, so the DNS records have to be there first.",
+                uses_hosts=True,
+                workflow=True,
+                inputs=[
+                    _DOMAINS,
+                    _CONTAINER.model_copy(
+                        update={"help": "Empty: whichever nginx on the host has the site."}
+                    ),
+                    InputField(name="dry_run", label="Only test", type=FieldType.BOOL),
+                ],
+                simulates_with="dry_run",
+                timeout_seconds=900,
+            ),
+            ActionSpec(
                 short_name="renew",
                 name="Renew a certificate",
                 description="Renew a certificate from Let's Encrypt if it is due.",
@@ -175,7 +264,15 @@ class NginxPlugin(Plugin):
             ),
             ActionSpec(short_name="new", name="Add a site", description="Go to its page."),
             ActionSpec(short_name="files", name="Open files", description="Go to their page."),
+            ActionSpec(short_name="next", name="Next step of adding a site"),
+            ActionSpec(short_name="back", name="Previous step of adding a site"),
             ActionSpec(short_name="save", name="Add a site"),
+            ActionSpec(
+                short_name="certificate_page",
+                name="Open the steps for a certificate",
+                description="Go to their page.",
+            ),
+            ActionSpec(short_name="dns_stop", name="Stop waiting for DNS records"),
             ActionSpec(short_name="new_server", name="New server", description="Go to its page."),
             ActionSpec(
                 short_name="new_location", name="New location", description="Go to its page."
@@ -210,6 +307,7 @@ class NginxPlugin(Plugin):
         pages=[
             PageSpec(id="new", title="Add a site"),
             PageSpec(id="site", title="Site", about="site"),
+            PageSpec(id="certificate", title="Certificate for", about="site"),
             PageSpec(id="files", title="Files of", about="site"),
             PageSpec(id="file", title="File", about="file"),
             PageSpec(id="server", title="Server", about="server"),
@@ -282,7 +380,7 @@ class NginxPlugin(Plugin):
                 height=8,
                 fit="height",
                 page="new",
-                actions=["save"],
+                actions=["next", "back", "save"],
                 kind="form",
             ),
             PanelSpec(
@@ -329,8 +427,26 @@ class NginxPlugin(Plugin):
                 height=4,
                 fit="height",
                 page="server",
-                actions=["certificate"],
+                actions=["certificate_page"],
                 kind="text",
+            ),
+            PanelSpec(
+                id="lets_encrypt",
+                title="Certificate from Let's Encrypt",
+                width=12,
+                height=7,
+                fit="height",
+                refresh_seconds=10,
+                page="certificate",
+                actions=[
+                    "certificate_page",
+                    "check_dns",
+                    "certificate",
+                    "dns_start",
+                    "dns_finish",
+                    "dns_stop",
+                    "files",
+                ],
             ),
             PanelSpec(
                 id="location",
@@ -448,6 +564,8 @@ class NginxPlugin(Plugin):
         super().__init__(ctx)
         self._states: dict[str, Found] = {}  # by host id; a copy of the cache
         self._errors: dict[str, str] = {}  # by host id: why it could not be read the last time
+        # What the DNS lookup for a site said the last time, by nginx and file.
+        self._dns: dict[tuple[str, str], tuple[datetime, Seen]] = {}
         self._locks: dict[str, asyncio.Lock] = {}  # by host id: one change at a time
 
     async def setup(self) -> None:
@@ -586,6 +704,13 @@ class NginxPlugin(Plugin):
                 return await self._certificate(place, str(inputs.get("path", "")), at, dry_run)
             if action == "renew":
                 return await self._renew(place, str(inputs.get("name", "")))
+            if action == "check_dns":
+                return await self._check_dns(host, inputs)
+            if action == "get_certificate":
+                return await self._get_certificate(host, inputs)
+            if action in ("dns_start", "dns_finish"):
+                run = self._dns_start if action == "dns_start" else self._dns_finish
+                return await run(place, str(inputs.get("path", "")), str(inputs.get("at", "")))
         except (ChangeError, ValueError) as exc:
             return ActionResult(ok=False, message=str(exc))
         raise ValueError(f"Unknown action: {action}")
@@ -616,11 +741,9 @@ class NginxPlugin(Plugin):
             return ActionResult(ok=False, message=text, output="\n".join(output))
         return ActionResult(message="nginx loaded its configuration again.")
 
-    def _no_certificate(self, now: State, site: SiteFile, text: str, at: str) -> str:
-        """Why there cannot be one from Let's Encrypt for this server, or an empty text."""
+    def _not_ready(self, now: State, how: str) -> str:
+        """Why there cannot be one from Let's Encrypt on this host yet, or an empty text."""
         chosen = self.ctx.settings()
-        if site.only_inside:
-            return "This file is only in the container, so Majakka does not change it."
         if not now.certbot:
             certs = now.on_host(state.LETSENCRYPT)
             if certs is None or certs.path != state.LETSENCRYPT:
@@ -628,27 +751,34 @@ class NginxPlugin(Plugin):
                     f"First give the container the folder {state.LETSENCRYPT} of its host, at the "
                     "same path: certbot runs on the host, and puts the certificates there."
                 )
-            return "Install the package certbot on this host first."
+            return "Install the package certbot on this host first, and read nginx again."
         if not chosen.get("agreed") or not _EMAIL.fullmatch(str(chosen.get("email", ""))):
             return (
                 "An administrator first has to enter an email address and agree to the terms "
                 "of Let's Encrypt, in the settings of this plugin."
             )
-        if not site.enabled or not now.running:
-            return "Turn on the site and start nginx first: Let's Encrypt visits it."
-        for d in _server_names(text, at):
-            try:
-                ipaddress.ip_address(d)
-                public = False
-            except ValueError:
-                public = "." in d and model.DOMAIN.fullmatch(d) is not None
-                public = public and "*" not in d and "_" not in d and not d.endswith(_LOCAL)
-            if not public:
-                return (
-                    f"Let's Encrypt cannot check {d} this way: it needs a public name, without a *."
-                )
+        if how == "http" and not now.running:
+            return "Start nginx first: Let's Encrypt visits it."
+        return ""
+
+    def _no_certificate(
+        self, now: State, site: SiteFile, text: str, at: str, how: str = "http"
+    ) -> str:
+        """Why there cannot be one for this server, or an empty text."""
+        if site.only_inside:
+            return "This file is only in the container, so Majakka does not change it."
+        if blocked := self._not_ready(now, how):
+            return blocked
+        if how == "http" and not site.enabled:
+            return "Turn on the site first: Let's Encrypt visits it."
+        names = _server_names(text, at)
+        if not names:
+            return "This server has no name of its own to get a certificate for."
+        if said := next((x for d in names if (x := wizard.why_not_public(d, how))), ""):
+            return said
         try:
-            entities.plain_server(text, at, _port_80(now))
+            if how == "http":
+                entities.plain_server(text, at, _port_80(now))
         except ValueError as exc:
             return str(exc)
         return ""
@@ -656,6 +786,7 @@ class NginxPlugin(Plugin):
     async def _certificate(self, place: Place, path: str, at: str, dry_run: bool) -> ActionResult:
         async with self._connect(place.host) as t:
             live = await self._live(t, place, await self._read_place(t, place), path)
+            at = _secure(live.text, at) or at
             if blocked := self._no_certificate(live.state, live.site, live.text, at):
                 raise ChangeError(blocked)
             names = _server_names(live.text, at)
@@ -676,16 +807,185 @@ class NginxPlugin(Plugin):
                 return ActionResult(ok=False, message=said, output=output)
             if dry_run:
                 return ActionResult(message="The test worked.", output=output)
-            after = await self._live(t, place, await self._read_place(t, place), path)
-            if after.sum != live.sum:
-                raise ChangeError(
-                    "The certificate is there, but the site changed meanwhile: "
-                    "choose the certificate on the page of its server."
-                )
-            text = entities.turn_on_https(after.text, at, name, after.state.traits)
-            if text != after.text:
-                await self._write(t, after, text)
+            await self._use_certificate(t, live, at, name)
         return ActionResult(message=f"{names[0]} has a certificate, and HTTPS.", output=output)
+
+    async def _use_certificate(self, t: Any, live: Live, at: str, name: str) -> None:
+        """Turn on HTTPS with what certbot just got."""
+        place, path = live.place, live.site.path
+        after = await self._live(t, place, await self._read_place(t, place), path)
+        if after.sum != live.sum:
+            raise ChangeError(
+                "The certificate is there, but the site changed meanwhile: "
+                "choose the certificate on the page of its server."
+            )
+        text = entities.turn_on_https(after.text, at, name, after.state.traits)
+        if text != after.text:
+            await self._write(t, after, text)
+
+    async def _get_certificate(self, host: Host, inputs: dict[str, Any]) -> ActionResult:
+        """For a workflow, which only knows the domains."""
+        names = set(model.check_domains(str(inputs.get("domains") or "")))
+        only = str(inputs.get("container") or "")
+        async with self._connect(host) as t:
+            found = (await self._read(t, host)).places
+        for name, now in found.items():
+            if now.problem or (only and (name or _NO_CONTAINER) != only):
+                continue
+            for site in now.sites:
+                for n, server in enumerate(site.servers):
+                    if site.enabled and names <= {x.lower() for x in server.names}:
+                        dry_run = inputs.get("dry_run") is True
+                        return await self._certificate(
+                            Place(host, name), site.path, str(n), dry_run
+                        )
+        raise ChangeError(
+            f"No site that is on has a server for {', '.join(sorted(names)[:5])} on this host."
+        )
+
+    # ------------------------------------------------------------------ DNS records
+    async def _look_up(self, t: Any, domains: Sequence[str]) -> Seen:
+        given = letsencrypt.questions(domains)
+        result = await t.run(letsencrypt.LOOKUP_COMMAND, timeout=25, stdin=given)
+        return letsencrypt.parse_lookup(result.stdout)
+
+    async def _look_up_for(self, place: Place, path: str, domains: Sequence[str]) -> Seen:
+        async with await self.ctx.transports.open(place.host) as t:
+            seen = await self._look_up(t, domains)
+        self._dns[(place.id, path)] = (datetime.now(UTC), seen)
+        return seen
+
+    async def _check_dns(self, host: Host, inputs: dict[str, Any]) -> ActionResult:
+        """Not under the lock of the host: this can wait for long."""
+        domains = model.check_domains(str(inputs.get("domains") or ""))
+        address = str(inputs.get("address") or "").strip()
+        if address:
+            try:
+                address = str(ipaddress.IPv4Address(address))
+            except ValueError as exc:
+                raise ValueError("Public IPv4 address: such as 192.0.2.10.") from exc
+        wait = inputs.get("wait")
+        until = time.monotonic() + 60 * (wait if isinstance(wait, int) else 0)
+        while True:
+            async with await self.ctx.transports.open(host) as t:
+                seen = await self._look_up(t, domains)
+            seen.ip4 = address or seen.ip4
+            wrong = letsencrypt.problems(letsencrypt.needed(domains, "http", seen))
+            if not wrong:
+                return ActionResult(
+                    message=f"The DNS records of {', '.join(domains[:5])} are right."
+                )
+            if time.monotonic() + _DNS_AGAIN > until:
+                return ActionResult(
+                    ok=False,
+                    message=f"The DNS records are not right yet. {wrong[0]}",
+                    output="\n".join(wrong),
+                )
+            await asyncio.sleep(_DNS_AGAIN)
+
+    async def _dns_start(self, place: Place, path: str, at: str) -> ActionResult:
+        async with self._connect(place.host) as t:
+            live = await self._live(t, place, await self._read_place(t, place), path)
+            at = _secure(live.text, at) or at
+            if blocked := self._no_certificate(live.state, live.site, live.text, at, "dns"):
+                raise ChangeError(blocked)
+            command = letsencrypt.start_command(
+                _certificate_name(live, at),
+                _server_names(live.text, at),
+                str(self.ctx.settings()["email"]),
+                state.deploy_hook(live.state),
+            )
+            run = letsencrypt.parse_run((await t.run(command, sudo=True, timeout=150)).stdout)
+        if run.waits:
+            count = _count(len(run.wanted), "TXT record")
+            text = f"Add {count} now. They are on the page of the certificate."
+            return ActionResult(message=text, output="\n".join(map("  TXT  ".join, run.wanted)))
+        if run.ended == 0:  # Let's Encrypt still knew the domains from the last time
+            return await self._dns_finish(place, path, at)
+        text = "certbot did not say which records it wants. See the output."
+        return ActionResult(ok=False, message=text, output=run.log[-_MAX_OUTPUT:])
+
+    async def _dns_finish(self, place: Place, path: str, at: str) -> ActionResult:
+        async with self._connect(place.host) as t:
+            live = await self._live(t, place, await self._read_place(t, place), path)
+            at = _secure(live.text, at) or at
+            name = _certificate_name(live, at)
+            run = letsencrypt.parse_run(
+                (await t.run(letsencrypt.look_command(name), sudo=True, timeout=20)).stdout
+            )
+            if run.ended is None and not run.waits:
+                raise ChangeError("certbot no longer waits for the records. Start again.")
+            if run.ended is None:
+                said = await t.run(letsencrypt.go_command(name), sudo=True, timeout=330)
+                run = letsencrypt.parse_run(said.stdout)
+            output = run.log[-_MAX_OUTPUT:]
+            if run.ended != 0:
+                text = "Let's Encrypt did not give a certificate. See the output."
+                return ActionResult(ok=False, message=text, output=output)
+            await self._use_certificate(t, live, at, name)
+            await t.run(letsencrypt.stop_command(name), sudo=True, timeout=20)
+        first = _server_names(live.text, at)[0]
+        return ActionResult(message=f"{first} has a certificate, and HTTPS.", output=output)
+
+    async def _certificate_page(
+        self, place: Place, now: State, path: str, view: dict[str, str]
+    ) -> PanelContent:
+        at, how = view.get("at", ""), "dns" if view.get("how") == "dns" else "http"
+        async with await self.ctx.transports.open(place.host) as t:
+            live = await self._live(t, place, now, path)
+            at = _secure(live.text, at) or at
+            names, run = _server_names(live.text, at), None
+            if how == "dns" and names:
+                command = letsencrypt.look_command(_certificate_name(live, at))
+                out = (await t.run(command, sudo=True, timeout=10)).stdout
+                run = letsencrypt.parse_run(out) if "@@end" in out else None
+        file = edit.find(live.text, at).first("ssl_certificate")
+        return wizard.certificate(
+            place,
+            path,
+            at,
+            how,
+            4 if view.get("step") == "4" and how == "http" else 3,
+            fresh=view.get("new") == "1",
+            names=names,
+            seen=self._dns.get((place.id, path)),
+            run=run,
+            have=next((c for c in now.certificates if file and c.path == file), None),
+            blocked=self._no_certificate(now, live.site, live.text, at, how),
+            files=bool(live.site.roots),
+        )
+
+    async def _press_dns(
+        self, place: Place, now: State, site: SiteFile, action: str, params: dict[str, str]
+    ) -> ActionResult:
+        """The buttons of that page."""
+        at = params.get("at", "")
+        async with await self.ctx.transports.open(place.host) as t:
+            live = await self._live(t, place, now, site.path)
+            at = _secure(live.text, at) or at
+            names, name = _server_names(live.text, at), _certificate_name(live, at)
+            if action == "dns_stop":
+                await t.run(letsencrypt.stop_command(name), sudo=True, timeout=20)
+                return ActionResult(message="certbot no longer waits.")
+            run = None
+            if action == "dns_finish":
+                out = (await t.run(letsencrypt.look_command(name), sudo=True, timeout=10)).stdout
+                run = letsencrypt.parse_run(out)
+        if action == "check_dns":
+            await self._look_up_for(place, site.path, names)
+            return ActionResult(message="Looked up the DNS records.")
+        if run and params.get("confirmed") != "true":
+            seen = await self._look_up_for(place, site.path, names)
+            missing = [n for n, v in run.wanted if v not in (seen.get(n, "TXT") or [])]
+            if missing:
+                text = (
+                    f"Majakka does not see all records of {missing[0]} yet. Go on anyway? If Let's "
+                    "Encrypt does not see them either, you start again with new ones."
+                )
+                return ActionResult(message="", ask=Question(text=text))
+        inputs = {"path": site.path, "at": at, "container": place.container}
+        job = await self.ctx.start_job(action, [place.host], inputs)
+        return ActionResult(message="Asking Let's Encrypt…", job_id=job)
 
     async def _renew(self, place: Place, name: str) -> ActionResult:
         now = self._state(place)
@@ -727,7 +1027,8 @@ class NginxPlugin(Plugin):
             if place is None and len(found) == 1:
                 place, now = found[0]
             if panel_id == "new":
-                return pages.new_site(found, place, now)
+                blocked = self._not_ready(now, "http") if now else ""
+                return wizard.new_site(found, place, now, view, blocked)
             return pages.new_component(found, place, view.get("kind", ""))
         if place is None or now is None:
             return pages.message("There is no nginx here, or it was not read yet.")
@@ -746,6 +1047,11 @@ class NginxPlugin(Plugin):
             return pages.message("This site is no longer there.")
         if panel_id in ("files", "file"):
             return await self._files(place, now, site, view)
+        if panel_id == "lets_encrypt":
+            try:
+                return await self._certificate_page(place, now, site.path, view)
+            except (ConfError, ValueError) as exc:
+                return pages.message(str(exc))
         async with await self.ctx.transports.open(place.host) as t:
             live = await self._live(t, place, now, site.path)
         return self._show(panel_id, live, view.get("at", ""))
@@ -766,7 +1072,8 @@ class NginxPlugin(Plugin):
                 return site_pages.new_server(live)
             if panel_id == "new_location":
                 return site_pages.new_location(live, at)
-            blocked = self._no_certificate(live.state, live.site, live.text, at)
+            how = "http" if (d := edit.find(live.text, at)) and _plain_only(d) else "dns"
+            blocked = self._no_certificate(live.state, live.site, live.text, at, how)
             file = edit.find(live.text, at).first("ssl_certificate")
             return pages.https(live.place, live.state, live.site.path, at, file, blocked)
         except ConfError as exc:
@@ -851,6 +1158,8 @@ class NginxPlugin(Plugin):
             return ActionResult(message="Looking whether it is due…", job_id=job)
         if (now := self._state(place)) is None:
             raise ValueError("nginx was not read yet on this host.")
+        if action in ("next", "back"):
+            return self._step(now, action, params)
         if action == "save":
             return await self._save(place, now, params)
         if action == "save_component":
@@ -875,6 +1184,12 @@ class NginxPlugin(Plugin):
             }
             job = await self.ctx.start_job("certificate", [place.host], inputs)
             return ActionResult(message="Asking Let's Encrypt…", job_id=job)
+        if action == "certificate_page":
+            await self._first_look(place, now, site, params)
+            query = {k: params[k] for k in ("at", "how", "step", "new") if params.get(k)}
+            return ActionResult(message="Opened.", href=_certificate_href(place, site, query))
+        if action in ("check_dns", "dns_start", "dns_finish", "dns_stop"):
+            return await self._press_dns(place, now, site, action, params)
         if action == "files":
             return ActionResult(message="Opened.", href=pages.files_href(place, site))
         if action in ("enable", "disable"):
@@ -940,14 +1255,55 @@ class NginxPlugin(Plugin):
             )
         return ActionResult(message=f"{_DONE[action]}{more}", href=href)
 
+    def _step(self, now: State, action: str, params: dict[str, str]) -> ActionResult:
+        """To another of the steps before the site is made. Checks what was entered so far."""
+        step = int(params["step"]) if params.get("step") in ("0", "1", "2") else 0
+        if action == "next":
+            lists = [a.spec.name for a in now.access]
+            spec = model.check_site(params, params.get("name", ""), [], lists, now.www)
+            _check_new(now, spec.name)
+            if spec.root:
+                _site_spot(now, spec.root)
+            if len(params.get("domains", "")) > _MAX_IN_STEPS:
+                raise ValueError(
+                    "That is a lot of domains: start with some, and add the others on the page of "
+                    "the server."
+                )
+        view = {k: v for k, v in params.items() if k != "confirmed"}
+        view["step"] = str(max(0, min(2, step + (1 if action == "next" else -1))))
+        number = int(view["step"])
+        text = f"Step {number + 1} of {len(wizard.STEPS)}: {wizard.STEPS[number]}."
+        return ActionResult(message=text, view=view)
+
+    async def _first_look(
+        self, place: Place, now: State, site: SiteFile, params: dict[str, str]
+    ) -> None:
+        """Look up the DNS records when the user comes to them. It goes on without them too."""
+        if (place.id, site.path) in self._dns or params.get("step") == "4":
+            return
+        try:
+            at = int(params.get("at", "0"))
+            names = [n for n in site.servers[at].names if n not in ("", "_")]
+            async with asyncio.timeout(8):
+                await self._look_up_for(place, site.path, names)
+        except (ValueError, IndexError, OSError, TimeoutError) as exc:
+            self.ctx.logger.warning("nginx.dns_failed", host=place.host.id, error=repr(exc))
+
     async def _save(self, place: Place, now: State, params: dict[str, str]) -> ActionResult:
         """Add a site."""
+        https = params.get("https", "")
+        if https in ("http", "dns"):
+            for d in model.check_domains(params.get("domains", "")):
+                if said := wizard.why_not_public(d, https):
+                    raise ValueError(said)
+        elif https and not https.startswith(wizard.HAVE):
+            raise ValueError("Choose a certificate.")
+        else:
+            params = params | {"certificate": https.removeprefix(wizard.HAVE)}
         certificates = [c.lineage for c in now.certificates if c.lineage]
         lists = [a.spec.name for a in now.access]
         spec = model.check_site(params, params.get("name", ""), certificates, lists, now.www)
-        taken = {x.path.rsplit("/", 1)[1].removesuffix(state.OFF) for x in now.sites}
-        if f"{spec.name}.conf" in taken:
-            raise ValueError("There is a site with this name.")
+        _check_new(now, spec.name)
         if spec.root:
             _site_spot(now, spec.root)  # it says so if there can be no files
         text = model.render_site(spec, now.traits)
@@ -967,6 +1323,11 @@ class NginxPlugin(Plugin):
         if box and box.ports and (closed := [str(p) for p in ports if box.outside(p) is None]):
             more += f" The container does not publish port {' and '.join(closed)}."
         to = pages.files_href(place, made) if spec.root else pages.site_href(place, made)
+        if https in ("http", "dns"):
+            query = {"at": "0", "how": https, "step": "3", "new": "1"}
+            made.servers = [state.Server(names=spec.domains)]
+            await self._first_look(place, now, made, query)
+            to = _certificate_href(place, made, query)
         return ActionResult(message=f"Added {spec.name}.{more}", href=to)
 
     async def _toggle(self, place: Place, now: State, site: SiteFile, on: bool) -> ActionResult:
@@ -1274,6 +1635,33 @@ _DONE = {
 }
 
 
+def _check_new(now: State, name: str) -> None:
+    taken = {x.path.rsplit("/", 1)[1].removesuffix(state.OFF) for x in now.sites}
+    if f"{name}.conf" in taken:
+        raise ValueError("There is a site with this name.")
+
+
+def _certificate_href(place: Place, site: SiteFile, query: dict[str, str]) -> str:
+    return pages.href("certificate", place, site=site.name, path=site.path, **query)
+
+
+def _secure(text: str, at: str) -> str:
+    """The server for HTTPS with the same names: this one, or the one that visitors are sent on to.
+    Empty if there is none yet."""
+    if entities.is_tls(edit.find(text, at)):
+        return at
+    names = set(_server_names(text, at))
+    for n, d in enumerate(servers(parse(text))):
+        if names and entities.is_tls(d) and names == set(_server_names(text, str(n))):
+            return str(n)
+    return ""
+
+
+def _plain_only(d: Directive) -> bool:
+    """Whether Let's Encrypt can visit it for all of its names."""
+    return not any("*" in n for x in d.all("server_name") for n in x.args)
+
+
 def _server_names(text: str, at: str) -> list[str]:
     found = [n for d in edit.find(text, at).all("server_name") for n in d.args]
     return [n for n in dict.fromkeys(found) if n not in ("", "_")]
@@ -1291,7 +1679,7 @@ def _certificate_name(live: Live, at: str) -> str:
     if now not in ("", entities.OWN):
         return now
     taken = {c.lineage for c in live.state.certificates}
-    first = _server_names(live.text, at)[0]
+    first = _server_names(live.text, at)[0].removeprefix("*.")
     return next(n for n in (live.site.name.lower(), first, f"{first}-majakka") if _free(n, taken))
 
 

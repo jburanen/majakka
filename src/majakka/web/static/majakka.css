@@ -265,6 +265,9 @@ a.symbol:hover .icon { opacity: .75; }
 .dot.color-grey { background: var(--muted); }
 .status.running .icon { color: var(--info); animation: spin 1s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
+.status.queued .icon { color: var(--info); animation: spin 1s linear infinite; }
+/* These say that something is going on, so they turn also for who wants less motion: standing still would say it hangs. */
+@media (prefers-reduced-motion: reduce) { .nav-busy .icon, .status.running .icon, .status.queued .icon { animation: spin 2s linear infinite !important; } }
 .tag { display: inline-block; padding: .05rem .5rem; margin: .1rem .25rem .1rem 0; border: 1px solid var(--line);
   border-radius: 4px; font-size: .85rem; white-space: nowrap; }
 button.tag { background: none; color: inherit; font-family: inherit; font-weight: inherit; line-height: inherit; cursor: pointer; }

@@ -10,6 +10,15 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.3.21] - 2026-12-27
+
+- **[modular:nginx]** **Add a site** goes step by step, up to a certificate from Let's Encrypt. It shows which DNS records
+  there must be, and looks up which are there. Let's Encrypt can visit the site on port 80, or look for a DNS record: that
+  also works for wildcards, and for sites that are not reachable from the internet.
+- **[modular:nginx]** Two actions for workflows: check the DNS records for Let's Encrypt, and get a certificate.
+- **[core]** In the tables of jobs, those that wait or run have the turning blue circle, and no longer a clock. It also turns
+  if the browser asks for less motion, where it stood still in the sidebar.
+
 ## [0.3.20] - 2026-12-27
 
 - **[modular:nginx]** The page of a site shows its **servers and locations**, also those of a site that Majakka did not

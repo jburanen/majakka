@@ -126,13 +126,35 @@ It is a [component](#components), for any server or location of one nginx.
 
 ## Certificates
 
-An administrator first enters an email address in the settings of the plugin, and agrees to the terms
-of Let's Encrypt. Then **Get a certificate** on the page of a server runs `certbot` on the host, and turns
-on HTTPS. The domains must lead to the host on port 80 from the internet. **Test** tries it without
-getting one. A server with only HTTP gets HTTPS, and a second one that sends visitors there. Wildcards (`*.example.com`) need a check by DNS, which the plugin does not do.
+An administrator first enters an email address in the settings of the plugin, and agrees to the terms of Let's
+Encrypt. The host needs `certbot`. **Add a site** then goes through these steps, and **Get a certificate** on the page
+of a server has the last two for a site that is there.
 
-certbot renews them by itself, with its timer. **Hosts** says if that is off, and the widget
-**Expiring** counts the certificates that end within three weeks, also those that are not from certbot.
+1. **Site:** its name and domains, and whether visitors get files or another server.
+2. **Options:** who gets in, ports and limits.
+3. **HTTPS:** how to get a certificate, or which one that is there to use. The site is made after this step.
+4. **DNS records:** which records there must be, and which are there now.
+5. **Certificate:** test, and get it. Majakka turns on HTTPS, and sends HTTP on to that.
+
+Let's Encrypt can check a domain in two ways:
+
+| | It visits the site on port 80 | It looks for a DNS record |
+|---|---|---|
+| DNS records | `A` to the public IPv4 address of the host, or `AAAA` to its IPv6 address. A `CNAME` that leads there works too | `TXT` for `_acme-challenge.<domain>`, with a value that Majakka shows |
+| From the internet | Port 80 has to be open | Nothing |
+| Wildcards (`*.example.com`) | No | Yes |
+| Renewed | By certbot, with its timer | By you, with a new record each time, before it ends after 90 days |
+
+- **IPv6:** an `AAAA` record that leads elsewhere makes it fail, as Let's Encrypt tries IPv6 first.
+- **CAA:** without `CAA` records, nothing is needed. With them, one has to allow it: `0 issue "letsencrypt.org"`.
+- **With a DNS record**, certbot waits on the host for up to an hour until you have added it, and renews no other
+  certificates meanwhile.
+
+**Hosts** says if the timer of certbot is off, and **Certificates** which ones you renew. The widget **Expiring** counts
+those that end within three weeks, also those that are not from certbot.
+
+In workflows, **Check the DNS records for Let's Encrypt** waits until the domains lead to the host, and **Get a
+certificate from Let's Encrypt** gets one for a site that is there, with a visit on port 80.
 
 ## What it changes and stores
 
@@ -142,10 +164,13 @@ certbot renews them by itself, with its timer. **Hosts** says if that is off, an
 | `/etc/nginx/majakka` | The components, one folder for each kind. `access` has the access lists, and hashes of passwords (SHA-512), readable for nginx only |
 | `/var/www/<name>` or the folder you choose | The files of a site |
 | `/var/lib/majakka/acme` | What Let's Encrypt asks for, while certbot runs |
+| `/var/lib/majakka/dns` | Which DNS records Let's Encrypt wants, while certbot waits for them |
 
 In a container of which only `conf.d` is on the host, the components and what Let's Encrypt asks for are in
 `/etc/nginx/conf.d/majakka`.
 
 Majakka keeps what it last read of sites, components, usernames and certificates in its cache. It keeps no
-files, passwords or hashes: a new password goes to the host over SSH, not in a command. The only outside
-service is Let's Encrypt, which the host contacts.
+files, passwords or hashes: a new password goes to the host over SSH, not in a command. Two outside
+services are used, both by the host: Let's Encrypt, and Cloudflare (`1.1.1.1`) to look up the DNS records of your
+domains and the public address of the host, only on the pages and steps for a certificate. The resolver of the host
+itself often gives the addresses of the local network.

@@ -48,7 +48,7 @@ SITES, ENABLED, CONF_D = (
 MAIN = "/etc/nginx/nginx.conf"
 OFF = ".disabled"  # after the name of a file in conf.d that nginx is not to load
 MAX_FILE = 262_144
-_PATHS = "PATH=$PATH:/usr/sbin:/sbin:/usr/local/sbin; export PATH LC_ALL=C; "
+PATHS = "PATH=$PATH:/usr/sbin:/sbin:/usr/local/sbin; export PATH LC_ALL=C; "
 _BASES = (BASE, CONF_D_BASE)
 _INCLUDE = re.compile(
     rf"(?:{'|'.join(re.escape(b) for b in _BASES)})/({'|'.join(KINDS)})/([a-z0-9._-]+)\.conf"
@@ -100,7 +100,7 @@ _NATIVE = (
 # In a container, with what small images have: no openssl, so the certificate itself is read. Only
 # that: its file can have the private key too.
 _INSIDE = (
-    _PATHS
+    PATHS
     + "command -v nginx >/dev/null || exit 1; "
     + _look(_BASES, 'readlink "$f"')
     + _CERTIFICATES
@@ -108,7 +108,10 @@ _INSIDE = (
     "awk '/BEGIN CERTIFICATE/ {p=1} p {print} /END CERTIFICATE/ {exit}' \"$f\"; done; echo @@end"
 )
 READ_COMMAND = (
-    f"{_PATHS}{_UP}echo @@host; command -v certbot >/dev/null && echo certbot; "
+    f"{PATHS}{_UP}echo @@host; command -v certbot >/dev/null && echo certbot; "
+    # Those that need a DNS record from the user each time.
+    f"for f in $(grep -ls '^authenticator = manual' {LETSENCRYPT}/renewal/*.conf 2>/dev/null); do "
+    'echo "manual:$(basename "$f" .conf)"; done; '
     "{ systemctl is-active -q certbot.timer || systemctl is-active -q certbot-renew.timer || "
     "systemctl is-active -q snap.certbot.renew.timer || "
     "{ [ ! -d /run/systemd/system ] && [ -e /etc/cron.d/certbot ]; }; } "
@@ -178,6 +181,7 @@ class Certificate(BaseModel):
     path: str
     names: list[str] = Field(default_factory=list)
     expires: datetime | None = None
+    manual: bool = False  # certbot cannot renew it by itself: it needs a DNS record
 
     @property
     def lineage(self) -> str:
@@ -277,7 +281,7 @@ class Found(BaseModel):
     """Every nginx of a host."""
 
     # Raise it when what is read changes: what an older version kept lacks that, and is read again.
-    form: Literal[2]
+    form: Literal[3]
     address: str  # of the host this was read from
     read_at: datetime
     places: dict[str, State]  # by the name of the container; empty: the host itself
@@ -417,7 +421,9 @@ def parse_host(output: str, address: str, now: datetime) -> Found:
         spot = state.on_host(LETSENCRYPT)
         state.certbot = certbot and spot is not None and spot.path == LETSENCRYPT
         state.renews = renews
-    return Found(form=2, address=address, read_at=now, places=places)
+        for c in state.certificates if state.certbot else []:
+            c.manual = f"manual:{c.lineage}" in about.split()
+    return Found(form=3, address=address, read_at=now, places=places)
 
 
 def _in_container(container: Container, output: str) -> State:
@@ -694,7 +700,7 @@ def change_command(state: State, changes: list[Change], folder: str = "") -> tup
     # Not in the folders of nginx: a file for a moment there could be loaded.
     ready = " ".join(q(at(x)) for x in own)
     script = (
-        f"{_PATHS}{_UP}trap '' HUP PIPE; umask 022; "
+        f"{PATHS}{_UP}trap '' HUP PIPE; umask 022; "
         "changed() { echo @@changed; exit 0; }; unsafe() { echo @@unsafe; exit 0; }; "
         'stays() { r=$(realpath -e -- "$2") && p=$(realpath -m -- "$(dirname -- "$1")") && '
         'case "$p/" in "$r"/*) ;; *) return 1;; esac && { [ "$3" = link ] || [ ! -L "$1" ]; }; }; '
@@ -775,23 +781,29 @@ def reload_command(state: State) -> str:
             f"else {load}; fi"
         )
     return (
-        f"{_PATHS}said=$({test} 2>&1) || {{ echo @@refused; printf '%s\n' \"$said\"; exit 0; }}; "
+        f"{PATHS}said=$({test} 2>&1) || {{ echo @@refused; printf '%s\n' \"$said\"; exit 0; }}; "
         f"{{ {load}; }} 2>&1 && echo @@done"
     )
 
 
 # ---------------------------------------------------------------- certbot
+def deploy_hook(state: State) -> str:
+    """What loads a new certificate."""
+    if box := state.container:  # by its name: it is another one after an update
+        name = shlex.quote(box.name)
+        return " && ".join(f"docker exec {name} nginx {x}" for x in ("-t", "-s reload"))
+    return "nginx -t && { systemctl reload nginx || nginx -s reload; }"
+
+
 def certificate_command(
     state: State, name: str, domains: list[str], email: str, dry_run: bool
 ) -> str:
     """certbot is on the host, also for nginx in a container."""
     q, box = shlex.quote, state.container
     acme = state.spot(state.acme).path
-    hook = "nginx -t && { systemctl reload nginx || nginx -s reload; }"
-    if box:  # by its name: it is another one after an update
-        hook = " && ".join(f"docker exec {q(box.name)} nginx {x}" for x in ("-t", "-s reload"))
+    hook = deploy_hook(state)
     return (
-        f"{_PATHS}mkdir -p {q(acme)} && chmod 755 {'' if box else '/var/lib/majakka '}{q(acme)}; "
+        f"{PATHS}mkdir -p {q(acme)} && chmod 755 {'' if box else '/var/lib/majakka '}{q(acme)}; "
         f"certbot certonly --non-interactive --agree-tos --webroot -w {q(acme)} "
         f"--cert-name {q(name)} -m {q(email)} --no-eff-email --keep-until-expiring "
         # Else certbot keeps the domains that the site no longer has.
@@ -803,4 +815,4 @@ def certificate_command(
 
 
 def renew_command(name: str) -> str:
-    return f"{_PATHS}certbot renew --non-interactive --cert-name {shlex.quote(name)} 2>&1"
+    return f"{PATHS}certbot renew --non-interactive --cert-name {shlex.quote(name)} 2>&1"

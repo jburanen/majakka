@@ -494,6 +494,13 @@ def _ring(counts: Counter[str], unit: str, empty: str) -> PanelContent:
     return PanelContent(blocks=[chart])
 
 
+def _job_mark(status: JobStatus) -> Cell:
+    """Blue and turning until the job ends. The clock is for jobs that are planned for later."""
+    if status in ACTIVE:
+        return Cell(text=status, symbol="spinner")
+    return Cell(text=status, status=JOB_STATUS.get(status, HealthStatus.UNKNOWN), icon=True)
+
+
 class DashboardService:
     def __init__(
         self,
@@ -1242,11 +1249,7 @@ class DashboardService:
         )
         rows = [
             [
-                Cell(
-                    text=j.status,
-                    status=JOB_STATUS.get(JobStatus(j.status), HealthStatus.UNKNOWN),
-                    icon=True,
-                ),
+                _job_mark(JobStatus(j.status)),
                 Cell(text=job_title(j), href=f"/jobs/{j.id}", hint=j.id[:8]),
                 self._plugin_name(j),
                 self._hosts_of(j),
@@ -1462,7 +1465,9 @@ class DashboardService:
                     rows=[
                         [
                             Cell(text=job_title(j), href=f"/jobs/{j.id}?from=/"),
-                            Cell(
+                            _job_mark(JobStatus(j.status))
+                            if j.status in ACTIVE
+                            else Cell(
                                 text=j.status,
                                 status=JOB_STATUS.get(JobStatus(j.status), HealthStatus.UNKNOWN),
                             ),

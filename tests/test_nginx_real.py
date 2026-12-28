@@ -23,7 +23,7 @@ from fastapi.testclient import TestClient
 from conftest import csrf_from
 from majakka.core.plugins import UploadedFile
 from majakka.core.transport.base import CommandResult
-from majakka.plugins.nginx import components, edit, entities, files, model, state
+from majakka.plugins.nginx import components, edit, entities, files, letsencrypt, model, state
 from majakka.plugins.nginx.model import Access, Site
 from majakka.plugins.nginx.state import Change, State
 
@@ -32,10 +32,14 @@ pytestmark = pytest.mark.skipif(not _HOW, reason="needs a machine to throw away"
 _HERE = ["sh", "-c", 'exec sh -c "$(printf %s "$1" | base64 -d)"', "sh"]
 
 
-def sh(script: str, stdin: bytes = b"") -> str:
+def run(script: str, stdin: bytes = b"") -> subprocess.CompletedProcess[bytes]:
     command = _HERE if _HOW == "1" else shlex.split(_HOW)
     given = base64.b64encode(script.encode()).decode()
-    done = subprocess.run([*command, given], input=stdin, capture_output=True, timeout=60)
+    return subprocess.run([*command, given], input=stdin, capture_output=True, timeout=150)
+
+
+def sh(script: str, stdin: bytes = b"") -> str:
+    done = run(script, stdin)
     return (done.stdout + done.stderr).decode()
 
 
@@ -411,7 +415,91 @@ class Shell:
         sudo: bool = False,
         stdin: bytes | None = None,
     ) -> CommandResult:
-        return CommandResult(0, sh(command, stdin or b""), "")
+        done = run(command, stdin or b"")
+        return CommandResult(done.returncode, done.stdout.decode(), done.stderr.decode())
+
+
+@pytest.mark.skipif(
+    not os.environ.get("MAJAKKA_TEST_PEBBLE"),
+    reason="needs certbot that asks Pebble, the test server of Let's Encrypt",
+)
+def test_certificates_from_a_real_authority(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With certbot, and Pebble as the authority: with a visit, and with a DNS record. Its DNS,
+    pebble-challtestsrv, says 127.0.0.1 for every name, and takes TXT records on port 8055. Pebble
+    visits port 80, and has PEBBLE_AUTHZREUSE=0."""
+    assert "localhost:14000" in sh("cat /etc/letsencrypt/cli.ini")  # never the real one
+    runtime = client.app.state.runtime  # type: ignore[attr-defined]
+    plugin, host = runtime.plugins.get("nginx"), runtime.inventory.get("t1")
+    call = client.portal.call  # type: ignore[union-attr]
+
+    async def open_(_: Any) -> Shell:
+        return Shell()
+
+    monkeypatch.setattr(plugin.ctx, "hosts", lambda: [host])
+    monkeypatch.setattr(plugin.ctx.transports, "open", open_)
+    call(plugin.ctx.save_settings, {"email": "admin@example.com", "agreed": True})
+    call(plugin.run_action, "list", host, {})
+    csrf = csrf_from(client, "/hosts")
+
+    def add_site(name: str, domains: str, https: str) -> dict[str, str]:
+        given = {"host": "t1", "name": name, "domains": domains, "https": https}
+        r = client.post(
+            "/dashboard/panels/nginx/new/actions/save",
+            data={"csrf": csrf, "params": json.dumps(given)},
+        ).json()
+        assert r["ok"] and f"how={https}" in r["href"], r
+        upload(f"/var/www/{name}", "", False, index_html=name)
+        return {"path": f"{state.SITES}/{name}.conf", "at": "0"}
+
+    def secure(domain: str) -> str:
+        to = f"--resolve {domain}:443:127.0.0.1 https://{domain}/"
+        return sh(f"curl -sk {to}; echo; curl -skv {to} 2>&1 | grep -i issuer")
+
+    site = add_site("t-v", "v.example.com, www.v.example.com", "http")
+    done = call(plugin.run_action, "certificate", host, site | {"dry_run": True})
+    assert "listen 443" not in sh(f"cat {site['path']}"), done
+    done = call(plugin.run_action, "get_certificate", host, {"domains": "www.v.example.com"})
+    assert done.ok, done
+    sh("sleep 1")
+    assert "Pebble" in secure("www.v.example.com") and "t-v" in secure("v.example.com")
+    assert visit("v.example.com")[0] == 301
+    done = call(plugin.run_action, "renew", host, {"name": "t-v"})
+    assert done.ok and "not due" in done.message, done
+
+    # With DNS records, also for a wildcard: two for the same name.
+    site = add_site("t-w", "*.w.example.com, w.example.com", "dns")
+    done = call(plugin.run_action, "dns_start", host, site)
+    assert done.ok and "2 TXT records" in done.message, done
+    again = call(plugin.run_action, "dns_start", host, site)  # the same run, and not another
+    assert again.output == done.output
+    wanted = [line.split("  TXT  ") for line in done.output.splitlines()]
+    assert {n for n, _ in wanted} == {"_acme-challenge.w.example.com"}
+    for name, value in wanted:
+        body = json.dumps({"host": f"{name}.", "value": value})
+        sh(f"curl -s -d {shlex.quote(body)} http://127.0.0.1:8055/set-txt")
+    done = call(plugin.run_action, "dns_finish", host, site)
+    assert done.ok, done
+    sh("sleep 1")
+    assert "Pebble" in secure("any.w.example.com") and "t-w" in secure("w.example.com")
+    cert = next(c for c in read().certificates if c.lineage == "t-w")
+    assert cert.manual and sorted(cert.names) == ["*.w.example.com", "w.example.com"]
+    assert "t-w" not in sh("ls /var/lib/majakka/dns")
+    # The timer of certbot does not wait for records that nobody adds.
+    renew = "certbot renew --no-random-sleep-on-renew --cert-name t-w --force-renewal"
+    out = sh(f"timeout 30 {renew} 2>&1; echo $?")
+    assert out.strip().splitlines()[-1] != "124", out
+
+    # Wrong records: it says so, and the site stays as it was. And it can be stopped.
+    site = add_site("t-x", "x.example.com", "dns")
+    before = sh(f"cat {site['path']}")
+    assert call(plugin.run_action, "dns_start", host, site).ok
+    done = call(plugin.run_action, "dns_finish", host, site)
+    assert not done.ok and done.output and sh(f"cat {site['path']}") == before
+    assert call(plugin.run_action, "dns_start", host, site).ok
+    sh(letsencrypt.stop_command("t-x"))
+    assert sh("sleep 1; pgrep -c certbot").strip() == "0"
 
 
 def test_from_the_pages_of_majakka(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:

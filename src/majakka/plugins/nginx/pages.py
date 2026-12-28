@@ -304,7 +304,7 @@ def certificates(found: Found) -> PanelContent:
         for c in s.certificates:
             used = [x for x in s.sites if any(v.certificate == c.path for v in x.servers)]
             renew = None
-            if c.lineage and s.certbot:
+            if c.lineage and s.certbot and not c.manual:
                 params = {"host": h.id, "name": c.lineage}
                 renew = Button(action="renew", label="Renew if due", icon="refresh", params=params)
             rows.append(
@@ -313,6 +313,7 @@ def certificates(found: Found) -> PanelContent:
                     Links(links=[Link(text=n) for n in c.names], shown=2),
                     h.name,
                     _until(c, now),
+                    "By you, with a DNS record" if c.manual else "By certbot" if c.lineage else "-",
                     Links(links=[Link(text=x.name, href=site_href(h, x)) for x in used], shown=2),
                     renew,
                 ]
@@ -320,7 +321,7 @@ def certificates(found: Found) -> PanelContent:
     return PanelContent(
         blocks=[
             Table(
-                columns=["Name", "Domains", "Host", "Expires in", "Used by", ""],
+                columns=["Name", "Domains", "Host", "Expires in", "Renewed", "Used by", ""],
                 fixed=["Expires in"],
                 rows=rows,
                 search=True,
@@ -331,7 +332,7 @@ def certificates(found: Found) -> PanelContent:
 
 
 # ---------------------------------------------------------------- a site
-def _choose_host(found: Found, host: Place | None) -> Filters:
+def choose_host(found: Found, host: Place | None) -> Filters:
     choices = {"": "Choose a host"} | {h.id: h.name for h, _ in found}
     default = host.id if host else ""
     return Filters(
@@ -351,7 +352,7 @@ def _folder_help(state: State) -> str:
     return f"In the container, in one of its volumes: {', '.join(state.shared)}."[:200]
 
 
-def _site_fields(state: State) -> list[InputField]:
+def site_fields(state: State) -> list[InputField]:
     static, proxy = {"kind": "static"}, {"kind": "proxy"}
     lists = {"": NO_LIST} | {a.spec.name: a.spec.name for a in state.access}
     certs = {"": NO_CERTIFICATE} | {c.lineage: c.lineage for c in state.certificates if c.lineage}
@@ -462,7 +463,7 @@ def _site_fields(state: State) -> list[InputField]:
         ),
         InputField(
             name="redirect",
-            label="Send HTTP on to HTTPS, with a certificate",
+            label="With one that is there: send HTTP on to HTTPS",
             type=FieldType.BOOL,
             default=True,
         ),
@@ -470,23 +471,6 @@ def _site_fields(state: State) -> list[InputField]:
     fields.insert(0, InputField(name="name", label="Name", required=True, max_length=64))
     # The checkboxes last: those are next to the button.
     return sorted(fields, key=lambda f: f.type is FieldType.BOOL)
-
-
-def new_site(found: Found, host: Place | None, state: State | None) -> PanelContent:
-    if not found:
-        return message("Nothing to add a site to: no host with nginx was read yet.")
-    blocks: list[Any] = [_choose_host(found, host)]
-    if host and state:
-        button = Button(action="save", label="Add", primary=True, params={"host": host.id})
-        blocks.append(Form(fields=_site_fields(state), button=button))
-        blocks.append(
-            Text(
-                text="Get a certificate from Let's Encrypt on the page of the site, once it is "
-                "there. You upload the files of the site after this.",
-                hint=True,
-            )
-        )
-    return PanelContent(blocks=blocks)
 
 
 def https(
@@ -514,15 +498,14 @@ def https(
             )
         )
     params = {"host": host.id, "path": path, "at": at}
-    test = Button(action="certificate", label="Test", params=params | {"dry_run": "true"})
-    get = Button(action="certificate", label="Get a certificate", primary=True, params=params)
-    blocks.append(
-        Buttons(
-            items=[get, test],
-            hint="From Let's Encrypt, for all domains of the server. They must lead to this host "
-            "on port 80 from the internet. HTTPS is then turned on, and HTTP sent on to it.",
-        )
-    )
+    if cert and cert.manual:
+        text = "It needs a new DNS record each time, so it is not renewed by itself."
+        blocks.append(Text(text=text, hint=True))
+    label = "Get it again" if cert and cert.lineage else "Get a certificate"
+    how = "dns" if cert and cert.manual else "http"
+    get = Button(action="certificate_page", label=label, primary=True, params=params | {"how": how})
+    hint = "From Let's Encrypt. The next page shows which DNS records it needs."
+    blocks.append(Buttons(items=[get], hint=hint))
     return PanelContent(blocks=blocks)
 
 
@@ -579,7 +562,7 @@ def new_component(found: Found, host: Place | None, kind: str) -> PanelContent:
     if not found:
         return message("Nothing to add a component to: no host with nginx was read yet.")
     kind = kind if kind in KINDS else ACCESS
-    choose = _choose_host(found, host)
+    choose = choose_host(found, host)
     which = InputField(
         name="kind",
         label="Type",

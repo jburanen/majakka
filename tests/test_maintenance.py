@@ -222,7 +222,7 @@ def test_which_actions_only_read(client: TestClient) -> None:
         "msft_dhcp": {"list"},
         "msft_dns": {"list"},
         "msft_wu": {"check", "list"},
-        "nginx": {"list"},
+        "nginx": {"check_dns", "list"},
         "npm": {"check"},
         "oxidized": {"list"},
         "proxmox": {"list"},

@@ -129,6 +129,7 @@ Every planned plugin is there. See the changelog.
 - 📋 | core | Workflows: implement workflow concept with input data and visual flow design, triggers, and scheduled/recurring flows
 - 📋 | core | Workflows: a step that backs up a host with whichever plugin can, without naming the plugin
 - 📋 | core | Workflows: backups before updates also with plugins that back up the host itself, such as Restic, and not only with snapshots of virtual machines
+- 📋 | modular | Workflows: an action that adds the DNS records that Let's Encrypt needs, as a step before the one that gets a certificate
 - 📋 | core | Agentic independent code security review
 - 📋 | core | Update hint text throughout project
 - 📋 | core | Add optional interface style with capabilities in the sidebar and applicable plugins as tabs on the top
