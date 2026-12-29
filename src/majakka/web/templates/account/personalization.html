@@ -10,6 +10,16 @@
     {%- else %} You have the default now, and follow it when it changes, until you choose another.{% endif %}</p>
   {{ look_fields(mode, accent, modes, accents) }}
   </fieldset>
+  <fieldset id="plugin-view">
+  <legend>Plugins in the sidebar</legend>
+  <div class="setting">
+    <div><span class="label" id="l-plugin-view">Show plugins as</span>
+      <p class="help" id="h-plugin-view">A list has an entry for each plugin. Categories, such as DNS or Backups, make the sidebar shorter: the plugins of the one you open are tabs at the top of the page. A plugin can be in more than one.</p></div>
+    <div class="segmented" role="radiogroup" aria-labelledby="l-plugin-view" aria-describedby="h-plugin-view">
+      {% for value, label in plugin_views.items() %}<label><input type="radio" name="plugin_view" value="{{ value }}"{% if value == chosen_view %} checked{% endif %}>{{ label }}</label>{% endfor %}
+    </div>
+  </div>
+  </fieldset>
   <fieldset>
   <legend>Dates and times</legend>
   <p class="help hint">How dates and times are written for you, in the time zone of your browser.</p>

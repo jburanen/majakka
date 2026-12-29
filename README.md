@@ -128,7 +128,6 @@ items are complete. Until then, changes are released as 0.4.x.
 - 📋 | modular | Workflows: an action that adds the DNS records that Let's Encrypt needs, as a step before the one that gets a certificate
 - 📋 | core | Agentic independent code security review
 - 📋 | core | Update hint text throughout project
-- 📋 | core | User: Add optional interface style with capabilities in the sidebar and applicable plugins as tabs on the top
 - 📋 | core | User: choose number formats
 - 📋 | core | Global Search: in header, or invoke with keystroke, include documentation in results
 - 📋 | core | Review the usefulness of mobile device interaction and likely limit the display on small screens to limited core functions like the dashboard with only graph and link panels, the workflows page, and the hosts page but limited to graphs again unless there is a useful way to display tables on a narrow screen, maybe hide widgets

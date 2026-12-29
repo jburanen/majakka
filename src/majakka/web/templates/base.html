@@ -29,6 +29,7 @@
       {% for section in nav %}
       <div class="nav-section"{% if section.key %} data-nav="{{ section.key }}"{% endif %}>
         <h2><span class="label">{{ section.label }}</span>
+          {%- if section.key == 'plugins' %}{% set hint = 'Long list? Group the plugins by category, in your settings' %}<span class="nav-tools nav-long"><a class="icon-button link" href="/account/personalization#plugin-view" title="{{ hint }}" aria-label="{{ hint }}">{{ icon('info') }}</a></span>{% endif %}
           {%- if loop.first %}<span class="nav-tools" id="nav-tools">
             {%- call icon_button('pencil', 'Change the sidebar', look='link', type='button') %} data-nav-do="edit"{% endcall %}
             {%- call icon_button('check', 'Save the sidebar', look='link', type='button') %} data-nav-do="save"{% endcall %}
@@ -41,7 +42,7 @@
            {%- if item == nav_active %} aria-current="page"{% endif %}>
           {{ plugin_icon(item.plugin) if item.plugin else icon(item.icon) }}<span class="label"{% if item.short %} data-short="{{ item.short }}"{% endif %}>{{ item.label }}</span>
           {%- if item.href == '/jobs' %}<span class="nav-busy" id="jobs-busy" role="status" hidden><small class="nav-busy-count" data-busy-count></small>{{ icon('spinner') }}</span>
-          {%- elif item.plugin %}<span class="nav-busy" data-busy-plugin="{{ item.plugin.id }}" role="status" hidden>{{ icon('spinner') }}</span>{% endif %}</a>
+          {%- elif item.plugin or item.tabs %}<span class="nav-busy" data-busy-plugin="{{ item.tabs | map(attribute='plugin.id') | join(' ') if item.tabs else item.plugin.id }}" role="status" hidden>{{ icon('spinner') }}</span>{% endif %}</a>
         {% if movable %}
         {%- if not item.plugin or principal.can_administer() %}{% set whom = ' for all users' if item.plugin else '' %}
         {%- set hide, show = 'Hide ' ~ item.label ~ whom, 'Show ' ~ item.label ~ whom %}{% set now = show if item.hidden else hide %}
@@ -105,6 +106,7 @@
     </nav>
     <div class="settings-body">
     {% endif %}
+    {% block plugin_tabs %}{% if plugin_tabs %}{% include "_plugin_tabs.html" %}{% endif %}{% endblock %}
     {% block content %}{% endblock %}
     {% if settings_section %}</div>
     {#- Design standard: Save and Cancel in a bar across the bottom of the card, as settings-foot. #}

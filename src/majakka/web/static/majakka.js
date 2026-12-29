@@ -67,6 +67,7 @@
   if (scroller) {
     const mark = () => {
       const { scrollTop, scrollHeight, clientHeight } = scroller;
+      scroller.classList.toggle("scrolls", scrollHeight > clientHeight + 1); // offers the categories
       scroller.classList.toggle("more-above", scrollTop > 1);
       scroller.classList.toggle("more-below", scrollTop + clientHeight < scrollHeight - 1);
     };
@@ -318,9 +319,9 @@
     // And on each plugin in the sidebar while one of its actions runs in a job.
     const showPlugins = (ids) => {
       for (const el of document.querySelectorAll("[data-busy-plugin]")) {
-        const on = ids.includes(el.dataset.busyPlugin);
+        const on = el.dataset.busyPlugin.split(" ").some((id) => ids.includes(id)); // a category has more
         el.hidden = !on;
-        el.title = on ? "An action of this plugin is running" : "";
+        el.title = on ? "An action of a plugin is running" : "";
         el.setAttribute("aria-label", el.title);
       }
     };

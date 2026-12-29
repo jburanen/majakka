@@ -3,11 +3,14 @@
 {% from "_icons.html" import icon, icon_link %}
 {% block title %}{% if host %}Host {{ host.name }} · {% elif page %}{{ page.title }}{{ ' ' ~ about if about }} · {% endif %}{{ m.long_name }} · Majakka{% endblock %}
 {% block head %}<script src="/static/dashboard.js?v={{ asset_version }}" defer></script>{% endblock %}
+{# On the plugin's own page the tabs are in the title bar, in place of the title: it says the same. #}
+{% block plugin_tabs %}{% if host or page %}{{ super() }}{% endif %}{% endblock %}
 {% block content %}
+{% set tabbed = plugin_tabs and not host and not page %}
 {# A button for a drawer. drawer.js adds what the panels share, such as the chosen host. #}
 {% macro opens(d) %}{% set adds = d.spec.icon == 'add' %}<a class="button {{ 'with-icon' if adds else 'icon-button secondary' }}" href="{{ drawer_href(d.source, d.spec.id, panel_view, panel_page_url) }}" data-shared-view{% if not adds %} title="{{ d.spec.button }}" aria-label="{{ d.spec.button }}"{% endif %}>{{ icon(d.spec.icon) }}{% if adds %} {{ d.spec.button }}{% endif %}</a>{% endmacro %}
 {# What changes the thing that the page is about is beside its name; what adds one is on the right. #}
-<div class="page-head"><div class="page-title">{% if host or page %}{{ crumbs('Host' if host else page.title, '/plugins/' ~ m.id, m.long_name, name=host.name if host else about) }}{% else %}<h1>{{ m.long_name }}</h1>{% endif %}
+<div class="page-head{% if tabbed %} tabbed{% endif %}"><div class="page-title">{% if tabbed %}<h1 class="unseen">{{ m.long_name }}</h1>{% include "_plugin_tabs.html" %}{% elif host or page %}{{ crumbs('Host' if host else page.title, '/plugins/' ~ m.id, m.long_name, name=host.name if host else about) }}{% else %}<h1>{{ m.long_name }}</h1>{% endif %}
     {% for d in page_drawers if d.spec.icon != 'add' %}{{ opens(d) }}{% endfor %}</div>
   <div class="actions">
     {% set title_buttons %}{% for d in page_drawers if d.spec.icon == 'add' %}{{ opens(d) }}{% endfor %}{% endset %}
