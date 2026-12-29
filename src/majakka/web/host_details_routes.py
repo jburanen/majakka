@@ -65,7 +65,7 @@ async def host_details(
     panels, settings = rt.dashboard.host_details(principal, plugin) if plugin else ([], None)
     (content, problem), contains, places, keys = await asyncio.gather(
         _settings(rt, settings, host),
-        rt.impact.items(host),
+        rt.impact.tree(host, principal.can_read),
         rt.impact.places_of(host, WAIT),
         rt.host_keys.known(host),
     )
@@ -78,7 +78,7 @@ async def host_details(
         "settings": settings,
         "content": content,
         "problem": problem,
-        "contains": [k for k in contains if principal.can_read(k.plugin_id)],
+        "contains": contains,
         "places": [(p, k) for p, k in places if principal.can_read(k.plugin_id)],
         "plugin_names": {i: f.manifest.long_name for i, f in rt.plugins.found.items()},
         "os_logo": rt.inventory.os_logo(host.id),

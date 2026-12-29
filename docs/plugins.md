@@ -559,7 +559,7 @@ has an icon that opens its details:
 ### Host details
 
 Core has one drawer about a host: **Host details**. It shows what is known about it, and the [linked items](#linked-items) that it is
-contained in and contains. Opened from a plugin, it also has the settings that this plugin has for the host. This is the
+contained in and contains, also on the hosts that run on it. Opened from a plugin, it also has the settings that this plugin has for the host. This is the
 design standard: never make a page or a drawer of your own for those. What Majakka itself keeps for a host, such as its
 address and login, is not in it. Tables and other data go on [the page for the host](#a-page-for-each-host).
 

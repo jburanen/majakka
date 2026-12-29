@@ -96,6 +96,47 @@ async def test_goes_on_with_the_hosts_that_run_on_it() -> None:
     assert not await service.of(_host("other", "192.0.2.9"))
 
 
+async def test_the_tree_goes_on_with_what_is_stopped() -> None:
+    node, db, web = (_host(i, f"192.0.2.{n}") for n, i in enumerate(("node", "db", "web"), 1))
+    service = _service(
+        [node, db, web],
+        vms=Fake(
+            node=[_vm("db", names=("db",)), _vm("web", names=("web",), running=False), _vm("x")],
+            web=[_vm("node", names=("node",))],  # a misleading name
+        ),
+        boxes=Fake(
+            db=[
+                LinkedItem(id="p", kind="project", name="shop"),
+                _container("a", parent="p"),
+                _container("b", parent="p", running=False),
+            ],
+            web=[_container("proxy")],
+        ),
+    )
+
+    async def tree(*plugins: str) -> list[tuple[int, str, bool]]:
+        found = await service.tree(node, lambda i: i in plugins)
+        return [(k.depth, k.item.id, k.item.running) for k in found]
+
+    assert await tree("vms", "boxes") == [
+        (0, "db", True),
+        (1, "p", True),
+        (2, "a", True),
+        (2, "b", False),
+        (0, "web", False),
+        (1, "node", False),
+        (1, "proxy", False),  # it ran when it was last read, but its host is off
+        (0, "x", True),
+    ]
+    assert await tree("vms") == [
+        (0, "db", True),
+        (0, "web", False),
+        (1, "node", False),
+        (0, "x", True),
+    ]
+    assert await tree("boxes") == []  # not to be seen on what the user cannot read
+
+
 async def test_misleading_names_and_broken_plugins() -> None:
     a, b = _host("a", "192.0.2.1"), _host("b", "192.0.2.2")
     circle = Fake(a=[_vm("b", names=("b",))], b=[_vm("a", names=("a",))])
@@ -283,3 +324,8 @@ def test_guests_of_proxmox_are_hosts_too(client: TestClient, docker: None) -> No
     linked = page[page.index('id="linked">') :]
     assert "spare" in linked and "debian" not in linked
     assert 'href="/hosts/t1/edit">t1.example.lan' in linked
+    details = drawer_get(client, "/hosts/pve1/details").text
+    tree = details[details.index("<summary>Contains</summary>") :]
+    names = ("apps", "Shop", "web-app", "web-db", "watcher", "dns", "spare")
+    at = [tree.index(f"{name}<") for name in names]
+    assert at == sorted(at) and "debian" not in tree

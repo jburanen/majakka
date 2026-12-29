@@ -925,6 +925,9 @@ th, td { text-align: left; padding: .4rem .4rem; }
 .part-of { margin-left: calc((var(--depth) - 1) * 1.25rem); color: var(--muted); }
 td:has(> .part-of) { white-space: nowrap; }
 .part-of .icon { width: 1rem; height: 1rem; margin-right: .3rem; vertical-align: -.15rem; }
+/* The same for names that may wrap: their next lines stay below the first, not below the arrow. */
+.tree-item { margin-left: calc(var(--depth) * 1.25rem); overflow-wrap: anywhere; }
+.tree-item > .icon { width: 1rem; height: 1rem; margin: 0 .25rem 0 -1.25rem; vertical-align: -.15rem; color: var(--muted); }
 /* Cell.below: the second line of a row, which may run on below the cells to its right. With two
    in a row, dashboard.js keeps them apart. */
 tr:has(.cell-below) > td { vertical-align: top; }

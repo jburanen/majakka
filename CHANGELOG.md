@@ -10,6 +10,11 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.4.11] - 2026-12-29
+
+- **[core]** Host details: **Contains** is a tree that goes on with the hosts that run on the host, such as the Docker projects and containers
+  in the virtual machines of a Proxmox VE host. What is on a host that is off counts as not running.
+
 ## [0.4.10] - 2026-12-29
 
 - **[core]** Plugins have their pages for each host again, with the layouts that users made of them. An icon beside the

@@ -40,9 +40,9 @@
   </details>
   <details class="group" open><summary>Contains</summary>
     {% if contains %}
-    <p class="help hint">What runs on this host, as plugins last read it. It stops while the host restarts.</p>
+    <p class="help hint">What runs on this host, and on the hosts among that, as plugins last read it. It stops while this host restarts.</p>
     <div class="table-wrap"><table><thead><tr><th>Name</th><th>Kind</th><th class="fixed">Running</th><th>Host</th></tr></thead>
-      <tbody>{% for k in contains %}<tr><td>{% if k.depth %}<span class="part-of" style="--depth: {{ k.depth }}">{{ icon('turn') }}</span>{% endif %}{{ item(k) }}</td>
+      <tbody>{% for k in contains %}<tr><td>{% if k.depth %}<div class="tree-item" style="--depth: {{ k.depth }}">{{ icon('turn') }}{{ item(k) }}</div>{% else %}{{ item(k) }}{% endif %}</td>
         <td title="From {{ plugin_names.get(k.plugin_id, k.plugin_id) }}">{{ k.item.kind }}</td><td class="fixed">{{ 'yes' if k.item.running else 'no' }}</td>
         <td>{% if k.host %}{{ host_link(k.host) }}{% else %}<span class="muted">-</span>{% endif %}</td></tr>{% endfor %}</tbody>
     </table></div>
