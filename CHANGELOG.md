@@ -10,6 +10,13 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.4.6] - 2026-12-28
+
+- **[core]** On phones, Majakka shows what is useful there. A bar at the bottom has the dashboard, hosts, workflows, jobs, and a
+  menu with everything else, in place of the sidebar. The dashboard and Hosts have only their graph and link panels, unless
+  a page has none. The hosts are a list with their ping, updates, OS and uptime, and the workflows one with a button to
+  run each. Widgets and customizing are left out, and what is left out is not loaded.
+
 ## [0.4.5] - 2026-12-28
 
 - **[core]** User settings, Personalization: show the plugins in the sidebar as a list, or as categories, such as DNS or

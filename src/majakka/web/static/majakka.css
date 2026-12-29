@@ -1200,3 +1200,47 @@ tbody tr.in-drawer, tbody tr.in-drawer:hover { background: var(--hover); box-sha
   .drawer-edge { display: none; }
 }
 @media (prefers-reduced-motion: reduce) { .drawer, .drawer.open, .drawer-shade { transition: none; } }
+
+/* ---- phones: what is useful while away from the desk. A bar at the bottom in place of the sidebar, which its last
+   button opens with everything else. The dashboard and Hosts have only their graphs and links ([data-phone-graphs]),
+   and tables with .phone-list are lists of what matters most ([data-phone] on their cells). dashboard.js and
+   majakka.js have the same width. ---- */
+.phone-nav { display: none; }
+@media (max-width: 640px) {
+  .app, .nav-collapsed .app { padding: 0 0 calc(3.75rem + env(safe-area-inset-bottom)); }
+  .sidebar, .nav-collapsed .sidebar { width: min(18rem, 85vw); visibility: hidden; transform: translateX(-100%); transition: none; }
+  .nav-open .sidebar { z-index: 25; visibility: visible; transform: none; box-shadow: 0 0 2rem var(--shadow); }
+  .sidebar .nav-item { min-height: 2.75rem; }
+  .sidebar #nav-toggle, .sidebar #nav-tools, .sidebar .nav-long { display: none; }
+  .phone-nav { position: fixed; inset: auto 0 0; z-index: 20; display: flex; padding-bottom: env(safe-area-inset-bottom); background: var(--sidebar); border-top: 1px solid var(--line); }
+  .phone-nav > * { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .2rem; min-height: 3.75rem; margin: 0; padding: .3rem 0;
+    border: 0; border-radius: 0; background: none; color: var(--muted); font-size: .72rem; font-weight: normal; text-decoration: none; }
+  .phone-nav button:hover:enabled { background: var(--hover); filter: none; }
+  .phone-nav .icon { width: 1.4rem; height: 1.4rem; }
+  .phone-nav [aria-current], .nav-open #phone-menu { color: var(--accent); }
+  .toasts { right: .75rem; bottom: calc(4.5rem + env(safe-area-inset-bottom)); left: .75rem; }
+  body:has(#drawer.open) .phone-nav { display: none; } /* it has its own buttons there */
+  main { padding: 1rem .75rem; }
+  .widgets, #customize, .panel-tools, .head-tools, .table-resize { display: none; }
+  .dashboard[data-phone-graphs] > .panel:not([data-kind=ring], [data-kind=chart], [data-kind=links]) { display: none; }
+  .dashboard[data-phone-table-first] > .panel[data-kind=table] { order: -1; }
+  .icon-button:not(.quiet, .link) { min-width: 2.75rem; min-height: 2.75rem; display: inline-flex; align-items: center; justify-content: center; }
+  .phone-list { padding: .25rem .9rem; }
+  .card.fit-screen.phone-list { height: auto !important; max-height: none !important; }
+  .phone-list :is(.table-tools, thead, td:not([data-phone])) { display: none; }
+  .phone-list :is(table, tbody) { display: block; }
+  .phone-list tr { display: flex; flex-wrap: wrap; align-items: center; gap: .1rem .75rem; padding: .7rem 0; border-bottom: 1px solid var(--line); }
+  .phone-list tr:last-child { border-bottom: 0; }
+  .phone-list tr::before { content: ""; order: 5; flex-basis: 100%; } /* starts the second line */
+  .phone-list td { width: auto; min-width: 0; max-width: none; padding: 0; border: 0; white-space: normal; }
+  .phone-list [data-phone=ping] { order: 1; }
+  .phone-list [data-phone=name] { order: 2; flex: 1; min-width: 0; overflow-wrap: anywhere; font-weight: 600; }
+  .phone-list [data-phone=name] small { font-weight: normal; }
+  .phone-list [data-phone=count] { order: 3; text-align: center; line-height: 1.2; }
+  .phone-list [data-phone=count]::after { content: attr(data-label); display: block; color: var(--muted); font-size: .7rem; }
+  .phone-list [data-phone=actions] { order: 4; }
+  .phone-list [data-phone=actions] a { display: none; } /* the name opens the same */
+  .phone-list :is([data-phone=os], [data-phone=uptime], [data-phone=line]) { order: 6; color: var(--muted); font-size: .85rem; }
+  .phone-list [data-phone=line] { flex-basis: 100%; }
+  .phone-list [data-phone=uptime]:not([data-sort]) { display: none; }
+}

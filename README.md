@@ -125,12 +125,10 @@ items are complete. Until then, changes are released as 0.4.x.
 - 📋 | core | Workflows: implement workflow concept with input data and visual flow design, triggers, and scheduled/recurring flows
 - 📋 | core | Workflows: a step that backs up a host with whichever plugin can, without naming the plugin
 - 📋 | core | Workflows: backups before updates also with plugins that back up the host itself, such as Restic, and not only with snapshots of virtual machines
-- 📋 | modular | Workflows: an action that adds the DNS records that Let's Encrypt needs, as a step before the one that gets a certificate
 - 📋 | core | Agentic independent code security review
-- 📋 | core | Update hint text throughout project
-- 📋 | core | User: choose number formats
+- 📋 | core | Update/refresh hint text throughout project
+- 📋 | core | User: choose date and number formats
 - 📋 | core | Global Search: in header, or invoke with keystroke, include documentation in results
-- 📋 | core | Review the usefulness of mobile device interaction and likely limit the display on small screens to limited core functions like the dashboard with only graph and link panels, the workflows page, and the hosts page but limited to graphs again unless there is a useful way to display tables on a narrow screen, maybe hide widgets
 
 ### Later / ideas
 

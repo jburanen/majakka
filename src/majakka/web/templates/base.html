@@ -76,6 +76,11 @@
       </div>
     </div>
   </aside>
+  {# On a phone, in place of the sidebar, which the last button opens. #}
+  <nav class="phone-nav" aria-label="Main, on small screens">
+    {% for item in nav[0].entries if item.href in ('/', '/hosts', '/workflows', '/jobs') and not item.hidden %}<a href="{{ item.href }}"{% if item == nav_active %} aria-current="page"{% endif %}>{{ icon(item.icon) }}{{ item.label }}</a>
+    {% endfor %}<button type="button" id="phone-menu" aria-controls="sidebar" aria-expanded="false">{{ icon('list') }}Menu</button>
+  </nav>
   {% else %}
   <header class="bare-head">{{ icon('lighthouse') }}<strong>{{ brand.title }}</strong> <small class="muted">v{{ version }}</small></header>
   {% endif %}

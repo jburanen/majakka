@@ -20,6 +20,7 @@
         : !root.classList.contains("nav-collapsed");
       const text = expanded ? "Collapse the sidebar" : "Keep the sidebar open";
       toggle.setAttribute("aria-expanded", String(expanded));
+      document.getElementById("phone-menu")?.setAttribute("aria-expanded", String(expanded));
       toggle.title = text;
       toggle.setAttribute("aria-label", text);
     };
@@ -45,6 +46,14 @@
       if (e.key === "Escape") closeOverlay();
     });
     narrow.addEventListener("change", closeOverlay);
+    // On a phone there is a bar at the bottom in place of the sidebar, with a button that opens it.
+    const menu = document.getElementById("phone-menu");
+    menu?.addEventListener("click", (e) => {
+      e.stopPropagation(); // or the click outside the sidebar closes it again
+      root.classList.toggle("nav-open");
+      sync();
+      if (root.classList.contains("nav-open")) sidebar.querySelector("a").focus({ preventScroll: true });
+    });
     sync();
   }
 
