@@ -37,7 +37,7 @@ from majakka.web.nav import nav_for, new_order
 )
 def test_sidebar_marks_the_current_page(client: TestClient, path: str, label: str) -> None:
     page = client.get(path).text
-    assert page.count('aria-current="page"') == 1
+    assert page.split("</aside>")[0].count('aria-current="page"') == 1
     assert f'href="{path}" title="{label}" aria-current="page"' in page
 
 
@@ -625,3 +625,28 @@ def test_plugins_by_category(client: TestClient) -> None:
     assert _choose_view(client, "list") == 200 and _sidebar(client) == usual
     assert _choose_view(client, "categories") == 200
     assert [h for h in _sidebar(client) if h.startswith("/categories/")] == mine
+
+
+def test_small_screens(client: TestClient) -> None:
+    home = client.get("/").text
+    bar = home.split('<nav class="phone-nav"')[1].split("</nav>")[0]
+    assert re.findall(r'href="([^"]+)"', bar) == ["/", "/hosts", "/workflows", "/jobs"]
+    assert bar.count('aria-current="page"') == 1 and 'id="phone-menu"' in bar
+    # Only graphs and links on the dashboard and Hosts; the list of jobs comes before its graphs.
+    hosts = client.get("/hosts").text
+    assert "data-phone-graphs" in home and "data-phone-graphs" in hosts
+    assert 'data-kind="ring"' in hosts and 'data-phone="name"' in hosts
+    assert "data-phone-table-first" in client.get("/jobs").text
+    assert "data-phone-graphs" not in client.get("/plugins/apt").text
+    # What the user hid in the sidebar is not in the bar either.
+    assert _arrange(client, {"operate": ["/hosts"]}, jobs=False) == 204
+    bar = client.get("/").text.split('<nav class="phone-nav"')[1].split("</nav>")[0]
+    assert 'href="/jobs"' not in bar
+
+
+def test_without_graphs_a_phone_shows_the_other_panels(client: TestClient) -> None:
+    layout = json.dumps([{"panel": "_core/jobs", "width": 6, "height": 4}])
+    data = {"csrf": csrf_from(client, "/"), "page": "_dashboard", "layout": layout, "widgets": "[]"}
+    assert client.post("/dashboard/layout", data=data).status_code == 200
+    page = client.get("/").text
+    assert 'data-panel="_core/jobs"' in page and "data-phone-graphs" not in page

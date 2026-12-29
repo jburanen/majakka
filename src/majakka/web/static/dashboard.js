@@ -1023,6 +1023,9 @@
       after.after(button);
     }
   };
+  // A phone has only the graphs and links of some pages, and no widgets ("phones" in majakka.css).
+  // What it leaves out is not asked for either, until the window gets wider.
+  const phone = window.matchMedia("(max-width: 640px)");
   const load = async (panel) => {
     const body = panel.querySelector(".panel-body");
     // The previous content stays, dimmed. Not if that would be every few seconds.
@@ -1095,6 +1098,7 @@
   });
   const start = (panel) => {
     if ("static" in panel.dataset) return; // drawn with the page
+    if (phone.matches && getComputedStyle(panel).display === "none") return;
     observer.observe(panel.querySelector(".panel-body"));
     load(panel);
   };
@@ -1562,7 +1566,7 @@
   const loadWidget = async (widget) => {
     clearTimeout(widgetTimers.get(widget));
     if (!widget.isConnected || "static" in widget.dataset) return; // a link widget: drawn with the page
-    if (!document.hidden) {
+    if (!document.hidden && !phone.matches) {
       const value = widget.querySelector(".widget-value");
       const title = widget.querySelector(".widget-title");
       try {
@@ -1606,6 +1610,10 @@
   // Back from another tab: what was skipped meanwhile.
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden) widgets().forEach(loadWidget);
+  });
+  phone.addEventListener("change", () => {
+    panels().filter((p) => !loaded.has(p)).forEach(start);
+    widgets().forEach(loadWidget);
   });
 
   if (!layoutForm) {

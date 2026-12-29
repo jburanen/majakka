@@ -77,7 +77,9 @@ to the sidebar, add a `NavItem` in `web/nav.py` with the role it needs, and an
 icon in `templates/_icons.html`. Plugins with `sidebar=True` get an entry by
 themselves, for a page with their panels, and can have a page for each host below it. Users can change the order
 within a section and hide entries, stored in the `sidebars` table, except of the dashboard and of System. Users who chose categories under
-**Personalization** see the capabilities of the plugins there, and the plugins of the open one as tabs (`web/categories.py`). Use the color variables at the top of
+**Personalization** see the capabilities of the plugins there, and the plugins of the open one as tabs (`web/categories.py`). On screens up to 640 pixels
+wide, a bar at the bottom takes the place of the sidebar, the dashboard and Hosts show only panels of the kinds `ring`, `chart` and
+`links`, and a table in a `.phone-list` is a list of its cells with `data-phone` ("phones" in `static/majakka.css`). Use the color variables at the top of
 `static/majakka.css` in styles, never literal colors, so that themes can replace
 them.
 

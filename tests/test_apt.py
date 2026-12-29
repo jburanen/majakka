@@ -1047,7 +1047,7 @@ def test_data_on_the_page_of_the_host(client: TestClient, host: FakeHost) -> Non
     hosts = client.get("/hosts").text
     assert "<th" in hosts and ">Patches<" in hosts and ">Crit<" in hosts
     line = hosts.split("web01.example.lan</a>")[1].split("</tr>")[0]
-    assert re.findall(r'<td class="mark" data-sort="(-?\d+)">', line) == ["2", "0", "0"]
+    assert re.findall(r'<td class="mark"[^>]* data-sort="(-?\d+)">', line) == ["2", "0", "0"]
     assert re.findall(r'<a class="count ?(\w*)" href="/plugins/apt"[^>]*>(\d+)<', line) == [
         ("", "2"),
         ("", "0"),
