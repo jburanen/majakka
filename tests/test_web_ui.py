@@ -16,8 +16,10 @@ from majakka.config import Settings
 from majakka.core.auth.models import Principal, Role
 from majakka.core.db import JobRecord
 from majakka.core.plugins import PanelSpec, PluginManifest
+from majakka.core.plugins.capabilities import Capability
 from majakka.main import create_app
-from majakka.web import templates
+from majakka.web import WEB_DIR, templates
+from majakka.web.categories import _LOOKS
 from majakka.web.nav import nav_for, new_order
 
 
@@ -557,3 +559,61 @@ def test_each_user_keeps_their_own_time_of_jobs(
         again.cookies.clear()
         login(again, "admin", ADMIN_PASSWORD)
         assert unit(again) == "/ 30d"
+
+
+def _tabs(page: str) -> list[str]:
+    if '<nav class="plugin-tabs"' not in page:
+        return []
+    return re.findall(
+        r'<a href="([^"]+)"', page.split('<nav class="plugin-tabs"')[1].split("</nav>")[0]
+    )
+
+
+def _current(page: str) -> list[str]:
+    return re.findall(r'class="nav-item" href="([^"]+)" title="[^"]*" aria-current="page"', page)
+
+
+def _choose_view(client: TestClient, view: str) -> int:
+    page = "/account/personalization"
+    form = {"mode": "dark", "accent": "#f5b841", "plugin_view": view}
+    return client.post(page, data={**form, "csrf": csrf_from(client, page)}).status_code
+
+
+def test_every_capability_has_a_look() -> None:
+    assert set(_LOOKS) == set(Capability)
+    icons = (WEB_DIR / "templates/_icons.html").read_text(encoding="utf-8")
+    assert all(f"  '{icon}': " in icons for _, icon in _LOOKS.values())
+
+
+def test_plugins_by_category(client: TestClient) -> None:
+    link = 'href="/account/personalization#plugin-view"'
+    assert link in client.get("/hosts").text  # majakka.js shows it if the sidebar scrolls
+    assert _tabs(client.get("/plugins/nginx").text) == []
+    usual = _sidebar(client)
+    assert _choose_view(client, "nope") == 400 and _choose_view(client, "categories") == 200
+    assert link not in client.get("/hosts").text
+    shown = [h for h in _sidebar(client) if h.startswith("/categories/")]
+    assert {"/categories/dns", "/categories/web-server", "/categories/backup"} <= set(shown)
+    assert not any(h.startswith("/plugins/") for h in _sidebar(client))
+
+    # A category opens its first plugin, with the others as tabs.
+    dns = client.get("/categories/dns")
+    assert dns.url.path == "/plugins/namecheap" and _current(dns.text) == ["/categories/dns"]
+    assert _tabs(dns.text) == ["/plugins/namecheap", "/plugins/msft_dns"]
+    # A plugin in more than one is in the one that was opened, also on its other pages.
+    for name in ("proxy", "web-server"):
+        client.get(f"/categories/{name}")
+        for path in ("/plugins/nginx", "/plugins/nginx/settings"):
+            page = client.get(path).text
+            assert _current(page) == [f"/categories/{name}"] and "/plugins/nginx_ui" in _tabs(page)
+    # One alone needs no tabs.
+    assert _tabs(client.get("/categories/dhcp").text) == []
+    assert client.get("/categories/nope").status_code == 404
+
+    # Their order and visibility are the user's own, and those of the list stay as they are.
+    assert _arrange(client, {"categories": ["/categories/dns"]}, categories__dhcp=False) == 204
+    mine = [h for h in _sidebar(client) if h.startswith("/categories/")]
+    assert mine[0] == "/categories/dns" and "/categories/dhcp" not in mine
+    assert _choose_view(client, "list") == 200 and _sidebar(client) == usual
+    assert _choose_view(client, "categories") == 200
+    assert [h for h in _sidebar(client) if h.startswith("/categories/")] == mine

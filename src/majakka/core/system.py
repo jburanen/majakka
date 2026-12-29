@@ -112,6 +112,18 @@ class TimeFormat:
 TIME_FORMAT = "time_format"  # in PreferenceRecord.values: {"date": ..., "clock": ...}
 
 
+PLUGIN_VIEW = "plugin_view"  # in PreferenceRecord.values: one of PLUGIN_VIEWS
+# What the sidebar has for plugins: each of them, or what they are for (web/categories.py).
+PLUGIN_VIEWS = {"list": "List", "categories": "Categories"}
+
+
+def check_plugin_view(value: str) -> str:
+    """Raises ValueError with a message for the user."""
+    if value not in PLUGIN_VIEWS:
+        raise ValueError("Choose a list or categories for the plugins in the sidebar.")
+    return value
+
+
 def check_time_format(date: str, clock: str) -> TimeFormat:
     """Raises ValueError with a message for the user."""
     if date not in DATE_FORMATS:
@@ -208,6 +220,16 @@ class SystemSettings:
         if chosen != await self.time_format(owner):
             value = {"date": chosen.date, "clock": chosen.clock}
             await self.save_preference(owner, TIME_FORMAT, value)
+
+    async def plugin_view(self, owner: str) -> str:
+        """What the user chose, one of PLUGIN_VIEWS, or the default."""
+        own = await self.preference(owner, PLUGIN_VIEW)
+        return own if own in PLUGIN_VIEWS else "list"
+
+    async def save_plugin_view(self, owner: str, value: str) -> None:
+        """For this user only. Raises ValueError with a message for the user."""
+        if check_plugin_view(value) != await self.plugin_view(owner):
+            await self.save_preference(owner, PLUGIN_VIEW, value)
 
     async def save_default_look(self, look: Look, actor: str) -> None:
         """For all users who chose none themselves."""

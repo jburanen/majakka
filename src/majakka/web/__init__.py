@@ -21,8 +21,8 @@ from majakka.core.jobs import job_title
 from majakka.core.links import link_runs
 from majakka.core.location import read_location
 from majakka.core.system import TimeFormat
+from majakka.web.categories import Place, by_category, opened, place
 from majakka.web.nav import (
-    active_item,
     back_to,
     is_account,
     nav_for,
@@ -132,12 +132,17 @@ async def render(
     show_idp_nudge = bool(
         principal and principal.can_administer() and not await rt.auth.has_external_provider()
     )
-    nav = []
+    nav, shown, where = [], [], Place(None)
+    plugin_view = await rt.system.plugin_view(principal.key) if principal else ""
     if principal:
         async with rt.db.session() as s:
             order = await s.get(SidebarRecord, principal.key)
         switch = rt.plugin_switch
-        nav = nav_for(principal, switch.loaded(), order.entries if order else None, switch.hidden)
+        entries = order.entries if order else None
+        shown = nav = nav_for(principal, switch.loaded(), entries, switch.hidden)
+        if plugin_view == "categories":
+            shown = by_category(nav, entries)
+        where = place(nav, shown, request.url.path, opened(request))
     settings_nav = settings_for(principal, request.url.path) if principal else []
     profile = await rt.profiles.of(principal) if principal else None
     look = await rt.system.look(principal.key) if principal else rt.system.default_look
@@ -153,11 +158,14 @@ async def render(
             "look": look,  # dark or light, and the theme colour
             "times": times,  # how the user reads dates and times, for majakka.js
             "principal": principal,
-            "nav": nav,
+            "nav": shown,
+            "plugin_view": plugin_view,
             "column_choices": await column_choices(rt.db, principal) if principal else {},
             "here": request.url.path + (f"?{request.url.query}" if request.url.query else ""),
             "back": back_to(nav, request.query_params.get("from", "")),
-            "nav_active": active_item(nav, request.url.path),
+            "nav_active": where.entry,
+            "plugin_tabs": where.tabs,  # the plugins of the category that is open
+            "plugin_tab": where.tab,
             "settings_nav": settings_nav,
             "settings_section": settings_section(settings_nav, request.url.path),
             # The heading of the settings pages: those of Majakka, or of the user.

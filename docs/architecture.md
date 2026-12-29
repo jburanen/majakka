@@ -76,7 +76,8 @@ Signed-in users get the sidebar; sign-in and setup pages do not. To add a page
 to the sidebar, add a `NavItem` in `web/nav.py` with the role it needs, and an
 icon in `templates/_icons.html`. Plugins with `sidebar=True` get an entry by
 themselves, for a page with their panels, and can have a page for each host below it. Users can change the order
-within a section and hide entries, stored in the `sidebars` table, except of the dashboard and of System. Use the color variables at the top of
+within a section and hide entries, stored in the `sidebars` table, except of the dashboard and of System. Users who chose categories under
+**Personalization** see the capabilities of the plugins there, and the plugins of the open one as tabs (`web/categories.py`). Use the color variables at the top of
 `static/majakka.css` in styles, never literal colors, so that themes can replace
 them.
 

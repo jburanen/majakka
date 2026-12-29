@@ -17,10 +17,12 @@ from majakka.core.system import (
     CLOCKS,
     DATE_FORMATS,
     MODES,
+    PLUGIN_VIEWS,
     Look,
     TimeFormat,
     check_accent,
     check_mode,
+    check_plugin_view,
     check_time_format,
 )
 from majakka.web import render
@@ -145,7 +147,12 @@ async def avatar(request: Request, principal: Reader) -> Response:
 
 # ------------------------------------------------------------------ personalization
 async def _look(
-    request: Request, principal: Principal, look: Look, times: TimeFormat, error: str = ""
+    request: Request,
+    principal: Principal,
+    look: Look,
+    times: TimeFormat,
+    view: str,
+    error: str = "",
 ) -> Response:
     system = _rt(request).system
     own = await system.preference(principal.key, "look")
@@ -160,6 +167,8 @@ async def _look(
         chosen_times=times,
         date_formats=DATE_FORMATS,
         clocks=CLOCKS,
+        chosen_view=view,
+        plugin_views=PLUGIN_VIEWS,
         default=system.default_look,
         own=isinstance(own, dict),
     )
@@ -169,12 +178,12 @@ async def _look(
 async def personalization(request: Request, principal: Reader) -> Response:
     system = _rt(request).system
     look, times = await system.look(principal.key), await system.time_format(principal.key)
-    return await _look(request, principal, look, times)
+    return await _look(request, principal, look, times, await system.plugin_view(principal.key))
 
 
 @router.post(LOOK)
 async def save_personalization(request: Request, principal: Reader) -> Response:
-    """Dark or light, the theme colour, and how dates and times are written, for this user. With
+    """The look, the view of plugins, and how dates and times are written, for this user. With
     ``usual``: the default look again, which for all is on the General page of Settings."""
     await verify_csrf(request)
     form = await request.form()
@@ -188,15 +197,18 @@ async def save_personalization(request: Request, principal: Reader) -> Response:
     system = _rt(request).system
     now = await system.time_format(principal.key)
     times = TimeFormat(str(form.get("date_format", now.date)), str(form.get("clock", now.clock)))
+    view = str(form.get("plugin_view", await system.plugin_view(principal.key)))
     try:
         look = Look(check_mode(mode), check_accent(accent))
         chosen = check_time_format(times.date, times.clock)
+        check_plugin_view(view)
     except ValueError as exc:
-        return await _look(request, principal, Look(mode, accent), times, str(exc))
+        return await _look(request, principal, Look(mode, accent), times, view, str(exc))
     # Who only changes the format of times keeps following the default look.
     if look != await system.look(principal.key):
         await system.save_look(principal.key, look.mode, look.accent)
     await system.save_time_format(principal.key, chosen)
+    await system.save_plugin_view(principal.key, view)
     flash(request, "Saved.", "success")
     return RedirectResponse(LOOK, 303)
 

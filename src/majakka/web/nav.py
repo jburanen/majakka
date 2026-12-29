@@ -25,6 +25,7 @@ class NavItem:
     short: str = ""  # majakka.js shows this if the label does not fit
     hidden: bool = False  # only there while the user edits the sidebar
     usually_hidden: bool = False  # until the user shows it, see SHOWN
+    tabs: tuple[NavItem, ...] = ()  # of a category: its plugins, see categories.py
 
 
 @dataclass(frozen=True)
@@ -36,6 +37,7 @@ class NavSection:
 
 HOME = "/"
 OPERATE, PLUGINS = "operate", "plugins"
+CATEGORIES = "categories"  # in place of PLUGINS for users who chose that, see categories.py
 HIDDEN = "hidden"  # in an Order, next to the sections: what the user hid, except plugins
 SHOWN = "shown"  # also in an Order: the entries hidden at first that the user showed
 Order = Mapping[str, list[str]]  # the key of a section -> the addresses in it
@@ -156,8 +158,8 @@ def nav_for(
         if i.href != HOME
     ]
     sections = [
-        NavSection(first.label, (*home, *_sorted(rest_of_first, order, OPERATE)), OPERATE),
-        NavSection("Plugins", _sorted(added, order, PLUGINS), PLUGINS),
+        NavSection(first.label, (*home, *in_order(rest_of_first, order, OPERATE)), OPERATE),
+        NavSection("Plugins", in_order(added, order, PLUGINS), PLUGINS),
     ]
     return [s for s in (*sections, *rest) if s.entries]
 
@@ -171,7 +173,7 @@ SOURCE_SITES = (
 )
 
 
-def _sorted(items: Iterable[NavItem], order: Order | None, key: str) -> tuple[NavItem, ...]:
+def in_order(items: Iterable[NavItem], order: Order | None, key: str) -> tuple[NavItem, ...]:
     place = {href: n for n, href in enumerate((order or {}).get(key, []))}
     return tuple(sorted(items, key=lambda i: place.get(i.href, len(place))))
 
@@ -179,7 +181,7 @@ def _sorted(items: Iterable[NavItem], order: Order | None, key: str) -> tuple[Na
 def new_order(nav: list[NavSection], wanted: Order, saved: Order) -> dict[str, list[str]]:
     """What to store: the entries of each section that were named, and those that the user
     does not have now, such as the page of a plugin that is off."""
-    found = {key: list(saved.get(key, [])) for key in (OPERATE, PLUGINS)}
+    found = {key: list(saved.get(key, [])) for key in (OPERATE, PLUGINS, CATEGORIES)}
     for section in nav:
         if section.key:
             mine = {i.href for i in section.entries} - {HOME}

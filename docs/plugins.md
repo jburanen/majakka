@@ -527,7 +527,8 @@ answers, use `host.facts["ping"]`.
 
 ## A page in the sidebar
 
-With `sidebar=True` the plugin gets an entry in the sidebar, under its long name, or the short one if that does not fit. It can be hidden there with the eye on the **Plugins** page, or by editing the sidebar, both for all users. Its
+With `sidebar=True` the plugin gets an entry in the sidebar, under its long name, or the short one if that does not fit. It can be hidden there with the eye on the **Plugins** page, or by editing the sidebar, both for all users.
+Users can choose to see categories there: then the plugin is a tab in each of its `capabilities`. Its
 page shows all the plugin's [panels](#dashboard-panels), so it needs at least one. Use
 it if people will open the plugin often. Users can customize that page as they do their dashboard,
 each for themselves: move, resize, remove and add its panels, also more than once with `multiple`, with their

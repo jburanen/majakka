@@ -154,10 +154,20 @@ h3 { font-size: 1rem; }
 .nav-tools [data-nav-do]:not([data-nav-do=edit]), .arranging .nav-tools [data-nav-do=edit] { display: none; }
 .arranging .nav-tools [data-nav-do]:not([data-nav-do=edit]) { display: inline-flex; }
 .arranging .nav-section > .nav-item { opacity: .45; pointer-events: none; }
+/* Beside "Plugins", only while the entries scroll. It keeps its place, so that showing it cannot
+   change whether they do. */
+.nav-long { margin-right: auto; padding-left: .25rem; }
+.nav-scroll:not(.scrolls) .nav-long { visibility: hidden; }
+/* The plugins of a category, at the top of their pages (web/categories.py). */
+.plugin-tabs { display: flex; flex-wrap: wrap; gap: 0 .25rem; margin-bottom: 1.25rem; border-bottom: 1px solid var(--line); }
+.plugin-tabs a { display: flex; align-items: center; gap: .5rem; margin-bottom: -1px; padding: .5rem .9rem; border-bottom: 2px solid transparent;
+  border-radius: 6px 6px 0 0; color: var(--muted); text-decoration: none; }
+.plugin-tabs a:hover { background: var(--hover); color: var(--fg); }
+.plugin-tabs a[aria-current] { border-color: var(--accent); color: var(--accent); font-weight: 600; }
 .nav-row { display: flex; align-items: center; margin: .125rem 0; border-radius: 6px; }
 .sidebar .nav-row .nav-item { flex: 1; min-width: 0; margin: 0; }
 /* What is hidden is only there while the user edits the sidebar. */
-.sidebar:not(.arranging) :is(.nav-row.off, .nav-eye, .nav-section[data-nav=plugins]:not(:has(.nav-row:not(.off)))) { display: none; }
+.sidebar:not(.arranging) :is(.nav-row.off, .nav-eye, .nav-section:is([data-nav=plugins], [data-nav=categories]):not(:has(.nav-row:not(.off)))) { display: none; }
 .nav-row.off .nav-item { opacity: .45; }
 .nav-eye { margin-right: .25rem; }
 .nav-row:not(.off) .nav-eye .icon:last-child, .nav-row.off .nav-eye .icon:first-child { display: none; }
