@@ -20,6 +20,7 @@ from majakka.core.db import Database, SidebarRecord, TableColumnsRecord
 from majakka.core.jobs import job_title
 from majakka.core.links import link_runs
 from majakka.core.location import read_location
+from majakka.core.system import TimeFormat
 from majakka.web.nav import (
     active_item,
     back_to,
@@ -140,6 +141,7 @@ async def render(
     settings_nav = settings_for(principal, request.url.path) if principal else []
     profile = await rt.profiles.of(principal) if principal else None
     look = await rt.system.look(principal.key) if principal else rt.system.default_look
+    times = await rt.system.time_format(principal.key) if principal else TimeFormat()
     toasts = flash_toasts(request, principal) if principal else []
     return templates.TemplateResponse(
         request,
@@ -149,6 +151,7 @@ async def render(
             "plugin_icons": rt.plugin_icons.all(),
             "brand": rt.system,  # its title and subtitle
             "look": look,  # dark or light, and the theme colour
+            "times": times,  # how the user reads dates and times, for majakka.js
             "principal": principal,
             "nav": nav,
             "column_choices": await column_choices(rt.db, principal) if principal else {},

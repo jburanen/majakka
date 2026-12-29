@@ -37,7 +37,7 @@
 </div>
 </fieldset>
 {% if stored %}
-<form method="post" action="/account/data/delete" class="danger-zone" data-confirm="Delete everything Majakka keeps about you? Your profile, picture, look, panels, sidebar and table columns go back to the defaults.">
+<form method="post" action="/account/data/delete" class="danger-zone" data-confirm="Delete everything Majakka keeps about you? Your profile, picture, look, date and time format, panels, sidebar and table columns go back to the defaults.">
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <button type="submit" class="danger">{{ icon('delete') }} Delete everything</button>
 </form>

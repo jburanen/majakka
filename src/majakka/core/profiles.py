@@ -42,19 +42,32 @@ EMAIL_PATTERN = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s.]+")
 _EMAIL = EMAIL_PATTERN
 LOOK = "look"  # in PreferenceRecord.values, see system.py
 NOTIFY = "notifications"  # in PreferenceRecord.values, see notifications.py
+TIME_FORMAT = "time_format"  # in PreferenceRecord.values, see system.py
 
 # What forget() can delete, in the order the page lists it.
 PROFILE, LEARNED, AVATAR = "profile", "learned", "avatar"
-LOOK_ITEM, NOTIFY_ITEM, PREFERENCES, LAYOUTS, SIDEBAR, TABLES = (
+LOOK_ITEM, TIMES_ITEM, NOTIFY_ITEM, PREFERENCES, LAYOUTS, SIDEBAR, TABLES = (
     "look",
+    "times",
     "notifications",
     "preferences",
     "layouts",
     "sidebar",
     "tables",
 )
-ITEMS = (PROFILE, LEARNED, AVATAR, LOOK_ITEM, NOTIFY_ITEM, PREFERENCES, LAYOUTS, SIDEBAR, TABLES)
-_OWN_KEYS = (LOOK, NOTIFY)  # in PreferenceRecord.values, each an item of its own
+ITEMS = (
+    PROFILE,
+    LEARNED,
+    AVATAR,
+    LOOK_ITEM,
+    TIMES_ITEM,
+    NOTIFY_ITEM,
+    PREFERENCES,
+    LAYOUTS,
+    SIDEBAR,
+    TABLES,
+)
+_OWN_KEYS = (LOOK, TIME_FORMAT, NOTIFY)  # in PreferenceRecord.values, each an item of its own
 
 
 @dataclass(frozen=True)
@@ -247,6 +260,8 @@ class Profiles:
         values = dict(prefs.values) if prefs else {}
         if isinstance(values.pop(LOOK, None), dict):
             found.append(Stored(LOOK_ITEM, "Your look", "dark or light, and the theme colour"))
+        if isinstance(values.pop(TIME_FORMAT, None), dict):
+            found.append(Stored(TIMES_ITEM, "Your date and time format", "how both are written"))
         if isinstance(values.pop(NOTIFY, None), dict):
             found.append(
                 Stored(NOTIFY_ITEM, "Your notifications", "which events you are told of, and how")
@@ -282,10 +297,12 @@ class Profiles:
                     if rec.keep_learned:
                         await s.delete(rec)
             prefs = await s.get(PreferenceRecord, owner)
-            if prefs is not None and {LOOK_ITEM, NOTIFY_ITEM, PREFERENCES} & set(items):
+            if prefs is not None and {LOOK_ITEM, TIMES_ITEM, NOTIFY_ITEM, PREFERENCES} & set(items):
                 values = dict(prefs.values)
                 if LOOK_ITEM in items:
                     values.pop(LOOK, None)
+                if TIMES_ITEM in items:
+                    values.pop(TIME_FORMAT, None)
                 if NOTIFY_ITEM in items:
                     values.pop(NOTIFY, None)
                 if PREFERENCES in items:

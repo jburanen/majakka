@@ -285,7 +285,8 @@ restarts, but are still in its own logs. A syslog server confirms nothing, so a 
 
 Times are stored in UTC, and the API returns UTC. The web UI shows all times in the
 browser's time zone: templates use the `local_time` filter, or `utc` in the title of an
-element with `data-local-title`, and `majakka.js` converts them. Plugins put a `datetime`
+element with `data-local-title`, and `majakka.js` converts them, in the date and time format that
+the user chose under **Personalization**. Plugins put a `datetime`
 in a table cell of a panel, not a formatted time in a text.
 
 Behind a reverse proxy, the address comes from the `X-Forwarded-For` header. The
