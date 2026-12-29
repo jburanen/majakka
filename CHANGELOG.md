@@ -10,6 +10,11 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.4.7] - 2026-12-28
+
+- **[core]** User settings, Personalization: choose how numbers are written, such as 1,234,567.89 or 1.234.567,89. It applies to
+  graphs, widgets, totals and sizes. Ports and ids in tables stay without anything between the thousands.
+
 ## [0.4.6] - 2026-12-28
 
 - **[core]** On phones, Majakka shows what is useful there. A bar at the bottom has the dashboard, hosts, workflows, jobs, and a

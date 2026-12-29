@@ -43,6 +43,7 @@ _EMAIL = EMAIL_PATTERN
 LOOK = "look"  # in PreferenceRecord.values, see system.py
 NOTIFY = "notifications"  # in PreferenceRecord.values, see notifications.py
 TIME_FORMAT = "time_format"  # in PreferenceRecord.values, see system.py
+NUMBER_FORMAT = "number_format"  # the same
 
 # What forget() can delete, in the order the page lists it.
 PROFILE, LEARNED, AVATAR = "profile", "learned", "avatar"
@@ -67,7 +68,7 @@ ITEMS = (
     SIDEBAR,
     TABLES,
 )
-_OWN_KEYS = (LOOK, TIME_FORMAT, NOTIFY)  # in PreferenceRecord.values, each an item of its own
+_OWN_KEYS = (LOOK, TIME_FORMAT, NUMBER_FORMAT, NOTIFY)  # in PreferenceRecord.values: other items
 
 
 @dataclass(frozen=True)
@@ -260,8 +261,10 @@ class Profiles:
         values = dict(prefs.values) if prefs else {}
         if isinstance(values.pop(LOOK, None), dict):
             found.append(Stored(LOOK_ITEM, "Your look", "dark or light, and the theme colour"))
-        if isinstance(values.pop(TIME_FORMAT, None), dict):
-            found.append(Stored(TIMES_ITEM, "Your date and time format", "how both are written"))
+        formats = [values.pop(TIME_FORMAT, None), values.pop(NUMBER_FORMAT, None)]
+        if any(formats):
+            about = "how dates, times and numbers are written"
+            found.append(Stored(TIMES_ITEM, "Your formats", about))
         if isinstance(values.pop(NOTIFY, None), dict):
             found.append(
                 Stored(NOTIFY_ITEM, "Your notifications", "which events you are told of, and how")
@@ -303,6 +306,7 @@ class Profiles:
                     values.pop(LOOK, None)
                 if TIMES_ITEM in items:
                     values.pop(TIME_FORMAT, None)
+                    values.pop(NUMBER_FORMAT, None)
                 if NOTIFY_ITEM in items:
                     values.pop(NOTIFY, None)
                 if PREFERENCES in items:

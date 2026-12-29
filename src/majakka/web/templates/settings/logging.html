@@ -3,10 +3,10 @@
 {% block section %}
 <div class="tiles">
   {% for name, s in stats.items() %}
-  <div class="tile"><span>{{ titles[name] }}: size on disk</span><strong>{{ s.size | filesizeformat(true) }}</strong>
-    <small>{% if not s.size_exact %}estimated; {% endif %}{{ '{:,}'.format(s.entries) }} {{ 'jobs' if name == 'job_days' else 'entries' }}{% if s.oldest %}, oldest: {{ s.oldest | local_time }}{% endif %}</small></div>
+  <div class="tile"><span>{{ titles[name] }}: size on disk</span><strong>{{ s.size | size }}</strong>
+    <small>{% if not s.size_exact %}estimated; {% endif %}{{ s.entries | number }} {{ 'jobs' if name == 'job_days' else 'entries' }}{% if s.oldest %}, oldest: {{ s.oldest | local_time }}{% endif %}</small></div>
   {% endfor %}
-  <div class="tile"><span>Whole database</span><strong>{{ (stats.values() | first).database_size | filesizeformat(true) }}</strong></div>
+  <div class="tile"><span>Whole database</span><strong>{{ (stats.values() | first).database_size | size }}</strong></div>
 </div>
 <form method="post" action="/settings/logging" id="settings-form">
   <input type="hidden" name="csrf" value="{{ csrf }}">

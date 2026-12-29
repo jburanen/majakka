@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 import pytest
@@ -10,6 +11,8 @@ from fastapi.testclient import TestClient
 from conftest import ADMIN_PASSWORD, READER_PASSWORD, csrf_from, login
 from majakka.core.auth.models import Principal, Role
 from majakka.core.profiles import check_avatar, check_email
+from majakka.core.system import NUMBER_FORMATS
+from majakka.web import templates
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"\0" * 64
 SSO = Principal(
@@ -163,7 +166,49 @@ def test_date_and_time_format(client: TestClient) -> None:
     assert 'data-date-format="iso" data-clock="24"' in client.get("/hosts").text
     login(client, "admin", ADMIN_PASSWORD)
     csrf = csrf_from(client, "/account/data")
-    assert "Your date and time format" in client.get("/account/data").text
+    assert "Your formats" in client.get("/account/data").text
     client.post("/account/data/times/delete", data={"csrf": csrf})
     assert "Nothing." in client.get("/account/data").text
     assert 'data-date-format="iso" data-clock="24"' in client.get("/hosts").text
+
+
+def test_number_format(client: TestClient) -> None:
+    page = "/account/personalization"
+    assert 'data-group="," data-decimal="."' in client.get("/hosts").text
+    csrf, look = csrf_from(client, page), _rt(client).system.default_look
+    form = {"csrf": csrf, "mode": look.mode, "accent": look.accent}
+    saved = client.post(page, data={**form, "number_format": "dot"})
+    assert '<option value="dot" selected>1.234.567,89</option>' in saved.text
+    assert 'data-group="." data-decimal=","' in client.get("/hosts").text
+    assert re.search(r"[0-9],[0-9] [kKM]i?B", client.get("/logs").text)  # the sizes on disk
+    assert client.post(page, data={**form, "number_format": "nope"}).status_code == 400
+    # A form without it, such as an older page that is still open, keeps it.
+    assert '<option value="dot" selected>' in client.post(page, data=form).text
+    login(client, "reader", READER_PASSWORD)
+    assert 'data-group="," data-decimal="."' in client.get("/hosts").text
+    login(client, "admin", ADMIN_PASSWORD)
+    csrf = csrf_from(client, "/account/data")
+    assert "Your formats" in client.get("/account/data").text
+    client.post("/account/data/times/delete", data={"csrf": csrf})
+    assert "Nothing." in client.get("/account/data").text
+    assert 'data-group="," data-decimal="."' in client.get("/hosts").text
+
+
+def test_numbers_as_the_user_reads_them() -> None:
+    def show(expression: str, name: str) -> str:
+        template = templates.env.from_string("{{ " + expression + " }}")
+        return template.render(numbers=NUMBER_FORMATS[name])
+
+    written = {name: show("1234567.5 | number", name) for name in NUMBER_FORMATS}
+    assert written == {
+        "comma": "1,234,567.5",
+        "dot": "1.234.567,5",
+        "space": "1\u202f234\u202f567,5",
+        "apostrophe": "1\u2019234\u2019567.5",
+        "none": "1234567.5",
+    }
+    assert show("8080 | number(group=false)", "dot") == "8080"  # a port
+    assert show("9.5 | number(group=false)", "dot") == "9,5"
+    assert show("'1.2.3' | number", "dot") == "1.2.3"  # text, such as a version
+    assert show("1536 | size", "dot") == "1,5 KiB"
+    assert templates.env.from_string("{{ 1234 | number }}").render() == "1,234"

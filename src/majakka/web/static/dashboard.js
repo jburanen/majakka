@@ -309,8 +309,13 @@
     parent?.append(el);
     return el;
   };
-  const number = new Intl.NumberFormat("en", { maximumFractionDigits: 2 });
-  const compact = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
+  // Made when first used: this script runs before majakka.js, which has the format of the user.
+  const numbers = (options) => {
+    let made;
+    return { format: (n) => (made ??= window.majakka.numberFormat(options)).format(n) };
+  };
+  const number = numbers({ maximumFractionDigits: 2 });
+  const compact = numbers({ notation: "compact", maximumFractionDigits: 1 });
 
   const ticks = (lo, hi) => {
     const raw = (hi - lo || 1) / 4;
@@ -1582,8 +1587,8 @@
         widget.classList.toggle("failed", !response.ok);
         if (response.ok) {
           value.textContent = got.total == null
-            ? got.value.toLocaleString()
-            : `${got.value.toLocaleString()} of ${got.total.toLocaleString()}`;
+            ? number.format(got.value)
+            : `${number.format(got.value)} of ${number.format(got.total)}`;
           if (got.unit) {
             const unit = document.createElement("small");
             unit.className = "widget-unit";

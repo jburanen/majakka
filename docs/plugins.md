@@ -982,6 +982,10 @@ after its `?`, it changes too.
 a `Text`, a note or a tooltip, write a time with `utc_text(at)` (since plugin API 7.19): "2026-12-23 17:14:01 UTC". The
 browser shows every time in that form in its own time zone and the format that the user chose. Never write a time in Majakka's time zone or the server's.
 
+**Numbers:** give a number as an `int` or `float`, not as text: the `value` of a `Stat`, the points of a `Chart`, and the
+value of a widget are then written in the format that the user chose. In a table cell only the decimal mark follows it,
+because the number may be a port or an id. Numbers in text that a plugin writes stay as they are.
+
 **A symbol in a cell:** `Cell(text="debian-13.iso", symbol="disc", status=HealthStatus.OK)` shows only that symbol, in
 the colour of the status, or grey without one, with the text as its tooltip. The symbols: `console` and `disc`, and
 since plugin API 7.19 `spinner`: a turning blue circle for something that is being done now, such as in the state

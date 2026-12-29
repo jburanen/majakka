@@ -112,6 +112,41 @@ class TimeFormat:
 TIME_FORMAT = "time_format"  # in PreferenceRecord.values: {"date": ..., "clock": ...}
 
 
+@dataclass(frozen=True)
+class NumberFormat:
+    """How one user reads numbers: what is between the thousands, and before the decimals."""
+
+    group: str = ","
+    decimal: str = "."
+
+    def write(self, value: int | float, group: bool = True) -> str:
+        """Without ``group``, for what may be no amount, such as a port or an id: 8080."""
+        text = f"{value:,}" if group else str(value)
+        return self.marks(text)
+
+    def marks(self, text: str) -> str:
+        """The same number, written the usual way at first: "1,234.5"."""
+        return text.translate({ord(","): self.group, ord("."): self.decimal})
+
+
+# By name, as in the preferences. The space is a narrow one that does not break the line.
+NUMBER_FORMATS = {
+    "comma": NumberFormat(),
+    "dot": NumberFormat(".", ","),
+    "space": NumberFormat("\u202f", ","),
+    "apostrophe": NumberFormat("\u2019", "."),
+    "none": NumberFormat("", "."),
+}
+NUMBER_FORMAT = "number_format"  # in PreferenceRecord.values: one of NUMBER_FORMATS
+
+
+def check_number_format(value: str) -> str:
+    """Raises ValueError with a message for the user."""
+    if value not in NUMBER_FORMATS:
+        raise ValueError("Choose one of the number formats.")
+    return value
+
+
 PLUGIN_VIEW = "plugin_view"  # in PreferenceRecord.values: one of PLUGIN_VIEWS
 # What the sidebar has for plugins: each of them, or what they are for (web/categories.py).
 PLUGIN_VIEWS = {"list": "List", "categories": "Categories"}
@@ -220,6 +255,16 @@ class SystemSettings:
         if chosen != await self.time_format(owner):
             value = {"date": chosen.date, "clock": chosen.clock}
             await self.save_preference(owner, TIME_FORMAT, value)
+
+    async def number_format(self, owner: str) -> str:
+        """What the user chose, one of NUMBER_FORMATS, or the default."""
+        own = await self.preference(owner, NUMBER_FORMAT)
+        return own if own in NUMBER_FORMATS else "comma"
+
+    async def save_number_format(self, owner: str, value: str) -> None:
+        """For this user only. Raises ValueError with a message for the user."""
+        if check_number_format(value) != await self.number_format(owner):
+            await self.save_preference(owner, NUMBER_FORMAT, value)
 
     async def plugin_view(self, owner: str) -> str:
         """What the user chose, one of PLUGIN_VIEWS, or the default."""

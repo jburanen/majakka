@@ -292,6 +292,9 @@ element with `data-local-title`, and `majakka.js` converts them, in the date and
 the user chose under **Personalization**. Plugins put a `datetime`
 in a table cell of a panel, not a formatted time in a text.
 
+Numbers follow the format of the user too: templates use the `number` and `size` filters, and scripts
+`window.majakka.numberFormat()`. Tables sort and search the numbers themselves, not how they are written.
+
 Behind a reverse proxy, the address comes from the `X-Forwarded-For` header. The
 sign-in lockout uses the same address. **Settings → Reverse proxy** sets which
 proxies are trusted to send it:

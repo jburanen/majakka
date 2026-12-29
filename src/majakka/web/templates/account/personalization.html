@@ -21,8 +21,8 @@
   </div>
   </fieldset>
   <fieldset>
-  <legend>Dates and times</legend>
-  <p class="help hint">How dates and times are written for you, in the time zone of your browser.</p>
+  <legend>Dates, times and numbers</legend>
+  <p class="help hint">How they are written for you. Times are in the time zone of your browser.</p>
   <div class="setting">
     <div><label for="f-date-format">Date</label></div>
     <select id="f-date-format" name="date_format">
@@ -33,6 +33,12 @@
     <div><label for="f-clock">Clock</label></div>
     <select id="f-clock" name="clock">
       {% for value, label in clocks.items() %}<option value="{{ value }}"{% if value == chosen_times.clock %} selected{% endif %}>{{ label }}</option>{% endfor %}
+    </select>
+  </div>
+  <div class="setting">
+    <div><label for="f-number-format">Numbers</label></div>
+    <select id="f-number-format" name="number_format">
+      {% for value, label in number_formats.items() %}<option value="{{ value }}"{% if value == chosen_numbers %} selected{% endif %}>{{ label }}</option>{% endfor %}
     </select>
   </div>
   </fieldset>

@@ -37,6 +37,7 @@ from majakka.core.jobs import backup_choice
 from majakka.core.links import MAX_LINKS, Link, icon_sources, icon_tag
 from majakka.core.plugins import ActionResult, UploadedFile, drawer_href
 from majakka.core.runtime import Runtime
+from majakka.core.system import NUMBER_FORMATS
 from majakka.core.workflows import BackupChoice
 from majakka.web import column_choices, render, templates
 from majakka.web.diagram import layout as diagram_layout
@@ -229,6 +230,7 @@ async def panel_content(request: Request, source: str, panel: str, principal: Re
             "os_logo": _rt(request).inventory.os_logo,
             "view": view,
             "panel_key": found.key,
+            "numbers": NUMBER_FORMATS[await rt.system.number_format(principal.key)],
             "column_choices": await column_choices(_rt(request).db, principal),
         },
     )
