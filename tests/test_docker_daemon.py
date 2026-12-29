@@ -135,7 +135,7 @@ def test_the_form_changes_the_host(client: TestClient, host: Host) -> None:
     plugin = _plugin(client)
     page = _host_drawer(client)
     for group in ("Project storage", "CVE scanning", "Syslog"):
-        assert f"<legend>{group}</legend>" in page
+        assert f"<summary>{group}</summary>" in page
     assert "not known yet" in page  # the state in the test has nothing about it
     assert "Read now" in _panel(client, "host_settings", host="t1")
     state = plugin._state(_t1(client))

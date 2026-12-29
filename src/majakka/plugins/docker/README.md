@@ -32,15 +32,17 @@ A compose project is one compose file. The plugin finds them in two places:
   `/opt/web/compose.yaml`. That is `/opt, /srv` at first. Folders whose names start with a dot are
   left out, unless **Ignore hidden folders** is off.
 
-These are settings of each host, on its page of the plugin: click the name of a host in a table.
+These are settings of each host, in its details: click the name of a host in a table.
 
-## The page of a host
+## The details of a host
+
+Click the name of a host to open its **Host details** drawer. The group of Docker there has:
 
 | Panel | What it does |
 |---|---|
-| Settings | Where its compose projects are, when images are scanned for CVEs, and where Docker sends the logs of containers. **Scan for CVEs now** starts a scan |
+| Status | When its images were last scanned for CVEs and will be next, and where Docker sends the logs of containers. **Scan for CVEs now** starts a scan |
 
-**Edit** opens the settings of the host in a drawer, with one Save:
+Below that are the settings of the host:
 
 - **Project storage**: **Folders with compose files**, separated by commas; **Ignore hidden folders**; and **Preferred project folder**, where the projects of the host should be. Majakka looks for projects there too, and can move those that are elsewhere into it, see [Moving a project](#moving-a-project). Saving other folders reads the host again.
 - **CVE scanning**: **Scan images for CVEs** (on at first) lets Majakka run Trivy in a container on the host, and **When to scan** says when, as in crontab, in Majakka's time zone: at first `0 1 * * 0`, Sundays at 01:00.
@@ -98,7 +100,7 @@ Restart creates the containers again under that name, also those of a project th
 
 | Panel | What it does |
 |---|---|
-| Hosts | Every Docker host: a dot for its state (red if it cannot be read or a container fails, orange without the compose plugin), its name (a link to its page here) with its Docker and compose versions below it, how many compose projects and containers run of how many, how many CVEs the images of its containers have, each once, under CVEs (Sev, w/Fix and No fix, as in Compose projects; Sev hidden at first in Hosts), and when it was read. A button with a bug scans its images for CVEs now, and one with an arrow pulls new images for everything that runs and recreates the containers of its projects whose image changed (`docker.update`), after asking, and then scans the host for CVEs. A click on a row, but not on its link, shows only that host in Containers and Compose projects, as the rings do, and a second click all again. A menu next to the search shows all hosts or only those needing attention |
+| Hosts | Every Docker host: a dot for its state (red if it cannot be read or a container fails, orange without the compose plugin), its name (a link to [its details](#the-details-of-a-host)) with its Docker and compose versions below it, how many compose projects and containers run of how many, how many CVEs the images of its containers have, each once, under CVEs (Sev, w/Fix and No fix, as in Compose projects; Sev hidden at first in Hosts), and when it was read. A button with a bug scans its images for CVEs now, and one with an arrow pulls new images for everything that runs and recreates the containers of its projects whose image changed (`docker.update`), after asking, and then scans the host for CVEs. A click on a row, but not on its link, shows only that host in Containers and Compose projects, as the rings do, and a second click all again. A menu next to the search shows all hosts or only those needing attention |
 | Running Projects, Running Containers, Containers Outside Projects | Three rings, by host: how many compose projects run (with at least one running container), how many containers run, and how many running containers are in no project. Click a host to see only it in Containers and Compose projects, and again to see all. Only Running Projects is on the page at first. |
 | Fixable CVEs per Project, CVEs per Project, CVEs per Container | Rings of the CVEs found in images, each CVE once: those of each compose project that you can fix (as in w/Fix), all those of each project, and those of each container. Click a project to see only its containers, or a container to see only it, and again to see all. Only Fixable CVEs per Project is on the page at first |
 | Containers | A host that could not be read says why. Every container of every host, on two lines: its state as a dot, name (with an info icon if the container runs an older image than its name now has, after a pull or a build: create it again to use the new one), and below it the image, with its tag in the theme colour and, for a tag that is a version, the newest version in the registry if it is newer ("2026.11 and 2026.12.1 is the latest version available"), and whether the registry has a newer image under the same tag ("latest has a newer image in its registry", see **Newer images** below), Exposed ports (the ports of the host that it publishes, each once, such as "9301/tcp 1812/udp": all of them while the table fits in its panel, and if it would not, as many as fit in the column and "N more" on the same line, for the longest lists first; all of them on hover), the CVEs of its image under CVEs (Sev, w/Fix and No fix, as in Compose projects; Sev hidden at first in Hosts; how severe they are in the tooltips, and "?" if it could not be scanned), its project (a link to its page), and host. Buttons in each row start or stop it, restart it, or show its log in a job. Select rows to start, stop, restart or remove them together. A menu next to the search chooses all containers, only those that run, only those whose health check fails, or only those that are in no project; at first all. Each choice says how many there are. A click on the row of a compose project, but not on its links or buttons, shows only the containers of that project, and a second click all again |

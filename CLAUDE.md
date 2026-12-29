@@ -55,6 +55,14 @@ A page below another one has a link back and a title: `Hosts › Host web-01`. I
 title is the kind of thing and then its name, in the theme colour. Use `crumbs(title, href, label, name=...)`, and in
 plugins `PageSpec(title=..., about=...)`. Never put the name in the title itself.
 
+## Host details
+
+Everything about one host is in one drawer, **Host details** (`/hosts/<id>/details`, `web/host_details_routes.py`): what is
+known about it, what it contains and is contained in, and what each plugin has for it. A plugin with settings for a host, or
+details of one to show, puts them there: `PanelSpec(per_host=True)` and `DrawerSpec(host_settings=True)`, with links by
+`host_href()`. Never make a page or another drawer for that. What Majakka itself keeps for a host, such as its address and
+login, is changed only in the host settings drawer. Every group in both can be folded.
+
 ## Docs to keep current
 
 - Every bundled plugin has a `README.md` in its folder, and an `author`, a `source_url` and a

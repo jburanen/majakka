@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from dataclasses import asdict
 from typing import Annotated, Any
-from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
@@ -16,7 +15,6 @@ from majakka.core.dashboard import ACTIVE, HOSTS, JOB_RANGE, JOB_RANGES, JOBS
 from majakka.core.db import JobRecord, TableColumnsRecord
 from majakka.core.host_keys import KeySource
 from majakka.core.links import icon_sources
-from majakka.core.models import Host
 from majakka.core.plugin_size import plugin_sizes
 from majakka.core.plugins import (
     CAPABILITIES,
@@ -26,6 +24,7 @@ from majakka.core.plugins import (
     InputField,
     PluginManifest,
     PluginTier,
+    host_href,
 )
 from majakka.core.runtime import Runtime
 from majakka.core.schedule import MIN_MINUTES
@@ -87,6 +86,7 @@ async def hosts(request: Request, principal: Reader) -> Response:
         os_ends_soon=lambda host: rt.os_releases.ends_soon(
             rt.access.os(host), rt.access.os_edition(host)
         ),
+        overall=lambda host: rt.overall_status(host, keys[host.id][1] is not KeySource.NONE),
         can_test=rt.access.can_test,
         can_reboot=rt.reboots.possible,
         used_by=lambda t: [plugins[i] for i in rt.host_use.plugins_for(t)],
@@ -235,35 +235,15 @@ async def plugin_page(request: Request, plugin_id: str, principal: Reader) -> Re
     plugin = _rt(request).plugins.get(plugin_id)
     if plugin is None or not plugin.manifest.sidebar or not principal.can_read(plugin_id):
         raise HTTPException(404, "plugin not found, or it has no page")
-    return await _panels_page(request, principal, plugin.manifest)
+    m = plugin.manifest
+    context = await layout_context(request, principal, m.id, f"/plugins/{m.id}")
+    return await render(request, "plugin_page.html", m=m, **context)
 
 
-async def _panels_page(
-    request: Request, principal: Principal, m: PluginManifest, host: Host | None = None
-) -> Response:
-    """The panels of a plugin: those about a host, or else all others."""
-    page, url = m.id, f"/plugins/{m.id}"
-    if host:
-        page, url = f"{page}/hosts", f"{url}/hosts/{quote(host.id, safe='')}"
-    context = await layout_context(request, principal, page, url, host.id if host else "")
-    if not context["available"]:
-        raise HTTPException(404, "this plugin has no page for hosts")
-    return await render(request, "plugin_page.html", m=m, host=host, **context)
-
-
-@router.get("/plugins/{plugin_id}/hosts/{host_id}", response_class=HTMLResponse)
-async def plugin_host_page(
-    request: Request, plugin_id: str, host_id: str, principal: Reader
-) -> Response:
-    """What the plugin shows about one of its hosts: its panels with ``per_host``."""
-    rt = _rt(request)
-    plugin = rt.plugins.get(plugin_id)
-    if plugin is None or not principal.can_read(plugin_id):
-        raise HTTPException(404, "plugin not found")
-    host = next((h for h in rt.host_use.hosts_for(plugin_id) if h.id == host_id), None)
-    if host is None:
-        raise HTTPException(404, "this plugin has no such host")
-    return await _panels_page(request, principal, plugin.manifest, host)
+@router.get("/plugins/{plugin_id}/hosts/{host_id}")
+async def plugin_host_page(plugin_id: str, host_id: str, _: Reader) -> RedirectResponse:
+    """The page that a plugin had for each host until 0.4.9: there may still be links to it."""
+    return RedirectResponse(host_href(plugin_id, host_id), 303)
 
 
 @router.get("/plugins/{plugin_id}/pages/{page_id}", response_class=HTMLResponse)
@@ -282,9 +262,7 @@ async def plugin_extra_page(
     query = {k: v for k, v in request.query_params.items() if k != PARAM}  # not about the page
     context = await layout_context(request, principal, key, f"/plugins/{key}", query=query)
     about = query.get(page.about, "")[:MAX_ABOUT] if page.about else ""
-    return await render(
-        request, "plugin_page.html", m=m, host=None, page=page, about=about, **context
-    )
+    return await render(request, "plugin_page.html", m=m, page=page, about=about, **context)
 
 
 def _plugin_page(request: Request, plugin_id: str) -> Crumb | None:

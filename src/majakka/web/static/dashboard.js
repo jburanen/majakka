@@ -2,6 +2,8 @@
 // The pages of plugins use it too, and work the same. Panels can be moved and resized at any
 // time, which is saved at once, except while customizing. Only if the author of the plugin does
 // not allow any of that, there is no layout form.
+// The Host details drawer (drawer.js) has panels too. They show the same and their buttons work, but
+// they have no place in a layout: as high as what is in them, and loaded when their group opens.
 (() => {
   const grid = document.getElementById("dashboard");
   const COLUMNS = 12;
@@ -16,6 +18,13 @@
   const layoutForm = document.getElementById("layout-form");
   const csrf = grid.dataset.csrf;
   const panels = () => [...grid.querySelectorAll(":scope > .panel")];
+  const drawer = document.getElementById("drawer-content");
+  const drawerPanels = () => [...drawer.querySelectorAll(".panel")];
+  const everyPanel = () => [...panels(), ...drawerPanels()];
+  // For what is in a panel, wherever that is.
+  const listen = (type, handle) => {
+    for (const place of [grid, drawer]) place.addEventListener(type, (e) => { if (e.target.closest(".panel")) handle(e); });
+  };
   const url = (panel) => `/dashboard/panels/${panel.dataset.panel}`;
   const clamp = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
   let editing = false;
@@ -131,7 +140,11 @@
     for (const p of panels()) titleRow(p);
   };
   // A group that the user opens or closes: the panel gets the height that it needs now.
-  document.addEventListener("toggle", (e) => { if (e.target.matches("details.group")) fit(); }, true);
+  document.addEventListener("toggle", (e) => {
+    if (!e.target.matches("details.group")) return;
+    if (drawer.contains(e.target)) startIn(e.target);
+    else fit();
+  }, true);
   // A Links panel with only icons, made too short or too narrow for its title row, goes without it: without its icon,
   // title and name. Room is still kept for the tools that show on hover, in the corner: see .panel.bare.
   const titleRow = (p) => {
@@ -276,18 +289,18 @@
       }
     }
   };
-  grid.addEventListener("click", (e) => {
+  listen("click", (e) => {
     const toggle = e.target.closest(".links-toggle");
     if (!toggle) return;
     const box = toggle.parentElement;
     box.dataset.open = box.dataset.open === "true" ? "false" : "true";
     foldLinks("fit" in box.dataset ? box.closest(".table-wrap") || box.parentElement : box.parentElement);
   });
-  window.addEventListener("majakka:columns", () => panels().forEach(foldLinks));
+  window.addEventListener("majakka:columns", () => everyPanel().forEach(foldLinks));
 
   // Links that open a window of their own, such as a console (Cell.window). Without scripts, or
   // if the browser blocks it, they open in a tab.
-  grid.addEventListener("click", (e) => {
+  listen("click", (e) => {
     const link = e.target.closest("a[data-window]");
     if (!link || e.ctrlKey || e.metaKey || e.shiftKey || e.button !== 0) return;
     e.preventDefault();
@@ -822,7 +835,8 @@
     const source = (p) => p.dataset.panel.split("/")[0];
     const shares = (p) => p.dataset.shares.split(" ").includes(name);
     if (!shares(panel)) return [panel];
-    return panels().filter((p) => shares(p) && source(p) === source(panel) && about(p) === about(panel));
+    const beside = grid.contains(panel) ? panels() : drawerPanels();
+    return beside.filter((p) => shares(p) && source(p) === source(panel) && about(p) === about(panel));
   };
   // A shared filter does nothing without another panel to follow it.
   const canFilter = (panel, name) =>
@@ -840,7 +854,7 @@
     for (const link of document.querySelectorAll("#edit-actions a")) link.href = address;
   };
   const setView = (from, name, value, wait) => {
-    keepInAddress(name, value);
+    if (grid.contains(from)) keepInAddress(name, value);
     // The time on the Jobs page: kept for the user, then the job widgets count its jobs.
     if (name === "range" && ownAddress.includes(name)) {
       const body = new URLSearchParams({ csrf, range: value });
@@ -968,8 +982,9 @@
     const seconds = soon || Number(panel.dataset.refresh);
     if (!seconds || !panel.isConnected) return;
     timers.set(panel, setTimeout(() => {
+      if (!panel.isConnected) return; // the drawer was closed
       // Don't replace what someone is using, and don't work for a hidden tab.
-      const busy = document.hidden || editing || (!soon && panel.querySelector(".panel-body").matches(":hover, :focus-within"));
+      const busy = document.hidden || editing || panel.closest("details:not([open])") || (!soon && panel.querySelector(".panel-body").matches(":hover, :focus-within"));
       if (busy) schedule(panel);
       else load(panel);
     }, seconds * 1000));
@@ -1096,7 +1111,7 @@
     clearTimeout(finished.get(detail.id));
     finished.set(detail.id, setTimeout(() => {
       if (editing) return;
-      for (const panel of panels()) {
+      for (const panel of everyPanel()) {
         if (loaded.has(panel) && panel.dataset.panel.split("/")[0] === detail.id) load(panel);
       }
     }, 300));
@@ -1107,6 +1122,20 @@
     observer.observe(panel.querySelector(".panel-body"));
     load(panel);
   };
+
+  // Those of a group in the drawer that is open, once.
+  const started = new WeakSet();
+  const startIn = (group) => {
+    for (const panel of group.querySelectorAll(".panel")) {
+      if (panel.closest("details:not([open])")) continue;
+      if (started.has(panel)) foldLinks(panel); // links that were not shown have no size
+      else {
+        started.add(panel);
+        start(panel);
+      }
+    }
+  };
+  document.addEventListener("majakka:drawer", () => startIn(drawer));
 
   const press = async (button, extra = {}, files = []) => {
     const panel = button.closest(".panel");
@@ -1163,7 +1192,7 @@
     else for (const name of Object.keys(viewOf(panel))) if (name.startsWith("pick.")) delete viewOf(panel)[name];
     load(panel);
   };
-  grid.addEventListener("click", (e) => {
+  listen("click", (e) => {
     if (editing) return;
     const panel = e.target.closest(".panel");
     let button = e.target.closest("button");
@@ -1208,13 +1237,13 @@
   });
   // "Reset to default" in the menu of the columns.
   window.addEventListener("majakka:unsorted", ({ detail: id }) => {
-    for (const panel of panels()) {
+    for (const panel of everyPanel()) {
       if (!panel.querySelector(`table[data-table-id="${CSS.escape(id)}"]`)) continue;
       delete viewOf(panel)[`sort.${id.split("/").at(-1)}`];
       load(panel);
     }
   });
-  grid.addEventListener("submit", (e) => {
+  listen("submit", (e) => {
     e.preventDefault();
     // The button that was pressed, of those of a form (Form.more); Enter, the first.
     const button = e.submitter?.dataset.action ? e.submitter : e.target.querySelector("[data-action]");
@@ -1225,7 +1254,7 @@
   });
 
   // Enter in a field next to the buttons for the selected rows presses the first of them.
-  grid.addEventListener("keydown", (e) => {
+  listen("keydown", (e) => {
     if (e.key !== "Enter" || editing || !e.target.matches(".table-tools [data-field]")) return;
     e.target.closest(".table-tools").querySelector("[data-selection]").click();
   });
@@ -1234,11 +1263,11 @@
     const panel = el.closest(".panel");
     if (viewOf(panel)[el.dataset.filter] !== valueOf(el)) setView(panel, el.dataset.filter, valueOf(el), wait);
   };
-  grid.addEventListener("input", (e) => {
+  listen("input", (e) => {
     if (e.target.dataset.filter) filter(e.target, 300);
     else if (e.target.dataset.field) e.target.dataset.touched = "1";
   });
-  grid.addEventListener("change", (e) => {
+  listen("change", (e) => {
     // A form that is sent as soon as one of its fields changes (Form.instant).
     if (e.target.dataset.field && e.target.form?.hasAttribute("data-instant")) {
       e.target.form.requestSubmit();

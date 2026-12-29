@@ -26,9 +26,9 @@ Where a restart is needed, the tooltip in By Host says what else that stops, if 
 The four rings and By Host can be added to the dashboard, also more than once, each for the hosts
 with other tags.
 
-## The page of a host
+## The details of a host
 
-Click the name of a host to see its pending updates, or those that are installed, with a link to the
+Click the name of a host to open its **Host details** drawer. The group of Windows Update there has its pending updates, or those that are installed, with a link to the
 KB article of each. Below are when it was last read, where it gets its updates, whether it needs a
 restart, and its schedule of automatic installs, with the next time.
 
@@ -37,7 +37,7 @@ restart, and its schedule of automatic installs, with the next time.
 Many hosts install updates by themselves, as Group Policy or a local setting says. Majakka reads that
 schedule, and shows it: in By Host in short, such as "every Tuesday at 2am" or "first Sunday of the month at 1am",
 with "(by GPO)" if it comes from Group Policy and the time until the next one as its tooltip, such as "Next: in 2d 5h",
-and on the page of a host in full, such as "Every Sunday at 03:00, set by Group Policy".
+and in the details of a host in full, such as "Every Sunday at 03:00, set by Group Policy".
 
 - Group Policy (`HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU`) goes first, then the
   setting of the host itself (`...\CurrentVersion\WindowsUpdate\Auto Update`).
@@ -71,7 +71,7 @@ CVSS.
 After each read of a host, the plugin tells Majakka how many updates it has, and how many of those
 are about security. Core's data points are named after CVSS, and Windows rates by MSRC instead, so
 the plugin counts Critical as critical, Important as high, Moderate as medium, Low as low, and
-Unrated as unknown. See **Data Enrichment** in the settings of the plugin.
+Unrated as unknown. Whether a host needs a restart is a data point too. See **Data Enrichment** in the settings of the plugin.
 
 ## Actions
 

@@ -231,8 +231,7 @@ class Crumb:
 
 def back_to(nav: list[NavSection], address: str) -> Crumb | None:
     """The page a user came from, to go back to: ``address`` is from a link, so anyone can
-    write it. It has to be an entry of the sidebar, with its search or filters, or the page
-    of a plugin about one host."""
+    write it. It has to be an entry of the sidebar, with its search or filters."""
     try:
         given = urlsplit(address)
     except ValueError:
@@ -240,9 +239,6 @@ def back_to(nav: list[NavSection], address: str) -> Crumb | None:
     if given.scheme or given.netloc or len(address) > 1000:
         return None
     for item in (i for s in nav for i in s.entries):
-        about_host = item.plugin and given.path.startswith(f"{item.href}/hosts/")
-        if about_host:
-            return Crumb(item.label, given.path)
         if given.path == item.href:
             return Crumb(item.label, item.href + (f"?{given.query}" if given.query else ""))
     return None

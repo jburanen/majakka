@@ -292,6 +292,7 @@ def test_overview(ready: TestClient) -> None:
     assert host
     assert _rt(ready).host_data.values(host) == {
         "updates": 2,
+        "reboot": 0,
         "security.critical": 1,
         **{f"security.{w}": 0 for w in ("high", "medium", "low", "unknown")},
     }

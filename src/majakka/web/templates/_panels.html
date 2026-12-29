@@ -24,9 +24,9 @@
   <div class="widget-picks">
     {% for w in widgets_available.values() %}
     {% set about = (w.spec.description ~ ' ' if w.spec.description else '') ~ '(' ~ w.source_name ~ ')' %}
-    <button type="button" class="widget widget-pick" data-add-widget="{{ w.key }}" data-source="{{ w.source }}" data-words="{{ w.spec.title }} {{ w.source_name }} {{ w.spec.description }}" data-widget="{{ w.key }}" data-refresh="{{ w.spec.refresh_seconds }}"{% if w.key == '_core/link' or w.spec.host_link %} data-static{% endif %}
+    <button type="button" class="widget widget-pick" data-add-widget="{{ w.key }}" data-source="{{ w.source }}" data-words="{{ w.spec.title }} {{ w.source_name }} {{ w.spec.description }}" data-widget="{{ w.key }}" data-refresh="{{ w.spec.refresh_seconds }}"{% if w.key == '_core/link' %} data-static{% endif %}
             title="Add {{ w.spec.title }}: {{ about }}" data-add-title="Add {{ w.spec.title }}: {{ about }}" data-added-title="{{ w.spec.title }} is in the title bar">
-      <span class="widget-title">{{ w.spec.title }}</span><strong class="widget-value">{% if w.key == '_core/link' or w.spec.host_link %}&#8599;{% else %}&ndash;{% endif %}</strong>
+      <span class="widget-title">{{ w.spec.title }}</span><strong class="widget-value">{% if w.key == '_core/link' %}&#8599;{% else %}&ndash;{% endif %}</strong>
     </button>
     <template data-widget-template="{{ w.key }}">{{ widget(w) }}</template>
     {% endfor %}

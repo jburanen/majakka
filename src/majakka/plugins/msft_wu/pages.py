@@ -27,6 +27,7 @@ from majakka.core.plugins import (
     Table,
     Text,
     chosen_keys,
+    host_href,
     utc_text,
 )
 
@@ -81,8 +82,8 @@ def labels(hosts: Iterable[Host]) -> dict[str, Host]:
 
 
 def _link(host: Host, note: str = "", logo: bool = False) -> Cell:
-    """To the page about the host."""
-    href = f"/plugins/msft_wu/hosts/{quote(host.id, safe='')}"
+    """To the details of the host."""
+    href = host_href("msft_wu", host.id)
     return Cell(text=host.name, note=note, href=href, os_logo=host.id if logo else "")
 
 
@@ -101,9 +102,11 @@ def severity(u: PendingUpdate) -> str:
 def data_points(state: HostState) -> dict[DataPoint, int]:
     """What the plugin reports about a host, see DataPoint."""
     found = Counter(severity(u) for u in state.updates)
-    return {DataPoint.UPDATES: len(state.updates)} | {
-        point: found[word] for word, point in DATA_POINT.items()
+    found_too = {
+        DataPoint.UPDATES: len(state.updates),
+        DataPoint.REBOOT: int(state.reboot_required),
     }
+    return found_too | {point: found[word] for word, point in DATA_POINT.items()}
 
 
 def _system(host: Host) -> str:

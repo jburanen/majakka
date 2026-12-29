@@ -308,8 +308,9 @@ def test_every_table_has_the_button(client: TestClient) -> None:
 
 def test_readers_choose_too(reader_client: TestClient) -> None:
     assert _save(reader_client, "hosts", {"Tags": False}).status_code == 204
-    # After the star, and the columns of the data of apt: Patches, Crit and High.
-    assert _classes(reader_client.get("/hosts").text, "hosts") == "hide-12"
+    # After the star, Status, and the columns of the data of apt: Patches, Crit, High and Reboot.
+    # Ping, Login and Host key are hidden at first.
+    assert _classes(reader_client.get("/hosts").text, "hosts") == "hide-8 hide-9 hide-10 hide-14"
 
 
 def test_columns_are_checked(client: TestClient) -> None:

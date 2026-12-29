@@ -77,14 +77,15 @@ class ImpactService:
         host = _host_of(item, hosts, await self._addresses([item], hosts, WAIT))
         return host.name if host else ""
 
-    async def places_of(self, host: Host) -> list[tuple[Host, Known]]:
+    async def places_of(self, host: Host, wait: float = WAIT_LONG) -> list[tuple[Host, Known]]:
         """The items that are this host, each with the host that it runs on: such as the virtual
         machine that it is, on a hypervisor."""
+        places = [p for p in self._hosts() if p.id != host.id]
+        found = await asyncio.gather(*(self.items(p, wait) for p in places))
         return [
             (place, k)
-            for place in self._hosts()
-            if place.id != host.id
-            for k in await self.items(place, WAIT_LONG)
+            for place, items in zip(places, found, strict=True)
+            for k in items
             if k.host and k.host.id == host.id
         ]
 

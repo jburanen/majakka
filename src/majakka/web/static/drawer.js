@@ -4,7 +4,7 @@
 // ?drawer=..., so a reload, Back and a copied link work. The page behind it is dimmed and locked.
 (() => {
   const HEADER = "X-Majakka-Drawer";
-  const OWN = /^\/(hosts\/(new|[^/]+\/(edit|bootstrap|host-keys|reboot))|workflows\/(new|[^/]+\/edit)|dashboard\/links\/[^/]+)$/;
+  const OWN = /^\/(hosts\/(new|[^/]+\/(details|edit|bootstrap|host-keys|reboot))|workflows\/(new|[^/]+\/edit)|dashboard\/links\/[^/]+)$/;
   const NOTICES = "/notifications";
   const drawer = document.getElementById("drawer");
   const content = document.getElementById("drawer-content");
@@ -13,11 +13,13 @@
   const csrf = drawer.dataset.csrf;
   const $ = (selector) => drawer.querySelector(selector);
   const form = () => document.getElementById("drawer-form");
+  // The Host details drawer has a form for each plugin, and one Save: it sends those that changed.
+  const forms = () => [...drawer.querySelectorAll("#drawer-form, form[data-each][data-post]")];
   let now = null; // the address of the drawer that is open
   let opener = null; // the link that opened it
   let pushed = false; // whether opening it added a step to the history
   let stale = false; // something was saved already, before a next step: the page is old
-  let was = {}; // the fields as they were
+  let was = new Map(); // the fields of each form as they were
   let request = 0;
 
   // ---------------------------------------------------------------- addresses
@@ -27,7 +29,13 @@
     const given = searchParams.get("drawer");
     if (given) return given.startsWith("/") && !given.startsWith("//") ? given : null;
     if (pathname === NOTICES) return pathname;
-    return OWN.test(pathname) && !pathname.startsWith("/hosts/named/") ? pathname + search : null;
+    // The details of a host, by its name too, and at the address that they had in each plugin. They have
+    // panels: without dashboard.js, on a page that has none itself, the link goes to a page that has it.
+    const old = pathname.match(/^\/plugins\/([^/]+)\/hosts\/([^/]+)$/);
+    const named = pathname.startsWith("/hosts/named/");
+    if ((old || named || /^\/hosts\/[^/]+\/details$/.test(pathname)) && !document.getElementById("dashboard")) return null;
+    if (old) return `/hosts/${old[2]}/details?plugin=${old[1]}`;
+    return named || OWN.test(pathname) ? pathname + search : null;
   };
   const pageWith = (address) => {
     const url = new URL(location.href);
@@ -40,35 +48,37 @@
   const rowsOf = (list) =>
     [...list.children].map((row) =>
       [...row.querySelectorAll("input")].map((el) => ("kept" in el.dataset ? null : el.value.trim())));
-  // The value of every field by its name, and of rows together.
-  const snapshot = () => {
+  // The value of every field of a form by its name, and of rows together.
+  const valuesOf = (one) => {
     const found = {};
-    for (const el of form()?.elements ?? []) {
+    for (const el of one.elements) {
       const name = el.dataset.field ?? ("files" in el.dataset ? "files" : el.name);
       if (!name || el.type === "hidden" || "switch" in el.dataset || el.closest("[data-rows]")) continue;
       const value = ["checkbox", "radio"].includes(el.type) ? el.checked && el.value : el.value;
       (found[name] ??= []).push(value);
     }
-    for (const list of drawer.querySelectorAll("[data-rows]")) found[list.dataset.rows] = rowsOf(list).filter((r) => r.some((v) => v !== ""));
-    if (form()?.extra) found.extra = form().extra(); // the steps of a workflow, or the links of a panel
+    for (const list of one.querySelectorAll("[data-rows]")) found[list.dataset.rows] = rowsOf(list).filter((r) => r.some((v) => v !== ""));
+    if (one.extra) found.extra = one.extra(); // the steps of a workflow, or the links of a panel
     return Object.fromEntries(Object.entries(found).map(([k, v]) => [k, JSON.stringify(v)]));
   };
-  const changes = () => {
-    const is = snapshot();
-    return Object.keys(is).filter((k) => is[k] !== was[k]).length;
+  const snapshot = () => new Map(forms().map((one) => [one, valuesOf(one)]));
+  const changesIn = (one) => {
+    const [is, before] = [valuesOf(one), was.get(one) ?? {}];
+    return Object.keys(is).filter((k) => is[k] !== before[k]).length;
   };
+  const changes = () => forms().reduce((sum, one) => sum + changesIn(one), 0);
   const showChanges = () => {
-    const count = form() ? changes() : 0;
+    const count = changes();
     const place = $("[data-changes]");
     if (place) place.textContent = count ? `${count} unsaved change${count > 1 ? "s" : ""}` : "";
   };
 
   // ---------------------------------------------------------------- what is shown
   const showParts = () => {
-    if (!form()) return;
+    if (!forms().length) return;
     const chosen = $("[data-switch]:checked")?.value;
     for (const part of drawer.querySelectorAll("[data-shown-for]")) part.hidden = part.dataset.shownFor !== chosen;
-    if (form().dataset.plugin) window.majakka.showForm(form());
+    for (const one of forms()) if (one.dataset.plugin) window.majakka.showForm(one);
   };
   const reveal = (el) => {
     const part = el.closest("[data-shown-for]");
@@ -77,8 +87,7 @@
       pick.checked = true;
       showParts();
     }
-    const fold = el.closest("details");
-    if (fold) fold.open = true;
+    for (let fold = el.closest("details"); fold; fold = fold.parentElement.closest("details")) fold.open = true;
   };
   const clearErrors = (within = drawer) => {
     for (const el of within.querySelectorAll(".wrong-text")) el.remove();
@@ -102,14 +111,14 @@
   };
   // ActionResult.errors: by the name of a field, of rows, or "ports.1" for the second of the rows.
   // Returns those that have no place.
-  const placeErrors = (errors) => {
+  const placeErrors = (errors, within) => {
     const lost = [];
     let first = null;
     for (const [name, text] of Object.entries(errors)) {
       const [, list, number] = name.match(/^(.*)\.(\d+)$/) ?? [];
-      const rows = $(`[data-rows="${CSS.escape(list ?? name)}"]`);
+      const rows = within.querySelector(`[data-rows="${CSS.escape(list ?? name)}"]`);
       const filled = rows ? [...rows.children].filter((r) => r.matches("div") && [...r.querySelectorAll("input")].some((i) => i.value.trim() || "kept" in i.dataset)) : [];
-      const fields = [...drawer.querySelectorAll(`[data-field="${CSS.escape(name)}"]`)];
+      const fields = [...within.querySelectorAll(`[data-field="${CSS.escape(name)}"]`)];
       const el = fields.find((f) => f.checked) ?? fields[0] ?? filled[number ?? 0]?.querySelector("input") ?? rows?.parentElement.querySelector("[data-add-row]");
       if (!el) {
         lost.push(text);
@@ -133,7 +142,7 @@
     let first = null;
     for (const item of drawer.querySelectorAll("[data-answer] .flash.error li")) {
       const [, name, text] = item.textContent.match(/^([^:]{1,60}): (.+)$/s) ?? [];
-      const own = labels.find((l) => l.firstChild.textContent.trim().toLowerCase() === name?.toLowerCase().replaceAll("_", " ") && l.offsetParent);
+      const own = labels.find((l) => l.firstChild.textContent.trim().toLowerCase() === name?.toLowerCase().replaceAll("_", " ") && !l.closest("[hidden]"));
       const el = own && document.getElementById(own.htmlFor);
       if (!el) continue;
       showError(el, text.charAt(0).toUpperCase() + text.slice(1));
@@ -159,7 +168,7 @@
 
   // How wide each kind of drawer was, so that it opens at that width before its contents are there.
   const KINDS = "majakka.drawers";
-  const kindOf = (address) => address.split("?")[0].replace(/^\/(hosts|workflows)\/[^/]+\/(?=[^/]+$)/, "/$1/*/").replace(/^(\/dashboard\/links)\/.*/, "$1");
+  const kindOf = (address) => address.split("?")[0].replace(/^\/hosts\/named\/.*/, "/hosts/*/details").replace(/^\/(hosts|workflows)\/[^/]+\/(?=[^/]+$)/, "/$1/*/").replace(/^(\/dashboard\/links)\/.*/, "$1");
   const kinds = () => JSON.parse(localStorage.getItem(KINDS) ?? "{}");
   const showWidth = (key, columns) => {
     const kept = Number(localStorage.getItem(`majakka.drawer.${key}`));
@@ -212,6 +221,7 @@
     const field = form()?.querySelector("input[type=text]:enabled, input[type=number]:enabled, select:enabled, textarea:enabled");
     if (field && matchMedia("(pointer: fine)").matches) field.focus({ preventScroll: true });
     if (form()) placeMessages();
+    document.dispatchEvent(new Event("majakka:drawer")); // dashboard.js loads the panels in it
   };
   const hide = () => {
     now = null;
@@ -238,7 +248,7 @@
     else history.replaceState(null, "", pageWith(null));
   };
   const mayLeave = async () =>
-    !now || !form() || !changes() ||
+    !now || !changes() ||
     (await window.majakka.ask("Discard your changes? They are not saved yet.", [], [], "Discard")) !== null;
   let asking = false;
   const tryClose = async () => {
@@ -325,7 +335,7 @@
     else hide();
   });
   window.addEventListener("beforeunload", (e) => {
-    if (now && form() && !leaving && changes()) e.preventDefault();
+    if (now && !leaving && changes()) e.preventDefault();
   });
 
   // The notifications are open and others came, or some were dismissed in another tab.
@@ -385,6 +395,7 @@
 
   // ---------------------------------------------------------------- fields
   drawer.addEventListener("input", (e) => {
+    if (e.target.closest(".panel")) return; // dashboard.js
     delete e.target.dataset.kept;
     const field = e.target.closest(".rows, .field");
     if (field) clearErrors(field);
@@ -398,8 +409,9 @@
   });
   drawer.addEventListener("click", (e) => {
     const button = e.target.closest("button");
-    if (!button) return;
+    if (!button || button.closest(".panel")) return;
     if ("close" in button.dataset) tryClose();
+    else if ("saveEach" in button.dataset) saveEach(button);
     else if ("addRow" in button.dataset) {
       const place = button.parentElement;
       const list = place.querySelector("[data-rows]");
@@ -439,15 +451,79 @@
     if (response.redirected) location.reload();
     return response.redirected;
   };
+  // What a form of a plugin sends.
+  const fieldsOf = (sent) => {
+    const fields = {};
+    for (const el of sent.querySelectorAll("[data-field]:enabled")) {
+      if (el.type === "radio" && !el.checked) continue;
+      fields[el.dataset.field] = el.type === "checkbox" ? String(el.checked) : el.value;
+    }
+    for (const list of sent.querySelectorAll("[data-rows]")) {
+      fields[list.dataset.rows] = JSON.stringify(rowsOf(list).filter((r) => r.some((v) => v !== "")));
+    }
+    return fields;
+  };
+  const filesOf = (sent) => [...(sent.querySelector("[data-files]:enabled")?.files ?? [])];
+  // Whether everything can be sent. If not, says it at the first field that is wrong.
+  const isValid = (sent) => {
+    const wrong = firstInvalid(sent.elements);
+    if (!wrong) return true;
+    clearErrors();
+    showError(wrong, wrong.validity.valueMissing ? "Fill this in." : wrong.validationMessage);
+    goTo(wrong);
+    return false;
+  };
+  const dataWith = (files) => {
+    const data = new FormData();
+    data.set("csrf", csrf);
+    for (const file of files) data.append("files", file, file.name);
+    return data;
+  };
+  // The panels of a plugin load again, as after a job.
+  const reloadPanels = (plugin) => document.dispatchEvent(new CustomEvent("majakka:live", { detail: { topic: "plugin", id: plugin } }));
+  // The settings that plugins have for a host: one after the other, until one is refused. Those that
+  // are saved by then are not sent again.
+  const saveEach = async (button) => {
+    if (drawer.querySelector(".drawer-foot [aria-busy=true]")) return;
+    // DrawerContent.confirm: also what is only confirmed, where the user can see it.
+    const confirms = (one) => "confirmShown" in one.dataset && !one.closest("details:not([open])");
+    const changed = forms().filter((one) => changesIn(one) || confirms(one));
+    if (!changed.every(isValid)) return;
+    if (!changed.length) return void close();
+    const address = now;
+    clearErrors();
+    say("");
+    for (const one of changed) {
+      const params = { ...JSON.parse(one.dataset.params), ...fieldsOf(one) };
+      const result = await window.majakka.sendAction(one.dataset.post, dataWith(filesOf(one)), params, {
+        start: () => busy(button, true),
+        stop: () => busy(button, false),
+        left: signedOut,
+      });
+      if (result?.ok) reloadPanels(one.dataset.plugin);
+      if (now !== address) return void (result?.toast && window.majakka.toast(result.toast)); // closed meanwhile
+      if (!result?.ok) {
+        busy(button, false);
+        if (!result) return; // a question was answered with no
+        const lost = placeErrors(result.errors ?? {}, one);
+        say([`${one.dataset.name}:`, result.message, ...lost].filter(Boolean).join(" "));
+        showChanges();
+        return;
+      }
+      window.majakka.toast(result.toast);
+      was.set(one, valuesOf(one));
+      delete one.dataset.confirmShown;
+    }
+    busy(button, false);
+    close();
+  };
   // A button of a plugin's drawer.
   const act = async (button, fields, files = []) => {
     const { action, confirm: question } = button.dataset;
     if (question && (await window.majakka.ask(question)) === null) return;
     const { post, plugin } = form().dataset;
     const address = now;
-    const data = new FormData();
-    data.set("csrf", csrf);
-    for (const file of files) data.append("files", file, file.name);
+    const data = dataWith(files);
     clearErrors();
     say("");
     const params = { ...JSON.parse(button.dataset.params), ...fields };
@@ -460,7 +536,7 @@
     if (!result) return;
     if (now !== address) return void (result.toast && window.majakka.toast(result.toast)); // closed meanwhile
     if (!result.ok) {
-      const lost = placeErrors(result.errors ?? {});
+      const lost = placeErrors(result.errors ?? {}, form());
       say([result.message, ...lost].filter(Boolean).join(" "));
       return;
     }
@@ -479,8 +555,7 @@
     window.majakka.toast(result.toast);
     close();
     leaving = false;
-    // The panels of the plugin load again, as after a job.
-    document.dispatchEvent(new CustomEvent("majakka:live", { detail: { topic: "plugin", id: plugin } }));
+    reloadPanels(plugin);
   };
   // A form of Majakka itself: the answer is the next step, the same form with what is wrong, or
   // that it is done.
@@ -523,25 +598,12 @@
     if (e.defaultPrevented) return; // a question was answered with no
     e.preventDefault();
     const sent = e.target;
+    if ("each" in sent.dataset) return void saveEach($("[data-save-each]")); // Enter in a field
     const button = e.submitter ?? $(`.drawer-foot [type=submit]`);
     if (drawer.querySelector("[aria-busy=true]")) return;
-    const wrong = firstInvalid(sent.elements);
-    if (wrong) {
-      clearErrors();
-      showError(wrong, wrong.validity.valueMissing ? "Fill this in." : wrong.validationMessage);
-      goTo(wrong);
-      return;
-    }
+    if (!isValid(sent)) return;
     if (!sent.dataset.plugin) return void send(sent, button);
-    const fields = {};
-    for (const el of sent.querySelectorAll("[data-field]:enabled")) {
-      if (el.type === "radio" && !el.checked) continue;
-      fields[el.dataset.field] = el.type === "checkbox" ? String(el.checked) : el.value;
-    }
-    for (const list of sent.querySelectorAll("[data-rows]")) {
-      fields[list.dataset.rows] = JSON.stringify(rowsOf(list).filter((r) => r.some((v) => v !== "")));
-    }
-    act(button, fields, [...(sent.querySelector("[data-files]:enabled")?.files ?? [])]);
+    act(button, fieldsOf(sent), filesOf(sent));
   });
 
   const asked = new URL(location.href).searchParams.get("drawer") && addressIn(location.href);

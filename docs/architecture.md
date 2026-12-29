@@ -76,7 +76,7 @@ Pages are server-rendered Jinja templates that extend `web/templates/base.html`.
 Signed-in users get the sidebar; sign-in and setup pages do not. To add a page
 to the sidebar, add a `NavItem` in `web/nav.py` with the role it needs, and an
 icon in `templates/_icons.html`. Plugins with `sidebar=True` get an entry by
-themselves, for a page with their panels, and can have a page for each host below it. Users can change the order
+themselves, for a page with their panels, and can have panels and settings for each host in the Host details drawer. Users can change the order
 within a section and hide entries, stored in the `sidebars` table, except of the dashboard and of System. Users who chose categories under
 **Personalization** see the capabilities of the plugins there, and the plugins of the open one as tabs (`web/categories.py`). On screens up to 640 pixels
 wide, a bar at the bottom takes the place of the sidebar, the dashboard and Hosts show only panels of the kinds `ring`, `chart` and
@@ -180,6 +180,14 @@ are in the host vault, see [secrets.md](secrets.md).
 page from the right. A drawer has an address, `/hosts/new` or `/drawers/<plugin>/<drawer>?...`. The script asks for it
 with the header `X-Majakka-Drawer` and gets only the contents. Without that header, the address redirects to its page with
 `?drawer=<address>`, which opens it there, so links, Back and a reload work.
+
+**Host details** (`web/host_details_routes.py`): one drawer, `/hosts/<id>/details`, for everything about one host: its status, the
+[linked items](plugins.md#linked-items) that it contains and is contained in, and the panels and settings of each plugin that uses it. Plugins open it
+with `?plugin=<id>`, and their group is then first and open. Its panels load when their group is opened. Save sends the settings
+of each plugin that changed to `/drawers/<plugin>/<drawer>/actions/<action>`, one after the other.
+
+**The status of a host** (`core/host_status.py`) is the worst of its ping, login, host key, critical and high security updates,
+and a pending reboot. The last three are [data points](plugins.md#data-enrichment) from plugins. Nothing is stored.
 
 **Service accounts** (`core/bootstrap.py`): a host can be saved without credentials
 (`credentials_later`), and `POST /api/hosts/<id>/bootstrap` then creates an account

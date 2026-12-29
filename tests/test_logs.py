@@ -206,7 +206,7 @@ def test_links_back(client: TestClient) -> None:
     assert back("") == '<a href="/jobs">Jobs</a>'
     assert back("/logs?q=a&area=job") == '<a href="/logs?q=a&amp;area=job">Logs</a>'
     assert back("/") == '<a href="/">Dashboard</a>'
-    page = "/plugins/apt/hosts/t1"
+    page = "/plugins/apt"
     assert back(page) == f'<a href="{page}">Apt Packages</a>'
     for other in ("https://evil.example/logs", "//evil.example/jobs", "/nope", "javascript:a"):
         assert back(other) == '<a href="/jobs">Jobs</a>'

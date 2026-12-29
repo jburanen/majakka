@@ -16,7 +16,7 @@ such as Proxmox VE. It is a core plugin: it ships with Majakka, and can be disab
 | Panel | What it does |
 |---|---|
 | Security, Updates by Type, Updates by Host, Updates by OS | Four rings of pending updates. Security has those that are labeled as security or resolve a CVE, by the CVSS score of the worst one: critical from 9 (red), high from 7 (orange), medium from 4 (yellow), low (green), or unknown if there is no score (grey). The others have all updates: major, minor, patch or other; by host; and by operating system and version, such as Debian 12, Ubuntu 24.04 or Proxmox VE 9.1.2. The rings by host and by operating system show those with the most updates, as many as fit in the panel, and one part for all others. Make the panel larger to see more, up to eight. Point at a part to see its number. Click it to filter By Host and By Package, and again to clear it. The operating system is the one on the Hosts page |
-| By Host | Every host, with the logo of its OS and a link to [its page](#the-page-of-a-host), with the number of its updates, a status dot in the colour of its most severe pending update as in the Security ring (blue if no update is about security, green if there are none), the updates about security as in that ring: labeled as security by apt (from a suite such as noble-security), or resolving a CVE that its changelog names, by the CVSS score of the worst CVE that each resolves: Critical, 9 or more (Crit), High, from 7 to 8.9 (High), and below that or without a score (≤ Med), in orange if there are any (with CVE lookups off, one column of all of them: Security): click one to see only those in By Package, and again to see all, whether it needs a restart (then with a button for the drawer to reboot it, which shows what else that stops), and whether Ubuntu Pro is enabled (blank if it is not Ubuntu), and how many packages are installed. Two buttons [upgrade all updates](#upgrading-a-host) of one host, with apt upgrade or apt full-upgrade. A button checks one host for updates, and its tooltip says when that was last done. Select hosts to [install packages](#installing-packages) on them |
+| By Host | Every host, with the logo of its OS and a link to [its details](#the-details-of-a-host), with the number of its updates, a status dot in the colour of its most severe pending update as in the Security ring (blue if no update is about security, green if there are none), the updates about security as in that ring: labeled as security by apt (from a suite such as noble-security), or resolving a CVE that its changelog names, by the CVSS score of the worst CVE that each resolves: Critical, 9 or more (Crit), High, from 7 to 8.9 (High), and below that or without a score (≤ Med), in orange if there are any (with CVE lookups off, one column of all of them: Security): click one to see only those in By Package, and again to see all, whether it needs a restart (then with a button for the drawer to reboot it, which shows what else that stops), and whether Ubuntu Pro is enabled (blank if it is not Ubuntu), and how many packages are installed. Two buttons [upgrade all updates](#upgrading-a-host) of one host, with apt upgrade or apt full-upgrade. A button checks one host for updates, and its tooltip says when that was last done. Select hosts to [install packages](#installing-packages) on them |
 | By Package | Every update, with a row for each host that needs it. Version has the installed version, and below it, after an arrow, the available one, which links to its changelog where apt knows one. The CVEs are side by side on up to two lines: with more, the first line shows what fits, and the second says how many more there are, to show them. The button in a row upgrades that package on that host. Or select rows to upgrade together, or to simulate that: each package is only upgraded on the hosts you selected it for. **Select all security updates** shows only those and selects them all, and a second click undoes that. Next to the search box, **Remove unneeded packages** removes those that nothing needs any more from all hosts, after it asks with a list of them by host |
 
 Where a restart is needed, the tooltip in By Host says what else that stops, if other plugins know what runs on the host,
@@ -27,7 +27,7 @@ with other tags.
 
 ## CVEs
 
-The column **CVEs** in By Package, and on the page of a host, has the CVEs that an update resolves, the most severe first.
+The column **CVEs** in By Package, and in the details of a host, has the CVEs that an update resolves, the most severe first.
 Each one links to [OpenCVE](https://app.opencve.io/), with its CVSS score before it: red from 9, orange from 7. A "?" means that it
 has no score yet. Point at a score to see the version of CVSS. Sort the column to get the most severe updates on top.
 
@@ -46,6 +46,7 @@ has no score yet. Point at a score to see the version of CVSS. Sort the column t
 After each read of a host, the plugin tells Majakka how many updates it has, and how many of those are about security by
 the CVSS score of their worst CVE: critical, high, medium, low, or unknown. These are data points that core defines for
 every OS, so they can be put together with those of other plugins. See **Data Enrichment** in the settings of the plugin.
+Whether a host needs a restart is one too: the Hosts page shows it, and counts it for the status of the host.
 Without the CVE lookup, every update that is labeled as security counts as unknown.
 
 ## Upgrading a host
@@ -66,9 +67,9 @@ The available version of an update links to its changelog, where apt knows the a
 repository, as Debian and Ubuntu publish them. Majakka asks apt with `apt-get changelog --print-uris`,
 which downloads nothing, once for each new version of a package.
 
-## The page of a host
+## The details of a host
 
-Click the name of a host to see every package on it, with the available version if there is an
+Click the name of a host to open its **Host details** drawer. The group of apt there has every package on it, with the available version if there is an
 update. Those with updates are first. The button in the row of a package upgrades only that one, and
 never removes others. Select packages to remove them, or to simulate that first. You can also show
 only the packages with an update, those installed on request or as a dependency, and those that

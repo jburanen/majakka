@@ -846,10 +846,9 @@ def test_the_main_page_lists_containers_and_projects(
     assert "runs as" not in projects
 
 
-def test_each_host_has_settings_on_its_page(client: TestClient, docker: FakeDocker) -> None:
-    assert 'href="/plugins/docker/hosts/t1"' in _panel(client, "projects")
-    assert client.get("/plugins/docker/hosts/t1").status_code == 200
-    assert "Compose files" in _panel(client, "host_settings", host="t1")
+def test_each_host_has_settings_in_its_details(client: TestClient, docker: FakeDocker) -> None:
+    assert 'href="/hosts/t1/details?plugin=docker"' in _panel(client, "projects")
+    assert "Container logs" in _panel(client, "host_settings", host="t1")
     form = _host_drawer(client)
     assert "/opt, /srv" in form and "Preferred project folder" in form
     assert 'data-field="skip_hidden" checked' in form

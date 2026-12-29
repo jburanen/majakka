@@ -30,6 +30,7 @@ from majakka.core.plugins.drawers import (
     Rows,
     Switch,
     drawer_href,
+    host_href,
     reboot_href,
     rows_of,
 )
@@ -155,6 +156,7 @@ __all__ = [
     "check_cron",
     "chosen_keys",
     "drawer_href",
+    "host_href",
     "next_run",
     "pem",
     "reboot_href",
