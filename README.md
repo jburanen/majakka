@@ -122,51 +122,54 @@ items are complete. Until then, changes are released as 0.4.x.
 
 ### v0.5: Workflows and Initial Beta
 
-- 📋 | core | Workflows: implement workflow concept with input data and visual flow design, triggers, and scheduled/recurring flows
-- 📋 | core | Workflows: a step that backs up a host with whichever plugin can, without naming the plugin
-- 📋 | core | Workflows: backups before updates also with plugins that back up the host itself, such as Restic, and not only with snapshots of virtual machines
-- 📋 | core | Agentic independent code security review
-- 📋 | core | Update/refresh hint text throughout project
-- 📋 | core | Global Search: in header, or invoke with keystroke, include documentation in results
+- 📋 `core` Workflows: implement workflow concept with input data and visual flow design, triggers, and scheduled/recurring flows
+- 📋 `core` Workflows: a step that backs up a host with whichever plugin can, without naming the plugin
+- 📋 `core` Workflows: backups before updates also with plugins that back up the host itself, such as Restic, and not only with snapshots of virtual machines
+- 📋 `core` Agentic independent code security review
+- 📋 `core` Update/refresh hint text throughout project
+- 📋 `core` Global Search: in header, or invoke with keystroke, include documentation in results
+- 📋 `core` Plugins: Import from tgz/github
 
 ### Later / ideas
 
-- 💡 | modular | More notifiers: Gotify, Discord and Slack webhooks
-- 💡 | core | Health-check framework, plus status history with retention limits. Basic checks: reachability, disk, service state, certificate expiry
-- 💡 | core | Health gate: after a job changes a host, check that it still works, and stop before the next host if not. Set per host or tag, for workflows and plugin pages alike
-- 💡 | core | Workflows: steps that drain a host before work and bring it back after, by any plugin that can
-- 💡 | core | Live command output on job pages while a job runs, kept with the job for a set time, with download
-- 💡 | core | Incoming webhooks: verified endpoints that plugins can subscribe to
-- 💡 | core | Authentication: API tokens for automation and scripts, scoped to a role
-- 💡 | core | Authentication: optional role per plugin, still mapped from groups
-- 💡 | core | Patch policies per group/tag (security-only, auto-reboot, ordering, serial vs parallel)
-- 🚧 | core | Docker: add visibility of orphaned volumes and images no longer associated with any container, and of any crontab jobs related to docker. abandon the host details page and instead use the global host details drawer.
-- 🚧 | core | Proxmox VE: revisit authentication options to resolve the 403 error when launching console without an active session already established, read in and display/edit the start at boot settings including a dependency-style visualization
-- 🚧 | core | Restic: add restore capability, or command building for manual pasting
-- 🚧 | core | Nginx UI: add host enrichment to linked items - need to have the nginxui plugin learn it's parent container (and host?)
-- 💡 | core | Prometheus: target health monitoring (and config?)
-- 💡 | modular | `dnf` / `yum` patch provider (RHEL, Rocky, Alma, Fedora)
-- 💡 | modular | Authentik
-- 💡 | modular | Ubuntu: interfaces, dns, ntp, etc
-- 💡 | modular | Home Assistant
-- 💡 | modular | GitHub
-- 💡 | modular | Unifi: wireless/wired networks configured, device versions and patching
-- 💡 | core | FreeRADIUS: republish https://github.com/jburanen/docker-freeradius-ldap as plugin
-- 💡 | modular | Raspberry Pi: updates via apt, docker, raspberry pi connect status, version, headless or with display, interfaces, dns, ntp, etc
-- 💡 | modular | Check Point Gaia: interfaces, dns, ntp, etc
-- 💡 | modular | TrueNAS, pfSense/OPNsense, Synology appliance plugins
-- 💡 | modular | Secret backends: HashiCorp Vault, 1Password, Bitwarden
-- 💡 | modular | Inventory sources: NetBox, DHCP leases, Tailscale
-- 💡 | core | Separate worker container + queue for large fleets
-- 💡 | core | Prometheus `/metrics` endpoint, and publish a Grafana dashboard
-- 💡 | core | Plugin marketplace / registry listing
-- 💡 | core | Topology: visualize the relationship of containers to projects to VMs to hypervisors, interfaces to switch ports, etc
-- 💡 | core | Hosts: add terminal/ssh access
-- 💡 | core | Virtualization plugins should define all guests as "candidate" hosts which become pickable in the add hosts drawer with pre-populated details as can be collected from the hypervisor plugin.
-- 💡 | core | Expand the Linked items concept to include both "Contained in" and "Contains" items, display each group on the host settings drawer. Also expand linked items in a way that allows a plugin with containers capability to discover and define a host or a guest of a virtualization plugin as the containing entity for the purposes of linked item calculations, even if the virtualization guest is not added/claimed to the hosts list.
-- 💡 | core | Make all groups on the host settings drawer collapsible.
-- 💡 | core | Add a project-wide standard Host details drawer that can be invoked by any plugin claiming a given host. the host details drawer should not include global settings modifications, but should include plugin-level settings for that host and replace any plugin pages for host settings. this should be a project-wide design standard anytime a plugin either has host-level settings or a need to display host details. the host details drawer should also include the Contains and Contained in linked items information
-- 💡 | core | Hosts: add an overall status bubble column between the selection checkbox and the host name in the main hosts table. compute a combined status for each host based on high/crit patches available, reboot pending (this needs to be contributed to the hosts table by plugins like Apt or windows update if it isn't already), ping, login, and host key where applicable. hide by default the host table columns for ping, login and host key
+- 💡 `core` Health-check framework, plus status history with retention limits. Basic checks: reachability, disk, service state, certificate expiry
+- 💡 `core` Health gate: after a job changes a host, check that it still works, and stop before the next host if not. Set per host or tag, for workflows and plugin pages alike
+- 💡 `core` Workflows: steps that drain a host before work and bring it back after, by any plugin that can
+- 💡 `core` Live command output on job pages while a job runs, kept with the job for a set time, with download
+- 💡 `core` Incoming webhooks: verified endpoints that plugins can subscribe to
+- 💡 `core` Authentication: API tokens for automation and scripts, scoped to a role
+- 💡 `core` Authentication: optional role per plugin, still mapped from groups
+- 💡 `core` Patch policies per group/tag (security-only, auto-reboot, ordering, serial vs parallel)
+- 💡 `core` Separate worker container + queue for large fleets or limited-access networks
+- 💡 `core` Prometheus `/metrics` endpoint, and publish a Grafana dashboard
+- 💡 `core` Plugin marketplace / registry listing
+- 💡 `core` Topology: visualize the relationship of containers to projects to VMs to hypervisors, interfaces to switch ports, etc
+
+- 🚧 `core` Docker: add visibility of orphaned volumes and images no longer associated with any container, and of any crontab jobs related to docker.
+- 🚧 `core` Proxmox VE: revisit authentication options to resolve the 403 error when launching console without an active session already established, read in and display/edit the start at boot settings including a dependency-style visualization
+- 🚧 `core` Proxmox VE: This and all Virtualization plugins should define all guests as "candidate" hosts which become pickable in the add hosts drawer with pre-populated details as can be collected from the hypervisor plugin.
+- 🚧 `core` Restic: add restore capability, or command building for manual pasting
+- 🚧 `core` Nginx UI: add host enrichment to linked items - need to have the nginxui plugin learn it's parent container (and host?)
+- 💡 `core` Prometheus: target health monitoring (and config?)
+- 💡 `core` Hosts: add terminal/ssh access
+
+- 💡 `modular` More notifiers: Gotify, Discord and Slack webhooks
+- 💡 `modular` Active Directory: Users and Computers, Group Policy
+- 💡 `modular` `dnf` / `yum` patch provider (RHEL, Rocky, Alma, Fedora)
+- 💡 `modular` Authentik: internal user management, blueprints import, apps/providers/etc
+- 💡 `modular` Linux: interfaces, dns, ntp, bash aliases, ssh keys, etc
+- 💡 `modular` Check Point: interfaces, dns, ntp, etc
+- 💡 `modular` Windows: interfaces, dns, ntp, etc
+- 💡 `modular` Raspberry Pi: updates via apt, docker, raspberry pi connect status, version, headless or with display, interfaces, dns, ntp, etc
+- 💡 `modular` Convoy: republish https://github.com/jburanen/Convoy as plugin
+- 💡 `modular` Rsyslog
+- 💡 `modular` Home Assistant
+- 💡 `modular` GitHub
+- 💡 `modular` Unifi OS: wireless/wired networks configured, device versions and patching
+- 💡 `modular` FreeRADIUS: republish https://github.com/jburanen/docker-freeradius-ldap as plugin
+- 💡 `modular` TrueNAS, pfSense/OPNsense, Synology appliance plugins
+- 💡 `modular` Secret backends: HashiCorp Vault, 1Password, Bitwarden
+- 💡 `modular` Inventory sources: NetBox, DHCP leases, Tailscale
 
 ## Development
 

@@ -6,7 +6,6 @@ import re
 from collections.abc import Sequence
 from datetime import datetime
 from typing import Any
-from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
 from majakka.core.models import HealthStatus, Host
@@ -28,6 +27,7 @@ from majakka.core.plugins import (
     Table,
     Text,
     WidgetLink,
+    host_href,
     utc_text,
 )
 
@@ -86,7 +86,7 @@ def size(value: int | None) -> str:
 
 
 def href(host: Host) -> str:
-    return f"/plugins/restic/hosts/{quote(host.id, safe='')}"
+    return host_href("restic", host.id)
 
 
 def _schedule(state: HostState | None) -> str | Cell:
@@ -581,7 +581,7 @@ def no_variables(state: HostState) -> str:
             )
     return (
         "No RESTIC_REPOSITORY was found on this host, and restic does not work in the shell of "
-        "root either. Name an environment file on the page of the host."
+        "root either. Name an environment file in the details of the host."
     )
 
 
@@ -658,6 +658,9 @@ def _destination(state: HostState, used: HostSettings) -> list[Text]:
     return [Text(heading=heading, text="; ".join(parts))]
 
 
+CONFIRM = "Save to confirm."
+
+
 def _question(state: HostState, saved: bool, used: HostSettings) -> str:
     """What the user should decide, or an empty text if all is clear."""
     if state.problem:
@@ -672,13 +675,13 @@ def _question(state: HostState, saved: bool, used: HostSettings) -> str:
     if len(_schedulers(state)) > 1:
         return (
             "There are two kinds of scheduling. Should a backup from Majakka run all of them, or "
-            "only one service? Save to confirm."
+            "only one service? " + CONFIRM
         )
     places = {s.id.rpartition(" ")[0] if s.id.startswith("cron ") else s.id for s in usable(state)}
     if len(places) > 1 and used.source not in SHELLS:
         return (
             "The variables of restic are set in more than one place. If those are different "
-            "repositories, which one should Majakka show? Save to confirm."
+            "repositories, which one should Majakka show? " + CONFIRM
         )
     return ""
 
@@ -698,8 +701,6 @@ def setup(
     blocks: list[Block] = [_scheduling(state), *_destination(state, used)]
     if question := _question(state, saved is not None, used):
         blocks.append(Text(text=question, status=HealthStatus.WARNING))
-    edit = Button(drawer="setup", label="Edit", outline=True, params={"host": host.id})
-    blocks.append(Buttons(items=[edit]))
     return PanelContent(title_hint=f"restic {state.version}", blocks=blocks)
 
 
@@ -782,5 +783,6 @@ def edit_setup(
                 DrawerGroup(title="Backup from Majakka", parts=[Fields(fields=backup)]),
             ]
         ],
+        confirm=question.endswith(CONFIRM),
         save=Button(action="setup", label="Save", params={"host": host.id}),
     )

@@ -36,6 +36,7 @@ from majakka.core.plugins import (
     Text,
     chosen_keys,
 )
+from majakka.core.plugins import host_href as details_href
 
 from . import daemon, edit, relocate
 from .changes import Changes
@@ -84,11 +85,11 @@ def layout_href(host: Host, project: Project) -> str:
 
 
 def host_href(host: Host) -> str:
-    return f"/plugins/docker/hosts/{quote(host.id, safe='')}"
+    return details_href("docker", host.id)
 
 
 def _host(host: Host) -> Cell:
-    """A link to the page of the host in this plugin, with its settings."""
+    """A link to the details of the host, with its settings for this plugin."""
     return Cell(text=host.name, href=host_href(host))
 
 
@@ -99,19 +100,15 @@ def host_panel(
     scanned: str = "",
     next_scan: str = "",
 ) -> PanelContent:
-    """What was chosen for a host. The drawer "host" changes it."""
+    """How what was chosen for a host goes. Its settings are below it: see host_drawer()."""
     where = {"host": host.id}
-    folders = settings.folders or "Only where Docker knows of projects"
-    blocks: list[Block] = [
-        Text(label="Compose files", text=folders),
-        Text(label="Preferred folder", text=settings.preferred or "None"),
-    ]
+    blocks: list[Block] = []
     if settings.scan:
         about = f"Last: {scanned or 'never'}." + (f" Next: {next_scan}." if next_scan else "")
     else:
         about = "Off"
     blocks.append(Text(label="CVE scans", text=about))
-    buttons = [Button(drawer="host", label="Edit", outline=True, params=where)]
+    buttons = []
     if now is None:
         blocks.append(Text(label="Container logs", text="Not known yet"))
         buttons.append(Button(action="read", label="Read now"))
@@ -134,7 +131,9 @@ def host_panel(
                 "pulls Trivy and its database, and can take a few minutes.",
             )
         )
-    return PanelContent(blocks=[*blocks, Buttons(items=buttons)])
+    if buttons:
+        blocks.append(Buttons(items=buttons))
+    return PanelContent(blocks=blocks)
 
 
 def _pending(now: daemon.Logging) -> str:

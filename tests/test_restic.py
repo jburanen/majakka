@@ -15,10 +15,8 @@ from zoneinfo import ZoneInfo
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select
 
 from conftest import csrf_from, drawer_get
-from majakka.core.db import LayoutRecord
 from majakka.core.models import HealthStatus, Host
 from majakka.core.plugins import ActionSpec, PluginManifest
 from majakka.core.transport.base import CommandResult
@@ -529,7 +527,8 @@ def test_the_pages(client: TestClient, host: FakeHost) -> None:
     page = _panel(client, "snapshots", host="t1")
     assert OURS in page and OTHERS not in page and "Also 1 of other hosts" in page
     assert OTHERS in _panel(client, "snapshots", host="t1", others="true")
-    assert client.get("/plugins/restic/hosts/t1").status_code == 200
+    details = _details(client)
+    assert 'data-panel="restic/snapshots"' in details and 'data-field="env_file"' in details
 
 
 def test_hosts_show_whether_they_have_backups(client: TestClient, host: FakeHost) -> None:
@@ -773,7 +772,7 @@ def test_what_the_setup_says() -> None:
     used = HostSettings(source="login", how="schedule")
 
     def said() -> tuple[list[str], bool]:
-        *texts, _ = pages.setup(host, found, None, used).blocks
+        texts = pages.setup(host, found, None, used).blocks
         asks = [t.text for t in texts if t.text.endswith(ASKS)]  # type: ignore[union-attr]
         rest = [t.text for t in texts if t.text not in asks]  # type: ignore[union-attr]
         return rest, bool(asks)
@@ -793,6 +792,8 @@ def test_what_the_setup_says() -> None:
     found.problem, found.sources[0].unknown = "", []
     found.sources.append(_source("script /etc/cron.daily/restic"))
     assert said()[1]  # which repository?
+    assert pages.edit_setup(host, found, None, used).confirm  # Save sends it also unchanged
+    assert not pages.edit_setup(host, found, HostSettings(), used).confirm
     found.sources.pop()
     found.schedules[0].source, found.schedules[0].unit = "restic.timer", "restic.service"
     assert said()[0][0].startswith("Both crontab and systemd") and said()[1]
@@ -1059,50 +1060,16 @@ def test_the_docs_are_for_the_version_of_the_host() -> None:
     assert link("") == ("Restic docs", f"{base}/stable/")
 
 
-def _bar(client: TestClient, path: str = "/plugins/restic/hosts/t1") -> str:
-    return client.get(path).text.split('id="widgets"')[1].split("</div>\n</div>")[0]
+def _details(client: TestClient) -> str:
+    return client.get("/hosts/t1/details?plugin=restic", headers={"X-Majakka-Drawer": "1"}).text
 
 
-def _save_bar(client: TestClient, *widgets: str) -> None:
-    data = {
-        "csrf": csrf_from(client, "/"),
-        "page": "restic/hosts",
-        "host": "t1",
-        "layout": "[]",
-        "widgets": json.dumps(widgets),
-    }
-    assert "Page saved." in client.post("/dashboard/layout", data=data).text
-
-
-def test_the_page_of_a_host_has_a_link_to_the_docs(client: TestClient, host: FakeHost) -> None:
-    key = 'data-widget="restic/docs"'
-    bar = _bar(client)
-    assert key in bar and "<span>Restic docs" in bar and "/png/restic.png" in bar
-    assert 'href="https://restic.readthedocs.io/en/' in bar and 'target="_blank"' in bar
-    # The plugin says what it shows, so it cannot be edited, and is saved by its key.
-    assert "data-link=" not in bar and "widget-edit" not in bar and "widget-remove" in bar
-    assert key not in _bar(client, "/plugins/restic")
-    assert client.get("/dashboard/widgets/restic/docs?page=restic/hosts").status_code == 404
-    # Removed, it stays away, also after another change to the page. It can come back.
-    _save_bar(client, "restic/failed")
-    assert key not in _bar(client) and "restic/failed" in _bar(client)
-    _save_bar(client, "restic/docs", "restic/failed")
-    assert key in _bar(client)
-
-
-def test_who_changed_the_page_before_gets_the_link_too(client: TestClient, host: FakeHost) -> None:
-    _save_bar(client, "restic/failed")
-    database = client.app.state.runtime.db  # type: ignore[attr-defined]
-
-    async def before() -> None:
-        async with database.session() as s:
-            for rec in await s.scalars(select(LayoutRecord)):
-                rec.removed = []
-            await s.commit()
-
-    client.portal.call(before)  # type: ignore[union-attr]
-    bar = _bar(client)
-    assert bar.index("restic/failed") < bar.index("restic/docs")
+def test_the_details_of_a_host_have_a_link_to_the_docs(client: TestClient, host: FakeHost) -> None:
+    links = _details(client).split('class="host-links"')[1].split("</p>")[0]
+    assert "Restic docs" in links and "/png/restic.png" in links
+    assert 'href="https://restic.readthedocs.io/en/' in links and 'target="_blank"' in links
+    assert "restic/docs" not in client.get("/plugins/restic").text  # it is about one host
+    assert client.get("/dashboard/widgets/restic/docs?page=restic").status_code == 404
 
 
 def test_what_can_be_entered_for_a_crontab_line() -> None:

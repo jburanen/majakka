@@ -1,30 +1,8 @@
 {# A drawer of a plugin: DrawerContent. #}
 {% from "_drawer_parts.html" import head, cancel with context %}
-{% from "_icons.html" import icon, icon_button, plugin_shape with context %}
-{% from "_panel_inputs.html" import input %}
+{% from "_drawer_groups.html" import parts with context %}
+{% from "_icons.html" import icon, plugin_shape with context %}
 {% macro send(x, look='') %}<button type="submit" form="drawer-form" class="{{ 'danger' if x.danger else look }}{% if x.icon %} with-icon{% endif %}" data-action="{{ x.action }}" data-params="{{ x.params | tojson | forceescape }}"{% if x.confirm %} data-confirm="{{ x.confirm }}"{% endif %}{% if x.disabled %} disabled{% endif %}>{% if x.icon %}{{ icon(x.icon) }}{% endif %}{{ x.label }}</button>{% endmacro %}
-{% set status_icons = {'ok': 'check', 'warning': 'alert', 'critical': 'x', 'unknown': 'clock'} %}
-{% macro row(r, values) %}<div>{% for f in r.columns %}{% set v = values[loop.index0] if values else '' %}<input type="{{ 'password' if f.is_secret else 'text' }}" value="{{ v or '' }}" placeholder="{{ 'Not shown: type to change it' if v is none else f.placeholder }}" aria-label="{{ f.label }}" maxlength="{{ f.max_length }}"{% if v is none %} data-kept{% endif %} autocomplete="{{ 'new-password' if f.is_secret else 'off' }}" spellcheck="false">{% endfor %}
-  {%- call icon_button('delete', 'Remove', look='quiet', type='button') %} data-remove-row{% endcall %}</div>{% endmacro %}
-{% macro parts(g) %}
-{% if g.hint %}<p class="help hint">{{ g.hint }}</p>{% endif %}
-{% for p in g.parts %}
-{% if p.type == 'text' and p.code %}<pre class="code">{{ p.text }}</pre>
-{% elif p.type == 'text' and p.label %}<p class="fact"><span>{{ p.label }}</span><span>{{ p.text }}</span></p>
-{% elif p.type == 'text' %}<p class="{{ 'help' if p.hint else 'status ' ~ p.status.value if p.status else 'prose' }}">{% if p.status and not p.hint %}{{ icon(status_icons[p.status.value]) }}<span>{{ p.text }}</span>{% else %}{{ p.text }}{% endif %}</p>
-{% elif p.type == 'switch' %}
-<div class="field select"><span class="label">{{ p.label }}</span>
-  <div class="segmented" role="radiogroup" aria-label="{{ p.label }}">{% for value, label in p.choices.items() %}<label><input type="radio" name="drawer.switch" value="{{ value }}" data-switch{% if value == p.default or (not p.default and loop.first) %} checked{% endif %}>{{ label }}</label>{% endfor %}</div></div>
-{% elif p.type == 'fields' %}
-<div{% if p.shown_for %} data-shown-for="{{ p.shown_for }}"{% endif %}>{% for f in p.fields %}{{ input(f, 'field') }}{% endfor %}</div>
-{% elif p.type == 'rows' %}
-<div class="field"{% if p.shown_for %} data-shown-for="{{ p.shown_for }}"{% endif %}>
-  <div class="rows" data-rows="{{ p.name }}" data-none="None yet.">{% for values in p.rows %}{{ row(p, values) }}{% endfor %}</div>
-  <template>{{ row(p, none) }}</template>
-  <button type="button" class="secondary with-icon add-row" data-add-row>{{ icon('add') }}{{ p.add }}</button></div>
-{% endif %}
-{% endfor %}
-{% endmacro %}
 {% if error %}
 {% call head(drawer.key, 1, drawer.spec.title) %}{{ plugin_shape(drawer.source, drawer.icon) }}{% endcall %}
 <div class="drawer-body"><p class="status failed">{{ icon('x') }}{{ error }}</p></div>

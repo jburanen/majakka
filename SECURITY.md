@@ -16,7 +16,7 @@ Please do not open a public issue. Report it privately through GitHub's
   *break-glass only* and keep that account's password offline.
 - Provide the master key as the `majakka_secret_key` Docker secret, and back it
   up separately from the `/data` volume.
-- Give the SSH account Majakka uses the least privilege it needs. Allow
+- Give any credentials Majakka uses the least privilege it needs. Allow
   passwordless sudo only for the package-manager commands, not `ALL`.
 - Mount secrets read-only through Docker secrets. Compare SSH host key
   fingerprints before you accept them, and leave host key checking on.

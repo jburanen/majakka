@@ -28,7 +28,7 @@ If none of these work, Majakka just runs `restic` in a login shell, as you would
 then as root. So there is nothing to set up to see the snapshots of a host where `restic snapshots` works.
 
 It follows scripts that these start and files that they load with `.` or `source`, up to the first `restic backup`. The first
-place that sets a repository is used. Choose another one, or an environment file, in the settings on the page of the host.
+place that sets a repository is used. Choose another one, or an environment file, in the settings in the details of the host.
 
 - **The values stay on the host.** They are read there each time restic runs, and Majakka only learns the names of the
   variables, and the address in `RESTIC_REPOSITORY`, without a login in it, to show where the backups go. So the password that is in place is used, and a new one works at once.
@@ -57,13 +57,14 @@ repository without a login.
 |---|---|
 | Backups | The hosts, with their version of restic, last successful and last failed backup, when backups and `restic forget` run, next run, snapshots, and how much its snapshots take in the repository. The run button makes a backup now |
 | Backup size by host | The same sizes as a ring |
-| Schedule (page of a host) | The timers that make backups and the crontab lines with restic, with their commands, and how the last backups went. A button runs one of them now, and **Run all** runs all that are active |
-| Issue resolution (page of a host) | For each set of folders, what the rules on the host keep, the snapshots that are missing, and old ones that were not removed: a row for each issue, to accept or not |
-| Backup size by path (page of a host) | How much the snapshots of each path take in the repository |
-| Setup (page of a host) | What Majakka found: what schedules the backups, and where they go. The version of restic is beside the title. **Edit** opens the settings in a drawer: where the variables of restic are, and what a backup from Majakka runs. It is open if something is not clear, such as with two kinds of scheduling, until you save it. Only for administrators |
-| Snapshots (page of a host) | The snapshots of the host. A button shows those of other hosts in the same repository too. Select rows to forget them |
+| Schedule (details of a host) | The timers that make backups and the crontab lines with restic, with their commands, and how the last backups went. A button runs one of them now, and **Run all** runs all that are active |
+| Issue resolution (details of a host) | For each set of folders, what the rules on the host keep, the snapshots that are missing, and old ones that were not removed: a row for each issue, to accept or not |
+| Backup size by path (details of a host) | How much the snapshots of each path take in the repository |
+| Setup (details of a host) | What Majakka found: what schedules the backups, and where they go. The version of restic is beside the title. It asks if something is not clear, such as with two kinds of scheduling, until you save the settings. Those are below the panels, only for administrators: where the variables of restic are, and what a backup from Majakka runs |
+| Snapshots (details of a host) | The snapshots of the host. A button shows those of other hosts in the same repository too. Select rows to forget them |
 
-The page of the plugin also has the widget **Failed backups**, and that of a host a link in its title bar to the
+Click the name of a host to open its **Host details** drawer, with the panels above in the group of Restic.
+The page of the plugin also has the widget **Failed backups**, and the details of a host have a link to the
 documentation of restic for the version on the host.
 
 ### What it finds by itself

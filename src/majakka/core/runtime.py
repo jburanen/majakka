@@ -20,6 +20,7 @@ from majakka.core.events import EventBus, PluginEvents
 from majakka.core.facts import known_facts
 from majakka.core.host_data import HostData
 from majakka.core.host_keys import HostKeyService, endpoint
+from majakka.core.host_status import HostStatus, overall
 from majakka.core.host_use import HostUse
 from majakka.core.impact import ImpactService
 from majakka.core.inventory import InventoryService
@@ -108,6 +109,17 @@ class Runtime:
     impact: ImpactService
     os_releases: OsReleases
     reboots: Reboots
+
+    def overall_status(self, host: Host, trusted: bool) -> HostStatus:
+        """``trusted``: there is a trusted key for the host's address."""
+        return overall(
+            host,
+            self.pings.status(host),
+            self.access.status(host),
+            self.access.sudo_status(host),
+            self.access.host_key_status(host, trusted),
+            self.host_data.values(host),
+        )
 
     @classmethod
     def build(cls, settings: Settings) -> Runtime:

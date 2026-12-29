@@ -797,7 +797,7 @@ def test_nodes_that_are_hosts(client: TestClient, web: FakeOxidized) -> None:
     assert _run(client, "list").ok
     assert "/hosts/named/Core%20switch" in _panel(client, "nodes")
     r = client.get("/hosts/named/Core%20switch", follow_redirects=False)
-    assert r.headers["location"] == f"/hosts/{core.id}/edit"
+    assert r.headers["location"] == f"/hosts/{core.id}/details"
     assert client.get("/hosts/named/x", follow_redirects=False).headers["location"] == "/hosts"
     call(runtime.host_data.look)
     assert runtime.host_data.values(runtime.inventory.get(core.id)) == {"backups": 1}

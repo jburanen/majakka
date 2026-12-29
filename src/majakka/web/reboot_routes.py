@@ -52,7 +52,6 @@ async def _drawer(request: Request, host: Host, plugin: str, status: int = 200) 
         problem=_problem(rt, host),
         impact=impact,
         jobs=await rt.jobs.active_on(host.id),
-        is_own=rt.inventory.is_own,
         plugin_names={i: f.manifest.long_name for i, f in rt.plugins.found.items()},
     )
 

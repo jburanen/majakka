@@ -491,15 +491,8 @@ def test_customize_the_page_of_a_plugin(
     r = post("reset", "demo")
     assert r.url.path == "/plugins/demo" and _on_page(client) == [*usual, "demo/new"]
 
-    # The pages of hosts have a layout together, and go back to the host.
-    r = save(page="demo/hosts", host="t1")
-    assert r.url.path == "/plugins/demo/hosts/t1" and _on_page(client, r.url.path) == []
-    assert _on_page(client) == [*usual, "demo/new"]
-    assert post("reset", "demo/hosts", "t1").url.path == "/plugins/demo/hosts/t1"
-    assert _on_page(client, "/plugins/demo/hosts/t1") == ["demo/one"]
-    r = post("reset", "demo/hosts", "//evil.example/x")
-    assert r.url.host == "testserver"
-    assert save(page="nope").status_code == post("reset", "nope").status_code == 404
+    for none in ("nope", "demo/hosts"):  # what is about a host is in a drawer, and has no layout
+        assert save(page=none).status_code == post("reset", none).status_code == 404
 
 
 def test_add_a_panel_from_the_page_of_its_plugin(
@@ -519,7 +512,6 @@ def test_add_a_panel_from_the_page_of_its_plugin(
 
     usual = _shown(c)
     assert button("all") == button("group") == "Add to dashboard" and button("page") == ""
-    assert "panel-add" not in c.get("/plugins/demo/hosts/t1").text
     assert "demo/page" not in c.get("/").text  # not offered there either
     assert add("demo/all").json() == {"ok": True, "message": "Added Everything to your dashboard."}
     assert _shown(c) == [*usual, "demo/all"] and button("all") == "On your dashboard"
@@ -548,8 +540,6 @@ def test_order_on_the_page_of_a_plugin(setup_client: TestClient, demo: DemoPlugi
     same, back = list(range(len(usual))), list(range(len(usual)))[::-1]
     assert len(usual) > 2 and move(back, usual[::-1]) == 204
     assert _on_page(c) == usual[::-1]
-    assert move([0], ["demo/one"], "demo/hosts") == 204  # the pages of hosts have their own
-    assert _on_page(c) == usual[::-1]
     assert move(back, usual, new_rows="[1]") == 204
     page = c.get("/plugins/demo").text
     assert re.findall(r'data-new-row data-panel="([^"]+)"', page) == [usual[1]]
@@ -576,11 +566,9 @@ def test_the_author_can_fix_the_panels_on_the_page(
     for part in ('class="panel-move"', 'class="panel-resize"', 'id="customize"', 'id="picker"'):
         assert part in page
     monkeypatch.setattr(demo.manifest, "customizable", False)
-    for path in ("/plugins/demo", "/plugins/demo/hosts/t1"):
-        page = client.get(path).text
-        for part in ("panel-move", "panel-resize", "customize", "picker", "layout-form"):
-            assert f'"{part}"' not in page
     page = client.get("/plugins/demo").text
+    for part in ("panel-move", "panel-resize", "customize", "picker", "layout-form"):
+        assert f'"{part}"' not in page
     assert _on_page(client) == order  # not what was chosen before
     assert 'data-width="7" data-height="9"' not in page
     assert post("size", **size).status_code == post("order", **moved).status_code == 409
@@ -613,30 +601,19 @@ def test_plugins_can_have_a_page_in_the_sidebar(client: TestClient, demo: DemoPl
     assert 'href="/plugins/demo"' not in client.get("/").text
 
 
-def test_plugins_can_have_a_page_for_each_host(client: TestClient, demo: DemoPlugin) -> None:
+def test_panels_about_a_host_are_in_its_details(client: TestClient, demo: DemoPlugin) -> None:
     for path in ("/", "/plugins/demo"):  # it is on neither
         assert "demo/one" not in client.get(path).text
     assert "These panels are not available: demo/one" in _save(client, ("demo/one", 4, 4)).text
-    page = client.get("/plugins/demo/hosts/t1").text
+    page = client.get("/hosts/t1/details?plugin=demo", headers={"X-Majakka-Drawer": "1"}).text
     assert 'data-panel="demo/one"' in page and 'data-panel="demo/all"' not in page
     assert 'data-settings="{&#34;host&#34;: &#34;t1&#34;}"' in page
-    assert (
-        '<a href="/plugins/demo">Demo plugin</a>' in page
-        and 'Host <span class="name">t1.example.lan</span>' in page
-    )
-    assert page.count('aria-current="page"') == 1
     content = client.get("/dashboard/panels/demo/one", params={"host": "t1"}).text
     assert "about t1" in content
-    data: dict[str, Any] = {"csrf": csrf_from(client, "/"), "page": "demo/hosts"}
-    data |= {"place": 0, "panel": "demo/one", "width": 7, "height": 9}
-    assert client.post("/dashboard/size", data=data).status_code == 204
-    assert 'data-width="7" data-height="9"' in client.get("/plugins/demo/hosts/t1").text
-    for path in ("demo/hosts/nope", "static_inventory/hosts/t1", "nope/hosts/t1"):
-        assert client.get(f"/plugins/{path}").status_code == 404
 
 
 def test_plugins_can_have_more_pages(client: TestClient, demo: DemoPlugin) -> None:
-    for path in ("/", "/plugins/demo", "/plugins/demo/hosts/t1"):
+    for path in ("/", "/plugins/demo"):
         assert "demo/extra" not in client.get(path).text
     path = "/plugins/demo/pages/more?id=a%26b"
     page = client.get(path).text

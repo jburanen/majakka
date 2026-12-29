@@ -5,12 +5,12 @@ from __future__ import annotations
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import HTMLResponse, JSONResponse, Response
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from pydantic import TypeAdapter, ValidationError
 
 from majakka.core.auth.models import Principal, Role
 from majakka.core.dashboard import AvailableDrawer, NotThere, PanelError
-from majakka.core.plugins import ActionResult
+from majakka.core.plugins import ActionResult, host_href
 from majakka.core.runtime import Runtime
 from majakka.web.dashboard_routes import MAX_UPLOAD, uploaded
 from majakka.web.drawers import fragment, over, wanted
@@ -44,6 +44,8 @@ async def drawer_content(request: Request, source: str, drawer: str, principal: 
     if not wanted(request):
         return over(f"/plugins/{source}", request)
     view = dict(request.query_params)
+    if found.spec.host_settings:  # they have no drawer of their own
+        return RedirectResponse(host_href(source, view.get("host", "")), 303)
     if len(view) > MAX_VIEW or any(len(k) + len(v) > MAX_VIEW_TEXT for k, v in view.items()):
         raise HTTPException(400, "too many or too long values")
     content, error, status = None, "", 200

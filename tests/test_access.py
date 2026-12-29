@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 import pytest
@@ -69,7 +70,7 @@ def _test(client: TestClient, host_id: str = "web01") -> str:
 
 def test_states_on_the_hosts_page(client: TestClient, answers: dict[str, Any]) -> None:
     assert (_access(client)["state"], _access(client)["message"]) == ("unknown", "Not tested yet.")
-    assert 'class="dot' not in client.get("/hosts").text
+    assert not re.findall(r'class="dot (?:ok|bad)"', client.get("/hosts").text)
 
     page = _test(client)
     assert "sudo works." in page
@@ -127,8 +128,9 @@ def test_sudo(client: TestClient, answers: dict[str, Any]) -> None:
     FakeSSH.sudo = CommandResult(1, "", "noise\nsudo: a password is required\n")
     page = _test(client)
     assert 'class="dot warning"' in page and 'class="dot bad"' not in page
-    hint = page[page.index('class="dot warning"') :].partition(">")[0]
-    assert "can sign in" in hint and "sudo does not work: sudo: a password is required." in hint
+    hints = re.findall(r'class="dot warning"[^>]*', page)
+    why = "sudo does not work: sudo: a password is required."
+    assert any("can sign in" in hint and why in hint for hint in hints)
     assert sudo()["state"] == "refused" and "a password is required" in sudo()["message"]
     assert _access(client)["state"] == "working"
 

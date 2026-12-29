@@ -37,6 +37,7 @@
 {% set show_patches = 'updates' in data_points %}
 {% set show_crit = 'security.critical' in data_points %}
 {% set show_high = 'security.high' in data_points %}
+{% set show_reboot = 'reboot' in data_points %}
 {% set show_backups = 'backups' in data_points %}
 {# The sum of what the plugins reported, linked to the page of the one that reported the most. #}
 {% macro count(reports, points, what, look='', none_look='', label='') %}
@@ -50,6 +51,16 @@
 {%- if n.known %}{% set m = manifests[n.top] %}{% set hint = n.sum ~ ' ' ~ what ~ ', from ' ~ n.names | join(', ') ~ '.' %}
 {%- if m.sidebar and principal.can_read(m.id) %}<a class="count {{ look if n.sum else none_look }}" href="/plugins/{{ m.id }}" title="{{ hint }}">{{ n.sum }}</a>
 {%- else %}<span class="{{ look if n.sum else none_look }}" title="{{ hint }}">{{ n.sum }}</span>{% endif %}
+{%- else %}<span class="muted" title="No plugin reported this for the host.">-</span>{% endif %}</td>
+{% endmacro %}
+{% macro reboot_mark(reports) %}
+{% set n = namespace(known=false, names=[]) %}
+{% for point, plugin_id, value, used in reports if used and point == 'reboot' %}
+{% set n.known = true %}{% if value %}{% set n.names = n.names + [manifests[plugin_id].long_name] %}{% endif %}
+{% endfor %}
+<td class="mark" data-sort="{{ 1 if n.names else 0 if n.known else -1 }}">
+{%- if n.names %}{% set hint = 'A reboot is pending, says ' ~ n.names | join(', ') ~ '.' %}<span class="dot warning" role="img" title="{{ hint }}" aria-label="{{ hint }}"></span>
+{%- elif n.known %}<span class="muted" title="No reboot is pending.">no</span>
 {%- else %}<span class="muted" title="No plugin reported this for the host.">-</span>{% endif %}</td>
 {% endmacro %}
 <div class="page-head">
@@ -82,28 +93,32 @@
     <span class="muted" data-count role="status"></span><button type="button" class="link" data-clear hidden>Clear selection</button>
   </form>
   {% endif %}
-  <div class="table-wrap">{{ table_head('hosts', ['Name']
+  <div class="table-wrap">{{ table_head('hosts', [['Status', 'mark', 'The worst of ping, login, host key, a pending reboot, and security updates that are Critical or High'], 'Name']
       + ([['Patches', 'mark', 'Updates available to install']] if show_patches else [])
       + ([['Crit', 'mark', 'Security updates available that are Critical: CVSS 9 or more']] if show_crit else [])
       + ([['High', 'mark', 'Security updates available that are High: CVSS 7 to 8.9']] if show_high else [])
+      + ([['Reboot', 'mark', 'Whether the host has to restart to finish an update']] if show_reboot else [])
       + ([['Backups', 'mark', 'Backups that run on a schedule. Yellow: the host has none']] if show_backups else [])
       + [['Ping', 'mark'], ['Login', 'mark', 'Yellow: it works, but without sudo or administrator rights'],
       ['Host key', 'mark'],
-      'Uptime', 'OS', 'Address', 'Tags', 'Plugins', 'Source'] + ([''] if writer else []), ticks=select, sort='+Name', star=true) }}
+      'Uptime', 'OS', 'Address', 'Tags', 'Plugins', 'Source'] + ([''] if writer else []), hidden=['Ping', 'Login', 'Host key'], ticks=select, sort='+Name', star=true) }}
     <tbody>
     {% for t in hosts %}
       <tr{% if t.id in favorites %} data-favorite{% endif %}>
         <td class="star">{{ star(t.id, t.id in favorites) }}</td>
         {% if select %}<td class="tick">{% if is_own(t.id) %}<input type="checkbox" form="host-tags" name="host" value="{{ t.id }}" data-key="{{ t.id }}" autocomplete="off" aria-label="Select {{ t.name }}">
           {%- else %}<input type="checkbox" disabled aria-label="Select {{ t.name }}" title="It comes from {{ t.source }}: change its tags there.">{% endif %}</td>{% endif %}
-        <td data-phone="name">{% if writer and is_own(t.id) %}<a href="/hosts/{{ t.id }}/edit">{{ t.name }}</a>{% else %}{{ t.name }}{% endif %}
+        {% set status = overall(t) %}
+        <td class="mark" data-phone="status" data-sort="{{ status.rank }}"><span class="dot {{ status.level.value }}" role="img" title="{{ status.text }}" aria-label="{{ status.text }}"></span></td>
+        <td data-phone="name"><a href="/hosts/{{ t.id }}/{{ 'edit' if writer and is_own(t.id) else 'details' }}">{{ t.name }}</a>
           {%- if needs_credentials(t) %}<br>{% if writer %}<a href="/hosts/{{ t.id }}/bootstrap"><small>create its account</small></a>{% else %}<small class="muted">no account yet</small>{% endif %}{% endif %}</td>
-        {% if show_patches or show_crit or show_high or show_backups %}{% set reports = data(t) %}{% endif %}
+        {% if show_patches or show_crit or show_high or show_reboot or show_backups %}{% set reports = data(t) %}{% endif %}
         {% if show_patches %}{{ count(reports, ['updates'], 'updates available', label='Patches') }}{% endif %}
         {% if show_crit %}{{ count(reports, ['security.critical'], 'security updates are Critical', 'warn', label='Crit') }}{% endif %}
         {% if show_high %}{{ count(reports, ['security.high'], 'security updates are High', 'warn', label='High') }}{% endif %}
+        {% if show_reboot %}{{ reboot_mark(reports) }}{% endif %}
         {% if show_backups %}{{ count(reports, ['backups'], 'scheduled backups', none_look='warn') }}{% endif %}
-        <td class="mark" data-phone="ping">{{ ping_mark(ping_status(t)) }}</td>
+        <td class="mark">{{ ping_mark(ping_status(t)) }}</td>
         <td class="mark">{{ login_mark(access_status(t), sudo_status(t)) }}</td>
         <td class="mark">{% if t.connection.transport == 'ssh' %}<a href="/hosts/{{ t.id }}/host-keys">
           {%- if t.connection.verify_host_key %}{{ last_known(host_key_status(t)) }}{% else %}<span class="muted" title="Host key checking is off for this host.">off</span>{% endif %}</a>
@@ -118,7 +133,8 @@
           {%- else %}<span title="{{ m.long_name }}">{{ plugin_icon(m, true) }}</span>{% endif %}
           {%- else %}-{% endfor %}</span></td>
         <td>{{ t.source }}</td>
-        {% if writer %}<td class="row-actions">{% if can_test(t) %}<form method="post" action="/hosts/{{ t.id }}/test-access">
+        {% if writer %}<td class="row-actions">{{ icon_link('info', 'Details of ' ~ t.name, '/hosts/' ~ t.id ~ '/details') }}
+          {% if can_test(t) %}<form method="post" action="/hosts/{{ t.id }}/test-access">
           <input type="hidden" name="csrf" value="{{ csrf }}">
           {{ icon_button('refresh', 'Refresh ' ~ t.name) }}</form>{% endif %}
           {% if can_reboot(t) %}{{ icon_link('restart', 'Reboot ' ~ t.name, '/hosts/' ~ t.id ~ '/reboot') }}{% endif %}</td>{% endif %}

@@ -687,7 +687,8 @@
       const form = typeSelect.form;
       const sync = () => {
         for (const set of form.querySelectorAll("[data-os-type]")) {
-          set.hidden = set.disabled = set.dataset.osType !== typeSelect.value;
+          set.hidden = set.dataset.osType !== typeSelect.value;
+          set.querySelector("fieldset").disabled = set.hidden; // its fields are not sent then
           const chosen = (name) => form.elements[`${set.dataset.osType}.${name}`]?.value;
           // Majakka makes the credentials itself: don't ask for them.
           const later = chosen("credentials") === "later";
@@ -788,8 +789,8 @@
           box.checked = byType || byTag || byHand;
           chosen.disabled = !byHand;
           if (!note) continue;
-          if (byType) note.textContent = "✓ selected by the OS type";
-          else if (byTag) note.textContent = `✓ selected by the tag ${tag}`;
+          if (byType) note.textContent = "✓ by OS type";
+          else if (byTag) note.textContent = `✓ by tag ${tag}`;
           else note.innerHTML = text;
         }
       };

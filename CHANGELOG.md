@@ -10,6 +10,25 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.4.9] - 2026-12-29
+
+- **[core]** Hosts: a **Status** column before the name, with one dot for all that Majakka knows about the host. It is red if the
+  host does not answer a ping, its login or host key is refused, or it has security updates that are Critical; yellow if it has
+  some that are High, a reboot is pending, no host key is trusted yet, or the account has no administrator rights; and else green.
+  The tooltip says why. **Ping**, **Login** and **Host key** are hidden at first: turn them on with the button of the columns.
+- **[core]** Hosts: a **Reboot** column, for hosts with a plugin that knows whether they have to restart.
+- **[core]** A **Host details** drawer, for all users: what is known about a host, what it contains and is contained in, and for
+  each plugin that uses it, its panels and settings for that host, with one Save. It opens from the row of a host, and from
+  the plugins. It replaces the pages that plugins had for each host, also those that users customized. Old links lead to it.
+- **[core]** The drawer of a host's settings: every group can be folded.
+- **[core]** Plugin API 9.4: `host_href()` opens the Host details drawer, `DrawerSpec(host_settings=True)` puts the settings that a
+  plugin has for a host in it, panels with `per_host=True` are there too, and `DataPoint.REBOOT` says that a host has to
+  restart.
+- **[modular:apt]** The packages of a host are in its details, and Hosts shows which hosts need a restart.
+- **[modular:msft_wu]** The same for its updates.
+- **[modular:docker]** The settings of a host are in its details, in place of a page and a drawer of their own.
+- **[modular:restic]** The same, with the schedule, snapshots and issues of the host.
+
 ## [0.4.8] - 2026-12-29
 
 - **[core]** Hosts: a button in each row reboots the host. It opens the **Host reboot** drawer, which shows the linked items that

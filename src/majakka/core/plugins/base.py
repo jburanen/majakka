@@ -50,7 +50,7 @@ if TYPE_CHECKING:
 # Bump the major number on any breaking change to the plugin-facing API
 # (this package except manager.py, core/models.py, and PluginContext),
 # and the minor number when something is added.
-PLUGIN_API_VERSION = "9.3"
+PLUGIN_API_VERSION = "9.4"
 _WEB = r"^https?://[^\s/]+(/\S*)?$"
 
 
@@ -114,7 +114,7 @@ class PluginManifest(BaseModel):
     panels: list[PanelSpec] = Field(default_factory=list)
     # Numbers for the title bar of pages, see WidgetSpec; leave empty for none.
     widgets: list[WidgetSpec] = Field(default_factory=list)
-    # More pages of the plugin, next to the one in the sidebar and those of its hosts.
+    # More pages of the plugin, next to the one in the sidebar.
     pages: list[PageSpec] = Field(default_factory=list)
     # Forms that slide in over a page, to add or edit one thing (since 9.1). See DrawerSpec.
     drawers: list[DrawerSpec] = Field(default_factory=list)
@@ -122,8 +122,8 @@ class PluginManifest(BaseModel):
     actions: list[ActionSpec] = Field(default_factory=list)
     # True: the plugin gets an entry in the sidebar, for a page with its panels.
     sidebar: bool = False
-    # Whether users can customize that page, and those of its hosts, as they can always do with
-    # their dashboard: move, resize, remove and add panels.
+    # Whether users can customize that page, as they can always do with their dashboard: move,
+    # resize, remove and add panels.
     customizable: bool = True
     # OS types this plugin adds, next to Linux and Windows. With uses_hosts, the plugin uses
     # every host that has one of these.
@@ -195,6 +195,11 @@ class PluginManifest(BaseModel):
             raise ValueError("drawer ids must be unique within a plugin")
         if any(d.page and d.page not in pages for d in self.drawers):
             raise ValueError("a drawer's page must be one of the plugin's pages")
+        if settings := [d for d in self.drawers if d.host_settings]:
+            if len(settings) > 1:
+                raise ValueError("a plugin has one drawer with host_settings")
+            if not self.uses_hosts:
+                raise ValueError("a drawer with host_settings needs uses_hosts")
         if self.drawers and not self.sidebar:
             raise ValueError("drawers need sidebar")
         if not self.sidebar and any(not p.dashboard for p in self.panels):
@@ -450,8 +455,8 @@ class Plugin:
         return await self.widget_value(widget_id)
 
     async def host_link(self, widget_id: str, host_id: str) -> WidgetLink:
-        """Where a widget with WidgetSpec.host_link goes on the page of this host. Called each time
-        the page loads: return quickly, from what the plugin has. Since plugin API 8.9."""
+        """Where a widget with WidgetSpec.host_link goes in the Host details drawer. Called each
+        time that opens: return quickly, from what the plugin has. Since plugin API 8.9."""
         raise NotImplementedError
 
     async def panel_view(self, panel_id: str, view: dict[str, str]) -> PanelContent:

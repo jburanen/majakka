@@ -38,11 +38,18 @@ class DrawerSpec(_Strict):
     # With "add", the button is in the theme colour with its text. Another icon is shown alone.
     icon: ButtonIcon = "add"
     page: Id | None = None
+    # Since plugin API 9.4: the settings that the plugin has for one host. They are in the Host
+    # details drawer, below the panels with PanelSpec.per_host, and not in a drawer of their own.
+    # drawer_view() gets the id of the host as ``view["host"]``. Only ``columns`` and ``save`` of
+    # its contents are used. A plugin has one of these at most.
+    host_settings: bool = False
 
     @model_validator(mode="after")
     def _button_for_page(self) -> DrawerSpec:
         if self.page and not self.button:
             raise ValueError("page says where the button of a drawer is: give it one")
+        if self.host_settings and self.button:
+            raise ValueError("host_settings are in the Host details drawer: they have no button")
         return self
 
 
@@ -126,6 +133,10 @@ class DrawerContent(_Strict):
     # At the right end, such as "Delete zone". Sends its own params only.
     delete: Button | None = None
 
+    # With DrawerSpec.host_settings: the user has to confirm what is shown, such as what the plugin
+    # found by itself. Save then sends it also if nothing was changed, if its group is open.
+    confirm: bool = False
+
     @property
     def parts(self) -> list[DrawerPart]:
         return [p for column in self.columns for g in column for p in g.parts]
@@ -171,6 +182,13 @@ def reboot_href(plugin_id: str, host_id: str, page: str = "") -> str:
     (since plugin API 9.3). ``Button.reboot`` is a button for it."""
     path = f"/hosts/{quote(host_id, safe='')}/reboot?{urlencode({'plugin': plugin_id})}"
     return _over(page or f"/plugins/{plugin_id}", path)
+
+
+def host_href(plugin_id: str, host_id: str) -> str:
+    """The address of core's drawer with the details of a host that the plugin uses, for Cell.href
+    (since plugin API 9.4). It opens over the page where the link is, with the groups of this
+    plugin open: its panels with PanelSpec.per_host, and its DrawerSpec.host_settings."""
+    return f"/hosts/{quote(host_id, safe='')}/details?{urlencode({'plugin': plugin_id})}"
 
 
 def _over(page: str, drawer: str) -> str:

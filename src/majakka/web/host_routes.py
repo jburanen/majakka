@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from typing import Annotated, Any
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
@@ -254,12 +255,13 @@ async def change_tags(request: Request, _: Writer) -> Response:
 
 
 @router.get("/hosts/named/{name:path}")
-async def host_by_name(request: Request, name: str, who: Reader) -> RedirectResponse:
-    """To the page of a host, for plugins: ctx.host_of() gives them only its name."""
-    inventory = _rt(request).inventory
-    host = next((h for h in inventory.all() if h.name == name and inventory.is_own(h.id)), None)
-    may = host is not None and who.role is not None and who.role >= Role.OPERATOR
-    return RedirectResponse(f"/hosts/{host.id}/edit" if host and may else "/hosts", 303)
+async def host_by_name(request: Request, name: str, _: Reader) -> RedirectResponse:
+    """To the details of a host, for plugins: ctx.host_of() gives them only its name."""
+    host = next((h for h in _rt(request).inventory.all() if h.name == name), None)
+    if host is None and wanted(request):
+        raise HTTPException(404, "host not found")
+    where = f"/hosts/{quote(host.id, safe='')}/details" if host else "/hosts"
+    return RedirectResponse(where, 303)
 
 
 @router.get("/hosts/{host_id}/edit", response_class=HTMLResponse)

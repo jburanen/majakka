@@ -1,4 +1,5 @@
-{# The drawer to add or edit a host: see _drawer_parts.html. #}
+{# The drawer to add or edit a host: see _drawer_parts.html. Every group can be folded. What plugins keep
+   for a host is not here, but in host_details.html. #}
 {% from "_drawer_parts.html" import head, cancel with context %}
 {% from "_icons.html" import icon %}
 {% from "_macros.html" import errors as error_list %}
@@ -38,8 +39,8 @@
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <div class="drawer-cols">
     <div>
-      <fieldset>
-      <legend>Host</legend>
+      <details class="group" open>
+      <summary>Host</summary>
       <p class="help hint">What Majakka calls this host, where it reaches it, the OS type, which decides the settings under Login, and whether Majakka pings it to show that it is up.</p>
       <div class="fields">
       <div class="field"><label for="f-name">Name <span class="req">*</span></label>
@@ -61,9 +62,9 @@
         <p class="help" id="h-ping">{% if brand.ping_interval %}{{ every[brand.ping_interval] | capitalize }}, as set in{% else %}Pinging is disabled for all hosts in{% endif %}
           {% if principal.can_administer() %}<a href="/settings/general">Settings &rsaquo; General</a>{% else %}Settings &rsaquo; General{% endif %}.</p></div>
       </div>
-      </fieldset>
-      <fieldset>
-      <legend>Metadata</legend>
+      </details>
+      <details class="group" open>
+      <summary>Metadata</summary>
       <p class="help hint">To find and sort hosts. Plugins can claim hosts by their tags.</p>
       {% set place = read_location(v.location) %}
       <div class="fields">
@@ -84,13 +85,14 @@
       {# A small map of the location, if Majakka can place it: drawn by map.js. #}
       <div class="location-map" data-location-map></div>
       </div>
-      </fieldset>
+      </details>
     </div>
     <div>
     {# How Majakka signs in, with the settings of the OS type. #}
     {% for k in os_types.values() if k.fields %}
-    <fieldset data-os-type="{{ k.id }}">
-      <legend>{{ k.label }} settings</legend>
+    <details class="group" open data-os-type="{{ k.id }}">
+      <summary>{{ k.label }} settings</summary>
+      <fieldset class="bare">
       {% if can_bootstrap and k.id == host.os_type %}<p><a class="button secondary" href="/hosts/{{ host.id }}/bootstrap">{{ 'Set up' if host.connection.transport == 'winrm' else 'Create' }} service account</a></p>{% endif %}
       {% if k.description %}<p class="help hint">{{ k.description }}</p>{% endif %}
       {% if k.service_account and needs_credentials %}
@@ -112,10 +114,11 @@
           <p class="help">Domain accounts that other hosts use. The password is saved already.</p></div>
         {% endif %}
         {% for f in k.fields %}{{ type_field(k, f) }}{% endfor %}</div>
-    </fieldset>
+      </fieldset>
+    </details>
     {% endfor %}
-      <fieldset>
-      <legend>Maintenance window</legend>
+      <details class="group" open>
+      <summary>Maintenance window</summary>
       <p class="help hint">When the plugins may restart this host. Without a window, they may at any time, if whoever starts a job allows it.</p>
       <div class="fields">
       <div class="field wide"><span class="label" id="l-window">Restarts</span>
@@ -145,29 +148,29 @@
         </div>
         <p class="help" id="h-window-for"><strong>Only restarts</strong>: jobs run at any time, but outside the window they leave the host running and say that a restart is required. <strong>All jobs</strong>: outside the window, no job changes this host. Those that only read, such as a check for updates, always run.</p></div>
       </div>
-      </fieldset>
+      </details>
     </div>
     <div>
     {% if users %}
-      <fieldset>
-      <legend>Plugins that may use this host</legend>
+      <details class="group" open>
+      <summary>Plugins that may use this host</summary>
       <p class="help hint">Tick them one by one. Those that claim the host by its tags or OS type are ticked already.</p>
         {# majakka.js ticks those that claim the host by its tags or OS type, and says so. #}
         <div class="pick-list" id="plugin-list">
           {% for id, (name, tag, types) in users.items() %}
           <label data-claims="{{ tag }}" data-claims-types="{{ types | join(' ') }}"><input type="checkbox" name="plugins" value="{{ id }}" {% if id in v.plugins %}checked{% endif %}><span>{{ name }}</span>
-            {% if tag or types %}<small class="muted">claims hosts with the {% if types %}OS type {% for t in types %}{{ os_types[t].label if t in os_types else t }}{{ ', ' if not loop.last }}{% endfor %}{% endif %}{% if tag and types %} or the {% endif %}{% if tag %}tag <code>{{ tag }}</code>{% endif %}</small>{% endif %}</label>
+            {% if tag or types %}<small class="muted">by {% if types %}OS type {% for t in types %}{{ os_types[t].label if t in os_types else t }}{{ ', ' if not loop.last }}{% endfor %}{% endif %}{% if tag and types %} or {% endif %}{% if tag %}tag <code>{{ tag }}</code>{% endif %}</small>{% endif %}</label>
           {% endfor %}
         </div>
-      </fieldset>
+      </details>
     {% endif %}
     {% if host and host.connection.transport == 'ssh' %}
-      <fieldset id="host-key">
-      <legend>SSH host key</legend>
+      <details class="group" open id="host-key">
+      <summary>SSH host key</summary>
       {% for k in host_keys %}<p class="detail">{{ k.algorithm }} <code>{{ k.fingerprint }}</code></p>
       {% else %}<p class="muted">No key is trusted for this host yet.</p>{% endfor %}
       <p><a class="button secondary" href="/hosts/{{ host.id }}/host-keys">Manage host key</a></p>
-      </fieldset>
+      </details>
     {% endif %}
     {% if host %}
       <details class="group" id="linked"><summary>Linked items</summary>

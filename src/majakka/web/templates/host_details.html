@@ -1,0 +1,79 @@
+{# The Host details drawer: see host_details_routes.py. The design standard for all about one host, for core and
+   plugins. What Majakka itself keeps for a host is changed in host.html, not here. #}
+{% from "_drawer_groups.html" import parts with context %}
+{% from "_drawer_parts.html" import head, cancel with context %}
+{% from "_icons.html" import icon, os_logo_svg, plugin_shape with context %}
+{% from "_link_icon.html" import link_icon %}
+{% macro fact(label) %}<div class="fact"><span>{{ label }}</span><span>{{ caller() }}</span></div>{% endmacro %}
+{% macro access(s) %}{% if s.state.value == 'refused' %}<span class="status critical">{{ icon('x') }}{{ s.message }}</span>{% elif s.state.value == 'working' %}<span class="status ok">{{ icon('check') }}{{ s.message }}</span>{% else %}<span class="muted">{{ s.message }}</span>{% endif %}{% endmacro %}
+{% macro item(k) %}{% if k.item.href %}<a href="{{ k.item.href }}">{{ k.item.name }}</a>{% else %}{{ k.item.name }}{% endif %}{% endmacro %}
+{% macro host_link(h) %}<a href="/hosts/{{ h.id | urlencode }}/details">{{ h.name }}</a>{% endmacro %}
+{% call head('host-details', 3, 'Host', host.name, host.connection.address) %}{{ os_logo_svg(os_logo) if os_logo else icon('server') }}{% endcall %}
+<div class="drawer-body">
+<div class="drawer-cols host-details">
+<div>
+  <details class="group" open><summary>Host</summary>
+    {% call fact('Status') %}
+    {%- if status.reasons %}<ul class="host-reasons">{% for r in status.reasons %}<li>{{ r }}</li>{% endfor %}</ul>{% else %}{{ status.text }}{% endif %}
+    {%- endcall %}
+    {% call fact('Address') %}<code>{{ host.connection.address }}{% if host.connection.port %}:{{ host.connection.port }}{% endif %}</code>{% endcall %}
+    {% call fact('OS') %}{{ os }}{% endcall %}
+    {% if uptime %}{% call fact('Uptime') %}<span title="Running since {{ uptime.since | utc }}. Read {{ uptime.checked_at | utc }}." data-local-title>{{ uptime.seconds | duration }}</span>{% endcall %}{% endif %}
+    {% call fact('Ping') %}
+    {%- if not ping %}<span class="muted">Off</span>
+    {%- elif ping.state.value == 'up' %}<span class="status ok">{{ icon('check') }}Answers{% if ping.latency_ms is not none %} in {{ ping.latency_ms }} ms{% endif %}</span>
+    {%- elif ping.state.value == 'down' %}<span class="status critical">{{ icon('x') }}{{ ping.message or 'No reply' }}</span>
+    {%- else %}<span class="muted">{{ ping.message or 'No result yet' }}</span>{% endif %}
+    {%- endcall %}
+    {% if login.state.value != 'not_applicable' %}{% call fact('Login') %}{{ access(login) }}{% endcall %}{% endif %}
+    {% if host.connection.transport == 'ssh' and host.connection.verify_host_key %}{% call fact('Host key') %}{{ access(host_key) }}{% endcall %}{% endif %}
+    {% if host.tags or host.groups %}{% call fact('Tags') %}{{ (host.tags + host.groups) | join(', ') }}{% endcall %}{% endif %}
+    {% if host.location %}{% call fact('Location') %}{{ host.location }}{% endcall %}{% endif %}
+  </details>
+  <details class="group" open><summary>Contains</summary>
+    {% if contains %}
+    <p class="help hint">What runs on this host, as plugins last read it. It stops while the host restarts.</p>
+    <div class="table-wrap"><table><thead><tr><th>Name</th><th>Kind</th><th class="fixed">Running</th><th>Host</th></tr></thead>
+      <tbody>{% for k in contains %}<tr><td>{% if k.depth %}<span class="part-of" style="--depth: {{ k.depth }}">{{ icon('turn') }}</span>{% endif %}{{ item(k) }}</td>
+        <td title="From {{ plugin_names.get(k.plugin_id, k.plugin_id) }}">{{ k.item.kind }}</td><td class="fixed">{{ 'yes' if k.item.running else 'no' }}</td>
+        <td>{% if k.host %}{{ host_link(k.host) }}{% else %}<span class="muted">-</span>{% endif %}</td></tr>{% endfor %}</tbody>
+    </table></div>
+    {% else %}<p class="muted">No plugin knows of anything that runs on this host.</p>{% endif %}
+  </details>
+  <details class="group" open><summary>Contained in</summary>
+    {% if places %}
+    <div class="table-wrap"><table><thead><tr><th>Host</th><th>As</th><th>Kind</th></tr></thead>
+      <tbody>{% for place, k in places %}<tr><td>{{ host_link(place) }}</td><td>{{ item(k) }}</td>
+        <td title="From {{ plugin_names.get(k.plugin_id, k.plugin_id) }}">{{ k.item.kind }}</td></tr>{% endfor %}</tbody>
+    </table></div>
+    {% else %}<p class="muted">No plugin knows of a host that this one runs on.</p>{% endif %}
+  </details>
+</div>
+<div>
+  {% for p in parts_shown %}
+  <details class="group" data-source="{{ p.part.source }}"{% if p.part.source == asked or (not asked and loop.length == 1) %} open{% endif %}><summary>{{ plugin_shape(p.part.source, p.part.icon) }}{{ p.part.name }}</summary>
+    {% if p.links %}<p class="host-links">{% for l in p.links %}<a href="{{ l.url }}" target="_blank" rel="noopener noreferrer">{% if l.image %}{{ link_icon(l.image) }}{% endif %}{{ l.name }}{{ icon('open') }}</a>{% endfor %}</p>{% endif %}
+    {% for a in p.part.panels %}
+    <section class="panel" data-panel="{{ a.key }}" data-title="" data-usual-title="{{ a.spec.title }}" data-min-width="0" data-refresh="{{ a.spec.refresh_seconds or '' }}"
+             data-settings="{{ {'host': host.id} | tojson | forceescape }}" data-shares="{{ a.spec.shares | join(' ') }}" aria-label="{{ a.spec.title }}">
+      <header class="panel-head"><div class="panel-title"><h2>{{ a.spec.title }}</h2></div></header>
+      <div class="panel-body"><p class="muted">Loading...</p></div>
+    </section>
+    {% endfor %}
+    {% if p.settings %}
+    {% set d = p.part.settings %}{% set save = p.settings.save %}
+    <form data-each{% if p.settings.confirm %} data-confirm-shown{% endif %} data-plugin="{{ p.part.source }}" data-name="{{ p.part.name }}"{% if save %} data-post="/drawers/{{ d.key }}/actions/{{ save.action }}" data-params="{{ save.params | tojson | forceescape }}"{% endif %} novalidate>
+      <div class="drawer-cols">{% for column in p.settings.columns %}<div>{% for g in column %}
+        <details class="group"{% if g.open or not g.collapsible %} open{% endif %}><summary>{{ g.title }}</summary>{{ parts(g) }}</details>
+      {% endfor %}</div>{% endfor %}</div>
+      <button type="submit" hidden></button>
+    </form>
+    {% elif p.problem %}<p class="help">{{ p.problem }}</p>{% endif %}
+  </details>
+  {% else %}<p class="muted">No plugin has more about this host.</p>{% endfor %}
+</div>
+</div>
+</div>
+<p class="drawer-said" data-said role="alert" hidden></p>
+<footer class="drawer-foot">{% if can_save %}<button type="button" data-save-each>Save</button>{% endif %}
+  {{ cancel('Cancel' if can_save else 'Close') }}</footer>

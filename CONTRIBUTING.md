@@ -67,6 +67,9 @@ See [docs/development.md](docs/development.md#dev-host-behind-a-jump-host) for t
 Plugins import only from `majakka.core.plugins` and `majakka.core.models`. See
 [docs/plugins.md](docs/plugins.md) and the [plugin template](examples/plugin-template/).
 
+Settings and details of one host go in the **Host details** drawer, never on a page or in a drawer of the plugin: see
+[Host details](docs/plugins.md#host-details).
+
 ## Files that need the maintainer's review
 
 [.github/CODEOWNERS](.github/CODEOWNERS) lists them: the Claude Code settings and hooks,
