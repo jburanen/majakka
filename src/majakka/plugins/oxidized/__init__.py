@@ -84,7 +84,7 @@ class OxidizedPlugin(Plugin):
         short_name="oxidized",
         long_name="Oxidized",
         icon=_ICON,
-        version="0.3.0",
+        version="0.3.1",
         description="The network devices that Oxidized backs up: when it first and last did, "
         "whether it worked, the versions of their configurations, and the list of nodes itself.",
         author="Majakka contributors",
@@ -92,7 +92,7 @@ class OxidizedPlugin(Plugin):
         source_url="https://github.com/jburanen/majakka/tree/main/src/majakka/plugins/oxidized",
         tier=PluginTier.CORE,
         api_version="9.1",
-        capabilities=[Capability.BACKUP, Capability.NETWORKING],
+        capabilities=[Capability.BACKUP],
         enriches=[DataPoint.BACKUPS],
         refresh=RefreshSpec(action="list"),
         sidebar=True,
