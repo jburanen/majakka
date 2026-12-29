@@ -38,7 +38,7 @@ from majakka.core.jobs import (
 )
 from majakka.core.links import MAX_LINKS, Link, LinkIcon, icon_tag, link_icon
 from majakka.core.logbook import ActivityLog, AuditLog
-from majakka.core.models import HealthStatus, Host
+from majakka.core.models import HealthStatus
 from majakka.core.os_types import check_value
 from majakka.core.plugins.actions import ActionSpec
 from majakka.core.plugins.drawers import DrawerContent, DrawerSpec
@@ -176,7 +176,8 @@ CORE_WIDGETS = (
 MAX_WIDGETS = 12
 # A link of the user's own in the title bar: an icon, a text, or both, that go to an address. Only
 # on the pages of plugins, each as often as the user likes, with what it shows kept in the layout
-# of that page as {"key": LINK_WIDGET_KEY, "url", "text", "icon"}.
+# of that page as {"key": LINK_WIDGET_KEY, "url", "text", "icon"}. A plugin can have
+# links of its own on its pages of hosts (WidgetSpec.host_link), which a layout keeps by their key.
 LINK_WIDGET = WidgetSpec(
     id="link",
     title="Link",
@@ -186,6 +187,7 @@ LINK_WIDGET = WidgetSpec(
 LINK_WIDGET_KEY = f"{CORE}/{LINK_WIDGET.id}"
 WidgetEntry = str | dict[str, str]  # the key of a widget, or a link widget with what it shows
 WIDGET_TIMEOUT = 5.0
+_WIDGET = "widget:"  # before the keys of widgets in LayoutRecord.removed
 # Its contents are in the layout, so it is drawn with the page, see _panel_shell.html.
 LINKS_PANEL = PanelSpec(
     id="links",
@@ -384,8 +386,9 @@ class AvailablePanel:
 
     @property
     def page(self) -> str | None:
-        """The page that it is on. None for one about a host: it is in the Host details drawer."""
-        if self.spec.per_host:
+        """The page that it is on. Those that a plugin has for each host count as one. None for
+        one in the Host details drawer."""
+        if self.spec.in_details:
             return None
         if self.source == CORE:
             return (
@@ -397,7 +400,7 @@ class AvailablePanel:
             )
         if self.spec.page:
             return f"{self.source}/pages/{self.spec.page}"
-        return self.source
+        return f"{self.source}/hosts" if self.spec.per_host else self.source
 
 
 @dataclass(frozen=True)
@@ -409,17 +412,6 @@ class AvailableDrawer:
     @property
     def key(self) -> str:
         return f"{self.source}/{self.spec.id}"
-
-
-@dataclass(frozen=True)
-class HostPart:
-    """What a plugin has in the Host details drawer, for one user."""
-
-    source: str  # plugin id
-    name: str
-    icon: str
-    panels: list[AvailablePanel]
-    settings: AvailableDrawer | None  # DrawerSpec.host_settings, if the user may change them
 
 
 @dataclass(frozen=True)
@@ -484,7 +476,7 @@ def _checked(fields: list[InputField], given: dict[str, str]) -> dict[str, str]:
 
 
 def is_plugin_page(page: str) -> bool:
-    """A page of a plugin: its main page, or one of its own."""
+    """A page of a plugin: its main page, one of its own, or that of a host."""
     return page not in (DASHBOARD, HOSTS, JOBS)
 
 
@@ -626,18 +618,15 @@ class DashboardService:
             and page == (f"{d.source}/pages/{d.spec.page}" if d.spec.page else d.source)
         ]
 
-    def host_parts(self, principal: Principal, host: Host) -> list[HostPart]:
-        """What the plugins that use the host have for this user in the Host details drawer."""
-        panels, drawers = self.panels(principal).values(), self.drawers(principal).values()
-        found = []
-        for plugin_id in self._host_use.plugins_for(host):
-            m = self._plugins.plugins[plugin_id].instance.manifest
-            own = [p for p in panels if p.source == plugin_id and p.spec.per_host]
-            settings = [d for d in drawers if d.source == plugin_id and d.spec.host_settings]
-            if own or settings:
-                form = settings[0] if settings else None
-                found.append(HostPart(plugin_id, m.long_name, m.icon, own, form))
-        return sorted(found, key=lambda p: p.name.lower())
+    def host_details(
+        self, principal: Principal, plugin_id: str
+    ) -> tuple[list[AvailablePanel], AvailableDrawer | None]:
+        """What the plugin has for this user in the Host details drawer: its panels, and its
+        settings for a host, if the user may change them."""
+        panels = [p for p in self.panels(principal).values() if p.source == plugin_id]
+        drawers = [d for d in self.drawers(principal).values() if d.source == plugin_id]
+        settings = next((d for d in drawers if d.spec.host_settings), None)
+        return [p for p in panels if p.spec.in_details], settings
 
     async def drawer(self, drawer: AvailableDrawer, view: dict[str, str]) -> DrawerContent:
         """Raises NotThere with a message for the user, or PanelError."""
@@ -655,9 +644,6 @@ class DashboardService:
         for b in content.buttons():
             if b.action not in drawer.spec.actions:
                 raise PanelError(f"action {b.action!r} is not in DrawerSpec.actions")
-        if drawer.spec.host_settings:
-            if content.more or content.delete or any(p.type == "switch" for p in content.parts):
-                raise PanelError("host_settings have a save, but no switch or other buttons")
         return content
 
     async def run_drawer(
@@ -767,7 +753,8 @@ class DashboardService:
                     AvailableWidget(plugin_id, m.long_name, w, m.icon)
                     for w in m.widgets
                     # A widget about one of its pages only there, where it knows what about.
-                    if (w.page is None or page == f"{plugin_id}/pages/{w.page}") and not w.host_link
+                    if (w.page is None or page == f"{plugin_id}/pages/{w.page}")
+                    and (not w.host_link or page == f"{plugin_id}/hosts")
                 ]
         return {w.key: w for w in found}
 
@@ -782,7 +769,9 @@ class DashboardService:
             for k, w in available.items()
             if w.spec.usual
             and (
-                page == w.source
+                page == f"{w.source}/hosts"
+                if w.spec.host_link
+                else page == w.source
                 if w.spec.page is None
                 else page == f"{w.source}/pages/{w.spec.page}"
             )
@@ -790,20 +779,26 @@ class DashboardService:
         # The main page of a plugin: its own, and how its jobs went (see widget_value()).
         return own + jobs if page in self._plugins.plugins else own
 
-    async def host_links(self, plugin_id: str, host: str) -> list[Link]:
-        """The links of the plugin about this host: its widgets with WidgetSpec.host_link."""
-        plugin = self._plugins.plugins[plugin_id].instance
-        found = []
-        for spec in plugin.manifest.widgets:
-            if not spec.host_link:
-                continue
-            try:
-                async with asyncio.timeout(WIDGET_TIMEOUT):
-                    got = await plugin.host_link(spec.id, host)
-                found.append(Link(url=got.href, text=got.text, icon=got.icon))
-            except Exception as exc:  # noqa: BLE001 - a plugin must not break the drawer
-                log.error("widget.failed", widget=f"{plugin_id}/{spec.id}", error=repr(exc))
-        return found
+    async def with_host_links(
+        self, available: dict[str, AvailableWidget], host: str
+    ) -> dict[str, AvailableWidget]:
+        """The same widgets, those with WidgetSpec.host_link with their link for this host."""
+        return {
+            k: replace(w, link=await self._host_link(w, host)) if w.spec.host_link else w
+            for k, w in available.items()
+        }
+
+    async def _host_link(self, widget: AvailableWidget, host: str) -> Link | None:
+        """None if the plugin failed: the page then shows only the title of the widget."""
+        try:
+            async with asyncio.timeout(WIDGET_TIMEOUT):
+                got = await self._plugins.plugins[widget.source].instance.host_link(
+                    widget.spec.id, host
+                )
+            return Link(url=got.href, text=got.text, icon=got.icon)
+        except Exception as exc:  # noqa: BLE001 - a plugin must not break the page
+            log.error("widget.failed", widget=widget.key, error=repr(exc))
+            return None
 
     async def widgets(
         self,
@@ -819,6 +814,13 @@ class DashboardService:
         entries = saved.widgets if saved and saved.widgets is not None else None
         if entries is None:
             entries = list(self._usual_widgets(page, available))
+        elif saved is not None:  # links that the plugin got since then, unless they were removed
+            new = [
+                k
+                for k in self._usual_links(page, available)
+                if k not in entries and _WIDGET + k not in saved.removed
+            ]
+            entries = [*entries, *new][:MAX_WIDGETS]
         found = []
         for entry in entries:
             if isinstance(entry, str):
@@ -827,6 +829,9 @@ class DashboardService:
             elif LINK_WIDGET_KEY in available and (link := _widget_link(entry)):
                 found.append(replace(available[LINK_WIDGET_KEY], link=link))
         return found
+
+    def _usual_links(self, page: str, available: dict[str, AvailableWidget]) -> list[str]:
+        return [k for k in self._usual_widgets(page, available) if available[k].spec.host_link]
 
     async def widget_value(
         self,
@@ -1136,6 +1141,11 @@ class DashboardService:
         panels = [*(p.model_dump() for p in placements), *hidden][:MAX_PANELS]
         there = {p.panel for p in placements}
         removed = [p.panel for p in self._default(page, available) if p.panel not in there]
+        if widgets is None:
+            removed += [k for k in (saved.removed if saved else []) if k.startswith(_WIDGET)]
+        else:
+            links = self._usual_links(page, self.widgets_available(principal, page))
+            removed += [_WIDGET + k for k in links if k not in widgets]
         if widgets is None and saved is not None:
             widgets = saved.widgets
         elif widgets is not None and saved is not None and saved.widgets:

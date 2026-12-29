@@ -1,21 +1,19 @@
 """The Host details drawer, for Majakka's own pages and those of the plugins that use the host:
-what is known about it, and for each plugin its panels and settings for this one host. What Majakka
+what is known about it, and the settings that the plugin it is opened from has for it. What Majakka
 itself keeps about a host, such as its address and login, is not changed here but in host_routes."""
 
 from __future__ import annotations
 
 import asyncio
-from dataclasses import dataclass
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse, Response
 
 from majakka.core.auth.models import Principal, Role
-from majakka.core.dashboard import HostPart, NotThere, PanelError
+from majakka.core.dashboard import AvailableDrawer, NotThere, PanelError
 from majakka.core.host_keys import KeySource
 from majakka.core.impact import WAIT
-from majakka.core.links import Link
 from majakka.core.models import Host
 from majakka.core.plugins import DrawerContent
 from majakka.core.runtime import Runtime
@@ -30,33 +28,25 @@ def _rt(request: Request) -> Runtime:
     return request.app.state.runtime  # type: ignore[no-any-return]
 
 
-@dataclass(frozen=True)
-class Shown:
-    """The group of one plugin."""
-
-    part: HostPart
-    links: list[Link]
-    settings: DrawerContent | None
-    problem: str  # why there are no settings, if the plugin has some
-
-
-async def _shown(rt: Runtime, part: HostPart, host: Host) -> Shown:
-    links, settings, problem = await rt.dashboard.host_links(part.source, host.id), None, ""
-    if part.settings:
-        try:
-            settings = await rt.dashboard.drawer(part.settings, {"host": host.id})
-        except NotThere as exc:
-            problem = str(exc)
-        except PanelError as exc:
-            problem = f"The settings could not be loaded: {exc}"
-    return Shown(part, links, settings, problem)
+async def _settings(
+    rt: Runtime, drawer: AvailableDrawer | None, host: Host
+) -> tuple[DrawerContent | None, str]:
+    """The settings, or why they are not there."""
+    if drawer is None:
+        return None, ""
+    try:
+        return await rt.dashboard.drawer(drawer, {"host": host.id}), ""
+    except NotThere as exc:
+        return None, str(exc)
+    except PanelError as exc:
+        return None, f"The settings could not be loaded: {exc}"
 
 
 @router.get("/hosts/{host_id}/details", response_class=HTMLResponse)
 async def host_details(
     request: Request, host_id: str, principal: Reader, plugin: str = ""
 ) -> Response:
-    """``plugin``: whose page it was opened from, if any. Its group is the first, and open."""
+    """``plugin``: whose page it was opened from, if any. Only its settings are there."""
     rt = _rt(request)
     host = rt.inventory.get(host_id)
     if host is None:
@@ -72,21 +62,23 @@ async def host_details(
     elif not wanted(request):
         return over("/hosts", request)
 
-    parts = rt.dashboard.host_parts(principal, host)
-    parts.sort(key=lambda p: p.source != plugin)  # stable: the others stay sorted by name
-    contains, places, shown, keys = await asyncio.gather(
-        rt.impact.items(host),
+    panels, settings = rt.dashboard.host_details(principal, plugin) if plugin else ([], None)
+    (content, problem), contains, places, keys = await asyncio.gather(
+        _settings(rt, settings, host),
+        rt.impact.tree(host, principal.can_read),
         rt.impact.places_of(host, WAIT),
-        asyncio.gather(*(_shown(rt, p, host) for p in parts)),
         rt.host_keys.known(host),
     )
     trusted = keys[1] is not KeySource.NONE
     context: dict[str, Any] = {
         "host": host,
-        "asked": plugin,
-        "parts_shown": shown,
-        "can_save": any(s.settings and s.settings.save for s in shown),
-        "contains": [k for k in contains if principal.can_read(k.plugin_id)],
+        # None if the plugin has no settings for a host, or none that this user may change.
+        "plugin": rt.plugins.plugins[plugin].instance.manifest if panels or settings else None,
+        "panels": panels,
+        "settings": settings,
+        "content": content,
+        "problem": problem,
+        "contains": contains,
         "places": [(p, k) for p, k in places if principal.can_read(k.plugin_id)],
         "plugin_names": {i: f.manifest.long_name for i, f in rt.plugins.found.items()},
         "os_logo": rt.inventory.os_logo(host.id),

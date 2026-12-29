@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Iterable, Sequence
+from urllib.parse import quote
 
 from majakka.core.models import HealthStatus, Host, PendingUpdate, UpdateSeverity
 from majakka.core.plugins import (
@@ -26,7 +27,6 @@ from majakka.core.plugins import (
     Table,
     Text,
     chosen_keys,
-    host_href,
     utc_text,
 )
 
@@ -95,8 +95,8 @@ def labels(hosts: Iterable[Host]) -> dict[str, Host]:
 
 
 def _link(host: Host, logo: bool = False) -> Cell:
-    """To the details of the host."""
-    href = host_href("apt", host.id)
+    """To the page about the host."""
+    href = f"/plugins/apt/hosts/{quote(host.id, safe='')}"
     return Cell(text=host.name, href=href, os_logo=host.id if logo else "")
 
 

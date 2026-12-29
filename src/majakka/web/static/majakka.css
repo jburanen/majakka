@@ -925,6 +925,9 @@ th, td { text-align: left; padding: .4rem .4rem; }
 .part-of { margin-left: calc((var(--depth) - 1) * 1.25rem); color: var(--muted); }
 td:has(> .part-of) { white-space: nowrap; }
 .part-of .icon { width: 1rem; height: 1rem; margin-right: .3rem; vertical-align: -.15rem; }
+/* The same for names that may wrap: their next lines stay below the first, not below the arrow. */
+.tree-item { margin-left: calc(var(--depth) * 1.25rem); overflow-wrap: anywhere; }
+.tree-item > .icon { width: 1rem; height: 1rem; margin: 0 .25rem 0 -1.25rem; vertical-align: -.15rem; color: var(--muted); }
 /* Cell.below: the second line of a row, which may run on below the cells to its right. With two
    in a row, dashboard.js keeps them apart. */
 tr:has(.cell-below) > td { vertical-align: top; }
@@ -1146,8 +1149,8 @@ table.stored td.fit { width: 1%; white-space: nowrap; }
 
 /* ---- drawer: a form that slides in over the page. See _drawer_parts.html and drawer.js. ----
    Design standard: groups (fieldset) in up to three columns, which go below each other as it gets narrower, and a bar
-   at the bottom with Save on the left and Delete at the right end. Everything about one host, also what a plugin keeps
-   for it, is in the Host details drawer (host_details.html), in groups that fold: no other page or drawer for that. */
+   at the bottom with Save on the left and Delete at the right end. The settings that a plugin has for one host are in the
+   Host details drawer (host_details.html), in groups that fold: no other page or drawer for those. */
 .drawer { position: fixed; inset: 0 0 0 auto; z-index: 16; visibility: hidden; width: min(var(--drawer, 32rem), calc(100vw - var(--rail)));
   background: var(--panel); border-left: 1px solid var(--line); box-shadow: 0 0 1.5rem var(--shadow); transform: translateX(100%);
   transition: transform .2s ease-in, visibility 0s .2s; }
@@ -1176,17 +1179,16 @@ table.stored td.fit { width: 1%; white-space: nowrap; }
 .drawer-cols fieldset, .drawer-cols details.group { min-width: 0; margin: 0 0 1.1rem; }
 .drawer-cols fieldset.bare { margin: 0; padding: 0; border: 0; } /* only to turn off all fields of a group */
 .drawer-cols details.group > summary { font-weight: 600; }
-/* Host details: what is known on the left, and what plugins have on the right. A panel is a part of their group,
-   without a box of its own. A plugin's settings are groups in its group. */
-@container (min-width: 56rem) { .drawer-cols.host-details { grid-template-columns: minmax(18rem, 2fr) minmax(0, 5fr); } }
+/* Host details: what is known on the left, and the settings of the plugin on the right. A panel of the plugin is a part
+   of its group, without a box of its own. */
+@container (min-width: 60rem) { .drawer-cols.host-details:not(.one) { grid-template-columns: minmax(26rem, 2fr) minmax(0, 3fr); } }
+.host-details .fact .status { white-space: normal; }
 .host-details .panel { overflow: visible; margin: .75rem 0 0; border: 0; border-radius: 0; }
 .host-details .panel-head { padding: 0; }
 .host-details .panel-body { flex: none; max-height: 32rem; padding: .4rem 0 .8rem; }
 .host-details .drawer-cols { margin-top: 1rem; }
 .host-details .drawer-cols details.group:last-child { margin-bottom: .5rem; }
 .host-details summary .icon { width: 1.1rem; height: 1.1rem; margin: 0 .35rem 0 .2rem; vertical-align: text-bottom; }
-.host-details .host-links { display: flex; flex-wrap: wrap; gap: .25rem 1.25rem; margin: .6rem 0 0; }
-.host-details .host-links a { display: inline-flex; align-items: center; gap: .4rem; }
 .host-reasons { margin: 0; padding: 0; list-style: none; }
 /* A group with nothing for what the switch chose. */
 .drawer-cols :is(fieldset, details.group):has(> [data-shown-for]):not(:has(> div:not([hidden]))) { display: none; }

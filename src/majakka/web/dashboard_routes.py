@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import json
 from typing import Annotated, Any, cast
-from urllib.parse import parse_qsl, urlencode
+from urllib.parse import parse_qsl, quote, urlencode
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.datastructures import FormData
@@ -92,22 +92,26 @@ async def layout_context(
     principal: Principal,
     page: str,
     url: str,
+    host: str = "",
     query: dict[str, str] | None = None,
 ) -> dict[str, Any]:
-    """What _panels.html needs.
+    """What _panels.html needs. ``host``: the id of the host that the page is about.
     ``query``: what follows "?" in the address, if the panels are to get it."""
     service = _rt(request).dashboard
     widgets = service.widgets_available(principal, page)
+    if host:
+        widgets = await service.with_host_links(widgets, host)
     return {
         "available": service.available(principal, page),
         "layout": await service.layout(principal, page),
         "page_drawers": service.page_drawers(principal, page),
         "panel_page": page,
         "panel_page_url": f"{url}?{urlencode(query)}" if query else url,
+        "panel_host": host,
         "panel_query": urlencode(query or {}),
         # What the panels may change in the address, also if it is not there yet.
         "panel_address": list(query or {}),
-        "panel_view": query or {},
+        "panel_view": {"host": host} if host else query or {},
         "is_dashboard": page == DASHBOARD,
         "customizable": service.can_change(page),
         "on_dashboard": {p.panel for p in await service.layout(principal)},
@@ -135,9 +139,12 @@ def _address(page: str, form: FormData) -> str:
         asked = parse_qsl(str(form.get("query", "")))
         query = urlencode([(k, v) for k, v in asked if k == "range"])
         return "/jobs" + (f"?{query}" if query else "")
-    # Its main page has nothing after "?", but one of its own pages may be about something there.
-    query = urlencode(parse_qsl(str(form.get("query", "")))) if "/" in page else ""
-    return f"/plugins/{page}" + (f"?{query}" if query else "")
+    plugin, _, rest = page.partition("/")
+    if rest.startswith("pages/"):
+        query = urlencode(parse_qsl(str(form.get("query", ""))))
+        return f"/plugins/{page}" + (f"?{query}" if query else "")
+    host = str(form.get("host", ""))
+    return f"/plugins/{plugin}" + (f"/hosts/{quote(host, safe='')}" if rest and host else "")
 
 
 @router.get("/", response_class=HTMLResponse)
@@ -161,7 +168,7 @@ async def widget_value(request: Request, source: str, widget: str, principal: Re
     page = request.query_params.get("page", DASHBOARD)
     found = service.widgets_available(principal, page).get(f"{source}/{widget}")
     # A link widget is drawn with the page.
-    if found is None or found.spec == LINK_WIDGET:
+    if found is None or found.spec == LINK_WIDGET or found.spec.host_link:
         raise HTTPException(404, "widget not found")
     # The rest is what follows "?" in the address of the page, for a widget about it.
     view = {k: v for k, v in request.query_params.items() if k != "page"}

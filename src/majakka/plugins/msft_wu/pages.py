@@ -27,7 +27,6 @@ from majakka.core.plugins import (
     Table,
     Text,
     chosen_keys,
-    host_href,
     utc_text,
 )
 
@@ -82,8 +81,8 @@ def labels(hosts: Iterable[Host]) -> dict[str, Host]:
 
 
 def _link(host: Host, note: str = "", logo: bool = False) -> Cell:
-    """To the details of the host."""
-    href = host_href("msft_wu", host.id)
+    """To the page about the host."""
+    href = f"/plugins/msft_wu/hosts/{quote(host.id, safe='')}"
     return Cell(text=host.name, note=note, href=href, os_logo=host.id if logo else "")
 
 

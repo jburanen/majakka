@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from majakka.core.lookups import Addresses, Lookups, address
 from majakka.core.models import Host
@@ -21,7 +21,7 @@ WAIT, WAIT_LONG = 2, 10  # seconds for DNS: for a page, and for a job
 
 @dataclass(frozen=True)
 class Known:
-    """An item on a host, for its settings page."""
+    """An item on a host, for its settings and details."""
 
     plugin_id: str
     item: LinkedItem
@@ -70,6 +70,32 @@ class ImpactService:
                 found.append(Known(plugin_id, item, _host_of(item, hosts, ips), depth))
                 waiting += [(p, depth + 1) for p in reversed(parts.pop(item.id, []))]
         return found
+
+    async def tree(self, host: Host, can_read: Callable[[str], bool]) -> list[Known]:
+        """All that runs on the host, and on the hosts that run on it, each of those below the item
+        that it is. ``can_read``: whether to show the items of a plugin, and what is below them."""
+        contents: dict[str, list[Known]] = {}
+        level = [host]
+        while level:  # each host once: they can be on each other, if names mislead
+            found = await asyncio.gather(*(self.items(h) for h in level))
+            for h, items in zip(level, found, strict=True):
+                contents[h.id] = [k for k in items if can_read(k.plugin_id)]
+            below = {k.host.id: k.host for h in level for k in contents[h.id] if k.host}
+            level = [h for i, h in below.items() if i not in contents]
+
+        tree: list[Known] = []
+
+        def add(host_id: str, depth: int, on: bool) -> None:
+            for k in contents.pop(host_id, []):
+                # What was last read on a host that is off now does not run.
+                running = on and k.item.running
+                item = k.item.model_copy(update={"running": running})
+                tree.append(replace(k, item=item, depth=depth + k.depth))
+                if k.host:
+                    add(k.host.id, depth + k.depth + 1, running)
+
+        add(host.id, 0, True)
+        return tree
 
     async def host_of(self, item: LinkedItem) -> str:
         """The name of the host that an item is itself, or ""."""

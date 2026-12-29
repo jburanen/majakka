@@ -84,7 +84,7 @@ class ResticPlugin(Plugin):
         short_name="restic",
         long_name="Restic",
         icon=_ICON,
-        version="0.2.1",
+        version="0.2.2",
         author="Majakka contributors",
         capabilities=[Capability.BACKUP],
         homepage="https://restic.net",
@@ -113,8 +113,8 @@ class ResticPlugin(Plugin):
             ActionSpec(
                 short_name="backup",
                 name="Back up with restic",
-                description="Make a backup of the host now, as chosen in its details, and wait "
-                "until it is done.",
+                description="Make a backup of the host now, as chosen on its page, and wait until "
+                "it is done.",
                 uses_hosts=True,
                 workflow=True,
                 backs_up=True,
@@ -193,6 +193,7 @@ class ResticPlugin(Plugin):
                 id="docs",
                 title="Restic docs",
                 description="The documentation for the version of restic on this host.",
+                usual=True,
                 host_link=True,
             ),
         ],
@@ -235,7 +236,8 @@ class ResticPlugin(Plugin):
             PanelSpec(
                 id="setup",
                 title="Setup",
-                description="How the backups of one host are scheduled and where they go.",
+                description="How the backups of one host are scheduled and where they go, with the "
+                "settings.",
                 min_width=240,
                 width=3,
                 height=4,
@@ -346,7 +348,7 @@ class ResticPlugin(Plugin):
         if doing := self._working.get(host.id):
             return f"Wait: {doing}"
         if not self._used(host).how:
-            return "Choose in the details of the host how to make a backup"
+            return "Choose on the page of the host how to make a backup"
         return ""
 
     @asynccontextmanager
@@ -492,7 +494,7 @@ class ResticPlugin(Plugin):
         used = self._used(host)
         if not used.how:
             return ActionResult(
-                ok=False, message="Choose in the details of the host how to make a backup."
+                ok=False, message="Choose on the page of the host in Restic how to make a backup."
             )
         state = self._state(host)
         if used.how == "schedule" and state:

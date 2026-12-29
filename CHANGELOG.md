@@ -10,6 +10,25 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.4.11] - 2026-12-29
+
+- **[core]** Host details: **Contains** is a tree that goes on with the hosts that run on the host, such as the Docker projects and containers
+  in the virtual machines of a Proxmox VE host. What is on a host that is off counts as not running.
+
+## [0.4.10] - 2026-12-29
+
+- **[core]** Plugins have their pages for each host again, with the layouts that users made of them. An icon beside the
+  name of the host opens its **Host details**.
+- **[core]** Host details: only the facts about the host, what it is contained in and contains, and the settings of the plugin that it
+  was opened from. It no longer has the groups of other plugins, or their tables. From Hosts, it has no settings.
+- **[core]** Plugin API 9.5: panels with `per_host=True` are on the page of the host again, or with `in_details=True` in the drawer.
+  `DrawerSpec(host_settings=True)` can have all that a drawer can.
+- **[modular:apt]** The packages of a host are on its page again.
+- **[modular:msft_wu]** The same for its updates.
+- **[modular:restic]** The same for the schedule, setup, issues, sizes and snapshots. **Edit** in Setup opens the host details, with
+  the settings.
+- **[modular:docker]** The settings of a host stay in its details.
+
 ## [0.4.9] - 2026-12-29
 
 - **[core]** Hosts: a **Status** column before the name, with one dot for all that Majakka knows about the host. It is red if the

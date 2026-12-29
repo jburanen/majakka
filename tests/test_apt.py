@@ -172,7 +172,7 @@ def test_overview(client: TestClient, host: FakeHost) -> None:
     }
     assert _ring(_panel(client, "sizes")) == {"major": 1, "minor": 0, "patch": 1, "other": 0}
 
-    row = '<a href="/hosts/t1/details?plugin=apt">t1.example.lan</a></span></span></td>'
+    row = '<a href="/plugins/apt/hosts/t1">t1.example.lan</a></span></span></td>'
     page = _panel(client, "pending")
     assert 'data-filter="severity"' not in page and 'data-column="Installed"' in page
     assert 'title="Check t1.example.lan for updates. Last: 20' in page
@@ -217,8 +217,7 @@ def test_updates_by_host_and_os(
     assert "Not known" in _panel(client, "systems")
 
     def shown(**view: str) -> list[str]:
-        page = _panel(client, "pending", **view)
-        return re.findall(r'href="/hosts/([^"/]+)/details\?plugin=apt"', page)
+        return re.findall(r'href="/plugins/apt/hosts/([^"]+)"', _panel(client, "pending", **view))
 
     others = "!\nt1\nt2\nt3\nt4\nt5"  # those next to these
     assert shown(on="t3") == ["t3"] and shown(on=others) == [
@@ -315,7 +314,7 @@ def test_check_fills_every_panel(client: TestClient, host: FakeHost) -> None:
         "Upgrade openssl to 3.0.13-2",
         "Upgrade curl to 8.5.0-2",
     ]
-    assert '<a href="/hosts/t1/details?plugin=apt">t1.example.lan</a>' in page
+    assert '<a href="/plugins/apt/hosts/t1">t1.example.lan</a>' in page
     page = _panel(client, "host", host="t1")
     # Not the one that was removed. The one of another architecture has it in its name.
     assert _keys(page) == ["openssl", "curl", "libc6", "libc6:i386", "libcurl4"]
@@ -441,9 +440,13 @@ def test_page_of_a_host(client: TestClient, host: FakeHost) -> None:
     assert "<h2>By Package</h2>" in main
     offered = re.findall(r'data-add="apt/([^"]+)"', client.get("/").text)
     assert offered == ["types", "sizes", "hosts", "systems", "pending"]
-    page = client.get("/hosts/t1/details?plugin=apt", headers={"X-Majakka-Drawer": "1"}).text
-    assert re.findall(r'data-panel="([^"]+)"', page) == ["apt/host"]
-    assert 'Host <span class="name">t1.example.lan</span>' in page
+    page = client.get("/plugins/apt/hosts/t1").text
+    shown = page.split('id="dashboard"')[1]
+    assert re.findall(r'data-panel="([^"]+)"', shown) == ["apt/host"]
+    assert (
+        '<a href="/plugins/apt">Apt Packages</a>' in page
+        and 'Host <span class="name">t1.example.lan</span>' in page
+    )
 
 
 def test_security_only_and_what_was_applied(client: TestClient, host: FakeHost) -> None:

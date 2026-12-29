@@ -145,9 +145,10 @@ items are complete. Until then, changes are released as 0.4.x.
 - 💡 `core` Plugin marketplace / registry listing
 - 💡 `core` Topology: visualize the relationship of containers to projects to VMs to hypervisors, interfaces to switch ports, etc
 
+- 💡 `core` Linux: interfaces, dns, ntp, bash aliases, ssh keys, etc
 - 🚧 `core` Docker: add visibility of orphaned volumes and images no longer associated with any container, and of any crontab jobs related to docker.
 - 🚧 `core` Proxmox VE: revisit authentication options to resolve the 403 error when launching console without an active session already established, read in and display/edit the start at boot settings including a dependency-style visualization
-- 🚧 `core` Proxmox VE: This and all Virtualization plugins should define all guests as "candidate" hosts which become pickable in the add hosts drawer with pre-populated details as can be collected from the hypervisor plugin.
+- 🚧 `core` Proxmox VE: implement and text handling of PVE clusters and Ceph filesystems
 - 🚧 `core` Restic: add restore capability, or command building for manual pasting
 - 🚧 `core` Nginx UI: add host enrichment to linked items - need to have the nginxui plugin learn it's parent container (and host?)
 - 💡 `core` Prometheus: target health monitoring (and config?)
@@ -157,7 +158,6 @@ items are complete. Until then, changes are released as 0.4.x.
 - 💡 `modular` Active Directory: Users and Computers, Group Policy
 - 💡 `modular` `dnf` / `yum` patch provider (RHEL, Rocky, Alma, Fedora)
 - 💡 `modular` Authentik: internal user management, blueprints import, apps/providers/etc
-- 💡 `modular` Linux: interfaces, dns, ntp, bash aliases, ssh keys, etc
 - 💡 `modular` Check Point: interfaces, dns, ntp, etc
 - 💡 `modular` Windows: interfaces, dns, ntp, etc
 - 💡 `modular` Raspberry Pi: updates via apt, docker, raspberry pi connect status, version, headless or with display, interfaces, dns, ntp, etc

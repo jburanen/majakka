@@ -136,7 +136,7 @@ class MsftWuPlugin(Plugin):
         # A window in perspective with two round arrows, like the icon of Windows Update.
         icon='<path d="M3.5 6.5L20.5 3.5v17L3.5 17.5z"/><path d="M9 12a3.5 3.5 0 0 1 6.5-1.8'
         'M15.8 7.9l-.3 2.3-2.3-.4M16 12a3.5 3.5 0 0 1-6.5 1.8M9.2 16.1l.3-2.3 2.3.4"/>',
-        version="0.1.11",
+        version="0.1.12",
         author="Majakka contributors",
         capabilities=[Capability.PATCHING],
         homepage="https://learn.microsoft.com/en-us/windows/win32/wua_sdk/portal-client",
