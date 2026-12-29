@@ -133,7 +133,8 @@ items are complete. Until then, changes are released as 0.4.x.
 
 - 💡 | modular | More notifiers: Gotify, Discord and Slack webhooks
 - 💡 | core | Health-check framework, plus status history with retention limits. Basic checks: reachability, disk, service state, certificate expiry
-- 💡 | core | Pre/post hooks per job (snapshot, drain, health gate)
+- 💡 | core | Health gate: after a job changes a host, check that it still works, and stop before the next host if not. Set per host or tag, for workflows and plugin pages alike
+- 💡 | core | Workflows: steps that drain a host before work and bring it back after, by any plugin that can
 - 💡 | core | Live command output on job pages while a job runs, kept with the job for a set time, with download
 - 💡 | core | Incoming webhooks: verified endpoints that plugins can subscribe to
 - 💡 | core | Authentication: API tokens for automation and scripts, scoped to a role
