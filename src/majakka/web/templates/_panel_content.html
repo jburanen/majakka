@@ -14,7 +14,7 @@
   {%- if c is none %}-
   {%- elif c.links is defined %}{% if not c.links %}-{% else %}{# Up to two lines: dashboard.js folds what does not fit. #}<div class="scored-list" data-clamp{% if c.shown %} data-shown="{{ c.shown }}"{% endif %}{% if c.fit %} data-fit{% endif %}{% if c.tooltip %} title="{{ c.tooltip }}"{% endif %}>{{ links(c.links) }}<button type="button" class="link links-toggle" aria-expanded="false" hidden></button></div>{% endif %}
   {%- elif c.action is defined %}{% if can_write %}{{ button(c) }}{% elif c.on is not none %}{{ state(c) }}{% endif %}
-  {%- elif c is string or c is number %}{{ c }}
+  {%- elif c is string or c is number %}{{ c | number(group=false) }}
   {%- elif c.strftime is defined %}<span class="nowrap">{{ c | local_time }}</span>
   {%- elif c.dot %}<span class="dot {{ ('color-' ~ c.color) if c.color else c.status.value }}" role="img" title="{{ c.text }}" aria-label="{{ c.text }}"></span>
   {%- elif c.symbol and c.href %}<a class="symbol status{% if c.symbol == 'spinner' %} running{% elif c.status %} {{ c.status.value }}{% endif %}" href="{{ c.href }}"{{ target(c.href, c.window) }} title="{{ c.text }}" aria-label="{{ c.text }}">{{ icon(c.symbol) }}</a>
@@ -56,7 +56,7 @@
 {% if b.buttons and can_write %}<div class="block stats-with-buttons">{% endif %}
 <div class="{{ 'stats' if b.buttons and can_write else 'block stats' }}">
   {% for s in b.items %}
-  <div class="stat"><span>{{ linked(s.href, s.label) }}</span><strong>{{ s.value }}</strong>
+  <div class="stat"><span>{{ linked(s.href, s.label) }}</span><strong>{{ s.value | number }}</strong>
     <small>{% if s.status %}{{ mark(s.status, s.note or s.status.value) }}{% else %}{{ s.note }}{% endif %}</small></div>
   {% endfor %}
 </div>
@@ -89,7 +89,7 @@
   {% else %}<p class="muted">Nothing matches.</p>{% endif %}
   {% if t.pages > 1 %}
   <div class="pager"><button type="button" class="icon-button secondary" title="Previous" aria-label="Previous page" data-page="page.{{ number }}" value="{{ t.page - 1 }}"{% if t.page == 1 %} disabled{% endif %}>{{ icon('previous') }}</button>
-    <span class="muted">Page {{ t.page }} of {{ t.pages }}, {{ t.total }} rows</span>
+    <span class="muted">Page {{ t.page | number }} of {{ t.pages | number }}, {{ t.total | number }} rows</span>
     <button type="button" class="icon-button secondary" title="Next" aria-label="Next page" data-page="page.{{ number }}" value="{{ t.page + 1 }}"{% if t.page == t.pages %} disabled{% endif %}>{{ icon('next') }}</button></div>
   {% endif %}
 </div>

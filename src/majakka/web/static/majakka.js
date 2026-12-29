@@ -321,7 +321,7 @@
       const what = n === 1 ? "1 job is running" : `${n} jobs are running`;
       spinner.title = what;
       // How many, to the left of it. Not on the plugins: they only have the spinner.
-      spinner.querySelector("[data-busy-count]").textContent = n ? n.toLocaleString() : "";
+      spinner.querySelector("[data-busy-count]").textContent = n ? numberFormat().format(n) : "";
       spinner.setAttribute("aria-label", n ? what : "");
     };
 
@@ -445,6 +445,16 @@
   for (const input of document.querySelectorAll("[data-browser-origin]")) {
     input.value = window.location.origin;
   }
+
+  // Numbers as the user chose to read them (NUMBER_FORMATS in core/system.py), which is on <html>.
+  // Like Intl.NumberFormat, with the same options.
+  function numberFormat(options) {
+    const usual = new Intl.NumberFormat("en", options);
+    const { group = ",", decimal = "." } = root.dataset;
+    const marks = { group, decimal };
+    return { format: (n) => usual.formatToParts(n).map(({ type, value }) => marks[type] ?? value).join("") };
+  }
+  window.majakka = { ...window.majakka, numberFormat };
 
   // Times come from the server in UTC. Show them in the browser's time zone: the text of
   // <time data-local-time>, and any time in the tooltip of an element with data-local-title.

@@ -127,7 +127,6 @@ items are complete. Until then, changes are released as 0.4.x.
 - 📋 | core | Workflows: backups before updates also with plugins that back up the host itself, such as Restic, and not only with snapshots of virtual machines
 - 📋 | core | Agentic independent code security review
 - 📋 | core | Update/refresh hint text throughout project
-- 📋 | core | User: choose date and number formats
 - 📋 | core | Global Search: in header, or invoke with keystroke, include documentation in results
 
 ### Later / ideas

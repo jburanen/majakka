@@ -13,11 +13,11 @@
 <div class="page-head">{% if host %}{{ crumbs('Host', '/logs', 'Logs', name=host_name) }}{% else %}<h1>Logs</h1>{% endif %}{% include "_bell.html" %}</div>
 <div class="tiles">
   {% for log, s in stats.items() %}
-  <div class="tile" title="{{ hints[log] }}"><span>{{ names[log] }} log: size on disk</span><strong>{{ s.size | filesizeformat(true) }}</strong>
-    <small>{% if not s.size_exact %}estimated; {% endif %}{{ '{:,}'.format(s.entries) }} entries{% if s.oldest %}, oldest: {{ s.oldest | local_time }}{% endif %}</small>
+  <div class="tile" title="{{ hints[log] }}"><span>{{ names[log] }} log: size on disk</span><strong>{{ s.size | size }}</strong>
+    <small>{% if not s.size_exact %}estimated; {% endif %}{{ s.entries | number }} entries{% if s.oldest %}, oldest: {{ s.oldest | local_time }}{% endif %}</small>
     <small>{% if kept[log] %}kept for {{ kept[log] }} days{% else %}kept forever{% endif %}{% if principal.can_administer() %} (<a href="/settings/logging">change</a>){% endif %}</small></div>
   {% endfor %}
-  <div class="tile"><span>Whole database</span><strong>{{ (stats.values() | first).database_size | filesizeformat(true) }}</strong></div>
+  <div class="tile"><span>Whole database</span><strong>{{ (stats.values() | first).database_size | size }}</strong></div>
 </div>
 <section class="card">
   <form method="get" action="/logs" class="actions filters" data-send-toggles>

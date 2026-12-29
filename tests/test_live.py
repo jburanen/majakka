@@ -179,7 +179,8 @@ def test_the_server_stops_with_a_page_open(
     with httpx.Client(base_url=f"http://127.0.0.1:{port}", timeout=10, trust_env=False) as c:
         with c.stream("GET", "/live") as r:
             assert r.status_code == 200, r.read()
-            assert "ready" in next(r.iter_text())
+            text = r.iter_text()  # kept: without it, httpx closes the connection
+            assert "ready" in next(text)
             assert listeners(1)
         assert listeners(0)  # a page that was closed is forgotten at once
         with c.stream("GET", "/live") as r:

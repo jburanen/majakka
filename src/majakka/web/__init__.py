@@ -10,6 +10,9 @@ from typing import Any
 from fastapi import Request
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
+from jinja2 import pass_context
+from jinja2.filters import do_filesizeformat
+from jinja2.runtime import Context
 from markupsafe import Markup
 from sqlalchemy import select
 
@@ -20,7 +23,7 @@ from majakka.core.db import Database, SidebarRecord, TableColumnsRecord
 from majakka.core.jobs import job_title
 from majakka.core.links import link_runs
 from majakka.core.location import read_location
-from majakka.core.system import TimeFormat
+from majakka.core.system import NUMBER_FORMATS, NumberFormat, TimeFormat
 from majakka.web.categories import Place, by_category, opened, place
 from majakka.web.nav import (
     back_to,
@@ -101,6 +104,28 @@ def duration(seconds: int) -> str:
     return f"{hours}h {minutes}m" if hours else f"{minutes}m"
 
 
+def _numbers(context: Context) -> NumberFormat:
+    found = context.get("numbers")
+    return found if isinstance(found, NumberFormat) else NumberFormat()
+
+
+@pass_context
+def number(context: Context, value: Any, group: bool = True) -> str:
+    """As the user chose to read numbers. A text stays as it is. ``group=false``: without anything
+    between the thousands, for what may be a port or an id."""
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return str(value)
+    return _numbers(context).write(value, group)
+
+
+@pass_context
+def size(context: Context, value: int) -> str:
+    """Bytes, such as "1.2 MiB", as the user chose to read numbers."""
+    return _numbers(context).marks(do_filesizeformat(value, True))
+
+
+templates.env.filters["number"] = number
+templates.env.filters["size"] = size
 templates.env.filters["duration"] = duration
 templates.env.filters["month"] = month
 templates.env.filters["utc"] = utc_time
@@ -147,6 +172,7 @@ async def render(
     profile = await rt.profiles.of(principal) if principal else None
     look = await rt.system.look(principal.key) if principal else rt.system.default_look
     times = await rt.system.time_format(principal.key) if principal else TimeFormat()
+    numbers = await rt.system.number_format(principal.key) if principal else "comma"
     toasts = flash_toasts(request, principal) if principal else []
     return templates.TemplateResponse(
         request,
@@ -157,6 +183,7 @@ async def render(
             "brand": rt.system,  # its title and subtitle
             "look": look,  # dark or light, and the theme colour
             "times": times,  # how the user reads dates and times, for majakka.js
+            "numbers": NUMBER_FORMATS[numbers],
             "principal": principal,
             "nav": shown,
             "plugin_view": plugin_view,
