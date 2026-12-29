@@ -86,6 +86,8 @@ In Zones, the power button only says whether pings are on for the zone. Next to 
 
 ## Actions
 
+In workflows, the fields suggest the zones of the DNS server.
+
 | Action | In workflows | What it does |
 |---|---|---|
 | `msft-dns.list` | yes | Reads all zones and entries. Changes nothing. Also runs with the regular refresh |

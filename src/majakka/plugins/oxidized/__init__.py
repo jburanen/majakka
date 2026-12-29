@@ -10,7 +10,7 @@ configurations that it backed up are only read to show them: nothing of them is 
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from time import monotonic
@@ -39,6 +39,8 @@ from majakka.core.plugins import (
     PluginManifest,
     PluginTier,
     RefreshSpec,
+    Suggest,
+    Suggestion,
     Text,
 )
 
@@ -75,6 +77,8 @@ _NODES = InputField(
     help="Their names, or group/name, separated by commas.",
     placeholder="switch-01, office/router-01",
     max_length=_MAX_NAMES,
+    suggest=Suggest.PLUGIN,
+    several=True,
 )
 
 
@@ -84,14 +88,14 @@ class OxidizedPlugin(Plugin):
         short_name="oxidized",
         long_name="Oxidized",
         icon=_ICON,
-        version="0.3.1",
+        version="0.3.2",
         description="The network devices that Oxidized backs up: when it first and last did, "
         "whether it worked, the versions of their configurations, and the list of nodes itself.",
         author="Majakka contributors",
         homepage="https://github.com/ytti/oxidized",
         source_url="https://github.com/jburanen/majakka/tree/main/src/majakka/plugins/oxidized",
         tier=PluginTier.CORE,
-        api_version="9.1",
+        api_version="9.7",
         capabilities=[Capability.BACKUP],
         enriches=[DataPoint.BACKUPS],
         refresh=RefreshSpec(action="list"),
@@ -294,6 +298,12 @@ class OxidizedPlugin(Plugin):
     def _settings(self) -> list[str]:
         """What a state depends on: with others, it is of another Oxidized."""
         return [self._setting(n) for n in ("url", "docker_host", "config")]
+
+    async def suggestions(self, action: str, field: str, hosts: Sequence[Host]) -> list[Suggestion]:
+        state = self._state()
+        if state is None or field != "nodes":
+            return []
+        return [Suggestion(value=n.full_name) for n in state.nodes]
 
     def _state(self) -> State | None:
         state = self._last

@@ -10,7 +10,7 @@ from __future__ import annotations
 import asyncio
 import re
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from functools import partial
@@ -37,6 +37,8 @@ from majakka.core.plugins import (
     PluginManifest,
     PluginTier,
     RefreshSpec,
+    Suggest,
+    Suggestion,
 )
 
 from . import pages
@@ -109,6 +111,8 @@ def _power(short_name: str, name: str, description: str, *inputs: InputField) ->
         required=True,
         help="Separated by commas.",
         max_length=8000,
+        suggest=Suggest.PLUGIN,
+        several=True,
     )
     return ActionSpec(
         short_name=short_name,
@@ -132,7 +136,7 @@ class ProxmoxPlugin(Plugin):
         long_name="Proxmox VE",
         icon='<path d="M4 6l5.5 6L4 18M20 6l-5.5 6L20 18M8.5 5L12 8.8 15.5 5M8.5 19l3.5-3.8 '
         '3.5 3.8"/>',
-        version="0.1.21",
+        version="0.1.22",
         author="Majakka contributors",
         capabilities=[Capability.VIRTUALIZATION, Capability.CONTAINERS, Capability.BACKUP],
         homepage="https://www.proxmox.com/en/products/proxmox-virtual-environment/overview",
@@ -141,7 +145,7 @@ class ProxmoxPlugin(Plugin):
         "start, stop, restart and snapshot guests, open their consoles, and change their ISO "
         "images.",
         tier=PluginTier.CORE,
-        api_version="9.6",
+        api_version="9.7",
         uses_hosts=True,
         enriches=[DataPoint.BACKUPS],  # of its guests, for the hosts that they are
         refresh=RefreshSpec(action="list"),
@@ -274,6 +278,7 @@ class ProxmoxPlugin(Plugin):
                         placeholder="100",
                         required=True,
                         max_length=20,
+                        suggest=Suggest.PLUGIN,
                     ),
                     InputField(
                         name="image",
@@ -411,6 +416,18 @@ class ProxmoxPlugin(Plugin):
     def _state(self, host: Host) -> NodeState | None:
         state = self._states.get(host.id)
         return state if state and state.address == host.connection.address else None
+
+    async def suggestions(self, action: str, field: str, hosts: Sequence[Host]) -> list[Suggestion]:
+        """The guests on the hosts, as they were last read."""
+        if field not in ("guests", "guest"):
+            return []
+        states = [s for h in hosts if (s := self._state(h))]
+        return [
+            Suggestion(value=str(g.vmid), label=g.name[:200])
+            for state in states
+            for g in sorted(state.guests, key=lambda g: g.vmid)
+            if not g.template and (field == "guests" or g.kind == "qemu")
+        ]
 
     async def linked_items(self, host: Host) -> list[LinkedItem]:
         """The guests on the host, as they were last read. They can be hosts in Majakka too."""

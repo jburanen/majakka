@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, Protocol
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from majakka.core.models import Host, ToastLevel
-from majakka.core.plugins.actions import ActionSpec
+from majakka.core.plugins.actions import ActionSpec, Suggestion
 from majakka.core.plugins.cache import MemoryCache, PluginCache, PluginStore
 from majakka.core.plugins.capabilities import Capability
 from majakka.core.plugins.certificates import CertificateSource
@@ -57,7 +57,7 @@ if TYPE_CHECKING:
 # Bump the major number on any breaking change to the plugin-facing API
 # (this package except manager.py, core/models.py, and PluginContext),
 # and the minor number when something is added.
-PLUGIN_API_VERSION = "9.6"
+PLUGIN_API_VERSION = "9.7"
 _WEB = r"^https?://[^\s/]+(/\S*)?$"
 
 
@@ -527,6 +527,13 @@ class Plugin:
         ones without a value are left out. Raise, or return ``ok=False``, if it failed.
         """
         raise NotImplementedError
+
+    async def suggestions(self, action: str, field: str, hosts: Sequence[Host]) -> list[Suggestion]:
+        """Values for an input with ``suggest=Suggest.PLUGIN``, such as the containers there are.
+        ``hosts``: those of the step, or all that the plugin uses while none are chosen. Called
+        while someone edits a workflow or starts one: return quickly, from what the plugin has.
+        Since plugin API 9.7."""
+        return []
 
     async def linked_items(self, host: Host) -> list[LinkedItem]:
         """What the plugin knows to run on the host, such as virtual machines or containers, also

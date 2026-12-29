@@ -743,6 +743,14 @@ def test_workflows_can_back_up(client: TestClient, host: FakeHost) -> None:
     assert [a.label for a in offered if a.spec.backs_up] == ["restic.backup"]
 
 
+def test_backups_before_updates_are_a_setting(client: TestClient, host: FakeHost) -> None:
+    rt = client.app.state.runtime  # type: ignore[attr-defined]
+    assert rt.jobs.backs_up() is False
+    save = rt.plugins.get("restic").ctx.save_settings
+    client.portal.call(save, {"backup_before_updates": True})  # type: ignore[union-attr]
+    assert rt.jobs.backs_up() is True
+
+
 def test_snapshots_are_forgotten_by_their_full_id(client: TestClient, host: FakeHost) -> None:
     assert _run(client, "list").ok
     assert not _press(client, "snapshots", "forget", host="t1", selected="latest")["ok"]

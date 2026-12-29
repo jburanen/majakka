@@ -20,11 +20,13 @@
     <div><dt>Job</dt><dd><code>{{ job.id }}</code></dd></div>
     <div><dt>Hosts</dt><dd>{% for h in job.params.get('hosts', []) %}<span class="tag">{{ names.get(h, h) }}</span>{% else %}-{% endfor %}</dd></div>
     <div><dt>Requested by</dt><dd>{{ job.requested_by or '-' }}</dd></div>
+    {% if job.params.trigger %}<div><dt>Started by</dt><dd>{{ job.params.trigger }}</dd></div>{% endif %}
     <div><dt>Created</dt><dd>{{ job.created_at | local_time }}</dd></div>
     <div><dt>Started</dt><dd>{{ job.started_at | local_time }}</dd></div>
     <div><dt>Finished</dt><dd>{{ job.finished_at | local_time }}</dd></div>
   </dl>
-  {% set options = job.params | dictsort | rejectattr(0, 'in', ['hosts', 'steps', 'workflow', 'title']) | list %}
+  {% set options = job.params | dictsort | rejectattr(0, 'in', ['hosts', 'steps', 'workflow', 'title', 'variables', 'trigger']) | list %}
+  {% if job.params.variables %}<p class="detail">{{ details(job.params.variables) }}</p>{% endif %}
   {% if options %}<p class="detail">{{ details(dict(options)) }}</p>{% endif %}
   {% if job.error %}<div class="flash error">{{ job.error }}</div>{% endif %}
   {% if active %}<p class="help">This page follows the job until it finishes.</p>{% endif %}
@@ -43,10 +45,11 @@
 {% endmacro %}
 {% if job.kind in ('workflow.run', 'plugin.run') %}
 {% for s in job.results.get('steps', []) %}
-<section class="card">
-  <div class="card-head"><h2>{{ loop.index }}. {{ s.name }} <small class="muted"><code>{{ s.action }}</code></small></h2>{{ status(s.status) }}</div>
+<section class="card"{% if s.depth %} style="--depth: {{ s.depth }}" data-depth{% endif %}>
+  <div class="card-head"><h2>{{ loop.index }}. {{ s.name }} <small class="muted">{% if s.action %}<code>{{ s.action }}</code>{% endif %}{% if s.branch %} {{ 'if so' if s.branch == 'then' else 'otherwise' }}{% endif %}</small></h2>{{ status(s.status) }}</div>
   {% set step = job.params.get('steps', [])[loop.index0] %}
-  {% if step and step.inputs %}<p class="detail">{{ details(step.inputs) }}</p>{% endif %}
+  {% set inputs = s.inputs or (step.inputs if step) %}
+  {% if inputs %}<p class="detail">{{ details(inputs) }}</p>{% endif %}
   {% if s.outcome is defined %}{{ outcome(s.outcome) }}{% endif %}
   {% for host_id, r in s.hosts.items() %}
   <h3>{{ names.get(host_id, host_id) }} {{ status('succeeded' if r.ok else 'failed') }}</h3>

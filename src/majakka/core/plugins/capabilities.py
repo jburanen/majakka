@@ -116,15 +116,21 @@ class Notifier(Protocol):
 
 
 @runtime_checkable
-class BackupProvider(Protocol):
-    """Makes backups that core can ask for, such as snapshots of virtual machines (since plugin API
-    8.6). Before a job installs updates on a host, core asks for one of each linked item that is
-    that host, see linked.py. Not required of plugins with Capability.BACKUP."""
+class UpdateBackups(Protocol):
+    """A plugin with an action that has ``backs_up`` implements this to make those backups before
+    updates too (since plugin API 9.7). Without it, core only does that if the user asks for it."""
 
     def backs_up_before_updates(self) -> bool:
         """Whether to do that, by the settings of the plugin. Users can choose otherwise for each
         job, and each step of a workflow. Return quickly."""
         ...
+
+
+@runtime_checkable
+class BackupProvider(UpdateBackups, Protocol):
+    """Makes backups that core can ask for, such as snapshots of virtual machines (since plugin API
+    8.6). Before a job installs updates on a host, core asks for one of each linked item that is
+    that host, see linked.py. Not required of plugins with Capability.BACKUP."""
 
     async def back_up(self, host: Host, item: str) -> ActionResult:
         """Make one, and wait until it is there. ``item`` is the id of a LinkedItem that the plugin

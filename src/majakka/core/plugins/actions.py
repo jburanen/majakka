@@ -14,6 +14,15 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from majakka.core.plugins.fields import FieldType, InputField, check_fields
 
 
+class Suggestion(BaseModel):
+    """A value for an input of an action, from Plugin.suggestions() (since plugin API 9.7)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    value: str = Field(min_length=1, max_length=1000)  # what goes in the field
+    label: str = Field(default="", max_length=200)  # what it is, if the value does not say so
+
+
 class ActionSpec(BaseModel):
     """One action. Core runs it through ``Plugin.run_action()`` as a step of a workflow, and
     in the jobs that the plugin starts with ``ctx.start_job()``."""

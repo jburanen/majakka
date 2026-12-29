@@ -45,8 +45,12 @@ def patched(job: JobRecord, action: Callable[[str, str], ActionSpec | None]) -> 
                     yield Patched(host_id, r["plugin"], JOB_KINDS[JobKind.PATCH_APPLY])
         return
     for step, result in _steps(job):
+        if "plugin" not in step:  # a condition or a backup
+            continue
         spec = action(step["plugin"], step["action"])
-        if spec and spec.patches and not spec.only_reads(step.get("inputs") or {}):
+        # Those of the result have the variables of a workflow filled in.
+        inputs = result.get("inputs") or step.get("inputs") or {}
+        if spec and spec.patches and not spec.only_reads(inputs):
             for host_id, r in (result.get("hosts") or {}).items():
                 if r.get("ok"):
                     yield Patched(host_id, step["plugin"], spec.name)
@@ -66,8 +70,10 @@ def failures(job: JobRecord) -> list[Failure]:
             outcomes[None] = result["outcome"]
         for host, r in outcomes.items():
             if not r.get("ok"):
-                name = result.get("name") or step["action"]
-                found.append(Failure(host, step["plugin"], name, _short(r.get("message") or "")))
+                name = result.get("name") or step.get("action") or ""
+                found.append(
+                    Failure(host, step.get("plugin"), name, _short(r.get("message") or ""))
+                )
     return found or [Failure(None, None, job_title(job), _short(job.error or ""))]
 
 

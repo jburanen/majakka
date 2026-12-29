@@ -155,7 +155,7 @@ first: that would open the sites.
 
 ## Actions
 
-They run as jobs. All but the last two can be steps in workflows.
+They run as jobs. All but the last two can be steps in workflows, where the fields suggest the sites and rules.
 
 | Action | What it does |
 |---|---|

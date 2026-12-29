@@ -21,7 +21,7 @@ class MyPlugin(Plugin):
         homepage="https://tool.example.com",  # required: the website of what it works with
         source_url="https://github.com/example/my-plugin",  # optional, see "README and source"
         tier=PluginTier.MODULAR,  # CORE is only for plugins that ship with Majakka
-        api_version="9.5",  # PLUGIN_API_VERSION this was written for
+        api_version="9.7",  # PLUGIN_API_VERSION this was written for
         requires=[],  # other plugin ids that must load first
         uses_hosts=True,  # only if it works with hosts
         default_tag="my-tag",  # optional, see "Using hosts"
@@ -383,7 +383,7 @@ async def back_up(self, host: Host, item: str) -> ActionResult:
 - Wait until the backup is there. With `ok=False`, or an exception, nothing is installed. For an item that cannot have a
   backup at all, return `ok=True` and say so in the message, which the job shows.
 - Core asks once for each job and host, not when updates are only simulated, and records it as `<short name>.backup`.
-- A plugin with the capability `backup` does not have to implement it.
+- A plugin that backs up the hosts it uses does something else, see [Backups of hosts](#backups-of-hosts).
 
 ### Reboots from outside
 
@@ -411,6 +411,9 @@ A plugin with the capability `backup` that backs up the hosts it uses should do 
 - **Offer to make one:** set `backs_up=True` on the action that makes a backup of its host now. It needs
   `uses_hosts=True` and `workflow=True`, so that every workflow can use it, and has no required inputs: what to back up is
   set up beforehand. Return once the backup is there, and `ok=False` if it failed or is incomplete.
+  Core also runs it for the step **Back up hosts** of workflows, and before updates if a user asks for a backup.
+- **Let users make it before all updates:** implement `UpdateBackups` (since plugin API 9.7), which is only
+  `backs_up_before_updates()`, and return what the setting for that says. Core then runs the action with `backs_up`.
 
 ```python
 enriches = [DataPoint.BACKUPS]
@@ -490,6 +493,18 @@ async def run_action(self, action, host, inputs):
   input with the same `name` and type, also from another plugin, its value is filled
   in. Use the common names `hostname`, `domain`, `ip_address`, `username` and `port` so
   that this works between plugins.
+- **References:** in workflows, users can put variables in inputs. Core fills them in first, so the plugin only gets values.
+- **Suggestions** (since plugin API 9.7): fields named `hostname` and `ip_address` suggest the hosts in Majakka. For
+  what only the plugin knows, set `suggest=Suggest.PLUGIN` on a text or number field, and `several=True` if a text field takes
+  values separated by commas. Return the values from `suggestions()`, from what was read before, not from the host.
+  Users can still enter something else:
+
+  ```python
+  async def suggestions(self, action, field, hosts):
+      if field != "container":
+          return []
+      return [Suggestion(value=c.name, label=h.name) for h in hosts for c in self._known(h)]
+  ```
 - **Logging:** core logs workflow steps, panel buttons, and checks and updates by
   patch providers. Call `ctx.record()` for what the plugin does by itself, such as on an
   event. The action must be in the manifest. Inputs and messages are

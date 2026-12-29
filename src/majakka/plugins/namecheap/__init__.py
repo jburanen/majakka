@@ -11,7 +11,7 @@ from __future__ import annotations
 import asyncio
 import json
 import time
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from functools import partial
 from typing import Any
@@ -32,6 +32,8 @@ from majakka.core.plugins import (
     PluginContext,
     PluginManifest,
     PluginTier,
+    Suggest,
+    Suggestion,
 )
 
 from . import pages
@@ -74,7 +76,12 @@ JUST = 5  # seconds in which a job that a button started should have begun
 MAX_SELECTED = 500  # records removed at once
 
 _DOMAIN = InputField(
-    name="domain", label="Domain", required=True, placeholder="example.com", max_length=80
+    name="domain",
+    label="Domain",
+    required=True,
+    placeholder="example.com",
+    max_length=80,
+    suggest=Suggest.PLUGIN,
 )
 _NAME = InputField(
     name="hostname", label="Name", placeholder="@", help=pages.NAME_HELP, max_length=253
@@ -166,7 +173,7 @@ class NamecheapPlugin(Plugin):
         short_name="namecheap",
         long_name="Namecheap DNS",
         icon=_ICON,
-        version="0.2.0",
+        version="0.2.1",
         author="Majakka contributors",
         capabilities=[Capability.DNS],
         homepage="https://www.namecheap.com",
@@ -175,7 +182,7 @@ class NamecheapPlugin(Plugin):
         "Namecheap account, over the Namecheap API, with a setup that walks you through the "
         "credentials.",
         tier=PluginTier.CORE,
-        api_version="9.1",
+        api_version="9.7",
         sidebar=True,
         settings=[
             InputField(
@@ -435,6 +442,13 @@ class NamecheapPlugin(Plugin):
                 self._records[domain] = (HostList.model_validate(entry.value), entry.updated_at)
             except ValueError:
                 await self.ctx.cache.delete(k)
+
+    async def suggestions(
+        self, action: str, field: str, hosts: Sequence[InventoryHost]
+    ) -> list[Suggestion]:
+        if field != "domain":
+            return []
+        return [Suggestion(value=d.name) for d in self._domains or []]
 
     async def teardown(self) -> None:
         tasks = list(self._reading.values())

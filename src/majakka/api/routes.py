@@ -5,7 +5,7 @@ from datetime import date
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 
 from majakka import __version__
@@ -478,6 +478,14 @@ async def list_actions(rt: RuntimeDep) -> list[dict[str, Any]]:
     ]
 
 
+class WorkflowRun(BaseModel):
+    """Values for the variables that the workflow asks for. Without one, its default counts."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    variables: dict[str, str | int | bool | list[str] | None] = Field(default_factory=dict)
+
+
 def _workflow_failure(exc: WorkflowError) -> HTTPException:
     return HTTPException(404 if isinstance(exc, WorkflowNotFoundError) else 422, str(exc))
 
@@ -520,13 +528,17 @@ async def delete_workflow(workflow_id: str, rt: RuntimeDep) -> None:
 
 
 @router.post("/workflows/{workflow_id}/run", status_code=202)
-async def run_workflow(workflow_id: str, rt: RuntimeDep, actor: ActorDep) -> dict[str, str]:
-    """Run the steps in order, as a job. After a step that fails, the rest is skipped."""
+async def run_workflow(
+    workflow_id: str, rt: RuntimeDep, actor: ActorDep, body: WorkflowRun | None = None
+) -> dict[str, str]:
+    """Run the steps in order, as a job. After a step that fails, the rest is skipped, unless the
+    step says to go on."""
     try:
         workflow = await rt.workflows.get(workflow_id)
+        given = body.variables if body else {}
+        return {"job_id": await rt.jobs.run_workflow(workflow, actor, given)}
     except WorkflowError as exc:
         raise _workflow_failure(exc) from exc
-    return {"job_id": await rt.jobs.run_workflow(workflow, actor)}
 
 
 # ------------------------------------------------------------------ logs

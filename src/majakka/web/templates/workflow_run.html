@@ -1,0 +1,38 @@
+{# The drawer that asks for the variables of a workflow before a run: see _drawer_parts.html. #}
+{% from "_drawer_parts.html" import head, cancel with context %}
+{% from "_icons.html" import icon %}
+{% from "_macros.html" import errors as error_list %}
+{% call head('workflow-run', 2, 'Run workflow', workflow.name, workflow.description) %}{{ icon('run') }}{% endcall %}
+<div class="drawer-body">
+  {# drawer.js only replaces this part when something is wrong, so the question and its answer are here. #}
+  <div data-answer>{{ error_list(errors) }}
+    {% if question %}<div class="flash warn"><p class="prose">{{ question }}</p><p>Press Run again to go on.</p></div>
+    <input type="hidden" name="confirmed" value="{{ confirmed }}" form="drawer-form">{% endif %}</div>
+  <form method="post" id="drawer-form" action="/workflows/{{ workflow.id }}/run" novalidate>
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <div class="drawer-cols one">
+    <fieldset>
+      <legend>For this run</legend>
+      {% for v in workflow.asks %}{% set name = 'v.' ~ v.name %}{% set value = values.get(v.name) %}
+      {% if v.type == 'bool' %}
+      <div class="field bool"><label><input type="checkbox" name="{{ name }}"{% if value %} checked{% endif %}> {{ v.title }}</label></div>
+      {% elif v.type == 'hosts' %}
+      <div class="field"><span class="label">{{ v.title }}{% if v.required %} <span class="req">*</span>{% endif %}</span>
+        <div class="pick-list" role="group" aria-label="{{ v.title }}">{% for h in hosts %}<label><input type="checkbox" name="{{ name }}" value="{{ h.id }}"{% if h.id in (value or []) %} checked{% endif %}><span>{{ h.name }}</span></label>{% else %}<p class="muted">There are no hosts yet.</p>{% endfor %}</div></div>
+      {% else %}
+      <div class="field"><label for="f-{{ v.name }}">{{ v.title }}{% if v.required %} <span class="req">*</span>{% endif %}</label>
+        {% if v.type in ('host', 'select') %}
+        <select id="f-{{ v.name }}" name="{{ name }}"{% if v.required %} required{% endif %}><option value=""></option>
+          {% if v.type == 'host' %}{% for h in hosts %}<option value="{{ h.id }}"{% if h.id == value %} selected{% endif %}>{{ h.name }}</option>{% endfor %}
+          {% else %}{% for c in v.choices %}<option{% if c == value %} selected{% endif %}>{{ c }}</option>{% endfor %}{% endif %}</select>
+        {% else %}
+        <input id="f-{{ v.name }}" type="{{ 'number' if v.type == 'number' else 'text' }}" name="{{ name }}" value="{{ value if value is not none else '' }}"{% if v.required %} required{% endif %} autocomplete="off" spellcheck="false"{% if suggests[v.name] %} data-suggest="{{ suggests[v.name] | tojson | forceescape }}"{% endif %}>
+        {% endif %}</div>
+      {% endif %}
+      {% endfor %}
+    </fieldset>
+    </div>
+  </form>
+</div>
+<footer class="drawer-foot"><button type="submit" form="drawer-form" class="with-icon">{{ icon('run') }}Run</button>
+  {{ cancel() }}</footer>

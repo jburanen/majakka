@@ -33,7 +33,7 @@ Both panels are refreshed every 30 seconds while the dashboard is open.
 
 ## Actions
 
-They run as jobs. All can be used as steps in workflows.
+They run as jobs. All can be used as steps in workflows, where the fields suggest the proxy hosts.
 
 | Action | What it does |
 |---|---|

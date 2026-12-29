@@ -36,7 +36,9 @@ src/majakka/
 │   ├── os_releases.py   Newer major versions of the OS of hosts, from endoflife.date
 │   ├── host_keys.py     Trusted SSH host keys: stored, imported, known_hosts file
 │   ├── links.py         The links in the Links panels of the dashboard
-│   ├── workflows.py     Workflows: stored steps, and the actions plugins offer
+│   ├── workflows.py     Workflows: saved and checked, and the actions plugins offer
+│   ├── workflow_spec.py What a workflow is: variables, steps, conditions, references
+│   ├── workflow_triggers.py Starts workflows on a schedule or when something happens
 │   ├── jobs.py          Job engine: patch jobs, workflow runs, actions plugins start
 │   ├── job_results.py   What finished jobs updated, and what failed in them
 │   ├── plugin_switch.py Enabling and disabling plugins
@@ -129,18 +131,34 @@ for all users, needs **administrator**: `require_page(Role.ADMINISTRATOR)` for p
 
 ## Workflows
 
-A workflow (`core/workflows.py`) is stored in the database as a list of steps: a
-plugin, one of its actions, hosts and inputs. Plugins offer actions for it with
-`workflow=True`, see [plugins.md](plugins.md#actions), and `GET /api/actions` lists them.
+A workflow is stored in the database as its variables, its triggers and a tree of steps
+(`core/workflow_spec.py`). `core/workflows.py` checks and saves it. There are three kinds of steps:
+
+- **Action:** a plugin, one of its actions, hosts and inputs. Plugins offer actions for it with
+  `workflow=True`, see [plugins.md](plugins.md#actions), and `GET /api/actions` lists them.
+- **Back up hosts:** with every plugin that can, see [plugins.md](plugins.md#backups-of-hosts).
+- **If:** a group of conditions, with steps for if so and for otherwise. Groups hold for all (AND), any (OR) or
+  none (NOT) of their conditions, and can contain groups. Conditions compare variables, and what came of earlier
+  steps: `steps.<id>.status`, `.message` or `.output`.
+
+**Variables** have a fixed value, or are asked for at each run. Hosts and inputs refer to them as `{{name}}`,
+`{{name.address}}` for a host, and `{{this_host.name}}` or `{{this_host.address}}` for the host that the step runs on.
+A reference is filled in once, when its step runs, and what comes out is checked like any input. What a value contains
+is never read as a reference. Variables are stored and logged as they are, so they are not for secrets.
+
+**Triggers** (`core/workflow_triggers.py`) start a workflow on a schedule, in the time zone of Majakka, or when an event
+happens that users can also be notified of. An event can fill in a variable with its host. Everything else that is asked for then
+needs a value of its own. A scheduled run is left out while the last one still runs. A workflow is not started by
+what it caused itself, and not again within 5 minutes by the same event on the same host.
 
 In the editor (`static/workflow.js`), actions are dragged from a searchable list or added
-with a button. An input of the same name and type as one in an earlier step is filled
-in with that value, and follows it until it is edited. So are the hosts, as far as the
-plugin may use them. This happens in the editor only: the API stores what it is sent.
+with a button, and variables are dragged onto fields or chosen from suggestions. An input of the same name and type as a
+variable, or as one in an earlier step, is filled in with that value, and follows it until it is edited. So are the hosts, as
+far as the plugin may use them. This happens in the editor only: the API stores what it is sent.
 
-`POST /api/workflows/<id>/run` starts a job. Its steps run one after another, and each
-step runs on its hosts at once, up to `max_concurrency`. If a step fails on
-any host, the remaining steps are skipped. Before each step, Majakka checks again that the
+`POST /api/workflows/<id>/run` starts a job, with the values of variables in `{"variables": {...}}`. Its steps run one after
+another, and each step runs on its hosts at once, up to `max_concurrency`. If a step fails on
+any host, the remaining steps are skipped, unless it has `on_failure` set to `continue`. Before each step, Majakka checks again that the
 plugin is enabled, that it may use the host, and that the inputs are valid.
 
 ## Extension points
