@@ -12,7 +12,17 @@ from starlette.datastructures import UploadFile
 from majakka.core.auth.models import Principal, Role
 from majakka.core.profiles import ITEMS, MAX_AVATAR, MAX_EMAIL, MAX_NAME, Profiles
 from majakka.core.runtime import Runtime
-from majakka.core.system import ACCENTS, MODES, Look, check_accent, check_mode
+from majakka.core.system import (
+    ACCENTS,
+    CLOCKS,
+    DATE_FORMATS,
+    MODES,
+    Look,
+    TimeFormat,
+    check_accent,
+    check_mode,
+    check_time_format,
+)
 from majakka.web import render
 from majakka.web.nav import ACCOUNT
 from majakka.web.security import flash, require_page, verify_csrf
@@ -134,7 +144,9 @@ async def avatar(request: Request, principal: Reader) -> Response:
 
 
 # ------------------------------------------------------------------ personalization
-async def _look(request: Request, principal: Principal, look: Look, error: str = "") -> Response:
+async def _look(
+    request: Request, principal: Principal, look: Look, times: TimeFormat, error: str = ""
+) -> Response:
     system = _rt(request).system
     own = await system.preference(principal.key, "look")
     return await _page(
@@ -145,6 +157,9 @@ async def _look(request: Request, principal: Principal, look: Look, error: str =
         accent=look.accent,
         modes=MODES,
         accents=ACCENTS,
+        chosen_times=times,
+        date_formats=DATE_FORMATS,
+        clocks=CLOCKS,
         default=system.default_look,
         own=isinstance(own, dict),
     )
@@ -152,13 +167,15 @@ async def _look(request: Request, principal: Principal, look: Look, error: str =
 
 @router.get(LOOK, response_class=HTMLResponse)
 async def personalization(request: Request, principal: Reader) -> Response:
-    return await _look(request, principal, await _rt(request).system.look(principal.key))
+    system = _rt(request).system
+    look, times = await system.look(principal.key), await system.time_format(principal.key)
+    return await _look(request, principal, look, times)
 
 
 @router.post(LOOK)
 async def save_personalization(request: Request, principal: Reader) -> Response:
-    """Dark or light and the theme colour, for this user. With ``usual``: the default again.
-    The default for all is on the General page of Settings."""
+    """Dark or light, the theme colour, and how dates and times are written, for this user. With
+    ``usual``: the default look again, which for all is on the General page of Settings."""
     await verify_csrf(request)
     form = await request.form()
     if form.get("usual"):
@@ -168,11 +185,18 @@ async def save_personalization(request: Request, principal: Reader) -> Response:
     mode, accent = str(form.get("mode", "")), str(form.get("accent", ""))
     if accent == "own":  # the hex field, not one of the colours to click
         accent = str(form.get("accent_own", ""))
+    system = _rt(request).system
+    now = await system.time_format(principal.key)
+    times = TimeFormat(str(form.get("date_format", now.date)), str(form.get("clock", now.clock)))
     try:
         look = Look(check_mode(mode), check_accent(accent))
+        chosen = check_time_format(times.date, times.clock)
     except ValueError as exc:
-        return await _look(request, principal, Look(mode, accent), str(exc))
-    await _rt(request).system.save_look(principal.key, look.mode, look.accent)
+        return await _look(request, principal, Look(mode, accent), times, str(exc))
+    # Who only changes the format of times keeps following the default look.
+    if look != await system.look(principal.key):
+        await system.save_look(principal.key, look.mode, look.accent)
+    await system.save_time_format(principal.key, chosen)
     flash(request, "Saved.", "success")
     return RedirectResponse(LOOK, 303)
 

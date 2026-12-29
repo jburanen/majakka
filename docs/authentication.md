@@ -15,6 +15,9 @@ follow your organisation's joiners and leavers, password policy and MFA. Local
 accounts are a fallback for labs without one, and give you break-glass access
 when the IdP is down.
 
+With an OIDC or SAML method enabled, the sign-in page shows its button first. The form for LDAP and local accounts is
+below it, under **Use a username and password**. Without one, the page shows the form directly.
+
 ## Roles
 
 | Role | Can |

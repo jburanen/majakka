@@ -10,6 +10,18 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.4.4] - 2026-12-28
+
+- **[core]** User settings, Personalization: choose how dates are written, such as 31.12.2026 or Dec 31, 2026, and a 24-hour
+  or 12-hour clock. It applies to every date with a time, on all pages. A date alone, such as the day a domain expires,
+  stays as 2026-12-31.
+- **[core]** Saving Personalization without changing the look keeps following the default look.
+
+## [0.4.3] - 2026-12-28
+
+- **[core]** Sign-in page: with an OpenID Connect or SAML login method, its button is the default, and the username and
+  password are in a collapsed section below it. The section is open again after a failed attempt.
+
 ## [0.4.2] - 2026-12-28
 
 - **[modular:docker]** Projects that build their images have a **Pull** button in Project Controls: `git pull` with sudo in

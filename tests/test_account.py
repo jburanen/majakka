@@ -145,3 +145,25 @@ def test_data_lists_and_forgets(client: TestClient) -> None:
     assert client.get("/account/avatar").status_code == 404
     audit = _call(client, _rt(client).audit.entries)
     assert any(e.action == "account.forget" and e.subject == "everything" for e in audit)
+
+
+def test_date_and_time_format(client: TestClient) -> None:
+    page = "/account/personalization"
+    assert 'data-date-format="iso" data-clock="24"' in client.get("/hosts").text
+    csrf, look = csrf_from(client, page), _rt(client).system.default_look
+    form = {"csrf": csrf, "mode": look.mode, "accent": look.accent}
+    saved = client.post(page, data={**form, "date_format": "dots", "clock": "12"})
+    assert 'value="dots" selected' in saved.text and 'value="12" selected' in saved.text
+    assert 'data-date-format="dots" data-clock="12"' in client.get("/hosts").text
+    assert "Use the default look" not in saved.text  # the look still follows the default
+    for wrong in ({"date_format": "nope"}, {"clock": "13"}):
+        assert client.post(page, data={**form, **wrong}).status_code == 400
+    # Each user has their own.
+    login(client, "reader", READER_PASSWORD)
+    assert 'data-date-format="iso" data-clock="24"' in client.get("/hosts").text
+    login(client, "admin", ADMIN_PASSWORD)
+    csrf = csrf_from(client, "/account/data")
+    assert "Your date and time format" in client.get("/account/data").text
+    client.post("/account/data/times/delete", data={"csrf": csrf})
+    assert "Nothing." in client.get("/account/data").text
+    assert 'data-date-format="iso" data-clock="24"' in client.get("/hosts").text

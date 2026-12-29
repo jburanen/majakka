@@ -89,6 +89,37 @@ class Look:
 
 LOOK = "look"  # in PreferenceRecord.values: {"mode": ..., "accent": ...}
 
+# How a user reads dates and times, with an example of each. majakka.js writes them.
+DATE_FORMATS = {
+    "iso": "2026-12-31",
+    "dots": "31.12.2026",
+    "day-first": "31/12/2026",
+    "month-first": "12/31/2026",
+    "day-name": "31 Dec 2026",
+    "month-name": "Dec 31, 2026",
+}
+CLOCKS = {"24": "24 hours (17:05:09)", "12": "12 hours (5:05:09 PM)"}
+
+
+@dataclass(frozen=True)
+class TimeFormat:
+    """How one user reads dates and times: keys of DATE_FORMATS and CLOCKS."""
+
+    date: str = "iso"
+    clock: str = "24"
+
+
+TIME_FORMAT = "time_format"  # in PreferenceRecord.values: {"date": ..., "clock": ...}
+
+
+def check_time_format(date: str, clock: str) -> TimeFormat:
+    """Raises ValueError with a message for the user."""
+    if date not in DATE_FORMATS:
+        raise ValueError("Choose one of the date formats.")
+    if clock not in CLOCKS:
+        raise ValueError("Choose a 24-hour or a 12-hour clock.")
+    return TimeFormat(date, clock)
+
 
 class SystemSettings:
     def __init__(self, db: Database, audit: AuditLog, configured: Settings) -> None:
@@ -161,6 +192,22 @@ class SystemSettings:
             }
             await s.merge(PreferenceRecord(owner=owner, values=values))
         return look
+
+    async def time_format(self, owner: str) -> TimeFormat:
+        """What the user chose, or the default."""
+        own = await self.preference(owner, TIME_FORMAT)
+        if not isinstance(own, dict):
+            return TimeFormat()
+        try:
+            return check_time_format(str(own.get("date")), str(own.get("clock")))
+        except ValueError:
+            return TimeFormat()
+
+    async def save_time_format(self, owner: str, chosen: TimeFormat) -> None:
+        """For this user only. Check it first, with check_time_format()."""
+        if chosen != await self.time_format(owner):
+            value = {"date": chosen.date, "clock": chosen.clock}
+            await self.save_preference(owner, TIME_FORMAT, value)
 
     async def save_default_look(self, look: Look, actor: str) -> None:
         """For all users who chose none themselves."""

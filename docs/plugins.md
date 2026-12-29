@@ -979,7 +979,7 @@ after its `?`, it changes too.
 
 **Times:** a `datetime` in a table cell is shown in the time zone of the browser. In text that a plugin writes, such as
 a `Text`, a note or a tooltip, write a time with `utc_text(at)` (since plugin API 7.19): "2026-12-23 17:14:01 UTC". The
-browser shows every time in that form in its own time zone. Never write a time in Majakka's time zone or the server's.
+browser shows every time in that form in its own time zone and the format that the user chose. Never write a time in Majakka's time zone or the server's.
 
 **A symbol in a cell:** `Cell(text="debian-13.iso", symbol="disc", status=HealthStatus.OK)` shows only that symbol, in
 the colour of the status, or grey without one, with the text as its tooltip. The symbols: `console` and `disc`, and

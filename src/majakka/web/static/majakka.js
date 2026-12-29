@@ -5,6 +5,11 @@
   const toggle = document.getElementById("nav-toggle");
   const sidebar = document.getElementById("sidebar");
 
+  // Sign-in page: opening the username and password section goes straight to its first field.
+  document.getElementById("password-login")?.addEventListener("toggle", (e) => {
+    if (e.target.open) document.getElementById("u").focus();
+  });
+
   if (toggle && sidebar) {
     // Collapsed, the sidebar is an icon rail that opens over the page on hover (majakka.css).
     // On narrow screens it always is one, and the button opens it for a moment. On wide screens the choice is remembered.
@@ -433,11 +438,24 @@
 
   // Times come from the server in UTC. Show them in the browser's time zone: the text of
   // <time data-local-time>, and any time in the tooltip of an element with data-local-title.
+  // The user chose the format (DATE_FORMATS and CLOCKS in core/system.py), which is on <html>.
   const two = (n) => String(n).padStart(2, "0");
   const zoneName = new Intl.DateTimeFormat(undefined, { timeZoneName: "short" });
+  const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
   const localTime = (at) => {
-    const date = [at.getFullYear(), two(at.getMonth() + 1), two(at.getDate())].join("-");
-    const time = [at.getHours(), at.getMinutes(), at.getSeconds()].map(two).join(":");
+    const [year, month, day] = [at.getFullYear(), two(at.getMonth() + 1), two(at.getDate())];
+    const name = MONTHS[at.getMonth()];
+    const date = {
+      dots: `${day}.${month}.${year}`,
+      "day-first": `${day}/${month}/${year}`,
+      "month-first": `${month}/${day}/${year}`,
+      "day-name": `${at.getDate()} ${name} ${year}`,
+      "month-name": `${name} ${at.getDate()}, ${year}`,
+    }[root.dataset.dateFormat] ?? `${year}-${month}-${day}`;
+    const [hours, rest] = [at.getHours(), [at.getMinutes(), at.getSeconds()].map(two).join(":")];
+    const time = root.dataset.clock === "12"
+      ? `${hours % 12 || 12}:${rest} ${hours < 12 ? "AM" : "PM"}`
+      : `${two(hours)}:${rest}`;
     const zone = zoneName.formatToParts(at).find((p) => p.type === "timeZoneName");
     return `${date} ${time} ${zone?.value ?? ""}`.trim();
   };
