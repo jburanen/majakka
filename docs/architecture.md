@@ -30,6 +30,7 @@ src/majakka/
 │   ├── os_types.py      OS types: Linux, Windows and those from plugins
 │   ├── host_use.py      Which plugins use which hosts: ticked, or claimed by tag or OS type
 │   ├── impact.py        What else stops when a host restarts, from what plugins know to run on it
+│   ├── reboot.py        Reboots a host, over SSH or WinRM
 │   ├── host_data.py     The data points that plugins report about hosts, and their sums
 │   ├── bootstrap.py     Creates service accounts on hosts
 │   ├── os_releases.py   Newer major versions of the OS of hosts, from endoflife.date
@@ -225,6 +226,9 @@ name in their manifest. A new one is a core change.
 are hosts in Majakka themselves, by address or else by name, and goes on with those. So the impact of a restart reaches
 from a hypervisor to the containers in its virtual machines. Nothing is stored: plugins answer from what they last read,
 so the impact is as current as that.
+
+**Rebooting a host**: one drawer, `/hosts/<id>/reboot` (`web/reboot_routes.py`), shows the impact and starts a job of the kind
+`host.reboot`. Plugins open it with `?plugin=<id>`, and only for hosts that they use: the drawer and the job both check that.
 
 **Refresh** (`core/schedule.py`) does the same for all hosts that have a login on a schedule, daily at 1:00
 by default. **Settings → General** has the schedule, as a crontab expression, and its time zone,

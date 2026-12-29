@@ -202,11 +202,14 @@ def _state(s: HostState) -> Cell:
     return _dot(HealthStatus.OK, "Up to date")
 
 
-def _restart(s: HostState, stops: str = "") -> Cell:
-    if s.reboot_required:
-        more = f". It also stops {stops}" if stops else ""
-        return _dot(WARNING, f"A restart is needed{more}")
-    return _dot(HealthStatus.OK, "No restart is needed")
+def _restart(host: Host, s: HostState, stops: str) -> Cell | Button:
+    """If one is needed, a button for Majakka's own drawer, which shows what else that stops."""
+    if not s.reboot_required:
+        return _dot(HealthStatus.OK, "No restart is needed")
+    note = "A restart is needed" + (f". It also stops {stops}" if stops else "")
+    return Button(
+        reboot=host.id, label=f"Reboot {host.name}", icon="restart", note=note, primary=True
+    )
 
 
 def ahead(when: datetime, now: datetime) -> str:
@@ -256,7 +259,7 @@ def _host_row(
         _state(s),
         len(s.security),
         *(_level_cell(host, s, word, now) for word in LEVEL_COLUMNS),
-        _restart(s, stops),
+        _restart(host, s, stops),
         _auto(s, now_utc),
         s.source or None,
         Cell(text=utc_text(s.installed_at)) if s.installed_at else None,  # in local time
@@ -554,7 +557,7 @@ def host_updates(
     auto = plan.describe() + (" (it always restarts then)" if plan.reboot and when else "")
     about = Table(
         columns=["Last read", "Source", "Restart", "Automatic installs", "Next"],
-        rows=[[state.read_at, state.source or None, _restart(state), auto, when]],
+        rows=[[state.read_at, state.source or None, _restart(host, state, ""), auto, when]],
     )
     return PanelContent(
         blocks=[Filters(fields=[field]), *working, Buttons(items=[check]), table, about]

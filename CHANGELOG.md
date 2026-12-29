@@ -10,6 +10,18 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.4.8] - 2026-12-29
+
+- **[core]** Hosts: a button in each row reboots the host. It opens the **Host reboot** drawer, which shows the linked items that
+  stop along with it, such as virtual machines and their containers, and the jobs that still work on the host. The reboot
+  is a job, `host.reboot`, also in the API, and is refused outside the maintenance window of the host.
+- **[core]** Plugin API 9.3: plugins open the same drawer with `Button(reboot=host.id)` or `reboot_href()`, for the hosts
+  that they use.
+- **[modular:apt]** By Host: where a restart is needed, the Restart column has a button for that drawer in place of the dot.
+- **[modular:msft_wu]** The same.
+- **[core]** Customizing a page: the x that removes a panel is in the corner, and no longer against the grip that moves it.
+  The list of panels to add shows two rows, and scrolls.
+
 ## [0.4.7] - 2026-12-28
 
 - **[core]** User settings, Personalization: choose how numbers are written, such as 1,234,567.89 or 1.234.567,89. It applies to

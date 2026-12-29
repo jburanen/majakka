@@ -1,0 +1,27 @@
+{# The drawer to reboot a host, with what else that stops: see _drawer_parts.html and core/impact.py. #}
+{% from "_drawer_parts.html" import head, cancel with context %}
+{% from "_icons.html" import icon %}
+{% call head('host-reboot', 2, 'Host reboot', host.name, host.connection.address) %}{{ icon('restart') }}{% endcall %}
+<div class="drawer-body">
+<div data-answer>{% if problem %}<div class="flash error">{{ problem }}</div>{% endif %}</div>
+{% if jobs %}<div class="flash warn">Still working on this host: {% for id, title in jobs %}<a href="/jobs/{{ id }}">{{ title }}</a>{% if not loop.last %}, {% endif %}{% endfor %}. A reboot now would interrupt that.</div>{% endif %}
+<div class="drawer-cols one">
+<fieldset>
+  <legend>Affected by the reboot</legend>
+  {% if impact %}
+  <p class="help hint">These linked items run on {{ host.name }} and stop while it reboots: {{ impact.summary }}. As plugins last read it.</p>
+  <div class="table-wrap"><table><thead><tr><th>Name</th><th>Kind</th><th>Plugin</th><th>Host</th></tr></thead>
+    <tbody>{% for i in impact.items %}<tr><td>{% if i.depth %}<span class="muted">{{ '\u2014 ' * i.depth }}</span>{% endif %}{% if i.href %}<a href="{{ i.href }}">{{ i.name }}</a>{% else %}{{ i.name }}{% endif %}</td>
+      <td>{{ i.kind }}</td><td>{{ plugin_names.get(i.plugin, i.plugin) }}</td>
+      <td>{% if i.host and is_own(i.host) %}<a href="/hosts/{{ i.host }}/edit">{{ i.host_name }}</a>{% elif i.host %}{{ i.host_name }}{% else %}<span class="muted">-</span>{% endif %}</td></tr>{% endfor %}</tbody>
+  </table></div>
+  {% else %}<p class="muted">No plugin knows of anything that runs on this host now.</p>{% endif %}
+</fieldset>
+</div>
+<form method="post" id="drawer-form" action="/hosts/{{ host.id }}/reboot{% if plugin %}?plugin={{ plugin | urlencode }}{% endif %}">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <p class="help">The host reboots one minute after it accepts the command.</p>
+</form>
+</div>
+<footer class="drawer-foot"><button type="submit" form="drawer-form" class="danger with-icon"{% if problem %} disabled{% endif %}>{{ icon('restart') }}Reboot host</button>
+  {{ cancel() }}</footer>

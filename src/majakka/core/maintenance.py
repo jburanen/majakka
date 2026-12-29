@@ -47,6 +47,13 @@ class Maintenance:
     def may_reboot(self, host: Host) -> bool:
         return self._closed(host) is None
 
+    def reboot_refusal(self, host: Host) -> str:
+        """Why the host may not be restarted now, for the user. "" if it may."""
+        window = self._closed(host)
+        if window is None:
+            return ""
+        return f"Outside the maintenance window of {host.name}: {describe(window, self._zone())}."
+
     def refusal(self, host: Host) -> str:
         """Why no job may change the host now, for the user. "" if one may. Jobs that only read
         always may."""

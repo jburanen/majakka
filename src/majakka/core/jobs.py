@@ -14,7 +14,7 @@ import asyncio
 import contextlib
 import uuid
 from collections import Counter
-from collections.abc import Callable, Coroutine, Iterable, Iterator
+from collections.abc import Awaitable, Callable, Coroutine, Iterable, Iterator
 from contextvars import ContextVar
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -36,6 +36,7 @@ from majakka.core.plugins.capabilities import BackupProvider, Capability, PatchP
 from majakka.core.plugins.linked import Impact
 from majakka.core.plugins.manager import PluginManager
 from majakka.core.plugins.panels import ActionResult
+from majakka.core.reboot import RebootError
 from majakka.core.workflows import BackupChoice, StepSpec, Workflow
 from majakka.log import get_logger
 
@@ -75,9 +76,14 @@ _FINISHED = {
 class JobKind(StrEnum):
     PATCH_CHECK = "patch.check"
     PATCH_APPLY = "patch.apply"
+    HOST_REBOOT = "host.reboot"
 
 
-JOB_KINDS = {JobKind.PATCH_CHECK: "Check for updates", JobKind.PATCH_APPLY: "Apply updates"}
+JOB_KINDS = {
+    JobKind.PATCH_CHECK: "Check for updates",
+    JobKind.PATCH_APPLY: "Apply updates",
+    JobKind.HOST_REBOOT: "Reboot host",
+}
 
 
 def job_plugin(job: JobRecord) -> str | None:
@@ -113,6 +119,7 @@ class JobEngine:
         activity: ActivityLog,
         maintenance: Maintenance,
         impact: ImpactService,
+        reboot: Callable[[Host], Awaitable[None]],
         max_concurrency: int = 5,
     ) -> None:
         self._db = db
@@ -123,6 +130,7 @@ class JobEngine:
         self._activity = activity
         self._maintenance = maintenance
         self._impact = impact
+        self._reboot = reboot
         self._sem = asyncio.Semaphore(max_concurrency)
         self._tasks: set[asyncio.Task[None]] = set()
         self._working: Counter[str] = Counter()  # plugin id -> running actions
@@ -259,6 +267,13 @@ class JobEngine:
             log.warning("jobs.interrupted", jobs=len(jobs))
         return len(jobs)
 
+    async def active_on(self, host_id: str) -> list[tuple[str, str]]:
+        """The id and title of each job that is queued or running now and has this host."""
+        async with self._db.session() as s:
+            query = select(JobRecord).where(JobRecord.status.in_(ACTIVE))
+            jobs = (await s.execute(query)).scalars().all()
+        return [(j.id, job_title(j)) for j in jobs if host_id in j.params.get("hosts", [])]
+
     def busy(self) -> int:
         """How many jobs are queued or running now."""
         return len(self._tasks)
@@ -339,15 +354,40 @@ class JobEngine:
                 return p
         return None
 
+    # ------------------------------------------------------------------ restarts
+    async def _reboot_host(self, host: Host, params: dict[str, Any]) -> Outcome:
+        """``params["plugin"]``: whose page it was asked for on, if any."""
+        if set(params) - {"plugin"}:  # such as dry_run: it cannot be simulated
+            raise _NotPossible("A reboot has no such options.")
+        plugin = params.get("plugin")
+        if plugin and plugin not in self._host_use.plugins_for(host):
+            raise _NotPossible("The plugin is not set to use this host.")
+        if refusal := self._maintenance.reboot_refusal(host):
+            raise _NotPossible(refusal)
+        # Before: afterwards, plugins may have read that it is all stopped.
+        affected = await self._impact.of(host)
+        try:
+            await self._reboot(host)
+        except RebootError as exc:
+            raise _NotPossible(str(exc)) from exc
+        outcome: Outcome = {"ok": True, "rebooting": True}
+        if affected:
+            outcome["stopped"] = affected.lines()
+        return outcome
+
+    # ------------------------------------------------------------------ one host
     async def _one(self, job_id: str, kind: JobKind, host: Host, params: dict[str, Any]) -> Outcome:
         label: str = kind  # until the plugin is known
         detail = dict(params)
         async with self._sem:
             try:
-                provider = await self._provider_for(host)
+                reboots = kind is JobKind.HOST_REBOOT
+                provider = None if reboots else await self._provider_for(host)
                 reads = kind is JobKind.PATCH_CHECK or params.get("dry_run") is True
-                if not reads and (refusal := self._maintenance.refusal(host)):
-                    outcome: Outcome = {"ok": False, "error": refusal}
+                if reboots:
+                    outcome: Outcome = await self._reboot_host(host, params)
+                elif not reads and (refusal := self._maintenance.refusal(host)):
+                    outcome = {"ok": False, "error": refusal}
                 elif provider is None:
                     outcome = {"ok": False, "error": NO_PROVIDER}
                 else:
