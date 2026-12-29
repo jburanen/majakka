@@ -140,9 +140,10 @@ items are complete. Until then, changes are released as 0.4.x.
 - 💡 | core | Authentication: API tokens for automation and scripts, scoped to a role
 - 💡 | core | Authentication: optional role per plugin, still mapped from groups
 - 💡 | core | Patch policies per group/tag (security-only, auto-reboot, ordering, serial vs parallel)
-- 💡 | core | Docker: add visibility of orphaned volumes and images no longer associated with any container, and of any crontab jobs related to docker
+- 🚧 | core | Docker: add visibility of orphaned volumes and images no longer associated with any container, and of any crontab jobs related to docker. abandon the host details page and instead use a drawer when clicking on the host in the hosts table. in best practices, treat "has no fixed version" as information instead of a warning.
 - 🚧 | core | Proxmox VE: revisit authentication options to resolve the 403 error when launching console without an active session already established, read in and display/edit the start at boot settings including a dependency-style visualization
 - 🚧 | core | Restic: add restore capability, or command building for manual pasting
+- 🚧 | core | Nginx UI: add host enrichment to linked items - need to have the nginxui plugin learn it's parent container (and host?)
 - 💡 | core | Prometheus: target health monitoring (and config?)
 - 💡 | modular | `dnf` / `yum` patch provider (RHEL, Rocky, Alma, Fedora)
 - 💡 | modular | Authentik
@@ -160,7 +161,10 @@ items are complete. Until then, changes are released as 0.4.x.
 - 💡 | core | Prometheus `/metrics` endpoint, and publish a Grafana dashboard
 - 💡 | core | Plugin marketplace / registry listing
 - 💡 | core | Topology: visualize the relationship of containers to projects to VMs to hypervisors, interfaces to switch ports, etc
-- 📋 | core | Hosts: add terminal/ssh access
+- 💡 | core | Hosts: add terminal/ssh access
+- 💡 | core | Expand the Linked items concept to include both "Contained in" and "Contains" items, display each group on the host settings drawer. Also expand linked items in a way that allows a plugin with containers capability to discover and define a host or a guest of a hypervisor plugin as the containing entity
+- 💡 | core | Make all groups on the host settings drawer collapsible. Add a project-wide standard Host details drawer that can be invoked by any plugins claiming a given host. the host details drawer should not include settings modifications, just viewing of broadly-relevant host information.
+- 💡 | core | Hosts: add an overall status bubble column between the selection checkbox and the host name in the main hosts table. compute a combined status for each host based on high/crit patches available, reboot pending (this needs to be contributed to the hosts table by plugins like Apt or windows update if it isn't already), ping, login, and host key where applicable. hide by default the host table columns for ping, login and host key
 
 ## Development
 
