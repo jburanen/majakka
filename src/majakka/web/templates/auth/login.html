@@ -1,5 +1,17 @@
 {% extends "base.html" %}
 {% block title %}Sign in · Majakka{% endblock %}
+{% macro password_form(focus) %}
+  <form method="post" action="/login">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="next" value="{{ next }}">
+    <div class="field"><label for="u">Username</label>
+      <input id="u" name="username" autocomplete="username"{% if focus %} autofocus{% endif %} required></div>
+    <div class="field"><label for="p">Password</label>
+      <input id="p" type="password" name="password" autocomplete="current-password" required></div>
+    <button type="submit">Sign in</button>
+    <p class="help">{% if has_ldap %}Directory account or local account.{% else %}Local account.{% endif %}</p>
+  </form>
+{% endmacro %}
 {% block content %}
 <section class="card narrow">
   <h2>Sign in</h2>
@@ -7,16 +19,12 @@
   <p><a class="button wide" href="/auth/{{ p.type }}/{{ p.id }}/login?next={{ next | urlencode }}">
     Sign in with {{ p.config.get('button_label') or p.name }}</a></p>
   {% endfor %}
-  {% if sso %}<p class="divider"><span>or</span></p>{% endif %}
-  <form method="post" action="/login">
-    <input type="hidden" name="csrf" value="{{ csrf }}">
-    <input type="hidden" name="next" value="{{ next }}">
-    <div class="field"><label for="u">Username</label>
-      <input id="u" name="username" autocomplete="username" autofocus required></div>
-    <div class="field"><label for="p">Password</label>
-      <input id="p" type="password" name="password" autocomplete="current-password" required></div>
-    <button type="submit">Sign in</button>
-    <p class="help">{% if has_ldap %}Directory account or local account.{% else %}Local account.{% endif %}</p>
-  </form>
+  {% if sso %}
+  <details class="group" id="password-login"{% if password_open %} open{% endif %}><summary>Use a username and password</summary>
+  {{ password_form(password_open) }}
+  </details>
+  {% else %}
+  {{ password_form(true) }}
+  {% endif %}
 </section>
 {% endblock %}

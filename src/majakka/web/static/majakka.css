@@ -884,7 +884,6 @@ button.danger { background: var(--danger); color: var(--on-danger); }
 .button.wide { display: block; text-align: center; }
 .actions { display: flex; gap: 1rem; align-items: center; }
 .danger-zone { margin-top: 2rem; border-top: 1px solid var(--line); padding-top: 1rem; }
-.divider { text-align: center; color: var(--muted); }
 .choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 1rem; }
 .choice { border: 1px solid var(--line); border-radius: 8px; padding: .5rem 1rem 1rem; }
 .choice .button { margin: .25rem .25rem 0 0; }

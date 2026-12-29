@@ -76,7 +76,7 @@ async def _finish(
 
 # ------------------------------------------------------------------ password
 @router.get("/login", response_class=HTMLResponse)
-async def login_page(request: Request, next: str = "/") -> Response:
+async def login_page(request: Request, next: str = "/", password: bool = False) -> Response:
     if await current_principal(request):
         return RedirectResponse(safe_next(next), 303)
     providers = await _rt(request).auth.list_providers(enabled_only=True)
@@ -85,6 +85,7 @@ async def login_page(request: Request, next: str = "/") -> Response:
         "auth/login.html",
         next=safe_next(next),
         sso=[p for p in providers if p.type != ProviderType.LDAP],
+        password_open=password,  # the form is collapsed if there are other ways to sign in
         has_ldap=any(p.type == ProviderType.LDAP for p in providers),
     )
 
@@ -99,7 +100,7 @@ async def login_submit(request: Request) -> Response:
     )
     if result.principal is None:
         flash(request, result.error, "error")
-        return RedirectResponse(f"/login?next={next_url}", 303)
+        return RedirectResponse(f"/login?password=1&next={next_url}", 303)
     sign_in(request, result.principal)
     return RedirectResponse(next_url, 303)
 

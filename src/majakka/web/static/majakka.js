@@ -5,6 +5,11 @@
   const toggle = document.getElementById("nav-toggle");
   const sidebar = document.getElementById("sidebar");
 
+  // Sign-in page: opening the username and password section goes straight to its first field.
+  document.getElementById("password-login")?.addEventListener("toggle", (e) => {
+    if (e.target.open) document.getElementById("u").focus();
+  });
+
   if (toggle && sidebar) {
     // Collapsed, the sidebar is an icon rail that opens over the page on hover (majakka.css).
     // On narrow screens it always is one, and the button opens it for a moment. On wide screens the choice is remembered.

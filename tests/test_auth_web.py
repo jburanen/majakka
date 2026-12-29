@@ -370,6 +370,28 @@ def _save_oidc(client: TestClient, preset: str) -> int:
     return int(rec.id)
 
 
+def test_password_form_is_collapsed_below_sso(client: TestClient) -> None:
+    pid = _save_oidc(client, "generic")
+    _post(client, "/logout", "/", {})
+    page = client.get("/login").text
+    section = '<details class="group" id="password-login">'
+    button, form = page.index(f"/auth/oidc/{pid}/login"), page.index('name="username"')
+    assert button < page.index(section) < form
+    assert "autofocus" not in page
+
+    wrong = {"username": "admin", "password": "nope-nope-nope"}
+    failed = client.get(_post(client, "/login", "/login", wrong).headers["location"]).text
+    assert '<details class="group" id="password-login" open>' in failed
+    assert "autofocus" in failed
+    login(client, "admin", ADMIN_PASSWORD)
+
+
+def test_password_form_is_shown_directly_without_sso(ldap_client: TestClient) -> None:
+    _post(ldap_client, "/logout", "/", {})
+    page = ldap_client.get("/login").text
+    assert "password-login" not in page and "autofocus" in page
+
+
 def test_authentik_blueprint_download(client: TestClient) -> None:
     pid = _save_oidc(client, "authentik")
     page = client.get(f"/settings/auth/providers/{pid}").text

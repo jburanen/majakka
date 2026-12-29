@@ -10,6 +10,11 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.4.3] - 2026-12-28
+
+- **[core]** Sign-in page: with an OpenID Connect or SAML login method, its button is the default, and the username and
+  password are in a collapsed section below it. The section is open again after a failed attempt.
+
 ## [0.4.2] - 2026-12-28
 
 - **[modular:docker]** Projects that build their images have a **Pull** button in Project Controls: `git pull` with sudo in
