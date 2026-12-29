@@ -606,8 +606,16 @@ def test_plugins_by_category(client: TestClient) -> None:
         for path in ("/plugins/nginx", "/plugins/nginx/settings"):
             page = client.get(path).text
             assert _current(page) == [f"/categories/{name}"] and "/plugins/nginx_ui" in _tabs(page)
-    # One alone needs no tabs.
-    assert _tabs(client.get("/categories/dhcp").text) == []
+    # On the plugin's own page they are in the title bar, in place of the title.
+    for path, inside in (("/plugins/nginx", True), ("/plugins/nginx/pages/site?site=a", False)):
+        page = client.get(path).text
+        assert page.count('<nav class="plugin-tabs"') == 1
+        assert ('<div class="page-head tabbed">' in page) is inside
+        assert ('<h1 class="unseen">Nginx</h1>' in page) is inside
+    assert "/categories/networking" not in shown  # Oxidized is only for backups
+    # One alone needs no tabs, and has its title.
+    dhcp = client.get("/categories/dhcp").text
+    assert _tabs(dhcp) == [] and "<h1>Windows DHCP</h1>" in dhcp
     assert client.get("/categories/nope").status_code == 404
 
     # Their order and visibility are the user's own, and those of the list stay as they are.

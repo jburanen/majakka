@@ -106,11 +106,7 @@
     </nav>
     <div class="settings-body">
     {% endif %}
-    {% if plugin_tabs %}
-    <nav class="plugin-tabs" aria-label="{{ nav_active.label }}">
-      {% for t in plugin_tabs %}<a href="{{ t.href }}"{% if t == plugin_tab %} aria-current="page"{% endif %}>{{ plugin_icon(t.plugin) }}{{ t.label }}<span class="nav-busy" data-busy-plugin="{{ t.plugin.id }}" role="status" hidden>{{ icon('spinner') }}</span></a>{% endfor %}
-    </nav>
-    {% endif %}
+    {% block plugin_tabs %}{% if plugin_tabs %}{% include "_plugin_tabs.html" %}{% endif %}{% endblock %}
     {% block content %}{% endblock %}
     {% if settings_section %}</div>
     {#- Design standard: Save and Cancel in a bar across the bottom of the card, as settings-foot. #}

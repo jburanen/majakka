@@ -13,8 +13,10 @@ Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 ## [0.4.5] - 2026-12-28
 
 - **[core]** User settings, Personalization: show the plugins in the sidebar as a list, or as categories, such as DNS or
-  Backups. The plugins of a category are tabs at the top of their pages. Each user can order and hide the categories, as
-  the other entries. If a list is so long that the sidebar scrolls, an icon beside **Plugins** links to the setting.
+  Backups. The plugins of a category are tabs at the top of their pages, in place of the title. Each user can
+  order and hide the categories, as the other entries. If a list is so long that the sidebar scrolls, an icon beside
+  **Plugins** links to the setting.
+- **[modular:oxidized]** Its only capability is backup, no longer also networking.
 
 ## [0.4.4] - 2026-12-28
 

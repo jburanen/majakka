@@ -1,0 +1,5 @@
+{# The plugins of the category that is open (web/categories.py), with a link to each. #}
+{% from "_icons.html" import icon, plugin_icon with context %}
+<nav class="plugin-tabs" aria-label="{{ nav_active.label }}">
+  {% for t in plugin_tabs %}<a href="{{ t.href }}"{% if t == plugin_tab %} aria-current="page"{% endif %}>{{ plugin_icon(t.plugin) }}{{ t.label }}<span class="nav-busy" data-busy-plugin="{{ t.plugin.id }}" role="status" hidden>{{ icon('spinner') }}</span></a>{% endfor %}
+</nav>
