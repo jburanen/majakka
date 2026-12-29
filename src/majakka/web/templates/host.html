@@ -174,7 +174,7 @@
       {% if linked %}
       <p class="help hint">What plugins know to run on this host. All that is running stops while this host restarts.</p>
       <div class="table-wrap"><table><thead><tr><th>Name</th><th>Kind</th><th>Plugin</th><th class="fixed">Running</th><th>Host</th></tr></thead>
-        <tbody>{% for k in linked %}<tr><td>{% if k.depth %}<span class="muted">{{ '\u2014 ' * k.depth }}</span>{% endif %}{% if k.item.href %}<a href="{{ k.item.href }}">{{ k.item.name }}</a>{% else %}{{ k.item.name }}{% endif %}</td>
+        <tbody>{% for k in linked %}<tr><td>{% if k.depth %}<span class="part-of" style="--depth: {{ k.depth }}">{{ icon('turn') }}</span>{% endif %}{% if k.item.href %}<a href="{{ k.item.href }}">{{ k.item.name }}</a>{% else %}{{ k.item.name }}{% endif %}</td>
           <td>{{ k.item.kind }}</td><td>{{ plugin_names.get(k.plugin_id, k.plugin_id) }}</td><td class="fixed">{{ 'yes' if k.item.running else 'no' }}</td>
           <td>{% if k.host %}<a href="/hosts/{{ k.host.id }}/edit">{{ k.host.name }}</a>{% else %}<span class="muted">-</span>{% endif %}</td></tr>{% endfor %}</tbody>
       </table></div>

@@ -405,6 +405,10 @@ class Button(_Strict):
     # In place of an action: opens this one of PluginManifest.drawers. drawer_view() gets ``params``
     # (since plugin API 9.1). Not in a Form, or with ``confirm``.
     drawer: Id | None = None
+    # Or: opens core's drawer to reboot the host with this id, with what else that stops. Only for
+    # a host that the plugin uses. As for ``drawer``, not in a Form, or with ``confirm``. See
+    # reboot_href() too (since plugin API 9.3).
+    reboot: str = ""
     label: str
     confirm: str = ""  # ask this question first
     danger: bool = False
@@ -429,9 +433,9 @@ class Button(_Strict):
 
     @model_validator(mode="after")
     def _status_of_something(self) -> Button:
-        if bool(self.action) == bool(self.drawer):
+        if [bool(self.action), bool(self.drawer), bool(self.reboot)].count(True) != 1:
             raise ValueError("a button needs an action, or a drawer to open")
-        if self.drawer and (self.confirm or self.on is not None):
+        if (self.drawer or self.reboot) and (self.confirm or self.on is not None):
             raise ValueError("a button that opens a drawer has no question, and is not on or off")
         if self.status and not self.on:
             raise ValueError("the status of a button is for one that is on")
@@ -745,7 +749,7 @@ class Form(_Strict):
         if self.instant and any(f.type is FieldType.FILES for f in self.fields):
             raise ValueError("a form with files is sent with its button")
         for button in [self.button, *self.more]:
-            if button.drawer:
+            if button.drawer or button.reboot:
                 raise ValueError("the buttons of a form send it, and open no drawer")
             if {f.name for f in self.fields} & button.params.keys():
                 raise ValueError("a field and a parameter have the same name")

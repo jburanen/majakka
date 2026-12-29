@@ -44,6 +44,7 @@ from majakka.core.plugins.data import DataPoint
 from majakka.core.plugins.manager import PluginManager
 from majakka.core.profiles import Profiles
 from majakka.core.proxies import ProxyService
+from majakka.core.reboot import Reboots
 from majakka.core.schedule import HostRefresh
 from majakka.core.secrets import (
     HOST_VAULT,
@@ -106,6 +107,7 @@ class Runtime:
     tls: TlsService
     impact: ImpactService
     os_releases: OsReleases
+    reboots: Reboots
 
     @classmethod
     def build(cls, settings: Settings) -> Runtime:
@@ -283,6 +285,7 @@ class Runtime:
             activity,
             maintenance,
             impact,
+            lambda host: reboots.reboot(host),  # made further on
             settings.max_concurrency,
         )
         jobs.on_busy_change = live.busy_changed
@@ -300,6 +303,8 @@ class Runtime:
         host_refresh.after = plugin_refresh.with_hosts
         domains = DomainAccounts(inventory, access, transports, secrets)
         bootstrap = BootstrapService(inventory, transports, host_keys, activity, access, domains)
+
+        reboots = Reboots(transports, access, bootstrap)
 
         async def first_read(host: Host) -> None:
             await access.read_facts(host)  # first: plugins get these with the host
@@ -366,6 +371,7 @@ class Runtime:
             OsReleases(
                 db, lambda: [access.os(h) for h in inventory.all()], lambda: system.os_releases
             ),
+            reboots,
         )
 
     async def start(self) -> None:

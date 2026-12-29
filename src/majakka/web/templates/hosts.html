@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "_tables.html" import table_head, star with context %}
-{% from "_icons.html" import icon, icon_button, os_logo_svg, plugin_icon with context %}
+{% from "_icons.html" import icon, icon_button, icon_link, os_logo_svg, plugin_icon with context %}
 {% block title %}Hosts · Majakka{% endblock %}
 {% block head %}{% if hosts %}<script src="/static/dashboard.js?v={{ asset_version }}" defer></script>{% endif %}{% endblock %}
 {% block content %}
@@ -118,9 +118,10 @@
           {%- else %}<span title="{{ m.long_name }}">{{ plugin_icon(m, true) }}</span>{% endif %}
           {%- else %}-{% endfor %}</span></td>
         <td>{{ t.source }}</td>
-        {% if writer %}<td>{% if can_test(t) %}<form method="post" action="/hosts/{{ t.id }}/test-access">
+        {% if writer %}<td class="row-actions">{% if can_test(t) %}<form method="post" action="/hosts/{{ t.id }}/test-access">
           <input type="hidden" name="csrf" value="{{ csrf }}">
-          {{ icon_button('refresh', 'Refresh ' ~ t.name) }}</form>{% endif %}</td>{% endif %}
+          {{ icon_button('refresh', 'Refresh ' ~ t.name) }}</form>{% endif %}
+          {% if can_reboot(t) %}{{ icon_link('restart', 'Reboot ' ~ t.name, '/hosts/' ~ t.id ~ '/reboot') }}{% endif %}</td>{% endif %}
       </tr>
     {% endfor %}
     </tbody>

@@ -88,6 +88,7 @@ async def hosts(request: Request, principal: Reader) -> Response:
             rt.access.os(host), rt.access.os_edition(host)
         ),
         can_test=rt.access.can_test,
+        can_reboot=rt.reboots.possible,
         used_by=lambda t: [plugins[i] for i in rt.host_use.plugins_for(t)],
         data_points=data_points,
         data=rt.host_data.reports,

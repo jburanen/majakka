@@ -36,7 +36,7 @@
   <p class="help">Drag a panel by its title to move it, and by its corner to resize it. Some panels have settings, and can be added more than once. Nothing changes until you save.</p>
   <div class="picker">
     {% for p in available.values() %}
-    <button type="button" class="pick" data-add="{{ p.key }}"{% if p.multiple %} data-multiple{% endif %} data-source="{{ p.key.split('/')[0] }}">
+    <button type="button" class="pick" title="{{ p.spec.description }}" data-add="{{ p.key }}"{% if p.multiple %} data-multiple{% endif %} data-source="{{ p.key.split('/')[0] }}">
       {%- set kind = panel_kinds.get(p.key) %}
       <strong class="pick-title">{% if kind %}<span class="pick-kind" title="{{ kind_names[kind] }}" aria-label="{{ kind_names[kind] }}">{{ icon('kind_' ~ kind) }}</span>{% endif %}{{ p.spec.title }}</strong>{% if is_dashboard %} <small class="muted">{{ p.source_name }}</small>{% endif %}
       {% if p.spec.description %}<span class="help">{{ p.spec.description }}</span>{% endif %}

@@ -47,9 +47,10 @@ def table_columns(
 
 
 def _centered(cell: Any) -> bool:
-    """Only a number, the circle, symbol or icon of a status, or a button that is on or off."""
+    """Only a number, the circle, symbol or icon of a status, or a button that is on or off, or
+    that reboots a host."""
     if isinstance(cell, Button):
-        return cell.on is not None
+        return cell.on is not None or bool(cell.reboot)
     if isinstance(cell, Cell):
         return (
             cell.dot
@@ -140,6 +141,8 @@ def _sort_key(cell: Any) -> _SortKey:
     if isinstance(cell, Button) and cell.on is not None:
         rank = _SEVERITY[cell.status or HealthStatus.OK] if cell.on else len(_SEVERITY)
         return ((0, rank + 1 if cell.disabled else rank, ""),)
+    if isinstance(cell, Button) and cell.reboot:  # in place of a dot, if a restart is needed
+        return ((0, _SEVERITY[HealthStatus.WARNING if cell.note else HealthStatus.OK], ""),)
     if isinstance(cell, Links) and cell.sort is not None:
         return ((0, cell.sort, ""),)
     if isinstance(cell, datetime):

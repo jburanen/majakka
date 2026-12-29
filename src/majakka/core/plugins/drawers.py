@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from typing import Annotated, Literal
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 
 from pydantic import Field, TypeAdapter, ValidationError, model_validator
 
@@ -145,7 +145,7 @@ class DrawerContent(_Strict):
             raise ValueError("rows and fields need names of their own")
         if any(set(names) & b.params.keys() for b in (self.save, *self.more) if b):
             raise ValueError("a field and a parameter have the same name")
-        if any(b.drawer for b in self.buttons()):
+        if any(b.drawer or b.reboot for b in self.buttons()):
             raise ValueError("the buttons of a drawer do something, and open no other drawer")
         switches = [p for p in self.parts if isinstance(p, Switch)]
         if len(switches) > 1:
@@ -163,8 +163,18 @@ def drawer_href(
     """The address of a drawer, for Cell.href: over the page where the link is, or else over the
     main page of the plugin or ``page``, such as "/plugins/apt/pages/install?id=1"."""
     path = f"/drawers/{plugin_id}/{drawer}" + (f"?{urlencode(view)}" if view else "")
-    under = page or f"/plugins/{plugin_id}"
-    return f"{under}{'&' if '?' in under else '?'}{urlencode({'drawer': path})}"
+    return _over(page or f"/plugins/{plugin_id}", path)
+
+
+def reboot_href(plugin_id: str, host_id: str, page: str = "") -> str:
+    """The same for core's drawer to reboot a host that the plugin uses, with what else that stops
+    (since plugin API 9.3). ``Button.reboot`` is a button for it."""
+    path = f"/hosts/{quote(host_id, safe='')}/reboot?{urlencode({'plugin': plugin_id})}"
+    return _over(page or f"/plugins/{plugin_id}", path)
+
+
+def _over(page: str, drawer: str) -> str:
+    return f"{page}{'&' if '?' in page else '?'}{urlencode({'drawer': drawer})}"
 
 
 _sent = TypeAdapter(Annotated[list[list[str | None]], Field(max_length=MAX_ROWS_SENT)])

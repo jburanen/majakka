@@ -256,6 +256,16 @@ def _state(s: HostState, cves: Cves | None) -> Cell:
     return _dot(HealthStatus.OK, "Up to date")
 
 
+def _restart(host: Host, s: HostState, stops: str) -> Cell | Button:
+    """If one is needed, a button for Majakka's own drawer, which shows what else that stops."""
+    if not s.reboot_required:
+        return _dot(HealthStatus.OK, "No restart is needed")
+    note = "A restart is needed" + (f". It also stops {stops}" if stops else "")
+    return Button(
+        reboot=host.id, label=f"Reboot {host.name}", icon="restart", note=note, primary=True
+    )
+
+
 def _host_row(
     host: Host,
     s: HostState | None,
@@ -293,9 +303,7 @@ def _host_row(
             else [sum(bool(_severity(u, cves)) for u in s.updates)]
         ),
         *(sizes[k] for k in SIZES),
-        _dot(WARNING, "A restart is needed" + (f". It also stops {stops}" if stops else ""))
-        if s.reboot_required
-        else _dot(HealthStatus.OK, "No restart is needed"),
+        _restart(host, s, stops),
         pro.get(s.pro if _system(host).startswith("Ubuntu ") else "", Cell(text="")),
         len(s.packages),
         *_upgrade_buttons(host, s),

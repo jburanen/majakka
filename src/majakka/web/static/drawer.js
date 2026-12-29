@@ -4,7 +4,7 @@
 // ?drawer=..., so a reload, Back and a copied link work. The page behind it is dimmed and locked.
 (() => {
   const HEADER = "X-Majakka-Drawer";
-  const OWN = /^\/(hosts\/(new|[^/]+\/(edit|bootstrap|host-keys))|workflows\/(new|[^/]+\/edit)|dashboard\/links\/[^/]+)$/;
+  const OWN = /^\/(hosts\/(new|[^/]+\/(edit|bootstrap|host-keys|reboot))|workflows\/(new|[^/]+\/edit)|dashboard\/links\/[^/]+)$/;
   const NOTICES = "/notifications";
   const drawer = document.getElementById("drawer");
   const content = document.getElementById("drawer-content");

@@ -30,6 +30,7 @@ from majakka.core.plugins.drawers import (
     Rows,
     Switch,
     drawer_href,
+    reboot_href,
     rows_of,
 )
 from majakka.core.plugins.fields import FieldType, InputField
@@ -156,6 +157,7 @@ __all__ = [
     "drawer_href",
     "next_run",
     "pem",
+    "reboot_href",
     "rows_of",
     "utc_text",
 ]

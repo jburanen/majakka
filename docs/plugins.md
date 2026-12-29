@@ -21,7 +21,7 @@ class MyPlugin(Plugin):
         homepage="https://tool.example.com",  # required: the website of what it works with
         source_url="https://github.com/example/my-plugin",  # optional, see "README and source"
         tier=PluginTier.MODULAR,  # CORE is only for plugins that ship with Majakka
-        api_version="9.2",  # PLUGIN_API_VERSION this was written for
+        api_version="9.3",  # PLUGIN_API_VERSION this was written for
         requires=[],  # other plugin ids that must load first
         uses_hosts=True,  # only if it works with hosts
         default_tag="my-tag",  # optional, see "Using hosts"
@@ -1080,6 +1080,8 @@ seconds, also if someone is using it. Leave it out of the contents once the work
 small text after the buttons, `Form(stacked=True)` puts each field below the one before, and
 `PanelContent(title_hint=...)` is a small text beside the title, such as a version.
 
+**Since plugin API 9.3:** `Button(reboot=host.id)` opens the drawer to [reboot a host](#rebooting-a-host).
+
 **Since plugin API 9.2:** `Button(icon="github")` shows the GitHub logo.
 
 **Since plugin API 8.9:** `Group(collapsible=True)` is closed until the user clicks its title, or open at first with
@@ -1179,6 +1181,22 @@ A `FILES` field works as in a form. If the user chose files, `drawer_upload(draw
 of `drawer_action()`, and again with the same files after a question.
 
 Check in `drawer_action()` that what the user saw is still so, if a change made elsewhere meanwhile would be lost.
+
+### Rebooting a host
+
+Core has one drawer to reboot a host, for its own pages and those of plugins (since plugin API 9.3). It shows the
+[linked items](#linked-items) that stop along with the host, whichever plugins know of them, and the jobs that still work on it.
+Do not make your own. A plugin can open it for the hosts that it uses, and needs no `DrawerSpec` or action for it:
+
+```python
+Button(reboot=host.id, label=f"Reboot {host.name}", icon="restart")  # in a panel
+Cell(text="Restart needed", href=reboot_href("apt", host.id))  # or a link
+```
+
+Core signs in to the host and reboots it in a job, `host.reboot`, unless its maintenance window is closed. Only operators and
+administrators see the button. In a table, others see its `note` as a dot, and the link as plain text. A panel with a button for a host that the plugin does
+not use fails to load. An action that restarts a host as part of its own work, such as after updates, still does that itself,
+with `restarts_with` and `ctx.may_reboot()`.
 
 ## Widgets
 

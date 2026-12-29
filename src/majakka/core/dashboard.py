@@ -582,6 +582,8 @@ class DashboardService:
             log.warning("panel.other_kind", panel=panel.key, kind=panel.spec.kind, shows=shown)
         drawers = self._drawer_ids(panel.source)
         for b in content.buttons():
+            if b.reboot and all(h.id != b.reboot for h in self._host_use.hosts_for(panel.source)):
+                raise PanelError(f"the plugin does not use the host {b.reboot!r}")
             if b.drawer and b.drawer not in drawers:
                 raise PanelError(f"drawer {b.drawer!r} is not in PluginManifest.drawers")
             if b.action and b.action not in panel.spec.actions:
