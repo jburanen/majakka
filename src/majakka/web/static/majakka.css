@@ -920,6 +920,10 @@ th, td { text-align: left; padding: .4rem .4rem; }
 .lines-2 tbody td { height: calc(2.9em + .8rem); }
 .cell-to { display: flex; align-items: center; gap: .2rem; white-space: nowrap; }
 .cell-to .icon { flex: none; width: 1em; height: 1em; color: var(--muted); stroke-width: 2.4; }
+/* Before an item that is part of the one above it, further in for each level. */
+.part-of { margin-left: calc((var(--depth) - 1) * 1.25rem); color: var(--muted); }
+td:has(> .part-of) { white-space: nowrap; }
+.part-of .icon { width: 1rem; height: 1rem; margin-right: .3rem; vertical-align: -.15rem; }
 /* Cell.below: the second line of a row, which may run on below the cells to its right. With two
    in a row, dashboard.js keeps them apart. */
 tr:has(.cell-below) > td { vertical-align: top; }

@@ -11,7 +11,7 @@
   {% if impact %}
   <p class="help hint">These linked items run on {{ host.name }} and stop while it reboots: {{ impact.summary }}. As plugins last read it.</p>
   <div class="table-wrap"><table><thead><tr><th>Name</th><th>Kind</th><th>Plugin</th><th>Host</th></tr></thead>
-    <tbody>{% for i in impact.items %}<tr><td>{% if i.depth %}<span class="muted">{{ '\u2014 ' * i.depth }}</span>{% endif %}{% if i.href %}<a href="{{ i.href }}">{{ i.name }}</a>{% else %}{{ i.name }}{% endif %}</td>
+    <tbody>{% for i in impact.items %}<tr><td>{% if i.depth %}<span class="part-of" style="--depth: {{ i.depth }}">{{ icon('turn') }}</span>{% endif %}{% if i.href %}<a href="{{ i.href }}">{{ i.name }}</a>{% else %}{{ i.name }}{% endif %}</td>
       <td>{{ i.kind }}</td><td>{{ plugin_names.get(i.plugin, i.plugin) }}</td>
       <td>{% if i.host and is_own(i.host) %}<a href="/hosts/{{ i.host }}/edit">{{ i.host_name }}</a>{% elif i.host %}{{ i.host_name }}{% else %}<span class="muted">-</span>{% endif %}</td></tr>{% endfor %}</tbody>
   </table></div>
