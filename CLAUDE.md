@@ -57,11 +57,12 @@ plugins `PageSpec(title=..., about=...)`. Never put the name in the title itself
 
 ## Host details
 
-Everything about one host is in one drawer, **Host details** (`/hosts/<id>/details`, `web/host_details_routes.py`): what is
-known about it, what it contains and is contained in, and what each plugin has for it. A plugin with settings for a host, or
-details of one to show, puts them there: `PanelSpec(per_host=True)` and `DrawerSpec(host_settings=True)`, with links by
-`host_href()`. Never make a page or another drawer for that. What Majakka itself keeps for a host, such as its address and
-login, is changed only in the host settings drawer. Every group in both can be folded.
+The settings that a plugin has for one host go in the **Host details** drawer (`/hosts/<id>/details?plugin=<id>`,
+`web/host_details_routes.py`): `DrawerSpec(host_settings=True)`, opened with `host_href()`. Never make a page or another drawer
+for them. The drawer also has what is known about the host, what it is contained in, and what it contains, and only the settings of the
+plugin that it is opened from, never those of others. Tables and other data about a host go on the page that
+the plugin has for each host: `PanelSpec(per_host=True)`. What Majakka itself keeps for a host, such as its address and login, is changed
+only in the host settings drawer. Every group in both drawers can be folded.
 
 ## Docs to keep current
 

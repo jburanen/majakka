@@ -39,9 +39,9 @@ class DrawerSpec(_Strict):
     icon: ButtonIcon = "add"
     page: Id | None = None
     # Since plugin API 9.4: the settings that the plugin has for one host. They are in the Host
-    # details drawer, below the panels with PanelSpec.per_host, and not in a drawer of their own.
-    # drawer_view() gets the id of the host as ``view["host"]``. Only ``columns`` and ``save`` of
-    # its contents are used. A plugin has one of these at most.
+    # details drawer when it is opened from this plugin, below the panels with
+    # PanelSpec.in_details. drawer_view() gets the id of the host as ``view["host"]``. A plugin has
+    # one of these at most.
     host_settings: bool = False
 
     @model_validator(mode="after")
@@ -133,10 +133,6 @@ class DrawerContent(_Strict):
     # At the right end, such as "Delete zone". Sends its own params only.
     delete: Button | None = None
 
-    # With DrawerSpec.host_settings: the user has to confirm what is shown, such as what the plugin
-    # found by itself. Save then sends it also if nothing was changed, if its group is open.
-    confirm: bool = False
-
     @property
     def parts(self) -> list[DrawerPart]:
         return [p for column in self.columns for g in column for p in g.parts]
@@ -186,8 +182,8 @@ def reboot_href(plugin_id: str, host_id: str, page: str = "") -> str:
 
 def host_href(plugin_id: str, host_id: str) -> str:
     """The address of core's drawer with the details of a host that the plugin uses, for Cell.href
-    (since plugin API 9.4). It opens over the page where the link is, with the groups of this
-    plugin open: its panels with PanelSpec.per_host, and its DrawerSpec.host_settings."""
+    (since plugin API 9.4). It opens over the page where the link is, with the settings
+    that this plugin has for the host: DrawerSpec.host_settings and PanelSpec.in_details."""
     return f"/hosts/{quote(host_id, safe='')}/details?{urlencode({'plugin': plugin_id})}"
 
 

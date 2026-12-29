@@ -25,6 +25,7 @@ from majakka.core.plugins import (
     DrawerSpec,
     Fields,
     InputField,
+    PanelSpec,
     host_href,
 )
 from test_dashboard import DemoPlugin
@@ -109,7 +110,6 @@ def test_it_opens_over_the_page_it_was_asked_from(client: TestClient, demo: Demo
     assert goes_to("/hosts/t1/details") == ("/hosts", ["/hosts/t1/details"])
     href = host_href("demo", "t1")
     assert goes_to(href) == ("/plugins/demo", [href])
-    assert client.get("/plugins/demo/hosts/t1", follow_redirects=False).headers["location"] == href
     named = client.get("/hosts/named/t1.example.lan", follow_redirects=False)
     assert named.headers["location"] == "/hosts/t1/details"
     assert drawer_get(client, "/hosts/named/t1.example.lan").status_code == 200
@@ -122,16 +122,29 @@ def test_it_opens_over_the_page_it_was_asked_from(client: TestClient, demo: Demo
         assert drawer_get(client, missing).status_code == 404
 
 
-def test_it_shows_facts_and_each_plugin(client: TestClient, demo: DemoPlugin) -> None:
-    page = drawer_get(client, host_href("demo", "t1")).text
-    for group in ("Host", "Contains", "Contained in"):
-        assert f"<summary>{group}</summary>" in page
-    groups = re.findall(r'data-source="([^"]+)"( open)?', page)
-    assert groups[0] == ("demo", " open") and ("apt", "") in groups
-    assert 'data-panel="demo/one"' in page and 'data-panel="apt/host"' in page
-    # Nothing of Majakka's own settings, nor a way there.
-    assert "/hosts/t1/edit" not in page and 'name="address"' not in page
-    assert "data-save-each" not in page  # no plugin has settings
+def test_it_has_only_the_plugin_it_is_opened_from(
+    client: TestClient, docker: None, demo: DemoPlugin
+) -> None:
+    def groups(url: str) -> list[str]:
+        page = drawer_get(client, url).text
+        # Nothing of Majakka's own settings, nor a way there.
+        assert "/hosts/t1/edit" not in page and 'name="address"' not in page
+        return re.findall(r"<summary>(?:<svg.*?</svg>)?([^<]+)</summary>", page, re.DOTALL)
+
+    facts = ["Host", "Contained in", "Contains"]
+    assert groups("/hosts/t1/details") == facts
+    # These have no settings for a host. What they show about one is on their page for it.
+    assert groups(host_href("apt", "t1")) == groups(host_href("demo", "t1")) == facts
+    assert groups(host_href("docker", "t1"))[:4] == [*facts, "Docker"]
+    page = drawer_get(client, host_href("docker", "t1")).text
+    assert re.findall(r'data-panel="([^"]+)"', page) == ["docker/host_settings"]
+    for plugin, panel in (("apt", "apt/host"), ("demo", "demo/one")):
+        page = client.get(f"/plugins/{plugin}/hosts/t1").text
+        assert f'data-panel="{panel}"' in page
+        assert f'href="/hosts/t1/details?plugin={plugin}"' in page
+    # All that Docker has about a host is in the drawer.
+    to = client.get("/plugins/docker/hosts/t1", follow_redirects=False).headers["location"]
+    assert to == host_href("docker", "t1")
 
 
 def test_contains_and_contained_in(client: TestClient, docker: None) -> None:
@@ -170,9 +183,10 @@ def kept(demo: DemoPlugin, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
 def test_the_settings_of_plugins_are_in_it(client: TestClient, kept: dict[str, Any]) -> None:
     page = drawer_get(client, host_href("demo", "t1")).text
     assert kept["view"] == {"host": "t1"}
-    assert "<summary>Folders</summary>" in page and "data-save-each" in page
+    assert "<summary>Folders</summary>" in page and "Save</button>" in page
     post = "/drawers/demo/mine/actions/keep"
-    assert f'data-post="{post}"' in page
+    assert 'data-post="/drawers/demo/mine/actions/"' in page and 'data-action="keep"' in page
+    assert "Folders" not in drawer_get(client, "/hosts/t1/details").text
     sent = {"csrf": csrf_from(client, "/hosts"), "params": '{"host": "t1", "at": "x"}'}
     assert client.post(post, data=sent).json()["ok"]
     assert kept["sent"] == [{"host": "t1", "at": "x"}]
@@ -185,20 +199,22 @@ def test_settings_that_fail_leave_the_rest(client: TestClient, kept: dict[str, A
     usual = kept["content"]
     kept["content"] = ValueError("This host was not read yet.")
     page = drawer_get(client, host_href("demo", "t1")).text
-    assert "This host was not read yet." in page and "data-save-each" not in page
-    assert 'data-panel="demo/one"' in page
+    assert "This host was not read yet." in page and "Save</button>" not in page
+    assert "<summary>Contains</summary>" in page
+    kept["content"] = RuntimeError("no route")
+    assert "The settings could not be loaded" in drawer_get(client, host_href("demo", "t1")).text
+    # It can have all that other drawers have.
     remove = Button(action="keep", label="Remove")
     kept["content"] = usual.model_copy(update={"delete": remove})
-    page = drawer_get(client, host_href("demo", "t1")).text
-    assert "The settings could not be loaded" in page
+    assert "Remove</button>" in drawer_get(client, host_href("demo", "t1")).text
 
 
 def test_readers_see_it_without_settings(setup_client: TestClient, kept: dict[str, Any]) -> None:
     login(setup_client, "reader", READER_PASSWORD)
     assert 'href="/hosts/t1/details"' in setup_client.get("/hosts").text
     page = drawer_get(setup_client, host_href("demo", "t1"))
-    assert page.status_code == 200 and 'data-panel="demo/one"' in page.text
-    assert "Folders" not in page.text and "data-save-each" not in page.text
+    assert page.status_code == 200 and "<summary>Contains</summary>" in page.text
+    assert "Folders" not in page.text and "Save</button>" not in page.text
 
 
 def test_what_a_manifest_can_say(demo: DemoPlugin) -> None:
@@ -208,6 +224,8 @@ def test_what_a_manifest_can_say(demo: DemoPlugin) -> None:
         type(demo.manifest)(**given | {"drawers": [SETTINGS, {**SETTINGS.model_dump(), "id": "b"}]})
     with pytest.raises(ValidationError, match="have no button"):
         DrawerSpec(id="a", title="A", host_settings=True, button="Open")
+    with pytest.raises(ValidationError, match="for a panel with per_host"):
+        PanelSpec(id="a", title="A", in_details=True)
 
 
 def test_every_group_of_the_host_settings_folds(client: TestClient) -> None:

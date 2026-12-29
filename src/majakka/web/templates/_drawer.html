@@ -1,8 +1,7 @@
 {# A drawer of a plugin: DrawerContent. #}
 {% from "_drawer_parts.html" import head, cancel with context %}
-{% from "_drawer_groups.html" import parts with context %}
+{% from "_drawer_groups.html" import foot, parts with context %}
 {% from "_icons.html" import icon, plugin_shape with context %}
-{% macro send(x, look='') %}<button type="submit" form="drawer-form" class="{{ 'danger' if x.danger else look }}{% if x.icon %} with-icon{% endif %}" data-action="{{ x.action }}" data-params="{{ x.params | tojson | forceescape }}"{% if x.confirm %} data-confirm="{{ x.confirm }}"{% endif %}{% if x.disabled %} disabled{% endif %}>{% if x.icon %}{{ icon(x.icon) }}{% endif %}{{ x.label }}</button>{% endmacro %}
 {% if error %}
 {% call head(drawer.key, 1, drawer.spec.title) %}{{ plugin_shape(drawer.source, drawer.icon) }}{% endcall %}
 <div class="drawer-body"><p class="status failed">{{ icon('x') }}{{ error }}</p></div>
@@ -18,7 +17,5 @@
   </form>
 </div>
 <p class="drawer-said" data-said role="alert" hidden></p>
-<footer class="drawer-foot">{% if content.save %}{{ send(content.save) }}{% endif %}{% for x in content.more %}{{ send(x, 'outline') }}{% endfor %}
-  {{ cancel('Cancel' if content.save else 'Close') }}
-  {% if content.delete %}{% set x = content.delete %}<button type="button" class="danger end" data-alone data-action="{{ x.action }}" data-params="{{ x.params | tojson | forceescape }}"{% if x.confirm %} data-confirm="{{ x.confirm }}"{% endif %}{% if x.disabled %} disabled{% endif %}>{{ x.label }}</button>{% endif %}</footer>
+{{ foot(content) }}
 {% endif %}

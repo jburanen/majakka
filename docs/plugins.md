@@ -21,7 +21,7 @@ class MyPlugin(Plugin):
         homepage="https://tool.example.com",  # required: the website of what it works with
         source_url="https://github.com/example/my-plugin",  # optional, see "README and source"
         tier=PluginTier.MODULAR,  # CORE is only for plugins that ship with Majakka
-        api_version="9.4",  # PLUGIN_API_VERSION this was written for
+        api_version="9.5",  # PLUGIN_API_VERSION this was written for
         requires=[],  # other plugin ids that must load first
         uses_hosts=True,  # only if it works with hosts
         default_tag="my-tag",  # optional, see "Using hosts"
@@ -535,53 +535,56 @@ page shows all the plugin's [panels](#dashboard-panels), so it needs at least on
 it if people will open the plugin often. Users can customize that page as they do their dashboard,
 each for themselves: move, resize, remove and add its panels, also more than once with `multiple`, with their
 own title and settings. If your layout should stay as it is, set `customizable=False` in the manifest.
-That does not go for the dashboard.
+That also goes for the [pages of hosts](#a-page-for-each-host), but not for the dashboard.
 
-### Host details
+### A page for each host
 
-Everything about one host is in one drawer of core: **Host details**. It shows what is known about the host, the
-[linked items](#linked-items) that it contains and is contained in, and a group for each plugin that uses it. This is the
-design standard: a plugin that has settings for a host, or details of one to show, puts them there, and has no page or drawer of its
-own for that. What Majakka itself keeps for a host, such as its address and login, is not in it. It replaced
-the pages that plugins had for each host, and links to `/plugins/<plugin id>/hosts/<host id>` lead to it.
-
-A plugin needs `sidebar=True` and `uses_hosts=True` for this, and can have:
-
-- **Panels** with `per_host=True`. They are not on the dashboard or the page of the plugin. Such a plugin also needs at least one
-  other panel. They load when the user opens the group of the plugin.
-- **Settings**: one drawer with `host_settings=True` (since plugin API 9.4), see [Drawers](#drawers). Its groups are below the
-  panels, for those who may change them.
-- **Links**: widgets with `host_link=True`, see [Widgets](#widgets).
+A panel with `per_host=True` is about one host. It is not on the dashboard or the page of the plugin,
+but on a page for each host that the plugin uses, at `/plugins/<plugin id>/hosts/<host id>`. All
+such panels of the plugin are there. It needs `sidebar=True`, `uses_hosts=True` and at least one other panel.
 
 ```python
-panels = [..., PanelSpec(id="host", title="Packages", per_host=True, actions=["apply"])]
-drawers = [
-    DrawerSpec(id="host", title="Settings", actions=["save_host"], host_settings=True),
-]
+PanelSpec(id="host", title="Packages", per_host=True, actions=["apply"])
 
 
 async def panel_view(self, panel_id, view):
     host = next((h for h in self.ctx.hosts() if h.id == view.get("host")), None)
+```
+
+Core puts the id of the host in `view["host"]`. Like all of `view`, it comes from the browser, so look
+it up in `ctx.hosts()`. Put the id in the `params` of buttons too: `panel_action()` does not get `view`.
+Link to the page with `Cell(text=host.name, href=...)`, with the id through `urllib.parse.quote`. Beside the name of the host, the page
+has an icon that opens its details:
+
+### Host details
+
+Core has one drawer about a host: **Host details**. It shows what is known about it, and the [linked items](#linked-items) that it is
+contained in and contains. Opened from a plugin, it also has the settings that this plugin has for the host. This is the
+design standard: never make a page or a drawer of your own for those. What Majakka itself keeps for a host, such as its
+address and login, is not in it. Tables and other data go on [the page for the host](#a-page-for-each-host).
+
+The settings are a drawer with `host_settings=True` (since plugin API 9.4), see [Drawers](#drawers). A plugin has one at
+most, and needs `uses_hosts=True`:
+
+```python
+drawers = [DrawerSpec(id="host", title="Settings", actions=["save_host"], host_settings=True)]
 
 
 async def drawer_view(self, drawer_id, view):
-    host = ...  # the same
+    host = next((h for h in self.ctx.hosts() if h.id == view.get("host")), None)
+    ...
     return DrawerContent(
         columns=[[DrawerGroup(title="Folders", parts=[Fields(fields=[...])])]],
         save=Button(action="save_host", label="Save", params={"host": host.id}),
     )
 ```
 
-Open it with `Cell(text=host.name, href=host_href("apt", host.id))`: over the page where the link is, with the group of your plugin first
-and open. Users who can only read see it too, without the settings.
+Open it with `Cell(text=host.name, href=host_href("docker", host.id))`, over the page where the link is, or with
+`Button(drawer="host", params={"host": host.id})`. Users who can only read see it too, without the settings. If `drawer_view()` raises
+`ValueError`, its message is in place of the settings.
 
-Core puts the id of the host in `view["host"]`. Like all of `view`, it comes from the browser, so look
-it up in `ctx.hosts()`. Put the id in the `params` of buttons too: `panel_action()` and `drawer_action()` do not get `view`.
-
-The drawer has one **Save**, which sends the settings of each plugin where something changed. With `confirm=True` in the
-`DrawerContent`, it sends those of the plugin also unchanged, if its group is open: for what the user only has to confirm. So `drawer_view()` returns only
-`columns` and `save` here: with a `Switch`, `more` or `delete` they do not load. If `drawer_view()` raises `ValueError`, its
-message is in place of the settings. An `href` in the result of `drawer_action()` is not followed.
+For a few facts and buttons that belong to the settings, such as when the last scan was, give a panel `per_host=True` and
+`in_details=True` (since plugin API 9.5): it is above the settings, and not on the page for the host.
 
 ## OS types
 
@@ -1286,13 +1289,14 @@ async def widget_view(self, widget_id: str, view: dict[str, str]) -> WidgetValue
     return WidgetValue(value=project.running, total=project.containers)
 ```
 
-**A link in the details of a host** (since plugin API 8.9): with `host_link=True`, the widget is a link in place of a number,
-in the group of the plugin in the [Host details](#host-details) drawer. Implement
+**A link on the pages of hosts** (since plugin API 8.9): with `host_link=True`, the widget is a link in place of a number,
+in the title bar of the page that the plugin has for each host. It looks like the Link widget that users can add.
+`usual=True` puts it there at first, also for users who changed that page before; they can remove it. Implement
 `host_link()`, which returns quickly from what the plugin has. The icon is a name such as `sh-restic`, `si-github` or
 `mdi-book`, which the browser of the user loads from a public CDN. The link opens in a new tab.
 
 ```python
-WidgetSpec(id="docs", title="Restic docs", host_link=True)
+WidgetSpec(id="docs", title="Restic docs", usual=True, host_link=True)
 
 
 async def host_link(self, widget_id: str, host_id: str) -> WidgetLink:

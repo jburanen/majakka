@@ -3,7 +3,7 @@
 // time, which is saved at once, except while customizing. Only if the author of the plugin does
 // not allow any of that, there is no layout form.
 // The Host details drawer (drawer.js) has panels too. They show the same and their buttons work, but
-// they have no place in a layout: as high as what is in them, and loaded when their group opens.
+// they have no place in a layout: as high as what is in them.
 (() => {
   const grid = document.getElementById("dashboard");
   const COLUMNS = 12;

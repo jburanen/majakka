@@ -159,7 +159,7 @@ class AptPlugin(Plugin):
         short_name="apt",
         long_name="Apt Packages",
         icon='<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9"/>',
-        version="0.3.33",
+        version="0.3.34",
         author="Majakka contributors",
         capabilities=[Capability.PATCHING],
         homepage="https://wiki.debian.org/Apt",

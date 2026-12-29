@@ -100,10 +100,14 @@ class PanelSpec(_Strict):
     # on the same page that share them too, and have the same settings. If someone
     # changes one in a filter or a chart, all of those panels follow.
     shares: list[Id] = Field(default_factory=list)
-    # This panel is about one host. It is not on the dashboard or the page of the plugin, but in
-    # the Host details drawer, see host_href(). Its size does not count there. panel_view() gets
-    # the id of the host as ``view["host"]``, from the browser: check it.
+    # This panel is about one host. It is not on the dashboard or the page of the plugin, but
+    # on a page for each host: /plugins/<plugin id>/hosts/<host id>. panel_view() gets the id
+    # of the host as ``view["host"]``, from the browser: check it.
     per_host: bool = False
+    # With per_host, since plugin API 9.5: it is not on that page, but in the Host details drawer
+    # when that is opened from this plugin, above the settings of DrawerSpec.host_settings. For a
+    # few facts and buttons that belong to those. Its size does not count there.
+    in_details: bool = False
     # The id of one of ``PluginManifest.pages``: this panel is only there, and not on the dashboard
     # or the main page of the plugin.
     page: Id | None = None
@@ -119,6 +123,8 @@ class PanelSpec(_Strict):
     @model_validator(mode="after")
     def _consistent(self) -> PanelSpec:
         _check_inputs(self.settings)
+        if self.in_details and not self.per_host:
+            raise ValueError("in_details is for a panel with per_host")
         if self.per_host and (self.settings or self.multiple):
             raise ValueError("settings and multiple are for the dashboard, not for per_host")
         if self.page and (self.per_host or self.settings or self.multiple):
@@ -183,14 +189,15 @@ class WidgetSpec(_Strict):
     # about, such as the page of one project. It is only on that page, and widget_view() gets
     # what follows "?" in its address. ``usual`` then puts it there at first.
     page: Id | None = None
-    # Since plugin API 8.9: a link, not a number, with what the plugin shows in the Host details
-    # drawer, such as to the documentation for the version on that host. See Plugin.host_link().
+    # Since plugin API 8.9: a link, not a number, in the title bar of the plugin's pages of hosts,
+    # such as to the documentation for the version on that host. See Plugin.host_link().
+    # ``usual`` puts it there at first, also for users who changed that page before.
     host_link: bool = False
 
     @model_validator(mode="after")
     def _one_place(self) -> WidgetSpec:
         if self.host_link and self.page:
-            raise ValueError("a widget with host_link is in the Host details drawer, not on a page")
+            raise ValueError("a widget with host_link is on the pages of hosts, not on a page")
         return self
 
 
