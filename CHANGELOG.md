@@ -10,6 +10,19 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.4.12] - 2026-12-29
+
+- **[modular:proxmox]** Restarting a guest that is a host in Majakka opens the drawer to reboot that host, with what else stops.
+- **[modular:proxmox]** Starting a guest asks first too.
+- **[core]** The drawer to reboot a host that is a virtual machine or container has a second button, such as **Reboot via Proxmox VE**. It
+  works without a login for the host too. Plugins offer it with `RebootProvider` (plugin API 9.6).
+- **[modular:proxmox]** Reboots guests that are hosts from that drawer.
+- **[core]** Docker projects are folded at first in the lists of what a reboot affects and of what a host contains. Containers without a
+  project are beside them.
+- **[core]** Buttons of plugins ask their question in a window of Majakka, not in that of the browser. For what is dangerous, its button is red.
+- **[core]** Plugin API 9.6: `ctx.linked_host()` gives the id and name of the host that a linked item is, and `Button.reboot` and `reboot_href()`
+  also work for such hosts.
+
 ## [0.4.11] - 2026-12-29
 
 - **[core]** Host details: **Contains** is a tree that goes on with the hosts that run on the host, such as the Docker projects and containers

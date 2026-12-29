@@ -21,7 +21,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from fastapi.testclient import TestClient
 from httpx import Response
 
-from conftest import csrf_from, drawer_get
+from conftest import csrf_from, drawer_get, drawer_post
 from majakka.config import Settings
 from majakka.core.access import READ_FACTS
 from majakka.core.plugins import (
@@ -32,6 +32,7 @@ from majakka.core.plugins import (
     CertificateError,
     OSTypeSpec,
     PanelContent,
+    reboot_href,
 )
 from majakka.core.runtime import Runtime
 from majakka.core.transport import CommandResult
@@ -1159,6 +1160,23 @@ def test_a_guest_can_be_added_as_a_host(client: TestClient, pve: Pve) -> None:
     _guest_host(c)
     assert offered() == {"102", "103"}
     assert "<td>web</td>" in _panel(c, "guests")  # the host that it is
+
+    # Majakka restarts that one itself, after it showed what else stops.
+    rows = {
+        m[1]: r
+        for r in _panel(c, "guests").split("<tr>")
+        if (m := re.search(r'data-key="(\d+) on', r))
+    }
+    href = reboot_href("proxmox", _rt(c).inventory.all()[-1].id)
+    assert f'href="{href}"' in rows["101"] and 'data-action="restart"' not in rows["101"]
+    assert "%2Freboot%3F" not in rows["103"] and 'data-confirm="Restart dns (103)?"' in rows["103"]
+    assert 'data-confirm="Start ' in rows["102"]
+    drawer = urllib.parse.parse_qs(urllib.parse.urlsplit(href).query)["drawer"][0]
+    page = drawer_get(c, drawer).text
+    assert "Host reboot" in page and "Reboot via Proxmox VE</button>" in page
+    assert "Reboot via" not in drawer_get(c, "/hosts/pve1/reboot").text
+    for wrong in (drawer.replace("proxmox", "docker"), "/hosts/pve1/reboot?plugin=docker"):
+        assert drawer_get(c, wrong).status_code == 404
     # What a link fills in is checked.
     assert re.search(
         r'<option value="linux" selected', drawer_get(c, "/hosts/new?os_type=nope").text
@@ -1261,3 +1279,62 @@ def test_backup_jobs_count_for_the_hosts_that_guests_are(client: TestClient, pve
     # Turned off in the settings of the plugin.
     _call(client, rt.host_data.save_used, "proxmox", True, set())
     assert backups() == [None, None, None]
+
+
+def test_a_host_can_be_rebooted_via_proxmox(client: TestClient, pve: Pve) -> None:
+    c, rt = client, _rt(client)
+    _add(c, pve)
+    assert _run(c, "list").ok
+    _guest_host(c)
+    web = next(h for h in rt.inventory.all() if h.name == "web")
+    url = f"/hosts/{web.id}/reboot?plugin=proxmox"
+
+    def press(via: str = "proxmox") -> Response:
+        r = drawer_post(c, url, {"csrf": csrf_from(c, "/hosts"), "via": via})
+
+        async def wait() -> None:
+            for task in list(rt.jobs._tasks):
+                await task
+
+        c.portal.call(wait)  # type: ignore[union-attr]
+        return r
+
+    def reboots() -> int:
+        return sum(r.startswith("POST") and "/101/status/reboot" in r for r in pve.requests)
+
+    assert press().status_code == 200 and reboots() == 1
+    job = c.get("/api/jobs").json()[0]
+    assert job["kind"] == "host.reboot" and job["params"]["via"] == "proxmox"
+    assert job["results"][web.id] == {"ok": True, "rebooted": "web<b> (101): restarted"}
+    assert "web&lt;b&gt; (101): restarted" in c.get(f"/jobs/{job['id']}").text
+
+    # One that cannot, and one that is not there.
+    for other in ("apt", "nope"):
+        r = press(other)
+        assert r.status_code == 400 and "cannot reboot this host" in r.text
+    # What Proxmox VE says is in the job.
+    pve.task_result = "VM quit/powerdown failed - got timeout"
+    press()
+    result = c.get("/api/jobs").json()[0]["results"][web.id]
+    assert not result["ok"] and "got timeout" in result["error"]
+    pve.task_result = "OK"
+
+    # Without a login, Proxmox VE still can. Outside the maintenance window, nothing can.
+    tried = reboots()
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(rt.reboots, "possible", lambda host: False)
+        page = drawer_get(c, url).text
+        assert "cannot sign in to web" in page
+        assert re.findall(r"<button type=\"submit\"[^>]*>", page)[0].endswith(" disabled>")
+        assert not re.findall(r"<button type=\"submit\"[^>]*>", page)[1].endswith(" disabled>")
+        assert press("").status_code == 400
+        assert press().status_code == 200 and reboots() == tried + 1
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(rt.maintenance, "reboot_refusal", lambda host: "Outside the window.")
+        assert drawer_get(c, url).text.count(" disabled>") == 2
+        assert press().status_code == 400 and reboots() == tried + 1
+    with pytest.MonkeyPatch.context() as m:  # that of the hypervisor, for all jobs
+        m.setattr(rt.maintenance, "refusal", lambda host: f"Not now on {host.name}.")
+        press()
+        assert c.get("/api/jobs").json()[0]["results"][web.id]["error"] == "Not now on pve1."
+    assert reboots() == tried + 1

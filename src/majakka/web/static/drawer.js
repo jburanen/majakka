@@ -447,7 +447,8 @@
   // A button of a plugin's drawer.
   const act = async (button, fields, files = []) => {
     const { action, confirm: question } = button.dataset;
-    if (question && (await window.majakka.ask(question)) === null) return;
+    const look = { danger: button.classList.contains("danger") };
+    if (question && (await window.majakka.ask(question, [], [], look)) === null) return;
     const { post, plugin } = form().dataset;
     const address = now;
     const data = new FormData();

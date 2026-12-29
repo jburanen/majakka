@@ -150,7 +150,7 @@ def test_it_has_only_the_plugin_it_is_opened_from(
 def test_contains_and_contained_in(client: TestClient, docker: None) -> None:
     page = drawer_get(client, "/hosts/t1/details").text
     contains = page.split("<summary>Contains</summary>")[1].split("</details>")[0]
-    assert "<tbody><tr>" in contains
+    assert '<tbody><tr data-depth="0">' in contains
     assert "No plugin knows of a host that this one runs on." in page
 
 

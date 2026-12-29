@@ -1156,6 +1156,7 @@
     }
     const form = new FormData();
     const usual = button.dataset.backup; // before updates: "yes" or "no"
+    const look = { danger: button.classList.contains("danger") };
     if (question && usual) {
       const backup = {
         name: "backup",
@@ -1163,11 +1164,11 @@
         help: "Of hosts that a plugin can back up. If it fails, nothing is installed on that host.",
         checked: usual === "yes",
       };
-      const answer = await window.majakka.ask(question, [backup]);
+      const answer = await window.majakka.ask(question, [backup], [], look);
       if (answer === null) return;
       const chosen = answer.backup ? "yes" : "no";
       if (chosen !== usual) form.set("backup", chosen);
-    } else if (question && !window.confirm(question)) return;
+    } else if (question && (await window.majakka.ask(question, [], [], look)) === null) return;
     form.set("csrf", csrf);
     for (const file of files) form.append("files", file, file.name);
     // The panel may load again meanwhile, so nothing below relies on the button being in it.

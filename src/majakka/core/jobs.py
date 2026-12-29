@@ -25,14 +25,19 @@ from sqlalchemy import select
 from majakka.core.db import Database, JobRecord
 from majakka.core.events import EventBus
 from majakka.core.host_use import HostUse
-from majakka.core.impact import ImpactService
+from majakka.core.impact import ImpactService, Known
 from majakka.core.inventory import InventoryService
 from majakka.core.logbook import ActivityLog, current_actor
 from majakka.core.maintenance import Maintenance
 from majakka.core.models import Event, Host, PatchOptions
 from majakka.core.os_types import check
 from majakka.core.plugins.base import Plugin
-from majakka.core.plugins.capabilities import BackupProvider, Capability, PatchProvider
+from majakka.core.plugins.capabilities import (
+    BackupProvider,
+    Capability,
+    PatchProvider,
+    RebootProvider,
+)
 from majakka.core.plugins.linked import Impact
 from majakka.core.plugins.manager import PluginManager
 from majakka.core.plugins.panels import ActionResult
@@ -49,6 +54,7 @@ NO_PROVIDER = (
 WORKFLOW_RUN = "workflow.run"  # JobRecord.kind of workflows
 PLUGIN_RUN = "plugin.run"  # JobRecord.kind of actions that plugins started
 BACKUP_TIMEOUT = 1800  # seconds for one backup before updates
+REBOOT_TIMEOUT = 1800  # seconds for a plugin to restart one of its linked items
 MAX_OUTPUT = 20_000  # characters kept per action and host
 INTERRUPTED = "Majakka restarted while it ran"
 Outcome = dict[str, Any]
@@ -355,22 +361,54 @@ class JobEngine:
         return None
 
     # ------------------------------------------------------------------ restarts
+    async def reboots_via(self, host: Host) -> dict[str, tuple[Host, Known]]:
+        """The plugins that can restart the host from outside, by id, each with the host that it
+        runs on and the item that it is there, such as a virtual machine on a hypervisor."""
+        return {
+            known.plugin_id: (place, known)
+            for place, known in await self._impact.places_of(host)
+            if known.item.running and isinstance(self._plugins.get(known.plugin_id), RebootProvider)
+        }
+
+    async def _reboot_via(self, plugin_id: str, host: Host) -> str:
+        """Returns what the plugin says about it. Raises _NotPossible."""
+        place, known = (await self.reboots_via(host)).get(plugin_id, (None, None))
+        plugin = self._plugins.get(plugin_id)
+        if place is None or known is None or not isinstance(plugin, RebootProvider):
+            raise _NotPossible(f"The plugin cannot reboot {host.name}, or it does not run now.")
+        if refusal := self._maintenance.refusal(place):
+            raise _NotPossible(refusal)
+        try:
+            with self._work(plugin_id):
+                async with asyncio.timeout(REBOOT_TIMEOUT):
+                    result = await plugin.reboot_item(place, known.item.id)
+        except TimeoutError as exc:
+            raise _NotPossible("It took too long.") from exc
+        if not result.ok:
+            raise _NotPossible(result.message)
+        return result.message
+
     async def _reboot_host(self, host: Host, params: dict[str, Any]) -> Outcome:
-        """``params["plugin"]``: whose page it was asked for on, if any."""
-        if set(params) - {"plugin"}:  # such as dry_run: it cannot be simulated
+        """``params["plugin"]``: whose page it was asked for on, if any. ``params["via"]``: the
+        plugin that is to do it, in place of Majakka itself."""
+        if set(params) - {"plugin", "via"}:  # such as dry_run: it cannot be simulated
             raise _NotPossible("A reboot has no such options.")
         plugin = params.get("plugin")
-        if plugin and plugin not in self._host_use.plugins_for(host):
+        if plugin and not await self._impact.knows(plugin, host):
             raise _NotPossible("The plugin is not set to use this host.")
         if refusal := self._maintenance.reboot_refusal(host):
             raise _NotPossible(refusal)
         # Before: afterwards, plugins may have read that it is all stopped.
         affected = await self._impact.of(host)
-        try:
-            await self._reboot(host)
-        except RebootError as exc:
-            raise _NotPossible(str(exc)) from exc
-        outcome: Outcome = {"ok": True, "rebooting": True}
+        outcome: Outcome
+        if via := params.get("via"):
+            outcome = {"ok": True, "rebooted": await self._reboot_via(via, host)}
+        else:
+            try:
+                await self._reboot(host)
+            except RebootError as exc:
+                raise _NotPossible(str(exc)) from exc
+            outcome = {"ok": True, "rebooting": True}
         if affected:
             outcome["stopped"] = affected.lines()
         return outcome

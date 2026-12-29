@@ -133,6 +133,18 @@ class BackupProvider(Protocol):
         ...
 
 
+@runtime_checkable
+class RebootProvider(Protocol):
+    """Restarts its linked items from outside, such as a virtual machine through its hypervisor
+    (since plugin API 9.6). The drawer to reboot a host that is one of them offers it next to a
+    reboot by Majakka itself, which needs a login for the host. Not tied to a capability."""
+
+    async def reboot_item(self, host: Host, item: str) -> ActionResult:
+        """Restart it in an orderly way, and wait until that is done. ``item`` is the id of a
+        LinkedItem that the plugin gave for ``host``. Core has checked the maintenance windows."""
+        ...
+
+
 # Core uses plugins with these through a protocol, so a plugin that declares one implements its
 # protocol, and the other way around. The others only say what the plugin is for.
 CAPABILITY_PROTOCOLS: dict[Capability, type] = {

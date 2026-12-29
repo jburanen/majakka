@@ -18,6 +18,7 @@ from majakka.core.plugins.capabilities import (
     InventorySource,
     Notifier,
     PatchProvider,
+    RebootProvider,
 )
 from majakka.core.plugins.certificates import CertificateSource, pem
 from majakka.core.plugins.data import DATA_POINTS, DataPoint
@@ -35,7 +36,7 @@ from majakka.core.plugins.drawers import (
     rows_of,
 )
 from majakka.core.plugins.fields import FieldType, InputField
-from majakka.core.plugins.linked import AffectedItem, Impact, LinkedItem
+from majakka.core.plugins.linked import AffectedItem, Impact, LinkedHost, LinkedItem
 from majakka.core.plugins.notify import AddressKind, EventSpec, NotifierSpec
 from majakka.core.plugins.os_types import LINUX, OSTypeSpec
 from majakka.core.plugins.panels import (
@@ -120,6 +121,7 @@ __all__ = [
     "InputField",
     "InventorySource",
     "Link",
+    "LinkedHost",
     "LinkedItem",
     "Links",
     "Node",
@@ -140,6 +142,7 @@ __all__ = [
     "PluginStore",
     "PluginTier",
     "Question",
+    "RebootProvider",
     "RefreshSpec",
     "Rows",
     "Series",

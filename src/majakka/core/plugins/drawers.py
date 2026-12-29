@@ -174,8 +174,9 @@ def drawer_href(
 
 
 def reboot_href(plugin_id: str, host_id: str, page: str = "") -> str:
-    """The same for core's drawer to reboot a host that the plugin uses, with what else that stops
-    (since plugin API 9.3). ``Button.reboot`` is a button for it."""
+    """The same for core's drawer to reboot a host that the plugin uses, or that one of its linked
+    items is, with what else that stops (since plugin API 9.3). ``Button.reboot`` is a button for
+    it."""
     path = f"/hosts/{quote(host_id, safe='')}/reboot?{urlencode({'plugin': plugin_id})}"
     return _over(page or f"/plugins/{plugin_id}", path)
 

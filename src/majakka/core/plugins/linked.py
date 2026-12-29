@@ -9,6 +9,7 @@ together, and finds the items that are hosts in Majakka themselves. So any plugi
 from __future__ import annotations
 
 from collections import Counter
+from typing import NamedTuple
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -36,6 +37,13 @@ class LinkedItem(BaseModel):
     # None if that is not known. If it is a host in Majakka, they count as its backups. For plugins
     # with DataPoint.BACKUPS in their manifest's enriches (since plugin API 8.10).
     backups: int | None = Field(default=None, ge=0)
+
+
+class LinkedHost(NamedTuple):
+    """The host in Majakka that an item is itself (since plugin API 9.6)."""
+
+    id: str
+    name: str
 
 
 class AffectedItem(BaseModel):
@@ -87,3 +95,8 @@ async def _no_impact(host: object) -> Impact:
 async def _no_host(item: LinkedItem) -> str:
     """The same."""
     return ""
+
+
+async def _no_linked_host(item: LinkedItem) -> LinkedHost | None:
+    """The same."""
+    return None

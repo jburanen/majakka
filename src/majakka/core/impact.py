@@ -10,7 +10,7 @@ from dataclasses import dataclass, replace
 from majakka.core.lookups import Addresses, Lookups, address
 from majakka.core.models import Host
 from majakka.core.plugins.base import Plugin
-from majakka.core.plugins.linked import AffectedItem, Impact, LinkedItem
+from majakka.core.plugins.linked import AffectedItem, Impact, LinkedHost, LinkedItem
 from majakka.log import get_logger
 
 log = get_logger(__name__)
@@ -99,9 +99,20 @@ class ImpactService:
 
     async def host_of(self, item: LinkedItem) -> str:
         """The name of the host that an item is itself, or ""."""
+        host = await self.linked_host(item)
+        return host.name if host else ""
+
+    async def linked_host(self, item: LinkedItem) -> LinkedHost | None:
         hosts = self._hosts()
         host = _host_of(item, hosts, await self._addresses([item], hosts, WAIT))
-        return host.name if host else ""
+        return LinkedHost(host.id, host.name) if host else None
+
+    async def knows(self, plugin_id: str, host: Host) -> bool:
+        """Whether the plugin uses the host, or one of its items is that host: then it can offer to
+        reboot it."""
+        if plugin_id in self._users(host):
+            return True
+        return any(k.plugin_id == plugin_id for _, k in await self.places_of(host))
 
     async def places_of(self, host: Host, wait: float = WAIT_LONG) -> list[tuple[Host, Known]]:
         """The items that are this host, each with the host that it runs on: such as the virtual

@@ -412,7 +412,8 @@ class Button(_Strict):
     # (since plugin API 9.1). Not in a Form, or with ``confirm``.
     drawer: Id | None = None
     # Or: opens core's drawer to reboot the host with this id, with what else that stops. Only for
-    # a host that the plugin uses. As for ``drawer``, not in a Form, or with ``confirm``. See
+    # a host that the plugin uses, or that one of its linked items is (since plugin API 9.6): see
+    # ctx.linked_host. As for ``drawer``, not in a Form, or with ``confirm``. See
     # reboot_href() too (since plugin API 9.3).
     reboot: str = ""
     label: str

@@ -907,6 +907,9 @@ button.row-pick.warning { --pick: var(--warn); }
 button.row-pick.critical { --pick: var(--error); }
 button.row-pick[aria-pressed=true], button.row-pick[aria-pressed=true]:hover:enabled { background: var(--pick); color: var(--on-accent); }
 button.danger { background: var(--danger); color: var(--on-danger); }
+/* The second way to do the same dangerous thing. */
+button.danger.outline { background: transparent; color: var(--error); border: 1px solid var(--error); }
+button.danger.outline:hover:enabled { background: color-mix(in srgb, var(--error) 22%, transparent); }
 .button.wide { display: block; text-align: center; }
 .actions { display: flex; gap: 1rem; align-items: center; }
 .danger-zone { margin-top: 2rem; border-top: 1px solid var(--line); padding-top: 1rem; }
@@ -928,6 +931,11 @@ td:has(> .part-of) { white-space: nowrap; }
 /* The same for names that may wrap: their next lines stay below the first, not below the arrow. */
 .tree-item { margin-left: calc(var(--depth) * 1.25rem); overflow-wrap: anywhere; }
 .tree-item > .icon { width: 1rem; height: 1rem; margin: 0 .25rem 0 -1.25rem; vertical-align: -.15rem; color: var(--muted); }
+/* Shows and hides what is in the item, as the triangle of a group. */
+button.fold { width: 1.25rem; padding: 0; margin-left: -.15rem; border-radius: 4px; background: none; color: var(--fg); font-size: .75rem; line-height: 1.25rem; vertical-align: .1rem; }
+button.fold::before { content: "\25b6"; }
+button.fold[aria-expanded=true]::before { content: "\25bc"; }
+button.fold:hover:enabled { background: var(--hover-fill); filter: none; }
 /* Cell.below: the second line of a row, which may run on below the cells to its right. With two
    in a row, dashboard.js keeps them apart. */
 tr:has(.cell-below) > td { vertical-align: top; }

@@ -1,5 +1,6 @@
 {# The drawer to reboot a host, with what else that stops: see _drawer_parts.html and core/impact.py. #}
 {% from "_drawer_parts.html" import head, cancel with context %}
+{% from "_tree.html" import tree_cell %}
 {% from "_icons.html" import icon %}
 {% call head('host-reboot', 2, 'Host reboot', host.name, host.connection.address) %}{{ icon('restart') }}{% endcall %}
 <div class="drawer-body">
@@ -11,7 +12,7 @@
   {% if impact %}
   <p class="help hint">These linked items run on {{ host.name }} and stop while it reboots: {{ impact.summary }}. As plugins last read it.</p>
   <div class="table-wrap"><table><thead><tr><th>Name</th><th>Kind</th><th>Plugin</th><th>Host</th></tr></thead>
-    <tbody>{% for i in impact.items %}<tr><td>{% if i.depth %}<span class="part-of" style="--depth: {{ i.depth }}">{{ icon('turn') }}</span>{% endif %}{% if i.href %}<a href="{{ i.href }}">{{ i.name }}</a>{% else %}{{ i.name }}{% endif %}</td>
+    <tbody>{% for i, folds, hidden in impact.items | tree %}<tr data-depth="{{ i.depth }}"{% if hidden %} hidden{% endif %}>{% call tree_cell(i.name, i.depth, folds) %}{% if i.href %}<a href="{{ i.href }}">{{ i.name }}</a>{% else %}{{ i.name }}{% endif %}{% endcall %}
       <td>{{ i.kind }}</td><td>{{ plugin_names.get(i.plugin, i.plugin) }}</td>
       <td>{% if i.host %}<a href="/hosts/{{ i.host | urlencode }}/details">{{ i.host_name }}</a>{% else %}<span class="muted">-</span>{% endif %}</td></tr>{% endfor %}</tbody>
   </table></div>
@@ -20,8 +21,10 @@
 </div>
 <form method="post" id="drawer-form" action="/hosts/{{ host.id }}/reboot{% if plugin %}?plugin={{ plugin | urlencode }}{% endif %}">
   <input type="hidden" name="csrf" value="{{ csrf }}">
-  <p class="help">The host reboots one minute after it accepts the command.</p>
+  <p class="help">The host reboots one minute after it accepts the command.{% for name in ways.values() %} Via {{ name }}, it reboots at once, and Majakka does not have to sign in to it.{% endfor %}</p>
 </form>
 </div>
-<footer class="drawer-foot"><button type="submit" form="drawer-form" class="danger with-icon"{% if problem %} disabled{% endif %}>{{ icon('restart') }}Reboot host</button>
+<footer class="drawer-foot"><button type="submit" form="drawer-form" class="danger with-icon"{% if not possible %} disabled{% endif %}>{{ icon('restart') }}Reboot host</button>
+  {% for id, name in ways.items() %}<button type="submit" form="drawer-form" name="via" value="{{ id }}" class="danger outline with-icon"{% if not ways_open %} disabled{% endif %}>{{ icon('restart') }}Reboot via {{ name }}</button>
+  {% endfor %}
   {{ cancel() }}</footer>

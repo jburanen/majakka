@@ -235,7 +235,8 @@ from a hypervisor to the containers in its virtual machines. Nothing is stored: 
 so the impact is as current as that.
 
 **Rebooting a host**: one drawer, `/hosts/<id>/reboot` (`web/reboot_routes.py`), shows the impact and starts a job of the kind
-`host.reboot`. Plugins open it with `?plugin=<id>`, and only for hosts that they use: the drawer and the job both check that.
+`host.reboot`. Plugins open it with `?plugin=<id>`, and only for hosts that they use or that one of their linked items is: the drawer and the job both check that. Plugins that are a
+`RebootProvider` can also reboot such an item from outside, such as through its hypervisor.
 
 **Refresh** (`core/schedule.py`) does the same for all hosts that have a login on a schedule, daily at 1:00
 by default. **Settings → General** has the schedule, as a crontab expression, and its time zone,
