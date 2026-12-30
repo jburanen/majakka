@@ -157,7 +157,9 @@ Let's Encrypt can check a domain in two ways:
 those that end within three weeks, also those that are not from certbot.
 
 In workflows, **Check the DNS records for Let's Encrypt** waits until the domains lead to the host, and **Get a
-certificate from Let's Encrypt** gets one for a site that is there, with a visit on port 80.
+certificate from Let's Encrypt** gets one for a site that is there, with a visit on port 80. **Add a site** adds a site that forwards
+to another server or a container, or serves files or a redirect. Its access list and certificate are ones that are there, by name.
+For a new certificate, let the step for Let's Encrypt follow it.
 
 ## What it changes and stores
 

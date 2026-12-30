@@ -15,6 +15,7 @@ from cryptography.hazmat.primitives.serialization import pkcs12
 from fastapi.testclient import TestClient
 
 from majakka.config import Settings
+from majakka.core.os_types import check
 from majakka.core.plugins import CertificateError, SocketRefusedError
 from majakka.core.transport.https import HttpsApi
 from majakka.plugins.nginx_ui import certs, rules, sites
@@ -201,8 +202,9 @@ GIVEN = {"domains": "app.example.com", "upstream": "192.0.2.10:8080", "rule": RU
         ({"upstream": "http://a;b"}, "not a name|Enter where"),
         ({"kind": "files", "root": "/etc/nginx"}, "system"),
         ({"kind": "files", "root": "/srv/a b"}, "full path"),
-        ({"kind": "redirect", "target": "https://app.example.com/x"}, "itself"),
+        ({"kind": "redirect", "target": "https://app.example.com/x", "rule": ""}, "itself"),
         ({"kind": "redirect", "target": "https://a.example.com/$x;"}, "where visitors go"),
+        ({"kind": "redirect", "target": "https://b.example.com"}, "cannot have a rule"),
         ({"max_body": "1g"}, "number"),
         ({"kind": "x"}, "Choose"),
     ],
@@ -269,6 +271,28 @@ def test_adds_a_site_with_the_wildcard_certificate(client: TestClient, web: Fake
     assert "already" in _add(client, **given)["message"]
     said = _add(client, domains="app.example.org", https="auto")
     assert "no certificate" in said["errors"]["https"]
+
+
+def test_a_workflow_adds_a_site(client: TestClient, web: FakeNginxUi) -> None:
+    web.cert(name="Lab wildcard")
+    fields = _plugin(client).manifest.action("add_site").inputs  # type: ignore[union-attr]
+
+    def run(**given: Any) -> Any:
+        checked = check(fields, "Add a site", given, [])
+        assert not checked.errors
+        return _run(client, "add_site", **checked.settings)
+
+    given = {"domains": "app.example.lan", "upstream": "192.0.2.10:8080", "https": "auto"}
+    r = run(**given, rule="internal-or-auth", websockets=False, max_body=50)
+    assert r.ok and "with HTTPS" in r.message, r
+    text = web.files[0]["sites-available/app.example.lan"]
+    assert f"include snippets/{RULE};" in text and "client_max_body_size 50m;" in text
+    assert "ssl/1/fullchain.cer" in text and "Upgrade" not in text
+    assert "return 301 https://$host" in text
+    assert "already" in run(**given).message
+    assert not run(domains="b.example.org", upstream="192.0.2.1", https="auto").ok
+    assert not run(domains="b.example.lan", upstream="192.0.2.1", rule="nope").ok
+    assert "b.example.lan" not in web.status
 
 
 def test_each_kind_of_site_has_its_own_fields(client: TestClient, web: FakeNginxUi) -> None:

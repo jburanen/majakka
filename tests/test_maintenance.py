@@ -3,15 +3,25 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from itertools import pairwise
 from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
 
 from conftest import drawer_get
+from majakka.core.events import EventBus
 from majakka.core.jobs import JobKind
-from majakka.core.maintenance import describe, is_open
-from majakka.core.models import MaintenanceScope, MaintenanceWindow, PatchOptions, PatchResult
+from majakka.core.maintenance import MaintenanceWatch, describe, is_open
+from majakka.core.models import (
+    Connection,
+    Event,
+    Host,
+    MaintenanceScope,
+    MaintenanceWindow,
+    PatchOptions,
+    PatchResult,
+)
 from test_apt import DONE, STATE, FakeHost, _plugin
 from test_apt import host as host
 from test_hosts import FORM, WEB01, _audit, _post, _runtime
@@ -221,8 +231,9 @@ def test_which_actions_only_read(client: TestClient) -> None:
         "apt": {"check", "list", "search", "plan", "preview"},
         "docker": {"read", "logs", "scan"},
         "msft_dhcp": {"list"},
-        "msft_dns": {"list"},
+        "msft_dns": {"list", "read_zone", "check_entry", "compare_zone"},
         "msft_wu": {"check", "list"},
+        "namecheap": {"read_records", "check_record", "compare_records"},
         "nginx": {"check_dns", "list"},
         "nginx_ui": {"list"},
         "npm": {"check"},
@@ -258,3 +269,47 @@ def test_a_plugin_that_does_not_ask_cannot_restart_either(
     _limit(client, _closed())
     assert _run(client, JobKind.PATCH_APPLY, allow_reboot=True)["result"]["reboot_held"]
     assert not seen[0].allow_reboot
+
+
+# ------------------------------------------------------------------ when it begins
+def _at(text: str) -> datetime:
+    return datetime.fromisoformat(text).replace(tzinfo=UTC)
+
+
+async def _begins(window: MaintenanceWindow | None, *times: str, zone: str = "UTC") -> list[int]:
+    """How many events there are after each of the times but the first."""
+    bus = EventBus()
+    seen: list[tuple[str, str | None]] = []
+
+    async def note(event: Event) -> None:
+        seen.append((event.type, event.host_id))
+
+    bus.subscribe("host.", note)
+    host = Host(id="a", name="a", connection=Connection(address="192.0.2.1"), maintenance=window)
+    watch = MaintenanceWatch(lambda: [host], lambda: zone, bus)
+    counts = []
+    for since, until in pairwise(map(_at, times)):
+        await watch.look(since, until)
+        counts.append(len(seen))
+    assert set(seen) <= {("host.maintenance", "a")}
+    return counts
+
+
+async def test_an_event_when_it_begins() -> None:
+    night = _window("22:00", "02:00", SAT)
+    times = ("2026-01-03T21:58", "2026-01-03T21:59", "2026-01-03T22:00", "2026-01-03T22:01")
+    assert await _begins(night, *times, "2026-01-04T00:01") == [0, 1, 1, 1]
+    assert await _begins(None, *times) == [0, 0, 0]
+    # A window that is always open begins each day.
+    whole = _window("00:00", "00:00", *range(7))
+    days = ("2026-01-03T12:00", "2026-01-03T12:01", "2026-01-04T00:00", "2026-01-05T00:00")
+    assert await _begins(whole, *days) == [0, 1, 2]
+
+
+async def test_it_begins_once_when_the_clock_is_set_back_or_forward() -> None:
+    zone = "Europe/Amsterdam"
+    back = ("2026-10-25T00:29", "2026-10-25T00:30", "2026-10-25T01:00", "2026-10-25T01:30")
+    assert await _begins(_window("02:30", "04:00", SUN), *back, zone=zone) == [1, 1, 1]
+    # 02:30 is not there on that day: it is open from 03:00.
+    ahead = ("2026-03-29T00:59", "2026-03-29T01:00", "2026-03-29T01:01")
+    assert await _begins(_window("02:30", "04:00", SUN), *ahead, zone=zone) == [1, 1]

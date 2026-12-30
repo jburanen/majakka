@@ -39,6 +39,7 @@ from majakka.core.plugins import (
     Text,
 )
 
+from .adding import FIELDS, check, new_host, nginx_problem
 from .api import PORT, Api, ApiError, AuthError
 from .state import Certificate, HostState, ProxyHost
 
@@ -68,7 +69,7 @@ class NpmPlugin(Plugin):
         short_name="npm",
         long_name="Nginx Proxy Manager",
         icon=_ICON,
-        version="0.1.4",
+        version="0.2.0",
         author="Majakka contributors",
         capabilities=[Capability.PROXY],
         homepage="https://nginxproxymanager.com",
@@ -122,6 +123,15 @@ class NpmPlugin(Plugin):
                 workflow=True,
                 reads_only=True,
                 timeout_seconds=120,
+            ),
+            ActionSpec(
+                short_name="add",
+                name="Add a site",
+                description="Add a proxy host to Nginx Proxy Manager, and turn it on.",
+                uses_hosts=True,
+                workflow=True,
+                inputs=FIELDS,
+                timeout_seconds=180,
             ),
             ActionSpec(
                 short_name="enable",
@@ -223,7 +233,18 @@ class NpmPlugin(Plugin):
         return state if state and state.address == host.connection.address else None
 
     async def suggestions(self, action: str, field: str, hosts: Sequence[Host]) -> list[Suggestion]:
-        states = [s for h in hosts if (s := self._state(h))] if field == "ids" else []
+        states = [s for h in hosts if (s := self._state(h))]
+        if field == "certificate":
+            names = {c.nice_name or c.primary_domain: c for s in states for c in s.certificates}
+            return [
+                Suggestion(value="auto", label="One that is there for all of the domains"),
+                *(
+                    Suggestion(value=n[:1000], label=", ".join(c.domain_names)[:200])
+                    for n, c in names.items()
+                ),
+            ]
+        if field != "ids":
+            return []
         return [
             Suggestion(value=str(p.id), label=", ".join(p.domain_names)[:200])
             for s in states
@@ -304,6 +325,8 @@ class NpmPlugin(Plugin):
         try:
             if action == "check":
                 return await self._check(host)
+            if action == "add":
+                return await self._add(host, inputs)
             if action in ("enable", "disable"):
                 return await self._enable_disable(host, action, inputs)
         except AuthError as exc:
@@ -326,6 +349,30 @@ class NpmPlugin(Plugin):
             message=f"{len(state.proxy_hosts)} proxy host(s), {enabled} enabled, "
             f"{len(state.certificates)} SSL certificate(s)."
         )
+
+    async def _add(self, host: Host, inputs: dict[str, Any]) -> ActionResult:
+        try:
+            site = check(inputs)
+        except ValueError as exc:  # not a problem of the host
+            return ActionResult(ok=False, message=str(exc))
+        async with self._api(host) as api:
+            state = await self._read_state(api, host)
+            lists = await api.access_lists() if site.access else []
+            try:
+                spec = new_host(site, state, lists, datetime.now(UTC))
+            except ValueError as exc:
+                return ActionResult(ok=False, message=str(exc))
+            made = await api.add_proxy_host(spec)
+            try:
+                await self._read_state(api, host)
+            except Exception as exc:  # noqa: BLE001 - it was added
+                self._errors[host.id] = _text(exc)
+        name = site.domains[0]
+        if problem := nginx_problem(made):
+            message = f"{name} was added, but nginx refuses it: {problem}"
+            return ActionResult(ok=False, message=message)
+        https = ", with HTTPS." if spec["certificate_id"] else ", with HTTP only."
+        return ActionResult(message=f"{name} is there{https}")
 
     async def _enable_disable(
         self, host: Host, action: str, inputs: dict[str, Any]

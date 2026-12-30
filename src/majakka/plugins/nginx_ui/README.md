@@ -78,6 +78,7 @@ A job then makes the site and turns it on. The panel Sites shows how that went.
   a DNS record, it stays, but off: deleting it would drop the certificate too.
 - For a site that is there, the certificate is in its drawer. A server with a certificate gets the new one in its place. If there is none, each server on port 80
   gets a copy for HTTPS on port 443. Sites on other ports, or with several certificates, are changed in Nginx UI.
+- In a workflow, the same is one step, **Add a site**, with a field for each choice. It cannot upload a certificate.
 
 ## Certificates
 
@@ -155,7 +156,7 @@ first: that would open the sites.
 
 ## Actions
 
-They run as jobs. All but the last two can be steps in workflows, where the fields suggest the sites and rules.
+They run as jobs. All but the last can be steps in workflows, where the fields suggest the sites and rules.
 
 | Action | What it does |
 |---|---|

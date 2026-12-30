@@ -1,4 +1,4 @@
-"""Workflows: the page with all of them, the drawer to add or edit one, and running one."""
+"""Workflows: the page with all of them, the page to add or edit one, and running one."""
 
 from __future__ import annotations
 
@@ -12,6 +12,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from pydantic import ValidationError
 
 from majakka.core.auth.models import Principal, Role
+from majakka.core.maintenance import BEGINS
 from majakka.core.plugins.actions import Suggestion
 from majakka.core.runtime import Runtime
 from majakka.core.workflow_spec import (
@@ -97,7 +98,7 @@ async def _editor(
             {"plugin": a.plugin_id, "plugin_name": a.plugin_name, "label": a.label, **spec}
         )
     everything = sorted(rt.inventory.all(), key=lambda h: h.name.lower())
-    return await fragment(
+    return await render(
         request,
         "workflow.html",
         400 if errors else 200,
@@ -107,7 +108,29 @@ async def _editor(
         data={
             "actions": actions,
             "hosts": hosts,  # the ids of those each plugin uses
-            "all_hosts": [{"id": h.id, "name": h.name} for h in everything],
+            # Also what the hosts of an event are chosen by.
+            "all_hosts": [
+                {
+                    "id": h.id,
+                    "name": h.name,
+                    "tags": h.tags,
+                    "plugins": rt.host_use.plugins_for(h),
+                    "os_type": h.os_type,
+                    "window": h.maintenance is not None,
+                }
+                for h in everything
+            ],
+            "host_plugins": {
+                i: m.long_name
+                for i, m in sorted(
+                    rt.plugins.host_users().items(), key=lambda p: p[1].long_name.lower()
+                )
+            },
+            "os_types": {
+                t: rt.inventory.os_types.label(t) for t in sorted({h.os_type for h in everything})
+            },
+            "needs_window": BEGINS,
+            "unsaved": bool(errors),
             **{part: values[part] for part in PARTS},
             "events": rt.workflows.events(),
             "ops": OPS,
@@ -145,7 +168,7 @@ async def _save(request: Request, workflow: Workflow | None) -> Response:
     except WorkflowError as exc:
         return await _editor(request, workflow, values, exc.messages)
     flash(request, f"Saved {saved.name}.", "success")
-    return await go(request, "/workflows")
+    return RedirectResponse("/workflows", 303)
 
 
 MAX_IN_QUESTION = 15  # lines about each host, in the question before a run
@@ -215,8 +238,7 @@ async def suggestions(
 
 @router.get("/workflows/new", response_class=HTMLResponse)
 async def new_workflow(request: Request, _: Writer) -> Response:
-    if not wanted(request):
-        return over("/workflows", request)
+    """A page of its own and not a drawer, unlike other forms: a workflow needs the room."""
     return await _editor(request, None, _EMPTY)
 
 
@@ -228,8 +250,6 @@ async def create_workflow(request: Request, _: Writer) -> Response:
 @router.get("/workflows/{workflow_id}/edit", response_class=HTMLResponse)
 async def edit_workflow(request: Request, workflow_id: str, _: Writer) -> Response:
     workflow = await _workflow(request, workflow_id)
-    if not wanted(request):
-        return over("/workflows", request)
     return await _editor(request, workflow, workflow.model_dump(mode="json", exclude={"id"}))
 
 
@@ -331,4 +351,4 @@ async def delete_workflow(request: Request, workflow_id: str, _: Writer) -> Resp
     workflow = await _workflow(request, workflow_id)
     await _rt(request).workflows.delete(workflow.id)
     flash(request, f"Deleted {workflow.name}.", "success")
-    return await go(request, "/workflows")
+    return RedirectResponse("/workflows", 303)

@@ -28,7 +28,7 @@ from majakka.core.job_retention import JobRetention
 from majakka.core.jobs import JobEngine
 from majakka.core.live import LiveUpdates
 from majakka.core.logbook import ActivityLog, AuditLog, ExceptionLog, current_actor
-from majakka.core.maintenance import Maintenance
+from majakka.core.maintenance import Maintenance, MaintenanceWatch
 from majakka.core.models import Event, Host
 from majakka.core.my_icons import MyIcons
 from majakka.core.notifications import Notifications
@@ -111,6 +111,7 @@ class Runtime:
     os_releases: OsReleases
     reboots: Reboots
     workflow_triggers: WorkflowTriggers
+    maintenance_watch: MaintenanceWatch
 
     def overall_status(self, host: Host, trusted: bool) -> HostStatus:
         """``trusted``: there is a trusted key for the host's address."""
@@ -344,7 +345,14 @@ class Runtime:
         workflows.events = lambda: {
             e.spec.type: e.spec.label for e in notifications.catalog() if not e.spec.admin_only
         }
-        workflow_triggers = WorkflowTriggers(workflows, jobs, events, lambda: system.time_zone)
+        workflow_triggers = WorkflowTriggers(
+            workflows,
+            jobs,
+            events,
+            lambda: system.time_zone,
+            inventory.get,
+            host_use.plugins_for,
+        )
         return cls(
             settings,
             db,
@@ -393,6 +401,7 @@ class Runtime:
             ),
             reboots,
             workflow_triggers,
+            MaintenanceWatch(inventory.all, lambda: system.time_zone, events),
         )
 
     async def start(self) -> None:
@@ -429,6 +438,7 @@ class Runtime:
         self.host_refresh.start()
         self.plugin_refresh.start()
         await self.workflow_triggers.start()
+        self.maintenance_watch.start()  # after those that it starts
         self.tls.start()
         self.os_releases.start()
 
@@ -436,6 +446,7 @@ class Runtime:
         self.live.close()
         await self.os_releases.stop()
         await self.tls.stop()
+        await self.maintenance_watch.stop()
         await self.workflow_triggers.stop()
         await self.plugin_refresh.stop()
         await self.host_refresh.stop()

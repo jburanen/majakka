@@ -1241,13 +1241,30 @@ table.stored td.fit { width: 1%; white-space: nowrap; }
 /* A group with nothing for what the switch chose. */
 .drawer-cols :is(fieldset, details.group):has(> [data-shown-for]):not(:has(> div:not([hidden]))) { display: none; }
 .drawer-cols .fields { display: block; }
-/* The steps of a workflow get more room than what they are made of. */
-#drawer-content { container-type: inline-size; }
+#drawer-content, .builder-page { container-type: inline-size; }
+/* The page of a workflow, the only form with a page of its own: what starts it and its steps are in the middle, between
+   the variables and the actions, which are dragged there and stay in sight next to a long list of steps. */
+.builder-page { padding-bottom: 0; }
+.builder-page form { max-width: none; }
+.drawer-cols.builder { grid-template-columns: minmax(0, 1fr); }
 @container (min-width: 48rem) {
-  .drawer-cols.builder { grid-template-columns: minmax(18rem, 2fr) minmax(0, 3fr); align-items: start; }
-  /* What is dragged stays in sight next to a long list of steps. */
-  .builder-parts { position: sticky; top: 0; max-height: calc(100dvh - 10rem); overflow-y: auto; }
+  .drawer-cols.builder { grid-template: "about about" auto "variables flow" auto "actions flow" 1fr / minmax(17rem, 2fr) minmax(0, 3fr); }
+  .builder-about { grid-area: about; }
+  .builder-variables { grid-area: variables; }
+  .builder-flow { grid-area: flow; }
+  .builder-actions { grid-area: actions; position: sticky; top: .75rem; }
+  .builder-about .fields { display: grid; grid-template-columns: 1fr 2fr; gap: 0 1.25rem; }
 }
+@container (min-width: 75rem) {
+  .drawer-cols.builder { grid-template: "about about about" auto "variables flow actions" auto / minmax(17rem, 1fr) minmax(0, 2.2fr) minmax(17rem, 1fr); }
+  .builder-variables { position: sticky; top: .75rem; max-height: calc(100dvh - 6rem); overflow-y: auto; }
+}
+.builder-foot { position: sticky; bottom: 0; z-index: 2; margin: 0 -1.25rem; background: var(--panel); border-radius: 0 0 8px 8px; }
+/* The hosts of an event: the next part of the way from what happens to the steps. */
+.trigger-hosts { position: relative; margin: 1.1rem 0 .25rem; padding: .4rem .6rem; border: 1px solid var(--line); border-radius: 6px; }
+.trigger-hosts::before { content: ""; position: absolute; bottom: 100%; left: 1.25rem; height: 1.1rem; border-left: 2px solid var(--line); }
+.trigger-hosts > summary { cursor: pointer; }
+.trigger-hosts > summary small { color: var(--muted); }
 .drawer-cols .field { max-width: none; margin: .55rem 0; }
 .drawer-cols .field:not(.bool) > label:not(.toggle) { display: block; }
 .drawer-cols .field label > span { display: block; margin-bottom: .25rem; }

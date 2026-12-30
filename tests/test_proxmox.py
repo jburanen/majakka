@@ -1223,7 +1223,7 @@ def test_the_question_before_updates_asks_about_a_backup(
     data["backup"] = "maybe"
     assert c.post(f"{url}/actions/apply", data=data).status_code == 400
     assert started == ["no", "yes", ""]
-    assert '"backs_up": true' in drawer_get(c, "/workflows/new").text
+    assert '"backs_up": true' in c.get("/workflows/new").text
 
 
 def test_addresses_that_are_set_in_proxmox() -> None:

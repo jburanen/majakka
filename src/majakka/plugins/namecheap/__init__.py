@@ -36,7 +36,7 @@ from majakka.core.plugins import (
     Suggestion,
 )
 
-from . import pages
+from . import compare, pages
 from .api import (
     ENVIRONMENTS,
     IP_NOT_ALLOWED,
@@ -66,6 +66,7 @@ from .records import (
     fingerprint,
     key,
     new_record,
+    record_name,
 )
 
 DOMAINS_FRESH = 600  # seconds that the list of domains is recent enough
@@ -173,7 +174,7 @@ class NamecheapPlugin(Plugin):
         short_name="namecheap",
         long_name="Namecheap DNS",
         icon=_ICON,
-        version="0.2.1",
+        version="0.3.0",
         author="Majakka contributors",
         capabilities=[Capability.DNS],
         homepage="https://www.namecheap.com",
@@ -225,6 +226,71 @@ class NamecheapPlugin(Plugin):
                 "Read the domains and records",
                 "Read the list of domains, or the records of one domain, again.",
                 inputs=[_DOMAIN.model_copy(update={"required": False})],
+            ),
+            _action(
+                "read_records",
+                "Read the public DNS records of a domain",
+                "The output has a line for each record, such as www A 192.0.2.10, so that a "
+                "condition can compare it with a zone of another DNS server.",
+                workflow=True,
+                reads_only=True,
+                inputs=[_DOMAIN],
+            ),
+            _action(
+                "check_record",
+                "Check that a public DNS record is there",
+                "Look for a record at Namecheap. The output is present or missing, for conditions.",
+                workflow=True,
+                reads_only=True,
+                inputs=[
+                    *(_DOMAIN, _TYPE, _NAME),
+                    _VALUE.model_copy(
+                        update={
+                            "required": False,
+                            "help": "Empty: any value. For MX with the priority, such as "
+                            "10 mail.example.com. For CAA with the flag and the tag, such as "
+                            "0 issue letsencrypt.org.",
+                        }
+                    ),
+                    InputField(
+                        name="must",
+                        label="Fail if it is missing",
+                        type=FieldType.BOOL,
+                        default=True,
+                    ),
+                ],
+            ),
+            _action(
+                "compare_records",
+                "Compare public DNS records with a list",
+                "Look whether a domain at Namecheap has the records of a list. The output is same, "
+                "or what is different.",
+                workflow=True,
+                reads_only=True,
+                inputs=[
+                    _DOMAIN,
+                    InputField(
+                        name="records",
+                        label="Records",
+                        required=True,
+                        lines=8,
+                        max_length=20_000,
+                        placeholder="www A 192.0.2.10",
+                        help="One on each line: its name, type and value. The TTL does not count.",
+                    ),
+                    InputField(
+                        name="exact",
+                        label="The domain may have no other records",
+                        type=FieldType.BOOL,
+                        default=False,
+                    ),
+                    InputField(
+                        name="must",
+                        label="Fail if they are different",
+                        type=FieldType.BOOL,
+                        default=True,
+                    ),
+                ],
             ),
             _action(
                 "add",
@@ -844,6 +910,8 @@ class NamecheapPlugin(Plugin):
                 await self._read_domains(client)
             domain = self._domain(domain).name
             async with self._locks.setdefault(domain, asyncio.Lock()):
+                if action in ("read_records", "check_record", "compare_records"):
+                    return await self._look(client, action, domain, inputs)
                 return await self._change(client, action, domain, inputs)
         except Unsafe as exc:
             return ActionResult(ok=False, message=str(exc).split("\n\n")[0], output=str(exc))
@@ -858,6 +926,41 @@ class NamecheapPlugin(Plugin):
             return ActionResult(message=f"{pages.count(len(found), 'domain', 'domains')}.")
         found_hosts = await self._read_records(client, self._domain(domain).name)
         return ActionResult(message=f"{pages.count(len(found_hosts.hosts), 'record', 'records')}.")
+
+    async def _look(
+        self, client: Client, action: str, domain: str, inputs: dict[str, Any]
+    ) -> ActionResult:
+        """Read the records now, and say what is in them."""
+        compared = action == "compare_records"
+        wanted = compare.listed(domain, str(inputs["records"])) if compared else set()
+        read = await self._read_records(client, domain)
+        if not read.our_dns:  # an empty list would look as if they were missing
+            raise ValueError(
+                f"{domain} does not use Namecheap's DNS servers, so its records are not there."
+            )
+        found = compare.rows(read.hosts)
+        if action == "read_records":
+            message = f"{domain}: {pages.count(len(found), 'record', 'records')}."
+            return ActionResult(message=message, output=compare.text(found))
+        fails = inputs.get("must", True) is True
+        if action == "check_record":
+            type_, value = str(inputs["type"]), str(inputs.get("value") or "").strip()
+            name = record_name(str(inputs.get("hostname") or ""), domain)
+            if there := compare.matching(found, domain, name, type_, value):
+                values = ", ".join(r[2] for r in there)
+                message = f"There is {name} {type_} {values}."
+                return ActionResult(message=message, output=compare.PRESENT)
+            others = compare.matching(found, domain, name, type_, "")
+            now = f" It has {', '.join(r[2] for r in others)}." if others else ""
+            message = f"{domain} has no record {f'{name} {type_} {value}'.strip()}.{now}"
+            return ActionResult(ok=not fails, message=message, output=compare.MISSING)
+        lines = compare.differences(found, wanted, inputs.get("exact") is True)
+        if not lines:
+            return ActionResult(message=f"{domain} is as in the list.", output=compare.SAME)
+        number = pages.count(len(lines), "difference", "differences")
+        return ActionResult(
+            ok=not fails, message=f"{domain}: {number}. {lines[0]}", output="\n".join(lines)
+        )
 
     async def _change(
         self, client: Client, action: str, domain: str, inputs: dict[str, Any]

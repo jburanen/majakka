@@ -13,13 +13,13 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from datetime import UTC, datetime, timedelta
 
 from majakka.core.events import EventBus
 from majakka.core.jobs import JobEngine, workflow_chain
 from majakka.core.logbook import set_actor
-from majakka.core.models import Event
+from majakka.core.models import Event, Host
 from majakka.core.schedule import next_run
 from majakka.core.workflow_spec import EventTrigger, ScheduleTrigger, Workflow
 from majakka.core.workflows import WorkflowService
@@ -39,7 +39,11 @@ class WorkflowTriggers:
         jobs: JobEngine,
         bus: EventBus,
         zone: Callable[[], str],
+        host: Callable[[str], Host | None],
+        plugins_for: Callable[[Host], Iterable[str]],
     ) -> None:
+        self._host = host
+        self._plugins_for = plugins_for
         self._workflows = workflows
         self._jobs = jobs
         self._bus = bus
@@ -107,7 +111,7 @@ class WorkflowTriggers:
             for t in w.triggers:
                 if not isinstance(t, EventTrigger) or not t.enabled or t.event != event.type:
                     continue
-                if w.id in workflow_chain.get() or (t.host_variable and not event.host_id):
+                if w.id in workflow_chain.get() or not self._about(t, event):
                     continue
                 key, now = (w.id, event.type, event.host_id or ""), time.monotonic()
                 if now - self._last.get(key, -float(AGAIN)) < AGAIN:
@@ -118,6 +122,13 @@ class WorkflowTriggers:
                 given = {t.host_variable: event.host_id} if t.host_variable else {}
                 await self._start(w, f"Event: {labels[event.type]}", given)
                 break
+
+    def _about(self, trigger: EventTrigger, event: Event) -> bool:
+        """Whether the event is about a host that the trigger is for."""
+        if not trigger.hosts:
+            return bool(event.host_id) or not trigger.host_variable
+        host = self._host(event.host_id) if event.host_id else None
+        return host is not None and trigger.hosts.fits(host, self._plugins_for(host))
 
     async def _start(
         self, workflow: Workflow, trigger: str, given: dict[str, str | None] | None = None

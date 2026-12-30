@@ -16,6 +16,7 @@ from majakka.core.plugins import (
     Fields,
     FieldType,
     InputField,
+    Suggest,
     Text,
 )
 
@@ -100,6 +101,11 @@ def _all_choices(state: State) -> dict[str, str]:
     return found | {UPLOAD: "Upload one", NONE: "None: only HTTP"}
 
 
+def suggested(state: State) -> dict[str, str]:
+    """For a workflow, which has no file to upload."""
+    return {k: v for k, v in _all_choices(state).items() if k not in (UPLOAD, NONE)}
+
+
 def chosen(state: State, server: str, names: list[str], https: str) -> str:
     """What was chosen of those, without the server in it. Raises ValueError."""
     if https == AUTO:
@@ -112,6 +118,118 @@ def chosen(state: State, server: str, names: list[str], https: str) -> str:
     if where and where != server:
         raise ValueError(f"That is on {where}, and the site on {server}.")
     return f"{how}:{id_}" if key else https
+
+
+def for_workflow() -> list[InputField]:
+    """What a workflow asks for to add a site. The drawer sends the same."""
+    proxy, files, redirect = ({"kind": k} for k in KINDS)
+    return [
+        InputField(
+            name="domains",
+            label="Domains",
+            required=True,
+            max_length=5000,
+            placeholder="www.example.com, example.com",
+            help="Separated by commas. Their DNS records have to lead to this nginx.",
+        ),
+        InputField(
+            name="name",
+            label="Name of the site",
+            max_length=100,
+            help="In Nginx UI. Empty: the first of its domains.",
+        ),
+        InputField(
+            name="server",
+            label="Server",
+            max_length=100,
+            suggest=Suggest.PLUGIN,
+            help="A node of Nginx UI. Empty: Nginx UI itself.",
+        ),
+        InputField(
+            name="kind",
+            label="Visitors get",
+            type=FieldType.SELECT,
+            choices=KINDS,
+            default="proxy",
+            required=True,
+        ),
+        InputField(
+            name="upstream",
+            label="Forward to",
+            required=True,
+            max_length=300,
+            placeholder="http://192.0.2.10:8080",
+            help="As nginx reaches it.",
+            when=proxy,
+        ),
+        InputField(
+            name="root",
+            label="Folder",
+            required=True,
+            max_length=300,
+            placeholder="/var/www/shop",
+            help="On the server of nginx, or in its container.",
+            when=files,
+        ),
+        InputField(
+            name="target",
+            label="Address that they go to",
+            required=True,
+            max_length=500,
+            placeholder="https://www.example.com",
+            when=redirect,
+        ),
+        InputField(
+            name="keep_path",
+            label="Keep the page that visitors asked for",
+            type=FieldType.BOOL,
+            default=True,
+            when=redirect,
+        ),
+        InputField(
+            name="rule",
+            label="Rule",
+            max_length=100,
+            suggest=Suggest.PLUGIN,
+            help="Who gets in. Empty: everyone who can reach it.",
+        ),
+        InputField(
+            name="max_body",
+            label="Largest upload in MB",
+            type=FieldType.NUMBER,
+            min=0,
+            max=1_000_000,
+            help="Empty: what nginx allows, which is usually 1 MB.",
+        ),
+        InputField(
+            name="websockets",
+            label="WebSockets",
+            type=FieldType.BOOL,
+            default=True,
+            when=proxy,
+        ),
+        InputField(
+            name="fallback",
+            label="Show index.html for pages that are not there",
+            type=FieldType.BOOL,
+            default=False,
+            when=files,
+        ),
+        InputField(
+            name="https",
+            label="Certificate",
+            max_length=200,
+            suggest=Suggest.PLUGIN,
+            help="auto for one that is there for all of the domains, or http for a new one from "
+            "Let's Encrypt on port 80. Empty: only HTTP. The list has the others.",
+        ),
+        InputField(
+            name="redirect",
+            label="With a certificate: send HTTP on to HTTPS",
+            type=FieldType.BOOL,
+            default=True,
+        ),
+    ]
 
 
 def https_fields(found: dict[str, str], redirect: bool) -> list[InputField]:

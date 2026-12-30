@@ -79,6 +79,11 @@ CORE_EVENTS = (
     ),
     EventSpec(type="host.up", label="A host answers pings again"),
     EventSpec(
+        type="host.maintenance",
+        label="The maintenance window of a host begins",
+        description="For hosts that have one, in their settings.",
+    ),
+    EventSpec(
         type="exception.accepted",
         label="Someone accepted an issue on a host",
         description="From then on, it does not count as a warning. The exception log has them.",

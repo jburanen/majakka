@@ -40,6 +40,11 @@ They run as jobs. All can be used as steps in workflows, where the fields sugges
 | `npm.check` | Read all proxy hosts and SSL certificates and update the cache |
 | `npm.enable` | Enable the proxy hosts with the given IDs (comma-separated) |
 | `npm.disable` | Disable the proxy hosts with the given IDs (comma-separated) |
+| `npm.add` | Add a proxy host: its domains, where it forwards to, a certificate and an access list. For workflows |
+
+`npm.add` uses certificates and access lists that Nginx Proxy Manager already has, by their names. The certificate `auto` is one
+that is valid for all of the domains. It does not get new ones from Let's Encrypt. If nginx refuses the new proxy host, the step
+fails, but Nginx Proxy Manager keeps the proxy host: correct or delete it there.
 
 ## What it keeps
 

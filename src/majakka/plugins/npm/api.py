@@ -64,6 +64,16 @@ class Api:
         result = await self._call("GET", "/api/nginx/certificates", timeout=TIMEOUT)
         return result if isinstance(result, list) else []
 
+    async def access_lists(self) -> list[dict[str, Any]]:
+        """All access lists."""
+        result = await self._call("GET", "/api/nginx/access-lists", timeout=TIMEOUT)
+        return result if isinstance(result, list) else []
+
+    async def add_proxy_host(self, spec: dict[str, Any]) -> dict[str, Any]:
+        """Add a proxy host, which is on at once. Returns it as it is then."""
+        result = await self._call("POST", "/api/nginx/proxy-hosts", json=spec, timeout=60.0)
+        return result if isinstance(result, dict) else {}
+
     async def enable(self, proxy_host_id: int) -> None:
         """Enable a proxy host."""
         await self._call("POST", f"/api/nginx/proxy-hosts/{proxy_host_id}/enable", timeout=TIMEOUT)

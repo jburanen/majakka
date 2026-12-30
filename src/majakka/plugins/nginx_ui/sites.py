@@ -132,6 +132,8 @@ def check(params: dict[str, str]) -> Spec:
         spec.fallback = params.get("fallback") == "true"
     elif kind == "redirect":
         spec.kind, spec.target = "redirect", check_target(params.get("target", ""))
+        if params.get("rule"):  # not without a word: it would let everyone in
+            raise ValueError("A redirect cannot have a rule.")
         spec.keep_path = params.get("keep_path", "true") == "true"
         if spec.keep_path and ("?" in spec.target):
             raise ValueError("An address with a ? cannot get the path that visitors asked for.")

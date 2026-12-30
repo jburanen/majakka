@@ -10,6 +10,22 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.4.14] - 2026-12-29
+
+### Added
+
+- **[core]** Workflows: a workflow can start when the maintenance window of a host begins. Users can be notified of it too.
+- **[core]** Workflows: a trigger on an event can count for some hosts only, by name, tag, plugin and OS type. The editor shows
+  which hosts that are now.
+- **[modular:nginx]** **[modular:nginx_ui]** **[modular:npm]** Workflows: a step can add a site.
+- **[modular:msft_dns]** **[modular:namecheap]** Workflows: steps read the records of a zone, check that a record is there, and
+  compare a zone with a list or with what another step read.
+
+### Changed
+
+- **[core]** Workflows are added and edited on a page of their own instead of in a drawer. It asks before you leave with changes
+  that are not saved. An input for several lines has a larger field.
+
 ## [0.4.13] - 2026-12-29
 
 - **[core]** Workflows have variables: text, a number, yes or no, one of a list, a host, or hosts. Each has a fixed value, or is asked for at
