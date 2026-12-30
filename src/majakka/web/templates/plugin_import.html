@@ -1,0 +1,28 @@
+{# The first step of importing a plugin: where it is. See _drawer_parts.html. #}
+{% from "_drawer_parts.html" import head, cancel with context %}
+{% from "_plugin_problems.html" import problem_list %}
+{% from "_upload.html" import upload %}
+{% from "_icons.html" import icon %}
+{% call head('plugin-import', 1, 'Import a plugin') %}{{ icon('upload') }}{% endcall %}
+<div class="drawer-body">
+  <form method="post" id="drawer-form" action="/plugins/import" enctype="multipart/form-data">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <p class="help">Majakka first checks the plugin without running any of it, and shows what it does. Nothing is installed until you confirm that.</p>
+    <div class="drawer-cols one">
+    <fieldset data-drop>
+      <legend>From a file</legend>
+      <p class="help hint">The folder of the plugin as a .tgz or .tar.gz file, of up to {{ max_size // 1000000 }} MB.</p>
+      {{ upload('f-plugin-file', 'file', 'plugin', '.tgz,.gz,application/gzip') }}
+    </fieldset>
+    <fieldset>
+      <legend>Or from GitHub</legend>
+      <div class="field"><label for="f-plugin-link">Link</label>
+        <input id="f-plugin-link" type="text" inputmode="url" name="link" maxlength="500" placeholder="https://github.com/example/my-plugin" autocomplete="off" spellcheck="false" aria-describedby="h-plugin-link">
+        <p class="help" id="h-plugin-link">To a public repository, or a branch, tag, commit, release or folder in it.</p></div>
+    </fieldset>
+    </div>
+  </form>
+  <div data-answer>{{ problem_list(problems, 'This plugin cannot be imported') }}</div>
+</div>
+<footer class="drawer-foot"><button type="submit" form="drawer-form">Check</button>
+  {{ cancel() }}</footer>

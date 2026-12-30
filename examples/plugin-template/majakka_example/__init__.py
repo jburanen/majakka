@@ -40,6 +40,7 @@ class ExamplePlugin(Plugin):
         # Required: SVG shapes on a 24x24 grid, drawn as outlines in the text colour.
         icon='<path d="M12 4l2.4 5 5.6.8-4 3.9.9 5.5-4.9-2.6-4.9 2.6.9-5.5-4-3.9 5.6-.8z"/>',
         version="0.5.1",
+        api_version="9.10",  # what it was written for: raise it when you use something newer
         # Required: what it is for, from the list in docs/plugins.md.
         capabilities=[Capability.NETWORKING],
         author="Your name",  # required, for the Plugins page

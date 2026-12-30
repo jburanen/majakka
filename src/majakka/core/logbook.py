@@ -61,6 +61,8 @@ AUDIT_ACTIONS = {
     "provider.edit": "Change a login method",
     "provider.delete": "Delete a login method",
     "settings.edit": "Change a setting",
+    "plugin.import": "Import a plugin, or another version of one",
+    "plugin.remove": "Remove an imported plugin",
     "icon.add": "Add an SVG icon of their own",
     "icon.remove": "Delete an SVG icon, wherever it is used",
     "setup.finish": "Finish first-run setup",

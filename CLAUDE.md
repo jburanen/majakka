@@ -16,8 +16,8 @@ Python 3.12, FastAPI, asyncssh and SQLAlchemy, deployed with Docker Compose.
    blocks a commit, fix the content.
 4. Majakka orchestrates. It is not a data store. Persist only operational
    state (jobs, logs, recent check results) and its own settings
-   (hosts, workflows, trusted SSH host keys, login methods, local users), and the caches
-   of plugins, which hold only what can be read again. Never write
+   (hosts, workflows, trusted SSH host keys, login methods, local users), the caches
+   of plugins, which hold only what can be read again, and the code of plugins that an administrator imported. Never write
    secret values to the database: store a reference, with the value in the
    encrypted vault or a Docker secret. Store local passwords only as Argon2id hashes.
 5. Prefer a platform API over SSH. Plugins use `ctx.transports` and

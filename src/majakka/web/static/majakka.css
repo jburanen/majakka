@@ -917,6 +917,11 @@ button.use-var:hover:enabled, button.use-var:focus-visible { background: var(--h
 .flash.success { border-color: var(--ok); }
 .flash.warn { border-color: var(--warn); }
 .flash ul { margin: 0; padding-left: 1.2rem; }
+.problems li { overflow-wrap: anywhere; }
+.problems li + li { margin-top: .4rem; }
+.problems small { display: block; color: var(--muted); }
+.said { margin: .35rem 0; }
+.said .help { margin: 0; }
 .toasts { position: fixed; right: 1.25rem; bottom: 1.25rem; z-index: 30; display: flex; flex-direction: column; gap: .6rem;
   width: min(24rem, calc(100vw - 2.5rem)); max-height: calc(100vh - 2.5rem); overflow-y: auto; pointer-events: none; }
 .toast { display: flex; align-items: flex-start; gap: .75rem; padding: .7rem .7rem .7rem 1rem; background: var(--hover);

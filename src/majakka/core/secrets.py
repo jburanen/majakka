@@ -159,6 +159,11 @@ class SecretVault:
     def has(self, name: str) -> bool:
         return self._path(name).is_file()
 
+    def clear(self) -> None:
+        """Delete every entry."""
+        for path in self._dir.glob("*.enc"):
+            path.unlink(missing_ok=True)
+
 
 class PluginSecrets:
     """The secret settings of one plugin, such as an API key. Each plugin has a directory and a
@@ -182,6 +187,9 @@ class PluginSecrets:
 
     def has(self, name: str) -> bool:
         return self._vault.has(name)
+
+    def clear(self) -> None:
+        self._vault.clear()
 
 
 def move_old_vault(data_dir: Path) -> None:

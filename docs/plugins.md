@@ -1437,10 +1437,45 @@ per plugin, and are gone after a restart.
 - **Bundled:** `src/majakka/plugins/<id>/`, plus an entry point in the root `pyproject.toml`.
 - **Pip package:** declare `[project.entry-points."majakka.plugins"]` in your own package.
 - **Drop-in:** put the package directory in the `/plugins` volume.
+- **Import:** an administrator uploads it on the **Plugins** page, or links to it on GitHub. See [Importing](#importing).
 
 Enable and disable plugins on the **Plugins** page. It takes effect at once: core calls
 `teardown()`, ends event subscriptions and removes the plugin's pages and API routes.
-Enabling makes a new instance and calls `setup()`. A newly installed plugin needs a restart.
+Enabling makes a new instance and calls `setup()`. A newly installed plugin needs a restart, except for an imported one.
+
+## Importing
+
+The import button on the **Plugins** page takes a `.tgz` or `.tar.gz` file of up to 10 MB, or a link to a public repository on
+GitHub, or to a branch, tag, commit, release or folder in it. Majakka first checks the plugin without running any of its code, and
+shows the administrator what it offers. Only when that is confirmed, it writes the files to `plugins/` in its data directory, runs
+the code and loads the plugin.
+
+For that, the package has a `manifest.json` next to its `__init__.py`: a copy of the manifest that can be read without running the
+plugin. Do not write it by hand. Make it again whenever the manifest changes, and commit it:
+
+```sh
+majakka plugin-manifest my_plugin          # writes my_plugin/manifest.json, and checks the plugin
+majakka plugin-manifest --check my_plugin  # for CI: fails if the file is not up to date
+tar czf my-plugin.tgz my_plugin
+```
+
+An archive or repository can have other files too, but only one plugin: the only folder with both an `__init__.py` and a
+`manifest.json`. To import one of several in a repository, link to its folder. Majakka lists everything that is wrong:
+
+- `api_version` has the same major number as the `PLUGIN_API_VERSION` of Majakka, and a minor number that is not higher.
+  Set it in the manifest: without it, the file says the version of the Majakka that wrote it.
+- `manifest.json` is a valid manifest, and says the same as the plugin itself. Majakka compares them when the plugin first loads.
+- `__init__.py` defines `PLUGIN`, and its class has the methods that the manifest needs, such as `run_action()` for actions in workflows.
+- It imports only from `majakka.core.plugins`, `majakka.core.models`, its own package (with relative imports, such as
+  `from .api import Client`), the standard library and the packages that come with Majakka. It cannot bring packages of its own.
+- It does not import modules that make connections or run programs, such as `socket`, `subprocess` or `httpx`: use `ctx.transports`.
+- There is no compiled code in it, and there are no links.
+- Its id, short name and OS types are not taken, and the plugins that it `requires` are enabled.
+
+The checks find mistakes. They do not make a plugin safe: once it is confirmed, its code runs inside Majakka with the same access.
+
+Importing another version of an imported plugin replaces it, and keeps its settings and data. If the new one does not load, the
+one from before is put back. Removing an imported plugin deletes its files, settings, secrets, cache and store.
 
 ## Host prerequisites (SSH-based providers)
 

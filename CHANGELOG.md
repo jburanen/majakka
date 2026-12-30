@@ -10,6 +10,21 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.4.26] - 2026-12-30
+
+### Added
+
+- **[core]** Import plugins on the Plugins page, from a .tgz file or a link to a public repository on GitHub. Majakka checks the plugin without
+  running any of it, lists everything that does not comply and how to correct it, and shows its capabilities, data enrichment, actions and
+  settings before an administrator confirms. It then loads without a restart. Importing another version replaces the one that is there, and if
+  a plugin does not load, everything is as before. Imported plugins can be removed again, with their settings, secrets and data.
+- **[core]** `majakka plugin-manifest <folder>` writes the `manifest.json` that a plugin needs to be imported, and checks the plugin.
+
+### Changed
+
+- **[core]** A plugin that does not load says everything that is wrong with it at once, not only the first problem. The plugin id `import` and the
+  short name `plugin` are reserved.
+
 ## [0.4.25] - 2026-12-30
 
 ### Changed

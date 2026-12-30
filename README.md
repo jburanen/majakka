@@ -110,7 +110,7 @@ Each feature is either **core** or **modular**:
   Core plugins can be disabled, but not removed. They use the same
   plugin API as any other plugin.
 - **Modular** ships as an optional plugin. It can be bundled in
-  `src/majakka/plugins/`, installed with pip, or dropped into `/plugins`.
+  `src/majakka/plugins/`, installed with pip, dropped into `/plugins`, or imported in the web UI.
 
 ## Roadmap
 
@@ -121,21 +121,29 @@ Completed items move to [CHANGELOG.md](CHANGELOG.md).
 Each version below is a milestone: Majakka moves to that version once all of its
 items are complete. Until then, changes are released as 0.4.x.
 
-### v0.5: Workflows and Initial Beta
+### v0.5: Workflows and Initial Beta Release
 
 - 📋 `core` Agentic independent code security review
 - 📋 `core` Update/refresh hint text throughout project
-- 📋 `core` Documentation: build documentation pages at majakka.dev (separate project/repo)
-- 📋 `core` Plugins: Import from tgz/github
 - 📋 `core` Plugins: Review plugins.md for completeness and clarity
 - 📋 `core` Plugins: Review and document design principles on the website and in contributing docs
+
+### v0.6: Virtualization and Networking
+
+- 📋 `core` Agentic independent code security review
+- 📋 `core` Documentation: update documentation pages at majakka.dev (separate project/repo)
+- 📋 `core` Proxmox VE: implement and test handling of PVE clusters and Ceph filesystems
+- 🚧 `core` Proxmox VE: the Majakka host column of the guests table should be a link to open the host details drawer
+- 📋 `core` Unifi OS: wireless/wired networks configured, device versions and patching
+- 📋 `core` FreeRADIUS: republish https://github.com/jburanen/docker-freeradius-ldap as plugin
+- 📋 `core` Switches: port status and control, vlan config and assignment, trunk ports
 
 ### Later / ideas
 
 - 💡 `core` Health-check framework, plus status history with retention limits. Basic checks: reachability, disk, service state, certificate expiry
 - 💡 `core` Health gate: after a job changes a host, check that it still works, and stop before the next host if not. Set per host or tag, for workflows and plugin pages alike
 - 💡 `core` Workflows: steps that drain a host before work and bring it back after, by any plugin that can
-- 💡 `core` Live command output on job pages while a job runs, kept with the job for a set time, with download
+- 💡 `core` Jobs: live command output on job pages while a job runs, kept with the job for a set time, with download
 - 💡 `core` Incoming webhooks: verified endpoints that plugins can subscribe to
 - 💡 `core` Authentication: API tokens for automation and scripts, scoped to a role
 - 💡 `core` Authentication: optional role per plugin, still mapped from groups
@@ -148,13 +156,12 @@ items are complete. Until then, changes are released as 0.4.x.
 - 💡 `core` Linux: interfaces, dns, ntp, bash aliases, ssh keys, etc
 - 🚧 `core` Docker: add visibility of orphaned volumes and images no longer associated with any container, and of any crontab jobs related to docker.
 - 🚧 `core` Proxmox VE: revisit authentication options to resolve the 403 error when launching console without an active session already established, read in and display/edit the start at boot settings including a dependency-style visualization
-- 💡 `core` Proxmox VE: implement and test handling of PVE clusters and Ceph filesystems
-- 🚧 `core` Proxmox VE: the Majakka host column of the guests table should be a link to open the host details drawer
 - 🚧 `core` Restic: add restore capability, or command building for manual pasting
 - 🚧 `core` Nginx UI: add host enrichment to linked items - need to have the nginxui plugin learn it's parent container (and host?)
 - 💡 `core` Prometheus: target health monitoring (and config?)
 - 💡 `core` Hosts: add terminal/ssh access
 
+- 📋 `modular` Check Point: republish https://github.com/jburanen/Convoy as plugin
 - 💡 `modular` More notifiers: Gotify, Discord and Slack webhooks
 - 💡 `modular` Active Directory: Users and Computers, Group Policy
 - 💡 `modular` `dnf` / `yum` patch provider (RHEL, Rocky, Alma, Fedora)
@@ -162,12 +169,9 @@ items are complete. Until then, changes are released as 0.4.x.
 - 💡 `modular` Check Point: interfaces, dns, ntp, etc
 - 💡 `modular` Windows: interfaces, dns, ntp, etc
 - 💡 `modular` Raspberry Pi: updates via apt, docker, raspberry pi connect status, version, headless or with display, interfaces, dns, ntp, etc
-- 💡 `modular` Convoy: republish https://github.com/jburanen/Convoy as plugin
 - 💡 `modular` Rsyslog
 - 💡 `modular` Home Assistant
 - 💡 `modular` GitHub
-- 💡 `modular` Unifi OS: wireless/wired networks configured, device versions and patching
-- 💡 `modular` FreeRADIUS: republish https://github.com/jburanen/docker-freeradius-ldap as plugin
 - 💡 `modular` TrueNAS, pfSense/OPNsense, Synology appliance plugins
 - 💡 `modular` Secret backends: HashiCorp Vault, 1Password, Bitwarden
 - 💡 `modular` Inventory sources: NetBox, DHCP leases, Tailscale

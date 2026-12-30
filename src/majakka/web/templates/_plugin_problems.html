@@ -1,0 +1,4 @@
+{# Why a plugin cannot be imported: core/plugin_package.py Problem. #}
+{% macro problem_list(problems, title) %}{% if problems %}<div class="flash error">
+  {%- if problems | length > 1 %}<strong>{{ title }}: {{ problems | length }} problems</strong>{% endif %}
+  <ul class="problems">{% for p in problems %}<li>{{ p.text }}{% if p.fix %}<small>{{ p.fix }}</small>{% endif %}</li>{% endfor %}</ul></div>{% endif %}{% endmacro %}

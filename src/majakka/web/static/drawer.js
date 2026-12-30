@@ -4,7 +4,7 @@
 // ?drawer=..., so a reload, Back and a copied link work. The page behind it is dimmed and locked.
 (() => {
   const HEADER = "X-Majakka-Drawer";
-  const OWN = /^\/(hosts\/(new|[^/]+\/(details|edit|bootstrap|host-keys|reboot))|workflows\/[^/]+\/(run|steps)|dashboard\/links\/[^/]+)$/;
+  const OWN = /^\/(hosts\/(new|[^/]+\/(details|edit|bootstrap|host-keys|reboot))|workflows\/[^/]+\/(run|steps)|dashboard\/links\/[^/]+|plugins\/import(\/[^/]+)?)$/;
   const NOTICES = "/notifications";
   const SEARCH = "/search";
   const drawer = document.getElementById("drawer");
@@ -163,7 +163,7 @@
 
   // How wide each kind of drawer was, so that it opens at that width before its contents are there.
   const KINDS = "majakka.drawers";
-  const kindOf = (address) => address.split("?")[0].replace(/^\/hosts\/named\/.*/, "/hosts/*/details").replace(/^\/(hosts|workflows)\/[^/]+\/(?=[^/]+$)/, "/$1/*/").replace(/^(\/dashboard\/links)\/.*/, "$1");
+  const kindOf = (address) => address.split("?")[0].replace(/^\/hosts\/named\/.*/, "/hosts/*/details").replace(/^\/(hosts|workflows)\/[^/]+\/(?=[^/]+$)/, "/$1/*/").replace(/^(\/dashboard\/links)\/.*/, "$1").replace(/^(\/plugins\/import)\/.*/, "$1/*");
   const kinds = () => JSON.parse(localStorage.getItem(KINDS) ?? "{}");
   const showWidth = (key, columns) => {
     const kept = Number(localStorage.getItem(`majakka.drawer.${key}`));

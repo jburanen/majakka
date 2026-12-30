@@ -38,6 +38,7 @@ from majakka.core.os_releases import OsReleases
 from majakka.core.ping import PingMonitor, PluginPings
 from majakka.core.plugin_cache import DatabaseCache, DatabaseStore, purge
 from majakka.core.plugin_icons import PluginIcons
+from majakka.core.plugin_import import IMPORT_DIR, PluginImport
 from majakka.core.plugin_options import PluginOptions
 from majakka.core.plugin_refresh import PluginRefresh
 from majakka.core.plugin_switch import PluginSwitch
@@ -114,6 +115,7 @@ class Runtime:
     reboots: Reboots
     workflow_triggers: WorkflowTriggers
     maintenance_watch: MaintenanceWatch
+    plugin_import: PluginImport
 
     def overall_status(self, host: Host, trusted: bool) -> HostStatus:
         """``trusted``: there is a trusted key for the host's address."""
@@ -252,6 +254,7 @@ class Runtime:
             enabled=settings.plugins.enabled,
             disabled=settings.plugins.disabled,
             directory=settings.plugins.directory,
+            imported=settings.data_dir / IMPORT_DIR,
         )
         options = PluginOptions(db, audit, plugins, plugin_vault)
         inventory = InventoryService(plugins, db, audit, secrets)
@@ -355,6 +358,7 @@ class Runtime:
             inventory.get,
             host_use.plugins_for,
         )
+        switch = PluginSwitch(db, audit, plugins, inventory, jobs, settings.plugins)
         return cls(
             settings,
             db,
@@ -379,7 +383,7 @@ class Runtime:
             host_use,
             bootstrap,
             workflows,
-            PluginSwitch(db, audit, plugins, inventory, jobs, settings.plugins),
+            switch,
             host_refresh,
             plugin_refresh,
             domains,
@@ -405,6 +409,9 @@ class Runtime:
             reboots,
             workflow_triggers,
             MaintenanceWatch(inventory.all, lambda: system.time_zone, events),
+            PluginImport(
+                settings.data_dir / IMPORT_DIR, db, audit, plugins, switch, options, inventory, jobs
+            ),
         )
 
     async def start(self) -> None:
@@ -426,6 +433,7 @@ class Runtime:
         await self.plugin_icons.load()
         await purge(self.db)
         await self.jobs.fail_interrupted()
+        await self.plugin_import.load()  # first: it undoes an import that was interrupted
         await self.plugin_switch.load()
         await self.plugins.load_all()
         await self.access.load()

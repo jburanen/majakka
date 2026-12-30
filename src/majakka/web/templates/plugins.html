@@ -22,14 +22,14 @@
 {% endmacro %}
 {% block title %}Plugins · Majakka{% endblock %}
 {% block content %}
-<div class="page-head"><h1>Plugins</h1>{% include "_bell.html" %}</div>
+<div class="page-head"><h1>Plugins</h1>
+  <div class="actions">{% if principal.can_administer() %}{{ icon_link('upload', 'Import a plugin', '/plugins/import') }}{% endif %}{% include "_bell.html" %}</div></div>
 {% if plugin_errors %}
 <section class="card">
   <h2>Failed to load</h2>
   {% for e in plugin_errors %}<h3>{{ e.name }} <small class="muted">{{ e.source }}</small></h3><pre>{{ e.error }}</pre>{% endfor %}
 </section>
 {% endif %}
-{# The free space next to them is for a panel to upload plugins, see "with-room". #}
 <div class="tiles with-room">
   {% set on = rows | selectattr(2) | list | length %}
   {% set core = rows | map(attribute=1) | selectattr('tier.value', 'equalto', 'core') | list | length %}
@@ -62,7 +62,11 @@
         {% set size = sizes[pid] %}
         <td class="fixed" data-sort="{{ size.total }}" title="{{ size.files | size }} of files, {{ size.data | size }} in the database">{{ size.total | size }}</td>
         <td class="mark">{% if m.source_url %}{% set site = source_site(m.source_url) %}<a class="source" href="{{ m.source_url }}" target="_blank" rel="noopener" title="Source on {{ site[1] }}" aria-label="Source of {{ m.long_name }} on {{ site[1] }}">{{ icon(site[0]) }}</a>{% else %}-{% endif %}</td>
-        <td>{{ icon_link('settings', 'Settings of ' ~ m.long_name, '/plugins/' ~ pid ~ '/settings') }}</td>
+        <td class="row-actions">{{ icon_link('settings', 'Settings of ' ~ m.long_name, '/plugins/' ~ pid ~ '/settings') }}
+          {%- if is_imported(pid) and principal.can_administer() %}{% set from = origin(pid) %}
+          <form method="post" action="/plugins/{{ pid }}/remove" data-confirm="Remove {{ m.long_name }}? Its files, settings, secrets and what it keeps are deleted. Workflows that use it will fail.">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            {{ icon_button('delete', 'Remove ' ~ m.long_name ~ (', imported from ' ~ from.source if from else '')) }}</form>{% endif %}</td>
       </tr>
     {% endfor %}
     </tbody>
