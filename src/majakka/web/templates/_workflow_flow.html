@@ -1,0 +1,5 @@
+{# The steps of a workflow as boxes with arrows: see workflow_diagram.py. #}
+{% macro draw(f) %}<div class="flow"><svg width="{{ f.width }}" height="{{ f.height }}" viewBox="0 0 {{ f.width }} {{ f.height }}" role="group" aria-label="Steps">
+  {% for a in f.arrows %}<g{% if a.otherwise %} class="otherwise"{% endif %}>{% if a.otherwise %}<title>Otherwise</title>{% endif %}<path class="edge" d="{{ a.path }}"/><path class="arrow" d="M{{ a.x }} {{ a.y }}{{ 'l-4 -7h8z' if f.vertical else 'l-7 -4v8z' }}"/></g>{% endfor %}
+  {% for b in f.boxes %}<foreignObject x="{{ b.x }}" y="{{ b.y }}" width="{{ b.w }}" height="{{ b.h }}"><div class="node" title="{{ b.label }}"><span>{% for l in b.lines %}{{ l }}{% if not loop.last %}<br>{% endif %}{% endfor %}</span></div></foreignObject>{% endfor %}
+</svg></div>{% endmacro %}

@@ -717,12 +717,15 @@ pre.code { margin: 0; padding: .6rem .75rem; overflow: auto; background: var(--b
 .diagram .arrow { fill: var(--muted); }
 .node { display: flex; align-items: center; justify-content: center; gap: .35rem; height: 36px; padding: 0 .5rem;
   background: var(--bg); border: 1px solid var(--line); border-radius: 6px; font-size: .85rem; }
-.flow { max-width: 50vw; overflow-x: auto; }
+.flow { overflow-x: auto; }
+.flow-cell { display: flex; align-items: center; gap: .5rem; }
+td.narrow { width: 1px; } /* as narrow as its contents: a table does not take min-content */
+td.narrow :is(.tag, small) { white-space: nowrap; }
 .flow svg { display: block; }
 .flow .edge { fill: none; stroke: var(--muted); stroke-width: 1.5; }
 .flow .arrow { fill: var(--muted); }
 .flow .otherwise .edge { stroke-dasharray: 4 3; }
-.flow .node { height: 28px; font-size: .75rem; }
+.flow .node { height: 100%; font-size: .75rem; line-height: 16px; text-align: center; }
 .node > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* ---- settings: a menu of sections, and one section next to it ---- */
@@ -1397,6 +1400,5 @@ tbody tr.in-drawer, tbody tr.in-drawer:hover { background: var(--hover); box-sha
   .phone-list [data-phone=actions] a { display: none; } /* the name opens the same */
   .phone-list :is([data-phone=os], [data-phone=uptime], [data-phone=line]) { order: 6; color: var(--muted); font-size: .85rem; }
   .phone-list [data-phone=line] { flex-basis: 100%; min-width: 0; }
-  .flow { max-width: 100%; }
   .phone-list [data-phone=uptime]:not([data-sort]) { display: none; }
 }

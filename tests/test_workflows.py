@@ -27,7 +27,7 @@ from majakka.core.plugins import (
 )
 from majakka.core.plugins.manager import LoadedPlugin
 from majakka.core.workflow_spec import IfStep
-from majakka.web.workflow_diagram import flow
+from majakka.web.workflow_diagram import INLINE_H, INLINE_W, MAX_LINES, flow, inline
 
 EVIL = "</script><script>alert(1)</script>"
 
@@ -988,14 +988,56 @@ def test_the_table_shows_plugins_with_their_hosts(client: TestClient, lab: LabPl
     assert "Manually" in page and "Next: " not in page
 
 
+def test_many_steps_open_in_a_drawer(client: TestClient, lab: LabPlugin) -> None:
+    c = client
+    few = _made(c, [_announce("a")]).json()["id"]
+    fork = _if(_look("gone"), _is("steps.s1.status", "failed"), then=[_announce("a")])
+    fork["otherwise"] = [_step()]
+    many = _made(c, [_announce("a"), fork, fork]).json()["id"]
+    page = c.get("/workflows").text
+    assert page.count('<div class="flow">') == 1 and f'href="/workflows/{few}/steps"' in page
+    assert f'href="/workflows/{many}/steps"' in page and "7 steps</a>" in page
+    drawer = drawer_get(c, f"/workflows/{many}/steps").text
+    assert drawer.count('class="node"') == 7 and "A dashed line" in drawer
+    assert 'title="2. If lab.look and status of step 1 is failed"' in drawer
+    r = c.get(f"/workflows/{many}/steps", follow_redirects=False)
+    assert r.headers["location"].startswith("/workflows?drawer=")
+
+
+def test_workflows_can_be_searched_and_filtered(client: TestClient, lab: LabPlugin) -> None:
+    c = client
+    apt = {"plugin": "apt", "action": "check", "hosts": ["t1"]}
+    _made(c, [_if(_look("gone"), then=[apt])])
+    page = c.get("/workflows").text
+    assert "data-search-rows" in page and 'data-sources="apt lab_tools "' in page
+    assert 'data-words="If lab.look apt.check Apt Packages Lab tools"' in page
+    buttons = page.split("data-source-rows")[1].split("</div>")[0]
+    assert 'value="apt"' in buttons and 'value="lab_tools"' in buttons
+    assert "docker" not in buttons  # no workflow uses it
+
+
+def test_steps_are_drawn_as_they_fit() -> None:
+    def drawn(*labels: str) -> bool | None:
+        found = inline(labels, str)
+        assert found is None or (found.width <= INLINE_W and found.height <= INLINE_H)
+        return found and found.vertical
+
+    assert drawn("apt.check", "apt.apply") is False
+    assert drawn("windows-dns.add_an_entry", "nginx-ui.add_a_site") is True
+    assert drawn(*["apt.check"] * 5) is None
+    (box,) = flow(["word " * 100], str, vertical=True).boxes
+    assert len(box.lines) == MAX_LINES and box.lines[-1].endswith("…") and box.h > 90
+
+
 def test_steps_are_drawn_with_branches() -> None:
     def fork(*then: Any, otherwise: tuple[Any, ...] = ()) -> Any:
         return IfStep.model_construct(kind="if", then=list(then), otherwise=list(otherwise))
 
-    drawn = flow(
-        [fork("a", "b"), fork("c", otherwise=("d",)), "e"],
-        lambda s: s if isinstance(s, str) else "If",
-    )
+    def label(step: Any) -> str:
+        return step if isinstance(step, str) else "If"
+
+    steps = [fork("a", "b"), fork("c", otherwise=("d",)), "e"]
+    drawn = flow(steps, label)
     boxes = {b.label[3:]: b for b in drawn.boxes}
     first, second = drawn.boxes[0], drawn.boxes[3]
     assert [b.label[:2] for b in drawn.boxes] == [f"{n}." for n in range(1, 8)]
@@ -1004,6 +1046,12 @@ def test_steps_are_drawn_with_branches() -> None:
     into = [(a.x, a.otherwise) for a in drawn.arrows]
     assert sorted(o for x, o in into if x == second.x) == [False, True]  # after b, and around it
     assert len([x for x, _ in into if x == boxes["e"].x]) == 2 and len(into) == 8
+    down = flow(steps, label, vertical=True)
+    boxes = {b.label[3:]: b for b in down.boxes}
+    assert [b.label for b in down.boxes] == [b.label for b in drawn.boxes]
+    assert boxes["a"].y < boxes["b"].y < boxes["c"].y == boxes["d"].y < boxes["e"].y
+    assert boxes["a"].x == boxes["c"].x == boxes["e"].x and len(down.arrows) == 8
+    assert boxes["c"].x + boxes["c"].w < boxes["d"].x and down.height > down.width
 
 
 # ------------------------------------------------------------------ the form before a run

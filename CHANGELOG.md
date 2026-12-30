@@ -10,6 +10,17 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.4.18] - 2026-12-30
+
+### Added
+
+- **[core]** The table of workflows has a search, also for their steps, and a button for each plugin that shows only the workflows with it.
+
+### Changed
+
+- **[core]** The table of workflows only draws the steps if there are a few, from left to right or from top to bottom, as they fit. A
+  button opens a drawer with the graph from top to bottom, also for those that do not fit. An If has its conditions in it. The columns for plugins and runs are narrow.
+
 ## [0.4.17] - 2026-12-30
 
 ### Added

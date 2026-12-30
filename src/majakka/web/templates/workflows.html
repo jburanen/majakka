@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% from "_tables.html" import table_head with context %}
-{% from "_icons.html" import icon, icon_button, plugin_icon with context %}
+{% from "_icons.html" import icon, icon_button, icon_link, plugin_icon with context %}
+{% from "_workflow_flow.html" import draw %}
 {% block title %}Workflows · Majakka{% endblock %}
 {% macro plugin_link(m) %}{% if m.sidebar and principal.can_read(m.id) %}<a href="/plugins/{{ m.id }}" title="{{ m.long_name }}">{{ plugin_icon(m, true) }}</a>{% else %}<span title="{{ m.long_name }}">{{ plugin_icon(m, true) }}</span>{% endif %}{% endmacro %}
 {% block content %}
@@ -11,20 +12,22 @@
 </div>
 <section class="card phone-list">
   {% if workflows %}
+  <div class="table-tools"><input type="search" data-search-rows placeholder="Search" aria-label="Search the workflows" autocomplete="off" spellcheck="false">
+    {% if sources | length > 1 %}<div class="picker-sources" data-source-rows role="group" aria-label="Show only the workflows that use">
+      {%- for m in sources %}<button type="button" class="source" value="{{ m.id }}" aria-pressed="false" title="{{ m.long_name }}" aria-label="{{ m.long_name }}">{{ plugin_icon(m) }}</button>{% endfor %}
+    </div>{% endif %}</div>
   <div class="table-wrap">{{ table_head('workflows', ['Name', 'Steps', 'Plugins and hosts', 'Runs'] + ([''] if writer else []), sort='+Name') }}
     <tbody>
     {% for w in workflows %}
-      <tr>
+      <tr data-words="{{ words[w.id] }}" data-sources="{% for m, _ in used[w.id] if m is not string %}{{ m.id }} {% endfor %}">
         <td data-phone="name">{% if writer %}<a href="/workflows/{{ w.id }}/edit">{{ w.name }}</a>{% else %}{{ w.name }}{% endif %}
           {%- if w.description %}<br><small class="muted lines">{{ w.description }}</small>{% endif %}</td>
-        <td data-phone="line">{% set f = flows[w.id] %}<div class="flow"><svg width="{{ f.width }}" height="{{ f.height }}" viewBox="0 0 {{ f.width }} {{ f.height }}" role="group" aria-label="Steps">
-          {% for a in f.arrows %}<g{% if a.otherwise %} class="otherwise"{% endif %}>{% if a.otherwise %}<title>Otherwise</title>{% endif %}<path class="edge" d="{{ a.path }}"/><path class="arrow" d="M{{ a.x }} {{ a.y }}l-7 -4v8z"/></g>{% endfor %}
-          {% for b in f.boxes %}<foreignObject x="{{ b.x }}" y="{{ b.y }}" width="{{ b.w }}" height="28"><div class="node" title="{{ b.label }}"><span>{{ b.label }}</span></div></foreignObject>{% endfor %}
-          </svg></div></td>
-        <td data-phone="line">{% for m, on in used[w.id] if on %}<div class="plugin-hosts">{% if m is string %}<span class="muted">{{ m ~ ' (not available)' if m else 'Backup' }}</span>{% else %}{{ plugin_link(m) }}{% endif %}
+        <td data-phone="line">{% set show = 'Show the steps of ' ~ w.name %}{% if flows[w.id] %}<div class="flow-cell">{{ draw(flows[w.id]) }}{{ icon_link('kind_diagram', show, '/workflows/' ~ w.id ~ '/steps') }}</div>
+          {%- else %}<a class="button secondary with-icon" href="/workflows/{{ w.id }}/steps" title="{{ show }}">{{ icon('kind_diagram') }}{{ counts[w.id] }} steps</a>{% endif %}</td>
+        <td class="narrow" data-phone="line">{% for m, on in used[w.id] if on %}<div class="plugin-hosts">{% if m is string %}<span class="muted">{{ m ~ ' (not available)' if m else 'Backup' }}</span>{% else %}{{ plugin_link(m) }}{% endif %}
           <span>{% for h in on %}<span class="tag">{{ titles[w.id][h] if h in titles[w.id] else names.get(h, h ~ ' (deleted)') }}</span>{% endfor %}</span></div>{% endfor %}
           {%- set alone = used[w.id] | rejectattr(1) | list %}{% if alone %}<div class="plugin-icons">{% for m, _ in alone %}{{ plugin_link(m) }}{% endfor %}</div>{% endif %}{% if not used[w.id] %}-{% endif %}</td>
-        <td data-phone="line">{% for t in w.triggers if t.enabled %}<span class="tag">{% if t.kind == 'event' %}{{ events.get(t.event, t.event) }}{% else %}{{ t.cron }}{% endif %}</span>{% else %}Manually{% endfor %}
+        <td class="narrow" data-phone="line">{% for t in w.triggers if t.enabled %}<span class="tag">{% if t.kind == 'event' %}{{ events.get(t.event, t.event) }}{% else %}{{ t.cron }}{% endif %}</span>{% else %}Manually{% endfor %}
           {%- if next_runs[w.id] %}<br><small class="muted">Next: {{ next_runs[w.id] | local_time }}</small>{% endif %}</td>
         {% if writer %}<td class="row-actions" data-phone="actions"><a class="button secondary icon-button" href="/workflows/{{ w.id }}/edit" title="Edit {{ w.name }}" aria-label="Edit {{ w.name }}">{{ icon('pencil') }}</a>
           {%- if w.asks %}<a class="button secondary icon-button" href="/workflows/{{ w.id }}/run" title="Run {{ w.name }}" aria-label="Run {{ w.name }}">{{ icon('run') }}</a>
@@ -35,6 +38,7 @@
     {% endfor %}
     </tbody>
   </table></div>
+  <p class="muted" data-no-rows hidden>No matching workflows.</p>
   <p class="help">Each run is a <a href="/jobs">job</a>. If a step fails, the steps after it are skipped, unless it says to go on.</p>
   {% else %}
   <p class="muted">No workflows yet. A workflow runs actions of your plugins on the hosts you choose, in order, with conditions between them.

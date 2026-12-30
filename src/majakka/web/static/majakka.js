@@ -1202,10 +1202,10 @@
     fit();
   }
 
-  // A row can be hidden by a tag and by the search box: it shows if neither hides it.
+  // A row can be hidden by a tag, the search box and the buttons of plugins: it shows if none hides it.
   const hideRow = (row, why, on) => {
     row.toggleAttribute(`data-hidden-by-${why}`, on);
-    row.hidden = row.matches("[data-hidden-by-tag], [data-hidden-by-search]");
+    row.hidden = row.matches("[data-hidden-by-tag], [data-hidden-by-search], [data-hidden-by-source]");
   };
   const tellNoRows = (card) => {
     const note = card?.querySelector("[data-no-rows]");
@@ -1261,19 +1261,37 @@
     });
   }
 
-  // [data-search-rows]: a search box for the table in the same card. A row has to have every word.
+  // [data-search-rows]: a search box for the table in the same card. A row has to have every word,
+  // in what it shows or in its data-words.
   for (const box of document.querySelectorAll("[data-search-rows]")) {
     const card = box.closest(".card");
     const search = () => {
       const words = box.value.toLowerCase().split(/\s+/).filter(Boolean);
       for (const row of card.querySelectorAll("tbody > tr")) {
-        const text = row.textContent.toLowerCase();
+        const text = `${row.textContent} ${row.dataset.words ?? ""}`.toLowerCase();
         hideRow(row, "search", !words.every((w) => text.includes(w)));
       }
       tellNoRows(card);
     };
     box.addEventListener("input", search);
     search(); // the browser may have kept what was there before a reload
+  }
+
+  // [data-source-rows]: a button for each plugin, which shows only the rows with it in their
+  // data-sources. With more than one on, those of any of them, as when a dashboard is edited.
+  for (const group of document.querySelectorAll("[data-source-rows]")) {
+    const card = group.closest(".card");
+    group.addEventListener("click", (e) => {
+      const button = e.target.closest("button");
+      if (!button) return;
+      button.setAttribute("aria-pressed", String(button.getAttribute("aria-pressed") !== "true"));
+      const chosen = [...group.querySelectorAll("[aria-pressed=true]")].map((b) => b.value);
+      for (const row of card.querySelectorAll("tbody > tr")) {
+        const has = (row.dataset.sources ?? "").split(" ");
+        hideRow(row, "source", chosen.length > 0 && !chosen.some((c) => has.includes(c)));
+      }
+      tellNoRows(card);
+    });
   }
 
   // <div data-picks>: buttons to tick, with All first. All takes the others off, any other takes

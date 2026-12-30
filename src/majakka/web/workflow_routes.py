@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -28,6 +28,7 @@ from majakka.core.workflow_spec import (
     WorkflowError,
     WorkflowSpec,
     calls,
+    describe,
     refs,
     run_values,
     walk,
@@ -37,7 +38,7 @@ from majakka.core.workflows import WorkflowNotFoundError, suggest_from
 from majakka.web import render
 from majakka.web.drawers import fragment, go, over, wanted
 from majakka.web.security import flash, require_page, verify_csrf
-from majakka.web.workflow_diagram import flow
+from majakka.web.workflow_diagram import flow, inline
 
 router = APIRouter(include_in_schema=False)
 Reader = Annotated[Principal, Depends(require_page(Role.READ_ONLY))]
@@ -239,28 +240,49 @@ async def _question(
     return "\n\n".join(parts), len(parts) > 1
 
 
-@router.get("/workflows", response_class=HTMLResponse)
-async def workflows(request: Request, _: Reader) -> Response:
-    rt = _rt(request)
-    found = await rt.workflows.all()
-    manifests = {i: p.instance.manifest for i, p in rt.plugins.plugins.items()}
+def _labels(rt: Runtime, workflow: Workflow) -> Callable[[Any], str]:
+    """What a step is called where they are drawn. An If has its conditions."""
+    numbers = {p.step.id: p.number for p in walk(workflow.steps)}
     labels = {(a.plugin_id, a.spec.short_name): a.label for a in rt.workflows.actions()}
 
     def label(step: Any) -> str:
         if step.kind == "if":
-            return "If"
+            return f"If {describe(step.condition, numbers, label)}"
         if step.kind == "backup":
             return "Back up hosts"
         name = f"{step.plugin}.{step.action} (not available)"
         return labels.get((step.plugin, step.action), name)
 
+    return label
+
+
+@router.get("/workflows", response_class=HTMLResponse)
+async def workflows(request: Request, _: Reader) -> Response:
+    rt = _rt(request)
+    found = await rt.workflows.all()
+    manifests = {i: p.instance.manifest for i, p in rt.plugins.plugins.items()}
+    labels = [(w, _labels(rt, w)) for w in found]
+    used = {w.id: _used(w, manifests) for w in found}
+    sources = {m.id: m for x in used.values() for m, _ in x if not isinstance(m, str)}
     return await render(
         request,
         "workflows.html",
         workflows=found,
         questions={w.id: (await _question(rt, w))[0] for w in found if not w.asks},
-        flows={w.id: flow(w.steps, label) for w in found},
-        used={w.id: _used(w, manifests) for w in found},
+        flows={w.id: inline(w.steps, label) for w, label in labels},
+        counts={w.id: len(walk(w.steps)) for w in found},
+        used=used,
+        sources=sorted(sources.values(), key=lambda m: m.long_name.lower()),
+        # What the search finds besides what the table shows.
+        words={
+            w.id: " ".join(
+                [
+                    *(label(p.step) for p in walk(w.steps)),
+                    *(m.long_name for m, _ in used[w.id] if not isinstance(m, str)),
+                ]
+            )
+            for w, label in labels
+        },
         next_runs={w.id: rt.workflow_triggers.next_run(w) for w in found},
         events=rt.workflows.events(),
         titles={w.id: {f"{{{{{v.name}}}}}": v.title for v in w.variables} for w in found},
@@ -352,6 +374,21 @@ async def _run_form(
 
 def _digest(question: str) -> str:
     return hashlib.sha256(question.encode()).hexdigest() if question else ""
+
+
+@router.get("/workflows/{workflow_id}/steps", response_class=HTMLResponse)
+async def show_steps(request: Request, workflow_id: str, _: Reader) -> Response:
+    """The drawer with the steps that do not fit in the table."""
+    workflow = await _workflow(request, workflow_id)
+    if not wanted(request):
+        return over("/workflows", request)
+    return await fragment(
+        request,
+        "workflow_steps.html",
+        workflow=workflow,
+        flow=flow(workflow.steps, _labels(_rt(request), workflow), vertical=True),
+        branches=any(s.kind == "if" for s in workflow.steps),
+    )
 
 
 @router.get("/workflows/{workflow_id}/run", response_class=HTMLResponse)
