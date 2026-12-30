@@ -145,13 +145,12 @@ items are complete. Until then, changes are released as 0.4.x.
 ### v0.5: Workflows and Initial Beta Release
 
 - 📋 `core` Agentic independent code security review
-- 📋 `core` Update/refresh hint text throughout project
-- 📋 `core` Plugins: Review and document design principles on the website and in contributing docs
 
 ### v0.6: Virtualization and Networking
 
 - 📋 `core` Agentic independent code security review
 - 📋 `core` Documentation: update documentation pages at majakka.dev (separate project/repo)
+- 📋 `core` Update/refresh hint text throughout project
 - 📋 `core` Proxmox VE: implement and test handling of PVE clusters and Ceph filesystems
 - 🚧 `core` Proxmox VE: the Majakka host column of the guests table should be a link to open the host details drawer
 - 📋 `core` Unifi OS: wireless/wired networks configured, device versions and patching
