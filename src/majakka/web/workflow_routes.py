@@ -11,9 +11,11 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from pydantic import ValidationError
 
+from majakka.core import variable_lists
 from majakka.core.auth.models import Principal, Role
 from majakka.core.maintenance import BEGINS
 from majakka.core.plugins.actions import Suggestion
+from majakka.core.plugins.base import PluginManifest
 from majakka.core.runtime import Runtime
 from majakka.core.workflow_spec import (
     OPS,
@@ -35,10 +37,26 @@ from majakka.core.workflows import WorkflowNotFoundError, suggest_from
 from majakka.web import render
 from majakka.web.drawers import fragment, go, over, wanted
 from majakka.web.security import flash, require_page, verify_csrf
+from majakka.web.workflow_diagram import flow
 
 router = APIRouter(include_in_schema=False)
 Reader = Annotated[Principal, Depends(require_page(Role.READ_ONLY))]
 Writer = Annotated[Principal, Depends(require_page(Role.OPERATOR))]
+
+
+def _used(
+    workflow: Workflow, manifests: Mapping[str, PluginManifest]
+) -> list[tuple[PluginManifest | str, list[str]]]:
+    """The plugins with the hosts that they are used on, also in conditions. One that is off has
+    its id, and steps that back up have "": both only if they have hosts."""
+    hosts: dict[str, dict[str, None]] = {}
+    for p in walk(workflow.steps):
+        for c in calls(p.step):
+            hosts.setdefault(c.plugin, {}).update(dict.fromkeys(c.hosts))
+        if p.step.kind == "backup":
+            hosts.setdefault("", {}).update(dict.fromkeys(p.step.hosts))
+    found = [(manifests.get(i, i), list(on)) for i, on in hosts.items() if on or i in manifests]
+    return sorted(found, key=lambda x: (x[0] if isinstance(x[0], str) else x[0].long_name).lower())
 
 
 def _rt(request: Request) -> Runtime:
@@ -104,6 +122,8 @@ async def _editor(
             {"plugin": a.plugin_id, "plugin_name": a.plugin_name, "label": a.label, **spec}
         )
     everything = sorted(rt.inventory.all(), key=lambda h: h.name.lower())
+    lists = variable_lists.offered(rt.plugins)
+    in_lists = await variable_lists.read(rt.plugins, [x.source for x in lists])
     return await render(
         request,
         "workflow.html",
@@ -138,6 +158,15 @@ async def _editor(
             "needs_window": BEGINS,
             "unsaved": bool(errors),
             **{part: values[part] for part in ("name", "description", *PARTS)},
+            "lists": [
+                {
+                    "source": x.source,
+                    "name": f"{x.plugin_name}: {x.spec.name}",
+                    "description": x.spec.description,
+                    "values": [v.model_dump() for v in in_lists[x.source]],
+                }
+                for x in lists
+            ],
             "events": rt.workflows.events(),
             "ops": OPS,
             "backs_up": rt.jobs.backs_up(),
@@ -152,6 +181,8 @@ async def _save(request: Request, workflow: Workflow | None) -> Response:
     await verify_csrf(request)
     form = await request.form()
     values: dict[str, Any] = {k: str(form.get(k, "")).strip() for k in ("name", "description")}
+    # Browsers send line breaks as two characters, but count them as one for the maximum length.
+    values["description"] = values["description"].replace("\r\n", "\n")
     values |= {part: [] for part in PARTS}
     for part in PARTS:
         try:
@@ -213,25 +244,26 @@ async def workflows(request: Request, _: Reader) -> Response:
     rt = _rt(request)
     found = await rt.workflows.all()
     manifests = {i: p.instance.manifest for i, p in rt.plugins.plugins.items()}
-    placed = {w.id: walk(w.steps) for w in found}
-    used = {i: {c.plugin for p in steps for c in calls(p.step)} for i, steps in placed.items()}
+    labels = {(a.plugin_id, a.spec.short_name): a.label for a in rt.workflows.actions()}
+
+    def label(step: Any) -> str:
+        if step.kind == "if":
+            return "If"
+        if step.kind == "backup":
+            return "Back up hosts"
+        name = f"{step.plugin}.{step.action} (not available)"
+        return labels.get((step.plugin, step.action), name)
+
     return await render(
         request,
         "workflows.html",
         workflows=found,
         questions={w.id: (await _question(rt, w))[0] for w in found if not w.asks},
-        placed=placed,
-        # Also those that conditions ask. Without the ones that are off, as for hosts.
-        used={
-            i: sorted(
-                (manifests[p] for p in ids & set(manifests)), key=lambda m: m.long_name.lower()
-            )
-            for i, ids in used.items()
-        },
+        flows={w.id: flow(w.steps, label) for w in found},
+        used={w.id: _used(w, manifests) for w in found},
         next_runs={w.id: rt.workflow_triggers.next_run(w) for w in found},
         events=rt.workflows.events(),
         titles={w.id: {f"{{{{{v.name}}}}}": v.title for v in w.variables} for w in found},
-        labels={(a.plugin_id, a.spec.short_name): a.label for a in rt.workflows.actions()},
         names={h.id: h.name for h in rt.inventory.all()},
     )
 
@@ -302,6 +334,7 @@ async def _run_form(
 ) -> Response:
     """The drawer that asks for the variables of a run. ``question``: about what it restarts."""
     rt = _rt(request)
+    lists = await variable_lists.read(rt.plugins, [v.source for v in workflow.asks if v.source])
     return await fragment(
         request,
         "workflow_run.html",
@@ -309,6 +342,7 @@ async def _run_form(
         workflow=workflow,
         values=values,
         suggests={v.name: _suggests(rt, workflow, v) for v in workflow.asks},
+        lists=lists,
         hosts=sorted(rt.inventory.all(), key=lambda h: h.name.lower()),
         question=question,
         confirmed=_digest(question),
@@ -345,7 +379,9 @@ async def run_workflow(request: Request, workflow_id: str, principal: Writer) ->
             given[v.name] = str(form.get(name, ""))
     try:
         if workflow.asks:  # else the button already asked
-            values = run_values(workflow, given, rt.inventory.get)
+            filled = await variable_lists.filled(rt.plugins, workflow.variables)
+            now = workflow.model_copy(update={"variables": filled})
+            values = run_values(now, given, rt.inventory.get)
             question, restarts = await _question(rt, workflow, values)
             if restarts and form.get("confirmed") != _digest(question):
                 return await _run_form(request, workflow, given, question=question)

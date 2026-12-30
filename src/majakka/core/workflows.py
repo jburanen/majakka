@@ -15,6 +15,7 @@ from typing import Any
 
 from sqlalchemy import select
 
+from majakka.core import variable_lists
 from majakka.core.db import Database, WorkflowRecord
 from majakka.core.host_use import HostUse
 from majakka.core.inventory import InventoryService
@@ -122,7 +123,7 @@ class WorkflowService:
         return _workflow(rec)
 
     async def create(self, spec: WorkflowSpec) -> Workflow:
-        new = self._check(spec, None)
+        new = self._check(spec, None, await self._filled(spec))
         rec = WorkflowRecord(id=str(uuid.uuid4()), **new)
         async with self._db.session() as s:
             s.add(rec)
@@ -133,12 +134,13 @@ class WorkflowService:
         return made
 
     async def update(self, workflow_id: str, spec: WorkflowSpec) -> Workflow:
+        filled = await self._filled(spec)
         async with self._db.session() as s:
             rec = await s.get(WorkflowRecord, workflow_id)
             if rec is None:
                 raise WorkflowNotFoundError("There is no such workflow.")
             old = _workflow(rec)
-            new = self._check(spec, old)
+            new = self._check(spec, old, filled)
             was = old.model_dump(mode="json")
             changed = [k for k, v in new.items() if was[k] != v]
             for k, v in new.items():
@@ -162,7 +164,13 @@ class WorkflowService:
         self.on_change()
 
     # ------------------------------------------------------------------ checks
-    def _check(self, spec: WorkflowSpec, saved: Workflow | None) -> dict[str, Any]:
+    async def _filled(self, spec: WorkflowSpec) -> dict[str, VariableSpec]:
+        found = await variable_lists.filled(self._plugins, spec.variables)
+        return {v.name: v for v in found}
+
+    def _check(
+        self, spec: WorkflowSpec, saved: Workflow | None, filled: Mapping[str, VariableSpec]
+    ) -> dict[str, Any]:
         """Check all of it and complete the inputs. Returns the columns of the record. Steps that
         did not change may stay as they are, also if their plugin is off or a host is gone at the
         moment, but not if what they refer to is no longer there."""
@@ -170,11 +178,14 @@ class WorkflowService:
         errors: list[str] = []
         old_variables = {v.name: v for v in saved.variables} if saved else {}
         variables = {v.name: v for v in spec.variables}
+        lists = {x.source for x in variable_lists.offered(self._plugins)}
         for v in spec.variables:
             if v == old_variables.get(v.name):
                 continue  # such as one with a host that is gone at the moment
             try:
-                v.value = v.check(v.value, self._inventory.get)
+                if v.source and v.source not in lists:
+                    raise ValueError(f"no enabled plugin has the list {v.source}")
+                v.value = filled[v.name].check(v.value, self._inventory.get)
                 if v.value is None and v.required and not v.ask:
                     raise ValueError("enter a value, or let each run ask for it")
             except ValueError as exc:

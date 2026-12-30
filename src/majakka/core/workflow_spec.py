@@ -75,6 +75,8 @@ class VariableSpec(BaseModel):
     choices: list[Annotated[str, Field(min_length=1, max_length=200)]] = Field(
         default_factory=list, max_length=100
     )
+    # Instead of choices: a list of a plugin, "<plugin id>.<list id>". See variable_lists.py.
+    source: str = Field(default="", pattern=r"^([a-z][a-z0-9_]{1,63}\.[a-z][a-z0-9_]{0,31})?$")
     # True: each run asks for it, with ``value`` filled in. False: it is always ``value``.
     ask: bool = False
     required: bool = True
@@ -88,7 +90,9 @@ class VariableSpec(BaseModel):
     def _consistent(self) -> VariableSpec:
         if self.name in RESERVED:
             raise ValueError(f"{self.name} is a name that Majakka uses itself")
-        if (self.type is VariableType.SELECT) != bool(self.choices):
+        if self.source and self.choices:
+            raise ValueError(f"{self.name}: a list of a plugin has choices of its own")
+        if (self.type is VariableType.SELECT) != bool(self.choices or self.source):
             raise ValueError(f"{self.name}: a list needs choices, and only a list has them")
         return self
 
@@ -110,6 +114,10 @@ class VariableSpec(BaseModel):
             value = value.replace("\r\n", "\n").strip()
         if value is None or value == "":
             return False if self.type is VariableType.BOOL else None
+        if self.source and not self.choices:
+            raise ValueError("the list of the plugin is empty, or not available now")
+        if self.source and value not in self.choices:
+            raise ValueError(f"{str(value)[:64]} is not in the list of the plugin")
         as_field = InputField(
             name=self.name,
             label=self.title,
@@ -607,7 +615,8 @@ def describe(
 def run_values(
     workflow: Workflow, given: Mapping[str, Any], host: Callable[[str], Host | None]
 ) -> dict[str, Value]:
-    """The variables of one run. Raises WorkflowError."""
+    """The variables of one run. Raises WorkflowError. The workflow has its variables filled, see
+    variable_lists.py."""
     errors = []
     asked = {v.name for v in workflow.asks}
     errors += [f"This workflow does not ask for {n[:40]}." for n in given if n not in asked]

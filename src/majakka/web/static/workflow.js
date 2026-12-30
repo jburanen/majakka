@@ -1,7 +1,7 @@
 // The workflow editor, on a page of its own. Actions and conditions are added from a dialog, and are rows
 // to drag into order. The one that is selected has its fields in the panel beside them, for values or
 // for the variables of the workflow. A variable is chosen from the list that opens while someone types.
-// The name and the variables are in a drawer of the page. See core/workflow_spec.py for what is saved.
+// The name, the variables and what starts it are in a drawer of the page. See core/workflow_spec.py for what is saved.
 // drawer.js calls setUpWorkflow for each drawer that it shows, for the form before a run.
 (() => {
   // Text goes in as text: names come from plugins and users.
@@ -186,6 +186,8 @@
     // -------------------------------------------------------------- variables
     const TYPES = { text: "Text", number: "Number", bool: "Yes or no", select: "One of a list", host: "Host", hosts: "Hosts" };
     let variables = []; // {el, get()}, in order
+    // What is in a list of a plugin, as it was when the page opened: [{value, label}].
+    const inList = (source) => data.lists.find((l) => l.source === source)?.values ?? [];
     const known = () => variables.map((v) => v.get()).filter((v) => /^[a-z][a-z0-9_]{0,31}$/.test(v.name));
     const aboutVar = (v) => v.label || TYPES[v.type];
     // Those that fit a field, as suggestions. `kind`: that of the field.
@@ -289,10 +291,16 @@
       options(type, Object.entries(TYPES), saved?.type ?? "text");
       const choices = textBox((saved?.choices ?? []).join(", "), "small, large");
       const choicesField = labelled("Choices, separated by commas", choices);
+      const from = html("select");
+      options(from, [["", "Choices that you enter"], ...data.lists.map((l) => [l.source, l.name])], saved?.source ?? "");
+      const fromField = labelled("List", from);
+      const aboutList = html("p", "help");
+      fromField.append(aboutList);
       const ask = tickBox("Ask for it at each run", saved?.ask ?? false);
       const required = tickBox("Required", saved?.required ?? true);
       const place = html("div");
       const listed = () => choices.value.split(",").map((c) => c.trim()).filter(Boolean);
+      const offered = () => (from.value ? inList(from.value).map((v) => [v.value, v.label ? `${v.value} (${v.label})` : v.value]) : listed().map((c) => [c, c]));
       let read = () => null; // the value
       const drawValue = (value) => {
         const text = ask.input.checked ? "Value filled in at first" : "Value";
@@ -308,7 +316,7 @@
           read = picked.get;
         } else if (type.value === "host" || type.value === "select") {
           const select = html("select");
-          const pairs = type.value === "host" ? data.all_hosts.map((h) => [h.id, h.name]) : listed().map((c) => [c, c]);
+          const pairs = type.value === "host" ? data.all_hosts.map((h) => [h.id, h.name]) : offered();
           options(select, [["", ""], ...pairs], typeof value === "string" ? value : "");
           place.replaceChildren(labelled(text, select));
           read = () => select.value;
@@ -332,7 +340,7 @@
         changed();
       });
       const body = html("div");
-      body.append(labelled("Name", name), labelled("Label, for the form before a run", label), labelled("Kind", type), choicesField, ask.el, required.el, place, remove);
+      body.append(labelled("Name", name), labelled("Label, for the form before a run", label), labelled("Kind", type), fromField, choicesField, ask.el, required.el, place, remove);
       el.append(summary, body);
       const entry = {
         el,
@@ -340,7 +348,8 @@
           const value = read();
           return {
             name: name.value.trim(), label: label.value.trim(), type: type.value,
-            choices: type.value === "select" ? listed() : [],
+            choices: type.value === "select" && !from.value ? listed() : [],
+            source: type.value === "select" ? from.value : "",
             ask: ask.input.checked, required: required.input.checked,
             value: value === "" || (Array.isArray(value) && !value.length) ? null : value,
           };
@@ -349,7 +358,11 @@
       const refresh = () => {
         chip.textContent = name.value.trim() || "no name yet";
         about.textContent = [label.value.trim() || TYPES[type.value], ask.input.checked ? "asked at each run" : ""].filter(Boolean).join(", ");
-        choicesField.hidden = type.value !== "select";
+        fromField.hidden = type.value !== "select";
+        choicesField.hidden = type.value !== "select" || Boolean(from.value);
+        const list = data.lists.find((l) => l.source === from.value);
+        const now = list?.values.length ? `Now: ${list.values.slice(0, 10).map((v) => v.value).join(", ")}${list.values.length > 10 ? `, and ${list.values.length - 10} more` : ""}.` : "It is empty now.";
+        aboutList.textContent = list ? [list.description, now, "Each run uses what is in it then."].filter(Boolean).join(" ") : "";
       };
       let was = name.value.trim();
       name.addEventListener("change", () => {
@@ -359,6 +372,7 @@
         sync();
       });
       type.addEventListener("change", () => drawValue(null));
+      from.addEventListener("change", () => drawValue(null));
       ask.input.addEventListener("change", () => drawValue(read()));
       choices.addEventListener("change", () => drawValue(read()));
       el.addEventListener("input", refresh);
@@ -635,8 +649,8 @@
     document.getElementById("editor-close").before(menuButton("More", () => selected));
 
     // `title`, `kind`, `code`, `chips`, `about` and `problem` are functions, as they change with the fields.
-    // `body`: what is in a block.
-    const makeItem = (li, { name, title, kind, code = "", chips = () => [], about = () => "", problem = () => "", fields = [], body = null }) => {
+    // `body`: what is in a block. `uses`: the plugins that are used in it, as [id, name].
+    const makeItem = (li, { name, title, kind, code = "", chips = () => [], about = () => "", problem = () => "", uses = () => [], fields = [], body = null }) => {
       const row = html("div", "item-row");
       row.draggable = true;
       const sign = html("span", body ? "item-sign gate" : "item-sign");
@@ -674,7 +688,8 @@
         });
         row.append(folds);
       }
-      row.append(sign, text, grip, menuButton("More", () => li));
+      const used = html("span", "item-uses");
+      row.append(sign, text, used, grip, menuButton("More", () => li));
       row.addEventListener("click", (e) => e.target.closest("button") || select(li));
       opener.addEventListener("keydown", (e) => {
         if (e.key !== "Enter" && e.key !== " ") return;
@@ -697,6 +712,7 @@
       editor.append(...fields);
       panelBody.append(editor);
       let shown = "";
+      let usedNow = "";
       const item = {
         li, row, editor, opener, title, kind, fold,
         draw: (number) => {
@@ -709,6 +725,17 @@
           wrong.textContent = problem();
           const now = name();
           if (now !== shown) sign.replaceChildren(icon((shown = now)));
+          const plugins = uses();
+          if (String(plugins) === usedNow) return;
+          usedNow = String(plugins);
+          used.replaceChildren(...plugins.map(([id, label]) => {
+            const el = html("span");
+            el.title = label;
+            el.setAttribute("role", "img");
+            el.setAttribute("aria-label", label);
+            el.append(icon(`plugin:${id}`));
+            return el;
+          }));
         },
       };
       items.set(li, item);
@@ -812,7 +839,7 @@
         const v = typeOf();
         if (left.value.endsWith(".status")) return STATUS;
         if (v?.type === "bool") return ["yes", "no"];
-        if (v?.type === "select") return v.choices;
+        if (v?.type === "select") return v.source ? inList(v.source).map((x) => x.value) : v.choices;
         return v?.type === "host" || v?.type === "hosts" ? data.all_hosts.map((h) => h.name) : [];
       };
       suggest(right, {
@@ -1033,6 +1060,10 @@
           title: () => condition.title() || IF.name,
           kind: () => "If, with what to do then and otherwise",
           problem: condition.problem,
+          uses: () => {
+            const specs = [li, ...li.querySelectorAll("li.step")].flatMap((x) => partsOf(steps.get(x))).map((part) => part.spec).filter(Boolean);
+            return [...new Map(specs.map((s) => [s.plugin, s.plugin_name]))].sort(([, a], [, b]) => a.localeCompare(b));
+          },
           fields: [condition.field, html("p", "help", "For AND, OR and NOT within it, add a block with Add condition.")],
           body,
         });
@@ -1160,7 +1191,7 @@
       let list = null; // where it goes
       let entries = [];
       let blocks = [];
-      let host = ALL;
+      let target = ALL; // a host, a variable for hosts, or a tag
       let group = ALL;
       const collect = () => {
         const step = (spec) => ({
@@ -1200,7 +1231,27 @@
         changed();
         select(li, true);
       };
-      const usable = ({ spec }) => spec?.uses_hosts && (spec === BACKUP || (refOf(host) ? data.hosts[spec.plugin].length : data.hosts[spec.plugin].includes(host)));
+      // Which of these hosts the action can be for.
+      const usable = ({ spec }, hosts) => {
+        if (!spec?.uses_hosts) return [];
+        const known = spec === BACKUP ? data.all_hosts.map((h) => h.id) : data.hosts[spec.plugin];
+        return hosts.filter((h) => (refOf(h) ? known.length : known.includes(h)));
+      };
+      const targets = () => {
+        const tags = new Map(); // in lower case, as core compares them -> [as written, its hosts]
+        for (const h of data.all_hosts) {
+          for (const tag of h.tags) {
+            const key = tag.toLowerCase();
+            if (!tags.has(key)) tags.set(key, [tag, new Set()]);
+            tags.get(key)[1].add(h.id);
+          }
+        }
+        return [
+          ...data.all_hosts.map((h) => ({ group: "Hosts", value: `host:${h.id}`, text: h.name, more: h.tags.join(" "), hosts: [h.id] })),
+          ...known().filter((v) => ["host", "hosts"].includes(v.type)).map((v) => ({ group: "Variables", value: token(v.name), text: token(v.name), more: v.label, hosts: [token(v.name)] })),
+          ...[...tags].sort(([a], [b]) => a.localeCompare(b)).map(([key, [tag, ids]]) => ({ group: "Tags", value: `tag:${key}`, text: tag, more: "", hosts: [...ids], tag: true })),
+        ];
+      };
       const choice = (text, value, now, choose) => {
         const el = html("button", refOf(value) ? "chip" : "", text);
         el.type = "button";
@@ -1214,8 +1265,9 @@
         });
         return el;
       };
-      const showFound = (some, hosts, none) => {
+      const showFound = (some, hosts, none, note = "") => {
         found.replaceChildren();
+        if (note) found.append(html("p", "help", note));
         for (const name of new Set(some.map((e) => e.group))) {
           found.append(html("h3", "", name));
           for (const entry of some.filter((e) => e.group === name)) {
@@ -1230,7 +1282,7 @@
             const plus = icon("add");
             plus.classList.add("add-entry-plus");
             el.append(icon(entry.icon), text, plus);
-            el.addEventListener("click", () => add(entry, hosts));
+            el.addEventListener("click", () => add(entry, usable(entry, hosts)));
             found.append(el);
           }
         }
@@ -1241,22 +1293,28 @@
         const tab = last[kind];
         for (const t of tabs) t.setAttribute("aria-pressed", String(t.dataset.tab === tab));
         const typed = search.value.trim().toLowerCase();
-        search.placeholder = tab === "host" ? "Search hosts" : `Search ${kind}s`;
+        search.placeholder = tab === "host" ? "Search hosts and tags" : `Search ${kind}s`;
         search.setAttribute("aria-label", search.placeholder);
         const words = typed.split(/\s+/);
         const fits = (...texts) => words.every((w) => texts.join(" ").toLowerCase().includes(w));
         side.replaceChildren();
         side.hidden = tab === "blocks" || (tab === "action" && Boolean(typed));
         if (tab === "host") {
-          const all = [
-            ...data.all_hosts.map((h) => ({ value: h.id, text: h.name, more: h.tags.join(" ") })),
-            ...known().filter((v) => ["host", "hosts"].includes(v.type)).map((v) => ({ value: token(v.name), text: token(v.name), more: v.label })),
-          ].filter((h) => fits(h.text, h.more));
-          if (!all.some((h) => h.value === host)) host = all[0]?.value ?? ALL;
-          side.append(...all.map((h) => choice(h.text, h.value, host, (v) => (host = v))));
-          if (!all.length) side.append(html("p", "muted", "No matching hosts."));
-          const none = kind === "action" ? "No plugin has an action for this host." : "No plugin can look something up on this host. See By action for the other conditions.";
-          showFound(host === ALL ? [] : entries.filter(usable), [host], host === ALL ? "" : none);
+          const all = targets().filter((t) => fits(t.text, t.more));
+          const chosen = all.find((t) => t.value === target) ?? all[0];
+          target = chosen?.value ?? ALL;
+          for (const name of new Set(all.map((t) => t.group))) {
+            side.append(html("h3", "", name), ...all.filter((t) => t.group === name).map((t) => choice(t.text, t.value, target, (v) => (target = v))));
+          }
+          if (!chosen) {
+            side.append(html("p", "muted", "No matching hosts or tags."));
+            return showFound([], [], "");
+          }
+          const these = chosen.tag ? "the hosts with this tag" : "this host";
+          const none = kind === "action" ? `No plugin has an action for ${these}.` : `No plugin can look something up on ${these}. See By action for the other conditions.`;
+          const names = chosen.hosts.map((id) => hostNames[id]).join(", ");
+          const note = chosen.tag ? `Chooses the hosts that have this tag now, as far as the plugin can use them: ${names}. Hosts that get the tag later are not added.` : "";
+          showFound(entries.filter((e) => usable(e, chosen.hosts).length), chosen.hosts, none, note);
         } else if (typed) {
           showFound([...entries, ...blocks].filter((e) => fits(e.name, e.code, e.about, e.group)), [], `No matching ${kind}s.`);
         } else if (tab === "action") {

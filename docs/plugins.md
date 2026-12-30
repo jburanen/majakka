@@ -505,6 +505,19 @@ async def run_action(self, action, host, inputs):
           return []
       return [Suggestion(value=c.name, label=h.name) for h in hosts for c in self._known(h)]
   ```
+- **Lists** (since plugin API 9.9): a variable of a workflow that is one of a list can take its choices from a plugin. Name the lists in
+  the manifest, and return what is in one now from `list_values()`, from what was read before. Users see `label` beside the value, and
+  the steps get the `value`. Majakka asks again when a run starts, and refuses a value that is not in the list then. Raise an
+  exception if you do not know what is in it. Do not change the `id` of a list: workflows are stored with it.
+
+  ```python
+  # in the manifest:
+  lists = ([ListSpec(id="rules", name="Rules", description="Who gets in to a site.")],)
+
+
+  async def list_values(self, list_id):
+      return [Suggestion(value=r.name, label=r.networks) for r in self._rules]
+  ```
 - **Conditions** (since plugin API 9.8): an action that finds out whether something is so can be a condition of **If** in workflows.
   Say in `answers` what is so if the answer is yes, and return it as `ActionResult.answer`. Leave that `None` if you could not find
   out: then the workflow goes neither way. As a step, the action can fail if the answer is no. Name the switch for that in

@@ -71,7 +71,8 @@ www CNAME example.lan
 @ MX 10 mail.example.lan
 @ TXT v=spf1 mx -all
 _ldap._tcp SRV 0 100 389 dc1.example.lan"""
-_LOOKS = ("read_zone", "check_entry", "compare_zone")  # actions that only read one zone
+# Actions that only read one zone.
+_LOOKS = ("read_zone", "check_zone", "check_entry", "compare_zone")
 SOA_STAYS = "The SOA entry belongs to the zone, and cannot be removed."
 
 _ZONE = InputField(
@@ -144,7 +145,7 @@ class MsftDnsPlugin(Plugin):
         icon='<circle cx="12" cy="6.5" r="5"/><path d="M7 6.5h10M12 1.5c2.6 2.8 2.6 7.2 0 10'
         'c-2.6-2.8-2.6-7.2 0-10z"/><path d="M6.5 14h11v4h-11zM12 14v4M2 18h20v4.5H2zM8.7 18v4.5'
         'M15.3 18v4.5"/>',
-        version="0.3.1",
+        version="0.3.2",
         author="Majakka contributors",
         capabilities=[Capability.DNS],
         homepage="https://learn.microsoft.com/en-us/windows-server/networking/dns/dns-overview",
@@ -212,6 +213,25 @@ class MsftDnsPlugin(Plugin):
                 workflow=True,
                 reads_only=True,
                 inputs=[_ZONE],
+            ),
+            _action(
+                "check_zone",
+                "Check that a DNS zone is there",
+                "Look for a zone of any kind on the DNS server, also a forwarder. It can also be "
+                "a condition of If.",
+                workflow=True,
+                reads_only=True,
+                answers="a DNS zone is there",
+                fails_with="must",
+                inputs=[
+                    _ZONE,
+                    InputField(
+                        name="must",
+                        label="Fail if it is missing",
+                        type=FieldType.BOOL,
+                        default=True,
+                    ),
+                ],
             ),
             _action(
                 "check_entry",
@@ -755,6 +775,15 @@ class MsftDnsPlugin(Plugin):
         wanted = compare.listed(name, str(inputs["records"])) if action == "compare_zone" else set()
         async with await self.ctx.transports.open(host) as shell:
             zone = (await self._read(shell, host, name)).zone(name)
+        fails = inputs.get("must", True) is True
+        if action == "check_zone":  # it is there too if its entries cannot be read
+            if zone is None:
+                message = f"{host.name} has no zone {name}."
+                return ActionResult(
+                    ok=not fails, message=message, output=compare.MISSING, answer=False
+                )
+            message = f"{host.name} has the zone {zone.name} ({zone.kind})."
+            return ActionResult(message=message, output=compare.PRESENT, answer=True)
         if zone is None:
             raise ValueError(f"{host.name} has no zone {name}.")
         if zone.problem:  # what is known then is from before
@@ -765,7 +794,6 @@ class MsftDnsPlugin(Plugin):
         if action == "read_zone":
             message = f"{zone.name}: {pages.count(len(found), 'entry', 'entries')}."
             return ActionResult(message=message, output=compare.text(found))
-        fails = inputs.get("must", True) is True
         if action == "check_entry":
             type_, value = str(inputs["type"]), str(inputs.get("value") or "")
             entry = str(inputs.get("hostname") or "")

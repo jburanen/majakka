@@ -23,6 +23,17 @@ class Suggestion(BaseModel):
     label: str = Field(default="", max_length=200)  # what it is, if the value does not say so
 
 
+class ListSpec(BaseModel):
+    """A list that variables of workflows can take their choices from, such as the rules there are.
+    Plugin.list_values() has what is in it (since plugin API 9.9)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    id: str = Field(pattern=r"^[a-z][a-z0-9_]{0,31}$")  # workflows are stored with it
+    name: str = Field(min_length=1, max_length=80)
+    description: str = Field(default="", max_length=300)
+
+
 class ActionSpec(BaseModel):
     """One action. Core runs it through ``Plugin.run_action()`` as a step of a workflow, and
     in the jobs that the plugin starts with ``ctx.start_job()``."""

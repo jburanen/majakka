@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, Protocol
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from majakka.core.models import Host, ToastLevel
-from majakka.core.plugins.actions import ActionSpec, Suggestion
+from majakka.core.plugins.actions import ActionSpec, ListSpec, Suggestion
 from majakka.core.plugins.cache import MemoryCache, PluginCache, PluginStore
 from majakka.core.plugins.capabilities import Capability
 from majakka.core.plugins.certificates import CertificateSource
@@ -57,7 +57,7 @@ if TYPE_CHECKING:
 # Bump the major number on any breaking change to the plugin-facing API
 # (this package except manager.py, core/models.py, and PluginContext),
 # and the minor number when something is added.
-PLUGIN_API_VERSION = "9.8"
+PLUGIN_API_VERSION = "9.9"
 _WEB = r"^https?://[^\s/]+(/\S*)?$"
 
 
@@ -127,6 +127,8 @@ class PluginManifest(BaseModel):
     drawers: list[DrawerSpec] = Field(default_factory=list)
     # Everything the plugin can do, also what its panel buttons do.
     actions: list[ActionSpec] = Field(default_factory=list)
+    # Lists that variables of workflows can take their choices from (since 9.9). See ListSpec.
+    lists: list[ListSpec] = Field(default_factory=list)
     # True: the plugin gets an entry in the sidebar, for a page with its panels.
     sidebar: bool = False
     # Whether users can customize that page, and those of its hosts, as they can always do with
@@ -170,6 +172,8 @@ class PluginManifest(BaseModel):
             raise ValueError("panel ids must be unique within a plugin")
         if len({w.id for w in self.widgets}) != len(self.widgets):
             raise ValueError("widget ids must be unique within a plugin")
+        if len({x.id for x in self.lists}) != len(self.lists):
+            raise ValueError("list ids must be unique within a plugin")
         pages = {p.id for p in self.pages}
         if any(w.page and w.page not in pages for w in self.widgets):
             raise ValueError("a widget's page must be one of the plugin's pages")
@@ -533,6 +537,12 @@ class Plugin:
         ``hosts``: those of the step, or all that the plugin uses while none are chosen. Called
         while someone edits a workflow or starts one: return quickly, from what the plugin has.
         Since plugin API 9.7."""
+        return []
+
+    async def list_values(self, list_id: str) -> list[Suggestion]:
+        """What is in one of the lists of PluginManifest.lists now. Called while someone edits a
+        workflow, and when one starts: return quickly, from what the plugin has. Raise an exception
+        if it is not known. Since plugin API 9.9."""
         return []
 
     async def linked_items(self, host: Host) -> list[LinkedItem]:

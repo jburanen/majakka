@@ -24,6 +24,7 @@ from typing import Any
 
 from sqlalchemy import select
 
+from majakka.core import variable_lists
 from majakka.core.db import Database, JobRecord
 from majakka.core.events import EventBus
 from majakka.core.host_use import HostUse
@@ -200,6 +201,8 @@ class JobEngine:
         """Run the workflow as it is now: later changes to it have no effect. ``given``: what was
         entered for the variables that it asks for. ``trigger``: what started it, if not a user.
         Raises WorkflowError if a variable has no value that fits."""
+        filled = await variable_lists.filled(self._plugins, workflow.variables)
+        workflow = workflow.model_copy(update={"variables": filled})
         values = run_values(workflow, given or {}, self._inventory.get)
         scope = Scope({v.name: v for v in workflow.variables}, values, self._inventory.get)
         placed = walk(workflow.steps)

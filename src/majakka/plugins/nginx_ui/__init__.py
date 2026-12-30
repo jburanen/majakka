@@ -31,6 +31,7 @@ from majakka.core.plugins import (
     DrawerSpec,
     FieldType,
     InputField,
+    ListSpec,
     PanelContent,
     PanelSpec,
     Plugin,
@@ -109,14 +110,14 @@ class NginxUiPlugin(Plugin):
         short_name="nginx-ui",
         long_name="Nginx UI",
         icon=_ICON,
-        version="0.4.0",
+        version="0.4.1",
         description="The sites and certificates of Nginx UI and its nodes, and who gets in to each "
         "site: networks that need no password, and users for everyone else.",
         author="Majakka contributors",
         homepage="https://nginxui.com",
         source_url="https://github.com/jburanen/majakka/tree/main/src/majakka/plugins/nginx_ui",
         tier=PluginTier.CORE,
-        api_version="9.7",
+        api_version="9.9",
         capabilities=[Capability.PROXY, Capability.WEB_SERVER],
         refresh=RefreshSpec(action="list"),
         sidebar=True,
@@ -153,6 +154,9 @@ class NginxUiPlugin(Plugin):
                 default=False,
                 help="Only in a network that you trust: others in it could read the access token.",
             ),
+        ],
+        lists=[
+            ListSpec(id="rules", name="Rules", description="The rules for who gets in to a site.")
         ],
         actions=[
             ActionSpec(
@@ -400,14 +404,19 @@ class NginxUiPlugin(Plugin):
         if field == "sites":
             return [Suggestion(value=n) for n in sorted({s.name for s in state.sites})]
         if field == "rule":
-            names = {pages.title(f.file) for f in state.rules if f.rule}
-            return [Suggestion(value=n) for n in sorted(names)]
+            return _rules(state)
         if field == "server":
             return [Suggestion(value=s.name) for s in state.servers if not s.problem]
         if field == "https":
             found = adding.suggested(state)
             return [Suggestion(value=k, label=text[:200]) for k, text in found.items()]
         return []
+
+    async def list_values(self, list_id: str) -> list[Suggestion]:
+        state = self._state()
+        if state is None:
+            raise ValueError("Nginx UI was not read yet.")
+        return _rules(state)
 
     def _state(self) -> State | None:
         state = self._last
@@ -1642,6 +1651,11 @@ def _ask_users(gone: list[str], path: str, also: Question | None) -> Question:
     who = ", ".join(gone)[:500]
     text = f"Remove {who}? They can no longer sign in, on every site that uses {path}."
     return also.model_copy(update={"text": f"{also.text} {text}"}) if also else Question(text=text)
+
+
+def _rules(state: State) -> list[Suggestion]:
+    names = {pages.title(f.file) for f in state.rules if f.rule}
+    return [Suggestion(value=n) for n in sorted(names)]
 
 
 def _rule_file(state: State, name: str) -> str:

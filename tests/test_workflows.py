@@ -19,12 +19,15 @@ from majakka.core.plugins import (
     ActionSpec,
     FieldType,
     InputField,
+    ListSpec,
     Plugin,
     PluginManifest,
     Suggest,
     Suggestion,
 )
 from majakka.core.plugins.manager import LoadedPlugin
+from majakka.core.workflow_spec import IfStep
+from majakka.web.workflow_diagram import flow
 
 EVIL = "</script><script>alert(1)</script>"
 
@@ -44,6 +47,7 @@ class LabPlugin(Plugin):
         version="1",
         uses_hosts=True,
         default_tag="apt",  # the tag of t1
+        lists=[ListSpec(id="rules", name="Rules", description="Who gets in.")],
         actions=[
             ActionSpec(
                 short_name="rename",
@@ -95,6 +99,7 @@ class LabPlugin(Plugin):
 
     def __init__(self) -> None:
         self.calls: list[tuple[str, str | None, dict[str, Any]]] = []
+        self.rules = ["inside", "everyone"]
 
     async def run_action(
         self, action: str, host: Host | None, inputs: dict[str, Any]
@@ -111,6 +116,11 @@ class LabPlugin(Plugin):
             ok = there is not False or not inputs.get("must", False)
             return ActionResult(ok=ok, message=f"Looked for {inputs['domain']}.", answer=there)
         return ActionResult(message="Done.", output="<b>log</b>")
+
+    async def list_values(self, list_id: str) -> list[Suggestion]:
+        if "broken" in self.rules:
+            raise RuntimeError("oops")
+        return [Suggestion(value=r, label=f"<{r}>") for r in self.rules]
 
     async def suggestions(self, action: str, field: str, hosts: Any) -> list[Suggestion]:
         if self.calls:
@@ -328,6 +338,14 @@ def test_editor(client: TestClient, lab: LabPlugin) -> None:
     assert c.get(edit).status_code == 404
 
 
+def test_a_description_has_lines(client: TestClient, lab: LabPlugin) -> None:
+    text = "\r\n".join(["x" * 99] * 10)  # 999 characters, as a browser counts them
+    form = {"name": "Long", "description": text, "steps": json.dumps([_step()])}
+    r = client.post("/workflows/new", data=form | {"csrf": csrf_from(client, "/workflows")})
+    assert "Saved Long." in r.text
+    assert client.get("/api/workflows").json()[0]["description"] == text.replace("\r", "")
+
+
 def test_readers_can_only_look(reader_client: TestClient) -> None:
     c = reader_client
     page = c.get("/workflows")
@@ -420,6 +438,50 @@ def test_variables_fill_in_the_inputs(client: TestClient, lab: LabPlugin) -> Non
     # A limit of the field that only the run can hurt: the step says so.
     job = _start(c, made, ttl=500)
     assert "from 1 to 99" in job["results"]["steps"][0]["hosts"]["t1"]["message"]
+
+
+def _rule(**more: Any) -> Any:
+    return {"name": "rule", "type": "select", "source": "lab_tools.rules", **more}
+
+
+def test_a_plugin_provides_a_list(client: TestClient, lab: LabPlugin) -> None:
+    c = client
+    steps = [_step("announce", domain="{{rule}}")]
+    made = _made(c, steps, variables=[_rule(ask=True)]).json()
+    (variable,) = made["variables"]
+    assert variable["source"] == "lab_tools.rules" and variable["choices"] == []  # not stored
+    (offered,) = [x for x in _editor_lists(c, made["id"]) if x["source"] == "lab_tools.rules"]
+    assert offered["name"] == "Lab tools: Rules"
+    assert [v["value"] for v in offered["values"]] == ["inside", "everyone"]
+    form = drawer_get(c, f"/workflows/{made['id']}/run").text
+    assert '<option value="inside">inside (&lt;inside&gt;)</option>' in form
+    assert "is not in the list" in _start(c, made["id"], rule="later").text
+    lab.rules.append("later")  # each run uses what is in it then
+    assert _start(c, made["id"], rule="later")["status"] == "succeeded"
+    assert lab.calls[-1][2]["domain"] == "later"
+    data = {"csrf": csrf_from(c, "/workflows"), "v.rule": "nope"}
+    r = c.post(f"/workflows/{made['id']}/run", data=data, headers=IN_DRAWER)
+    assert r.status_code == 400 and "nope is not in the list" in r.text
+    lab.rules.append("broken")
+    assert "not available now" in _start(c, made["id"], rule="inside").text
+    assert "not available now" in drawer_get(c, f"/workflows/{made['id']}/run").text
+
+
+def _editor_lists(c: TestClient, workflow_id: str) -> Any:
+    return _data(c.get(f"/workflows/{workflow_id}/edit").text)["lists"]
+
+
+def test_bad_lists_are_refused(client: TestClient, lab: LabPlugin) -> None:
+    def said(**more: Any) -> str:
+        return str(_made(client, [_step()], variables=[_rule(**more)]).text)
+
+    assert "is not in the list" in said(value="nope")
+    assert "no enabled plugin has the list lab_tools.nope" in said(
+        source="lab_tools.nope", ask=True
+    )
+    assert "has choices of its own" in said(choices=["a"], ask=True)
+    assert "only a list has them" in said(type="text", ask=True)
+    assert _made(client, [_step()], variables=[_rule(value="inside")]).status_code < 300
 
 
 def test_a_value_is_never_read_as_a_reference(client: TestClient, lab: LabPlugin) -> None:
@@ -741,7 +803,8 @@ def test_a_schedule_starts_it(client: TestClient, lab: LabPlugin) -> None:
     due(three - timedelta(minutes=1), three)
     assert len(_jobs(c)) == 1
     _rt(c).jobs._workflows[made] -= 1
-    assert "0 3 * * *" in c.get("/workflows").text
+    page = c.get("/workflows").text
+    assert "0 3 * * *" in page and "Next: " in page
     c.delete(f"/api/workflows/{made}")
     due(three - timedelta(minutes=1), three)
     assert len(_jobs(c)) == 1
@@ -912,6 +975,35 @@ def test_a_step_that_backs_up(client: TestClient, safe: BackupPlugin) -> None:
     job = _start(c, made)
     assert "No plugin can back up" in job["results"]["steps"][0]["hosts"]["t1"]["message"]
     assert _made(c, [{"kind": "backup", "hosts": []}]).status_code == 422
+
+
+def test_the_table_shows_plugins_with_their_hosts(client: TestClient, lab: LabPlugin) -> None:
+    check = {"plugin": "apt", "action": "check", "hosts": ["t1"]}
+    _made(client, [check, _if(_look("gone"))])
+    page = client.get("/workflows").text
+    cell = page.split('<div class="plugin-hosts">')[1].split("</td>")[0]
+    with_hosts, alone = cell.split('<div class="plugin-icons">')
+    assert "Apt Packages" in with_hosts and "t1.example.lan" in with_hosts
+    assert "Lab tools" in alone and "Apt" not in alone
+    assert "Manually" in page and "Next: " not in page
+
+
+def test_steps_are_drawn_with_branches() -> None:
+    def fork(*then: Any, otherwise: tuple[Any, ...] = ()) -> Any:
+        return IfStep.model_construct(kind="if", then=list(then), otherwise=list(otherwise))
+
+    drawn = flow(
+        [fork("a", "b"), fork("c", otherwise=("d",)), "e"],
+        lambda s: s if isinstance(s, str) else "If",
+    )
+    boxes = {b.label[3:]: b for b in drawn.boxes}
+    first, second = drawn.boxes[0], drawn.boxes[3]
+    assert [b.label[:2] for b in drawn.boxes] == [f"{n}." for n in range(1, 8)]
+    assert first.x < boxes["a"].x < boxes["b"].x < second.x < boxes["c"].x < boxes["e"].x
+    assert boxes["c"].x == boxes["d"].x and boxes["d"].y > boxes["c"].y
+    into = [(a.x, a.otherwise) for a in drawn.arrows]
+    assert sorted(o for x, o in into if x == second.x) == [False, True]  # after b, and around it
+    assert len([x for x, _ in into if x == boxes["e"].x]) == 2 and len(into) == 8
 
 
 # ------------------------------------------------------------------ the form before a run

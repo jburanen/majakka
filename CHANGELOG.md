@@ -10,6 +10,24 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.4.17] - 2026-12-30
+
+### Added
+
+- **[modular:msft_dns]** Workflows: a step or a condition can check that a DNS zone is there.
+- **[core]** Workflows: a variable that is one of a list can take its choices from a plugin. Plugin API 9.9: `PluginManifest.lists` and
+  `Plugin.list_values()`.
+- **[modular:nginx_ui]** Workflows: the rules for access to sites are such a list.
+
+### Changed
+
+- **[core]** The description of a workflow can have several lines, and is shown with them.
+- **[core]** Workflows: what starts a workflow by itself is in **Workflow Settings**, and actions and conditions can also be added by tag, for
+  the hosts that have it then. An If shows the icons of the plugins that are used in it.
+- **[core]** The table of workflows draws the steps as a graph, with a branch for each way of an If, and shows each plugin with the hosts that
+  it is used on, and has when
+  a workflow starts by itself and its next run in one column, **Runs**.
+
 ## [0.4.16] - 2026-12-30
 
 ### Added

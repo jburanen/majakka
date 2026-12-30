@@ -1,6 +1,6 @@
 """Plugin system: base classes, capabilities, actions, panels, OS types, and the loader."""
 
-from majakka.core.plugins.actions import ActionSpec, Suggestion
+from majakka.core.plugins.actions import ActionSpec, ListSpec, Suggestion
 from majakka.core.plugins.base import (
     PLUGIN_API_VERSION,
     Plugin,
@@ -125,6 +125,7 @@ __all__ = [
     "LinkedHost",
     "LinkedItem",
     "Links",
+    "ListSpec",
     "Node",
     "Notifier",
     "NotifierSpec",

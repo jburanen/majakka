@@ -248,6 +248,10 @@ a.symbol:hover .icon { opacity: .75; }
 .status.failed .icon, .status.critical .icon { color: var(--error); }
 .plugin-icons, .plugin-name { display: inline-flex; align-items: center; gap: .5rem; }
 .plugin-icons a, .plugin-icons span { display: inline-flex; }
+div.plugin-icons { display: flex; flex-wrap: wrap; }
+.plugin-hosts { display: flex; align-items: flex-start; gap: .5rem; }
+.plugin-hosts > :first-child { display: inline-flex; flex: none; padding: .15rem 0; }
+.plugin-hosts + .plugin-icons { margin-top: .25rem; }
 /* Status columns, see .fixed too. */
 .mark { text-align: center; }
 .mark a { display: inline-block; padding: 0 .5rem; text-decoration: none; }
@@ -713,6 +717,12 @@ pre.code { margin: 0; padding: .6rem .75rem; overflow: auto; background: var(--b
 .diagram .arrow { fill: var(--muted); }
 .node { display: flex; align-items: center; justify-content: center; gap: .35rem; height: 36px; padding: 0 .5rem;
   background: var(--bg); border: 1px solid var(--line); border-radius: 6px; font-size: .85rem; }
+.flow { max-width: 50vw; overflow-x: auto; }
+.flow svg { display: block; }
+.flow .edge { fill: none; stroke: var(--muted); stroke-width: 1.5; }
+.flow .arrow { fill: var(--muted); }
+.flow .otherwise .edge { stroke-dasharray: 4 3; }
+.flow .node { height: 28px; font-size: .75rem; }
 .node > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* ---- settings: a menu of sections, and one section next to it ---- */
@@ -809,6 +819,9 @@ table.choices tr.source th { text-align: left; padding-top: .75rem; }
 .item-title { min-width: 0; font-weight: 600; }
 .item-about { overflow: hidden; color: var(--muted); text-overflow: ellipsis; white-space: nowrap; }
 .item-chips { display: contents; }
+/* The plugins that are used in a block. */
+.item-uses { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .5rem; max-width: 40%; color: var(--muted); line-height: 0; }
+.item-uses:empty { display: none; }
 .item-grip { flex: none; color: var(--muted); line-height: 0; cursor: grab; }
 .block-body { margin: 0 0 0 .75rem; padding: .6rem 0 .75rem .9rem; border: solid var(--line); border-width: 0 0 2px 2px; border-bottom-left-radius: 8px; }
 .folded > .block-body { display: none; }
@@ -836,8 +849,8 @@ table.choices tr.source th { text-align: left; padding-top: .75rem; }
 .add-item-side button:hover:enabled { background: var(--hover-fill); filter: none; }
 .add-item-side button[aria-pressed=true] { background: var(--hover); box-shadow: inset 3px 0 var(--accent); }
 .add-item-found { flex: 1; min-width: 0; padding: 0 .25rem; overflow-y: auto; }
-.add-item-found h3 { margin: .75rem 0 .4rem; font-size: .9rem; }
-.add-item-found h3:first-child { margin-top: .1rem; }
+.add-item-cols h3 { margin: .75rem 0 .4rem; font-size: .9rem; }
+.add-item-cols h3:first-child { margin-top: .1rem; }
 .add-entry { display: flex; align-items: center; gap: .8rem; width: 100%; margin: 0 0 .5rem; padding: .6rem .8rem; background: none; border: 1px solid var(--line); color: var(--fg); text-align: left; }
 .add-entry:hover:enabled { background: var(--hover-fill); filter: none; }
 .add-entry > .icon { color: var(--muted); }
@@ -927,6 +940,9 @@ input:not([type]), select, textarea {
   border: 1px solid var(--line); border-radius: 6px; font: inherit;
 }
 textarea { font-family: ui-monospace, monospace; font-size: .9rem; }
+/* For a text, not for code or a list: it grows with what is in it. */
+textarea.text { min-height: 5rem; max-height: 50dvh; field-sizing: content; font: inherit; resize: vertical; }
+.lines { white-space: pre-line; } /* keeps the line breaks that someone entered */
 /* Design standard: a group of settings is a <fieldset> with only its title in the line around it,
    in the bright text colour. What the group is for is a <p class="help hint"> right after the
    <legend>, below the title and lined up with it, as are the settings. */
@@ -1253,7 +1269,7 @@ dialog.page-drawer[open] { display: block; visibility: visible; transform: none;
 .drawer-head > div { flex: 1; min-width: 0; }
 .drawer-head h2 { margin: 0; font-size: 1.2rem; overflow-wrap: anywhere; }
 .drawer-head h2 .name { color: var(--accent); }
-.drawer-head p { margin: 0; color: var(--muted); font-size: .85rem; overflow-wrap: anywhere; }
+.drawer-head p { margin: 0; white-space: pre-line; color: var(--muted); font-size: .85rem; overflow-wrap: anywhere; }
 .drawer-body { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 1rem 1.25rem; }
 .drawer-body form { max-width: none; }
 /* Until its contents are there. Not in the first moment: most are there at once, and it would flash. */
@@ -1280,7 +1296,7 @@ dialog.page-drawer[open] { display: block; visibility: visible; transform: none;
 .drawer-cols :is(fieldset, details.group):has(> [data-shown-for]):not(:has(> div:not([hidden]))) { display: none; }
 .drawer-cols .fields { display: block; }
 #drawer-content, .builder-page { container-type: inline-size; }
-/* The page of a workflow, the only form with a page of its own: what starts it and its steps. While a step or condition
+/* The page of a workflow, the only form with a page of its own: its steps. While a step or condition
    is selected, its fields are in a panel on the right, or at the bottom on a narrow page. */
 .builder-page { padding-bottom: 0; }
 .builder-page form { max-width: none; }
@@ -1380,6 +1396,7 @@ tbody tr.in-drawer, tbody tr.in-drawer:hover { background: var(--hover); box-sha
   .phone-list [data-phone=actions] { order: 4; }
   .phone-list [data-phone=actions] a { display: none; } /* the name opens the same */
   .phone-list :is([data-phone=os], [data-phone=uptime], [data-phone=line]) { order: 6; color: var(--muted); font-size: .85rem; }
-  .phone-list [data-phone=line] { flex-basis: 100%; }
+  .phone-list [data-phone=line] { flex-basis: 100%; min-width: 0; }
+  .flow { max-width: 100%; }
   .phone-list [data-phone=uptime]:not([data-sort]) { display: none; }
 }
