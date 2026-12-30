@@ -1,8 +1,8 @@
-// The workflow editor, in a drawer: drag actions into the workflow, put conditions between them, and
+// The workflow editor, on a page of its own: drag actions into the workflow, put conditions between them, and
 // fill them in, with values or with the variables of the workflow. A variable is dragged onto a
 // field, or chosen from the list that opens while someone types in it. See core/workflow_spec.py
 // for what is saved.
-// drawer.js calls setUpWorkflow for each drawer that it shows.
+// drawer.js calls setUpWorkflow for each drawer that it shows, for the form before a run.
 (() => {
   // Text goes in as text: names come from plugins and users.
   const html = (tag, className = "", text = "") => {
@@ -125,8 +125,10 @@
       const to = next < 0 ? input.value.length : next;
       return { from, to, typed: input.value.slice(from, to).trim() };
     };
+    const lines = input.tagName === "TEXTAREA"; // its arrow keys go from line to line
     const look = async (all = false) => {
       const { typed, variable } = part();
+      if (lines && !variable) return close();
       const wanted = all || WHOLE.test(typed) ? "" : typed.toLowerCase();
       const fits = ({ value, label }) => `${value} ${label ?? ""}`.toLowerCase().includes(wanted);
       const draw = (others) => {
@@ -153,7 +155,7 @@
     input.addEventListener("input", (e) => e.isTrusted && look());
     input.addEventListener("blur", close);
     input.addEventListener("keydown", (e) => {
-      if (!onKey(e) && e.key === "ArrowDown") {
+      if (!onKey(e) && e.key === "ArrowDown" && !lines) {
         e.preventDefault();
         look(true);
       }
@@ -163,7 +165,7 @@
   // ---------------------------------------------------------------- the editor
   const setUpEditor = (source) => {
     const data = JSON.parse(source.textContent);
-    const form = document.getElementById("drawer-form");
+    const form = document.getElementById("workflow-form");
     const actions = document.getElementById("actions");
     const board = document.getElementById("steps");
     const varList = document.getElementById("variables");
@@ -430,11 +432,12 @@
         input.type = "checkbox";
         label.append(input, ` ${def.label}`);
       } else {
-        input = html(def.type === "select" ? "select" : "input");
+        input = html(def.type === "select" ? "select" : def.lines > 1 ? "textarea" : "input");
         if (def.type === "select") {
           options(input, [...(def.required ? [] : [["", ""]]), ...Object.entries(def.choices)]);
         } else {
-          input.type = def.type === "number" ? "number" : "text";
+          if (def.lines > 1) input.rows = def.lines;
+          else input.type = def.type === "number" ? "number" : "text";
           input.placeholder = def.placeholder;
           input.spellcheck = false;
           if (def.min !== null) input.min = def.min;
@@ -470,7 +473,7 @@
           else input.setRangeText(value, input.selectionStart, input.selectionEnd, "end");
         } else bind(value);
         touch();
-        input.dispatchEvent(new Event("change", { bubbles: true })); // for drawer.js
+        input.dispatchEvent(new Event("change", { bubbles: true }));
       };
       const use = button("{ }", `Use a variable for ${def.label}`, () => {
         if (!list.hidden && current?.input === use) return close();
@@ -721,7 +724,6 @@
     };
 
     // -------------------------------------------------------------- steps
-    // Of the steps themselves: drawer.js counts what is not saved.
     const changed = () => {
       sync();
       board.dispatchEvent(new Event("change", { bubbles: true }));
@@ -917,6 +919,72 @@
     });
 
     // -------------------------------------------------------------- triggers
+    // Which hosts an event has to be about: HostFilter in core/workflow_spec.py, which decides.
+    const FILTERS = ["names", "tags", "plugins", "os_types"];
+    const like = (pattern, name) => {
+      const text = pattern.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".");
+      return new RegExp(`^${text}$`, "is").test(name);
+    };
+    const fitsFilter = (h, f) => {
+      const tags = h.tags.map((t) => t.toLowerCase());
+      return (!f.names.length || f.names.some((n) => like(n, h.name)))
+        && (!f.tags.length || f.tags.some((t) => tags.includes(t.toLowerCase())))
+        && (!f.plugins.length || f.plugins.some((p) => h.plugins.includes(p)))
+        && (!f.os_types.length || f.os_types.includes(h.os_type));
+    };
+    const makeFilter = (saved, event) => {
+      const el = html("details", "trigger-hosts");
+      const summary = html("summary", "", "Hosts ");
+      const about = html("small");
+      summary.append(about);
+      const texts = (label, chosen, placeholder, help, values) => {
+        const input = textBox(chosen.join(", "), placeholder);
+        const field = labelled(label, input);
+        field.append(html("p", "help", help));
+        suggest(input, { values: async () => values().map((value) => ({ value })), several: true });
+        return { field, get: () => input.value.split(",").map((x) => x.trim()).filter(Boolean) };
+      };
+      const ticks = (label, chosen, choices) => {
+        const field = html("div", "field");
+        const box = html("div", "pick-list");
+        box.setAttribute("role", "group");
+        box.setAttribute("aria-label", label);
+        const gone = chosen.filter((id) => !(id in choices)).map((id) => [id, `${id} (not available)`]);
+        for (const [id, name] of [...Object.entries(choices), ...gone]) {
+          const input = html("input");
+          input.type = "checkbox";
+          input.value = id;
+          input.checked = chosen.includes(id);
+          const row = html("label");
+          row.append(input, html("span", "", name));
+          box.append(row);
+        }
+        field.append(html("span", "label", label), box);
+        return { field, get: () => [...box.querySelectorAll("input:checked")].map((i) => i.value) };
+      };
+      const allTags = () => [...new Set(data.all_hosts.flatMap((h) => h.tags))].sort();
+      const parts = {
+        names: texts("Names", saved.names ?? [], "web-*, db-01", "Separated by commas. * stands for any text.", () => data.all_hosts.map((h) => h.name)),
+        tags: texts("Tags", saved.tags ?? [], "production", "Separated by commas. One of them is enough.", allTags),
+        plugins: ticks("Used by one of these plugins", saved.plugins ?? [], data.host_plugins),
+        os_types: ticks("OS types", saved.os_types ?? [], data.os_types),
+      };
+      const get = () => Object.fromEntries(FILTERS.map((k) => [k, parts[k].get()]));
+      const draw = () => {
+        const f = get();
+        const some = FILTERS.some((k) => f[k].length);
+        const found = data.all_hosts.filter((h) => fitsFilter(h, f) && (event.value !== data.needs_window || h.window));
+        const names = found.slice(0, 8).map((h) => h.name).join(", ") + (found.length > 8 ? ` and ${found.length - 8} more` : "");
+        const what = event.value === data.needs_window ? " with a maintenance window" : "";
+        if (some || what) about.textContent = `${some ? "chosen" : "all"}${what}: now ${names || "none"}`;
+        else about.textContent = "all, and events that are not about a host";
+      };
+      el.append(summary, html("p", "help", "A host has to fit each of these that you fill in. Hosts that you add later count too."), ...FILTERS.map((k) => parts[k].field));
+      el.addEventListener("input", draw);
+      el.addEventListener("change", draw);
+      el.open = FILTERS.some((k) => saved[k]?.length);
+      return { el, get, draw };
+    };
     const addTrigger = (saved) => {
       const el = html("div", "trigger");
       const head = html("div", "trigger-head");
@@ -940,7 +1008,10 @@
         const host = html("select");
         const field = labelled("Its host goes in", host);
         field.append(html("p", "help", "A variable for hosts that is asked for at each run. Only events that are about a host then start it."));
-        el.append(labelled("Event", event), field);
+        const filter = makeFilter(saved.hosts ?? {}, event);
+        event.addEventListener("change", filter.draw);
+        filter.draw();
+        el.append(labelled("Event", event), filter.el, field);
         const draw = (value = host.value) => {
           const pairs = known().filter((v) => v.ask && ["host", "hosts"].includes(v.type)).map((v) => [v.name, v.label || v.name]);
           options(host, [["", "No variable"], ...pairs], value);
@@ -948,7 +1019,7 @@
         draw(saved.host_variable ?? "");
         el.draw = draw;
         el.rename = (from, to) => draw(host.value === from ? to : host.value);
-        el.get = () => ({ kind: "event", event: event.value, host_variable: host.value, enabled: on.input.checked });
+        el.get = () => ({ kind: "event", event: event.value, host_variable: host.value, hosts: filter.get(), enabled: on.input.checked });
       }
       triggerList.append(el);
       return el;
@@ -966,8 +1037,27 @@
       variables: variables.map((v) => v.get()),
       triggers: [...triggerList.children].map((el) => el.get()),
     });
-    form.extra = () => JSON.stringify(parts()); // also for drawer.js, to see whether something changed
-    form.addEventListener("submit", () => {
+    const now = () => JSON.stringify([form.elements.name.value, form.elements.description.value, parts()]);
+    let was = null; // as it is saved
+    let leaving = false;
+    const unsaved = document.getElementById("unsaved");
+    const compare = () => (unsaved.textContent = now() === was ? "" : "Unsaved changes");
+    form.addEventListener("input", compare);
+    form.addEventListener("change", compare);
+    // After the other scripts, which may ask first. Also for the button to delete it.
+    window.addEventListener("submit", (e) => (leaving = !e.defaultPrevented));
+    window.addEventListener("pageshow", (e) => e.persisted && (leaving = false));
+    window.addEventListener("beforeunload", (e) => {
+      if (!leaving && now() !== was) e.preventDefault();
+    });
+    form.addEventListener("submit", (e) => {
+      const wrong = [...form.elements].find((el) => el.willValidate && !el.checkValidity());
+      if (wrong) {
+        e.preventDefault();
+        for (let fold = wrong.closest("details"); fold; fold = fold.parentElement.closest("details")) fold.open = true;
+        wrong.reportValidity();
+        return;
+      }
       for (const [name, value] of Object.entries(parts())) form.elements[name].value = JSON.stringify(value);
     });
 
@@ -977,16 +1067,18 @@
     for (const saved of data.triggers) addTrigger(saved);
     sync(true);
     filter();
+    if (!data.unsaved) was = now(); // else it was refused, and is not saved
+    compare();
   };
 
   window.majakka.setUpWorkflow = () => {
     close();
-    const source = document.getElementById("workflow-data");
-    if (source) setUpEditor(source);
     // The form before a run.
     for (const input of document.querySelectorAll("#drawer-content [data-suggest]")) {
       const about = JSON.parse(input.dataset.suggest);
       if (input.type === "text") suggest(input, { values: () => fetchValues(about), several: about.several });
     }
   };
+  const source = document.getElementById("workflow-data");
+  if (source) setUpEditor(source);
 })();

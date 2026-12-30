@@ -147,11 +147,17 @@ A reference is filled in once, when its step runs, and what comes out is checked
 is never read as a reference. Variables are stored and logged as they are, so they are not for secrets.
 
 **Triggers** (`core/workflow_triggers.py`) start a workflow on a schedule, in the time zone of Majakka, or when an event
-happens that users can also be notified of. An event can fill in a variable with its host. Everything else that is asked for then
+happens that users can also be notified of. An event can count for some hosts only (`HostFilter`): by name, with `*` and `?`,
+tag, plugin that may use them, and OS type. One of each kind that is given has to fit. An event can fill in a variable with its host. Everything else that is asked for then
 needs a value of its own. A scheduled run is left out while the last one still runs. A workflow is not started by
 what it caused itself, and not again within 5 minutes by the same event on the same host.
 
-In the editor (`static/workflow.js`), actions are dragged from a searchable list or added
+The event `host.maintenance` comes from `MaintenanceWatch` (`core/maintenance.py`), when the maintenance window of a host
+begins, once for each host. Majakka looks once a minute. There is no event for a window that is open already when it is set or changed, or
+that began while Majakka was off.
+
+The editor (`static/workflow.js`) is a page of its own, `/workflows/new` or `/workflows/<id>/edit`: the one exception to the rule
+that forms are in a [drawer](#extension-points), as it needs the space. In it, actions are dragged from a searchable list or added
 with a button, and variables are dragged onto fields or chosen from suggestions. An input of the same name and type as a
 variable, or as one in an earlier step, is filled in with that value, and follows it until it is edited. So are the hosts, as
 far as the plugin may use them. This happens in the editor only: the API stores what it is sent.
@@ -194,7 +200,7 @@ If a plugin is not loaded, hosts with its OS types stay, but cannot be connected
 The database holds the settings, and for secrets only a reference name. The values
 are in the host vault, see [secrets.md](secrets.md).
 
-**Drawers** (`web/drawers.py`, `web/drawer_routes.py`, `static/drawer.js`): forms to add or edit one thing slide in over the
+**Drawers** (`web/drawers.py`, `web/drawer_routes.py`, `static/drawer.js`): forms to add or edit one thing, but for workflows, slide in over the
 page from the right. A drawer has an address, `/hosts/new` or `/drawers/<plugin>/<drawer>?...`. The script asks for it
 with the header `X-Majakka-Drawer` and gets only the contents. Without that header, the address redirects to its page with
 `?drawer=<address>`, which opens it there, so links, Back and a reload work.

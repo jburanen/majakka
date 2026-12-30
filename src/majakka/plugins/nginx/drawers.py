@@ -15,6 +15,7 @@ from majakka.core.plugins import (
     FieldType,
     InputField,
     Rows,
+    Suggest,
     Text,
     rows_of,
 )
@@ -234,6 +235,93 @@ def add_site(found: Found, blocked: dict[str, str], view: dict[str, str]) -> Dra
         ],
         save=Button(action="add_site", label="Add"),
     )
+
+
+def for_workflow() -> list[InputField]:
+    """What a workflow asks for to add a site: as in the drawer, see model.check_site()."""
+    static, proxy = {"kind": "static"}, {"kind": "proxy"}
+
+    def yes(name: str, label: str, on: bool, when: dict[str, str]) -> InputField:
+        return InputField(name=name, label=label, type=FieldType.BOOL, default=on, when=when)
+
+    return [
+        InputField(
+            name="domains",
+            label="Domains",
+            required=True,
+            placeholder="www.example.com, example.com",
+            max_length=5000,
+        ),
+        InputField(
+            name="name",
+            label="Name of the site",
+            max_length=64,
+            help="Empty: the first of its domains.",
+        ),
+        InputField(
+            name="container",
+            label="Container",
+            max_length=200,
+            suggest=Suggest.PLUGIN,
+            help="With nginx, or - for that of the host itself. Only needed if the host has more "
+            "than one.",
+        ),
+        InputField(
+            name="kind",
+            label="Visitors get",
+            type=FieldType.SELECT,
+            choices=pages.VISITORS,
+            default="proxy",
+            required=True,
+        ),
+        InputField(
+            name="upstream",
+            label="Forward to",
+            required=True,
+            when=proxy,
+            placeholder="http://192.0.2.10:8080",
+            help="For nginx in a container, 127.0.0.1 is that container.",
+            max_length=300,
+        ),
+        InputField(
+            name="root",
+            label="Folder",
+            when=static,
+            placeholder="/var/www/example",
+            help="Made if it is not there. Empty: the usual place, with the name of the site.",
+            max_length=250,
+        ),
+        InputField(
+            name="access",
+            label="Access list",
+            suggest=Suggest.PLUGIN,
+            help="Who gets in. Empty: everyone.",
+            max_length=64,
+        ),
+        InputField(
+            name="max_body",
+            label="Largest request (MB)",
+            type=FieldType.NUMBER,
+            min=0,
+            max=100_000,
+            help="Such as an upload. 0 for no limit.",
+            default=1,
+        ),
+        _port("port", "HTTP port", 80),
+        _port("https_port", "HTTPS port", 443),
+        yes("listing", "List the files of folders without an index.html", False, static),
+        yes("fallback", "Unknown addresses get index.html (single-page app)", False, static),
+        yes("websockets", "WebSockets", True, proxy),
+        yes("pass_login", "Send sign-ins on to the server", True, proxy),
+        InputField(
+            name="certificate",
+            label="Certificate",
+            suggest=Suggest.PLUGIN,
+            help="One from Let's Encrypt that is on the host. Empty: only HTTP at first.",
+            max_length=250,
+        ),
+        yes("redirect", "With a certificate: send HTTP on to HTTPS", True, {}),
+    ]
 
 
 def _port(name: str, label: str, usual: int) -> InputField:

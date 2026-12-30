@@ -39,6 +39,7 @@ from majakka.core.plugins import (
     PluginTier,
     Question,
     RefreshSpec,
+    Suggestion,
     UploadedFile,
     WidgetSpec,
     WidgetValue,
@@ -89,6 +90,7 @@ _DOMAINS = InputField(
 # What the pages of servers and of locations both have.
 _ENTITY = ["save_components", "remove_block"]
 _DNS_AGAIN = 30  # seconds between two looks at the DNS records
+_NOT_LOADED = " But nginx could not load it: check its log."
 _NO_CONTAINER = "-"  # no container has this name
 _CONTAINER = InputField(name="container", label="Container", max_length=200)
 _OF_SERVER = [
@@ -108,7 +110,7 @@ class NginxPlugin(Plugin):
         short_name="nginx",
         long_name="Nginx",
         icon=_ICON,
-        version="0.4.0",
+        version="0.5.0",
         author="Majakka contributors",
         capabilities=[Capability.WEB_SERVER, Capability.PROXY, Capability.CERTIFICATES],
         homepage="https://nginx.org",
@@ -117,7 +119,7 @@ class NginxPlugin(Plugin):
         "files, reverse proxies, access lists by address and password, and certificates from "
         "Let's Encrypt.",
         tier=PluginTier.CORE,
-        api_version="9.1",
+        api_version="9.7",
         uses_hosts=True,
         default_tag="nginx",
         sidebar=True,
@@ -267,7 +269,16 @@ class NginxPlugin(Plugin):
                 timeout_seconds=900,
             ),
             ActionSpec(short_name="files", name="Open files", description="Go to their page."),
-            ActionSpec(short_name="add_site", name="Add a site"),
+            ActionSpec(
+                short_name="add_site",
+                name="Add a site",
+                description="Files on the host, or a reverse proxy, and turn it on. For a new "
+                "certificate, use Get a certificate from Let's Encrypt after it.",
+                uses_hosts=True,
+                workflow=True,
+                inputs=drawers.for_workflow(),
+                timeout_seconds=180,
+            ),
             ActionSpec(
                 short_name="certificate_page",
                 name="Open the steps for a certificate",
@@ -464,6 +475,17 @@ class NginxPlugin(Plugin):
             except ValidationError:  # from another version of this plugin
                 await self.ctx.cache.delete(key)
 
+    async def suggestions(self, action: str, field: str, hosts: Sequence[Host]) -> list[Suggestion]:
+        found = [s for h in hosts if (now := self._read_of(h)) for s in now.places.values()]
+        names: list[str] = []
+        if field == "certificate":
+            names = [c.lineage for s in found for c in s.certificates if c.lineage]
+        elif field == "access":
+            names = [a.spec.name for s in found for a in s.access]
+        elif field == "container":
+            names = [s.container.name for s in found if s.container]
+        return [Suggestion(value=n) for n in sorted(set(names))]
+
     # ------------------------------------------------------------------ hosts
     def _hosts(self) -> list[Host]:
         found = [h for h in self.ctx.hosts() if h.connection.transport == "ssh"]
@@ -554,7 +576,7 @@ class NginxPlugin(Plugin):
             said = result.stderr.strip().splitlines()
             raise ChangeError(f"This did not work: {said[-1][:300] if said else 'no answer'}")
         if "@@notloaded" in out:
-            return " But nginx could not load it: check its log."
+            return _NOT_LOADED
         return " nginx is stopped: it counts once it runs." if "@@stopped" in out else ""
 
     # ------------------------------------------------------------------ jobs
@@ -595,6 +617,8 @@ class NginxPlugin(Plugin):
                 return await self._check_dns(host, inputs)
             if action == "get_certificate":
                 return await self._get_certificate(host, inputs)
+            if action == "add_site":
+                return await self._add_site_job(host, inputs)
             if action in ("dns_start", "dns_finish"):
                 run = self._dns_start if action == "dns_start" else self._dns_finish
                 return await run(place, str(inputs.get("path", "")), str(inputs.get("at", "")))
@@ -1193,6 +1217,57 @@ class NginxPlugin(Plugin):
         if params.get("certificate", "") not in ("", *certificates):
             wrong_one = f"{place.name} has no such certificate."
             return ActionResult(ok=False, message="", errors={"https": wrong_one})
+        async with self._connect(place.host) as t:
+            spec, made, more = await self._create_site(t, place, now, params)
+        to = pages.files_href(place, made) if spec.root else pages.site_href(place, made)
+        if https in ("http", "dns"):
+            query = {"at": "0", "how": https, "step": "3"}
+            made.servers = [state.Server(names=spec.domains)]
+            await self._first_look(place, now, made, query)
+            to = _certificate_href(place, made, query)
+        return ActionResult(message=f"Added {spec.name}.{more}", href=to)
+
+    async def _add_site_job(self, host: Host, inputs: dict[str, Any]) -> ActionResult:
+        """For a workflow. A name of a container is asked for if there is more than one nginx."""
+        only = str(inputs.get("container") or "")
+        params = {
+            k: ("true" if v else "false") if isinstance(v, bool) else str(v)
+            for k, v in inputs.items()
+            if v is not None
+        }
+        async with self._connect(host) as t:
+            found = (await self._read(t, host)).places
+            places = [n for n in found if not only or (n or _NO_CONTAINER) == only]
+            if not places:
+                raise ChangeError(
+                    f"There is no container {only} with nginx on this host."
+                    if only not in ("", _NO_CONTAINER)
+                    else "There is no nginx on this host."
+                )
+            if len(places) > 1:
+                names = ", ".join(sorted(n or _NO_CONTAINER for n in places))
+                raise ChangeError(f"There is more than one nginx. Choose the container: {names}.")
+            place, now = Place(host, places[0]), found[places[0]]
+            if now.problem:
+                raise ChangeError(now.problem)
+            domains = model.check_domains(params.get("domains", ""))
+            name = params.get("name") or domains[0].removeprefix("*.")
+            if (wanted := params.get("access")) and wanted not in [a.spec.name for a in now.access]:
+                raise ChangeError(f"{place.name} has no access list {wanted}.")
+            if (wanted := params.get("certificate")) and wanted not in [
+                c.lineage for c in now.certificates
+            ]:
+                raise ChangeError(f"{place.name} has no certificate {wanted}.")
+            spec, _, more = await self._create_site(t, place, now, params | {"name": name})
+        works = _NOT_LOADED not in more
+        return ActionResult(ok=works, message=f"Added {spec.name} on {place.name}.{more}")
+
+    async def _create_site(
+        self, t: Any, place: Place, now: State, params: dict[str, str]
+    ) -> tuple[model.Site, SiteFile, str]:
+        """And what to add to the message. Raises ValueError or ChangeError."""
+        certificates = [c.lineage for c in now.certificates if c.lineage]
+        lists = [a.spec.name for a in now.access]
         spec = model.check_site(params, params.get("name", ""), certificates, lists, now.www)
         _check_new(now, spec.name)
         if spec.root:
@@ -1207,19 +1282,12 @@ class NginxPlugin(Plugin):
         made = SiteFile(path=path, sum="", links=[link] if now.layout == "sites" else [])
         if wrong := state.conflicts(now, state.reread(now, made, text)):
             raise ValueError(wrong[0])
-        async with self._connect(place.host) as t:
-            more = await self._change(t, place, now, changes, folder=spec.root)
+        more = await self._change(t, place, now, changes, folder=spec.root)
         box = now.container
         ports = [spec.port] + ([spec.https_port] if spec.certificate else [])
         if box and box.ports and (closed := [str(p) for p in ports if box.outside(p) is None]):
             more += f" The container does not publish port {' and '.join(closed)}."
-        to = pages.files_href(place, made) if spec.root else pages.site_href(place, made)
-        if https in ("http", "dns"):
-            query = {"at": "0", "how": https, "step": "3"}
-            made.servers = [state.Server(names=spec.domains)]
-            await self._first_look(place, now, made, query)
-            to = _certificate_href(place, made, query)
-        return ActionResult(message=f"Added {spec.name}.{more}", href=to)
+        return spec, made, more
 
     async def _toggle(self, place: Place, now: State, site: SiteFile, on: bool) -> ActionResult:
         if not site.can_toggle or site.enabled == on:

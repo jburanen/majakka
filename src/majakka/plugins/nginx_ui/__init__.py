@@ -109,7 +109,7 @@ class NginxUiPlugin(Plugin):
         short_name="nginx-ui",
         long_name="Nginx UI",
         icon=_ICON,
-        version="0.3.1",
+        version="0.4.0",
         description="The sites and certificates of Nginx UI and its nodes, and who gets in to each "
         "site: networks that need no password, and users for everyone else.",
         author="Majakka contributors",
@@ -216,22 +216,10 @@ class NginxUiPlugin(Plugin):
             ActionSpec(
                 short_name="add_site",
                 name="Add a site",
-                description="With its certificate, and turned on.",
-                inputs=[
-                    InputField(name="server", label="Server", required=True, max_length=100),
-                    InputField(name="name", label="Name", required=True, max_length=100),
-                    InputField(name="domains", label="Domains", required=True, max_length=5000),
-                    InputField(name="kind", label="Kind", max_length=20),
-                    InputField(name="upstream", label="Upstream", max_length=300),
-                    InputField(name="root", label="Folder", max_length=300),
-                    InputField(name="target", label="Redirect to", max_length=500),
-                    InputField(name="keep_path", label="Keep the path", max_length=5),
-                    InputField(name="rule", label="Rule", max_length=100),
-                    InputField(name="max_body", label="Largest upload in MB", max_length=7),
-                    InputField(name="websockets", label="WebSockets", max_length=5),
-                    InputField(name="fallback", label="Fall back to index.html", max_length=5),
-                    *_HTTPS,
-                ],
+                description="A reverse proxy, files or a redirect, with its certificate. It is "
+                "turned on.",
+                workflow=True,
+                inputs=adding.for_workflow(),
                 timeout_seconds=1800,
             ),
             ActionSpec(
@@ -414,6 +402,11 @@ class NginxUiPlugin(Plugin):
         if field == "rule":
             names = {pages.title(f.file) for f in state.rules if f.rule}
             return [Suggestion(value=n) for n in sorted(names)]
+        if field == "server":
+            return [Suggestion(value=s.name) for s in state.servers if not s.problem]
+        if field == "https":
+            found = adding.suggested(state)
+            return [Suggestion(value=k, label=text[:200]) for k, text in found.items()]
         return []
 
     def _state(self) -> State | None:
@@ -613,7 +606,7 @@ class NginxUiPlugin(Plugin):
     ) -> ActionResult:
         try:
             if action in ("add_site", "edit_site"):  # they wait for a certificate without the lock
-                return await self._make(action, {k: str(v or "") for k, v in inputs.items()})
+                return await self._make(action, {k: _param(v) for k, v in inputs.items()})
             async with self._lock:
                 if action == "list":
                     state = await self._read()
@@ -1133,13 +1126,17 @@ class NginxUiPlugin(Plugin):
     async def _start_work(self, action: str, key: str, inputs: dict[str, str]) -> str:
         self._work[key] = Work(params=inputs)
         try:
-            return await self.ctx.start_job(action, inputs=inputs)
+            return await self.ctx.start_job(action, inputs=_typed(action, inputs))
         except BaseException:
             del self._work[key]
             raise
 
     async def _make(self, action: str, inputs: dict[str, str]) -> ActionResult:
         lines: list[str] = []
+        if action == "add_site":  # a workflow can leave these out
+            first = inputs.get("domains", "").replace(",", " ").split()
+            name = inputs.get("name") or (first[0].removeprefix("*.") if first else "")
+            inputs = inputs | {"server": inputs.get("server") or MAIN, "name": name}
         key = inputs.get("site") or f"{inputs.get('server')}/{inputs.get('name')}"
         work = self._work.setdefault(key, Work(params=inputs))
         work.problem = ""
@@ -1158,7 +1155,7 @@ class NginxUiPlugin(Plugin):
                 except (ApiError, ValueError) as again:
                     self._error = _text(again)
             return ActionResult(ok=False, message=work.problem, output="\n".join(lines))
-        del self._work[key]
+        self._work.pop(key, None)
         return ActionResult(message=said, output="\n".join(lines))
 
     async def _add_site(self, inputs: dict[str, str], lines: list[str]) -> str:
@@ -1166,8 +1163,11 @@ class NginxUiPlugin(Plugin):
         async with self._lock:
             state = await self._read()
         spec = _check_new(state, inputs)
-        https, redirect = inputs.get("https", ""), inputs.get("redirect", "true") == "true"
+        https = adding.chosen(state, spec.server, spec.domains, inputs.get("https", ""))
+        redirect = inputs.get("redirect", "true") == "true"
         have = _check_https(state, spec.server, spec.domains, https, True)
+        if have and (said_not := _not_for(have, spec.domains)):
+            lines.append(said_not)
         found = state.on(spec.rule, spec.server) if spec.rule else None
         how, _, id_ = https.partition(":")
         async with self._open(self._node(spec.server)) as api_:
@@ -1462,6 +1462,20 @@ PLUGIN = NginxUiPlugin
 
 
 # ------------------------------------------------------------------ helpers
+def _param(value: Any) -> str:
+    """An input as a drawer sends it."""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    return "" if value is None else str(value)
+
+
+def _typed(action: str, params: dict[str, str]) -> dict[str, Any]:
+    """And the other way around, for the fields of the action."""
+    spec = NginxUiPlugin.manifest.action(action)
+    switches = {f.name for f in spec.inputs if f.type is FieldType.BOOL} if spec else set()
+    return {k: v == "true" if k in switches else v for k, v in params.items()}
+
+
 def _label(state: State, site: Site) -> str:
     return site.key if state.several else site.name
 

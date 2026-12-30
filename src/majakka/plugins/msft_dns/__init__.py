@@ -37,7 +37,7 @@ from majakka.core.plugins import (
     Suggestion,
 )
 
-from . import pages
+from . import compare, pages
 from .checks import Checks, addresses
 from .server import (
     MAX_TTL,
@@ -64,6 +64,7 @@ JUST = 5  # seconds in which a job that a button started should have begun
 MAX_REMOVE = 20_000  # characters of input for one job
 SCOPES, UPDATES = pages.SCOPES, pages.ALLOWED  # as Windows calls them
 KEEP = {"": "As it is"}
+_LOOKS = ("read_zone", "check_entry", "compare_zone")  # actions that only read one zone
 SOA_STAYS = "The SOA entry belongs to the zone, and cannot be removed."
 
 _ZONE = InputField(
@@ -136,7 +137,7 @@ class MsftDnsPlugin(Plugin):
         icon='<circle cx="12" cy="6.5" r="5"/><path d="M7 6.5h10M12 1.5c2.6 2.8 2.6 7.2 0 10'
         'c-2.6-2.8-2.6-7.2 0-10z"/><path d="M6.5 14h11v4h-11zM12 14v4M2 18h20v4.5H2zM8.7 18v4.5'
         'M15.3 18v4.5"/>',
-        version="0.2.1",
+        version="0.3.0",
         author="Majakka contributors",
         capabilities=[Capability.DNS],
         homepage="https://learn.microsoft.com/en-us/windows-server/networking/dns/dns-overview",
@@ -195,6 +196,71 @@ class MsftDnsPlugin(Plugin):
                 "Read all zones of the DNS server, and their entries.",
                 workflow=True,
                 reads_only=True,
+            ),
+            _action(
+                "read_zone",
+                "Read a DNS zone",
+                "Read the entries of one zone. The output has a line for each, such as "
+                "www A 192.0.2.10, so that a condition can compare the zones of two servers.",
+                workflow=True,
+                reads_only=True,
+                inputs=[_ZONE],
+            ),
+            _action(
+                "check_entry",
+                "Check that a DNS entry is there",
+                "Look for an entry on the DNS server. The output is present or missing, for "
+                "conditions.",
+                workflow=True,
+                reads_only=True,
+                inputs=[
+                    *(_ZONE, _NAME, _TYPE),
+                    _VALUE.model_copy(
+                        update={
+                            "required": False,
+                            "help": f"{pages.VALUE_HELP} Empty: any value.".strip(),
+                        }
+                    ),
+                    InputField(
+                        name="must",
+                        label="Fail if it is missing",
+                        type=FieldType.BOOL,
+                        default=True,
+                    ),
+                ],
+            ),
+            _action(
+                "compare_zone",
+                "Compare a DNS zone with a list",
+                "Look whether the zone has the entries of a list. The output is same, or what is "
+                "different.",
+                workflow=True,
+                reads_only=True,
+                inputs=[
+                    _ZONE,
+                    InputField(
+                        name="records",
+                        label="Entries",
+                        required=True,
+                        lines=8,
+                        max_length=20_000,
+                        placeholder="www A 192.0.2.10",
+                        help="One on each line: its name, type and value. The TTL does not count.",
+                    ),
+                    InputField(
+                        name="exact",
+                        label="The zone may have no other entries",
+                        type=FieldType.BOOL,
+                        default=False,
+                        help="Except for SOA, and the NS entries of the zone itself.",
+                    ),
+                    InputField(
+                        name="must",
+                        label="Fail if they are different",
+                        type=FieldType.BOOL,
+                        default=True,
+                    ),
+                ],
             ),
             _action(
                 "add_entry",
@@ -639,6 +705,11 @@ class MsftDnsPlugin(Plugin):
         self._running += 1
         try:
             async with self._locks.setdefault(host.id, asyncio.Lock()):
+                if action in _LOOKS:
+                    try:
+                        return await self._look(action, host, inputs)
+                    except Exception as exc:  # noqa: BLE001 - it changes nothing: not on the page
+                        return ActionResult(ok=False, message=_text(exc))
                 self._failed.pop(host.id, None)
                 if action == "list":
                     return await self._list(host)
@@ -666,6 +737,45 @@ class MsftDnsPlugin(Plugin):
         if problems:
             message += f" Could not read {pages.count(len(problems), 'zone', 'zones')}."
         return ActionResult(ok=not problems, message=message, output="\n".join(problems))
+
+    async def _look(self, action: str, host: Host, inputs: dict[str, Any]) -> ActionResult:
+        """Read a zone now, and say what is in it."""
+        name = new_zone(str(inputs["domain"]))
+        wanted = compare.listed(name, str(inputs["records"])) if action == "compare_zone" else set()
+        async with await self.ctx.transports.open(host) as shell:
+            zone = (await self._read(shell, host, name)).zone(name)
+        if zone is None:
+            raise ValueError(f"{host.name} has no zone {name}.")
+        if zone.problem:  # what is known then is from before
+            raise DnsError(f"The zone {zone.name} could not be read: {zone.problem}")
+        if not zone.has_entries:
+            raise ValueError(f"{zone.name} is a zone without entries of its own on {host.name}.")
+        found = compare.rows(zone)
+        if action == "read_zone":
+            message = f"{zone.name}: {pages.count(len(found), 'entry', 'entries')}."
+            return ActionResult(message=message, output=compare.text(found))
+        fails = inputs.get("must", True) is True
+        if action == "check_entry":
+            type_, value = str(inputs["type"]), str(inputs.get("value") or "")
+            entry = str(inputs.get("hostname") or "")
+            there = compare.matching(found, zone.name, entry, type_, value)
+            if there:
+                return ActionResult(
+                    message=f"There is {there[0][0]} {type_} {', '.join(r[2] for r in there)}.",
+                    output=compare.PRESENT,
+                )
+            others = compare.matching(found, zone.name, entry, type_, "")
+            now = f" It has {', '.join(r[2] for r in others)}." if others else ""
+            what = f"{entry_name(entry, zone.name)} {type_} {value}".strip()
+            message = f"{zone.name} has no entry {what}.{now}"
+            return ActionResult(ok=not fails, message=message, output=compare.MISSING)
+        lines = compare.differences(found, wanted, inputs.get("exact") is True)
+        if not lines:
+            return ActionResult(message=f"{zone.name} is as in the list.", output=compare.SAME)
+        number = pages.count(len(lines), "difference", "differences")
+        return ActionResult(
+            ok=not fails, message=f"{zone.name}: {number}. {lines[0]}", output="\n".join(lines)
+        )
 
     async def _read(self, shell: Any, host: Host, only: str = "") -> ServerState:
         """All zones, or ``only`` this one again if the others are known."""

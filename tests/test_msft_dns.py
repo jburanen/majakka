@@ -908,12 +908,53 @@ def test_workflows(ready: TestClient, dns: Dns) -> None:
     offered = {
         a["short_name"] for a in ready.get("/api/actions").json() if a["plugin"] == "msft_dns"
     }
-    assert offered == {"list", "add_entry", "remove_entry", "add_zone"}
+    looks = {"read_zone", "check_entry", "compare_zone"}
+    assert offered == {"list", "add_entry", "remove_entry", "add_zone"} | looks
     given = {"domain": "example.lan", "hostname": "app", "type": "CNAME", "value": "web"}
     assert _run(ready, "add_entry", **given).ok
     assert ("app", "CNAME", "web.example.lan.") in dns.zones["example.lan"]
     assert _run(ready, "remove_entry", **given).ok
     assert ("app", "CNAME", "web.example.lan.") not in dns.zones["example.lan"]
+
+
+def test_looking_at_a_zone(ready: TestClient, dns: Dns) -> None:
+    here = {"domain": "example.lan"}
+    dns.zones["example.lan"][("new", "MX", "10 Mail.example.lan.")] = 60  # not read before
+    r = _run(ready, "read_zone", **here)
+    assert r.ok and r.output.splitlines() == [
+        "db A 192.0.2.11",
+        "new MX 10 mail.example.lan",
+        "note TXT <b>hi</b>",
+        "web A 192.0.2.10",
+        "www CNAME web.example.lan",
+    ]
+    web = here | {"type": "A", "hostname": "Web.example.lan"}
+    for value in ("", UP):
+        assert _run(ready, "check_entry", **web, value=value).output == "present"
+    r = _run(ready, "check_entry", **web, value="192.0.2.99")
+    assert not r.ok and r.output == "missing" and f"It has {UP}." in r.message
+    assert _run(ready, "check_entry", **web, value="192.0.2.99", must=False).ok
+    assert not _run(ready, "check_entry", **here, type="A", hostname="nope").ok
+
+    wanted = "# ours\nweb A 192.0.2.10\nwww.example.lan. cname web\n"
+    assert _run(ready, "compare_zone", **here, records=wanted).output == "same"
+    r = _run(ready, "compare_zone", **here, records=wanted + "db A 192.0.2.99", must=False)
+    assert r.ok and r.output == "Missing: db A 192.0.2.99 (there is 192.0.2.11)"
+    r = _run(ready, "compare_zone", **here, records=wanted, exact=True)
+    assert not r.ok and "Not in the list: db A 192.0.2.11" in r.output and "SOA" not in r.output
+    assert "Line 1" in _run(ready, "compare_zone", **here, records="web A").message
+    assert dns.orders == []
+
+
+def test_no_answer_is_not_the_same_as_missing(ready: TestClient, dns: Dns) -> None:
+    given = {"type": "A", "hostname": "web", "must": False}
+    r = _run(ready, "check_entry", domain="nope.lan", **given)
+    assert not r.ok and "no zone nope.lan" in r.message
+    dns.unreadable = "example.lan"
+    r = _run(ready, "check_entry", domain="example.lan", **given)
+    assert not r.ok and "could not be read" in r.message and not r.output
+    dns.error = ConnectionError("no route")
+    assert not _run(ready, "read_zone", domain="example.lan").ok
 
 
 # ------------------------------------------------------------------ what goes wrong

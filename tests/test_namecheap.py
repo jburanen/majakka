@@ -655,6 +655,46 @@ def test_a_workflow_step_removes_one_record(client: TestClient, namecheap: Namec
     assert not result.ok and "Nothing was changed" in result.message
 
 
+def test_looking_at_records(client: TestClient, namecheap: Namecheap) -> None:
+    _connect(client)
+    plugin = _plugin(client)
+
+    def run(action: str, domain: str = "example.com", **inputs: Any) -> Any:
+        return _call(client, plugin.run_action, action, None, {"domain": domain, **inputs})
+
+    namecheap.domains["example.com"].append(
+        Host(name="@", type="MX", address="Mail.example.com.", mxpref=5)
+    )
+    r = run("read_records")
+    assert r.ok and r.output.splitlines() == [
+        "@ A 192.0.2.10",
+        '@ CAA 0 issue "letsencrypt.org"',
+        "@ MX 5 mail.example.com",
+        "@ TXT v=spf1 include:_spf.example.net ~all",
+        "old URL301 https://www.example.com/new",
+        "www CNAME example.com",
+    ]
+    for type_, value in (
+        ("A", ""),
+        ("A", "192.0.2.10"),
+        ("MX", "5 mail.example.com"),
+        ("CAA", "0 issue letsencrypt.org"),
+    ):
+        assert run("check_record", type=type_, hostname="@", value=value).output == "present"
+    r = run("check_record", type="MX", hostname="@", value="10 mail.example.com", must=False)
+    assert r.ok and r.output == "missing" and "It has 5 mail.example.com." in r.message
+    assert not run("check_record", type="A", hostname="nope").ok
+    # What is read can be the list.
+    everything = run("read_records").output
+    assert run("compare_records", records=everything, exact=True).output == "same"
+    r = run("compare_records", records="www A 192.0.2.1", exact=False)
+    assert not r.ok and r.output == "Missing: www A 192.0.2.1"
+    # Its records are at another provider, which is not the same as missing.
+    r = run("check_record", "example.co.uk", type="A", hostname="nope", must=False)
+    assert not r.ok and "does not use Namecheap" in r.message
+    assert not namecheap.commands("namecheap.domains.dns.setHosts")
+
+
 def test_secret_fields_only_in_forms_and_settings() -> None:
     from majakka.core.plugins import Button, FieldType, Filters, Form, InputField, PluginManifest
 

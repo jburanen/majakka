@@ -1,10 +1,10 @@
 // Drawers: forms that slide in over the page from the right, to add or edit one thing.
-// A drawer has an address, such as /hosts/web-01/edit, /workflows/new or /drawers/<plugin>/<drawer>?..., which
+// A drawer has an address, such as /hosts/web-01/edit, /workflows/<id>/run or /drawers/<plugin>/<drawer>?..., which
 // returns its contents (web/drawers.py). While it is open, that is in the address of the page as
 // ?drawer=..., so a reload, Back and a copied link work. The page behind it is dimmed and locked.
 (() => {
   const HEADER = "X-Majakka-Drawer";
-  const OWN = /^\/(hosts\/(new|[^/]+\/(details|edit|bootstrap|host-keys|reboot))|workflows\/(new|[^/]+\/(edit|run))|dashboard\/links\/[^/]+)$/;
+  const OWN = /^\/(hosts\/(new|[^/]+\/(details|edit|bootstrap|host-keys|reboot))|workflows\/[^/]+\/run|dashboard\/links\/[^/]+)$/;
   const NOTICES = "/notifications";
   const drawer = document.getElementById("drawer");
   const content = document.getElementById("drawer-content");
@@ -54,7 +54,7 @@
       (found[name] ??= []).push(value);
     }
     for (const list of drawer.querySelectorAll("[data-rows]")) found[list.dataset.rows] = rowsOf(list).filter((r) => r.some((v) => v !== ""));
-    if (form()?.extra) found.extra = form().extra(); // the steps of a workflow, or the links of a panel
+    if (form()?.extra) found.extra = form().extra(); // the links of a panel
     return Object.fromEntries(Object.entries(found).map(([k, v]) => [k, JSON.stringify(v)]));
   };
   const changes = () => {

@@ -1,17 +1,19 @@
-{# The drawer to add or edit a workflow: see _drawer_parts.html. workflow.js fills in the actions and the steps. #}
-{% from "_drawer_parts.html" import head, cancel with context %}
+{# The page to add or edit a workflow. Not a drawer, as it needs the room. workflow.js fills in the actions and the steps. #}
+{% extends "base.html" %}
+{% from "_crumbs.html" import crumbs with context %}
 {% from "_icons.html" import icon %}
 {% from "_macros.html" import errors as error_list %}
-{% call head('workflow', 3, 'Workflow' if workflow else 'Add a workflow', workflow.name if workflow else '') %}{{ icon('workflow') }}{% endcall %}
-<div class="drawer-body">
-  <div data-answer>{{ error_list(errors) }}</div>
-  <form method="post" id="drawer-form" action="{{ '/workflows/' ~ workflow.id ~ '/edit' if workflow else '/workflows/new' }}" novalidate>
+{% block title %}{{ workflow.name if workflow else 'Add a workflow' }} · Majakka{% endblock %}
+{% block content %}
+<div class="page-head">{% if workflow %}{{ crumbs('Workflow', '/workflows', 'Workflows', name=workflow.name) }}{% else %}{{ crumbs('Add a workflow', '/workflows', 'Workflows') }}{% endif %}{% include "_bell.html" %}</div>
+<div class="card builder-page">
+  {{ error_list(errors) }}
+  <form method="post" id="workflow-form" action="{{ '/workflows/' ~ workflow.id ~ '/edit' if workflow else '/workflows/new' }}" novalidate>
     <input type="hidden" name="csrf" value="{{ csrf }}">
     {# workflow.js fills these in when the form is sent. #}
     {% for part in ('steps', 'variables', 'triggers') %}<input type="hidden" name="{{ part }}" value="[]">{% endfor %}
     <div class="drawer-cols builder">
-    <div class="builder-parts">
-      <fieldset>
+      <fieldset class="builder-about">
         <legend>Workflow</legend>
         <div class="fields">
           <div class="field"><label for="f-name">Name <span class="req">*</span></label>
@@ -20,40 +22,43 @@
             <input id="f-description" type="text" name="description" value="{{ v.description }}" maxlength="1000"></div>
         </div>
       </fieldset>
-      <fieldset>
-        <legend>Variables</legend>
-        <p class="help hint">Values that steps can use. Drag one onto a field, or type <code>{{ '{{' }}</code> in it. They are stored and logged as they are: never use one for a password.</p>
-        <div class="var-list" id="variables"></div>
-        <button type="button" class="secondary with-icon" id="add-variable">{{ icon('add') }}Add variable</button>
-      </fieldset>
-      <fieldset>
-        <legend>Starts by itself</legend>
-        <p class="help hint">Without any of these, it runs when someone starts it. Schedules are in the time zone {{ time_zone }}.</p>
-        <div class="trigger-list" id="triggers"></div>
-        <div class="builder-add"><button type="button" class="secondary with-icon" id="add-schedule">{{ icon('clock') }}Add schedule</button>
-          <button type="button" class="secondary with-icon" id="add-event">{{ icon('bell') }}Add event</button></div>
-      </fieldset>
-      <fieldset>
-        <legend>Actions</legend>
-        <p class="help hint">Drag an action into the steps, or press Add.</p>
-        <div class="builder-filter">
-          <input type="search" id="action-search" placeholder="Search actions" aria-label="Search actions">
-          <select id="action-plugin" aria-label="Plugin">
-            <option value="">All plugins</option>
-            {% for id, name in plugins %}<option value="{{ id }}">{{ name }}</option>{% endfor %}
-          </select>
-        </div>
-        <ul class="action-list" id="actions"></ul>
-        <p class="muted" id="no-actions" hidden>No matching actions.</p>
-      </fieldset>
-    </div>
-    <div>
-      <fieldset data-drop>
-        <legend>Steps</legend>
-        <p class="help hint">They run from top to bottom. After a step that fails, the rest is skipped, unless the step says to go on.</p>
-        <ol class="step-list" id="steps"></ol>
-      </fieldset>
-    </div>
+      <div class="builder-variables">
+        <fieldset>
+          <legend>Variables</legend>
+          <p class="help hint">Values that steps can use. Drag one onto a field, or type <code>{{ '{{' }}</code> in it. They are stored and logged as they are: never use one for a password.</p>
+          <div class="var-list" id="variables"></div>
+          <button type="button" class="secondary with-icon" id="add-variable">{{ icon('add') }}Add variable</button>
+        </fieldset>
+      </div>
+      <div class="builder-flow">
+        <fieldset>
+          <legend>Starts by itself</legend>
+          <p class="help hint">Without any of these, it runs when someone starts it. Schedules are in the time zone {{ time_zone }}.</p>
+          <div class="trigger-list" id="triggers"></div>
+          <div class="builder-add"><button type="button" class="secondary with-icon" id="add-schedule">{{ icon('clock') }}Add schedule</button>
+            <button type="button" class="secondary with-icon" id="add-event">{{ icon('bell') }}Add event</button></div>
+        </fieldset>
+        <fieldset data-drop>
+          <legend>Steps</legend>
+          <p class="help hint">They run from top to bottom. After a step that fails, the rest is skipped, unless the step says to go on.</p>
+          <ol class="step-list" id="steps"></ol>
+        </fieldset>
+      </div>
+      <div class="builder-actions">
+        <fieldset>
+          <legend>Actions</legend>
+          <p class="help hint">Drag an action into the steps, or press Add.</p>
+          <div class="builder-filter">
+            <input type="search" id="action-search" placeholder="Search actions" aria-label="Search actions">
+            <select id="action-plugin" aria-label="Plugin">
+              <option value="">All plugins</option>
+              {% for id, name in plugins %}<option value="{{ id }}">{{ name }}</option>{% endfor %}
+            </select>
+          </div>
+          <ul class="action-list" id="actions"></ul>
+          <p class="muted" id="no-actions" hidden>No matching actions.</p>
+        </fieldset>
+      </div>
     </div>
   </form>
   {% if workflow %}
@@ -62,7 +67,9 @@
   </form>
   {% endif %}
   <script type="application/json" id="workflow-data">{{ data | tojson }}</script>
+  <div class="drawer-foot builder-foot"><button type="submit" form="workflow-form">Save</button>
+    <a class="button secondary" href="/workflows">Cancel</a>
+    <span class="muted" id="unsaved" role="status"></span>
+    {% if workflow %}<button type="submit" form="delete-form" class="danger end">Delete workflow</button>{% endif %}</div>
 </div>
-<footer class="drawer-foot"><button type="submit" form="drawer-form">Save</button>
-  {{ cancel() }}
-  {% if workflow %}<button type="submit" form="delete-form" class="danger end">Delete workflow</button>{% endif %}</footer>
+{% endblock %}

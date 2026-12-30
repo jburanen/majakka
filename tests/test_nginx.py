@@ -21,6 +21,7 @@ from pydantic import ValidationError
 
 from conftest import csrf_from, drawer_get
 from majakka.core.models import Host
+from majakka.core.os_types import check
 from majakka.core.plugins import UploadedFile
 from majakka.core.transport.base import CommandResult
 from majakka.plugins.nginx import (
@@ -1155,3 +1156,28 @@ def test_a_list_is_not_passed_by_another_site(client: TestClient, machine: Machi
     assert _press(
         client, "add_site", "add_site", **inside | {"name": "b", "domains": "b", "root": ""}
     )["ok"]
+
+
+def test_a_workflow_adds_a_site(client: TestClient, machine: Machine) -> None:
+    plugin = _plugin(client)
+    host = client.app.state.runtime.inventory.get("t1")  # type: ignore[attr-defined]
+    fields = plugin.manifest.action("add_site").inputs  # type: ignore[union-attr]
+
+    def run(**given: Any) -> Any:
+        checked = check(fields, "Add a site", given, [])
+        assert not checked.errors
+        call = plugin.run_action
+        return client.portal.call(call, "add_site", host, checked.settings)  # type: ignore[union-attr]
+
+    r = run(domains="app.example.com, b.example.com", upstream="192.0.2.10:8080")
+    assert r.ok and "Added app.example.com on" in r.message, r
+    text = machine.files[f"{state.SITES}/app.example.com.conf"]
+    assert "proxy_pass http://192.0.2.10:8080;" in text and "Upgrade" in text
+    assert f"{state.ENABLED}/app.example.com.conf" in machine.links
+    again = run(domains="app.example.com", upstream="192.0.2.10:8080")
+    assert not again.ok and "a site with this name" in again.message
+    given = {"domains": "c.example.com", "upstream": "192.0.2.10"}
+    assert "no access list nope" in run(**given, access="nope").message
+    assert "no certificate nope" in run(**given, certificate="nope").message
+    assert "no container box" in run(**given, container="box").message
+    assert f"{state.SITES}/c.example.com.conf" not in machine.files

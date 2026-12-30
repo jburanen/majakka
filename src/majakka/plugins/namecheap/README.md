@@ -63,6 +63,17 @@ Namecheap shows under Mail Settings. Adding the first MX record switches mail to
 **Add a public DNS record** and **Remove a public DNS record** can be steps of workflows, such as for an ACME TXT
 record. The field for the domain suggests those of the account.
 
+Three more only read, for conditions and checks:
+
+| Action | Output |
+|---|---|
+| `namecheap.read_records` | The records of a domain, one on each line: `www A 192.0.2.10`. `@` is the domain itself |
+| `namecheap.check_record` | `present` or `missing`. Without a value, any record of that type will do |
+| `namecheap.compare_records` | `same`, or what differs from a list like that of `read_records`. It can be the output of another step |
+
+If the record is missing, or something differs, the step fails, unless you turn that off to use the output in a condition. If the
+records cannot be read, or the domain uses the DNS of another provider, it always fails.
+
 ## Limits
 
 The documentation gives no rate limits, so Majakka makes at most 20 calls a minute. It reads the list of domains

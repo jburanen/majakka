@@ -263,14 +263,14 @@ def _data(page: str) -> Any:
 
 def test_editor(client: TestClient, lab: LabPlugin) -> None:
     c = client
-    page = drawer_get(c, "/workflows/new").text
-    assert "<script>alert" not in page
-    # A browser that goes there gets the drawer over the page.
-    r = c.get("/workflows/new", follow_redirects=False)
-    assert r.headers["location"] == "/workflows?drawer=%2Fworkflows%2Fnew"
+    page = c.get("/workflows/new", follow_redirects=False).text  # a page, not a drawer
+    assert "<script>alert" not in page and 'id="sidebar"' in page
     data = _data(page)
     assert data["hosts"]["lab_tools"] == ["t1"]
-    assert data["all_hosts"] == [{"id": "t1", "name": "t1.example.lan"}]
+    (known,) = data["all_hosts"]
+    assert (known["id"], known["name"], known["window"]) == ("t1", "t1.example.lan", False)
+    assert known["tags"] and "lab_tools" in known["plugins"] and known["os_type"] == "linux"
+    assert data["host_plugins"]["lab_tools"] == "Lab tools" and data["os_types"]["linux"]
     assert next(a for a in data["actions"] if a["label"] == "lab.rename")["description"] == EVIL
 
     def post(path: str, steps: str) -> Any:
@@ -286,7 +286,8 @@ def test_editor(client: TestClient, lab: LabPlugin) -> None:
     assert "Saved Nightly." in post("/workflows/new", json.dumps([_step()])).text
     made = c.get("/api/workflows").json()[0]["id"]
     edit = f"/workflows/{made}/edit"
-    assert _data(drawer_get(c, edit).text)["steps"] == [_saved()]
+    page = c.get(edit).text
+    assert _data(page)["steps"] == [_saved()] and '<span class="name">Nightly</span>' in page
     assert "Saved Nightly." in post(edit, json.dumps([_step("announce")])).text
     assert c.post(f"/workflows/{made}/run").status_code == 400  # no CSRF
     token = {"csrf": csrf_from(c, "/workflows")}
@@ -629,6 +630,41 @@ def test_an_event_starts_it(client: TestClient, lab: LabPlugin) -> None:
     assert lab.calls == [("announce", None, {"domain": "192.0.2.1"})]
     assert job["params"]["trigger"] == "Event: A host stopped answering pings"
     assert _log(c, "activity", "lab")[0]["actor"] == "system"
+
+
+@pytest.mark.parametrize(
+    ("hosts", "starts"),
+    [
+        ({}, True),
+        ({"tags": ["APT", "other"]}, True),
+        ({"tags": ["other"]}, False),
+        ({"names": ["T1.*"]}, True),
+        ({"names": ["t?.example.lan"]}, True),
+        ({"names": ["t1"]}, False),
+        ({"plugins": ["lab_tools"]}, True),
+        ({"plugins": ["docker"]}, False),
+        ({"os_types": ["linux"], "tags": ["apt"]}, True),
+        ({"os_types": ["windows"], "tags": ["apt"]}, False),  # each kind has to fit
+    ],
+)
+def test_an_event_is_for_some_hosts(
+    client: TestClient, lab: LabPlugin, hosts: Any, starts: bool
+) -> None:
+    c = client
+    trigger = {"kind": "event", "event": "host.maintenance", "hosts": hosts}
+    assert _made(c, [_announce("a")], triggers=[trigger]).status_code == 201
+
+    def publish(host_id: str | None) -> None:
+        event = Event(type="host.maintenance", source="core", host_id=host_id)
+        c.portal.call(_rt(c).events.publish, event)  # type: ignore[union-attr]
+
+    publish("gone")
+    if hosts:
+        publish(None)
+        assert _jobs(c) == []
+    before = len(_jobs(c))
+    publish("t1")
+    assert len(_jobs(c)) - before == starts
 
 
 def test_a_workflow_does_not_start_itself(client: TestClient, lab: LabPlugin) -> None:

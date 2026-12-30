@@ -19,6 +19,7 @@ from pydantic import (
     ConfigDict,
     Discriminator,
     Field,
+    StringConstraints,
     Tag,
     field_validator,
     model_validator,
@@ -239,6 +240,42 @@ class ScheduleTrigger(BaseModel):
         return check_cron(value)
 
 
+FilterValue = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=128)]
+FilterValues = Annotated[list[FilterValue], Field(max_length=100)]
+
+
+class HostFilter(BaseModel):
+    """Which hosts. One has to fit every kind that says something, with any of its values: a host
+    with the tag "web" or "db", that uses the plugin apt."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    names: FilterValues = Field(default_factory=list)  # * is any text, and ? any character
+    tags: FilterValues = Field(default_factory=list)
+    plugins: FilterValues = Field(default_factory=list)  # ids of those that use it
+    os_types: FilterValues = Field(default_factory=list)
+
+    def __bool__(self) -> bool:
+        """Whether it leaves any out."""
+        return bool(self.names or self.tags or self.plugins or self.os_types)
+
+    def fits(self, host: Host, plugins: Iterable[str]) -> bool:
+        """``plugins``: the ids of those that use the host. static/workflow.js does the same."""
+        has = {t.casefold() for t in host.tags}
+        return (
+            (not self.names or any(_like(n, host.name) for n in self.names))
+            and (not self.tags or any(t.casefold() in has for t in self.tags))
+            and (not self.plugins or not set(self.plugins).isdisjoint(plugins))
+            and (not self.os_types or host.os_type in self.os_types)
+        )
+
+
+def _like(pattern: str, name: str) -> bool:
+    parts = {"*": ".*", "?": "."}
+    found = "".join(parts.get(c) or re.escape(c) for c in pattern)
+    return re.fullmatch(found, name, re.IGNORECASE | re.DOTALL) is not None
+
+
 class EventTrigger(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -246,6 +283,8 @@ class EventTrigger(BaseModel):
     event: str = Field(min_length=1, max_length=100)  # EventSpec.type
     # The variable that gets the host that the event is about. Then others do not start it.
     host_variable: str = Field(default="", max_length=32)
+    # Only events about one of these hosts start it, and none that is not about a host.
+    hosts: HostFilter = Field(default_factory=HostFilter)
     enabled: bool = True
 
 
