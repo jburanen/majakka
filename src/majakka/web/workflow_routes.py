@@ -4,16 +4,18 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from pydantic import ValidationError
 
+from majakka.core import variable_lists
 from majakka.core.auth.models import Principal, Role
 from majakka.core.maintenance import BEGINS
 from majakka.core.plugins.actions import Suggestion
+from majakka.core.plugins.base import PluginManifest
 from majakka.core.runtime import Runtime
 from majakka.core.workflow_spec import (
     OPS,
@@ -25,6 +27,8 @@ from majakka.core.workflow_spec import (
     Workflow,
     WorkflowError,
     WorkflowSpec,
+    calls,
+    describe,
     refs,
     run_values,
     walk,
@@ -34,10 +38,26 @@ from majakka.core.workflows import WorkflowNotFoundError, suggest_from
 from majakka.web import render
 from majakka.web.drawers import fragment, go, over, wanted
 from majakka.web.security import flash, require_page, verify_csrf
+from majakka.web.workflow_diagram import flow, inline
 
 router = APIRouter(include_in_schema=False)
 Reader = Annotated[Principal, Depends(require_page(Role.READ_ONLY))]
 Writer = Annotated[Principal, Depends(require_page(Role.OPERATOR))]
+
+
+def _used(
+    workflow: Workflow, manifests: Mapping[str, PluginManifest]
+) -> list[tuple[PluginManifest | str, list[str]]]:
+    """The plugins with the hosts that they are used on, also in conditions. One that is off has
+    its id, and steps that back up have "": both only if they have hosts."""
+    hosts: dict[str, dict[str, None]] = {}
+    for p in walk(workflow.steps):
+        for c in calls(p.step):
+            hosts.setdefault(c.plugin, {}).update(dict.fromkeys(c.hosts))
+        if p.step.kind == "backup":
+            hosts.setdefault("", {}).update(dict.fromkeys(p.step.hosts))
+    found = [(manifests.get(i, i), list(on)) for i, on in hosts.items() if on or i in manifests]
+    return sorted(found, key=lambda x: (x[0] if isinstance(x[0], str) else x[0].long_name).lower())
 
 
 def _rt(request: Request) -> Runtime:
@@ -51,15 +71,20 @@ async def _workflow(request: Request, workflow_id: str) -> Workflow:
         raise HTTPException(404, str(exc)) from exc
 
 
+_KINDS = ("action", "backup", "if", "group", "compare", "check")
+
+
 def _messages(exc: ValidationError) -> list[str]:
     out = []
     for e in exc.errors():
         field, *rest = e["loc"] or ("",)
         said = e["msg"].removeprefix("Value error, ")
+        if e["type"] == "too_short" and rest and rest[-1] == "conditions":
+            said = "add at least one condition"
         if field == "steps" and rest:
             # With the steps that it is in: "2, then 1". The rest is about the form of the data.
             place = [str(int(x) + 1) if isinstance(x, int) else str(x) for x in rest]
-            shown = [x for x in place if x not in ("action", "backup", "if", "group", "compare")]
+            shown = [x for x in place if x not in _KINDS]
             out.append(f"Step {' '.join(shown)}: {said}")
         elif field == "steps" and e["type"] == "too_short":
             out.append("Add at least one action.")
@@ -98,6 +123,8 @@ async def _editor(
             {"plugin": a.plugin_id, "plugin_name": a.plugin_name, "label": a.label, **spec}
         )
     everything = sorted(rt.inventory.all(), key=lambda h: h.name.lower())
+    lists = variable_lists.offered(rt.plugins)
+    in_lists = await variable_lists.read(rt.plugins, [x.source for x in lists])
     return await render(
         request,
         "workflow.html",
@@ -131,12 +158,21 @@ async def _editor(
             },
             "needs_window": BEGINS,
             "unsaved": bool(errors),
-            **{part: values[part] for part in PARTS},
+            **{part: values[part] for part in ("name", "description", *PARTS)},
+            "lists": [
+                {
+                    "source": x.source,
+                    "name": f"{x.plugin_name}: {x.spec.name}",
+                    "description": x.spec.description,
+                    "values": [v.model_dump() for v in in_lists[x.source]],
+                }
+                for x in lists
+            ],
             "events": rt.workflows.events(),
             "ops": OPS,
             "backs_up": rt.jobs.backs_up(),
         },
-        plugins=sorted({(a["plugin"], a["plugin_name"]) for a in actions}, key=lambda p: p[1]),
+        shapes={i: rt.plugins.plugins[i].instance.manifest.icon for i in sorted(hosts)},
         time_zone=rt.system.time_zone,
         errors=errors or [],
     )
@@ -146,6 +182,8 @@ async def _save(request: Request, workflow: Workflow | None) -> Response:
     await verify_csrf(request)
     form = await request.form()
     values: dict[str, Any] = {k: str(form.get(k, "")).strip() for k in ("name", "description")}
+    # Browsers send line breaks as two characters, but count them as one for the maximum length.
+    values["description"] = values["description"].replace("\r\n", "\n")
     values |= {part: [] for part in PARTS}
     for part in PARTS:
         try:
@@ -202,20 +240,52 @@ async def _question(
     return "\n\n".join(parts), len(parts) > 1
 
 
+def _labels(rt: Runtime, workflow: Workflow) -> Callable[[Any], str]:
+    """What a step is called where they are drawn. An If has its conditions."""
+    numbers = {p.step.id: p.number for p in walk(workflow.steps)}
+    labels = {(a.plugin_id, a.spec.short_name): a.label for a in rt.workflows.actions()}
+
+    def label(step: Any) -> str:
+        if step.kind == "if":
+            return f"If {describe(step.condition, numbers, label)}"
+        if step.kind == "backup":
+            return "Back up hosts"
+        name = f"{step.plugin}.{step.action} (not available)"
+        return labels.get((step.plugin, step.action), name)
+
+    return label
+
+
 @router.get("/workflows", response_class=HTMLResponse)
 async def workflows(request: Request, _: Reader) -> Response:
     rt = _rt(request)
     found = await rt.workflows.all()
+    manifests = {i: p.instance.manifest for i, p in rt.plugins.plugins.items()}
+    labels = [(w, _labels(rt, w)) for w in found]
+    used = {w.id: _used(w, manifests) for w in found}
+    sources = {m.id: m for x in used.values() for m, _ in x if not isinstance(m, str)}
     return await render(
         request,
         "workflows.html",
         workflows=found,
         questions={w.id: (await _question(rt, w))[0] for w in found if not w.asks},
-        placed={w.id: walk(w.steps) for w in found},
+        flows={w.id: inline(w.steps, label) for w, label in labels},
+        counts={w.id: len(walk(w.steps)) for w in found},
+        used=used,
+        sources=sorted(sources.values(), key=lambda m: m.long_name.lower()),
+        # What the search finds besides what the table shows.
+        words={
+            w.id: " ".join(
+                [
+                    *(label(p.step) for p in walk(w.steps)),
+                    *(m.long_name for m, _ in used[w.id] if not isinstance(m, str)),
+                ]
+            )
+            for w, label in labels
+        },
         next_runs={w.id: rt.workflow_triggers.next_run(w) for w in found},
         events=rt.workflows.events(),
         titles={w.id: {f"{{{{{v.name}}}}}": v.title for v in w.variables} for w in found},
-        labels={(a.plugin_id, a.spec.short_name): a.label for a in rt.workflows.actions()},
         names={h.id: h.name for h in rt.inventory.all()},
     )
 
@@ -286,6 +356,7 @@ async def _run_form(
 ) -> Response:
     """The drawer that asks for the variables of a run. ``question``: about what it restarts."""
     rt = _rt(request)
+    lists = await variable_lists.read(rt.plugins, [v.source for v in workflow.asks if v.source])
     return await fragment(
         request,
         "workflow_run.html",
@@ -293,6 +364,7 @@ async def _run_form(
         workflow=workflow,
         values=values,
         suggests={v.name: _suggests(rt, workflow, v) for v in workflow.asks},
+        lists=lists,
         hosts=sorted(rt.inventory.all(), key=lambda h: h.name.lower()),
         question=question,
         confirmed=_digest(question),
@@ -302,6 +374,21 @@ async def _run_form(
 
 def _digest(question: str) -> str:
     return hashlib.sha256(question.encode()).hexdigest() if question else ""
+
+
+@router.get("/workflows/{workflow_id}/steps", response_class=HTMLResponse)
+async def show_steps(request: Request, workflow_id: str, _: Reader) -> Response:
+    """The drawer with the steps that do not fit in the table."""
+    workflow = await _workflow(request, workflow_id)
+    if not wanted(request):
+        return over("/workflows", request)
+    return await fragment(
+        request,
+        "workflow_steps.html",
+        workflow=workflow,
+        flow=flow(workflow.steps, _labels(_rt(request), workflow), vertical=True),
+        branches=any(s.kind == "if" for s in workflow.steps),
+    )
 
 
 @router.get("/workflows/{workflow_id}/run", response_class=HTMLResponse)
@@ -329,7 +416,9 @@ async def run_workflow(request: Request, workflow_id: str, principal: Writer) ->
             given[v.name] = str(form.get(name, ""))
     try:
         if workflow.asks:  # else the button already asked
-            values = run_values(workflow, given, rt.inventory.get)
+            filled = await variable_lists.filled(rt.plugins, workflow.variables)
+            now = workflow.model_copy(update={"variables": filled})
+            values = run_values(now, given, rt.inventory.get)
             question, restarts = await _question(rt, workflow, values)
             if restarts and form.get("confirmed") != _digest(question):
                 return await _run_form(request, workflow, given, question=question)

@@ -19,12 +19,15 @@ from majakka.core.plugins import (
     ActionSpec,
     FieldType,
     InputField,
+    ListSpec,
     Plugin,
     PluginManifest,
     Suggest,
     Suggestion,
 )
 from majakka.core.plugins.manager import LoadedPlugin
+from majakka.core.workflow_spec import IfStep
+from majakka.web.workflow_diagram import INLINE_H, INLINE_W, MAX_LINES, flow, inline
 
 EVIL = "</script><script>alert(1)</script>"
 
@@ -44,6 +47,7 @@ class LabPlugin(Plugin):
         version="1",
         uses_hosts=True,
         default_tag="apt",  # the tag of t1
+        lists=[ListSpec(id="rules", name="Rules", description="Who gets in.")],
         actions=[
             ActionSpec(
                 short_name="rename",
@@ -69,11 +73,33 @@ class LabPlugin(Plugin):
                 ],
             ),
             ActionSpec(short_name="hidden", name="Not for workflows"),
+            ActionSpec(
+                short_name="look",
+                name="Look for a name",
+                workflow=True,
+                reads_only=True,
+                answers="a name is there",
+                fails_with="must",
+                inputs=[
+                    InputField(name="domain", label="Domain", required=True),
+                    InputField(name="must", label="Must", type=FieldType.BOOL, default=True),
+                ],
+            ),
+            ActionSpec(
+                short_name="look_at",
+                name="Look on a host",
+                uses_hosts=True,
+                workflow=True,
+                reads_only=True,
+                answers="a file is there",
+                inputs=[InputField(name="domain", label="Domain", required=True)],
+            ),
         ],
     )
 
     def __init__(self) -> None:
         self.calls: list[tuple[str, str | None, dict[str, Any]]] = []
+        self.rules = ["inside", "everyone"]
 
     async def run_action(
         self, action: str, host: Host | None, inputs: dict[str, Any]
@@ -85,7 +111,16 @@ class LabPlugin(Plugin):
             return ActionResult(ok=False, message="Refused.")
         if inputs["domain"] == "slow":
             await asyncio.sleep(30)
+        if action.startswith("look"):
+            there = {"there": True, "gone": False}.get(inputs["domain"])
+            ok = there is not False or not inputs.get("must", False)
+            return ActionResult(ok=ok, message=f"Looked for {inputs['domain']}.", answer=there)
         return ActionResult(message="Done.", output="<b>log</b>")
+
+    async def list_values(self, list_id: str) -> list[Suggestion]:
+        if "broken" in self.rules:
+            raise RuntimeError("oops")
+        return [Suggestion(value=r, label=f"<{r}>") for r in self.rules]
 
     async def suggestions(self, action: str, field: str, hosts: Any) -> list[Suggestion]:
         if self.calls:
@@ -277,7 +312,13 @@ def test_editor(client: TestClient, lab: LabPlugin) -> None:
         form = {"csrf": csrf_from(c, "/workflows"), "name": "Nightly", "steps": steps}
         return c.post(path, data=form)
 
+    assert 'data-icon="plugin:lab_tools"' in page and data["name"] == ""
     assert "Add at least one action." in post("/workflows/new", "[]").text
+    empty = {"kind": "group", "match": "any", "conditions": []}
+    for condition in (empty, {**empty, "conditions": [empty]}):
+        r = post("/workflows/new", json.dumps([_if() | {"condition": condition}]))
+        assert "add at least one condition" in r.text
+        assert _data(r.text)["name"] == "Nightly"
     for nonsense in ("", "{}", "[1]"):
         assert "could not be read" in post("/workflows/new", nonsense).text
     r = post("/workflows/new", json.dumps([_step(ttl=5)]))
@@ -295,6 +336,14 @@ def test_editor(client: TestClient, lab: LabPlugin) -> None:
     assert r.headers["location"].startswith("/jobs/")
     assert "Deleted Nightly." in c.post(f"/workflows/{made}/delete", data=token).text
     assert c.get(edit).status_code == 404
+
+
+def test_a_description_has_lines(client: TestClient, lab: LabPlugin) -> None:
+    text = "\r\n".join(["x" * 99] * 10)  # 999 characters, as a browser counts them
+    form = {"name": "Long", "description": text, "steps": json.dumps([_step()])}
+    r = client.post("/workflows/new", data=form | {"csrf": csrf_from(client, "/workflows")})
+    assert "Saved Long." in r.text
+    assert client.get("/api/workflows").json()[0]["description"] == text.replace("\r", "")
 
 
 def test_readers_can_only_look(reader_client: TestClient) -> None:
@@ -391,6 +440,50 @@ def test_variables_fill_in_the_inputs(client: TestClient, lab: LabPlugin) -> Non
     assert "from 1 to 99" in job["results"]["steps"][0]["hosts"]["t1"]["message"]
 
 
+def _rule(**more: Any) -> Any:
+    return {"name": "rule", "type": "select", "source": "lab_tools.rules", **more}
+
+
+def test_a_plugin_provides_a_list(client: TestClient, lab: LabPlugin) -> None:
+    c = client
+    steps = [_step("announce", domain="{{rule}}")]
+    made = _made(c, steps, variables=[_rule(ask=True)]).json()
+    (variable,) = made["variables"]
+    assert variable["source"] == "lab_tools.rules" and variable["choices"] == []  # not stored
+    (offered,) = [x for x in _editor_lists(c, made["id"]) if x["source"] == "lab_tools.rules"]
+    assert offered["name"] == "Lab tools: Rules"
+    assert [v["value"] for v in offered["values"]] == ["inside", "everyone"]
+    form = drawer_get(c, f"/workflows/{made['id']}/run").text
+    assert '<option value="inside">inside (&lt;inside&gt;)</option>' in form
+    assert "is not in the list" in _start(c, made["id"], rule="later").text
+    lab.rules.append("later")  # each run uses what is in it then
+    assert _start(c, made["id"], rule="later")["status"] == "succeeded"
+    assert lab.calls[-1][2]["domain"] == "later"
+    data = {"csrf": csrf_from(c, "/workflows"), "v.rule": "nope"}
+    r = c.post(f"/workflows/{made['id']}/run", data=data, headers=IN_DRAWER)
+    assert r.status_code == 400 and "nope is not in the list" in r.text
+    lab.rules.append("broken")
+    assert "not available now" in _start(c, made["id"], rule="inside").text
+    assert "not available now" in drawer_get(c, f"/workflows/{made['id']}/run").text
+
+
+def _editor_lists(c: TestClient, workflow_id: str) -> Any:
+    return _data(c.get(f"/workflows/{workflow_id}/edit").text)["lists"]
+
+
+def test_bad_lists_are_refused(client: TestClient, lab: LabPlugin) -> None:
+    def said(**more: Any) -> str:
+        return str(_made(client, [_step()], variables=[_rule(**more)]).text)
+
+    assert "is not in the list" in said(value="nope")
+    assert "no enabled plugin has the list lab_tools.nope" in said(
+        source="lab_tools.nope", ask=True
+    )
+    assert "has choices of its own" in said(choices=["a"], ask=True)
+    assert "only a list has them" in said(type="text", ask=True)
+    assert _made(client, [_step()], variables=[_rule(value="inside")]).status_code < 300
+
+
 def test_a_value_is_never_read_as_a_reference(client: TestClient, lab: LabPlugin) -> None:
     variables = [{"name": "a", "ask": True}, {"name": "b", "value": "secret-ish"}]
     made = _made(client, [_step("announce", domain="{{a}}")], variables=variables).json()["id"]
@@ -445,6 +538,115 @@ def test_a_static_value_is_checked_with_the_step(client: TestClient, lab: LabPlu
 
 
 # ------------------------------------------------------------------ conditions
+def _look(domain: str, *hosts: str, **more: Any) -> Any:
+    action = "look_at" if hosts else "look"
+    here = {"plugin": "lab_tools", "action": action, "hosts": list(hosts)}
+    return {"kind": "check", **here, "inputs": {"domain": domain}, **more}
+
+
+@pytest.mark.parametrize(
+    ("conditions", "match", "expected"),
+    [
+        ([_look("there")], "all", "yes"),
+        ([_look("gone")], "all", "no"),  # and the step does not fail
+        ([_look("gone")], "none", "yes"),
+        ([_look("gone"), _look("there")], "any", "yes"),
+        ([_look("{{zone}}")], "all", "yes"),
+        ([_look("there", "t1")], "all", "yes"),
+        ([_look("gone", "{{servers}}")], "all", "no"),
+        # What is certain already is not looked up.
+        ([_is("zone", "x"), _look("broken")], "all", "no"),
+        ([{"match": "any", "conditions": [_look("there"), _look("broken")]}], "all", "yes"),
+    ],
+)
+def test_a_plugin_answers_a_condition(
+    client: TestClient, lab: LabPlugin, conditions: Any, match: str, expected: str
+) -> None:
+    variables = [
+        {"name": "zone", "value": "there"},
+        {"name": "servers", "type": "hosts", "value": ["t1"]},
+    ]
+    step = _if(*conditions, match=match, then=[_announce("yes")], otherwise=[_announce("no")])
+    r = _made(client, [step], variables=variables)
+    assert r.status_code == 201, r.text
+    job = _start(client, r.json()["id"])
+    assert job["status"] == "succeeded", job
+    assert [i["domain"] for a, _, i in lab.calls if a == "announce"] == [expected]
+    assert not any(i["domain"] == "broken" for _, _, i in lab.calls)
+
+
+@pytest.mark.parametrize("domain", ["unknown", "broken", "refused"])
+@pytest.mark.parametrize("match", ["all", "none"])
+def test_no_answer_is_neither_yes_nor_no(
+    client: TestClient, lab: LabPlugin, domain: str, match: str
+) -> None:
+    step = _if(_look(domain), match=match, then=[_announce("yes")], otherwise=[_announce("no")])
+    job = _start(client, _made(client, [step, _announce("after")]).json()["id"])
+    said = job["results"]["steps"][0]
+    assert job["status"] == "failed" and said["status"] == "failed"
+    assert f"Could not find out if a name is there ({domain})" in said["outcome"]["message"]
+    assert [a for a, _, _ in lab.calls] == ["look"]
+
+
+def test_a_check_in_the_job_and_the_editor(client: TestClient, lab: LabPlugin) -> None:
+    c = client
+    made = _made(c, [_if(_look("gone", "t1"), _look("gone"), match="any")]).json()
+    # Whether "no" is a mistake is not a question here.
+    assert made["steps"][0]["condition"]["conditions"][1] == _look("gone")
+    job = _start(c, made["id"])
+    outcome = job["results"]["steps"][0]["outcome"]
+    assert outcome["message"] == "No: a file is there (gone) or a name is there (gone)"
+    assert outcome["output"] == "t1.example.lan: Looked for gone.\nLooked for gone."
+    assert job["params"]["hosts"] == ["t1"]
+    log = c.get("/api/activity").json()["entries"]
+    assert {"lab.look", "lab.look_at"} <= {e["action"] for e in log}
+    data = _data(c.get(f"/workflows/{made['id']}/edit").text)
+    assert data["steps"] == made["steps"]
+    found = {a["short_name"]: (a["answers"], a["fails_with"]) for a in data["actions"]}
+    assert found["look"] == ("a name is there", "must") and found["rename"] == ("", "")
+
+
+def test_the_table_shows_the_plugins(client: TestClient, lab: LabPlugin) -> None:
+    c = client
+    icon = '<a href="/plugins/apt" title="Apt Packages">'
+    made = _made(c, [_if(_look("gone"))]).json()
+    page = c.get("/workflows").text
+    assert '<span title="Lab tools">' in page and icon not in page
+    del _rt(c).plugins.plugins["lab_tools"]  # as for hosts: not one that is off
+    assert made["id"] in (page := c.get("/workflows").text) and "Lab tools" not in page
+
+
+@pytest.mark.parametrize(
+    ("condition", "problem"),
+    [
+        (_look("x", action="announce"), "no enabled plugin can check lab_tools.announce"),
+        (_look("x", plugin="gone"), "no enabled plugin can check gone.look"),
+        (_look(""), "Domain"),
+        (_look("{{nope}}"), "no variable nope"),
+        (_look("x", "nope"), "does not exist"),
+        (_look("x", action="look_at"), "at least one host"),
+        (_look("x", more=1), "Extra inputs"),
+    ],
+)
+def test_bad_checks_are_refused(
+    client: TestClient, lab: LabPlugin, condition: Any, problem: str
+) -> None:
+    r = _made(client, [_if(condition)])
+    assert r.status_code == 422 and problem in r.text, r.text
+
+
+def test_what_an_action_with_an_answer_needs() -> None:
+    switch = [InputField(name="must", label="Must", type=FieldType.BOOL)]
+    for given in (
+        {"workflow": True, "answers": "x"},
+        {"reads_only": True, "answers": "x"},
+        {"workflow": True, "reads_only": True, "inputs": switch, "fails_with": "must"},
+        {"workflow": True, "reads_only": True, "answers": "x", "fails_with": "must"},
+    ):
+        with pytest.raises(ValueError, match="answers"):
+            ActionSpec(short_name="a", name="A", **given)
+
+
 def _announce(domain: str, **more: Any) -> Any:
     return {**_step("announce", domain=domain), **more}
 
@@ -601,7 +803,8 @@ def test_a_schedule_starts_it(client: TestClient, lab: LabPlugin) -> None:
     due(three - timedelta(minutes=1), three)
     assert len(_jobs(c)) == 1
     _rt(c).jobs._workflows[made] -= 1
-    assert "0 3 * * *" in c.get("/workflows").text
+    page = c.get("/workflows").text
+    assert "0 3 * * *" in page and "Next: " in page
     c.delete(f"/api/workflows/{made}")
     due(three - timedelta(minutes=1), three)
     assert len(_jobs(c)) == 1
@@ -772,6 +975,85 @@ def test_a_step_that_backs_up(client: TestClient, safe: BackupPlugin) -> None:
     job = _start(c, made)
     assert "No plugin can back up" in job["results"]["steps"][0]["hosts"]["t1"]["message"]
     assert _made(c, [{"kind": "backup", "hosts": []}]).status_code == 422
+
+
+def test_the_table_shows_plugins_with_their_hosts(client: TestClient, lab: LabPlugin) -> None:
+    check = {"plugin": "apt", "action": "check", "hosts": ["t1"]}
+    _made(client, [check, _if(_look("gone"))])
+    page = client.get("/workflows").text
+    cell = page.split('<div class="plugin-hosts">')[1].split("</td>")[0]
+    with_hosts, alone = cell.split('<div class="plugin-icons">')
+    assert "Apt Packages" in with_hosts and "t1.example.lan" in with_hosts
+    assert "Lab tools" in alone and "Apt" not in alone
+    assert '<span class="muted">on</span>' in with_hosts
+    assert alone.startswith('<span class="muted">and</span>')
+    assert "Manually" in page and "Next: " not in page
+
+
+def test_many_steps_open_in_a_drawer(client: TestClient, lab: LabPlugin) -> None:
+    c = client
+    few = _made(c, [_announce("a")]).json()["id"]
+    fork = _if(_look("gone"), _is("steps.s1.status", "failed"), then=[_announce("a")])
+    fork["otherwise"] = [_step()]
+    many = _made(c, [_announce("a"), fork, fork]).json()["id"]
+    page = c.get("/workflows").text
+    assert page.count('<div class="flow">') == 1 and f'href="/workflows/{few}/steps"' in page
+    assert f'href="/workflows/{many}/steps"' in page and "7 steps</span></a>" in page
+    drawer = drawer_get(c, f"/workflows/{many}/steps").text
+    assert drawer.count('class="node"') == 7 and "A dashed line" in drawer
+    assert 'title="2. If lab.look and status of step 1 is failed"' in drawer
+    r = c.get(f"/workflows/{many}/steps", follow_redirects=False)
+    assert r.headers["location"].startswith("/workflows?drawer=")
+
+
+def test_workflows_can_be_searched_and_filtered(client: TestClient, lab: LabPlugin) -> None:
+    c = client
+    apt = {"plugin": "apt", "action": "check", "hosts": ["t1"]}
+    _made(c, [_if(_look("gone"), then=[apt])])
+    page = c.get("/workflows").text
+    assert "data-search-rows" in page and 'data-sources="apt lab_tools "' in page
+    assert 'data-words="If lab.look apt.check Apt Packages Lab tools"' in page
+    buttons = page.split("data-source-rows")[1].split("</div>")[0]
+    assert 'value="apt"' in buttons and 'value="lab_tools"' in buttons
+    assert "docker" not in buttons  # no workflow uses it
+
+
+def test_steps_are_drawn_as_they_fit() -> None:
+    def drawn(*labels: str) -> bool | None:
+        found = inline(labels, str)
+        assert found is None or (found.width <= INLINE_W and found.height <= INLINE_H)
+        return found and found.vertical
+
+    assert drawn("apt.check", "apt.apply") is False
+    assert drawn("windows-dns.add_an_entry", "nginx-ui.add_a_site") is True
+    assert drawn(*["apt.check"] * 5) is None
+    (box,) = flow(["word " * 100], str, vertical=True).boxes
+    assert len(box.lines) == MAX_LINES and box.lines[-1].endswith("…") and box.h > 90
+
+
+def test_steps_are_drawn_with_branches() -> None:
+    def fork(*then: Any, otherwise: tuple[Any, ...] = ()) -> Any:
+        return IfStep.model_construct(kind="if", then=list(then), otherwise=list(otherwise))
+
+    def label(step: Any) -> str:
+        return step if isinstance(step, str) else "If"
+
+    steps = [fork("a", "b"), fork("c", otherwise=("d",)), "e"]
+    drawn = flow(steps, label)
+    boxes = {b.label[3:]: b for b in drawn.boxes}
+    first, second = drawn.boxes[0], drawn.boxes[3]
+    assert [b.label[:2] for b in drawn.boxes] == [f"{n}." for n in range(1, 8)]
+    assert first.x < boxes["a"].x < boxes["b"].x < second.x < boxes["c"].x < boxes["e"].x
+    assert boxes["c"].x == boxes["d"].x and boxes["d"].y > boxes["c"].y
+    into = [(a.x, a.otherwise) for a in drawn.arrows]
+    assert sorted(o for x, o in into if x == second.x) == [False, True]  # after b, and around it
+    assert len([x for x, _ in into if x == boxes["e"].x]) == 2 and len(into) == 8
+    down = flow(steps, label, vertical=True)
+    boxes = {b.label[3:]: b for b in down.boxes}
+    assert [b.label for b in down.boxes] == [b.label for b in drawn.boxes]
+    assert boxes["a"].y < boxes["b"].y < boxes["c"].y == boxes["d"].y < boxes["e"].y
+    assert boxes["a"].x == boxes["c"].x == boxes["e"].x and len(down.arrows) == 8
+    assert boxes["c"].x + boxes["c"].w < boxes["d"].x and down.height > down.width
 
 
 # ------------------------------------------------------------------ the form before a run

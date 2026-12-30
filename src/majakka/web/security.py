@@ -16,9 +16,10 @@ from majakka.core.auth.models import Principal, Role
 from majakka.core.dashboard import CORE
 from majakka.core.models import ToastLevel
 from majakka.core.proxies import ProxyService
-from majakka.core.toasts import Toast
+from majakka.core.toasts import Toast, now_id
 
 SESSION_KEY = "principal"
+SINCE_KEY = "since"  # when it began, as toasts.now_id()
 PEER_KEY = "majakka.peer"  # in the ASGI scope: who connected, such as the proxy
 TLS_KEY = "majakka.tls"  # and whether they did so over HTTPS, to Majakka itself
 SESSION_COOKIE = "majakka_session"
@@ -188,6 +189,7 @@ async def current_principal(request: Request) -> Principal | None:
 def sign_in(request: Request, principal: Principal) -> None:
     request.session.clear()  # new session on sign-in (no fixation)
     request.session[SESSION_KEY] = principal.model_dump(mode="json")
+    request.session[SINCE_KEY] = now_id()
     request.state.principal = principal
 
 
@@ -282,6 +284,12 @@ def flash_toasts(request: Request, principal: Principal) -> list[Toast]:
         )
         for level, text in pop_flashes(request)
     ]
+
+
+def notices(request: Request, principal: Principal) -> list[Toast]:
+    """What is in the notifications in this session."""
+    since = int(request.session.get(SINCE_KEY, 0))
+    return request.app.state.runtime.toasts.kept(principal, since)  # type: ignore[no-any-return]
 
 
 def safe_next(url: str | None) -> str:

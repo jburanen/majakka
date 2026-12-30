@@ -1,0 +1,10 @@
+{# The drawer with the steps of a workflow, from top to bottom: see _drawer_parts.html. #}
+{% from "_drawer_parts.html" import head with context %}
+{% from "_icons.html" import icon %}
+{% from "_workflow_flow.html" import draw %}
+{% set wide = flow.width > 460 %}{# more than fits in one column #}
+{% call head('workflow-steps' ~ ('-wide' if wide else ''), 2 if wide else 1, 'Steps of', workflow.name, workflow.description) %}{{ icon('kind_diagram') }}{% endcall %}
+<div class="drawer-body">
+  {{ draw(flow) }}
+  {% if branches %}<p class="help">A dashed line is the way if the conditions do not hold.</p>{% endif %}
+</div>

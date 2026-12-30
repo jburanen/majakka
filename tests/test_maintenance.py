@@ -231,7 +231,7 @@ def test_which_actions_only_read(client: TestClient) -> None:
         "apt": {"check", "list", "search", "plan", "preview"},
         "docker": {"read", "logs", "scan"},
         "msft_dhcp": {"list"},
-        "msft_dns": {"list", "read_zone", "check_entry", "compare_zone"},
+        "msft_dns": {"list", "read_zone", "check_zone", "check_entry", "compare_zone"},
         "msft_wu": {"check", "list"},
         "namecheap": {"read_records", "check_record", "compare_records"},
         "nginx": {"check_dns", "list"},

@@ -10,6 +10,60 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.4.18] - 2026-12-30
+
+### Added
+
+- **[core]** The table of workflows has a search, also for their steps, and a button for each plugin that shows only the workflows with it.
+
+### Changed
+
+- **[core]** The table of workflows only draws the steps if there are a few, from left to right or from top to bottom, as they fit. A
+  button opens a drawer with the graph from top to bottom, also for those that do not fit. An If has its conditions in it. The columns for plugins and runs are narrow.
+
+## [0.4.17] - 2026-12-30
+
+### Added
+
+- **[modular:msft_dns]** Workflows: a step or a condition can check that a DNS zone is there.
+- **[core]** Workflows: a variable that is one of a list can take its choices from a plugin. Plugin API 9.9: `PluginManifest.lists` and
+  `Plugin.list_values()`.
+- **[modular:nginx_ui]** Workflows: the rules for access to sites are such a list.
+
+### Changed
+
+- **[core]** The description of a workflow can have several lines, and is shown with them.
+- **[core]** Workflows: what starts a workflow by itself is in **Workflow Settings**, and actions and conditions can also be added by tag, for
+  the hosts that have it then. An If shows the icons of the plugins that are used in it.
+- **[core]** The table of workflows draws the steps as a graph, with a branch for each way of an If, and shows each plugin with the hosts that
+  it is used on, and has when
+  a workflow starts by itself and its next run in one column, **Runs**.
+
+## [0.4.16] - 2026-12-30
+
+### Added
+
+- **[core]** Workflows: actions and conditions are added from a dialog, by host, by action, or as a block: If, And, Or and Not. Steps and
+  conditions can be duplicated, and conditions can be dragged, also into and out of blocks.
+- **[core]** The table of workflows shows which plugins each one uses.
+
+### Changed
+
+- **[core]** The workflow editor has a row for each step and condition, with its fields in a panel beside it. Blocks can be folded. The
+  name, the description and the variables are in a drawer, behind **Workflow Settings**, which opens first for a new workflow. Variables are
+  chosen in the fields, and are no longer dragged.
+- **[core]** Notifications that something worked are gone after the session ends, and the bell has a dot for warnings and errors only.
+
+## [0.4.15] - 2026-12-29
+
+### Added
+
+- **[core]** Workflows: a condition of If can have a plugin look something up, such as whether a DNS record is there, and go one way or
+  the other. If it cannot find out, the workflow goes neither way. Plugin API 9.8: `ActionSpec.answers`, `ActionSpec.fails_with` and
+  `ActionResult.answer`.
+- **[modular:msft_dns]** **[modular:namecheap]** The checks for a record, and for the records of a list, can be such a condition. The field for
+  the list has an example of each usual type.
+
 ## [0.4.14] - 2026-12-29
 
 ### Added
@@ -19,7 +73,7 @@ Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
   which hosts that are now.
 - **[modular:nginx]** **[modular:nginx_ui]** **[modular:npm]** Workflows: a step can add a site.
 - **[modular:msft_dns]** **[modular:namecheap]** Workflows: steps read the records of a zone, check that a record is there, and
-  compare a zone with a list or with what another step read.
+  compare a zone with a list.
 
 ### Changed
 

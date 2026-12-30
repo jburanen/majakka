@@ -147,7 +147,7 @@ def test_notifications_keep_what_was_not_dismissed(
     login(setup_client, "admin", ADMIN_PASSWORD)
     assert _notices(setup_client) == [] and not _dot(setup_client)
     for text in ("faded <b>", "stays", "last"):
-        apt.toast(text, persistent=text == "stays")
+        apt.toast(text, level=ToastLevel.WARNING, persistent=text == "stays")
     monkeypatch.setattr(toasts_module, "TRANSIENT_SECONDS", -10)  # they faded long ago
     page = setup_client.get("/notifications", headers={"X-Majakka-Drawer": "1"}).text
     assert page.index("last") < page.index("stays") < page.index("faded &lt;b&gt;")
@@ -163,6 +163,7 @@ def test_notifications_keep_what_was_not_dismissed(
     assert setup_client.post("/notifications/dismiss", data={"until": stays}).status_code == 400
     r = setup_client.post("/notifications/dismiss", data={"csrf": token, "until": stays})
     assert r.status_code == 204 and len(_notices(setup_client)) == 1
+    assert _dot(setup_client) is False  # what is left is no warning
     # Each user dismisses their own.
     _switch_user(setup_client, "reader", READER_PASSWORD)
     assert len(_notices(setup_client)) == 4
@@ -204,3 +205,23 @@ def test_only_changes_are_notifications(setup_client: TestClient) -> None:
     assert say("apply", message="Installed.") and say("apply", message="Refused.", ok=False)
     assert say("check", message="Sign in again.", ok=False, persistent=True)
     assert len(_notices(setup_client)) == 3
+
+
+def test_success_goes_with_the_session_and_has_no_dot(
+    setup_client: TestClient, apt: PluginContext
+) -> None:
+    c = setup_client
+    login(c, "admin", ADMIN_PASSWORD)
+    apt.toast("Saved.", level=ToastLevel.SUCCESS)
+    assert len(_notices(c)) == 1 and not _dot(c)
+    headers = c.get("/toasts").headers
+    assert (headers["X-Majakka-Notices"], headers["X-Majakka-Alerts"]) == ("1", "0")
+    apt.toast("Read this.", level=ToastLevel.SUCCESS, persistent=True)
+    apt.toast("News.")
+    apt.toast("Failed.", level=ToastLevel.ERROR)
+    assert len(_notices(c)) == 4 and _dot(c)
+    assert c.get("/toasts").headers["X-Majakka-Alerts"] == "1"
+    _switch_user(c, "admin", ADMIN_PASSWORD)  # a new session of the same user
+    page = c.get("/notifications", headers={"X-Majakka-Drawer": "1"}).text
+    assert "Saved." not in page and _dot(c)
+    assert all(text in page for text in ("Read this.", "News.", "Failed."))

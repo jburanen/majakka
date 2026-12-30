@@ -17,6 +17,7 @@ import pytest
 from fastapi.testclient import TestClient
 from httpx import Response
 
+import majakka.plugins.msft_dns as msft_dns
 from conftest import ADMIN_PASSWORD, csrf_from, drawer_get, login
 from majakka.config import Settings
 from majakka.core.db import PluginCacheRecord, PluginStoreRecord
@@ -27,7 +28,7 @@ from majakka.core.plugins import Button, Cell, Filters, Form, InputField, Plugin
 from majakka.core.runtime import Runtime
 from majakka.core.transport import CommandResult, LoginRefusedError
 from majakka.main import create_app
-from majakka.plugins.msft_dns import MsftDnsPlugin, checks
+from majakka.plugins.msft_dns import MsftDnsPlugin, checks, compare
 from majakka.plugins.msft_dns.server import (
     CHANGE,
     Entry,
@@ -88,7 +89,8 @@ class Dns:
         if command.endswith(CHANGE):
             answers = self.change(order)
         else:
-            answers = [{"zone": self.zone(z)} for z in self.zones if order["zones"] in ([], [z])]
+            only = [z.casefold() for z in order["zones"]]  # as -contains does
+            answers = [{"zone": self.zone(z)} for z in self.zones if only in ([], [z])]
         done = answers if answers and "error" in answers[-1] else [*answers, {"done": True}]
         return CommandResult(0, "\n".join(json.dumps(a) for a in done), "")
 
@@ -908,7 +910,7 @@ def test_workflows(ready: TestClient, dns: Dns) -> None:
     offered = {
         a["short_name"] for a in ready.get("/api/actions").json() if a["plugin"] == "msft_dns"
     }
-    looks = {"read_zone", "check_entry", "compare_zone"}
+    looks = {"read_zone", "check_zone", "check_entry", "compare_zone"}
     assert offered == {"list", "add_entry", "remove_entry", "add_zone"} | looks
     given = {"domain": "example.lan", "hostname": "app", "type": "CNAME", "value": "web"}
     assert _run(ready, "add_entry", **given).ok
@@ -936,14 +938,43 @@ def test_looking_at_a_zone(ready: TestClient, dns: Dns) -> None:
     assert _run(ready, "check_entry", **web, value="192.0.2.99", must=False).ok
     assert not _run(ready, "check_entry", **here, type="A", hostname="nope").ok
 
+    for more, answer in (({"value": UP}, True), ({"value": "192.0.2.99"}, False)):
+        assert _run(ready, "check_entry", **web, **more).answer is answer
     wanted = "# ours\nweb A 192.0.2.10\nwww.example.lan. cname web\n"
     assert _run(ready, "compare_zone", **here, records=wanted).output == "same"
     r = _run(ready, "compare_zone", **here, records=wanted + "db A 192.0.2.99", must=False)
     assert r.ok and r.output == "Missing: db A 192.0.2.99 (there is 192.0.2.11)"
     r = _run(ready, "compare_zone", **here, records=wanted, exact=True)
+    assert r.answer is False
     assert not r.ok and "Not in the list: db A 192.0.2.11" in r.output and "SOA" not in r.output
     assert "Line 1" in _run(ready, "compare_zone", **here, records="web A").message
     assert dns.orders == []
+
+
+def test_whether_a_zone_is_there(ready: TestClient, dns: Dns) -> None:
+    dns.zones["later.lan"] = {}  # not read before
+    dns.kinds["later.lan"] = "Forwarder"
+    dns.unreadable = "example.lan"  # but it is there
+    for name in ("later.lan", "Example.lan.", "2.0.192.in-addr.arpa"):
+        r = _run(ready, "check_zone", domain=name)
+        assert r.ok and r.answer is True and r.output == "present", name
+    assert "later.lan (Forwarder)" in _run(ready, "check_zone", domain="later.lan").message
+    r = _run(ready, "check_zone", domain="nope.lan")
+    assert not r.ok and r.answer is False and r.output == "missing"
+    r = _run(ready, "check_zone", domain="nope.lan", must=False)
+    assert r.ok and r.answer is False
+    del dns.zones["later.lan"]  # it asks the server, not what was read before
+    assert _run(ready, "check_zone", domain="later.lan").answer is False
+    dns.error = ConnectionError("no route")
+    r = _run(ready, "check_zone", domain="example.lan", must=False)
+    assert not r.ok and r.answer is None and dns.orders == []
+
+
+def test_the_example_is_a_list() -> None:
+    lines = msft_dns._EXAMPLE
+    assert compare.text(compare.listed("example.lan", lines)).splitlines() == sorted(
+        lines.splitlines()
+    )
 
 
 def test_no_answer_is_not_the_same_as_missing(ready: TestClient, dns: Dns) -> None:
@@ -952,7 +983,7 @@ def test_no_answer_is_not_the_same_as_missing(ready: TestClient, dns: Dns) -> No
     assert not r.ok and "no zone nope.lan" in r.message
     dns.unreadable = "example.lan"
     r = _run(ready, "check_entry", domain="example.lan", **given)
-    assert not r.ok and "could not be read" in r.message and not r.output
+    assert not r.ok and "could not be read" in r.message and not r.output and r.answer is None
     dns.error = ConnectionError("no route")
     assert not _run(ready, "read_zone", domain="example.lan").ok
 

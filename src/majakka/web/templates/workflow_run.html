@@ -24,7 +24,9 @@
         {% if v.type in ('host', 'select') %}
         <select id="f-{{ v.name }}" name="{{ name }}"{% if v.required %} required{% endif %}><option value=""></option>
           {% if v.type == 'host' %}{% for h in hosts %}<option value="{{ h.id }}"{% if h.id == value %} selected{% endif %}>{{ h.name }}</option>{% endfor %}
+          {% elif v.source %}{% for c in lists[v.source] %}<option value="{{ c.value }}"{% if c.value == value %} selected{% endif %}>{{ c.value }}{% if c.label %} ({{ c.label }}){% endif %}</option>{% endfor %}
           {% else %}{% for c in v.choices %}<option{% if c == value %} selected{% endif %}>{{ c }}</option>{% endfor %}{% endif %}</select>
+        {% if v.source and not lists[v.source] %}<p class="help">The list of the plugin is empty, or not available now.</p>{% endif %}
         {% else %}
         <input id="f-{{ v.name }}" type="{{ 'number' if v.type == 'number' else 'text' }}" name="{{ name }}" value="{{ value if value is not none else '' }}"{% if v.required %} required{% endif %} autocomplete="off" spellcheck="false"{% if suggests[v.name] %} data-suggest="{{ suggests[v.name] | tojson | forceescape }}"{% endif %}>
         {% endif %}</div>

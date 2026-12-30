@@ -2,14 +2,15 @@
 
 Values refer to others as ``{{name}}``: a variable of the workflow, ``{{name.address}}`` of one that
 is a host, or ``{{this_host.name}}`` for the host that the action runs on. Conditions can also ask
-what came of an earlier step, as ``steps.s1.status``. Values are filled in once and never read
-again as references, so what a user enters for a variable is only ever text.
+what came of an earlier step, as ``steps.s1.status``, or have a plugin look something up. Values are
+filled in once and never read again as references, so what a user enters for a variable is only ever
+text.
 """
 
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Annotated, Any, Literal
@@ -74,6 +75,8 @@ class VariableSpec(BaseModel):
     choices: list[Annotated[str, Field(min_length=1, max_length=200)]] = Field(
         default_factory=list, max_length=100
     )
+    # Instead of choices: a list of a plugin, "<plugin id>.<list id>". See variable_lists.py.
+    source: str = Field(default="", pattern=r"^([a-z][a-z0-9_]{1,63}\.[a-z][a-z0-9_]{0,31})?$")
     # True: each run asks for it, with ``value`` filled in. False: it is always ``value``.
     ask: bool = False
     required: bool = True
@@ -87,7 +90,9 @@ class VariableSpec(BaseModel):
     def _consistent(self) -> VariableSpec:
         if self.name in RESERVED:
             raise ValueError(f"{self.name} is a name that Majakka uses itself")
-        if (self.type is VariableType.SELECT) != bool(self.choices):
+        if self.source and self.choices:
+            raise ValueError(f"{self.name}: a list of a plugin has choices of its own")
+        if (self.type is VariableType.SELECT) != bool(self.choices or self.source):
             raise ValueError(f"{self.name}: a list needs choices, and only a list has them")
         return self
 
@@ -109,6 +114,10 @@ class VariableSpec(BaseModel):
             value = value.replace("\r\n", "\n").strip()
         if value is None or value == "":
             return False if self.type is VariableType.BOOL else None
+        if self.source and not self.choices:
+            raise ValueError("the list of the plugin is empty, or not available now")
+        if self.source and value not in self.choices:
+            raise ValueError(f"{str(value)[:64]} is not in the list of the plugin")
         as_field = InputField(
             name=self.name,
             label=self.title,
@@ -163,6 +172,31 @@ class Comparison(BaseModel):
     right: str = Field(default="", max_length=1000)  # can have references, in braces
 
 
+class CheckCondition(BaseModel):
+    """Runs an action with ActionSpec.answers when the condition is looked at. It holds if the
+    answer is yes, on each of its hosts if it has any."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["check"]
+    plugin: str = Field(max_length=64)  # its id
+    action: str = Field(max_length=32)  # ActionSpec.short_name
+    hosts: Annotated[list[str], Field(max_length=1000)] = Field(default_factory=list)
+    inputs: dict[str, str | int | bool | None] = Field(default_factory=dict)
+
+    def as_step(self) -> StepSpec:
+        return StepSpec(
+            plugin=self.plugin, action=self.action, hosts=self.hosts, inputs=self.inputs
+        )
+
+
+def _condition_kind(c: Any) -> str:
+    """Those from before there were checks can have none."""
+    if isinstance(c, dict):
+        return str(c.get("kind") or ("group" if "conditions" in c else "compare"))
+    return str(getattr(c, "kind", ""))
+
+
 class ConditionGroup(BaseModel):
     """all: AND. any: OR. none: NOT, true if none of them is."""
 
@@ -170,7 +204,15 @@ class ConditionGroup(BaseModel):
 
     kind: Literal["group"] = "group"
     match: Literal["all", "any", "none"] = "all"
-    conditions: list[Comparison | ConditionGroup] = Field(min_length=1, max_length=20)
+    conditions: list[AnyCondition] = Field(min_length=1, max_length=20)
+
+
+AnyCondition = Annotated[
+    Annotated[Comparison, Tag("compare")]
+    | Annotated[CheckCondition, Tag("check")]
+    | Annotated[ConditionGroup, Tag("group")],
+    Discriminator(_condition_kind),
+]
 
 
 # ------------------------------------------------------------------ steps
@@ -374,12 +416,24 @@ def _depth(group: ConditionGroup) -> int:
     return 1 + max(inner, default=0)
 
 
-def comparisons(group: ConditionGroup) -> Iterator[Comparison]:
+def conditions(group: ConditionGroup) -> Iterator[Comparison | CheckCondition]:
+    """All of them, also those in groups."""
     for c in group.conditions:
         if isinstance(c, ConditionGroup):
-            yield from comparisons(c)
+            yield from conditions(c)
         else:
             yield c
+
+
+def comparisons(group: ConditionGroup) -> list[Comparison]:
+    return [c for c in conditions(group) if isinstance(c, Comparison)]
+
+
+def calls(step: Any) -> list[StepSpec]:
+    """The actions of plugins that a step runs: its own, or those of its conditions."""
+    if isinstance(step, IfStep):
+        return [c.as_step() for c in conditions(step.condition) if isinstance(c, CheckCondition)]
+    return [step] if isinstance(step, StepSpec) else []
 
 
 # ------------------------------------------------------------------ references
@@ -492,13 +546,19 @@ class Scope:
         return found
 
     # -------------------------------------------------------------- conditions
-    def holds(self, group: ConditionGroup) -> bool:
-        """Raises ValueError for the user if something cannot be compared."""
-        found = (
-            self.holds(c) if isinstance(c, ConditionGroup) else self._compare(c)
-            for c in group.conditions
-        )
-        return all(found) if group.match == "all" else any(found) == (group.match == "any")
+    async def holds(
+        self, group: ConditionGroup, check: Callable[[CheckCondition], Awaitable[bool]]
+    ) -> bool:
+        """From the first to the last, until it is certain. ``check`` runs the action of one. Raises
+        ValueError for the user if something cannot be compared or found out."""
+        for c in group.conditions:
+            if isinstance(c, ConditionGroup):
+                found = await self.holds(c, check)
+            else:
+                found = await check(c) if isinstance(c, CheckCondition) else self._compare(c)
+            if found != (group.match == "all"):
+                return group.match == "any"
+        return group.match != "any"
 
     def _compare(self, c: Comparison) -> bool:
         left = self.get(c.left)
@@ -529,8 +589,11 @@ def _number(value: Value, name: str) -> int:
         raise ValueError(f"Cannot compare {name}: {said or 'nothing'} is not a number.") from None
 
 
-def describe(group: ConditionGroup, numbers: Mapping[str, int]) -> str:
-    """A condition in words, such as "domain is example.lan and step 1 status is failed"."""
+def describe(
+    group: ConditionGroup, numbers: Mapping[str, int], check: Callable[[CheckCondition], str]
+) -> str:
+    """A condition in words, such as "domain is example.lan and status of step 1 is failed".
+    ``check``: the words for one."""
 
     def left(ref: str) -> str:
         if not ref.startswith("steps."):
@@ -538,9 +601,11 @@ def describe(group: ConditionGroup, numbers: Mapping[str, int]) -> str:
         step, _, what = ref.removeprefix("steps.").partition(".")
         return f"{what} of step {numbers.get(step, '?')}"
 
-    def one(c: Comparison | ConditionGroup) -> str:
+    def one(c: Comparison | CheckCondition | ConditionGroup) -> str:
         if isinstance(c, ConditionGroup):
-            return f"({describe(c, numbers)})"
+            return f"({describe(c, numbers, check)})"
+        if isinstance(c, CheckCondition):
+            return check(c)
         return f"{left(c.left)} {OPS[c.op]}{'' if c.op in _ALONE else f' {c.right}'}"
 
     joined = (" and " if group.match == "all" else " or ").join(map(one, group.conditions))
@@ -550,7 +615,8 @@ def describe(group: ConditionGroup, numbers: Mapping[str, int]) -> str:
 def run_values(
     workflow: Workflow, given: Mapping[str, Any], host: Callable[[str], Host | None]
 ) -> dict[str, Value]:
-    """The variables of one run. Raises WorkflowError."""
+    """The variables of one run. Raises WorkflowError. The workflow has its variables filled, see
+    variable_lists.py."""
     errors = []
     asked = {v.name for v in workflow.asks}
     errors += [f"This workflow does not ask for {n[:40]}." for n in given if n not in asked]

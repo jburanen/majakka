@@ -208,14 +208,16 @@
     const SEEN = "majakka_toast_seen"; // per tab: newest transient toast shown
     const seen = () => Number(sessionStorage.getItem(SEEN) ?? 0);
 
-    // The bell in the title bar has a dot while there are toasts that the user did not dismiss.
-    let notices = 0;
-    const showNotices = (n) => {
-      notices = n;
+    // The bell in the title bar has a dot while there are warnings or errors that the user did not dismiss.
+    let notices = 0; // all, also those without a dot
+    let alerts = 0;
+    const showNotices = (count, n) => {
+      notices = count;
+      alerts = n;
       const bell = document.getElementById("bell");
       if (!bell) return;
       bell.querySelector(".bell-dot").hidden = !n;
-      bell.setAttribute("aria-label", n ? `Notifications, ${n} not dismissed` : "Notifications");
+      bell.setAttribute("aria-label", n ? `Notifications, ${n} ${n === 1 ? "warning or error" : "warnings or errors"}` : "Notifications");
     };
     // If this fails, they are back in the notifications, and a persistent toast with the next poll.
     const dismiss = (address, fields = {}) => {
@@ -233,12 +235,13 @@
       const items = all ? [...drawer.querySelectorAll("[data-notice]")] : [button.closest("[data-notice]")];
       const [{ dataset: { notice: newest } }] = items;
       const next = all ? null : items[0].nextElementSibling ?? items[0].previousElementSibling;
+      const gone = items.filter((item) => item.matches(".toast-warning, .toast-error")).length;
       for (const item of items) {
         toasts.querySelector(`[data-id="${item.dataset.notice}"], [data-flash="${item.dataset.notice}"]`)?.remove();
         item.remove();
       }
       (next?.querySelector("[data-dismiss]") ?? drawer).focus();
-      showNotices(Math.max(0, notices - items.length));
+      showNotices(Math.max(0, notices - items.length), Math.max(0, alerts - gone));
       if (all) dismiss("/notifications/dismiss", { until: newest });
       else dismiss(`/toasts/${newest}/dismiss`);
     });
@@ -360,7 +363,7 @@
           const found = await response.json();
           const count = Number(response.headers.get("X-Majakka-Notices") ?? 0);
           const other = count !== notices || found.some((t) => !toasts.querySelector(`[data-id="${t.id}"]`));
-          showNotices(count);
+          showNotices(count, Number(response.headers.get("X-Majakka-Alerts") ?? 0));
           if (other) document.dispatchEvent(new CustomEvent("majakka:notices"));
           found.forEach(toast);
           // Dismissed in another tab.
@@ -1199,10 +1202,10 @@
     fit();
   }
 
-  // A row can be hidden by a tag and by the search box: it shows if neither hides it.
+  // A row can be hidden by a tag, the search box and the buttons of plugins: it shows if none hides it.
   const hideRow = (row, why, on) => {
     row.toggleAttribute(`data-hidden-by-${why}`, on);
-    row.hidden = row.matches("[data-hidden-by-tag], [data-hidden-by-search]");
+    row.hidden = row.matches("[data-hidden-by-tag], [data-hidden-by-search], [data-hidden-by-source]");
   };
   const tellNoRows = (card) => {
     const note = card?.querySelector("[data-no-rows]");
@@ -1258,19 +1261,37 @@
     });
   }
 
-  // [data-search-rows]: a search box for the table in the same card. A row has to have every word.
+  // [data-search-rows]: a search box for the table in the same card. A row has to have every word,
+  // in what it shows or in its data-words.
   for (const box of document.querySelectorAll("[data-search-rows]")) {
     const card = box.closest(".card");
     const search = () => {
       const words = box.value.toLowerCase().split(/\s+/).filter(Boolean);
       for (const row of card.querySelectorAll("tbody > tr")) {
-        const text = row.textContent.toLowerCase();
+        const text = `${row.textContent} ${row.dataset.words ?? ""}`.toLowerCase();
         hideRow(row, "search", !words.every((w) => text.includes(w)));
       }
       tellNoRows(card);
     };
     box.addEventListener("input", search);
     search(); // the browser may have kept what was there before a reload
+  }
+
+  // [data-source-rows]: a button for each plugin, which shows only the rows with it in their
+  // data-sources. With more than one on, those of any of them, as when a dashboard is edited.
+  for (const group of document.querySelectorAll("[data-source-rows]")) {
+    const card = group.closest(".card");
+    group.addEventListener("click", (e) => {
+      const button = e.target.closest("button");
+      if (!button) return;
+      button.setAttribute("aria-pressed", String(button.getAttribute("aria-pressed") !== "true"));
+      const chosen = [...group.querySelectorAll("[aria-pressed=true]")].map((b) => b.value);
+      for (const row of card.querySelectorAll("tbody > tr")) {
+        const has = (row.dataset.sources ?? "").split(" ");
+        hideRow(row, "source", chosen.length > 0 && !chosen.some((c) => has.includes(c)));
+      }
+      tellNoRows(card);
+    });
   }
 
   // <div data-picks>: buttons to tick, with All first. All takes the others off, any other takes

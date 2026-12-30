@@ -3,7 +3,8 @@
 A transient toast fades after a few seconds. A persistent one stays, on every
 page, until each user dismisses it. Those about a change, or about something that
 is needed, stay in the notifications, behind the bell in the title bar, until
-then. They are kept in memory only: anything that
+then. One that only says that something worked goes when the session ends that it
+came in. They are kept in memory only: anything that
 must survive a restart belongs in the audit log or a notification.
 """
 
@@ -21,6 +22,12 @@ from majakka.core.models import ToastLevel
 PER_SOURCE = 20  # so one noisy plugin cannot push out another's messages
 TRANSIENT_SECONDS = 60  # how long a browser that was away can still pick one up
 MAX_LENGTH = 500
+ALERTS = (ToastLevel.WARNING, ToastLevel.ERROR)  # the bell has a dot for these only
+
+
+def now_id() -> int:
+    """An id for now: toasts with a lower one came before."""
+    return time.time_ns() // 1000  # microseconds: fits a JavaScript number
 
 
 @dataclass
@@ -60,8 +67,7 @@ class ToastService:
         job_id: str | None = None,
         notice: bool = True,
     ) -> Toast:
-        # Microseconds: fits a JavaScript number.
-        self._last_id = max(self._last_id + 1, time.time_ns() // 1000)
+        self._last_id = max(self._last_id + 1, now_id())
         text = message if len(message) <= MAX_LENGTH else f"{message[: MAX_LENGTH - 1]}…"
         toast = Toast(
             self._last_id, source, text, ToastLevel(level), persistent, owner, job_id, notice
@@ -81,16 +87,21 @@ class ToastService:
 
     def pending(self, principal: Principal, after: int) -> list[Toast]:
         """Persistent toasts not dismissed yet, and transient ones newer than ``after``."""
-        oldest = max(after, time.time_ns() // 1000 - TRANSIENT_SECONDS * 1_000_000 - 1)
+        oldest = max(after, now_id() - TRANSIENT_SECONDS * 1_000_000 - 1)
         return [
             t
             for t in self._visible(principal)
             if principal.key not in t.dismissed and (t.persistent or t.id > oldest)
         ]
 
-    def kept(self, principal: Principal) -> list[Toast]:
-        """For the notifications: all that the user did not dismiss, newest first."""
-        return [t for t in reversed(self._undismissed(principal)) if t.notice]
+    def kept(self, principal: Principal, since: int = 0) -> list[Toast]:
+        """For the notifications: all that the user did not dismiss, newest first. ``since``: when
+        the session began (now_id). What only says that something worked is gone after that."""
+        return [
+            t
+            for t in reversed(self._undismissed(principal))
+            if t.notice and (t.persistent or t.level is not ToastLevel.SUCCESS or t.id >= since)
+        ]
 
     def _undismissed(self, principal: Principal) -> list[Toast]:
         return [t for t in self._visible(principal) if principal.key not in t.dismissed]

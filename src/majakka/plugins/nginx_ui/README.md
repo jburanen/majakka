@@ -156,7 +156,8 @@ first: that would open the sites.
 
 ## Actions
 
-They run as jobs. All but the last can be steps in workflows, where the fields suggest the sites and rules.
+They run as jobs. All but the last can be steps in workflows, where the fields suggest the sites and rules. A variable of a workflow can also
+be one of the rules: choose the kind **One of a list**, and then the list **Nginx UI: Rules**.
 
 | Action | What it does |
 |---|---|

@@ -24,6 +24,7 @@ from majakka.core.jobs import job_title
 from majakka.core.links import link_runs
 from majakka.core.location import read_location
 from majakka.core.system import NUMBER_FORMATS, NumberFormat, TimeFormat
+from majakka.core.toasts import ALERTS
 from majakka.web.categories import Place, by_category, opened, place
 from majakka.web.nav import (
     back_to,
@@ -33,7 +34,7 @@ from majakka.web.nav import (
     settings_section,
     source_site,
 )
-from majakka.web.security import csrf_token, current_principal, flash_toasts, pop_flashes
+from majakka.web.security import csrf_token, current_principal, flash_toasts, notices, pop_flashes
 from majakka.web.tables import table_columns
 from majakka.web.tree import tree
 
@@ -204,7 +205,9 @@ async def render(
             "nav_collapsed": request.cookies.get(NAV_COOKIE) == "collapsed",
             "flashes": pop_flashes(request),  # signed out: in the page
             "toasts": toasts,
-            "notices": len(rt.toasts.kept(principal)) if principal else 0,
+            "alerts": sum(t.level in ALERTS for t in notices(request, principal))
+            if principal
+            else 0,
             "csrf": csrf_token(request),
             "show_idp_nudge": show_idp_nudge,
             "setup_complete": rt.auth.setup_complete,

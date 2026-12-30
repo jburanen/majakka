@@ -636,6 +636,21 @@ def test_addresses() -> None:
 
 
 # ------------------------------------------------------------------ with Nginx UI
+def test_rules_are_a_list_for_workflows(client: TestClient, web: FakeNginxUi) -> None:
+    variable = {"name": "access", "type": "select", "source": "nginx_ui.rules"}
+    steps = [{"plugin": "nginx_ui", "action": "protect"}]
+    steps[0] |= {"inputs": {"sites": "shop", "rule": "{{access}}"}}  # type: ignore[dict-item]
+
+    def save(value: str) -> str:
+        given = {"name": value, "steps": steps, "variables": [variable | {"value": value}]}
+        return str(client.post("/api/workflows", json=given).text)
+
+    assert "not available now" in save("internal-or-auth")  # not read yet
+    assert _run(client, "list").ok
+    assert "is not in the list" in save("nope")
+    assert '"source":"nginx_ui.rules"' in save("internal-or-auth")
+
+
 def test_reads_sites_of_all_servers(client: TestClient, web: FakeNginxUi) -> None:
     assert "were not read yet" in _panel(client, "sites")
     result = _run(client, "list")

@@ -900,6 +900,9 @@ class ActionResult(_Strict):
     # For run_action(): it restarted the host. The job then shows what else that stopped, see
     # linked.py (since API 8.4).
     restarted: bool = False
+    # For run_action() of an action with ActionSpec.answers: yes or no, whatever ``ok`` is. None: it
+    # could not find out, which is not the same as no (since plugin API 9.8).
+    answer: bool | None = None
 
     @model_validator(mode="after")
     def _stays_here(self) -> ActionResult:

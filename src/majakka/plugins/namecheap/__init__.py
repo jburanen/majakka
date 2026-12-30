@@ -76,6 +76,13 @@ SHOW_TIME = 6  # seconds that a drawer waits for the records of a domain
 JUST = 5  # seconds in which a job that a button started should have begun
 MAX_SELECTED = 500  # records removed at once
 
+# As a placeholder: one of each usual type.
+_EXAMPLE = """\
+@ A 192.0.2.10
+www CNAME example.com
+@ TXT v=spf1 include:_spf.example.com ~all
+@ MX 10 mail.example.com
+@ CAA 0 issue letsencrypt.org"""
 _DOMAIN = InputField(
     name="domain",
     label="Domain",
@@ -174,7 +181,7 @@ class NamecheapPlugin(Plugin):
         short_name="namecheap",
         long_name="Namecheap DNS",
         icon=_ICON,
-        version="0.3.0",
+        version="0.3.1",
         author="Majakka contributors",
         capabilities=[Capability.DNS],
         homepage="https://www.namecheap.com",
@@ -183,7 +190,7 @@ class NamecheapPlugin(Plugin):
         "Namecheap account, over the Namecheap API, with a setup that walks you through the "
         "credentials.",
         tier=PluginTier.CORE,
-        api_version="9.7",
+        api_version="9.8",
         sidebar=True,
         settings=[
             InputField(
@@ -239,9 +246,11 @@ class NamecheapPlugin(Plugin):
             _action(
                 "check_record",
                 "Check that a public DNS record is there",
-                "Look for a record at Namecheap. The output is present or missing, for conditions.",
+                "Look for a record at Namecheap. It can also be a condition of If.",
                 workflow=True,
                 reads_only=True,
+                answers="a public DNS record is there",
+                fails_with="must",
                 inputs=[
                     *(_DOMAIN, _TYPE, _NAME),
                     _VALUE.model_copy(
@@ -264,9 +273,11 @@ class NamecheapPlugin(Plugin):
                 "compare_records",
                 "Compare public DNS records with a list",
                 "Look whether a domain at Namecheap has the records of a list. The output is same, "
-                "or what is different.",
+                "or what is different. It can also be a condition of If.",
                 workflow=True,
                 reads_only=True,
+                answers="public DNS records are as in a list",
+                fails_with="must",
                 inputs=[
                     _DOMAIN,
                     InputField(
@@ -275,8 +286,9 @@ class NamecheapPlugin(Plugin):
                         required=True,
                         lines=8,
                         max_length=20_000,
-                        placeholder="www A 192.0.2.10",
-                        help="One on each line: its name, type and value. The TTL does not count.",
+                        placeholder=_EXAMPLE,
+                        help="One on each line: its name, type and value. @ is the domain itself. "
+                        "The TTL does not count.",
                     ),
                     InputField(
                         name="exact",
@@ -949,17 +961,22 @@ class NamecheapPlugin(Plugin):
             if there := compare.matching(found, domain, name, type_, value):
                 values = ", ".join(r[2] for r in there)
                 message = f"There is {name} {type_} {values}."
-                return ActionResult(message=message, output=compare.PRESENT)
+                return ActionResult(message=message, output=compare.PRESENT, answer=True)
             others = compare.matching(found, domain, name, type_, "")
             now = f" It has {', '.join(r[2] for r in others)}." if others else ""
             message = f"{domain} has no record {f'{name} {type_} {value}'.strip()}.{now}"
-            return ActionResult(ok=not fails, message=message, output=compare.MISSING)
+            return ActionResult(ok=not fails, message=message, output=compare.MISSING, answer=False)
         lines = compare.differences(found, wanted, inputs.get("exact") is True)
         if not lines:
-            return ActionResult(message=f"{domain} is as in the list.", output=compare.SAME)
+            return ActionResult(
+                message=f"{domain} is as in the list.", output=compare.SAME, answer=True
+            )
         number = pages.count(len(lines), "difference", "differences")
         return ActionResult(
-            ok=not fails, message=f"{domain}: {number}. {lines[0]}", output="\n".join(lines)
+            ok=not fails,
+            message=f"{domain}: {number}. {lines[0]}",
+            output="\n".join(lines),
+            answer=False,
         )
 
     async def _change(

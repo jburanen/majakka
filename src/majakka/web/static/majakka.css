@@ -248,6 +248,10 @@ a.symbol:hover .icon { opacity: .75; }
 .status.failed .icon, .status.critical .icon { color: var(--error); }
 .plugin-icons, .plugin-name { display: inline-flex; align-items: center; gap: .5rem; }
 .plugin-icons a, .plugin-icons span { display: inline-flex; }
+div.plugin-icons { display: flex; flex-wrap: wrap; }
+.plugin-hosts { display: flex; align-items: flex-start; gap: .5rem; }
+.plugin-hosts > :first-child { display: inline-flex; flex: none; padding: .15rem 0; }
+.plugin-hosts + .plugin-icons { margin-top: .25rem; }
 /* Status columns, see .fixed too. */
 .mark { text-align: center; }
 .mark a { display: inline-block; padding: 0 .5rem; text-decoration: none; }
@@ -713,6 +717,25 @@ pre.code { margin: 0; padding: .6rem .75rem; overflow: auto; background: var(--b
 .diagram .arrow { fill: var(--muted); }
 .node { display: flex; align-items: center; justify-content: center; gap: .35rem; height: 36px; padding: 0 .5rem;
   background: var(--bg); border: 1px solid var(--line); border-radius: 6px; font-size: .85rem; }
+.flow { overflow-x: auto; }
+.flow-cell { display: flex; align-items: center; gap: .5rem; }
+:is(th, td).narrow { width: 1px; padding-right: 1.5rem; white-space: nowrap; } /* as narrow as its contents: a table does not take min-content */
+/* The hosts of a plugin are on one line. Only very many go on below it. */
+td.narrow .plugin-hosts > span:last-child { width: max-content; max-width: 32rem; white-space: normal; }
+/* Two columns that share what the others leave, evenly: what is in them does not count for their width. */
+:is(th, td).half { width: 50%; min-width: 11rem; }
+td.half > div { container-type: inline-size; overflow-wrap: break-word; }
+/* The button to open the steps has their number where there is no room to draw them. */
+.flow-cell > .flow ~ .button .count { display: none; }
+@container (max-width: 365px) { /* the widest drawing (INLINE_W) and the button */
+  .flow-cell > .flow { display: none; }
+  .flow-cell > .flow ~ .button .count { display: inline; }
+}
+.flow svg { display: block; }
+.flow .edge { fill: none; stroke: var(--muted); stroke-width: 1.5; }
+.flow .arrow { fill: var(--muted); }
+.flow .otherwise .edge { stroke-dasharray: 4 3; }
+.flow .node { height: 100%; font-size: .75rem; line-height: 16px; text-align: center; }
 .node > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* ---- settings: a menu of sections, and one section next to it ---- */
@@ -780,65 +803,100 @@ table.choices tr.source th { text-align: left; padding-top: .75rem; }
 .pick-list { max-height: 11rem; overflow-y: auto; padding: .25rem .5rem; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; }
 .compact .pick-list label { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 .5rem; margin: 0; padding: .2rem 0; }
 .pick-list .claimed small { color: var(--ok); }
-:is(fieldset, .drawer-cols details.group) .pick-list label { flex-wrap: wrap; align-items: baseline; gap: 0 .5rem; margin: 0; padding: .2rem 0; }
-.builder-filter { display: grid; grid-template-columns: 1fr 1fr; gap: .5rem; margin: .5rem 0; }
-.action-list, .step-list { margin: 0; padding: 0; list-style: none; }
-.action-list { max-height: 55vh; overflow-y: auto; }
-.action, .step { margin: 0 0 .5rem; padding: .5rem .7rem; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; }
-.action { display: flex; align-items: center; justify-content: space-between; gap: .75rem; cursor: grab; }
-.action:hover { background: var(--hover); }
-.action code, .step-head code { color: var(--muted); }
-.action button, .step-head button { flex: none; padding: .15rem .6rem; }
-.step-list { min-height: 2.75rem; }
-#steps { counter-reset: step; min-height: 8rem; margin-top: .5rem; }
-.step-list.empty { display: grid; place-items: center; border: 1px dashed var(--line); border-radius: 6px; }
-.step-list.empty:not(:has(.drop-marker))::before { content: "Nothing"; color: var(--muted); }
+:is(fieldset, .builder-editor, .drawer-cols details.group) .pick-list label { flex-wrap: wrap; align-items: baseline; gap: 0 .5rem; margin: 0; padding: .2rem 0; }
+.step-list, .condition-list { margin: 0; padding: 0; list-style: none; }
+.step-list, .condition-list { min-height: 2.75rem; }
+#steps { min-height: 5rem; margin: .5rem 0 .75rem; }
+:is(.step-list, .condition-list).empty { display: grid; place-items: center; border: 1px dashed var(--line); border-radius: 6px; }
+:is(.step-list, .condition-list).empty:not(:has(.drop-marker))::before { content: "Nothing"; color: var(--muted); }
+.condition-list.empty:not(:has(.drop-marker))::before { content: "No conditions yet"; }
 #steps.empty:not(:has(.drop-marker))::before { content: "No steps yet"; }
-/* Numbered as they are read, also those in branches: core counts them the same way. */
-.step { counter-increment: step; }
+/* A step or a condition: a row, and for a block a frame below it with what is in it. */
+.item { position: relative; margin: 0 0 .5rem; }
 /* The way from one step to the next. */
-.step-list > .step { position: relative; }
 .step-list > .step:not(:last-child) { margin-bottom: 1.4rem; }
 .step-list > .step:not(:last-child)::after { content: ""; position: absolute; top: 100%; left: 1.25rem; height: 1.4rem; border-left: 2px solid var(--line); }
-.step-head { display: flex; align-items: center; gap: .4rem; cursor: grab; }
-.step-title { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.step-title::before { content: counter(step) ". "; color: var(--muted); }
-.step .fields { margin-top: .35rem; }
-.step-if { border-color: var(--info); }
-.branch { margin: .6rem 0 0; padding: .4rem 0 0 .75rem; border-left: 3px solid var(--ok); }
-.branch.otherwise { border-left-color: var(--caution); }
-.branch > .branch-name { display: block; margin-bottom: .35rem; color: var(--muted); font-size: .85rem; }
-.condition-group { margin: .4rem 0; padding: .5rem .6rem; border: 1px solid var(--line); border-radius: 6px; }
-.condition-group > .condition-head, .condition, .builder-add { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; }
-.condition { margin: .4rem 0; }
-.drawer-cols .condition > :is(select, .field) { flex: 1 1 9rem; width: auto; min-width: 0; margin: 0; }
-.drawer-cols .condition-head > select { flex: 0 1 auto; width: auto; }
-:is(.condition, .condition-group, .trigger, .var) button { flex: none; padding: .15rem .6rem; }
-.condition-head button:first-of-type { margin-left: auto; }
-.builder .field { position: relative; }
+.item-row { display: flex; align-items: center; gap: .6rem; min-height: 3rem; padding: .4rem .4rem .4rem .7rem; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; cursor: pointer; }
+.item-row:hover { background: var(--hover); }
+.item.selected > .item-row { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.item-sign { position: relative; display: grid; flex: none; place-items: center; width: 1.5rem; height: 1.5rem; color: var(--muted); }
+/* The sign of a block is in a diamond. */
+.item-sign.gate { width: 2rem; height: 2rem; }
+.item-sign.gate::before { content: ""; position: absolute; inset: .28rem; border: 1px solid var(--muted); border-radius: 4px; rotate: 45deg; }
+.item-sign.gate .icon { width: .95rem; height: .95rem; }
+.item-text { flex: 1; min-width: 0; }
+.item-text > small { display: block; }
+.item-text > small:empty { display: none; }
+.item-line { display: flex; flex-wrap: wrap; align-items: center; gap: .2rem .5rem; overflow-wrap: anywhere; }
+.item-line code { color: var(--muted); }
+.item-title { min-width: 0; font-weight: 600; }
+.item-about { overflow: hidden; color: var(--muted); text-overflow: ellipsis; white-space: nowrap; }
+.item-chips { display: contents; }
+/* The plugins that are used in a block. */
+.item-uses { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .5rem; max-width: 40%; color: var(--muted); line-height: 0; }
+.item-uses:empty { display: none; }
+.item-grip { flex: none; color: var(--muted); line-height: 0; cursor: grab; }
+.block-body { margin: 0 0 0 .75rem; padding: .6rem 0 .75rem .9rem; border: solid var(--line); border-width: 0 0 2px 2px; border-bottom-left-radius: 8px; }
+.folded > .block-body { display: none; }
+.block-label { margin: 0 0 .35rem; color: var(--muted); font-size: .85rem; font-weight: 600; }
+.branch { margin-top: .9rem; }
+.builder button.add-item { padding: .3rem .8rem; }
+:is(.step-list, .condition-list) + .add-item { margin-top: .5rem; }
+.item-menu { position: fixed; inset: auto; width: 11rem; margin: 0; padding: .3rem; background: var(--panel); color: var(--fg); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 .25rem 1rem var(--shadow); }
+.item-menu button { display: flex; box-sizing: border-box; width: 100%; padding: .4rem .6rem; background: none; color: var(--fg); }
+.item-menu button:is(:hover, :focus-visible):enabled { background: var(--hover-fill); filter: none; }
+.item-menu button.delete { color: var(--error); }
+/* The dialog to add one: hosts or plugins on the left, and what they offer on the right. */
+.add-dialog { width: min(56rem, 94vw); height: min(44rem, 90dvh); margin: auto; color: var(--fg); }
+.add-dialog[open] { display: flex; flex-direction: column; gap: .75rem; }
+.add-dialog::backdrop { background: var(--shadow); }
+.add-item-head { display: flex; align-items: center; justify-content: space-between; }
+.add-item-head h2 { margin: 0; }
+.add-dialog > .segmented { display: flex; }
+.add-dialog > .segmented button { flex: 1; }
+.add-dialog > .segmented button[aria-pressed=true] { background: var(--accent); color: var(--on-accent); }
+.add-item-cols { display: flex; flex: 1; gap: 1rem; min-height: 0; }
+.add-item-side { flex: 0 0 34%; overflow-y: auto; }
+.add-item-side button { display: block; width: 100%; margin: 0 0 .15rem; padding: .45rem .7rem; background: none; color: var(--fg); text-align: left; overflow-wrap: anywhere; }
+.add-item-side button.chip { width: auto; border-radius: 999px; color: var(--accent); }
+.add-item-side button:hover:enabled { background: var(--hover-fill); filter: none; }
+.add-item-side button[aria-pressed=true] { background: var(--hover); box-shadow: inset 3px 0 var(--accent); }
+.add-item-found { flex: 1; min-width: 0; padding: 0 .25rem; overflow-y: auto; }
+.add-item-cols h3 { margin: .75rem 0 .4rem; font-size: .9rem; }
+.add-item-cols h3:first-child { margin-top: .1rem; }
+.add-entry { display: flex; align-items: center; gap: .8rem; width: 100%; margin: 0 0 .5rem; padding: .6rem .8rem; background: none; border: 1px solid var(--line); color: var(--fg); text-align: left; }
+.add-entry:hover:enabled { background: var(--hover-fill); filter: none; }
+.add-entry > .icon { color: var(--muted); }
+.add-entry > .add-entry-plus { color: var(--accent); }
+.add-entry-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.add-entry-text small { display: block; color: var(--muted); }
+.add-entry code { color: var(--muted); }
+@media (max-width: 40rem) {
+  .add-item-cols { flex-direction: column; }
+  .add-item-side { flex: 0 1 auto; max-height: 30%; }
+}
+.builder-add { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; }
+:is(.trigger, .var) button { flex: none; padding: .15rem .6rem; }
+:is(.builder, .page-drawer) .field { position: relative; }
 .field-head { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
 .field-head label { margin: 0; }
 /* Opens the variables that fit a field. */
-.drawer-cols button.use-var { padding: 0 .35rem; background: none; color: var(--muted); font: .8rem ui-monospace, monospace; }
+.drawer-cols button.use-var { flex: none; padding: 0 .35rem; white-space: nowrap; background: none; color: var(--muted); font: .8rem ui-monospace, monospace; }
 button.use-var:hover:enabled, button.use-var:focus-visible { background: var(--hover-fill); color: var(--fg); filter: none; }
 .bound { display: flex; align-items: center; gap: .4rem; margin-top: .25rem; }
 /* A variable: a chip to drag. */
 .chip { display: inline-flex; align-items: center; gap: .35rem; padding: .1rem .55rem; border: 1px solid var(--accent); border-radius: 999px; color: var(--accent); font: .85rem ui-monospace, monospace; overflow-wrap: anywhere; }
-.var .chip { cursor: grab; }
 .var, .trigger { margin: 0 0 .5rem; padding: .4rem .6rem; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; }
 .var > summary { cursor: pointer; }
 .var > summary small { color: var(--muted); }
 .trigger-head { display: flex; align-items: center; gap: .5rem; }
 .trigger-head > :first-child { flex: 1; }
-/* Where the variable that is being dragged can go. */
-.dragging-var .takes-var { outline: 2px dashed var(--accent); outline-offset: 2px; border-radius: 6px; }
-.dragging-var .takes-var.over { background: color-mix(in srgb, var(--accent) 18%, transparent); }
 .suggest-list { left: 0; right: auto; }
 .suggest-list small { text-align: right; }
 .card[data-depth] { margin-left: calc(var(--depth) * 1.5rem); }
 .drop-marker { align-self: start; width: 100%; height: 3px; margin: 0 0 .5rem; background: var(--accent); border-radius: 2px; }
 .filled:empty { display: none; }
-.step .filled { color: var(--accent); }
+.builder-editor .filled { color: var(--accent); }
 
 /* ---- shared pieces ---- */
 .warn { color: var(--warn); }
@@ -876,7 +934,7 @@ button.use-var:hover:enabled, button.use-var:focus-visible { background: var(--h
 .notices .toast { animation: none; }
 .notices:has(li) + .no-notices, #drawer:not(:has([data-notice])) [data-dismiss-all] { display: none; }
 body:has(#drawer.open [data-notices]) > .toasts { display: none; }
-/* Its dot: there are toasts that the user did not dismiss. */
+/* Its dot: there are warnings or errors that the user did not dismiss. */
 .bell { position: relative; }
 .bell-dot { position: absolute; top: .3rem; right: .3rem; width: .55rem; height: .55rem; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px var(--bg); }
 .bell-dot[hidden] { display: none; }
@@ -888,13 +946,16 @@ body:has(#drawer.open [data-notices]) > .toasts { display: none; }
 form .field { margin: .75rem 0; }
 label { display: block; margin-bottom: .25rem; }
 /* Not :is(): it would give "fieldset label" the weight of the other one, above that of .link-row. */
-.field.bool label, fieldset label, .drawer-cols details.group label { display: flex; gap: .5rem; align-items: center; }
+.field.bool label, fieldset label, .builder-editor .pick-list label, .drawer-cols details.group label { display: flex; gap: .5rem; align-items: center; }
 input[type=text], input[type=email], input[type=url], input[type=password], input[type=number], input[type=time], input[type=search],
 input:not([type]), select, textarea {
   width: 100%; padding: .45rem .6rem; background: var(--bg); color: var(--fg);
   border: 1px solid var(--line); border-radius: 6px; font: inherit;
 }
 textarea { font-family: ui-monospace, monospace; font-size: .9rem; }
+/* For a text, not for code or a list: it grows with what is in it. */
+textarea.text { min-height: 5rem; max-height: 50dvh; field-sizing: content; font: inherit; resize: vertical; }
+.lines { white-space: pre-line; } /* keeps the line breaks that someone entered */
 /* Design standard: a group of settings is a <fieldset> with only its title in the line around it,
    in the bright text colour. What the group is for is a <p class="help hint"> right after the
    <legend>, below the title and lined up with it, as are the settings. */
@@ -1203,6 +1264,12 @@ table.stored td.fit { width: 1%; white-space: nowrap; }
   background: var(--panel); border-left: 1px solid var(--line); box-shadow: 0 0 1.5rem var(--shadow); transform: translateX(100%);
   transition: transform .2s ease-in, visibility 0s .2s; }
 .drawer.open { visibility: visible; transform: none; transition: transform .2s ease-out; }
+/* A drawer that is part of its page: a <dialog>, which locks the page itself. */
+dialog.page-drawer { display: none; height: 100dvh; max-width: none; max-height: none; margin: 0; padding: 0; border-width: 0 0 0 1px; color: var(--fg); }
+dialog.page-drawer[open] { display: block; visibility: visible; transform: none; animation: drawer-in .2s ease-out; }
+.page-drawer::backdrop { background: var(--shadow); opacity: .55; }
+.page-drawer > form { display: flex; flex-direction: column; height: 100%; max-width: none; }
+@keyframes drawer-in { from { transform: translateX(100%); } }
 .drawer:focus-visible { outline: none; }
 .drawer.sizing { user-select: none; }
 .drawer-shade { position: fixed; inset: 0; z-index: 15; background: var(--shadow); opacity: 0; pointer-events: none; transition: opacity .2s; }
@@ -1215,7 +1282,7 @@ table.stored td.fit { width: 1%; white-space: nowrap; }
 .drawer-head > div { flex: 1; min-width: 0; }
 .drawer-head h2 { margin: 0; font-size: 1.2rem; overflow-wrap: anywhere; }
 .drawer-head h2 .name { color: var(--accent); }
-.drawer-head p { margin: 0; color: var(--muted); font-size: .85rem; overflow-wrap: anywhere; }
+.drawer-head p { margin: 0; white-space: pre-line; color: var(--muted); font-size: .85rem; overflow-wrap: anywhere; }
 .drawer-body { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 1rem 1.25rem; }
 .drawer-body form { max-width: none; }
 /* Until its contents are there. Not in the first moment: most are there at once, and it would flash. */
@@ -1242,22 +1309,26 @@ table.stored td.fit { width: 1%; white-space: nowrap; }
 .drawer-cols :is(fieldset, details.group):has(> [data-shown-for]):not(:has(> div:not([hidden]))) { display: none; }
 .drawer-cols .fields { display: block; }
 #drawer-content, .builder-page { container-type: inline-size; }
-/* The page of a workflow, the only form with a page of its own: what starts it and its steps are in the middle, between
-   the variables and the actions, which are dragged there and stay in sight next to a long list of steps. */
+/* The page of a workflow, the only form with a page of its own: its steps. While a step or condition
+   is selected, its fields are in a panel on the right, or at the bottom on a narrow page. */
 .builder-page { padding-bottom: 0; }
 .builder-page form { max-width: none; }
 .drawer-cols.builder { grid-template-columns: minmax(0, 1fr); }
-@container (min-width: 48rem) {
-  .drawer-cols.builder { grid-template: "about about" auto "variables flow" auto "actions flow" 1fr / minmax(17rem, 2fr) minmax(0, 3fr); }
-  .builder-about { grid-area: about; }
-  .builder-variables { grid-area: variables; }
-  .builder-flow { grid-area: flow; }
-  .builder-actions { grid-area: actions; position: sticky; top: .75rem; }
-  .builder-about .fields { display: grid; grid-template-columns: 1fr 2fr; gap: 0 1.25rem; }
-}
-@container (min-width: 75rem) {
-  .drawer-cols.builder { grid-template: "about about about" auto "variables flow actions" auto / minmax(17rem, 1fr) minmax(0, 2.2fr) minmax(17rem, 1fr); }
-  .builder-variables { position: sticky; top: .75rem; max-height: calc(100dvh - 6rem); overflow-y: auto; }
+.builder-editor { position: sticky; bottom: 4rem; z-index: 2; display: flex; flex-direction: column; min-width: 0; max-height: 60dvh; margin: 0 0 1.1rem; background: var(--panel); border: 2px solid var(--accent); border-radius: 8px; }
+.builder-editor[hidden] { display: none; }
+.editor-head { display: flex; align-items: flex-start; gap: .25rem; padding: .7rem .6rem .7rem 1rem; border-bottom: 1px solid var(--line); }
+.editor-head > div { flex: 1; min-width: 0; }
+.editor-head h2 { margin: 0; font-size: 1.05rem; overflow-wrap: anywhere; }
+.editor-head h2:focus { outline: none; }
+.editor-head p { margin: 0; color: var(--muted); font-size: .85rem; }
+.editor-body { padding: .5rem 1rem 1rem; overflow-y: auto; }
+.editor-body > [hidden] { display: none; }
+/* So that the panel does not cover the row that was selected. */
+.editing .item-row { scroll-margin-bottom: calc(60dvh + 5rem); }
+@container (min-width: 42rem) {
+  .editing .item-row { scroll-margin-bottom: 5rem; }
+  .drawer-cols.builder.editing { grid-template-columns: minmax(0, 3fr) minmax(19rem, 2fr); }
+  .builder-editor { top: .75rem; bottom: auto; max-height: calc(100dvh - 6rem); margin-top: .6rem; }
 }
 .builder-foot { position: sticky; bottom: 0; z-index: 2; margin: 0 -1.25rem; background: var(--panel); border-radius: 0 0 8px 8px; }
 /* The hosts of an event: the next part of the way from what happens to the steps. */
@@ -1338,6 +1409,6 @@ tbody tr.in-drawer, tbody tr.in-drawer:hover { background: var(--hover); box-sha
   .phone-list [data-phone=actions] { order: 4; }
   .phone-list [data-phone=actions] a { display: none; } /* the name opens the same */
   .phone-list :is([data-phone=os], [data-phone=uptime], [data-phone=line]) { order: 6; color: var(--muted); font-size: .85rem; }
-  .phone-list [data-phone=line] { flex-basis: 100%; }
+  .phone-list [data-phone=line] { flex-basis: 100%; min-width: 0; }
   .phone-list [data-phone=uptime]:not([data-sort]) { display: none; }
 }

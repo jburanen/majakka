@@ -21,7 +21,7 @@ class MyPlugin(Plugin):
         homepage="https://tool.example.com",  # required: the website of what it works with
         source_url="https://github.com/example/my-plugin",  # optional, see "README and source"
         tier=PluginTier.MODULAR,  # CORE is only for plugins that ship with Majakka
-        api_version="9.7",  # PLUGIN_API_VERSION this was written for
+        api_version="9.8",  # PLUGIN_API_VERSION this was written for
         requires=[],  # other plugin ids that must load first
         uses_hosts=True,  # only if it works with hosts
         default_tag="my-tag",  # optional, see "Using hosts"
@@ -504,6 +504,40 @@ async def run_action(self, action, host, inputs):
       if field != "container":
           return []
       return [Suggestion(value=c.name, label=h.name) for h in hosts for c in self._known(h)]
+  ```
+- **Lists** (since plugin API 9.9): a variable of a workflow that is one of a list can take its choices from a plugin. Name the lists in
+  the manifest, and return what is in one now from `list_values()`, from what was read before. Users see `label` beside the value, and
+  the steps get the `value`. Majakka asks again when a run starts, and refuses a value that is not in the list then. Raise an
+  exception if you do not know what is in it. Do not change the `id` of a list: workflows are stored with it.
+
+  ```python
+  # in the manifest:
+  lists = ([ListSpec(id="rules", name="Rules", description="Who gets in to a site.")],)
+
+
+  async def list_values(self, list_id):
+      return [Suggestion(value=r.name, label=r.networks) for r in self._rules]
+  ```
+- **Conditions** (since plugin API 9.8): an action that finds out whether something is so can be a condition of **If** in workflows.
+  Say in `answers` what is so if the answer is yes, and return it as `ActionResult.answer`. Leave that `None` if you could not find
+  out: then the workflow goes neither way. As a step, the action can fail if the answer is no. Name the switch for that in
+  `fails_with`: conditions do not ask for it, and get `False`.
+
+  ```python
+  ActionSpec(
+      short_name="check_record",
+      name="Check that a DNS record is there",
+      workflow=True,
+      reads_only=True,  # needed: a condition changes nothing
+      answers="a DNS record is there",
+      fails_with="must",
+      inputs=[
+          ...,
+          InputField(name="must", label="Fail if it is missing", type=FieldType.BOOL, default=True),
+      ],
+  )
+
+  return ActionResult(ok=there or not inputs["must"], message="...", answer=there)
   ```
 - **Logging:** core logs workflow steps, panel buttons, and checks and updates by
   patch providers. Call `ctx.record()` for what the plugin does by itself, such as on an
@@ -1349,6 +1383,8 @@ long it stays:
   dismisses it. Use it for something they should not miss.
 
 Both stay in the notifications, behind the bell in the title bar, until the user dismisses them.
+Transient ones with the level `SUCCESS` are gone from there after the user signs out, or the session ends. The bell has a dot for the levels
+`WARNING` and `ERROR` only.
 
 ```python
 from majakka.core.models import ToastLevel

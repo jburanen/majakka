@@ -139,9 +139,12 @@ A workflow is stored in the database as its variables, its triggers and a tree o
 - **Back up hosts:** with every plugin that can, see [plugins.md](plugins.md#backups-of-hosts).
 - **If:** a group of conditions, with steps for if so and for otherwise. Groups hold for all (AND), any (OR) or
   none (NOT) of their conditions, and can contain groups. Conditions compare variables, and what came of earlier
-  steps: `steps.<id>.status`, `.message` or `.output`.
+  steps: `steps.<id>.status`, `.message` or `.output`. A condition can also be a **check**: an action of a plugin that answers a question
+  (`ActionSpec.answers`), such as whether a DNS record is there. It runs when the condition is reached, and only if what comes before it does
+  not decide already. On several hosts, the answer has to be yes on each. Without an answer, the step fails and neither branch runs.
 
-**Variables** have a fixed value, or are asked for at each run. Hosts and inputs refer to them as `{{name}}`,
+**Variables** have a fixed value, or are asked for at each run. One of a list has choices of its own, or takes them from a list of a plugin
+(`source`, see `core/variable_lists.py`), which is read again for each run and never stored. Hosts and inputs refer to them as `{{name}}`,
 `{{name.address}}` for a host, and `{{this_host.name}}` or `{{this_host.address}}` for the host that the step runs on.
 A reference is filled in once, when its step runs, and what comes out is checked like any input. What a value contains
 is never read as a reference. Variables are stored and logged as they are, so they are not for secrets.
@@ -157,8 +160,10 @@ begins, once for each host. Majakka looks once a minute. There is no event for a
 that began while Majakka was off.
 
 The editor (`static/workflow.js`) is a page of its own, `/workflows/new` or `/workflows/<id>/edit`: the one exception to the rule
-that forms are in a [drawer](#extension-points), as it needs the space. In it, actions are dragged from a searchable list or added
-with a button, and variables are dragged onto fields or chosen from suggestions. An input of the same name and type as a
+that forms are in a [drawer](#extension-points), as it needs the space. Its name, description, variables and triggers are in a drawer of the page itself,
+which keeps them there until the workflow is saved. Each step and condition is a row, and the one that is selected has its fields in a panel beside
+the steps. They are added from a dialog, by host or tag (which chooses the hosts that have it then), by action or as a block (If, And, Or, Not), and are moved by dragging or with the menu of the row.
+Variables are chosen from suggestions in the fields. An input of the same name and type as a
 variable, or as one in an earlier step, is filled in with that value, and follows it until it is edited. So are the hosts, as
 far as the plugin may use them. This happens in the editor only: the API stores what it is sent.
 
