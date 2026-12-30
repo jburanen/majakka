@@ -996,7 +996,7 @@ def test_many_steps_open_in_a_drawer(client: TestClient, lab: LabPlugin) -> None
     many = _made(c, [_announce("a"), fork, fork]).json()["id"]
     page = c.get("/workflows").text
     assert page.count('<div class="flow">') == 1 and f'href="/workflows/{few}/steps"' in page
-    assert f'href="/workflows/{many}/steps"' in page and "7 steps</a>" in page
+    assert f'href="/workflows/{many}/steps"' in page and "7 steps</span></a>" in page
     drawer = drawer_get(c, f"/workflows/{many}/steps").text
     assert drawer.count('class="node"') == 7 and "A dashed line" in drawer
     assert 'title="2. If lab.look and status of step 1 is failed"' in drawer
