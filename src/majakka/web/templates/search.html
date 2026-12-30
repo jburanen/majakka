@@ -1,0 +1,13 @@
+{# The search over everything, in a drawer. search.js fills in the results as the user types. #}
+{% from "_drawer_parts.html" import head, cancel with context %}
+{% from "_icons.html" import icon with context %}
+{% call head('_core/search', 1, 'Search') %}{{ icon('search') }}{% endcall %}
+<div class="drawer-body" id="search">
+  <div class="search-field"><input type="search" id="search-text" maxlength="{{ max_length }}" placeholder="Hosts, containers, workflows, settings, documentation …"
+    aria-label="Search everything" aria-describedby="search-hint" autocomplete="off" spellcheck="false"></div>
+  <p class="muted" id="search-hint">Type at least two letters. Enter opens the first result, and the arrow keys go through them.</p>
+  <div class="search-groups" id="search-here"></div>
+  <div class="search-groups" id="search-docs"></div>
+  <p class="muted" id="search-none" role="status" hidden></p>
+</div>
+<footer class="drawer-foot">{{ cancel('Close') }}</footer>

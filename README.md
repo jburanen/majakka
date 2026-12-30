@@ -125,7 +125,6 @@ items are complete. Until then, changes are released as 0.4.x.
 
 - 📋 `core` Agentic independent code security review
 - 📋 `core` Update/refresh hint text throughout project
-- 📋 `core` Global Search: in header, or invoke with keystroke, include documentation in results
 - 📋 `core` Documentation: build documentation pages at majakka.dev (separate project/repo)
 - 📋 `core` Plugins: Import from tgz/github
 - 📋 `core` Plugins: Review plugins.md for completeness and clarity

@@ -6,6 +6,7 @@
   const HEADER = "X-Majakka-Drawer";
   const OWN = /^\/(hosts\/(new|[^/]+\/(details|edit|bootstrap|host-keys|reboot))|workflows\/[^/]+\/(run|steps)|dashboard\/links\/[^/]+)$/;
   const NOTICES = "/notifications";
+  const SEARCH = "/search";
   const drawer = document.getElementById("drawer");
   const content = document.getElementById("drawer-content");
   const shade = document.getElementById("drawer-shade");
@@ -26,7 +27,7 @@
     if (origin !== location.origin) return null;
     const given = searchParams.get("drawer");
     if (given) return given.startsWith("/") && !given.startsWith("//") ? given : null;
-    if (pathname === NOTICES) return pathname;
+    if (pathname === NOTICES || pathname === SEARCH) return pathname;
     // The details of a host, by its name too. They can have panels: without dashboard.js, on a page that
     // has none itself, the link goes to a page that has it.
     const named = pathname.startsWith("/hosts/named/");
@@ -349,6 +350,21 @@
     } catch {
       // Majakka may be restarting: the next poll tries again.
     }
+  });
+
+  // Ctrl+K anywhere, and / outside of fields. With the search open already: back to its field.
+  document.addEventListener("keydown", async (e) => {
+    const slash = e.key === "/" && !e.ctrlKey && !e.metaKey && !e.altKey;
+    const combined = e.key.toLowerCase() === "k" && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey;
+    if ((!slash && !combined) || e.defaultPrevented || e.repeat) return;
+    if (slash && e.target instanceof Element && (e.target.isContentEditable || e.target.closest("input, textarea, select"))) return;
+    if (asking || document.querySelector("dialog[open]")) return;
+    e.preventDefault();
+    if (now === SEARCH) return void document.getElementById("search-text")?.select();
+    asking = true;
+    const may = await mayLeave();
+    asking = false;
+    if (may) open(SEARCH, { from: now ? opener : document.getElementById("search-open") });
   });
 
   // ---------------------------------------------------------------- closing and width

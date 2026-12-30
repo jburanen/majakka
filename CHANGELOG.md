@@ -10,6 +10,26 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.4.25] - 2026-12-30
+
+### Changed
+
+- **[core]** Topology puts things with many connections among each other together, and fills the window. A button arranges them in columns, as before.
+  Each arrangement keeps what the user dragged.
+
+## [0.4.24] - 2026-12-30
+
+### Added
+
+- **[core]** Search over everything, beside the bell on every page, or with Ctrl+K or `/`: hosts and what runs on them, workflows, dashboards, pages, panels, settings and
+  the documentation website. It opens in a drawer. Majakka reads the documentation from majakka.dev once a day when someone searches; what they type is not sent there.
+
+## [0.4.23] - 2026-12-30
+
+### Changed
+
+- **[core]** While the panels of a dashboard or another page are edited, its title bar stays in view, with Save, Cancel and Reset.
+
 ## [0.4.22] - 2026-12-30
 
 ### Added

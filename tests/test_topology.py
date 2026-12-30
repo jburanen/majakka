@@ -14,6 +14,8 @@ from majakka.core.models import Connection, Host
 from majakka.core.plugins import LinkedInterface, LinkedItem, Plugin
 from majakka.core.topology import Topology, topology
 
+EMPTY = {"arrange": "groups", "moved": {}, "moved_groups": {}, "folds": {}, "hidden": []}
+
 
 class Fake:
     """Stands for a plugin."""
@@ -92,7 +94,7 @@ def test_the_page_and_the_arrangement_of_each_user(client: TestClient) -> None:
     assert "/static/topology.js" in page.text and "data-csrf=" in page.text
     assert 'href="/topology"' in client.get("/").text  # shown at first, in the sidebar
     data = client.get("/topology/data").json()
-    assert data["nodes"] and data["view"] == {"moved": {}, "folds": {}, "hidden": []}
+    assert data["nodes"] and data["view"] == EMPTY
     host = data["nodes"][0]
     assert host["group"] == "host" and host["href"].endswith("%2Fdetails")
     csrf = csrf_from(client, "/")
@@ -102,9 +104,11 @@ def test_the_page_and_the_arrangement_of_each_user(client: TestClient) -> None:
         return client.post("/topology/view", data=sent).status_code
 
     mine = {"moved": {host["id"]: [10, -5.5]}, "folds": {host["id"]: False}, "hidden": ["Network"]}
+    mine = EMPTY | mine | {"arrange": "columns", "moved_groups": {host["id"]: [1, 2]}}
     assert save(mine) == 204
     assert client.get("/topology/data").json()["view"] == mine
     assert save({"moved": {"x": [1e9, 0]}}) == 400 and save({"other": 1}) == 400
+    assert save({"arrange": "circle"}) == 400
     assert save(mine, "wrong") == 400
     client.cookies.clear()
     assert client.get("/topology/data", follow_redirects=False).status_code in (303, 401)

@@ -15,6 +15,7 @@
       {% call icon_button('add', 'Zoom in', look='quiet', type='button') %} data-do="in"{% endcall %}
       {% call icon_button('minus', 'Zoom out', look='quiet', type='button') %} data-do="out"{% endcall %}
       {% call icon_button('fit', 'Fit everything in the window', look='quiet', type='button') %} data-do="fit"{% endcall %}
+      {% call icon_button('topology', 'Arrange in columns', look='quiet', type='button') %} data-do="arrange"{% endcall %}
       {% call icon_button('undo', 'Put everything back in its usual place', look='quiet', type='button') %} data-do="reset"{% endcall %}
     </div>
   </div>
@@ -23,5 +24,6 @@
     <p class="topology-empty muted" role="status">Loading …</p>
   </div>
 </div>
+<script src="/static/topology-groups.js?v={{ asset_version }}" defer></script>
 <script src="/static/topology.js?v={{ asset_version }}" defer></script>
 {% endblock %}

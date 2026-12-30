@@ -935,6 +935,26 @@ button.use-var:hover:enabled, button.use-var:focus-visible { background: var(--h
 .notices:has(li) + .no-notices, #drawer:not(:has([data-notice])) [data-dismiss-all] { display: none; }
 body:has(#drawer.open [data-notices]) > .toasts { display: none; }
 /* Its dot: there are warnings or errors that the user did not dismiss. */
+.title-tools { display: flex; flex: none; gap: 1rem; align-items: center; }
+/* While the panels of a page are edited, its title bar stays in view, with Save, Cancel and Reset. */
+@media (min-height: 30rem) {
+  .page-head:has(#edit-actions:not([hidden])) { position: sticky; top: 0; z-index: 5; margin: -.75rem -1.5rem .5rem; padding: .75rem 1.5rem; background: var(--bg);
+    box-shadow: 0 1px var(--line); }
+  .page-head.tabbed:has(#edit-actions:not([hidden])) { padding-bottom: 0; margin-bottom: 1.25rem; box-shadow: none; }
+  html:has(#edit-actions:not([hidden])) { scroll-padding-top: 6rem; }
+}
+/* The search over everything (search.js). */
+.search-field { position: sticky; top: 0; z-index: 1; padding-bottom: .75rem; background: var(--panel); }
+.search-field input { width: 100%; box-sizing: border-box; margin: 0; }
+.search-groups h3 { margin: .9rem 0 .3rem; color: var(--muted); font-size: .8rem; font-weight: 600; }
+.search-groups ul { margin: 0; padding: 0; list-style: none; }
+.search-groups a { display: flex; gap: .7rem; padding: .45rem .6rem; border-radius: 6px; color: var(--fg); text-decoration: none; }
+.search-groups a:is(:hover, :focus-visible) { background: var(--hover-fill); }
+.search-groups a > .icon { flex: none; margin-top: .1rem; color: var(--muted); }
+.search-groups a > span { min-width: 0; overflow-wrap: anywhere; }
+.search-groups small { display: block; color: var(--muted); }
+.search-groups .more { margin: .2rem .6rem; color: var(--muted); font-size: .85rem; }
+.search-groups[aria-busy=true] { opacity: .6; }
 .bell { position: relative; }
 .bell-dot { position: absolute; top: .3rem; right: .3rem; width: .55rem; height: .55rem; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px var(--bg); }
 .bell-dot[hidden] { display: none; }

@@ -1,5 +1,6 @@
-// The Topology page: hosts with what runs on them to the right, and their network interfaces to the
-// left. Names come from hosts and plugins: they are always set as text, never as HTML.
+// The Topology page. At first, what has many connections among each other is together, see
+// topology-groups.js. In columns: hosts with what runs on them to the right, and their network
+// interfaces to the left. Names come from hosts and plugins: they are always set as text, never as HTML.
 (() => {
   const box = document.querySelector(".topology");
   if (!box) return;
@@ -17,7 +18,7 @@
   let nodes = new Map();
   let links = [];
   let children = new Map();
-  let saved = { moved: {}, folds: {}, hidden: [] };
+  let saved = { arrange: "groups", moved: {}, moved_groups: {}, folds: {}, hidden: [] };
   let at = { x: 0, y: 0, zoom: 1 };
   let places = new Map(); // of the nodes that are shown
   let shown = new Map(); // node -> its element
@@ -39,7 +40,7 @@
     const body = new URLSearchParams({ csrf: box.dataset.csrf, view: JSON.stringify(saved) });
     return fetch("/topology/view", { method: "POST", body, keepalive: body.toString().length < 60_000 })
       .then((r) => { if (!r.ok) throw new Error(r.status); })
-      .catch(() => window.majakka?.toast?.("The arrangement could not be saved.", "error"));
+      .catch(() => window.majakka.toast({ message: "The arrangement could not be saved.", level: "error" }));
   };
   const save = () => {
     clearTimeout(saving);
@@ -60,6 +61,52 @@
     if (search.value.trim()) return true; // what is found may be in it
     if (node.id in saved.folds) return saved.folds[node.id];
     return node.group === "host" || nodes.size <= MANY;
+  };
+
+  // [from, to, what the line is] between those that have a place.
+  const connections = () => {
+    const found = [];
+    const isNetwork = (id) => nodes.get(id).group === "network";
+    // A port is connected through the bridge that uses it.
+    const through = new Set(links.filter(([from, to]) => places.has(from) && isNetwork(from) && places.has(to)).map(([, to]) => to));
+    for (const id of places.keys()) {
+      const above = parentOf(nodes.get(id));
+      if (above && places.has(above.id) && !through.has(id)) found.push([above.id, id, "in"]);
+    }
+    // From the closest thing that is shown, if what it is about is folded.
+    const visible = (id) => {
+      let node = nodes.get(id);
+      while (node && !places.has(node.id)) node = nodes.get(node.parent);
+      return node?.id;
+    };
+    const done = new Set();
+    for (const [from, to] of links) {
+      const a = visible(from);
+      if (!a || !places.has(to) || a === to || nodes.get(to).parent === a || done.has(`${a} ${to}`)) continue;
+      done.add(`${a} ${to}`);
+      found.push([a, to, "net"]);
+    }
+    return found;
+  };
+  const inGroups = () => saved.arrange === "groups";
+  const moves = () => (inGroups() ? saved.moved_groups : saved.moved); // each has its own
+  // Those on screen in groups, and their connections: what is folded leaves its own to what it is in.
+  let shape = 0; // of the window when the page opened: later, nothing jumps
+  let kept = ["", null];
+  const placeGroups = (roots) => {
+    const ids = [];
+    const waiting = [...roots];
+    for (let node = waiting.pop(); node; node = waiting.pop()) {
+      ids.push(node.id);
+      if (isOpen(node)) waiting.push(...(children.get(node.id) ?? []));
+    }
+    ids.sort();
+    for (const id of ids) places.set(id, null);
+    const edges = connections().map(([from, to]) => [from, to]);
+    shape ||= view.clientWidth / Math.max(1, view.clientHeight);
+    const key = JSON.stringify([ids, edges]);
+    if (kept[0] !== key) kept = [key, window.majakka.arrangeGroups(ids, edges, shape)];
+    for (const [id, spot] of kept[1]) places.set(id, spot);
   };
 
   const layout = () => {
@@ -110,7 +157,8 @@
       return height;
     };
     let top = 0;
-    for (const root of roots) top += place(root, 0, top) + (children.has(root.id) ? GAP : 0);
+    if (inGroups()) placeGroups(roots);
+    else for (const root of roots) top += place(root, 0, top) + (children.has(root.id) ? GAP : 0);
     // What was dragged, with what is in it.
     const usual = new Map(places);
     for (const [id, spot] of usual) {
@@ -118,7 +166,7 @@
       const seen = new Set();
       for (let n = nodes.get(id); n && !seen.has(n.id); n = parentOf(n)) {
         seen.add(n.id);
-        const [dx, dy] = saved.moved[n.id] ?? [0, 0];
+        const [dx, dy] = moves()[n.id] ?? [0, 0];
         x += dx;
         y += dy;
       }
@@ -131,39 +179,17 @@
     const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
     const [a, b] = [places.get(from), places.get(to)];
     const [ya, yb] = [a.y + HEIGHT / 2, b.y + HEIGHT / 2];
+    const straight = `M${a.x + WIDTH / 2} ${ya}L${b.x + WIDTH / 2} ${yb}`; // below the cards, in any direction
     const right = b.x >= a.x;
     const [xa, xb] = right ? [a.x + WIDTH, b.x] : [a.x, b.x + WIDTH];
     const bend = Math.max(30, Math.abs(xb - xa) / 2) * (right ? 1 : -1);
-    path.setAttribute("d", `M${xa} ${ya}C${xa + bend} ${ya} ${xb - bend} ${yb} ${xb} ${yb}`);
+    path.setAttribute("d", inGroups() ? straight : `M${xa} ${ya}C${xa + bend} ${ya} ${xb - bend} ${yb} ${xb} ${yb}`);
     path.setAttribute("class", className);
     path.dataset.from = from;
     path.dataset.to = to;
     return path;
   };
-  const drawLines = () => {
-    const paths = [];
-    for (const id of places.keys()) {
-      const above = parentOf(nodes.get(id));
-      // A port is connected through the bridge that uses it.
-      const through = nodes.get(id).group === "network"
-        && links.some(([from, to]) => to === id && places.has(from) && nodes.get(from).group === "network");
-      if (above && places.has(above.id) && !through) paths.push(line(above.id, id, "in"));
-    }
-    // From the closest thing that is shown, if what it is about is folded.
-    const visible = (id) => {
-      let node = nodes.get(id);
-      while (node && !places.has(node.id)) node = nodes.get(node.parent);
-      return node?.id;
-    };
-    const done = new Set();
-    for (const [from, to] of links) {
-      const a = visible(from);
-      if (!a || !places.has(to) || a === to || nodes.get(to).parent === a || done.has(`${a} ${to}`)) continue;
-      done.add(`${a} ${to}`);
-      paths.push(line(a, to, "net"));
-    }
-    svg.replaceChildren(...paths);
-  };
+  const drawLines = () => svg.replaceChildren(...connections().map((c) => line(...c)));
   const STATUS = { up: ["ok", "Up"], down: ["bad", "Down"], unknown: ["unknown", "Not known"] };
   const element = (node) => {
     const card = el("div", `topology-node ${node.group}`);
@@ -220,6 +246,9 @@
     drawLines();
     mark();
     if (focused && was) shown.get(focused)?.querySelector(`.${was}`)?.focus({ preventScroll: true });
+    const arrange = box.querySelector("[data-do=arrange]");
+    arrange.title = inGroups() ? "Arrange in columns" : "Arrange in groups, by their connections";
+    arrange.setAttribute("aria-label", arrange.title);
     empty.hidden = places.size > 0;
     if (!places.size) empty.textContent = nodes.size ? "Every kind is hidden." : "There are no hosts yet.";
   };
@@ -308,7 +337,7 @@
     dragging = true;
     if (pointers.size === 1) {
       held = e.target.closest(".topology-node")?.dataset.id ?? null;
-      from = { x: e.clientX, y: e.clientY, at: { ...at }, offset: saved.moved[held] ?? [0, 0] };
+      from = { x: e.clientX, y: e.clientY, at: { ...at }, offset: moves()[held] ?? [0, 0] };
     } else if (pointers.size === 2) {
       held = null;
       moved = true;
@@ -334,7 +363,7 @@
       view.classList.add("dragging");
     }
     if (held) {
-      saved.moved[held] = [from.offset[0] + dx / at.zoom, from.offset[1] + dy / at.zoom].map(Math.round);
+      moves()[held] = [from.offset[0] + dx / at.zoom, from.offset[1] + dy / at.zoom].map(Math.round);
       layout();
       put();
       drawLines();
@@ -385,11 +414,16 @@
     if (what === "in") zoomTo(at.zoom * 1.25);
     if (what === "out") zoomTo(at.zoom / 1.25);
     if (what === "reset") {
-      saved.moved = {};
+      saved[inGroups() ? "moved_groups" : "moved"] = {};
       save();
       draw();
     }
-    if (what === "fit" || what === "reset") show([...places.keys()]);
+    if (what === "arrange") {
+      saved.arrange = inGroups() ? "columns" : "groups";
+      save();
+      draw();
+    }
+    if (["fit", "reset", "arrange"].includes(what)) show([...places.keys()]);
   });
   search.addEventListener("input", () => {
     draw();

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 from urllib.parse import quote, urlencode
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -31,8 +31,13 @@ class View(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    # By node: how far it was dragged from its usual place. What is in it goes along.
+    arrange: Literal["groups", "columns"] = "groups"
+    # By node: how far it was dragged from its usual place. What is in it goes along. In columns,
+    # and in groups.
     moved: dict[_Id, tuple[_Offset, _Offset]] = Field(default_factory=dict, max_length=MAX_ENTRIES)
+    moved_groups: dict[_Id, tuple[_Offset, _Offset]] = Field(
+        default_factory=dict, max_length=MAX_ENTRIES
+    )
     # Nodes that are open, or folded, unlike at first.
     folds: dict[_Id, bool] = Field(default_factory=dict, max_length=MAX_ENTRIES)
     hidden: list[Annotated[str, Field(max_length=80)]] = Field(default_factory=list, max_length=100)
