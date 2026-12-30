@@ -21,7 +21,7 @@ class MyPlugin(Plugin):
         homepage="https://tool.example.com",  # required: the website of what it works with
         source_url="https://github.com/example/my-plugin",  # optional, see "README and source"
         tier=PluginTier.MODULAR,  # CORE is only for plugins that ship with Majakka
-        api_version="9.7",  # PLUGIN_API_VERSION this was written for
+        api_version="9.8",  # PLUGIN_API_VERSION this was written for
         requires=[],  # other plugin ids that must load first
         uses_hosts=True,  # only if it works with hosts
         default_tag="my-tag",  # optional, see "Using hosts"
@@ -504,6 +504,27 @@ async def run_action(self, action, host, inputs):
       if field != "container":
           return []
       return [Suggestion(value=c.name, label=h.name) for h in hosts for c in self._known(h)]
+  ```
+- **Conditions** (since plugin API 9.8): an action that finds out whether something is so can be a condition of **If** in workflows.
+  Say in `answers` what is so if the answer is yes, and return it as `ActionResult.answer`. Leave that `None` if you could not find
+  out: then the workflow goes neither way. As a step, the action can fail if the answer is no. Name the switch for that in
+  `fails_with`: conditions do not ask for it, and get `False`.
+
+  ```python
+  ActionSpec(
+      short_name="check_record",
+      name="Check that a DNS record is there",
+      workflow=True,
+      reads_only=True,  # needed: a condition changes nothing
+      answers="a DNS record is there",
+      fails_with="must",
+      inputs=[
+          ...,
+          InputField(name="must", label="Fail if it is missing", type=FieldType.BOOL, default=True),
+      ],
+  )
+
+  return ActionResult(ok=there or not inputs["must"], message="...", answer=there)
   ```
 - **Logging:** core logs workflow steps, panel buttons, and checks and updates by
   patch providers. Call `ctx.record()` for what the plugin does by itself, such as on an

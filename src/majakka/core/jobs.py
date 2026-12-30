@@ -50,6 +50,7 @@ from majakka.core.workflow_spec import (
     AnyStep,
     BackupChoice,
     BackupStep,
+    CheckCondition,
     IfStep,
     Placed,
     Scope,
@@ -57,6 +58,7 @@ from majakka.core.workflow_spec import (
     Value,
     Workflow,
     as_text,
+    calls,
     describe,
     run_values,
     walk,
@@ -122,8 +124,17 @@ def job_plugin(job: JobRecord) -> str | None:
 
 def _plugins_of(job: JobRecord) -> list[str]:
     """The plugins whose actions the job ran, or "core" for one of Majakka itself."""
-    steps = job.params.get("steps") or []
-    found = [str(s.get("plugin")) for s in steps if isinstance(s, dict) and s.get("plugin")]
+    found: list[str] = []
+
+    def add(part: Any) -> None:
+        if isinstance(part, dict):
+            if part.get("plugin"):
+                found.append(str(part["plugin"]))
+            for inner in (part.get("condition"), *(part.get("conditions") or [])):
+                add(inner)
+
+    for step in job.params.get("steps") or []:
+        add(step)
     return list(dict.fromkeys(found)) or ["core"]
 
 
@@ -192,7 +203,8 @@ class JobEngine:
         values = run_values(workflow, given or {}, self._inventory.get)
         scope = Scope({v.name: v for v in workflow.variables}, values, self._inventory.get)
         placed = walk(workflow.steps)
-        chosen = [h for w in placed if not isinstance(w.step, IfStep) for h in w.step.hosts]
+        chosen = [h for w in placed for call in calls(w.step) for h in call.hosts]
+        chosen += [h for w in placed if isinstance(w.step, BackupStep) for h in w.step.hosts]
         params: dict[str, Any] = {
             "workflow": {"id": workflow.id, "name": workflow.name},
             "hosts": sorted(scope.hosts(chosen)),
@@ -648,7 +660,7 @@ class JobEngine:
                 name=self._name(step),
             )
             if isinstance(step, IfStep):
-                branch, found = _decide(run, step)
+                branch, found = await self._decide(run, step)
                 outcomes = [found["outcome"]]
             else:
                 branch = ()
@@ -684,6 +696,52 @@ class JobEngine:
             return {**shown, "outcome": await self._act(run, step, None)}
         outcomes = await asyncio.gather(*(self._act(run, step, h) for h in hosts))
         return {**shown, "hosts": dict(zip(hosts, outcomes, strict=True))}
+
+    async def _decide(self, run: _Run, step: IfStep) -> tuple[Sequence[AnyStep], dict[str, Any]]:
+        """The branch to go on with, and what to say about it."""
+        scope = run.scope
+        assert scope is not None  # only workflows have conditions
+        numbers = {w.step.id: w.number for w in run.placed.values()}
+        said: list[str] = []
+
+        def words(c: CheckCondition) -> str:
+            call = c.as_step()
+            spec = self._spec(call)
+            values = _filled(scope, spec, call).values()
+            shown = [as_text(v) for v in values if v is not None and not isinstance(v, bool)]
+            about = " ".join(", ".join(filter(None, shown)).split())
+            about = f"{about[:100]}..." if len(about) > 100 else about
+            name = spec.answers if spec and spec.answers else f"{c.plugin}.{c.action}"
+            return f"{name} ({about})" if about else name
+
+        async def check(c: CheckCondition) -> bool:
+            call = c.as_step()
+            spec = self._spec(call)
+            if spec is None or not spec.answers:
+                raise ValueError(f"No enabled plugin can check {c.plugin}.{c.action}.")
+            if spec.fails_with:
+                call.inputs = {**call.inputs, spec.fails_with: False}
+            hosts = scope.hosts(call.hosts)
+            if call.hosts and not hosts:
+                raise ValueError("No hosts were chosen for this condition.")
+            places: list[str | None] = [*hosts] or [None]
+            outcomes = await asyncio.gather(*(self._act(run, call, h) for h in places))
+            for host_id, o in zip(places, outcomes, strict=True):
+                host = self._inventory.get(host_id) if host_id else None
+                line = f"{host.name}: {o['message']}" if host else str(o["message"])
+                if o.get("answer") is None:  # not the same as no
+                    raise ValueError(f"Could not find out if {words(c)}. {line}")
+                said.append(line)
+            return all(o["answer"] for o in outcomes)
+
+        try:
+            holds = await scope.holds(step.condition, check)
+        except ValueError as exc:
+            outcome = {"ok": False, "message": str(exc), "output": "\n".join(said)}
+            return (), {"outcome": outcome}
+        message = f"{'Yes' if holds else 'No'}: {describe(step.condition, numbers, words)}"
+        outcome = {"ok": True, "message": message, "output": "\n".join(said)}
+        return step.then if holds else step.otherwise, {"outcome": outcome}
 
     def _spec(self, step: StepSpec) -> ActionSpec | None:
         plugin = self._plugins.get(step.plugin)
@@ -724,6 +782,8 @@ class JobEngine:
                     "message": result.message,
                     "output": result.output[-MAX_OUTPUT:],
                 }
+                if result.answer is not None:
+                    outcome["answer"] = result.answer
                 if backup:
                     outcome["backup"] = backup
                 if result.restarted and affected:
@@ -872,20 +932,6 @@ class _Run:
 def _own_backup(plugin: Plugin | None) -> ActionSpec | None:
     """The action with which the plugin backs up its own hosts."""
     return next((a for a in plugin.manifest.actions if a.backs_up), None) if plugin else None
-
-
-def _decide(run: _Run, step: IfStep) -> tuple[Sequence[AnyStep], dict[str, Any]]:
-    """The branch to go on with, and what to say about it."""
-    assert run.scope is not None  # only workflows have conditions
-    numbers = {w.step.id: w.number for w in run.placed.values()}
-    text = describe(step.condition, numbers)
-    try:
-        holds = run.scope.holds(step.condition)
-    except ValueError as exc:
-        return (), {"outcome": {"ok": False, "message": str(exc), "output": ""}}
-    message = f"{'Yes' if holds else 'No'}: {text}"
-    outcome = {"ok": True, "message": message, "output": ""}
-    return step.then if holds else step.otherwise, {"outcome": outcome}
 
 
 def _filled(scope: Scope | None, spec: ActionSpec | None, step: StepSpec) -> dict[str, Any]:

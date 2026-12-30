@@ -811,6 +811,8 @@ table.choices tr.source th { text-align: left; padding-top: .75rem; }
 .condition-group { margin: .4rem 0; padding: .5rem .6rem; border: 1px solid var(--line); border-radius: 6px; }
 .condition-group > .condition-head, .condition, .builder-add { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; }
 .condition { margin: .4rem 0; }
+.condition-check { margin: .4rem 0; padding: .1rem .6rem .5rem; border: 1px solid var(--line); border-radius: 6px; }
+.condition-group.over { border-color: var(--accent); }
 .drawer-cols .condition > :is(select, .field) { flex: 1 1 9rem; width: auto; min-width: 0; margin: 0; }
 .drawer-cols .condition-head > select { flex: 0 1 auto; width: auto; }
 :is(.condition, .condition-group, .trigger, .var) button { flex: none; padding: .15rem .6rem; }

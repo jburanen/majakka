@@ -27,6 +27,7 @@ from majakka.core.workflow_spec import (
     HOST_TYPES,
     BackupChoice,
     BackupStep,
+    CheckCondition,
     EventTrigger,
     IfStep,
     Scope,
@@ -37,7 +38,9 @@ from majakka.core.workflow_spec import (
     Workflow,
     WorkflowError,
     WorkflowSpec,
+    calls,
     comparisons,
+    conditions,
     ref_problem,
     refs,
     walk,
@@ -186,13 +189,17 @@ class WorkflowService:
             used = {r.partition(".")[0] for r in _refs_of(step)}
             found = self._references(step, variables, before)
             same = step.model_dump() in kept and (
-                not used & different or self._offered(step) is None
+                not used & different or not any(map(self._offered, calls(step)))
             )
             if not found and not same:
                 if isinstance(step, StepSpec):
                     found = self._check_action(step, spec.variables)
                 elif isinstance(step, BackupStep):
                     found = self._check_hosts(step, spec.variables)
+                elif isinstance(step, IfStep):
+                    for c in conditions(step.condition):
+                        if isinstance(c, CheckCondition):
+                            found += self._check_condition(c, spec.variables)
             errors += [f"Step {w.number}: {e}" for e in found]
             before.append(step.id)
         errors += self._check_triggers(spec, variables, saved)
@@ -222,12 +229,12 @@ class WorkflowService:
                     ref_problem(c.left, variables, before) if c.left else "choose what to compare."
                 )
                 problems += [ref_problem(r, variables, before) for r in refs(c.right)]
-            return list(filter(None, problems))
-        if isinstance(step, StepSpec):
-            here = bool(step.hosts)
-            for value in step.inputs.values():
+        for call in calls(step):
+            here = bool(call.hosts)
+            for value in call.inputs.values():
                 problems += [ref_problem(r, variables, (), here) for r in refs(value)]
-        for entry in step.hosts:
+        chosen = step.hosts if isinstance(step, BackupStep) else ()
+        for entry in (*chosen, *(h for call in calls(step) for h in call.hosts)):
             if (ref := whole_ref(entry)) and (
                 ref not in variables or variables[ref].type not in HOST_TYPES
             ):
@@ -284,6 +291,17 @@ class WorkflowService:
         raw = {n: v for n, v in step.inputs.items() if refs(v) or n in waits}
         step.inputs = checked.settings | raw
         step.backup = step.backup if action.patches else ""
+        return errors
+
+    def _check_condition(self, c: CheckCondition, variables: Sequence[VariableSpec]) -> list[str]:
+        """Also completes its inputs."""
+        step = c.as_step()
+        action = self._offered(step)
+        if action is None or not action.answers:
+            return [f"no enabled plugin can check {c.plugin}.{c.action}."]
+        errors = self._check_action(step, variables)
+        c.hosts = step.hosts
+        c.inputs = {n: v for n, v in step.inputs.items() if n != action.fails_with}
         return errors
 
     def _try(
@@ -371,11 +389,12 @@ def _known(variables: Sequence[VariableSpec]) -> dict[str, Value]:
 
 
 def _refs_of(step: Any) -> list[str]:
-    if isinstance(step, IfStep):
-        found = list(comparisons(step.condition))
-        return [c.left for c in found] + [r for c in found for r in refs(c.right)]
-    values = list(step.inputs.values()) if isinstance(step, StepSpec) else []
-    return [r for v in (*values, *step.hosts) for r in refs(v)]
+    found = comparisons(step.condition) if isinstance(step, IfStep) else []
+    values: list[Any] = [c.right for c in found]
+    values += step.hosts if isinstance(step, BackupStep) else []
+    for call in calls(step):
+        values += [*call.inputs.values(), *call.hosts]
+    return [c.left for c in found] + [r for v in values for r in refs(v)]
 
 
 def _wrong_types(

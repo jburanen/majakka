@@ -93,7 +93,7 @@ In workflows, the fields suggest the zones of the DNS server.
 | `msft-dns.list` | yes | Reads all zones and entries. Changes nothing. Also runs with the regular refresh |
 | `msft-dns.read_zone` | yes | Reads one zone. The output has an entry on each line: `web A 192.0.2.10`. `@` is the zone itself |
 | `msft-dns.check_entry` | yes | Whether an entry is there: the output is `present` or `missing`. Without a value, any entry of that type will do |
-| `msft-dns.compare_zone` | yes | Compares a zone with a list like that of `read_zone`, which can be the output of another step. The output is `same`, or what differs |
+| `msft-dns.compare_zone` | yes | Compares a zone with a list like that of `read_zone`. The output is `same`, or what differs |
 | `msft-dns.add_entry`, `msft-dns.remove_entry` | yes | Adds or removes one entry |
 | `msft-dns.edit_entry`, `msft-dns.remove_entries` | no | What the page of a zone and its drawers use |
 | `msft-dns.add_zone` | yes | Creates a primary zone |
@@ -101,8 +101,9 @@ In workflows, the fields suggest the zones of the DNS server.
 | `msft-dns.remove_zone` | no | Removes a zone with its entries from the server. Active Directory syncs that to the others |
 | `msft-dns.ping_on`, `msft-dns.ping_off` | no | Changes what Majakka pings, and nothing on the server |
 
-The checks fail if the entry is missing or something differs, unless you turn that off to use the output in a condition. If the zone
-cannot be read, they always fail. SOA entries are left out.
+The two checks can also be conditions of **If**: choose them under **Look it up**, such as "a DNS entry is there". As a step of their own,
+they fail if the entry is missing or something differs, unless you turn that off. If the zone cannot be read, the step or the If always
+fails. To compare zones of two servers, read both, and compare the two outputs in a condition. SOA entries are left out.
 
 All changes on a server are jobs. The activity log has their names and values, so do not put secrets in TXT entries.
 

@@ -51,6 +51,9 @@ async def _workflow(request: Request, workflow_id: str) -> Workflow:
         raise HTTPException(404, str(exc)) from exc
 
 
+_KINDS = ("action", "backup", "if", "group", "compare", "check")
+
+
 def _messages(exc: ValidationError) -> list[str]:
     out = []
     for e in exc.errors():
@@ -59,7 +62,7 @@ def _messages(exc: ValidationError) -> list[str]:
         if field == "steps" and rest:
             # With the steps that it is in: "2, then 1". The rest is about the form of the data.
             place = [str(int(x) + 1) if isinstance(x, int) else str(x) for x in rest]
-            shown = [x for x in place if x not in ("action", "backup", "if", "group", "compare")]
+            shown = [x for x in place if x not in _KINDS]
             out.append(f"Step {' '.join(shown)}: {said}")
         elif field == "steps" and e["type"] == "too_short":
             out.append("Add at least one action.")

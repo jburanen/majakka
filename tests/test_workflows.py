@@ -69,6 +69,27 @@ class LabPlugin(Plugin):
                 ],
             ),
             ActionSpec(short_name="hidden", name="Not for workflows"),
+            ActionSpec(
+                short_name="look",
+                name="Look for a name",
+                workflow=True,
+                reads_only=True,
+                answers="a name is there",
+                fails_with="must",
+                inputs=[
+                    InputField(name="domain", label="Domain", required=True),
+                    InputField(name="must", label="Must", type=FieldType.BOOL, default=True),
+                ],
+            ),
+            ActionSpec(
+                short_name="look_at",
+                name="Look on a host",
+                uses_hosts=True,
+                workflow=True,
+                reads_only=True,
+                answers="a file is there",
+                inputs=[InputField(name="domain", label="Domain", required=True)],
+            ),
         ],
     )
 
@@ -85,6 +106,10 @@ class LabPlugin(Plugin):
             return ActionResult(ok=False, message="Refused.")
         if inputs["domain"] == "slow":
             await asyncio.sleep(30)
+        if action.startswith("look"):
+            there = {"there": True, "gone": False}.get(inputs["domain"])
+            ok = there is not False or not inputs.get("must", False)
+            return ActionResult(ok=ok, message=f"Looked for {inputs['domain']}.", answer=there)
         return ActionResult(message="Done.", output="<b>log</b>")
 
     async def suggestions(self, action: str, field: str, hosts: Any) -> list[Suggestion]:
@@ -445,6 +470,105 @@ def test_a_static_value_is_checked_with_the_step(client: TestClient, lab: LabPlu
 
 
 # ------------------------------------------------------------------ conditions
+def _look(domain: str, *hosts: str, **more: Any) -> Any:
+    action = "look_at" if hosts else "look"
+    here = {"plugin": "lab_tools", "action": action, "hosts": list(hosts)}
+    return {"kind": "check", **here, "inputs": {"domain": domain}, **more}
+
+
+@pytest.mark.parametrize(
+    ("conditions", "match", "expected"),
+    [
+        ([_look("there")], "all", "yes"),
+        ([_look("gone")], "all", "no"),  # and the step does not fail
+        ([_look("gone")], "none", "yes"),
+        ([_look("gone"), _look("there")], "any", "yes"),
+        ([_look("{{zone}}")], "all", "yes"),
+        ([_look("there", "t1")], "all", "yes"),
+        ([_look("gone", "{{servers}}")], "all", "no"),
+        # What is certain already is not looked up.
+        ([_is("zone", "x"), _look("broken")], "all", "no"),
+        ([{"match": "any", "conditions": [_look("there"), _look("broken")]}], "all", "yes"),
+    ],
+)
+def test_a_plugin_answers_a_condition(
+    client: TestClient, lab: LabPlugin, conditions: Any, match: str, expected: str
+) -> None:
+    variables = [
+        {"name": "zone", "value": "there"},
+        {"name": "servers", "type": "hosts", "value": ["t1"]},
+    ]
+    step = _if(*conditions, match=match, then=[_announce("yes")], otherwise=[_announce("no")])
+    r = _made(client, [step], variables=variables)
+    assert r.status_code == 201, r.text
+    job = _start(client, r.json()["id"])
+    assert job["status"] == "succeeded", job
+    assert [i["domain"] for a, _, i in lab.calls if a == "announce"] == [expected]
+    assert not any(i["domain"] == "broken" for _, _, i in lab.calls)
+
+
+@pytest.mark.parametrize("domain", ["unknown", "broken", "refused"])
+@pytest.mark.parametrize("match", ["all", "none"])
+def test_no_answer_is_neither_yes_nor_no(
+    client: TestClient, lab: LabPlugin, domain: str, match: str
+) -> None:
+    step = _if(_look(domain), match=match, then=[_announce("yes")], otherwise=[_announce("no")])
+    job = _start(client, _made(client, [step, _announce("after")]).json()["id"])
+    said = job["results"]["steps"][0]
+    assert job["status"] == "failed" and said["status"] == "failed"
+    assert f"Could not find out if a name is there ({domain})" in said["outcome"]["message"]
+    assert [a for a, _, _ in lab.calls] == ["look"]
+
+
+def test_a_check_in_the_job_and_the_editor(client: TestClient, lab: LabPlugin) -> None:
+    c = client
+    made = _made(c, [_if(_look("gone", "t1"), _look("gone"), match="any")]).json()
+    # Whether "no" is a mistake is not a question here.
+    assert made["steps"][0]["condition"]["conditions"][1] == _look("gone")
+    job = _start(c, made["id"])
+    outcome = job["results"]["steps"][0]["outcome"]
+    assert outcome["message"] == "No: a file is there (gone) or a name is there (gone)"
+    assert outcome["output"] == "t1.example.lan: Looked for gone.\nLooked for gone."
+    assert job["params"]["hosts"] == ["t1"]
+    log = c.get("/api/activity").json()["entries"]
+    assert {"lab.look", "lab.look_at"} <= {e["action"] for e in log}
+    data = _data(c.get(f"/workflows/{made['id']}/edit").text)
+    assert data["steps"] == made["steps"]
+    found = {a["short_name"]: (a["answers"], a["fails_with"]) for a in data["actions"]}
+    assert found["look"] == ("a name is there", "must") and found["rename"] == ("", "")
+
+
+@pytest.mark.parametrize(
+    ("condition", "problem"),
+    [
+        (_look("x", action="announce"), "no enabled plugin can check lab_tools.announce"),
+        (_look("x", plugin="gone"), "no enabled plugin can check gone.look"),
+        (_look(""), "Domain"),
+        (_look("{{nope}}"), "no variable nope"),
+        (_look("x", "nope"), "does not exist"),
+        (_look("x", action="look_at"), "at least one host"),
+        (_look("x", more=1), "Extra inputs"),
+    ],
+)
+def test_bad_checks_are_refused(
+    client: TestClient, lab: LabPlugin, condition: Any, problem: str
+) -> None:
+    r = _made(client, [_if(condition)])
+    assert r.status_code == 422 and problem in r.text, r.text
+
+
+def test_what_an_action_with_an_answer_needs() -> None:
+    switch = [InputField(name="must", label="Must", type=FieldType.BOOL)]
+    for given in (
+        {"workflow": True, "answers": "x"},
+        {"reads_only": True, "answers": "x"},
+        {"workflow": True, "reads_only": True, "inputs": switch, "fails_with": "must"},
+        {"workflow": True, "reads_only": True, "answers": "x", "fails_with": "must"},
+    ):
+        with pytest.raises(ValueError, match="answers"):
+            ActionSpec(short_name="a", name="A", **given)
+
+
 def _announce(domain: str, **more: Any) -> Any:
     return {**_step("announce", domain=domain), **more}
 

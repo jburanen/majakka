@@ -19,6 +19,7 @@ import pytest
 from fastapi.testclient import TestClient
 from httpx import Response
 
+import majakka.plugins.namecheap as namecheap_plugin
 from conftest import csrf_from, drawer_get
 from majakka.config import Settings
 from majakka.core.models import HealthStatus
@@ -33,7 +34,7 @@ from majakka.core.secrets import (
 )
 from majakka.core.transport import TransportFactory
 from majakka.core.transport.https import ApiResponse
-from majakka.plugins.namecheap import NamecheapPlugin, api, pages, records
+from majakka.plugins.namecheap import NamecheapPlugin, api, compare, pages, records
 from majakka.plugins.namecheap.api import (
     ApiError,
     Client,
@@ -655,6 +656,12 @@ def test_a_workflow_step_removes_one_record(client: TestClient, namecheap: Namec
     assert not result.ok and "Nothing was changed" in result.message
 
 
+def test_the_example_is_a_list() -> None:
+    found = compare.listed("example.com", namecheap_plugin._EXAMPLE)
+    assert {r[1] for r in found} == {"A", "CNAME", "TXT", "MX", "CAA"}
+    assert ("@", "CAA", '0 issue "letsencrypt.org"') in found
+
+
 def test_looking_at_records(client: TestClient, namecheap: Namecheap) -> None:
     _connect(client)
     plugin = _plugin(client)
@@ -691,7 +698,9 @@ def test_looking_at_records(client: TestClient, namecheap: Namecheap) -> None:
     assert not r.ok and r.output == "Missing: www A 192.0.2.1"
     # Its records are at another provider, which is not the same as missing.
     r = run("check_record", "example.co.uk", type="A", hostname="nope", must=False)
-    assert not r.ok and "does not use Namecheap" in r.message
+    assert not r.ok and "does not use Namecheap" in r.message and r.answer is None
+    assert run("check_record", type="A", hostname="nope").answer is False
+    assert run("check_record", type="A", hostname="@").answer is True
     assert not namecheap.commands("namecheap.domains.dns.setHosts")
 
 

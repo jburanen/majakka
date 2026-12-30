@@ -174,6 +174,8 @@
     const hostNames = Object.fromEntries(data.all_hosts.map((h) => [h.id, h.name]));
     const elements = () => [...board.querySelectorAll("li.step")]; // in the order in which they are read
     const inOrder = () => elements().map((li) => steps.get(li));
+    // What has fields: the step itself, and before it the checks in its condition.
+    const partsOf = (step) => [...(step.condition?.checks() ?? []), step];
     const same = (a, b) => JSON.stringify([...a].sort()) === JSON.stringify([...b].sort());
     let ids = 0;
     // Conditions name steps by their ids, so one that was used is not used again.
@@ -230,7 +232,7 @@
 
     // Where a variable is used, for the suggestions of its value: the same as those of that field.
     const usedBy = (name) => {
-      for (const step of inOrder()) {
+      for (const step of inOrder().flatMap(partsOf)) {
         const field = step.fields?.find((f) => f.def.suggest && refOf(f.get()) === name);
         if (field) return { step, field };
       }
@@ -292,10 +294,10 @@
     const rename = (from, to) => {
       const pattern = new RegExp(`\\{\\{\\s*${from}(?=[.\\s}])`, "g");
       const renamed = (text) => text.replace(pattern, `{{${to}`);
-      for (const step of inOrder()) {
-        for (const f of step.fields ?? []) if (typeof f.get() === "string") f.set(renamed(f.get()));
-        step.hosts?.set(step.hosts.get().map(renamed));
-        step.condition?.rename(from, to, renamed);
+      for (const part of inOrder().flatMap(partsOf)) {
+        for (const f of part.fields ?? []) if (typeof f.get() === "string") f.set(renamed(f.get()));
+        part.hosts?.set(part.hosts.get().map(renamed));
+        part.condition?.rename(from, to, renamed);
       }
       for (const row of triggerList.children) row.rename?.(from, to);
     };
@@ -582,7 +584,65 @@
     // -------------------------------------------------------------- conditions
     const STATUS = ["succeeded", "partial", "failed", "skipped"];
     const NUMBERS = ["lt", "le", "gt", "ge"];
-    const makeComparison = (step, saved, onRemove) => {
+    // What plugins can look up when the condition is reached: actions with `answers`, by plugin.
+    const CHECKS = data.actions.filter((a) => a.answers);
+    const checkId = (a) => `check:${a.plugin}.${a.short_name}`;
+    const checkGroups = () => [...new Set(CHECKS.map((a) => a.plugin_name))].map((name) => {
+      const group = html("optgroup");
+      group.label = `Look it up: ${name}`;
+      group.append(...CHECKS.filter((a) => a.plugin_name === name).map((a) => new Option(a.answers, checkId(a))));
+      return group;
+    });
+    // Another kind of condition was chosen: `onReplace` puts that one in its place.
+    const checkOf = (value) => {
+      const spec = CHECKS.find((a) => checkId(a) === value);
+      return spec && { kind: "check", plugin: spec.plugin, action: spec.short_name, hosts: [], inputs: null };
+    };
+    const NOTHING = { kind: "compare", left: "", op: "eq", right: "" };
+    const makeCheck = (saved, onRemove, onReplace) => {
+      const spec = CHECKS.find((a) => a.plugin === saved.plugin && a.short_name === saved.action);
+      const el = html("div", "condition-check");
+      const head = html("div", "condition");
+      const what = html("select");
+      what.setAttribute("aria-label", "What to look up");
+      const now = `check:${saved.plugin}.${saved.action}`;
+      what.append(new Option("A variable or an earlier step...", ""), ...checkGroups());
+      if (!spec) what.append(new Option(`${saved.plugin}.${saved.action} (not available)`, now));
+      what.value = now;
+      what.addEventListener("change", () => onReplace(node, checkOf(what.value) ?? NOTHING));
+      head.append(what, button("×", "Remove this condition", () => onRemove(node)));
+      el.append(head);
+      const part = { spec, fields: [], hosts: null };
+      if (spec) {
+        const body = html("div", "fields");
+        if (spec.uses_hosts) {
+          part.hosts = makeHosts(data.hosts[spec.plugin], saved.hosts ?? []);
+          body.append(part.hosts.el);
+        }
+        for (const def of spec.inputs.filter((f) => f.name !== spec.fails_with)) {
+          const field = makeInput(def, part);
+          if (saved.inputs) field.set(saved.inputs[def.name]);
+          part.fields.push(field);
+          body.append(field.el);
+        }
+        el.append(body, html("p", "help", "Looked up when the workflow gets here. If that does not work, this step fails, and nothing in it runs."));
+      } else {
+        el.append(html("p", "warn", "No enabled plugin can look this up now. It stays as it is until you remove it."));
+      }
+      const node = {
+        el,
+        draw: () => {},
+        rename: () => {}, // as the fields of a step
+        checks: () => [part],
+        get: () => {
+          if (!spec) return saved;
+          const given = part.fields.filter((f) => !f.el.hidden && f.get() !== "").map((f) => [f.def.name, f.get()]);
+          return { kind: "check", plugin: spec.plugin, action: spec.short_name, hosts: part.hosts?.get() ?? [], inputs: Object.fromEntries(given) };
+        },
+      };
+      return node;
+    };
+    const makeComparison = (step, saved, onRemove, onReplace) => {
       const el = html("div", "condition");
       const left = html("select");
       left.setAttribute("aria-label", "What to compare");
@@ -615,11 +675,16 @@
           if (s.spec) pairs.push([`steps.${s.id}.output`, `Output of ${name}`]);
         });
         options(left, [["", "Choose..."], ...pairs], value);
+        left.append(...checkGroups());
         const kind = typeOf()?.type;
         const fits = Object.entries(data.ops).filter(([o]) => !NUMBERS.includes(o) || kind === "number" || kind === "text" || kind === "select" || op.value === o);
         options(op, fits, op.value || saved.op);
         place.hidden = ["empty", "not_empty"].includes(op.value);
       };
+      left.addEventListener("change", () => {
+        const check = checkOf(left.value);
+        if (check) onReplace(node, check);
+      });
       accepts(left, "any", (value) => {
         draw(refOf(value));
         changed();
@@ -630,6 +695,7 @@
       el.append(left, op, place, button("×", "Remove this condition", () => onRemove(node)));
       const node = {
         el, draw,
+        checks: () => [],
         get: () => ({ kind: "compare", left: left.value, op: op.value, right: place.hidden ? "" : right.value.trim() }),
         rename: (from, to, renamed) => {
           const value = left.value.split(".")[0] === from ? to + left.value.slice(from.length) : left.value;
@@ -652,12 +718,23 @@
         node.el.remove();
         changed();
       };
+      const make = (c) => {
+        if (c.kind === "group") return makeGroup(step, c, drop);
+        return c.kind === "check" ? makeCheck(c, drop, replace) : makeComparison(step, c, drop, replace);
+      };
+      const replace = (old, c) => {
+        const node = make(c);
+        nodes = nodes.map((n) => (n === old ? node : n));
+        old.el.replaceWith(node.el);
+        changed();
+        node.el.querySelector("select").focus();
+      };
       const add = (c) => {
-        const node = c.kind === "group" ? makeGroup(step, c, drop) : makeComparison(step, c, drop);
+        const node = make(c);
         nodes.push(node);
         rows.append(node.el);
       };
-      const fresh = { kind: "compare", left: "", op: "eq", right: "" };
+      const fresh = NOTHING;
       head.append(
         match,
         button("+ Condition", "Add a condition", () => {
@@ -672,9 +749,34 @@
       if (onRemove) head.append(button("×", "Remove this group", () => onRemove(node)));
       el.append(head, rows);
       for (const c of saved.conditions) add(c);
+      // An action that can be a condition can be dropped here.
+      const check = () => dragged && !(dragged instanceof Element) && dragged.answers && checkOf(checkId(dragged));
+      const over = (e) => {
+        if (!check()) return;
+        e.preventDefault();
+        e.stopPropagation();
+        marker.remove();
+        el.classList.add("over");
+      };
+      el.addEventListener("dragenter", over);
+      el.addEventListener("dragover", over);
+      el.addEventListener("dragleave", (e) => el.contains(e.relatedTarget) || el.classList.remove("over"));
+      el.addEventListener("drop", (e) => {
+        el.classList.remove("over");
+        const c = check();
+        if (!c) return;
+        e.preventDefault();
+        e.stopPropagation();
+        endDrag();
+        const empty = nodes.find((n) => n.get().kind === "compare" && !n.get().left);
+        if (empty) return replace(empty, c);
+        add(c);
+        changed();
+      });
       const node = {
         el,
         draw: () => nodes.forEach((n) => n.draw()),
+        checks: () => nodes.flatMap((n) => n.checks()),
         get: () => ({ kind: "group", match: match.value, conditions: nodes.map((n) => n.get()) }),
         rename: (...names) => nodes.forEach((n) => n.rename(...names)),
       };
@@ -692,8 +794,8 @@
       const given = new Map(); // key -> value, and where it comes from
       for (const v of known()) if (v.type !== "select") given.set(`${v.type}:${v.name}`, { value: token(v.name), from: "the variable" });
       let hosts = null;
-      inOrder().forEach((step, index) => {
-        const here = `step ${index + 1}`;
+      const everything = inOrder().flatMap((step, index) => partsOf(step).map((part) => [part, `step ${index + 1}`]));
+      everything.forEach(([step, here]) => {
         step.hosts?.draw();
         step.condition?.draw();
         for (const f of step.fields ?? []) {
@@ -748,7 +850,7 @@
       }
       changed();
     };
-    const IF = { kind: "if", name: "If", label: "Condition", description: "Go one way or the other, by the variables or by what came of earlier steps: with AND, OR and NOT." };
+    const IF = { kind: "if", name: "If", label: "Condition", description: "Go one way or the other, by the variables, by what came of earlier steps, or by what a plugin looks up, such as a DNS record: with AND, OR and NOT." };
     const BACKUP = { kind: "backup", name: "Back up hosts", label: "Any plugin", description: "With every plugin that can: a backup on the host, such as with Restic, or a snapshot of the virtual machine that it is." };
 
     const makeStep = (spec, saved = null) => {

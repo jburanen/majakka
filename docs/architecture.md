@@ -139,7 +139,9 @@ A workflow is stored in the database as its variables, its triggers and a tree o
 - **Back up hosts:** with every plugin that can, see [plugins.md](plugins.md#backups-of-hosts).
 - **If:** a group of conditions, with steps for if so and for otherwise. Groups hold for all (AND), any (OR) or
   none (NOT) of their conditions, and can contain groups. Conditions compare variables, and what came of earlier
-  steps: `steps.<id>.status`, `.message` or `.output`.
+  steps: `steps.<id>.status`, `.message` or `.output`. A condition can also be a **check**: an action of a plugin that answers a question
+  (`ActionSpec.answers`), such as whether a DNS record is there. It runs when the condition is reached, and only if what comes before it does
+  not decide already. On several hosts, the answer has to be yes on each. Without an answer, the step fails and neither branch runs.
 
 **Variables** have a fixed value, or are asked for at each run. Hosts and inputs refer to them as `{{name}}`,
 `{{name.address}}` for a host, and `{{this_host.name}}` or `{{this_host.address}}` for the host that the step runs on.

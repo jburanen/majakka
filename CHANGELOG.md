@@ -10,6 +10,16 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.4.15] - 2026-12-29
+
+### Added
+
+- **[core]** Workflows: a condition of If can have a plugin look something up, such as whether a DNS record is there, and go one way or
+  the other. If it cannot find out, the workflow goes neither way. Plugin API 9.8: `ActionSpec.answers`, `ActionSpec.fails_with` and
+  `ActionResult.answer`.
+- **[modular:msft_dns]** **[modular:namecheap]** The checks for a record, and for the records of a list, can be such a condition. The field for
+  the list has an example of each usual type.
+
 ## [0.4.14] - 2026-12-29
 
 ### Added
@@ -19,7 +29,7 @@ Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
   which hosts that are now.
 - **[modular:nginx]** **[modular:nginx_ui]** **[modular:npm]** Workflows: a step can add a site.
 - **[modular:msft_dns]** **[modular:namecheap]** Workflows: steps read the records of a zone, check that a record is there, and
-  compare a zone with a list or with what another step read.
+  compare a zone with a list.
 
 ### Changed
 

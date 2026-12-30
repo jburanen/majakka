@@ -59,6 +59,14 @@ class ActionSpec(BaseModel):
     # beforehand what else that stops (since plugin API 8.4). Return ActionResult.restarted too.
     restarts_with: str = ""
 
+    # It answers a question: what is so if the answer is yes, such as "a DNS record is there". The
+    # conditions of workflows offer it, so it needs ``workflow`` and ``reads_only``. Return
+    # ActionResult.answer (since plugin API 9.8).
+    answers: str = Field(default="", max_length=80)
+    # The BOOL input with which the action fails if the answer is no, such as "must". Conditions
+    # do not ask for it, and set it to False (since plugin API 9.8).
+    fails_with: str = ""
+
     def may_restart(self, inputs: Mapping[str, Any]) -> bool:
         return (
             bool(self.restarts_with)
@@ -82,6 +90,10 @@ class ActionSpec(BaseModel):
             raise ValueError("simulates_with needs one of the inputs, of the type BOOL")
         if self.restarts_with and (self.restarts_with not in switches or not self.uses_hosts):
             raise ValueError("restarts_with needs one of the inputs, of the type BOOL, and hosts")
+        if self.answers and not (self.workflow and self.reads_only):
+            raise ValueError("answers is for an action that only reads and that workflows can use")
+        if self.fails_with and (self.fails_with not in switches or not self.answers):
+            raise ValueError("fails_with needs one of the inputs, of the type BOOL, and answers")
         if self.patches and (self.reads_only or not self.uses_hosts):
             raise ValueError("patches is for an action that changes hosts")
         if self.backs_up and not (self.uses_hosts and self.workflow):

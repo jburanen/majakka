@@ -17,6 +17,7 @@ import pytest
 from fastapi.testclient import TestClient
 from httpx import Response
 
+import majakka.plugins.msft_dns as msft_dns
 from conftest import ADMIN_PASSWORD, csrf_from, drawer_get, login
 from majakka.config import Settings
 from majakka.core.db import PluginCacheRecord, PluginStoreRecord
@@ -27,7 +28,7 @@ from majakka.core.plugins import Button, Cell, Filters, Form, InputField, Plugin
 from majakka.core.runtime import Runtime
 from majakka.core.transport import CommandResult, LoginRefusedError
 from majakka.main import create_app
-from majakka.plugins.msft_dns import MsftDnsPlugin, checks
+from majakka.plugins.msft_dns import MsftDnsPlugin, checks, compare
 from majakka.plugins.msft_dns.server import (
     CHANGE,
     Entry,
@@ -936,14 +937,24 @@ def test_looking_at_a_zone(ready: TestClient, dns: Dns) -> None:
     assert _run(ready, "check_entry", **web, value="192.0.2.99", must=False).ok
     assert not _run(ready, "check_entry", **here, type="A", hostname="nope").ok
 
+    for more, answer in (({"value": UP}, True), ({"value": "192.0.2.99"}, False)):
+        assert _run(ready, "check_entry", **web, **more).answer is answer
     wanted = "# ours\nweb A 192.0.2.10\nwww.example.lan. cname web\n"
     assert _run(ready, "compare_zone", **here, records=wanted).output == "same"
     r = _run(ready, "compare_zone", **here, records=wanted + "db A 192.0.2.99", must=False)
     assert r.ok and r.output == "Missing: db A 192.0.2.99 (there is 192.0.2.11)"
     r = _run(ready, "compare_zone", **here, records=wanted, exact=True)
+    assert r.answer is False
     assert not r.ok and "Not in the list: db A 192.0.2.11" in r.output and "SOA" not in r.output
     assert "Line 1" in _run(ready, "compare_zone", **here, records="web A").message
     assert dns.orders == []
+
+
+def test_the_example_is_a_list() -> None:
+    lines = msft_dns._EXAMPLE
+    assert compare.text(compare.listed("example.lan", lines)).splitlines() == sorted(
+        lines.splitlines()
+    )
 
 
 def test_no_answer_is_not_the_same_as_missing(ready: TestClient, dns: Dns) -> None:
@@ -952,7 +963,7 @@ def test_no_answer_is_not_the_same_as_missing(ready: TestClient, dns: Dns) -> No
     assert not r.ok and "no zone nope.lan" in r.message
     dns.unreadable = "example.lan"
     r = _run(ready, "check_entry", domain="example.lan", **given)
-    assert not r.ok and "could not be read" in r.message and not r.output
+    assert not r.ok and "could not be read" in r.message and not r.output and r.answer is None
     dns.error = ConnectionError("no route")
     assert not _run(ready, "read_zone", domain="example.lan").ok
 

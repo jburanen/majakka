@@ -69,10 +69,12 @@ Three more only read, for conditions and checks:
 |---|---|
 | `namecheap.read_records` | The records of a domain, one on each line: `www A 192.0.2.10`. `@` is the domain itself |
 | `namecheap.check_record` | `present` or `missing`. Without a value, any record of that type will do |
-| `namecheap.compare_records` | `same`, or what differs from a list like that of `read_records`. It can be the output of another step |
+| `namecheap.compare_records` | `same`, or what differs from a list like that of `read_records`. |
 
-If the record is missing, or something differs, the step fails, unless you turn that off to use the output in a condition. If the
-records cannot be read, or the domain uses the DNS of another provider, it always fails.
+The last two can also be conditions of **If**: choose them under **Look it up**, such as "a public DNS record is there". As a step of
+their own, they fail if the record is missing or something differs, unless you turn that off. If the records cannot be read, or the
+domain uses the DNS of another provider, the step or the If always fails. To compare a domain with a zone of Windows DNS, read
+both, and compare the two outputs in a condition.
 
 ## Limits
 
