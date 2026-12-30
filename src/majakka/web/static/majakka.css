@@ -719,7 +719,7 @@ pre.code { margin: 0; padding: .6rem .75rem; overflow: auto; background: var(--b
   background: var(--bg); border: 1px solid var(--line); border-radius: 6px; font-size: .85rem; }
 .flow { overflow-x: auto; }
 .flow-cell { display: flex; align-items: center; gap: .5rem; }
-:is(th, td).narrow { width: 1px; white-space: nowrap; } /* as narrow as its contents: a table does not take min-content */
+:is(th, td).narrow { width: 1px; padding-right: 1.5rem; white-space: nowrap; } /* as narrow as its contents: a table does not take min-content */
 /* The hosts of a plugin are on one line. Only very many go on below it. */
 td.narrow .plugin-hosts > span:last-child { width: max-content; max-width: 32rem; white-space: normal; }
 /* Two columns that share what the others leave, evenly: what is in them does not count for their width. */

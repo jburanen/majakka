@@ -25,8 +25,9 @@
         <td class="half" data-phone="line"><div><div class="flow-cell">{% if flows[w.id] %}{{ draw(flows[w.id]) }}{% endif %}
           <a class="button secondary with-icon" href="/workflows/{{ w.id }}/steps" title="Show the steps of {{ w.name }}" aria-label="Show the steps of {{ w.name }}">{{ icon('kind_diagram') }}<span class="count">{{ counts[w.id] }} step{{ 's' if counts[w.id] != 1 }}</span></a></div></div></td>
         <td class="narrow" data-phone="line">{% for m, on in used[w.id] if on %}<div class="plugin-hosts">{% if m is string %}<span class="muted">{{ m ~ ' (not available)' if m else 'Backup' }}</span>{% else %}{{ plugin_link(m) }}{% endif %}
+          <span class="muted">on</span>
           <span>{% for h in on %}<span class="tag">{{ titles[w.id][h] if h in titles[w.id] else names.get(h, h ~ ' (deleted)') }}</span>{% endfor %}</span></div>{% endfor %}
-          {%- set alone = used[w.id] | rejectattr(1) | list %}{% if alone %}<div class="plugin-icons">{% for m, _ in alone %}{{ plugin_link(m) }}{% endfor %}</div>{% endif %}{% if not used[w.id] %}-{% endif %}</td>
+          {%- set alone = used[w.id] | rejectattr(1) | list %}{% if alone %}<div class="plugin-icons">{% if alone | length < used[w.id] | length %}<span class="muted">and</span>{% endif %}{% for m, _ in alone %}{{ plugin_link(m) }}{% endfor %}</div>{% endif %}{% if not used[w.id] %}-{% endif %}</td>
         <td class="narrow" data-phone="line">{% for t in w.triggers if t.enabled %}<span class="tag">{% if t.kind == 'event' %}{{ events.get(t.event, t.event) }}{% else %}{{ t.cron }}{% endif %}</span>{% else %}Manually{% endfor %}
           {%- if next_runs[w.id] %}<br><small class="muted">Next: {{ next_runs[w.id] | local_time }}</small>{% endif %}</td>
         {% if writer %}<td class="row-actions" data-phone="actions"><a class="button secondary icon-button" href="/workflows/{{ w.id }}/edit" title="Edit {{ w.name }}" aria-label="Edit {{ w.name }}">{{ icon('pencil') }}</a>

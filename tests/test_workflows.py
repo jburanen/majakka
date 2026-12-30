@@ -985,6 +985,8 @@ def test_the_table_shows_plugins_with_their_hosts(client: TestClient, lab: LabPl
     with_hosts, alone = cell.split('<div class="plugin-icons">')
     assert "Apt Packages" in with_hosts and "t1.example.lan" in with_hosts
     assert "Lab tools" in alone and "Apt" not in alone
+    assert '<span class="muted">on</span>' in with_hosts
+    assert alone.startswith('<span class="muted">and</span>')
     assert "Manually" in page and "Next: " not in page
 
 
