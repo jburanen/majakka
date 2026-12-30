@@ -11,7 +11,7 @@ from typing import Any, cast
 import pytest
 from fastapi.testclient import TestClient
 
-from conftest import drawer_get
+from conftest import IN_DRAWER, csrf_from, drawer_get
 from majakka.core.impact import ImpactService
 from majakka.core.jobs import JobKind
 from majakka.core.lookups import Lookups
@@ -290,6 +290,54 @@ def test_a_workflow_asks_with_what_it_may_stop(client: TestClient, docker: None)
     assert 'data-confirm="Run Simulated now?"' in page
     question = "Run Monthly now?\n\nIt may restart t1.example.lan, which also stops:\n"
     assert question + "\n".join(STOPPED) + '"' in page
+
+
+def test_a_run_with_variables_asks_what_it_may_stop(client: TestClient, docker: None) -> None:
+    body: dict[str, Any] = {
+        "name": "Monthly",
+        "variables": [
+            {"name": "restart", "type": "bool", "ask": True},
+            {"name": "servers", "type": "hosts", "ask": True},
+        ],
+        "steps": [
+            {
+                "plugin": "apt",
+                "action": "apply",
+                "hosts": ["{{servers}}"],
+                "inputs": {"allow_reboot": "{{restart}}", "dry_run": False},
+            }
+        ],
+    }
+    r = client.post("/api/workflows", json=body)
+    assert r.status_code == 201, r.text
+    path = f"/workflows/{r.json()['id']}/run"
+    form = {"csrf": csrf_from(client, "/workflows"), "v.servers": "t1"}
+
+    def send(**more: str) -> Any:
+        return client.post(path, data=form | more, headers=IN_DRAWER)
+
+    asked = send(**{"v.restart": "on"})
+    assert asked.status_code == 400
+    assert "It may restart t1.example.lan, which also stops:" in asked.text
+    assert STOPPED[0] in asked.text and client.get("/api/jobs").json() == []
+    confirmed = re.search(r'name="confirmed" value="(\w+)"', asked.text)
+    assert confirmed
+    assert send(**{"v.restart": "on", "confirmed": "x"}).status_code == 400
+    assert send(**{"v.restart": "on", "confirmed": confirmed[1]}).json() == {"done": True}
+    assert send().json() == {"done": True}  # without a restart there is nothing to ask
+
+
+def test_plugins_suggest_what_they_know(client: TestClient, docker: None) -> None:
+    rt = _runtime(client)
+
+    def ask(action: str, field: str) -> list[str]:
+        found = client.portal.call(  # type: ignore[union-attr]
+            rt.workflows.suggestions, "docker", action, field, ["t1"]
+        )
+        return [s.value for s in found]
+
+    assert ask("restart", "project") == ["/opt/web/compose.yaml", "/opt/new/compose.yaml"]
+    assert ask("stop", "containers") == ["old-app", "watcher", "web-app", "web-db"]
 
 
 def test_guests_of_proxmox_are_hosts_too(client: TestClient, docker: None) -> None:

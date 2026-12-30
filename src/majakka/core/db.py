@@ -161,15 +161,17 @@ class HostRecord(Base):
 
 
 class WorkflowRecord(Base):
-    """Actions of plugins, run in order."""
+    """Actions of plugins, with the conditions between them."""
 
     __tablename__ = "workflows"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
     name: Mapped[str] = mapped_column(String(128))
     description: Mapped[str] = mapped_column(Text, default="")
-    # See workflows.StepSpec. Never holds secrets.
+    # See workflow_spec.py for these. They never hold secrets.
     steps: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)
+    variables: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list, server_default="[]")
+    triggers: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list, server_default="[]")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=_now, onupdate=_now

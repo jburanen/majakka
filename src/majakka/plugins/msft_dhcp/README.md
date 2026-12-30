@@ -96,6 +96,8 @@ Pings are on by default. You can turn them off:
 
 ## Actions
 
+In workflows, the fields suggest the scopes of the DHCP server.
+
 | Action | In workflows | What it does |
 |---|---|---|
 | `msft-dhcp.list` | yes | Reads all scopes, leases and reservations. Changes nothing. Also runs with the regular refresh |

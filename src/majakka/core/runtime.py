@@ -61,6 +61,7 @@ from majakka.core.system import SystemSettings
 from majakka.core.tls import TLS_VAULT, TlsService
 from majakka.core.toasts import ToastService
 from majakka.core.transport import TransportFactory
+from majakka.core.workflow_triggers import WorkflowTriggers
 from majakka.core.workflows import WorkflowService
 from majakka.log import get_logger
 
@@ -109,6 +110,7 @@ class Runtime:
     impact: ImpactService
     os_releases: OsReleases
     reboots: Reboots
+    workflow_triggers: WorkflowTriggers
 
     def overall_status(self, host: Host, trusted: bool) -> HostStatus:
         """``trusted``: there is a trusted key for the host's address."""
@@ -338,6 +340,11 @@ class Runtime:
 
         auth.on_login = signed_in
         jobs_kept = JobRetention(db, audit)
+        workflows = WorkflowService(db, audit, plugins, inventory, host_use)
+        workflows.events = lambda: {
+            e.spec.type: e.spec.label for e in notifications.catalog() if not e.spec.admin_only
+        }
+        workflow_triggers = WorkflowTriggers(workflows, jobs, events, lambda: system.time_zone)
         return cls(
             settings,
             db,
@@ -361,7 +368,7 @@ class Runtime:
             access,
             host_use,
             bootstrap,
-            WorkflowService(db, audit, plugins, inventory, host_use),
+            workflows,
             PluginSwitch(db, audit, plugins, inventory, jobs, settings.plugins),
             host_refresh,
             plugin_refresh,
@@ -385,6 +392,7 @@ class Runtime:
                 db, lambda: [access.os(h) for h in inventory.all()], lambda: system.os_releases
             ),
             reboots,
+            workflow_triggers,
         )
 
     async def start(self) -> None:
@@ -420,6 +428,7 @@ class Runtime:
         self.pings.start()
         self.host_refresh.start()
         self.plugin_refresh.start()
+        await self.workflow_triggers.start()
         self.tls.start()
         self.os_releases.start()
 
@@ -427,6 +436,7 @@ class Runtime:
         self.live.close()
         await self.os_releases.stop()
         await self.tls.stop()
+        await self.workflow_triggers.stop()
         await self.plugin_refresh.stop()
         await self.host_refresh.stop()
         await self.pings.stop()

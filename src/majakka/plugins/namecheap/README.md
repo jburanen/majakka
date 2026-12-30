@@ -61,7 +61,7 @@ Namecheap shows under Mail Settings. Adding the first MX record switches mail to
 ## Workflows
 
 **Add a public DNS record** and **Remove a public DNS record** can be steps of workflows, such as for an ACME TXT
-record.
+record. The field for the domain suggests those of the account.
 
 ## Limits
 

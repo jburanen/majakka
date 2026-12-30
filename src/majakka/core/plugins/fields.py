@@ -32,6 +32,14 @@ class FieldType(StrEnum):
     FILES = "files"
 
 
+class Suggest(StrEnum):
+    """Where a workflow gets the suggestions for a text or number field from."""
+
+    PLUGIN = "plugin"  # Plugin.suggestions()
+    HOST_NAMES = "host_names"  # of all hosts in Majakka
+    HOST_ADDRESSES = "host_addresses"
+
+
 SECRET_TYPES = frozenset({FieldType.SECRET, FieldType.SECRET_TEXT, FieldType.SSH_KEY})
 
 
@@ -78,6 +86,11 @@ class InputField(BaseModel):
     # TEXT, in the forms of panels: a schedule in crontab format. When the user leaves the field,
     # it is shown in words below it (since plugin API 8.10). Check it with check_cron() yourself.
     cron: bool = False
+    # Only for the inputs of actions, TEXT and NUMBER: what a step of a workflow suggests while the
+    # user types (since plugin API 9.7). ``several``: TEXT with values separated by commas, each of
+    # which gets suggestions.
+    suggest: Suggest | None = None
+    several: bool = False
 
     @property
     def is_secret(self) -> bool:
@@ -107,6 +120,10 @@ class InputField(BaseModel):
             raise ValueError(f"{self.name}: lines are for a text field")
         if self.cron and self.type is not FieldType.TEXT:
             raise ValueError(f"{self.name}: a schedule is a text field")
+        if self.suggest and self.type not in (FieldType.TEXT, FieldType.NUMBER):
+            raise ValueError(f"{self.name}: suggestions are for a text or number field")
+        if self.several and self.type is not FieldType.TEXT:
+            raise ValueError(f"{self.name}: only a text field can have several values")
         if self.fetch_certificate and self.lines == 1:
             raise ValueError(f"{self.name}: a certificate needs lines")
         if self.type is FieldType.HOST and self.default is not None:

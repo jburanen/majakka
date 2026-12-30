@@ -10,6 +10,32 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.4.13] - 2026-12-29
+
+- **[core]** Workflows have variables: text, a number, yes or no, one of a list, a host, or hosts. Each has a fixed value, or is asked for at
+  each run. Use them in the hosts and inputs of steps as `{{name}}`, `{{name.address}}` for a host, and `{{this_host.name}}`.
+- **[core]** Workflow editor: drag a variable onto a field, press `{ }`, or type. Fields suggest the variables, and what Majakka and its plugins
+  know, such as hosts, containers and projects. Renaming a variable renames it in all steps.
+- **[core]** Workflows have conditions: groups with AND, OR and NOT, in each other if needed, that compare variables and the status, message or
+  output of earlier steps. Each has steps for if so and for otherwise.
+- **[core]** A step can say that the workflow goes on if it fails.
+- **[core]** Workflows can start by themselves: on a schedule (at most every 15 minutes), or when something happens, also with the host that it is
+  about. A workflow never starts itself, and not twice in 5 minutes for the same event and host.
+- **[core]** Workflows: the step **Back up hosts** uses every plugin that can back up a host, without naming one.
+- **[core]** Backups before updates are also made by plugins that back up the host itself, once for each job and host.
+- **[modular:restic]** New setting **Make a backup before installing updates**, off at first.
+- **[core]** API: `POST /api/workflows/<id>/run` takes `{"variables": {...}}`.
+- **[core]** Plugin API 9.7: `InputField.suggest` and `several`, `Plugin.suggestions()`, and `UpdateBackups`.
+- **[modular:docker]** Suggests projects and containers in workflows.
+- **[modular:proxmox]** Suggests guests in workflows.
+- **[modular:msft_dns]** Suggests zones in workflows.
+- **[modular:msft_dhcp]** Suggests scopes in workflows.
+- **[modular:namecheap]** Suggests domains in workflows.
+- **[modular:npm]** Suggests proxy hosts in workflows.
+- **[modular:nginx_ui]** Suggests sites and rules in workflows.
+- **[modular:oxidized]** Suggests nodes in workflows.
+- **[core]** Links panel: the preview of an icon is inside its field again.
+
 ## [0.4.12] - 2026-12-29
 
 - **[modular:proxmox]** Restarting a guest that is a host in Majakka opens the drawer to reboot that host, with what else stops.

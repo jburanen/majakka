@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import re
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -33,6 +33,8 @@ from majakka.core.plugins import (
     RefreshSpec,
     Stat,
     Stats,
+    Suggest,
+    Suggestion,
     Table,
     Text,
 )
@@ -66,14 +68,14 @@ class NpmPlugin(Plugin):
         short_name="npm",
         long_name="Nginx Proxy Manager",
         icon=_ICON,
-        version="0.1.3",
+        version="0.1.4",
         author="Majakka contributors",
         capabilities=[Capability.PROXY],
         homepage="https://nginxproxymanager.com",
         source_url="https://github.com/jburanen/majakka/tree/main/src/majakka/plugins/npm",
         description="View and manage the proxy hosts and SSL certificates of Nginx Proxy Manager.",
         tier=PluginTier.CORE,
-        api_version="9.0",
+        api_version="9.7",
         uses_hosts=True,
         refresh=RefreshSpec(action="check"),
         sidebar=True,
@@ -135,6 +137,8 @@ class NpmPlugin(Plugin):
                         required=True,
                         help="Separated by commas.",
                         max_length=4000,
+                        suggest=Suggest.PLUGIN,
+                        several=True,
                     )
                 ],
                 timeout_seconds=120,
@@ -153,6 +157,8 @@ class NpmPlugin(Plugin):
                         required=True,
                         help="Separated by commas.",
                         max_length=4000,
+                        suggest=Suggest.PLUGIN,
+                        several=True,
                     )
                 ],
                 timeout_seconds=120,
@@ -215,6 +221,14 @@ class NpmPlugin(Plugin):
     def _state(self, host: Host) -> HostState | None:
         state = self._states.get(host.id)
         return state if state and state.address == host.connection.address else None
+
+    async def suggestions(self, action: str, field: str, hosts: Sequence[Host]) -> list[Suggestion]:
+        states = [s for h in hosts if (s := self._state(h))] if field == "ids" else []
+        return [
+            Suggestion(value=str(p.id), label=", ".join(p.domain_names)[:200])
+            for s in states
+            for p in s.proxy_hosts
+        ]
 
     # ------------------------------------------------------------------ connecting
     async def _get_token(self, host: Host) -> str:

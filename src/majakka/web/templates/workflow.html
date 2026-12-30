@@ -7,9 +7,10 @@
   <div data-answer>{{ error_list(errors) }}</div>
   <form method="post" id="drawer-form" action="{{ '/workflows/' ~ workflow.id ~ '/edit' if workflow else '/workflows/new' }}" novalidate>
     <input type="hidden" name="csrf" value="{{ csrf }}">
-    <input type="hidden" name="steps" value="[]">
+    {# workflow.js fills these in when the form is sent. #}
+    {% for part in ('steps', 'variables', 'triggers') %}<input type="hidden" name="{{ part }}" value="[]">{% endfor %}
     <div class="drawer-cols builder">
-    <div>
+    <div class="builder-parts">
       <fieldset>
         <legend>Workflow</legend>
         <div class="fields">
@@ -18,6 +19,19 @@
           <div class="field"><label for="f-description">Description</label>
             <input id="f-description" type="text" name="description" value="{{ v.description }}" maxlength="1000"></div>
         </div>
+      </fieldset>
+      <fieldset>
+        <legend>Variables</legend>
+        <p class="help hint">Values that steps can use. Drag one onto a field, or type <code>{{ '{{' }}</code> in it. They are stored and logged as they are: never use one for a password.</p>
+        <div class="var-list" id="variables"></div>
+        <button type="button" class="secondary with-icon" id="add-variable">{{ icon('add') }}Add variable</button>
+      </fieldset>
+      <fieldset>
+        <legend>Starts by itself</legend>
+        <p class="help hint">Without any of these, it runs when someone starts it. Schedules are in the time zone {{ time_zone }}.</p>
+        <div class="trigger-list" id="triggers"></div>
+        <div class="builder-add"><button type="button" class="secondary with-icon" id="add-schedule">{{ icon('clock') }}Add schedule</button>
+          <button type="button" class="secondary with-icon" id="add-event">{{ icon('bell') }}Add event</button></div>
       </fieldset>
       <fieldset>
         <legend>Actions</legend>
@@ -36,7 +50,7 @@
     <div>
       <fieldset data-drop>
         <legend>Steps</legend>
-        <p class="help hint">They run from top to bottom. After a step that fails, the rest is skipped.</p>
+        <p class="help hint">They run from top to bottom. After a step that fails, the rest is skipped, unless the step says to go on.</p>
         <ol class="step-list" id="steps"></ol>
       </fieldset>
     </div>

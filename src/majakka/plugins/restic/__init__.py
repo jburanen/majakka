@@ -84,7 +84,7 @@ class ResticPlugin(Plugin):
         short_name="restic",
         long_name="Restic",
         icon=_ICON,
-        version="0.2.2",
+        version="0.2.3",
         author="Majakka contributors",
         capabilities=[Capability.BACKUP],
         homepage="https://restic.net",
@@ -92,13 +92,24 @@ class ResticPlugin(Plugin):
         description="Shows the restic backups of Linux hosts: their snapshots, when they run, and "
         "which last worked or failed. Makes a backup now, and removes snapshots.",
         tier=PluginTier.CORE,
-        api_version="9.4",
+        api_version="9.7",
         uses_hosts=True,
         default_tag="restic",
         sidebar=True,
         # On its own: the repository may be far away, or billed by the request.
         refresh=RefreshSpec(action="list", schedule="25 * * * *"),
         enriches=[DataPoint.BACKUPS],
+        settings=[
+            InputField(
+                name="backup_before_updates",
+                group="Updates",
+                label="Make a backup before installing updates",
+                type=FieldType.BOOL,
+                default=False,
+                help="On hosts that use this plugin. You can choose otherwise for each job and "
+                "each step of a workflow. If it fails, the updates are not installed.",
+            )
+        ],
         actions=[
             ActionSpec(
                 short_name="list",
@@ -466,6 +477,9 @@ class ResticPlugin(Plugin):
             self.ctx.logger.warning("restic.read_failed", host=host.id, error=repr(exc))
 
     # ------------------------------------------------------------------ actions
+    def backs_up_before_updates(self) -> bool:
+        return self.ctx.settings().get("backup_before_updates") is True
+
     async def run_action(
         self, action: str, host: Host | None, inputs: dict[str, Any]
     ) -> ActionResult:

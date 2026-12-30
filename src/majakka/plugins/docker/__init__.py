@@ -22,7 +22,7 @@ import posixpath
 import re
 import secrets
 import shlex
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Sequence
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -46,6 +46,8 @@ from majakka.core.plugins import (
     PluginTier,
     Question,
     RefreshSpec,
+    Suggest,
+    Suggestion,
     WidgetSpec,
     WidgetValue,
     next_run,
@@ -115,6 +117,7 @@ _PROJECT = InputField(
     required=True,
     max_length=1000,
     help="The path of the compose file of the project on the host.",
+    suggest=Suggest.PLUGIN,
 )
 _FORCE = InputField(
     name="force_recreate",
@@ -130,6 +133,8 @@ _CONTAINERS = InputField(
     required=True,
     max_length=4000,
     help="Names, separated by commas.",
+    suggest=Suggest.PLUGIN,
+    several=True,
 )
 
 LOGGING_INPUTS = pages.logging_fields(daemon.Logging())
@@ -194,14 +199,14 @@ class DockerPlugin(Plugin):
         short_name="docker",
         long_name="Docker",
         icon=ICON,
-        version="0.2.3",
+        version="0.2.4",
         author="Majakka contributors",
         capabilities=[Capability.CONTAINERS],
         homepage="https://www.docker.com",
         source_url="https://github.com/jburanen/majakka/tree/main/src/majakka/plugins/docker",
         description="Control containers, and manage compose projects and their files, over SSH.",
         tier=PluginTier.CORE,
-        api_version="9.5",
+        api_version="9.7",
         uses_hosts=True,
         default_tag="docker",
         refresh=RefreshSpec(action="read"),
@@ -335,6 +340,7 @@ class DockerPlugin(Plugin):
                     placeholder="/opt/stacks/web/compose.yaml",
                     max_length=1000,
                     help="Only the images of this compose project. Empty: all images on the host.",
+                    suggest=Suggest.PLUGIN,
                 ),
                 workflow=True,
                 timeout=SCAN_TIMEOUT * 4,
@@ -701,6 +707,18 @@ class DockerPlugin(Plugin):
 
     def _known(self) -> list[tuple[Host, HostState | None]]:
         return [(h, self._state(h)) for h in self._hosts()]
+
+    async def suggestions(self, action: str, field: str, hosts: Sequence[Host]) -> list[Suggestion]:
+        """The projects and containers on the hosts, as they were last read."""
+        found = []
+        for host in hosts:
+            state = self._state(host)
+            if state and field == "project":
+                found += [Suggestion(value=p.path, label=p.title[:200]) for p in state.projects]
+            elif state and field == "containers":
+                names = sorted(c.name for c in state.containers)
+                found += [Suggestion(value=n, label=host.name[:200]) for n in names]
+        return found
 
     async def linked_items(self, host: Host) -> list[LinkedItem]:
         """The projects and containers on the host, as they were last read."""

@@ -10,24 +10,28 @@
 </div>
 <section class="card phone-list">
   {% if workflows %}
-  <div class="table-wrap">{{ table_head('workflows', ['Name', 'Steps', 'Hosts'] + ([''] if writer else []), sort='+Name') }}
+  <div class="table-wrap">{{ table_head('workflows', ['Name', 'Steps', 'Hosts', 'Starts by itself', 'Next run'] + ([''] if writer else []), sort='+Name') }}
     <tbody>
     {% for w in workflows %}
       <tr>
         <td data-phone="name">{% if writer %}<a href="/workflows/{{ w.id }}/edit">{{ w.name }}</a>{% else %}{{ w.name }}{% endif %}
           {%- if w.description %}<br><small class="muted">{{ w.description }}</small>{% endif %}</td>
-        <td data-phone="line">{% for s in w.steps %}<span class="tag">{{ loop.index }}. {{ labels.get((s.plugin, s.action), s.plugin ~ '.' ~ s.action ~ ' (not available)') }}</span>{% endfor %}</td>
-        <td data-phone="line">{% for h in w.steps | map(attribute='hosts') | sum(start=[]) | unique %}<span class="tag">{{ names.get(h, h ~ ' (deleted)') }}</span>{% else %}-{% endfor %}</td>
-        {% if writer %}<td class="row-actions" data-phone="actions"><a class="button secondary icon-button" href="/workflows/{{ w.id }}/edit" title="Edit {{ w.name }}" aria-label="Edit {{ w.name }}">{{ icon('pencil') }}</a><form method="post" action="/workflows/{{ w.id }}/run" data-confirm="{{ questions[w.id] }}">
+        <td data-phone="line">{% for p in placed[w.id] %}{% set s = p.step %}<span class="tag"{% if p.depth %} title="{{ 'If so' if p.branch == 'then' else 'Otherwise' }}"{% endif %}>{{ p.number }}. {% if s.kind == 'if' %}If{% elif s.kind == 'backup' %}Back up hosts{% else %}{{ labels.get((s.plugin, s.action), s.plugin ~ '.' ~ s.action ~ ' (not available)') }}{% endif %}</span>{% endfor %}</td>
+        <td data-phone="line">{% for h in placed[w.id] | map(attribute='step') | rejectattr('kind', 'equalto', 'if') | map(attribute='hosts') | sum(start=[]) | unique %}<span class="tag">{{ titles[w.id][h] if h in titles[w.id] else names.get(h, h ~ ' (deleted)') }}</span>{% else %}-{% endfor %}</td>
+        <td data-phone="line">{% for t in w.triggers if t.enabled %}<span class="tag">{% if t.kind == 'event' %}{{ events.get(t.event, t.event) }}{% else %}{{ t.cron }}{% endif %}</span>{% else %}-{% endfor %}</td>
+        <td data-phone="line">{% if next_runs[w.id] %}{{ next_runs[w.id] | local_time }}{% else %}-{% endif %}</td>
+        {% if writer %}<td class="row-actions" data-phone="actions"><a class="button secondary icon-button" href="/workflows/{{ w.id }}/edit" title="Edit {{ w.name }}" aria-label="Edit {{ w.name }}">{{ icon('pencil') }}</a>
+          {%- if w.asks %}<a class="button secondary icon-button" href="/workflows/{{ w.id }}/run" title="Run {{ w.name }}" aria-label="Run {{ w.name }}">{{ icon('run') }}</a>
+          {%- else %}<form method="post" action="/workflows/{{ w.id }}/run" data-confirm="{{ questions[w.id] }}">
           <input type="hidden" name="csrf" value="{{ csrf }}">
-          {{ icon_button('run', 'Run ' ~ w.name) }}</form></td>{% endif %}
+          {{ icon_button('run', 'Run ' ~ w.name) }}</form>{% endif %}</td>{% endif %}
       </tr>
     {% endfor %}
     </tbody>
   </table></div>
-  <p class="help">Each run is a <a href="/jobs">job</a>. If a step fails, the steps after it are skipped.</p>
+  <p class="help">Each run is a <a href="/jobs">job</a>. If a step fails, the steps after it are skipped, unless it says to go on.</p>
   {% else %}
-  <p class="muted">No workflows yet. A workflow runs actions of your plugins, in order, on the hosts you choose.
+  <p class="muted">No workflows yet. A workflow runs actions of your plugins on the hosts you choose, in order, with conditions between them.
     {%- if writer %} <a href="/workflows/new">Add the first one</a>.{% endif %}</p>
   {% endif %}
 </section>

@@ -14,10 +14,12 @@ import asyncio
 import contextlib
 import uuid
 from collections import Counter
-from collections.abc import Awaitable, Callable, Coroutine, Iterable, Iterator
+from collections.abc import Awaitable, Callable, Coroutine, Iterable, Iterator, Mapping, Sequence
 from contextvars import ContextVar
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
+from functools import partial
 from typing import Any
 
 from sqlalchemy import select
@@ -31,18 +33,34 @@ from majakka.core.logbook import ActivityLog, current_actor
 from majakka.core.maintenance import Maintenance
 from majakka.core.models import Event, Host, PatchOptions
 from majakka.core.os_types import check
+from majakka.core.plugins.actions import ActionSpec
 from majakka.core.plugins.base import Plugin
 from majakka.core.plugins.capabilities import (
     BackupProvider,
     Capability,
     PatchProvider,
     RebootProvider,
+    UpdateBackups,
 )
 from majakka.core.plugins.linked import Impact
 from majakka.core.plugins.manager import PluginManager
 from majakka.core.plugins.panels import ActionResult
 from majakka.core.reboot import RebootError
-from majakka.core.workflows import BackupChoice, StepSpec, Workflow
+from majakka.core.workflow_spec import (
+    AnyStep,
+    BackupChoice,
+    BackupStep,
+    IfStep,
+    Placed,
+    Scope,
+    StepSpec,
+    Value,
+    Workflow,
+    as_text,
+    describe,
+    run_values,
+    walk,
+)
 from majakka.log import get_logger
 
 log = get_logger(__name__)
@@ -61,6 +79,9 @@ Outcome = dict[str, Any]
 # What the user chose in the question of a button that installs updates, for the jobs that the
 # plugin then starts: see BackupChoice.
 backup_choice: ContextVar[BackupChoice] = ContextVar("backup_choice", default="")
+# The ids of the workflows that this runs in, or that led to it: what happens in a job is not to
+# start the same workflow again, see workflow_triggers.py.
+workflow_chain: ContextVar[tuple[str, ...]] = ContextVar("workflow_chain", default=())
 
 
 class JobStatus(StrEnum):
@@ -142,6 +163,7 @@ class JobEngine:
         self._working: Counter[str] = Counter()  # plugin id -> running actions
         # Job id -> the hosts that were backed up for it: once is enough for all of its steps.
         self._backed_up: dict[str, set[str]] = {}
+        self._workflows: Counter[str] = Counter()  # workflow id -> its runs now
         # Called when busy() or working() may have changed.
         self.on_busy_change: Callable[[], None] = lambda: None
         # With the id of a plugin whose actions have all ended.
@@ -157,23 +179,60 @@ class JobEngine:
         self._start(self._run(job_id, kind, host_ids, params))
         return job_id
 
-    async def run_workflow(self, workflow: Workflow, actor: str) -> str:
-        """Run the workflow as it is now: later changes to it have no effect."""
-        params = {
+    async def run_workflow(
+        self,
+        workflow: Workflow,
+        actor: str,
+        given: Mapping[str, Any] | None = None,
+        trigger: str = "",
+    ) -> str:
+        """Run the workflow as it is now: later changes to it have no effect. ``given``: what was
+        entered for the variables that it asks for. ``trigger``: what started it, if not a user.
+        Raises WorkflowError if a variable has no value that fits."""
+        values = run_values(workflow, given or {}, self._inventory.get)
+        scope = Scope({v.name: v for v in workflow.variables}, values, self._inventory.get)
+        placed = walk(workflow.steps)
+        chosen = [h for w in placed if not isinstance(w.step, IfStep) for h in w.step.hosts]
+        params: dict[str, Any] = {
             "workflow": {"id": workflow.id, "name": workflow.name},
-            "hosts": sorted({h for s in workflow.steps for h in s.hosts}),
-            "steps": [s.model_dump() for s in workflow.steps],
+            "hosts": sorted(scope.hosts(chosen)),
+            # Side by side with the results, so without the steps in each other.
+            "steps": [w.step.model_dump(exclude={"then", "otherwise"}) for w in placed],
         }
+        if values:
+            params["variables"] = {
+                v.title: self._shown(scope, v.name, values) for v in workflow.variables
+            }
+        if trigger:
+            params["trigger"] = trigger
         job_id = await self._create(WORKFLOW_RUN, params, actor)
+        detail: dict[str, Any] = {"steps": len(placed), "hosts": params["hosts"]}
+        if trigger:
+            detail["trigger"] = trigger
         await self._activity.record(
-            WORKFLOW_RUN,
-            subject=workflow.name,
-            job=job_id,
-            actor=actor,
-            detail={"steps": len(workflow.steps), "hosts": params["hosts"]},
+            WORKFLOW_RUN, subject=workflow.name, job=job_id, actor=actor, detail=detail
         )
-        self._start(self._run_steps(job_id, WORKFLOW_RUN, workflow.steps))
+        chain = workflow_chain.set((*workflow_chain.get(), workflow.id))
+        try:
+            self._start(self._run_workflow(job_id, workflow, scope))
+        finally:
+            workflow_chain.reset(chain)
         return job_id
+
+    def runs_workflow(self, workflow_id: str) -> bool:
+        """A run of the workflow is queued or running now."""
+        return self._workflows[workflow_id] > 0
+
+    async def _run_workflow(self, job_id: str, workflow: Workflow, scope: Scope) -> None:
+        self._workflows[workflow.id] += 1
+        try:
+            await self._run_steps(job_id, WORKFLOW_RUN, workflow.steps, scope)
+        finally:
+            self._workflows[workflow.id] -= 1
+
+    @staticmethod
+    def _shown(scope: Scope, name: str, values: Mapping[str, Value]) -> str:
+        return as_text(scope.get(name) if values.get(name) is not None else None)
 
     async def start_action(
         self,
@@ -300,55 +359,109 @@ class JobEngine:
         """Whether hosts are backed up before updates if the user does not choose otherwise, or None
         if no plugin with hosts can."""
         found = [
-            plugin.backs_up_before_updates()
+            isinstance(plugin := loaded.instance, UpdateBackups)
+            and plugin.backs_up_before_updates()
             for plugin_id, loaded in self._plugins.plugins.items()
-            if isinstance(plugin := loaded.instance, BackupProvider)
+            if (isinstance(loaded.instance, BackupProvider) or _own_backup(loaded.instance))
             and self._host_use.hosts_for(plugin_id)
         ]
         return any(found) if found else None
 
+    async def _backup_ways(self, host: Host) -> list[_BackupWay]:
+        """Every plugin that can back up the host: from outside, such as with a snapshot of the
+        virtual machine that it is, and on the host itself."""
+        ways = []
+        for place, known in await self._impact.places_of(host):
+            plugin = self._plugins.get(known.plugin_id)
+            if isinstance(plugin, BackupProvider):
+                run = partial(plugin.back_up, place, known.item.id)
+                ways.append(_BackupWay(plugin, "backup", place, BACKUP_TIMEOUT, run))
+        for plugin_id in self._host_use.plugins_for(host):
+            plugin = self._plugins.get(plugin_id)
+            spec = _own_backup(plugin)
+            if plugin is None or spec is None:
+                continue
+            inputs = check(spec.inputs, spec.name, {}, []).settings
+            run = partial(plugin.run_action, spec.short_name, host, inputs)
+            ways.append(_BackupWay(plugin, spec.short_name, host, spec.timeout_seconds, run))
+        return ways
+
+    async def _make_backup(self, job_id: str, host: Host, way: _BackupWay) -> str:
+        """Returns what the plugin says about it. Raises _BackupFailed."""
+        manifest = way.plugin.manifest
+        try:
+            with self._work(manifest.id):
+                async with asyncio.timeout(way.timeout):
+                    result = await way.run()
+            ok, message = result.ok, result.message
+        except TimeoutError:
+            ok, message = False, "It took too long."
+        except Exception as exc:  # noqa: BLE001 - a reason not to install anything
+            ok, message = False, repr(exc)
+        await self._activity.record(
+            manifest.log_name(way.action),
+            way.place,
+            job=job_id,
+            success=ok,
+            detail={"of": host.name, "result": message[:300]},
+        )
+        if not ok:
+            raise _BackupFailed(manifest.long_name, message)
+        return message
+
     async def _back_up(self, job_id: str, host: Host, choice: BackupChoice) -> str:
-        """Before updates: a backup by each plugin that makes them of this host, such as a snapshot
-        of the virtual machine that it is. Returns what to say about it. Raises _NotPossible if one
-        failed: then nothing is to be installed."""
+        """Before updates: a backup by each plugin that makes them of this host. Returns what to say
+        about it. Raises _NotPossible if one failed: then nothing is to be installed."""
         done = self._backed_up.setdefault(job_id, set())
         if host.id in done or choice == "no" or (not choice and not self.backs_up()):
             return ""
         notes: list[str] = []
-        for place, known in await self._impact.places_of(host):
-            plugin, item = self._plugins.get(known.plugin_id), known.item.id
-            if not isinstance(plugin, BackupProvider):
+        for way in await self._backup_ways(host):
+            if not choice and not (
+                isinstance(way.plugin, UpdateBackups) and way.plugin.backs_up_before_updates()
+            ):
                 continue
-            if not choice and not plugin.backs_up_before_updates():
-                continue
-            manifest = self._plugins.plugins[known.plugin_id].instance.manifest
             try:
-                with self._work(known.plugin_id):
-                    async with asyncio.timeout(BACKUP_TIMEOUT):
-                        result = await plugin.back_up(place, item)
-                ok, message = result.ok, result.message
-            except TimeoutError:
-                ok, message = False, "It took too long."
-            except Exception as exc:  # noqa: BLE001 - a reason not to install anything
-                ok, message = False, repr(exc)
-            await self._activity.record(
-                manifest.log_name("backup"),
-                place,
-                job=job_id,
-                success=ok,
-                detail={"of": host.name, "result": message[:300]},
-            )
-            if not ok:
+                notes.append(await self._make_backup(job_id, host, way))
+            except _BackupFailed as exc:
                 raise _NotPossible(
-                    f"Nothing was installed, as {manifest.long_name} could not make a backup "
-                    f"first: {message}"
-                )
-            notes.append(message)
+                    f"Nothing was installed, as {exc.plugin} could not make a backup "
+                    f"first: {exc.message}"
+                ) from exc
         if notes:
             done.add(host.id)
         elif choice == "yes":
-            return f"No backup was made: no plugin that makes them knows what {host.name} runs on."
+            return f"No backup was made: no plugin can back up {host.name}, or what it runs on."
         return " ".join(notes)
+
+    async def _backup_step(self, job_id: str, host_id: str) -> Outcome:
+        """A step that only makes backups: by all plugins that can, also if one of them fails.
+        Never raises."""
+        host = self._inventory.get(host_id)
+        notes: list[str] = []
+        failed: list[str] = []
+        async with self._sem:
+            try:
+                if host is None:
+                    raise _NotPossible("The host no longer exists.")
+                if refusal := self._maintenance.refusal(host):
+                    raise _NotPossible(refusal)
+                ways = await self._backup_ways(host)
+                if not ways:
+                    raise _NotPossible(f"No plugin can back up {host.name}, or what it runs on.")
+                for way in ways:
+                    try:
+                        said = await self._make_backup(job_id, host, way)
+                        notes.append(f"{way.plugin.manifest.long_name}: {said}")
+                    except _BackupFailed as exc:
+                        failed.append(f"{exc.plugin} could not make a backup: {exc.message}")
+                if not failed:  # updates in later steps do not need another one
+                    self._backed_up.setdefault(job_id, set()).add(host.id)
+            except _NotPossible as exc:
+                failed.append(str(exc))
+            except Exception as exc:  # noqa: BLE001
+                failed.append(repr(exc))
+        return {"ok": not failed, "message": " ".join([*failed, *notes]), "output": ""}
 
     # ------------------------------------------------------------------ updates
     async def _provider_for(self, host: Host) -> PatchProvider | None:
@@ -487,61 +600,123 @@ class JobEngine:
         await self._finish(job_id, kind, _status([r["ok"] for r in results.values()]), results)
 
     # ------------------------------------------------------------------ workflows
-    async def _run_steps(self, job_id: str, kind: str, steps: list[StepSpec]) -> None:
-        """One step after the other. After one that failed anywhere, the rest is skipped."""
+    async def _run_steps(
+        self, job_id: str, kind: str, steps: Sequence[AnyStep], scope: Scope | None = None
+    ) -> None:
+        """One step after the other. After one that failed anywhere, the rest is skipped, unless
+        the step says to go on. ``scope``: for the references in a workflow. Without it, nothing
+        in the inputs is one."""
+        placed = walk(steps)
         done: list[dict[str, Any]] = [
-            {"action": self._label(s), "name": self._name(s), "status": "queued", "hosts": {}}
-            for s in steps
+            {
+                "action": self._label(w.step),
+                "name": self._name(w.step),
+                "status": "queued",
+                "hosts": {},
+                **({"depth": w.depth, "branch": w.branch} if w.depth else {}),
+            }
+            for w in placed
         ]
         await self._update(
             job_id, status=JobStatus.RUNNING, started_at=datetime.now(UTC), results={"steps": done}
         )
         await self._publish("job.started", job_id, kind)
-        failed = False
-        for number, step in enumerate(steps):
-            if failed:
-                done[number] = {**done[number], "status": "skipped"}
-                continue
-            done[number] = {**done[number], "status": "running"}
-            await self._update(job_id, results={"steps": done})
-            await self._publish(
-                "job.step", job_id, kind, step=number + 1, steps=len(steps), name=self._name(step)
-            )
-            if step.hosts:
-                outcomes = await asyncio.gather(
-                    *(self._act(job_id, kind, step, h) for h in step.hosts)
-                )
-                found = {"hosts": dict(zip(step.hosts, outcomes, strict=True))}
-            else:
-                outcomes = [await self._act(job_id, kind, step, None)]
-                found = {"outcome": outcomes[0]}
-            status = _status([o["ok"] for o in outcomes])
-            failed = status is not JobStatus.SUCCEEDED
-            done[number] = {**done[number], **found, "status": status}
-        if not failed:
+        run = _Run(job_id, kind, {id(w.step): w for w in placed}, done, scope)
+        await self._run_list(run, steps)
+        for number, step in enumerate(done):
+            if step["status"] == "queued":
+                done[number] = {**step, "status": "skipped"}
+        if not run.failed:
             overall = JobStatus.SUCCEEDED
-        elif done[0]["status"] == JobStatus.FAILED:
-            overall = JobStatus.FAILED
         else:
-            overall = JobStatus.PARTIAL
+            overall = JobStatus.PARTIAL if run.worked else JobStatus.FAILED
         await self._finish(job_id, kind, overall, {"steps": done})
 
-    def _label(self, step: StepSpec) -> str:
+    async def _run_list(self, run: _Run, steps: Sequence[AnyStep]) -> None:
+        for step in steps:
+            if run.stopped:
+                return
+            number = run.placed[id(step)].number
+            run.done[number - 1] = {**run.done[number - 1], "status": "running"}
+            await self._update(run.job_id, results={"steps": run.done})
+            await self._publish(
+                "job.step",
+                run.job_id,
+                run.kind,
+                step=number,
+                steps=len(run.done),
+                name=self._name(step),
+            )
+            if isinstance(step, IfStep):
+                branch, found = _decide(run, step)
+                outcomes = [found["outcome"]]
+            else:
+                branch = ()
+                found = await self._run_one(run, step)
+                outcomes = list(found["hosts"].values()) if "hosts" in found else [found["outcome"]]
+            status = _status([o["ok"] for o in outcomes])
+            run.done[number - 1] = {**run.done[number - 1], **found, "status": status}
+            if run.scope:
+                run.scope.steps[step.id] = {
+                    "status": status,
+                    "message": "\n".join(o["message"] for o in outcomes),
+                    "output": "\n".join(o["output"] for o in outcomes if o["output"]),
+                }
+            if status is not JobStatus.SUCCEEDED:
+                run.failed = True
+                run.stopped = step.on_failure == "stop"
+            if status is not JobStatus.FAILED and not isinstance(step, IfStep):
+                run.worked = True
+            await self._run_list(run, branch)
+
+    async def _run_one(self, run: _Run, step: StepSpec | BackupStep) -> dict[str, Any]:
+        """What came of a step: with "hosts", or "outcome" if it ran on none."""
+        hosts = run.scope.hosts(step.hosts) if run.scope else step.hosts
+        if step.hosts and not hosts:
+            message = "No hosts were chosen for this step."
+            return {"outcome": {"ok": False, "message": message, "output": ""}}
+        if isinstance(step, BackupStep):
+            outcomes = await asyncio.gather(*(self._backup_step(run.job_id, h) for h in hosts))
+            return {"hosts": dict(zip(hosts, outcomes, strict=True))}
+        # For the page of the job: as they are used, except for what is about each host.
+        shown = {"inputs": _filled(run.scope, self._spec(step), step)} if run.scope else {}
+        if not hosts:
+            return {**shown, "outcome": await self._act(run, step, None)}
+        outcomes = await asyncio.gather(*(self._act(run, step, h) for h in hosts))
+        return {**shown, "hosts": dict(zip(hosts, outcomes, strict=True))}
+
+    def _spec(self, step: StepSpec) -> ActionSpec | None:
+        plugin = self._plugins.get(step.plugin)
+        return plugin.manifest.action(step.action) if plugin else None
+
+    def _label(self, step: AnyStep) -> str:
+        if not isinstance(step, StepSpec):
+            return ""
         plugin = self._plugins.get(step.plugin)
         if plugin is None:
             return f"{step.plugin}.{step.action}"
         return plugin.manifest.log_name(step.action)
 
-    def _name(self, step: StepSpec) -> str:
-        plugin = self._plugins.get(step.plugin)
-        spec = plugin.manifest.action(step.action) if plugin else None
+    def _name(self, step: AnyStep) -> str:
+        if isinstance(step, IfStep):
+            return "If"
+        if isinstance(step, BackupStep):
+            return "Back up hosts"
+        spec = self._spec(step)
         return spec.name if spec else step.action
 
-    async def _act(self, job_id: str, kind: str, step: StepSpec, host_id: str | None) -> Outcome:
+    async def _act(self, run: _Run, step: StepSpec, host_id: str | None) -> Outcome:
         """Run a step on one host, or without one. Never raises."""
+        job_id, kind = run.job_id, run.kind
         host = self._inventory.get(host_id) if host_id else None
         async with self._sem:
             try:
+                if run.scope and (spec := self._spec(step)):
+                    try:
+                        inputs = run.scope.inputs(spec.inputs, step.inputs, host)
+                    except ValueError as exc:
+                        raise _NotPossible(str(exc)) from exc
+                    step = step.model_copy(update={"inputs": inputs})
                 affected = await self._affected(step, host)
                 result, backup = await self._run_action(job_id, kind, step, host_id, host)
                 outcome: Outcome = {
@@ -573,8 +748,7 @@ class JobEngine:
     async def _affected(self, step: StepSpec, host: Host | None) -> Impact | None:
         """What stops if the step restarts the host: asked before, as plugins may read the host
         while it restarts. None if it may not."""
-        plugin = self._plugins.get(step.plugin)
-        spec = plugin.manifest.action(step.action) if plugin else None
+        spec = self._spec(step)
         if host is None or spec is None or not spec.may_restart(step.inputs):
             return None
         return await self._impact.of(host)
@@ -661,6 +835,68 @@ class JobEngine:
 
 class _NotPossible(Exception):
     """A step cannot run. The message is for the user."""
+
+
+class _BackupFailed(Exception):
+    def __init__(self, plugin: str, message: str) -> None:
+        super().__init__(message)
+        self.plugin = plugin  # its long name
+        self.message = message
+
+
+@dataclass(frozen=True)
+class _BackupWay:
+    """One plugin that can back up a host."""
+
+    plugin: Plugin
+    action: str  # its short name, for the log
+    place: Host  # where it does that: the host itself, or the one that it runs on
+    timeout: int
+    run: Callable[[], Awaitable[ActionResult]]
+
+
+@dataclass
+class _Run:
+    """The steps of a job while they run."""
+
+    job_id: str
+    kind: str
+    placed: Mapping[int, Placed]  # by the identity of the step
+    done: list[dict[str, Any]]  # the results, in the order of the numbers
+    scope: Scope | None = None
+    stopped: bool = field(default=False)
+    failed: bool = field(default=False)
+    worked: bool = field(default=False)  # a step did something, on one host at least
+
+
+def _own_backup(plugin: Plugin | None) -> ActionSpec | None:
+    """The action with which the plugin backs up its own hosts."""
+    return next((a for a in plugin.manifest.actions if a.backs_up), None) if plugin else None
+
+
+def _decide(run: _Run, step: IfStep) -> tuple[Sequence[AnyStep], dict[str, Any]]:
+    """The branch to go on with, and what to say about it."""
+    assert run.scope is not None  # only workflows have conditions
+    numbers = {w.step.id: w.number for w in run.placed.values()}
+    text = describe(step.condition, numbers)
+    try:
+        holds = run.scope.holds(step.condition)
+    except ValueError as exc:
+        return (), {"outcome": {"ok": False, "message": str(exc), "output": ""}}
+    message = f"{'Yes' if holds else 'No'}: {text}"
+    outcome = {"ok": True, "message": message, "output": ""}
+    return step.then if holds else step.otherwise, {"outcome": outcome}
+
+
+def _filled(scope: Scope | None, spec: ActionSpec | None, step: StepSpec) -> dict[str, Any]:
+    found: dict[str, Any] = {}
+    for name, raw in step.inputs.items():
+        try:
+            assert scope is not None and spec is not None
+            found |= scope.inputs(spec.inputs, {name: raw})
+        except (AssertionError, ValueError):  # such as {{this_host.name}}
+            found[name] = raw
+    return found
 
 
 def _cut_off(step: dict[str, Any]) -> dict[str, Any]:

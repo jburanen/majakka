@@ -39,6 +39,8 @@ from majakka.core.plugins import (
     PluginTier,
     Question,
     RefreshSpec,
+    Suggest,
+    Suggestion,
     Text,
     UploadedFile,
     WidgetSpec,
@@ -79,6 +81,8 @@ _SITES = InputField(
     placeholder="www.example.com",
     required=True,
     max_length=20_000,
+    suggest=Suggest.PLUGIN,
+    several=True,
 )
 _PART = InputField(
     name="part",
@@ -105,14 +109,14 @@ class NginxUiPlugin(Plugin):
         short_name="nginx-ui",
         long_name="Nginx UI",
         icon=_ICON,
-        version="0.3.0",
+        version="0.3.1",
         description="The sites and certificates of Nginx UI and its nodes, and who gets in to each "
         "site: networks that need no password, and users for everyone else.",
         author="Majakka contributors",
         homepage="https://nginxui.com",
         source_url="https://github.com/jburanen/majakka/tree/main/src/majakka/plugins/nginx_ui",
         tier=PluginTier.CORE,
-        api_version="9.1",
+        api_version="9.7",
         capabilities=[Capability.PROXY, Capability.WEB_SERVER],
         refresh=RefreshSpec(action="list"),
         sidebar=True,
@@ -166,7 +170,13 @@ class NginxUiPlugin(Plugin):
                 workflow=True,
                 inputs=[
                     _SITES,
-                    InputField(name="rule", label="Rule", required=True, max_length=100),
+                    InputField(
+                        name="rule",
+                        label="Rule",
+                        required=True,
+                        max_length=100,
+                        suggest=Suggest.PLUGIN,
+                    ),
                     _PART,
                 ],
                 timeout_seconds=1800,
@@ -394,6 +404,17 @@ class NginxUiPlugin(Plugin):
 
     def _setting(self, name: str) -> str:
         return str(self.ctx.settings().get(name) or "").strip()
+
+    async def suggestions(self, action: str, field: str, hosts: Sequence[Host]) -> list[Suggestion]:
+        state = self._state()
+        if state is None:
+            return []
+        if field == "sites":
+            return [Suggestion(value=n) for n in sorted({s.name for s in state.sites})]
+        if field == "rule":
+            names = {pages.title(f.file) for f in state.rules if f.rule}
+            return [Suggestion(value=n) for n in sorted(names)]
+        return []
 
     def _state(self) -> State | None:
         state = self._last

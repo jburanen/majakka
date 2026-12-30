@@ -35,6 +35,8 @@ from majakka.core.plugins import (
     PluginManifest,
     PluginTier,
     RefreshSpec,
+    Suggest,
+    Suggestion,
 )
 
 from . import pages
@@ -81,6 +83,7 @@ _SCOPE = InputField(
     placeholder="192.0.2.0",
     help="The address of its network.",
     max_length=15,
+    suggest=Suggest.PLUGIN,
 )
 _ADDRESS = InputField(name="address", label="Address", required=True, max_length=15)
 _CLIENT = InputField(
@@ -139,7 +142,7 @@ class MsftDhcpPlugin(Plugin):
         # A folder with a clock on a network, like that of the DHCP console of Windows.
         icon='<path d="M11 3.5h3.5L16 5h5v10H11zM11 7.5h10M16 15v4.5M3 19.5h18M5 19.5v2.5'
         'M19 19.5v2.5"/><circle cx="6.5" cy="8" r="4.5"/><path d="M6.5 5.5V8l1.7 1.3"/>',
-        version="0.2.0",
+        version="0.2.1",
         author="Majakka contributors",
         capabilities=[Capability.DHCP],
         homepage="https://learn.microsoft.com/en-us/windows-server/networking/technologies/dhcp/dhcp-top",
@@ -147,7 +150,7 @@ class MsftDhcpPlugin(Plugin):
         description="View, add, change and remove the scopes and reservations of Windows DHCP "
         "servers, see their leases, and which addresses in use answer to ping.",
         tier=PluginTier.CORE,
-        api_version="9.1",
+        api_version="9.7",
         uses_hosts=True,
         default_tag="msft-dhcp",
         refresh=RefreshSpec(action="list"),
@@ -480,6 +483,10 @@ class MsftDhcpPlugin(Plugin):
         await self._checks.save()
 
     # ------------------------------------------------------------------ what is known
+    async def suggestions(self, action: str, field: str, hosts: Sequence[Host]) -> list[Suggestion]:
+        states = [s for h in hosts if (s := self._states.get(h.id))] if field == "scope" else []
+        return [Suggestion(value=x.id, label=x.name[:200]) for s in states for x in s.scopes]
+
     def _hosts(self) -> list[Host]:
         # Another type of host has no PowerShell, also if the plugin was chosen on it.
         found = [h for h in self.ctx.hosts() if h.connection.transport == "winrm"]

@@ -33,6 +33,8 @@ from majakka.core.plugins import (
     PluginManifest,
     PluginTier,
     RefreshSpec,
+    Suggest,
+    Suggestion,
 )
 
 from . import pages
@@ -65,7 +67,12 @@ KEEP = {"": "As it is"}
 SOA_STAYS = "The SOA entry belongs to the zone, and cannot be removed."
 
 _ZONE = InputField(
-    name="domain", label="Zone", required=True, placeholder="example.lan", max_length=253
+    name="domain",
+    label="Zone",
+    required=True,
+    placeholder="example.lan",
+    max_length=253,
+    suggest=Suggest.PLUGIN,
 )
 _NAME = InputField(
     name="hostname", label="Name", placeholder="@", help=pages.NAME_HELP, max_length=253
@@ -129,7 +136,7 @@ class MsftDnsPlugin(Plugin):
         icon='<circle cx="12" cy="6.5" r="5"/><path d="M7 6.5h10M12 1.5c2.6 2.8 2.6 7.2 0 10'
         'c-2.6-2.8-2.6-7.2 0-10z"/><path d="M6.5 14h11v4h-11zM12 14v4M2 18h20v4.5H2zM8.7 18v4.5'
         'M15.3 18v4.5"/>',
-        version="0.2.0",
+        version="0.2.1",
         author="Majakka contributors",
         capabilities=[Capability.DNS],
         homepage="https://learn.microsoft.com/en-us/windows-server/networking/dns/dns-overview",
@@ -137,7 +144,7 @@ class MsftDnsPlugin(Plugin):
         description="View, add, change and remove the zones and entries of Windows DNS servers, "
         "and see which A entries answer to ping.",
         tier=PluginTier.CORE,
-        api_version="9.1",
+        api_version="9.7",
         uses_hosts=True,
         default_tag="msft-dns",
         refresh=RefreshSpec(action="list"),
@@ -435,6 +442,13 @@ class MsftDnsPlugin(Plugin):
         await self._checks.save()
 
     # ------------------------------------------------------------------ what is known
+    async def suggestions(self, action: str, field: str, hosts: Sequence[Host]) -> list[Suggestion]:
+        """The zones of the servers, but not where a new one gets its name."""
+        if field != "domain" or action == "add_zone":
+            return []
+        states = [s for h in hosts if (s := self._states.get(h.id))]
+        return [Suggestion(value=z.name) for s in states for z in in_order(s.zones)]
+
     def _hosts(self) -> list[Host]:
         # Another type of host has no PowerShell, also if the plugin was chosen on it.
         found = [h for h in self.ctx.hosts() if h.connection.transport == "winrm"]

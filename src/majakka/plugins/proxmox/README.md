@@ -121,6 +121,7 @@ In a cluster, each host only shows its own node. Add every node as a host to see
 ## Actions
 
 They run as jobs, and wait until Proxmox VE is done. All but `pve.connect`, `pve.images`, `pve.add_host` and `pve.backup` can be steps in workflows.
+Their fields suggest the guests of the chosen hosts.
 
 | Action | What it does |
 |---|---|

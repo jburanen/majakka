@@ -53,7 +53,8 @@ Made from a demo lab of made-up hosts, not a real network.
   credentials, tags, and the plugins that may use them.
 - **Plugins** define actions, on hosts or on what runs on them. A plugin can have a tag,
   and may then use every host with that tag.
-- **Workflows** run actions from one or more plugins, on one or more hosts, in order.
+- **Workflows** run actions from one or more plugins, on one or more hosts, in order. They can have
+  variables, conditions (AND, OR, NOT), and schedules or events that start them.
 - The **audit log** records changes to Majakka and sign-ins. The **activity log**
   records what was done to hosts. The **exception log** records issues on hosts that
   someone accepted as they are.
@@ -122,13 +123,12 @@ items are complete. Until then, changes are released as 0.4.x.
 
 ### v0.5: Workflows and Initial Beta
 
-- 📋 `core` Workflows: implement workflow concept with input data and visual flow design, triggers, and scheduled/recurring flows
-- 📋 `core` Workflows: a step that backs up a host with whichever plugin can, without naming the plugin
-- 📋 `core` Workflows: backups before updates also with plugins that back up the host itself, such as Restic, and not only with snapshots of virtual machines
 - 📋 `core` Agentic independent code security review
 - 📋 `core` Update/refresh hint text throughout project
 - 📋 `core` Global Search: in header, or invoke with keystroke, include documentation in results
 - 📋 `core` Plugins: Import from tgz/github
+- 📋 `core` Plugin: Review plugins.md for completeness and clarity
+- 📋 `core` Plugin: Review and document design principles on the website and in contributing docs
 
 ### Later / ideas
 
@@ -148,7 +148,8 @@ items are complete. Until then, changes are released as 0.4.x.
 - 💡 `core` Linux: interfaces, dns, ntp, bash aliases, ssh keys, etc
 - 🚧 `core` Docker: add visibility of orphaned volumes and images no longer associated with any container, and of any crontab jobs related to docker.
 - 🚧 `core` Proxmox VE: revisit authentication options to resolve the 403 error when launching console without an active session already established, read in and display/edit the start at boot settings including a dependency-style visualization
-- 🚧 `core` Proxmox VE: implement and text handling of PVE clusters and Ceph filesystems
+- 💡 `core` Proxmox VE: implement and text handling of PVE clusters and Ceph filesystems
+- 🚧 `core` Proxmox VE: the Majakka host column of the guests table should be a link to open the host details drawer
 - 🚧 `core` Restic: add restore capability, or command building for manual pasting
 - 🚧 `core` Nginx UI: add host enrichment to linked items - need to have the nginxui plugin learn it's parent container (and host?)
 - 💡 `core` Prometheus: target health monitoring (and config?)

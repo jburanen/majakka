@@ -2,16 +2,34 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
+from collections.abc import Mapping
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from pydantic import ValidationError
 
 from majakka.core.auth.models import Principal, Role
+from majakka.core.plugins.actions import Suggestion
 from majakka.core.runtime import Runtime
-from majakka.core.workflows import Workflow, WorkflowError, WorkflowNotFoundError, WorkflowSpec
+from majakka.core.workflow_spec import (
+    OPS,
+    Scope,
+    StepSpec,
+    Value,
+    VariableSpec,
+    VariableType,
+    Workflow,
+    WorkflowError,
+    WorkflowSpec,
+    refs,
+    run_values,
+    walk,
+    whole_ref,
+)
+from majakka.core.workflows import WorkflowNotFoundError, suggest_from
 from majakka.web import render
 from majakka.web.drawers import fragment, go, over, wanted
 from majakka.web.security import flash, require_page, verify_csrf
@@ -35,14 +53,27 @@ async def _workflow(request: Request, workflow_id: str) -> Workflow:
 def _messages(exc: ValidationError) -> list[str]:
     out = []
     for e in exc.errors():
-        field, *rest = e["loc"] or ("workflow",)
+        field, *rest = e["loc"] or ("",)
+        said = e["msg"].removeprefix("Value error, ")
         if field == "steps" and rest:
-            out.append(f"Step {int(rest[0]) + 1}: {'.'.join(map(str, rest[1:]))}: {e['msg']}")
+            # With the steps that it is in: "2, then 1". The rest is about the form of the data.
+            place = [str(int(x) + 1) if isinstance(x, int) else str(x) for x in rest]
+            shown = [x for x in place if x not in ("action", "backup", "if", "group", "compare")]
+            out.append(f"Step {' '.join(shown)}: {said}")
         elif field == "steps" and e["type"] == "too_short":
             out.append("Add at least one action.")
+        elif field in ("variables", "triggers") and rest:
+            kind = str(field).removesuffix("s").capitalize()
+            what = f" ({rest[-1]})" if len(rest) > 1 and isinstance(rest[-1], str) else ""
+            out.append(f"{kind} {int(rest[0]) + 1}{what}: {said}")
+        elif field:
+            out.append(f"{str(field).capitalize()}: {said}")
         else:
-            out.append(f"{str(field).capitalize()}: {e['msg']}")
+            out.append(f"{said[:1].upper()}{said[1:]}.")
     return out
+
+
+PARTS = ("steps", "variables", "triggers")  # sent as JSON
 
 
 async def _editor(
@@ -51,22 +82,21 @@ async def _editor(
     values: dict[str, Any],
     errors: list[str] | None = None,
 ) -> Response:
-    """``values``: name, description, steps."""
+    """``values``: name, description, and PARTS."""
     rt = _rt(request)
-    hosts: dict[str, list[dict[str, str]]] = {}
+    hosts: dict[str, list[str]] = {}
     actions = []
     for a in rt.workflows.actions():
         if a.plugin_id not in hosts:
             usable = sorted(rt.host_use.hosts_for(a.plugin_id), key=lambda h: h.name.lower())
-            hosts[a.plugin_id] = [{"id": h.id, "name": h.name} for h in usable]
+            hosts[a.plugin_id] = [h.id for h in usable]
+        spec = a.spec.model_dump(mode="json", exclude={"workflow", "timeout_seconds"})
+        for shown, f in zip(spec["inputs"], a.spec.inputs, strict=True):
+            shown["suggest"] = bool(suggest_from(f))
         actions.append(
-            {
-                "plugin": a.plugin_id,
-                "plugin_name": a.plugin_name,
-                "label": a.label,
-                **a.spec.model_dump(mode="json", exclude={"workflow", "timeout_seconds"}),
-            }
+            {"plugin": a.plugin_id, "plugin_name": a.plugin_name, "label": a.label, **spec}
         )
+    everything = sorted(rt.inventory.all(), key=lambda h: h.name.lower())
     return await fragment(
         request,
         "workflow.html",
@@ -76,12 +106,15 @@ async def _editor(
         # For workflow.js.
         data={
             "actions": actions,
-            "hosts": hosts,  # those each plugin uses
-            "names": {h.id: h.name for h in rt.inventory.all()},
-            "steps": values["steps"],
+            "hosts": hosts,  # the ids of those each plugin uses
+            "all_hosts": [{"id": h.id, "name": h.name} for h in everything],
+            **{part: values[part] for part in PARTS},
+            "events": rt.workflows.events(),
+            "ops": OPS,
             "backs_up": rt.jobs.backs_up(),
         },
         plugins=sorted({(a["plugin"], a["plugin_name"]) for a in actions}, key=lambda p: p[1]),
+        time_zone=rt.system.time_zone,
         errors=errors or [],
     )
 
@@ -90,14 +123,16 @@ async def _save(request: Request, workflow: Workflow | None) -> Response:
     await verify_csrf(request)
     form = await request.form()
     values: dict[str, Any] = {k: str(form.get(k, "")).strip() for k in ("name", "description")}
-    values["steps"] = []
-    try:
-        steps = json.loads(str(form.get("steps", "")))
-        if not isinstance(steps, list) or not all(isinstance(s, dict) for s in steps):
-            raise ValueError
-    except ValueError:  # also what json raises
-        return await _editor(request, workflow, values, ["The steps could not be read."])
-    values["steps"] = steps
+    values |= {part: [] for part in PARTS}
+    for part in PARTS:
+        try:
+            # Forms without the others are from before there were any.
+            found = json.loads(str(form.get(part, "" if part == "steps" else "[]")))
+            if not isinstance(found, list) or not all(isinstance(s, dict) for s in found):
+                raise ValueError
+        except (ValueError, RecursionError):  # also what json raises
+            return await _editor(request, workflow, values, [f"The {part} could not be read."])
+        values[part] = found
     service = _rt(request).workflows
     try:
         spec = WorkflowSpec.model_validate(values)
@@ -116,20 +151,32 @@ async def _save(request: Request, workflow: Workflow | None) -> Response:
 MAX_IN_QUESTION = 15  # lines about each host, in the question before a run
 
 
-async def _question(rt: Runtime, workflow: Workflow) -> str:
-    """To confirm a run: with the hosts that it may restart, and what else that stops."""
+async def _question(
+    rt: Runtime, workflow: Workflow, values: Mapping[str, Value] | None = None
+) -> tuple[str, bool]:
+    """To confirm a run: with the hosts that it may restart, and what else that stops. And whether
+    there are any. ``values``: of the variables, or else those that are filled in at first."""
     specs = {(a.plugin_id, a.spec.short_name): a.spec for a in rt.workflows.actions()}
+    known = values if values is not None else {v.name: v.value for v in workflow.variables}
+    scope = Scope({v.name: v for v in workflow.variables}, known, rt.inventory.get)
     ids: dict[str, None] = {}
-    for s in workflow.steps:
-        spec = specs.get((s.plugin, s.action))
-        if spec and spec.may_restart(s.inputs):
-            ids |= dict.fromkeys(s.hosts)
+    for w in walk(workflow.steps):
+        spec = specs.get((w.step.plugin, w.step.action)) if isinstance(w.step, StepSpec) else None
+        if spec is None:
+            continue
+        try:
+            if spec.may_restart(scope.inputs(spec.inputs, w.step.inputs)):
+                ids |= dict.fromkeys(scope.hosts(w.step.hosts))
+        except ValueError:  # a host that is gone, or {{this_host}}: not about a restart
+            only = {n: v for n, v in w.step.inputs.items() if not refs(v)}
+            if spec.may_restart(only):
+                ids |= dict.fromkeys(scope.hosts(w.step.hosts))
     parts = [f"Run {workflow.name} now?"]
     for host in filter(None, map(rt.inventory.get, ids)):
         impact = await rt.impact.of(host)
         about = f"It may restart {host.name}" + (", which also stops:" if impact else ".")
         parts.append("\n".join([about, *impact.lines(MAX_IN_QUESTION)]))
-    return "\n\n".join(parts)
+    return "\n\n".join(parts), len(parts) > 1
 
 
 @router.get("/workflows", response_class=HTMLResponse)
@@ -140,17 +187,37 @@ async def workflows(request: Request, _: Reader) -> Response:
         request,
         "workflows.html",
         workflows=found,
-        questions={w.id: await _question(rt, w) for w in found},
+        questions={w.id: (await _question(rt, w))[0] for w in found if not w.asks},
+        placed={w.id: walk(w.steps) for w in found},
+        next_runs={w.id: rt.workflow_triggers.next_run(w) for w in found},
+        events=rt.workflows.events(),
+        titles={w.id: {f"{{{{{v.name}}}}}": v.title for v in w.variables} for w in found},
         labels={(a.plugin_id, a.spec.short_name): a.label for a in rt.workflows.actions()},
         names={h.id: h.name for h in rt.inventory.all()},
     )
+
+
+_EMPTY: dict[str, Any] = {"name": "", "description": "", **{part: [] for part in PARTS}}
+
+
+@router.get("/workflows/suggestions")
+async def suggestions(
+    request: Request,
+    _: Writer,
+    plugin: str,
+    action: str,
+    field: str,
+    host: Annotated[list[str] | None, Query()] = None,
+) -> list[Suggestion]:
+    """For an input of an action, while someone types: see static/workflow.js."""
+    return await _rt(request).workflows.suggestions(plugin, action, field, host or [])
 
 
 @router.get("/workflows/new", response_class=HTMLResponse)
 async def new_workflow(request: Request, _: Writer) -> Response:
     if not wanted(request):
         return over("/workflows", request)
-    return await _editor(request, None, {"name": "", "description": "", "steps": []})
+    return await _editor(request, None, _EMPTY)
 
 
 @router.post("/workflows/new")
@@ -163,7 +230,7 @@ async def edit_workflow(request: Request, workflow_id: str, _: Writer) -> Respon
     workflow = await _workflow(request, workflow_id)
     if not wanted(request):
         return over("/workflows", request)
-    return await _editor(request, workflow, workflow.model_dump(exclude={"id"}))
+    return await _editor(request, workflow, workflow.model_dump(mode="json", exclude={"id"}))
 
 
 @router.post("/workflows/{workflow_id}/edit")
@@ -171,11 +238,90 @@ async def update_workflow(request: Request, workflow_id: str, _: Writer) -> Resp
     return await _save(request, await _workflow(request, workflow_id))
 
 
+def _suggests(rt: Runtime, workflow: Workflow, variable: VariableSpec) -> dict[str, Any] | None:
+    """The input that a variable is for, if there are suggestions for it: then the form before a
+    run has the same."""
+    specs = {(a.plugin_id, a.spec.short_name): a.spec for a in rt.workflows.actions()}
+    scope = Scope({}, {v.name: v.value for v in workflow.variables}, rt.inventory.get)
+    for w in walk(workflow.steps):
+        spec = specs.get((w.step.plugin, w.step.action)) if isinstance(w.step, StepSpec) else None
+        for f in spec.inputs if spec else []:
+            if whole_ref(w.step.inputs.get(f.name)) == variable.name and suggest_from(f):
+                return {
+                    "plugin": w.step.plugin,
+                    "action": w.step.action,
+                    "field": f.name,
+                    "several": f.several,
+                    "hosts": scope.hosts(w.step.hosts),
+                }
+    return None
+
+
+async def _run_form(
+    request: Request,
+    workflow: Workflow,
+    values: Mapping[str, Any],
+    errors: list[str] | None = None,
+    question: str = "",
+) -> Response:
+    """The drawer that asks for the variables of a run. ``question``: about what it restarts."""
+    rt = _rt(request)
+    return await fragment(
+        request,
+        "workflow_run.html",
+        400 if errors or question else 200,
+        workflow=workflow,
+        values=values,
+        suggests={v.name: _suggests(rt, workflow, v) for v in workflow.asks},
+        hosts=sorted(rt.inventory.all(), key=lambda h: h.name.lower()),
+        question=question,
+        confirmed=_digest(question),
+        errors=errors or [],
+    )
+
+
+def _digest(question: str) -> str:
+    return hashlib.sha256(question.encode()).hexdigest() if question else ""
+
+
+@router.get("/workflows/{workflow_id}/run", response_class=HTMLResponse)
+async def ask_before_run(request: Request, workflow_id: str, _: Writer) -> Response:
+    workflow = await _workflow(request, workflow_id)
+    if not wanted(request):
+        return over("/workflows", request)
+    return await _run_form(request, workflow, {v.name: v.value for v in workflow.asks})
+
+
 @router.post("/workflows/{workflow_id}/run")
 async def run_workflow(request: Request, workflow_id: str, principal: Writer) -> Response:
     await verify_csrf(request)
     workflow = await _workflow(request, workflow_id)
-    job_id = await _rt(request).jobs.run_workflow(workflow, principal.username)
+    rt = _rt(request)
+    form = await request.form()
+    given: dict[str, Any] = {}
+    for v in workflow.asks:
+        name = f"v.{v.name}"
+        if v.type is VariableType.HOSTS:
+            given[v.name] = [str(x) for x in form.getlist(name)]
+        elif v.type is VariableType.BOOL:
+            given[v.name] = name in form
+        else:
+            given[v.name] = str(form.get(name, ""))
+    try:
+        if workflow.asks:  # else the button already asked
+            values = run_values(workflow, given, rt.inventory.get)
+            question, restarts = await _question(rt, workflow, values)
+            if restarts and form.get("confirmed") != _digest(question):
+                return await _run_form(request, workflow, given, question=question)
+        job_id = await rt.jobs.run_workflow(workflow, principal.username, given)
+    except WorkflowError as exc:
+        if workflow.asks:
+            return await _run_form(request, workflow, given, exc.messages)
+        flash(request, str(exc), "error")
+        return RedirectResponse("/workflows", 303)
+    if wanted(request):
+        flash(request, f"Started {workflow.name}. See Jobs for its result.", "success")
+        return await go(request, "/workflows")
     return RedirectResponse(f"/jobs/{job_id}", 303)
 
 

@@ -86,6 +86,8 @@ work the same.
 
 ## Actions
 
+In workflows, the fields suggest the nodes.
+
 | Action | In workflows | What it does |
 |---|---|---|
 | `oxidized.list` | yes | Reads the nodes. Changes nothing |

@@ -1,6 +1,6 @@
 """Plugin system: base classes, capabilities, actions, panels, OS types, and the loader."""
 
-from majakka.core.plugins.actions import ActionSpec
+from majakka.core.plugins.actions import ActionSpec, Suggestion
 from majakka.core.plugins.base import (
     PLUGIN_API_VERSION,
     Plugin,
@@ -19,6 +19,7 @@ from majakka.core.plugins.capabilities import (
     Notifier,
     PatchProvider,
     RebootProvider,
+    UpdateBackups,
 )
 from majakka.core.plugins.certificates import CertificateSource, pem
 from majakka.core.plugins.data import DATA_POINTS, DataPoint
@@ -35,7 +36,7 @@ from majakka.core.plugins.drawers import (
     reboot_href,
     rows_of,
 )
-from majakka.core.plugins.fields import FieldType, InputField
+from majakka.core.plugins.fields import FieldType, InputField, Suggest
 from majakka.core.plugins.linked import AffectedItem, Impact, LinkedHost, LinkedItem
 from majakka.core.plugins.notify import AddressKind, EventSpec, NotifierSpec
 from majakka.core.plugins.os_types import LINUX, OSTypeSpec
@@ -149,9 +150,12 @@ __all__ = [
     "SocketRefusedError",
     "Stat",
     "Stats",
+    "Suggest",
+    "Suggestion",
     "Switch",
     "Table",
     "Text",
+    "UpdateBackups",
     "UploadedFile",
     "WidgetLink",
     "WidgetSpec",

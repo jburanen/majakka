@@ -263,7 +263,7 @@ files of up to 96 KiB together.
 
 ## Actions
 
-Most run as jobs, and can be steps in workflows.
+Most run as jobs, and can be steps in workflows. Their fields suggest the projects and containers of the chosen hosts.
 
 | Action | What it does |
 |---|---|

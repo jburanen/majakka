@@ -161,6 +161,8 @@ administrators** can use it, as it decides what root runs.
 | `restic.forget` | no | Runs `restic forget` for the selected snapshots, with `--prune` if you choose to free the space too |
 
 - A backup fails, also for a workflow, if some files could not be read, although restic then keeps an incomplete snapshot.
+- Under **Plugins → Settings**, **Make a backup before installing updates** (off at first) runs `restic.backup` on a host before a job
+  installs updates on it, once for each job. For each job and each step of a workflow you can choose otherwise. If the backup fails, nothing is installed on that host.
 - A backup from Majakka may take up to 12 hours. After that Majakka stops waiting; a service goes on.
 - `restic.backup` waits for the maintenance window of the host, if that applies to all jobs.
 - Majakka reads the hosts every hour. Change that under **Plugins → Settings**.
