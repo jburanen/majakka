@@ -106,6 +106,7 @@ pytest -q
 ruff check . && ruff format .
 mypy
 majakka plugins       # list discovered plugins and load errors
+majakka plugin-manifest <folder>  # write and check the manifest.json that a plugin needs to be imported
 ```
 
 ## Contributing with others

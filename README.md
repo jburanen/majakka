@@ -34,13 +34,14 @@ Made from a demo lab of made-up hosts, not a real network.
 
 ## Principles
 
-- **An orchestrator, not a repository.** Majakka stores no packages, code,
+- **An orchestrator, not a repository.** Majakka stores no packages,
   backups or inventories of record. It coordinates the tools that already
   exist, such as `apt`, `dnf`, Windows Update, and hypervisor and appliance
   APIs. It keeps only operational state: job history, the audit and
-  activity logs, and recent check results.
+  activity logs, recent check results, and its own settings and plugins.
 - **API first, SSH as fallback.** If a platform has a management API, Majakka
-  uses it, otherwise it connects over SSH.
+  uses it, otherwise it connects over SSH, or WinRM for Windows. Your machines
+  need no agent.
 - **Modular by design.** Everything specific to one platform lives in a
   plugin. The core stays small: plugin system, inventory, secrets,
   transports, job engine, events, API/UI, and auth.
@@ -66,17 +67,37 @@ Made from a demo lab of made-up hosts, not a real network.
  Browser --->|  Web UI / REST API (FastAPI)                                          |
              |        |                                                              |
              |  Core: Runtime - PluginManager - Inventory - JobEngine - EventBus     |
-             |        |          SecretStore - TransportFactory (SSH / HTTPS)        |
+             |        |          SecretStore - TransportFactory (SSH, WinRM, HTTPS)  |
              |        v                                                              |
              |  Plugins (capabilities):                                              |
              |   InventorySource, PatchProvider, HealthChecker, Notifier, ...        |
              +--------+------------------------------+-------------------------------+
-                      | SSH (asyncssh)               | HTTPS APIs
+                      | SSH, WinRM                   | HTTPS APIs
                       v                              v
-                Linux / BSD hosts         Proxmox, NAS, firewalls, services
+             Linux and Windows hosts      Proxmox VE, Nginx UI, Namecheap, ...
 ```
 
-See [docs/architecture.md](docs/architecture.md) and [docs/plugins.md](docs/plugins.md).
+See [docs/architecture.md](docs/architecture.md).
+
+## Plugins
+
+These come with Majakka. You can disable those that you do not need on the **Plugins** page.
+
+| For | Plugins |
+|---|---|
+| Updates | [Apt Packages](src/majakka/plugins/apt/README.md), [Windows Update](src/majakka/plugins/msft_wu/README.md) |
+| Virtual machines and containers | [Proxmox VE](src/majakka/plugins/proxmox/README.md), [Docker](src/majakka/plugins/docker/README.md) |
+| DNS and DHCP | [Windows DNS](src/majakka/plugins/msft_dns/README.md), [Windows DHCP](src/majakka/plugins/msft_dhcp/README.md), [Namecheap DNS](src/majakka/plugins/namecheap/README.md) |
+| Web servers and proxies | [Nginx](src/majakka/plugins/nginx/README.md), [Nginx UI](src/majakka/plugins/nginx_ui/README.md), [Nginx Proxy Manager](src/majakka/plugins/npm/README.md) |
+| Backups | [Restic](src/majakka/plugins/restic/README.md), [Oxidized](src/majakka/plugins/oxidized/README.md) for network devices |
+| Notifications | [Email (SMTP)](src/majakka/plugins/smtp/README.md), [ntfy](src/majakka/plugins/ntfy/README.md) |
+| Hosts from a file | [Static inventory](src/majakka/plugins/static_inventory/README.md) |
+
+**Add others:** administrators can import a plugin on the Plugins page, from a `.tgz` file or a link to a public repository on
+GitHub. Majakka checks it without running it, and shows what it does before you confirm. After that it runs inside Majakka with
+full access to your hosts and secrets, so only import plugins from authors you trust.
+
+**Write your own:** start with [docs/plugins.md](docs/plugins.md) and the [plugin template](examples/plugin-template/).
 
 ## Quick start (Docker Compose)
 
@@ -86,7 +107,8 @@ cp env.example .env
 cp config/majakka.example.yaml   config/majakka.yaml
 mkdir -p secrets
 openssl rand -base64 48 > secrets/majakka_secret_key   # master key: sessions + secret vault
-chmod 600 secrets/*
+cp ~/.ssh/<lab-key> secrets/ssh_key_lab   # optional: without it, remove both ssh_key_lab entries from docker-compose.yml
+chmod 600 secrets/* && sudo chown 10001 secrets/*      # the user that Majakka runs as in the container
 docker compose up -d --build
 docker compose logs majakka | grep setup_token   # one-time token for the wizard
 # then open http://127.0.0.1:8080 and follow the first-run wizard
@@ -106,11 +128,10 @@ Majakka create its own service account with an administrator's login that it use
 
 Each feature is either **core** or **modular**:
 
-- **Core** ships with Majakka: in `majakka.core`, or as a core plugin such as `apt`, `msft_wu`, `msft_dns`, `msft_dhcp`, `restic`, `oxidized`, `nginx` or `nginx_ui`.
+- **Core** ships with Majakka: in `majakka.core`, or as a core plugin, as all [plugins above](#plugins) are.
   Core plugins can be disabled, but not removed. They use the same
   plugin API as any other plugin.
-- **Modular** ships as an optional plugin. It can be bundled in
-  `src/majakka/plugins/`, installed with pip, dropped into `/plugins`, or imported in the web UI.
+- **Modular** is an optional plugin: imported in the web UI, dropped into `/plugins`, or installed with pip.
 
 ## Roadmap
 
@@ -125,7 +146,6 @@ items are complete. Until then, changes are released as 0.4.x.
 
 - 📋 `core` Agentic independent code security review
 - 📋 `core` Update/refresh hint text throughout project
-- 📋 `core` Plugins: Review plugins.md for completeness and clarity
 - 📋 `core` Plugins: Review and document design principles on the website and in contributing docs
 
 ### v0.6: Virtualization and Networking
@@ -157,7 +177,7 @@ items are complete. Until then, changes are released as 0.4.x.
 - 🚧 `core` Docker: add visibility of orphaned volumes and images no longer associated with any container, and of any crontab jobs related to docker.
 - 🚧 `core` Proxmox VE: revisit authentication options to resolve the 403 error when launching console without an active session already established, read in and display/edit the start at boot settings including a dependency-style visualization
 - 🚧 `core` Restic: add restore capability, or command building for manual pasting
-- 🚧 `core` Nginx UI: add host enrichment to linked items - need to have the nginxui plugin learn it's parent container (and host?)
+- 🚧 `core` Nginx UI: add host enrichment to linked items - need to have the nginxui plugin learn its parent container (and host?)
 - 💡 `core` Prometheus: target health monitoring (and config?)
 - 💡 `core` Hosts: add terminal/ssh access
 

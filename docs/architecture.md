@@ -17,7 +17,7 @@
 ```
 src/majakka/
 ├── main.py              ASGI app factory; mounts the API, UI and plugin routers
-├── cli.py               `majakka serve | plugins`
+├── cli.py               `majakka serve | plugins | plugin-manifest`
 ├── config.py            Settings (env > YAML > defaults); never holds secret values
 ├── log.py               structlog setup
 ├── api/                 REST API (/api/...)
@@ -65,7 +65,7 @@ src/majakka/
 │   ├── migrations/      Alembic database migrations
 │   ├── transport/       SSH, WinRM and HTTPS transports
 │   └── db.py            Operational state and settings; runs migrations
-├── plugins/             Bundled plugins. Core: static_inventory, apt, msft_wu, msft_dns, msft_dhcp, restic, oxidized, nginx, nginx_ui. Modular: proxmox
+├── plugins/             Bundled plugins, all core: see the list in the README
 └── web/                 UI: pages, first-run wizard, sign-in routes, sessions/CSRF, templates
 ```
 
@@ -181,9 +181,9 @@ plugin is enabled, that it may use the host, and that the inputs are valid.
 
 | Extension point   | Purpose                                      | Example plugins |
 |-------------------|----------------------------------------------|-----------------|
-| `InventorySource` | Supply extra, read-only hosts                | static_inventory, netbox |
-| `PatchProvider`   | List and apply updates on a type of host     | apt, dnf, windows_update |
-| `HealthChecker`   | Produce health checks for a host             | basic_checks, docker |
+| `InventorySource` | Supply extra, read-only hosts                | static_inventory |
+| `PatchProvider`   | List and apply updates on a type of host     | apt, msft_wu |
+| `HealthChecker`   | Produce health checks for a host             | none yet: core does not use it so far |
 | `Notifier`        | Deliver notifications that core addressed    | smtp, ntfy |
 | Plugin `actions`  | Offer steps for workflows, see [plugins.md](plugins.md#actions) | any |
 | Plugin `os_types` | Add OS types with their own settings         | proxmox |
