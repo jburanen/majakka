@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "_tables.html" import table_head with context %}
-{% from "_icons.html" import icon, icon_button %}
+{% from "_icons.html" import icon, icon_button, plugin_icon with context %}
 {% block title %}Workflows · Majakka{% endblock %}
 {% block content %}
 {% set writer = principal.can_write() %}
@@ -10,7 +10,7 @@
 </div>
 <section class="card phone-list">
   {% if workflows %}
-  <div class="table-wrap">{{ table_head('workflows', ['Name', 'Steps', 'Hosts', 'Starts by itself', 'Next run'] + ([''] if writer else []), sort='+Name') }}
+  <div class="table-wrap">{{ table_head('workflows', ['Name', 'Steps', 'Hosts', 'Plugins', 'Starts by itself', 'Next run'] + ([''] if writer else []), sort='+Name') }}
     <tbody>
     {% for w in workflows %}
       <tr>
@@ -18,6 +18,9 @@
           {%- if w.description %}<br><small class="muted">{{ w.description }}</small>{% endif %}</td>
         <td data-phone="line">{% for p in placed[w.id] %}{% set s = p.step %}<span class="tag"{% if p.depth %} title="{{ 'If so' if p.branch == 'then' else 'Otherwise' }}"{% endif %}>{{ p.number }}. {% if s.kind == 'if' %}If{% elif s.kind == 'backup' %}Back up hosts{% else %}{{ labels.get((s.plugin, s.action), s.plugin ~ '.' ~ s.action ~ ' (not available)') }}{% endif %}</span>{% endfor %}</td>
         <td data-phone="line">{% for h in placed[w.id] | map(attribute='step') | rejectattr('kind', 'equalto', 'if') | map(attribute='hosts') | sum(start=[]) | unique %}<span class="tag">{{ titles[w.id][h] if h in titles[w.id] else names.get(h, h ~ ' (deleted)') }}</span>{% else %}-{% endfor %}</td>
+        <td data-phone="line">{% if used[w.id] %}<span class="plugin-icons">
+          {%- for m in used[w.id] %}{% if m.sidebar and principal.can_read(m.id) %}<a href="/plugins/{{ m.id }}" title="{{ m.long_name }}">{{ plugin_icon(m, true) }}</a>
+          {%- else %}<span title="{{ m.long_name }}">{{ plugin_icon(m, true) }}</span>{% endif %}{% endfor %}</span>{% else %}-{% endif %}</td>
         <td data-phone="line">{% for t in w.triggers if t.enabled %}<span class="tag">{% if t.kind == 'event' %}{{ events.get(t.event, t.event) }}{% else %}{{ t.cron }}{% endif %}</span>{% else %}-{% endfor %}</td>
         <td data-phone="line">{% if next_runs[w.id] %}{{ next_runs[w.id] | local_time }}{% else %}-{% endif %}</td>
         {% if writer %}<td class="row-actions" data-phone="actions"><a class="button secondary icon-button" href="/workflows/{{ w.id }}/edit" title="Edit {{ w.name }}" aria-label="Edit {{ w.name }}">{{ icon('pencil') }}</a>

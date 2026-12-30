@@ -1,7 +1,7 @@
-// The workflow editor, on a page of its own: drag actions into the workflow, put conditions between them, and
-// fill them in, with values or with the variables of the workflow. A variable is dragged onto a
-// field, or chosen from the list that opens while someone types in it. See core/workflow_spec.py
-// for what is saved.
+// The workflow editor, on a page of its own. Actions and conditions are added from a dialog, and are rows
+// to drag into order. The one that is selected has its fields in the panel beside them, for values or
+// for the variables of the workflow. A variable is chosen from the list that opens while someone types.
+// The name and the variables are in a drawer of the page. See core/workflow_spec.py for what is saved.
 // drawer.js calls setUpWorkflow for each drawer that it shows, for the form before a run.
 (() => {
   // Text goes in as text: names come from plugins and users.
@@ -166,8 +166,8 @@
   const setUpEditor = (source) => {
     const data = JSON.parse(source.textContent);
     const form = document.getElementById("workflow-form");
-    const actions = document.getElementById("actions");
     const board = document.getElementById("steps");
+    const settings = document.getElementById("workflow-settings");
     const varList = document.getElementById("variables");
     const triggerList = document.getElementById("triggers");
     const steps = new Map(); // <li> -> step
@@ -201,35 +201,6 @@
       }
       return found;
     };
-    let draggedVar = null; // {name, type}
-    // Lets a variable be dropped on the element: `kind` as above, `take` gets "{{name}}".
-    const accepts = (el, kind, take) => {
-      const fits = () => draggedVar && fitting(kind).some((f) => f.value === token(draggedVar.name));
-      const over = (e) => {
-        if (!fits()) return;
-        e.preventDefault();
-        e.stopPropagation();
-        e.dataTransfer.dropEffect = "copy";
-        el.classList.add("over");
-      };
-      el.addEventListener("dragenter", over);
-      el.addEventListener("dragover", over);
-      el.addEventListener("dragleave", (e) => el.contains(e.relatedTarget) || el.classList.remove("over"));
-      el.addEventListener("drop", (e) => {
-        el.classList.remove("over");
-        if (!fits()) return;
-        e.preventDefault();
-        e.stopPropagation();
-        take(token(draggedVar.name));
-      });
-      el.markFor = () => el.classList.toggle("takes-var", Boolean(fits()));
-      el.dataset.takesVar = "";
-    };
-    const markDrops = () => {
-      form.classList.toggle("dragging-var", Boolean(draggedVar));
-      for (const el of form.querySelectorAll("[data-takes-var]")) el.markFor();
-    };
-
     // Where a variable is used, for the suggestions of its value: the same as those of that field.
     const usedBy = (name) => {
       for (const step of inOrder().flatMap(partsOf)) {
@@ -306,7 +277,6 @@
       const el = html("details", "var");
       const summary = html("summary");
       const chip = html("span", "chip");
-      chip.draggable = true;
       const about = html("small");
       summary.append(chip, " ", about);
       const name = textBox(saved?.name, "domain");
@@ -396,16 +366,6 @@
         refresh();
         sync();
       });
-      chip.addEventListener("dragstart", (e) => {
-        draggedVar = entry.get();
-        e.dataTransfer.effectAllowed = "copy";
-        e.dataTransfer.setData("text/plain", token(draggedVar.name));
-        setTimeout(markDrops); // Chrome ends a drag when the page changes in this event
-      });
-      chip.addEventListener("dragend", () => {
-        draggedVar = null;
-        markDrops();
-      });
       drawValue(saved?.value);
       refresh();
       variables.push(entry);
@@ -480,7 +440,7 @@
       const use = button("{ }", `Use a variable for ${def.label}`, () => {
         if (!list.hidden && current?.input === use) return close();
         const found = fitting(kind, usesHosts);
-        show(use, found.length ? found : [{ value: "", label: "No variable fits yet. Add one under Variables." }], (v) => v && take(v));
+        show(use, found.length ? found : [{ value: "", label: "No variable fits yet. Add one in Workflow Settings." }], (v) => v && take(v));
       }, "use-var");
       use.addEventListener("blur", close);
       use.addEventListener("keydown", onKey);
@@ -515,7 +475,6 @@
           several: def.several,
         });
       }
-      accepts(el, kind, take);
       input.addEventListener("input", touch);
       return field;
     };
@@ -563,11 +522,6 @@
         field.touched = true;
         sync();
       });
-      accepts(el, "hosts", (value) => {
-        field.touched = true;
-        field.set([...new Set([...chosen, value])]);
-        changed();
-      });
       draw();
       return field;
     };
@@ -581,56 +535,260 @@
       return { el, get: () => input.value };
     };
 
+    // -------------------------------------------------------------- items
+    // A step or a condition: a row that says what it is, and its fields, in the panel beside the
+    // steps while the row is selected. A block (If, And, Or, Not) has a frame below its row, with
+    // the items that are in it.
+    const icon = (name) => {
+      const found = document.querySelector(`template[data-icon="${CSS.escape(name)}"]`);
+      return found?.content.firstElementChild.cloneNode(true) ?? html("span", "icon");
+    };
+    const iconButton = (name, label, onClick) => {
+      const el = button("", label, onClick, "icon-button quiet");
+      el.append(icon(name));
+      return el;
+    };
+    const items = new Map(); // <li> -> item
+    const columns = form.querySelector(".builder");
+    const panel = document.getElementById("editor");
+    const panelTitle = document.getElementById("editor-title");
+    const panelKind = document.getElementById("editor-kind");
+    const panelBody = document.getElementById("editor-body");
+    let selected = null; // its <li>
+    const drawPanel = () => {
+      const item = items.get(selected);
+      if (!item) return;
+      panelTitle.textContent = item.title();
+      panelKind.textContent = item.kind();
+    };
+    const select = (li, focus = false) => {
+      close();
+      for (const [other, item] of items) {
+        other.classList.toggle("selected", other === li);
+        item.editor.hidden = other !== li;
+        item.opener.setAttribute("aria-pressed", String(other === li));
+      }
+      selected = li;
+      panel.hidden = !li;
+      columns.classList.toggle("editing", Boolean(li));
+      if (!li) return;
+      drawPanel();
+      panelBody.scrollTop = 0;
+      for (let block = li.parentElement.closest("li"); block; block = block.parentElement.closest("li")) items.get(block).fold(false);
+      items.get(li).row.scrollIntoView({ block: "nearest" });
+      if (focus) (items.get(li).editor.querySelector("input, select, textarea") ?? panelTitle).focus({ preventScroll: true });
+    };
+    document.getElementById("editor-close").addEventListener("click", () => {
+      const opener = items.get(selected)?.opener;
+      select(null);
+      opener?.focus();
+    });
+
+    // What can be done with an item: one menu for all of them.
+    const menu = html("div", "item-menu");
+    menu.popover = "auto";
+    menu.setAttribute("role", "menu");
+    document.body.append(menu);
+    let menuFor = null;
+    const openMenu = (opener, li) => {
+      const entry = (name, label, onClick, className = "") => {
+        const el = html("button", `with-icon ${className}`);
+        el.type = "button";
+        el.setAttribute("role", "menuitem");
+        el.append(icon(name), label);
+        el.addEventListener("click", () => {
+          menu.hidePopover();
+          onClick();
+        });
+        return el;
+      };
+      menu.replaceChildren(
+        entry("up", "Move up", () => move(li, -1)),
+        entry("down", "Move down", () => move(li, 1)),
+        entry("copy", "Duplicate", () => duplicate(li)),
+        entry("delete", "Delete", () => remove(li), "delete"),
+      );
+      menuFor = opener;
+      menu.showPopover();
+      const [at, size] = [opener.getBoundingClientRect(), menu.getBoundingClientRect()];
+      menu.style.left = `${Math.max(8, at.right - size.width)}px`;
+      menu.style.top = `${at.bottom + size.height + 8 > window.innerHeight ? Math.max(8, at.top - size.height - 4) : at.bottom + 4}px`;
+      menu.firstElementChild.focus();
+    };
+    menu.addEventListener("keydown", (e) => {
+      const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+      if (!step) return;
+      e.preventDefault();
+      const all = [...menu.children];
+      all[(all.indexOf(document.activeElement) + step + all.length) % all.length].focus();
+    });
+    const menuButton = (label, about) => {
+      let wasOpen = false; // a press outside the menu closes it, before the click
+      const el = iconButton("more", label, () => {
+        if (!wasOpen) openMenu(el, about());
+        wasOpen = false;
+      });
+      el.setAttribute("aria-haspopup", "menu");
+      el.addEventListener("pointerdown", () => (wasOpen = menuFor === el && menu.matches(":popover-open")));
+      return el;
+    };
+    document.getElementById("editor-close").before(menuButton("More", () => selected));
+
+    // `title`, `kind`, `code`, `chips`, `about` and `problem` are functions, as they change with the fields.
+    // `body`: what is in a block.
+    const makeItem = (li, { name, title, kind, code = "", chips = () => [], about = () => "", problem = () => "", fields = [], body = null }) => {
+      const row = html("div", "item-row");
+      row.draggable = true;
+      const sign = html("span", body ? "item-sign gate" : "item-sign");
+      const text = html("div", "item-text");
+      const line = html("div", "item-line");
+      // Not a <button>: Firefox does not drag what is one.
+      const opener = html("span", "item-title");
+      opener.tabIndex = 0;
+      opener.setAttribute("role", "button");
+      opener.setAttribute("aria-pressed", "false");
+      const small = html("small", "item-about");
+      const wrong = html("small", "warn");
+      const chipBox = html("span", "item-chips");
+      line.append(opener);
+      if (code) line.append(html("code", "", code));
+      line.append(chipBox);
+      text.append(line, small, wrong);
+      const grip = html("span", "item-grip");
+      grip.title = "Drag to move";
+      grip.append(icon("grip"));
+      let folds = null;
+      const fold = (folded) => {
+        if (!folds) return;
+        li.classList.toggle("folded", folded);
+        folds.setAttribute("aria-expanded", String(!folded));
+      };
+      if (body) {
+        folds = html("button", "fold");
+        folds.type = "button";
+        folds.title = "Show or hide what is in it";
+        folds.setAttribute("aria-label", folds.title);
+        folds.addEventListener("click", () => {
+          fold(!li.classList.contains("folded"));
+          if (li.classList.contains("folded") && selected && selected !== li && li.contains(selected)) select(null);
+        });
+        row.append(folds);
+      }
+      row.append(sign, text, grip, menuButton("More", () => li));
+      row.addEventListener("click", (e) => e.target.closest("button") || select(li));
+      opener.addEventListener("keydown", (e) => {
+        if (e.key !== "Enter" && e.key !== " ") return;
+        e.preventDefault();
+        select(li, true);
+      });
+      row.addEventListener("dragstart", (e) => startDrag(e, li, row));
+      row.addEventListener("dragend", endDrag);
+      li.classList.add("item");
+      li.append(row);
+      if (body) {
+        li.classList.add("block");
+        const frame = html("div", "block-body");
+        frame.append(...body);
+        li.append(frame);
+        fold(false);
+      }
+      const editor = html("div", "fields");
+      editor.hidden = true;
+      editor.append(...fields);
+      panelBody.append(editor);
+      let shown = "";
+      const item = {
+        li, row, editor, opener, title, kind, fold,
+        draw: (number) => {
+          opener.textContent = number ? `${number}. ${title()}` : title();
+          const names = chips();
+          chipBox.replaceChildren(...names.slice(0, 3).map((n) => html("span", refOf(n) ? "chip" : "tag", n)));
+          if (names.length > 3) chipBox.append(html("span", "tag", `+${names.length - 3}`));
+          chipBox.title = names.length > 3 ? names.join(", ") : "";
+          small.textContent = small.title = about();
+          wrong.textContent = problem();
+          const now = name();
+          if (now !== shown) sign.replaceChildren(icon((shown = now)));
+        },
+      };
+      items.set(li, item);
+      return item;
+    };
+    const drawItems = () => {
+      const numbers = new Map(elements().map((li, i) => [li, i + 1]));
+      for (const [li, item] of items) item.draw(numbers.get(li));
+      drawPanel();
+    };
+    // Of a step or a check: what to say about its fields in its row.
+    const hostChips = (part) => (part.hosts?.get() ?? []).map((id) => (refOf(id) ? id : (hostNames[id] ?? id)));
+    const valuesOf = (part) => part.fields
+      .filter((f) => !f.el.hidden && f.def.type !== "bool" && f.get() !== "" && f.get() !== null)
+      .slice(0, 3)
+      .map((f) => `${f.def.label}: ${f.def.choices?.[f.get()] ?? String(f.get()).split("\n")[0]}`);
+    const missing = (part) => {
+      if (part.hosts && !part.hosts.get().length) return "Choose at least one host";
+      const field = part.fields.find((f) => f.def.required && !f.el.hidden && f.get() === "");
+      return field ? `Fill in: ${field.def.label}` : "";
+    };
+    const addButton = (text, onClick, className = "outline") => {
+      const el = html("button", `with-icon add-item ${className}`);
+      el.type = "button";
+      el.append(icon("add"), text);
+      el.addEventListener("click", onClick);
+      return el;
+    };
+
     // -------------------------------------------------------------- conditions
     const STATUS = ["succeeded", "partial", "failed", "skipped"];
     const NUMBERS = ["lt", "le", "gt", "ge"];
-    // What plugins can look up when the condition is reached: actions with `answers`, by plugin.
+    const upper = (text) => text.slice(0, 1).toUpperCase() + text.slice(1);
+    const conditions = new Map(); // <li> -> node
+    const nodesIn = (ol) => [...ol.children].filter((li) => conditions.has(li)).map((li) => conditions.get(li));
+    // What plugins can look up when the condition is reached: actions with `answers`.
     const CHECKS = data.actions.filter((a) => a.answers);
-    const checkId = (a) => `check:${a.plugin}.${a.short_name}`;
-    const checkGroups = () => [...new Set(CHECKS.map((a) => a.plugin_name))].map((name) => {
-      const group = html("optgroup");
-      group.label = `Look it up: ${name}`;
-      group.append(...CHECKS.filter((a) => a.plugin_name === name).map((a) => new Option(a.answers, checkId(a))));
-      return group;
-    });
-    // Another kind of condition was chosen: `onReplace` puts that one in its place.
-    const checkOf = (value) => {
-      const spec = CHECKS.find((a) => checkId(a) === value);
-      return spec && { kind: "check", plugin: spec.plugin, action: spec.short_name, hosts: [], inputs: null };
+    const MATCH = {
+      all: { name: "And", icon: "gate_and", description: "Holds if all of its conditions hold.", choice: "All of them (AND)" },
+      any: { name: "Or", icon: "gate_or", description: "Holds if any of its conditions holds.", choice: "Any of them (OR)" },
+      none: { name: "Not", icon: "gate_not", description: "Holds if none of its conditions holds.", choice: "None of them (NOT)" },
     };
-    const NOTHING = { kind: "compare", left: "", op: "eq", right: "" };
-    const makeCheck = (saved, onRemove, onReplace) => {
+    // The steps that come before the one that has this in it.
+    const stepsBefore = (el) => {
+      const own = elements().indexOf(el.closest("li.step"));
+      return inOrder().slice(0, own < 0 ? undefined : own);
+    };
+    const partsOfStep = (s) => ["status", "message", ...(s.spec ? ["output"] : [])];
+
+    const makeCheck = (saved) => {
+      const li = html("li", "condition");
       const spec = CHECKS.find((a) => a.plugin === saved.plugin && a.short_name === saved.action);
-      const el = html("div", "condition-check");
-      const head = html("div", "condition");
-      const what = html("select");
-      what.setAttribute("aria-label", "What to look up");
-      const now = `check:${saved.plugin}.${saved.action}`;
-      what.append(new Option("A variable or an earlier step...", ""), ...checkGroups());
-      if (!spec) what.append(new Option(`${saved.plugin}.${saved.action} (not available)`, now));
-      what.value = now;
-      what.addEventListener("change", () => onReplace(node, checkOf(what.value) ?? NOTHING));
-      head.append(what, button("×", "Remove this condition", () => onRemove(node)));
-      el.append(head);
       const part = { spec, fields: [], hosts: null };
+      const shown = [];
       if (spec) {
-        const body = html("div", "fields");
         if (spec.uses_hosts) {
           part.hosts = makeHosts(data.hosts[spec.plugin], saved.hosts ?? []);
-          body.append(part.hosts.el);
+          shown.push(part.hosts.el);
         }
         for (const def of spec.inputs.filter((f) => f.name !== spec.fails_with)) {
           const field = makeInput(def, part);
           if (saved.inputs) field.set(saved.inputs[def.name]);
           part.fields.push(field);
-          body.append(field.el);
+          shown.push(field.el);
         }
-        el.append(body, html("p", "help", "Looked up when the workflow gets here. If that does not work, this step fails, and nothing in it runs."));
+        shown.push(html("p", "help", "Looked up when the workflow gets here. If that does not work, this step fails, and nothing in it runs."));
       } else {
-        el.append(html("p", "warn", "No enabled plugin can look this up now. It stays as it is until you remove it."));
+        shown.push(html("p", "warn", "No enabled plugin can look this up now. It stays as it is until you delete it."));
       }
-      const node = {
-        el,
+      makeItem(li, {
+        name: () => (spec ? `plugin:${spec.plugin}` : "alert"),
+        title: () => (spec ? upper(spec.answers) : `${saved.plugin}.${saved.action}`),
+        kind: () => (spec ? `Condition, looked up by ${spec.plugin_name}` : "Condition"),
+        code: spec?.label,
+        chips: () => hostChips(part),
+        about: () => valuesOf(part).join(" · "),
+        problem: () => (spec ? missing(part) : "Not available now"),
+        fields: shown,
+      });
+      conditions.set(li, {
         draw: () => {},
         rename: () => {}, // as the fields of a step
         checks: () => [part],
@@ -639,19 +797,16 @@
           const given = part.fields.filter((f) => !f.el.hidden && f.get() !== "").map((f) => [f.def.name, f.get()]);
           return { kind: "check", plugin: spec.plugin, action: spec.short_name, hosts: part.hosts?.get() ?? [], inputs: Object.fromEntries(given) };
         },
-      };
-      return node;
+      });
+      return li;
     };
-    const makeComparison = (step, saved, onRemove, onReplace) => {
-      const el = html("div", "condition");
+    const makeComparison = (saved) => {
+      const li = html("li", "condition");
       const left = html("select");
-      left.setAttribute("aria-label", "What to compare");
       const op = html("select");
-      op.setAttribute("aria-label", "How to compare");
-      const place = html("div", "field");
       const right = textBox(saved.right);
-      right.setAttribute("aria-label", "With what");
-      place.append(right);
+      const leftField = labelled("What to compare", left);
+      const place = labelled("With", right);
       const typeOf = () => known().find((v) => v.name === left.value);
       const possible = () => {
         const v = typeOf();
@@ -666,122 +821,86 @@
         valuesFirst: true,
       });
       const draw = (value = left.value) => {
-        const own = elements().findIndex((li) => steps.get(li) === step);
-        const before = inOrder().slice(0, own < 0 ? undefined : own);
         const pairs = known().flatMap((v) => [[v.name, v.label || v.name], ...(v.type === "host" ? [[`${v.name}.address`, `Address of ${v.label || v.name}`]] : [])]);
-        before.forEach((s, i) => {
-          const name = `step ${i + 1}, ${s.title}`;
-          pairs.push([`steps.${s.id}.status`, `Status of ${name}`], [`steps.${s.id}.message`, `Message of ${name}`]);
-          if (s.spec) pairs.push([`steps.${s.id}.output`, `Output of ${name}`]);
+        stepsBefore(li).forEach((s, i) => {
+          for (const what of partsOfStep(s)) pairs.push([`steps.${s.id}.${what}`, `${upper(what)} of step ${i + 1}, ${s.title}`]);
         });
         options(left, [["", "Choose..."], ...pairs], value);
-        left.append(...checkGroups());
         const kind = typeOf()?.type;
         const fits = Object.entries(data.ops).filter(([o]) => !NUMBERS.includes(o) || kind === "number" || kind === "text" || kind === "select" || op.value === o);
         options(op, fits, op.value || saved.op);
         place.hidden = ["empty", "not_empty"].includes(op.value);
       };
-      left.addEventListener("change", () => {
-        const check = checkOf(left.value);
-        if (check) onReplace(node, check);
-      });
-      accepts(left, "any", (value) => {
-        draw(refOf(value));
-        changed();
-      });
       draw(saved.left);
       op.value = saved.op;
       place.hidden = ["empty", "not_empty"].includes(op.value);
-      el.append(left, op, place, button("×", "Remove this condition", () => onRemove(node)));
-      const node = {
-        el, draw,
+      const value = () => (place.hidden ? "" : right.value.trim());
+      makeItem(li, {
+        name: () => (left.value.startsWith("steps.") ? "history" : "equals"),
+        title: () => {
+          if (!left.value) return "Compare a value";
+          return [left.selectedOptions[0].textContent, op.selectedOptions[0].textContent, place.hidden ? "" : value() || "(nothing)"].join(" ").trim();
+        },
+        kind: () => "Condition",
+        problem: () => (left.value ? "" : "Choose what to compare"),
+        fields: [leftField, labelled("How", op), place],
+      });
+      conditions.set(li, {
+        draw,
         checks: () => [],
-        get: () => ({ kind: "compare", left: left.value, op: op.value, right: place.hidden ? "" : right.value.trim() }),
+        get: () => ({ kind: "compare", left: left.value, op: op.value, right: value() }),
         rename: (from, to, renamed) => {
-          const value = left.value.split(".")[0] === from ? to + left.value.slice(from.length) : left.value;
-          draw(value);
+          draw(left.value.split(".")[0] === from ? to + left.value.slice(from.length) : left.value);
           right.value = renamed(right.value);
         },
-      };
-      return node;
-    };
-    const makeGroup = (step, saved, onRemove = null) => {
-      const el = html("div", "condition-group");
-      const head = html("div", "condition-head");
-      const match = html("select");
-      match.setAttribute("aria-label", "How many of these conditions");
-      options(match, [["all", "All of these (AND)"], ["any", "Any of these (OR)"], ["none", "None of these (NOT)"]], saved.match);
-      const rows = html("div");
-      let nodes = [];
-      const drop = (node) => {
-        nodes = nodes.filter((n) => n !== node);
-        node.el.remove();
-        changed();
-      };
-      const make = (c) => {
-        if (c.kind === "group") return makeGroup(step, c, drop);
-        return c.kind === "check" ? makeCheck(c, drop, replace) : makeComparison(step, c, drop, replace);
-      };
-      const replace = (old, c) => {
-        const node = make(c);
-        nodes = nodes.map((n) => (n === old ? node : n));
-        old.el.replaceWith(node.el);
-        changed();
-        node.el.querySelector("select").focus();
-      };
-      const add = (c) => {
-        const node = make(c);
-        nodes.push(node);
-        rows.append(node.el);
-      };
-      const fresh = NOTHING;
-      head.append(
-        match,
-        button("+ Condition", "Add a condition", () => {
-          add(fresh);
-          changed();
-        }),
-        button("+ Group", "Add a group of conditions, with its own AND, OR or NOT", () => {
-          add({ kind: "group", match: "any", conditions: [fresh] });
-          changed();
-        }),
-      );
-      if (onRemove) head.append(button("×", "Remove this group", () => onRemove(node)));
-      el.append(head, rows);
-      for (const c of saved.conditions) add(c);
-      // An action that can be a condition can be dropped here.
-      const check = () => dragged && !(dragged instanceof Element) && dragged.answers && checkOf(checkId(dragged));
-      const over = (e) => {
-        if (!check()) return;
-        e.preventDefault();
-        e.stopPropagation();
-        marker.remove();
-        el.classList.add("over");
-      };
-      el.addEventListener("dragenter", over);
-      el.addEventListener("dragover", over);
-      el.addEventListener("dragleave", (e) => el.contains(e.relatedTarget) || el.classList.remove("over"));
-      el.addEventListener("drop", (e) => {
-        el.classList.remove("over");
-        const c = check();
-        if (!c) return;
-        e.preventDefault();
-        e.stopPropagation();
-        endDrag();
-        const empty = nodes.find((n) => n.get().kind === "compare" && !n.get().left);
-        if (empty) return replace(empty, c);
-        add(c);
-        changed();
       });
-      const node = {
-        el,
-        draw: () => nodes.forEach((n) => n.draw()),
-        checks: () => nodes.flatMap((n) => n.checks()),
-        get: () => ({ kind: "group", match: match.value, conditions: nodes.map((n) => n.get()) }),
-        rename: (...names) => nodes.forEach((n) => n.rename(...names)),
-      };
-      return node;
+      return li;
     };
+    // The conditions of a block, with how many of them have to hold.
+    const makeConditions = (saved) => {
+      const el = html("div", "conditions");
+      const ol = html("ol", "condition-list");
+      ol.append(...saved.conditions.map(loadCondition));
+      el.append(ol, addButton("Add condition", () => adder.open("condition", ol)));
+      const match = html("select");
+      options(match, Object.entries(MATCH).map(([value, m]) => [value, m.choice]), saved.match ?? "all");
+      const count = () => nodesIn(ol).length;
+      return {
+        el,
+        field: labelled("How many of its conditions have to hold", match),
+        match: () => MATCH[match.value],
+        title: () => {
+          const n = count();
+          if (!n) return "";
+          if (match.value === "none") return n === 1 ? "If 1 condition does not match" : `If none of ${n} conditions matches`;
+          if (n === 1) return "If 1 condition matches";
+          return match.value === "any" ? `If any of ${n} conditions matches` : `If all ${n} conditions match`;
+        },
+        problem: () => (count() ? "" : "Add at least one condition"),
+        draw: () => nodesIn(ol).forEach((n) => n.draw()),
+        checks: () => nodesIn(ol).flatMap((n) => n.checks()),
+        get: () => ({ kind: "group", match: match.value, conditions: nodesIn(ol).map((n) => n.get()) }),
+        rename: (...names) => nodesIn(ol).forEach((n) => n.rename(...names)),
+      };
+    };
+    const makeGroup = (saved) => {
+      const li = html("li", "condition");
+      const node = makeConditions(saved);
+      makeItem(li, {
+        name: () => node.match().icon,
+        title: () => node.title() || node.match().name,
+        kind: () => `Block of conditions: ${node.match().name}`,
+        problem: node.problem,
+        fields: [node.field],
+        body: [node.el],
+      });
+      conditions.set(li, node);
+      return li;
+    };
+    function loadCondition(c) {
+      if (c.kind === "group") return makeGroup(c);
+      return c.kind === "check" ? makeCheck(c) : makeComparison(c);
+    }
 
     // -------------------------------------------------------------- filling in
     const isShown = (step, field) =>
@@ -819,10 +938,11 @@
         const chosen = h.get();
         if (chosen.length) hosts = { ids: chosen, from: filled ? hosts.from : here };
       });
-      for (const ol of [board, ...board.querySelectorAll(".step-list")]) {
-        ol.classList.toggle("empty", !ol.querySelector(":scope > .step"));
+      for (const ol of [board, ...board.querySelectorAll(".step-list, .condition-list")]) {
+        ol.classList.toggle("empty", !ol.querySelector(":scope > .item"));
       }
       for (const row of triggerList.children) row.draw?.();
+      drawItems();
     };
 
     // -------------------------------------------------------------- steps
@@ -830,91 +950,126 @@
       sync();
       board.dispatchEvent(new Event("change", { bubbles: true }));
     };
-    const branchesOf = (li) => [...li.querySelectorAll(":scope > .branch > .step-list")];
-    // One place up or down, also into and out of the branches of a condition.
+    const branchesOf = (li) => [...li.querySelectorAll(":scope > .block-body > .branch > .step-list")];
+    // The lists in a block that can take items of the same kind.
+    const listsIn = (li) => (steps.has(li) ? branchesOf(li) : [...li.querySelectorAll(":scope > .block-body > .conditions > .condition-list")]);
+    // One place up or down, also into and out of blocks.
     const move = (li, by) => {
       const up = by < 0;
       const other = up ? li.previousElementSibling : li.nextElementSibling;
       const place = li.parentElement;
       if (other) {
-        const inside = branchesOf(other);
+        const inside = listsIn(other);
         if (inside.length) up ? inside.at(-1).append(li) : inside[0].prepend(li);
         else up ? other.before(li) : other.after(li);
       } else {
-        const around = place.closest("li.step");
-        if (!around) return;
-        const both = branchesOf(around);
-        const next = both[both.indexOf(place) + by];
+        const around = place.closest("li.item");
+        if (!around || steps.has(around) !== steps.has(li)) return; // conditions stay with their step
+        const all = listsIn(around);
+        const next = all[all.indexOf(place) + by];
         if (next) up ? next.append(li) : next.prepend(li);
         else up ? around.before(li) : around.after(li);
       }
       changed();
+      select(li);
     };
-    const IF = { kind: "if", name: "If", label: "Condition", description: "Go one way or the other, by the variables, by what came of earlier steps, or by what a plugin looks up, such as a DNS record: with AND, OR and NOT." };
-    const BACKUP = { kind: "backup", name: "Back up hosts", label: "Any plugin", description: "With every plugin that can: a backup on the host, such as with Restic, or a snapshot of the virtual machine that it is." };
+    const remove = async (li) => {
+      const title = items.get(li).title();
+      if (li.querySelector("li.item") && (await window.majakka.ask(`Delete "${title}", with everything in it?`, [], [], { danger: true })) === null) return;
+      for (const inside of [li, ...li.querySelectorAll("li.item")]) {
+        items.get(inside).editor.remove();
+        if (selected === inside) select(null);
+        items.delete(inside);
+        steps.delete(inside);
+        conditions.delete(inside);
+      }
+      li.remove();
+      changed();
+    };
+    // Its values were chosen, so they are not filled in from earlier steps.
+    const keepValues = (li) => {
+      const parts = [li, ...li.querySelectorAll("li.item")].flatMap((x) => (steps.has(x) ? partsOf(steps.get(x)) : (conditions.get(x)?.checks() ?? [])));
+      for (const part of parts) for (const f of [...part.fields, ...(part.hosts ? [part.hosts] : [])]) f.touched = true;
+    };
+    const duplicate = (li) => {
+      let copy;
+      if (steps.has(li)) {
+        // The copies get ids of their own, also where they refer to each other.
+        const own = new Map([li, ...li.querySelectorAll("li.step")].map((x) => [steps.get(x).id, newStepId()]));
+        const text = JSON.stringify(steps.get(li).get())
+          .replace(/"id":"(s\d+)"/g, (all, id) => (own.has(id) ? `"id":"${own.get(id)}"` : all))
+          .replace(/\bsteps\.(s\d+)\./g, (all, id) => (own.has(id) ? `steps.${own.get(id)}.` : all));
+        copy = load(JSON.parse(text));
+      } else copy = loadCondition(structuredClone(conditions.get(li).get()));
+      keepValues(copy);
+      li.after(copy);
+      changed();
+      select(copy);
+    };
+    const IF = { kind: "if", name: "If", icon: "branch", description: "Go one way or the other, by the variables, by what came of earlier steps, or by what a plugin looks up, such as a DNS record." };
+    const BACKUP = { kind: "backup", name: "Back up hosts", icon: "cat_archive", plugin_name: "Any plugin", uses_hosts: true, description: "With every plugin that can: a backup on the host, such as with Restic, or a snapshot of the virtual machine that it is." };
 
     const makeStep = (spec, saved = null) => {
       const li = html("li", "step");
       const kind = saved?.kind ?? spec?.kind ?? "action";
       const title = spec ? spec.name : `${saved.plugin}.${saved.action}`;
-      const head = html("div", "step-head");
-      head.draggable = true;
-      const text = html("div", "step-title");
-      text.append(html("strong", "", title));
-      if (spec && kind === "action") text.append(" ", html("code", "", spec.label));
-      const up = button("↑", `Move ${title} up`, () => {
-        move(li, -1);
-        up.focus();
-      });
-      const down = button("↓", `Move ${title} down`, () => {
-        move(li, 1);
-        down.focus();
-      });
-      const remove = button("×", `Remove ${title}`, async () => {
-        const inside = li.querySelectorAll("li.step").length;
-        if (inside && (await window.majakka.ask(`Remove this condition, with the ${inside} ${inside === 1 ? "step" : "steps"} in it?`, [], [], "Remove")) === null) return;
-        li.remove();
-        changed();
-      });
-      head.append(text, up, down, remove);
-      li.append(head);
       noteId(saved?.id);
       const step = { kind, spec: kind === "action" ? spec : null, saved, title, id: saved?.id || newStepId(), fields: [], hosts: null, condition: null };
       steps.set(li, step);
       let goOn = null;
       if (kind === "if") {
-        li.classList.add("step-if");
-        step.condition = makeGroup(step, saved?.condition ?? { match: "all", conditions: [{ kind: "compare", left: "", op: "eq", right: "" }] });
-        li.append(step.condition.el);
-        for (const [branch, name] of [["then", "If so"], ["otherwise", "Otherwise"]]) {
+        const condition = makeConditions(saved?.condition ?? { match: "all", conditions: [] });
+        step.condition = condition;
+        const body = [html("p", "block-label", "Conditions"), condition.el];
+        for (const [branch, name] of [["then", "Then do"], ["otherwise", "Otherwise do"]]) {
           const part = html("div", `branch ${branch}`);
           const ol = html("ol", "step-list");
-          part.append(html("span", "branch-name", name), ol);
-          li.append(part);
+          part.append(html("p", "block-label", name), ol, addButton("Add action", () => adder.open("action", ol)));
+          body.push(part);
           for (const s of saved?.[branch] ?? []) ol.append(load(s));
         }
-      } else if (!spec) {
-        li.append(html("p", "warn", "No enabled plugin offers this action now. The step stays as it is until you remove it."));
+        makeItem(li, {
+          name: () => IF.icon,
+          title: () => condition.title() || IF.name,
+          kind: () => "If, with what to do then and otherwise",
+          problem: condition.problem,
+          fields: [condition.field, html("p", "help", "For AND, OR and NOT within it, add a block with Add condition.")],
+          body,
+        });
       } else {
-        const body = html("div", "fields");
-        if (kind === "backup" || spec.uses_hosts) {
-          step.hosts = makeHosts(kind === "backup" ? data.all_hosts.map((h) => h.id) : data.hosts[spec.plugin], saved?.hosts ?? []);
-          body.append(step.hosts.el);
+        const shown = [];
+        if (!spec) {
+          shown.push(html("p", "warn", "No enabled plugin offers this action now. The step stays as it is until you delete it."));
+        } else {
+          if (spec.description) shown.push(html("p", "help", spec.description));
+          if (spec.uses_hosts) {
+            step.hosts = makeHosts(kind === "backup" ? data.all_hosts.map((h) => h.id) : data.hosts[spec.plugin], saved?.hosts ?? []);
+            shown.push(step.hosts.el);
+          }
+          for (const def of spec.inputs ?? []) {
+            const field = makeInput(def, step);
+            if (saved) field.set(saved.inputs?.[def.name]);
+            step.fields.push(field);
+            shown.push(field.el);
+          }
+          // Without a plugin that can make backups, what was chosen before stays.
+          if (spec.patches && data.backs_up !== null) {
+            step.backup = makeBackup(saved?.backup ?? "");
+            shown.push(step.backup.el);
+          }
+          goOn = tickBox("Go on with the next steps if this fails", saved?.on_failure === "continue");
+          shown.push(goOn.el);
         }
-        for (const def of spec.inputs ?? []) {
-          const field = makeInput(def, step);
-          if (saved) field.set(saved.inputs?.[def.name]);
-          step.fields.push(field);
-          body.append(field.el);
-        }
-        // Without a plugin that can make backups, what was chosen before stays.
-        if (spec.patches && data.backs_up !== null) {
-          step.backup = makeBackup(saved?.backup ?? "");
-          body.append(step.backup.el);
-        }
-        goOn = tickBox("Go on with the next steps if this fails", saved?.on_failure === "continue");
-        body.append(goOn.el);
-        li.append(body);
+        makeItem(li, {
+          name: () => (spec ? (spec.icon ?? `plugin:${spec.plugin}`) : "alert"),
+          title: () => title,
+          kind: () => (kind === "backup" ? "Action, with any plugin that can" : spec ? `Action of ${spec.plugin_name}` : "Action"),
+          code: spec?.label,
+          chips: () => hostChips(step),
+          about: () => [...valuesOf(step), ...(goOn?.input.checked ? ["Goes on if it fails"] : [])].join(" · "),
+          problem: () => (spec ? missing(step) : "Not available now"),
+          fields: shown,
+        });
       }
       step.get = () => {
         const all = { kind, id: step.id, on_failure: goOn?.input.checked ? "continue" : "stop" };
@@ -934,8 +1089,6 @@
           backup: step.backup?.get() ?? saved?.backup ?? "",
         };
       };
-      head.addEventListener("dragstart", (e) => startDrag(e, li, li));
-      head.addEventListener("dragend", endDrag);
       return li;
     };
     const serialize = (ol) => [...ol.children].filter((li) => steps.has(li)).map((li) => steps.get(li).get());
@@ -945,13 +1098,13 @@
     };
 
     // -------------------------------------------------------------- drag and drop
-    // The buttons do the same, for keyboards and touch screens.
+    // The menu does the same, for keyboards and touch screens.
     const marker = html("li", "drop-marker");
-    let dragged = null; // the <li> of a step to move, or the action to add
-    const startDrag = (e, what, image) => {
-      dragged = what;
+    let dragged = null; // the <li> to move
+    const startDrag = (e, li, image) => {
+      dragged = li;
       e.stopPropagation();
-      e.dataTransfer.effectAllowed = what instanceof Element ? "move" : "copy";
+      e.dataTransfer.effectAllowed = "move";
       e.dataTransfer.setData("text/plain", ""); // Firefox needs some data
       e.dataTransfer.setDragImage(image, 16, 16);
     };
@@ -959,13 +1112,22 @@
       dragged = null;
       marker.remove();
     };
+    // The list that it would go to: steps among steps, and conditions among conditions.
+    const placeFor = (target) => {
+      const inside = steps.has(dragged)
+        ? (target.closest(".step-list") ?? board)
+        : (target.closest(".condition-list") ?? target.closest(".conditions")?.querySelector(":scope > .condition-list"));
+      const branch = steps.has(dragged) && target.closest(".branch")?.querySelector(":scope > .step-list");
+      const place = branch && inside.contains(branch) ? branch : inside;
+      return place && dragged.contains(place) ? dragged.parentElement : place; // not into itself
+    };
     const zone = board.closest("[data-drop]"); // so that there is room below the last step
     zone.addEventListener("dragover", (e) => {
       if (!dragged) return;
+      const place = placeFor(e.target);
+      if (!place) return marker.remove();
       e.preventDefault();
-      let place = e.target.closest(".step-list") ?? e.target.closest(".branch")?.querySelector(":scope > .step-list") ?? board;
-      if (dragged instanceof Element && dragged.contains(place)) place = dragged.parentElement; // not into itself
-      const next = [...place.children].filter((li) => steps.has(li)).find((li) => {
+      const next = [...place.children].filter((li) => items.has(li)).find((li) => {
         const box = li.getBoundingClientRect();
         return e.clientY < box.top + box.height / 2;
       });
@@ -978,47 +1140,159 @@
     zone.addEventListener("drop", (e) => {
       if (!dragged) return;
       e.preventDefault();
-      const li = dragged instanceof Element ? dragged : makeStep(dragged);
-      if (marker.isConnected) marker.replaceWith(li);
-      else if (!li.isConnected) board.append(li);
+      if (marker.isConnected) marker.replaceWith(dragged);
       endDrag();
       changed();
     });
 
-    // -------------------------------------------------------------- actions
-    const offered = [IF, BACKUP, ...data.actions].map((spec) => {
-      const li = html("li", "action");
-      li.draggable = true;
-      const text = html("div");
-      text.append(html("strong", "", spec.name), " ", html("code", "", spec.label));
-      if (spec.description) text.append(html("p", "help", spec.description));
-      const add = button("Add", `Add ${spec.name}`, () => {
-        const step = makeStep(spec);
-        board.append(step);
+    // -------------------------------------------------------------- adding
+    // The dialog for a new action or condition: by the host that it is about, by what it does, or a block.
+    const adder = (() => {
+      const dialog = document.getElementById("add-item");
+      const heading = document.getElementById("add-item-title");
+      const search = document.getElementById("add-item-search");
+      const side = document.getElementById("add-item-side");
+      const found = document.getElementById("add-item-found");
+      const tabs = [...dialog.querySelectorAll("[data-tab]")];
+      const last = { action: "host", condition: "host" }; // the tab, for each kind
+      const ALL = "";
+      let kind = "action";
+      let list = null; // where it goes
+      let entries = [];
+      let blocks = [];
+      let host = ALL;
+      let group = ALL;
+      const collect = () => {
+        const step = (spec) => ({
+          name: spec.name, code: spec.label, about: spec.description, icon: spec.icon ?? `plugin:${spec.plugin}`, group: spec.plugin_name, spec,
+          make: () => makeStep(spec),
+        });
+        const compare = (group, icon, name, about, left) => ({
+          name, about, icon, group, make: () => makeComparison({ left, op: "eq", right: "" }),
+        });
+        if (kind === "action") {
+          entries = [...data.actions, BACKUP].map(step);
+          blocks = [{ ...step(IF), group: "Blocks" }];
+          return;
+        }
+        entries = [
+          ...known().map((v) => compare("Variables", "equals", v.label || v.name, `Compare the variable ${v.name}`, v.name)),
+          ...stepsBefore(list).flatMap((s, i) => partsOfStep(s).map((what) =>
+            compare("Earlier steps", "history", `${upper(what)} of step ${i + 1}`, s.title, `steps.${s.id}.${what}`))),
+          ...CHECKS.map((spec) => ({
+            name: upper(spec.answers), code: spec.label, about: spec.description, icon: `plugin:${spec.plugin}`, group: spec.plugin_name, spec,
+            make: () => makeCheck({ plugin: spec.plugin, action: spec.short_name, hosts: [], inputs: null }),
+          })),
+        ];
+        blocks = Object.entries(MATCH).map(([match, m]) => ({
+          name: m.name, about: m.description, icon: m.icon, group: "Blocks", make: () => makeGroup({ match, conditions: [] }),
+        }));
+      };
+      const add = (entry, hosts) => {
+        const li = entry.make();
+        const part = steps.get(li) ?? conditions.get(li).checks()[0];
+        if (hosts.length && part?.hosts) {
+          part.hosts.set(hosts);
+          part.hosts.touched = true;
+        }
+        list.append(li);
+        dialog.close();
         changed();
-        step.scrollIntoView({ block: "nearest" });
-      });
-      li.append(text, add);
-      li.addEventListener("dragstart", (e) => startDrag(e, spec, li));
-      li.addEventListener("dragend", endDrag);
-      actions.append(li);
-      const words = [spec.name, spec.label, spec.description, spec.plugin_name].join(" ").toLowerCase();
-      return { li, spec, words };
-    });
-    const search = document.getElementById("action-search");
-    const plugin = document.getElementById("action-plugin");
-    const filter = () => {
-      const wanted = search.value.toLowerCase().split(/\s+/);
-      for (const { li, spec, words } of offered) {
-        li.hidden = Boolean(plugin.value && plugin.value !== spec.plugin) || !wanted.every((w) => words.includes(w));
+        select(li, true);
+      };
+      const usable = ({ spec }) => spec?.uses_hosts && (spec === BACKUP || (refOf(host) ? data.hosts[spec.plugin].length : data.hosts[spec.plugin].includes(host)));
+      const choice = (text, value, now, choose) => {
+        const el = html("button", refOf(value) ? "chip" : "", text);
+        el.type = "button";
+        el.setAttribute("aria-pressed", String(value === now));
+        el.addEventListener("click", () => {
+          const at = side.scrollTop;
+          choose(value);
+          draw();
+          side.scrollTop = at;
+          side.querySelector("[aria-pressed=true]")?.focus({ preventScroll: true });
+        });
+        return el;
+      };
+      const showFound = (some, hosts, none) => {
+        found.replaceChildren();
+        for (const name of new Set(some.map((e) => e.group))) {
+          found.append(html("h3", "", name));
+          for (const entry of some.filter((e) => e.group === name)) {
+            const el = html("button", "add-entry");
+            el.type = "button";
+            const text = html("span", "add-entry-text");
+            const line = html("span", "add-entry-name");
+            line.append(html("strong", "", entry.name));
+            if (entry.code) line.append(" ", html("code", "", entry.code));
+            text.append(line);
+            if (entry.about) text.append(html("small", "", entry.about));
+            const plus = icon("add");
+            plus.classList.add("add-entry-plus");
+            el.append(icon(entry.icon), text, plus);
+            el.addEventListener("click", () => add(entry, hosts));
+            found.append(el);
+          }
+        }
+        if (!some.length) found.append(html("p", "muted", none));
+        found.scrollTop = 0;
+      };
+      const draw = () => {
+        const tab = last[kind];
+        for (const t of tabs) t.setAttribute("aria-pressed", String(t.dataset.tab === tab));
+        const typed = search.value.trim().toLowerCase();
+        search.placeholder = tab === "host" ? "Search hosts" : `Search ${kind}s`;
+        search.setAttribute("aria-label", search.placeholder);
+        const words = typed.split(/\s+/);
+        const fits = (...texts) => words.every((w) => texts.join(" ").toLowerCase().includes(w));
+        side.replaceChildren();
+        side.hidden = tab === "blocks" || (tab === "action" && Boolean(typed));
+        if (tab === "host") {
+          const all = [
+            ...data.all_hosts.map((h) => ({ value: h.id, text: h.name, more: h.tags.join(" ") })),
+            ...known().filter((v) => ["host", "hosts"].includes(v.type)).map((v) => ({ value: token(v.name), text: token(v.name), more: v.label })),
+          ].filter((h) => fits(h.text, h.more));
+          if (!all.some((h) => h.value === host)) host = all[0]?.value ?? ALL;
+          side.append(...all.map((h) => choice(h.text, h.value, host, (v) => (host = v))));
+          if (!all.length) side.append(html("p", "muted", "No matching hosts."));
+          const none = kind === "action" ? "No plugin has an action for this host." : "No plugin can look something up on this host. See By action for the other conditions.";
+          showFound(host === ALL ? [] : entries.filter(usable), [host], host === ALL ? "" : none);
+        } else if (typed) {
+          showFound([...entries, ...blocks].filter((e) => fits(e.name, e.code, e.about, e.group)), [], `No matching ${kind}s.`);
+        } else if (tab === "action") {
+          const groups = [...new Set(entries.map((e) => e.group))];
+          if (!groups.includes(group)) group = ALL;
+          side.append(choice("All", ALL, group, (v) => (group = v)), ...groups.map((g) => choice(g, g, group, (v) => (group = v))));
+          showFound(entries.filter((e) => group === ALL || e.group === group), [], kind === "action" ? "No plugin offers actions now." : "Nothing to compare yet. Add a variable in Workflow Settings, or a step before this one.");
+        } else showFound(blocks, [], "");
+      };
+      search.addEventListener("input", draw);
+      for (const t of tabs) {
+        t.addEventListener("click", () => {
+          last[kind] = t.dataset.tab;
+          search.value = "";
+          draw();
+          search.focus();
+        });
       }
-      document.getElementById("no-actions").hidden = offered.some(({ li }) => !li.hidden);
-    };
-    search.addEventListener("input", filter);
-    plugin.addEventListener("change", filter);
-    search.addEventListener("keydown", (e) => {
-      if (e.key === "Enter") e.preventDefault(); // it would save the workflow
-    });
+      document.getElementById("add-item-close").addEventListener("click", () => dialog.close());
+      dialog.addEventListener("click", (e) => e.target === dialog && dialog.close()); // beside it
+      return {
+        open: (what, ol) => {
+          [kind, list] = [what, ol];
+          heading.textContent = kind === "action" ? "Add action" : "Add condition";
+          search.value = "";
+          group = ALL;
+          collect();
+          // Without a condition that is about a host, that tab would be empty.
+          if (kind === "condition" && last.condition === "host" && !CHECKS.some((a) => a.uses_hosts)) last.condition = "action";
+          draw();
+          dialog.showModal();
+          search.focus();
+        },
+      };
+    })();
+    document.getElementById("add-step").addEventListener("click", () => adder.open("action", board));
 
     // -------------------------------------------------------------- triggers
     // Which hosts an event has to be about: HostFilter in core/workflow_spec.py, which decides.
@@ -1139,11 +1413,15 @@
       variables: variables.map((v) => v.get()),
       triggers: [...triggerList.children].map((el) => el.get()),
     });
-    const now = () => JSON.stringify([form.elements.name.value, form.elements.description.value, parts()]);
+    const all = () => ({ name: settings.elements.name.value, description: settings.elements.description.value, ...parts() });
+    const now = () => JSON.stringify(all());
     let was = null; // as it is saved
     let leaving = false;
     const unsaved = document.getElementById("unsaved");
-    const compare = () => (unsaved.textContent = now() === was ? "" : "Unsaved changes");
+    const compare = () => {
+      drawItems();
+      unsaved.textContent = now() === was ? "" : "Unsaved changes";
+    };
     form.addEventListener("input", compare);
     form.addEventListener("change", compare);
     // After the other scripts, which may ask first. Also for the button to delete it.
@@ -1156,21 +1434,104 @@
       const wrong = [...form.elements].find((el) => el.willValidate && !el.checkValidity());
       if (wrong) {
         e.preventDefault();
+        // It may be a field of an item that is not selected.
+        select([...items].find(([, item]) => item.editor.contains(wrong))?.[0] ?? null);
         for (let fold = wrong.closest("details"); fold; fold = fold.parentElement.closest("details")) fold.open = true;
         wrong.reportValidity();
         return;
       }
+      for (const name of ["name", "description"]) form.elements[name].value = settings.elements[name].value;
       for (const [name, value] of Object.entries(parts())) form.elements[name].value = JSON.stringify(value);
     });
 
-    for (const [, id] of JSON.stringify(data.steps).matchAll(/"id":"(s\d+)"/g)) noteId(id);
-    for (const saved of data.variables) addVariable(saved);
-    for (const saved of data.steps) board.append(load(saved));
-    for (const saved of data.triggers) addTrigger(saved);
-    sync(true);
-    filter();
+    // Puts everything on the page, as it was saved or as it was before.
+    const fill = (saved) => {
+      select(null);
+      for (const item of items.values()) item.editor.remove();
+      for (const known of [items, steps, conditions]) known.clear();
+      for (const el of [board, varList, triggerList]) el.replaceChildren();
+      variables = [];
+      for (const name of ["name", "description"]) settings.elements[name].value = saved[name];
+      for (const [, id] of JSON.stringify(saved.steps).matchAll(/"id":"(s\d+)"/g)) noteId(id);
+      for (const v of saved.variables) addVariable(v);
+      for (const s of saved.steps) board.append(load(s));
+      for (const t of saved.triggers) addTrigger(t);
+      sync(true);
+      showName();
+    };
+
+    // -------------------------------------------------------------- the settings
+    // In a drawer of the page itself. Save in it keeps them on the page, and the workflow is saved
+    // with its own button. Without a name there is nothing to go back to: then it stays open.
+    const drawer = document.getElementById("workflow-settings-drawer");
+    const crumbs = document.querySelector(".page-head .crumbs");
+    let before = null; // everything, when it was opened
+    let named = false;
+    function showName() {
+      const name = settings.elements.name.value.trim();
+      named = Boolean(name);
+      if (!name) return;
+      const el = crumbs.querySelector(".name");
+      if (el) return void (el.textContent = name);
+      // A new one: from here on it is titled as any other, see _crumbs.html.
+      const title = html("span", "crumb-title", "Workflow ");
+      title.append(html("span", "name", name));
+      crumbs.lastChild.replaceWith(title);
+    }
+    const openSettings = () => {
+      close();
+      before = all();
+      drawer.showModal();
+      settings.elements.name.focus();
+    };
+    let asking = false;
+    const cancelSettings = async () => {
+      if (asking) return;
+      if (!named) return void (location.href = "/workflows");
+      if (now() !== JSON.stringify(before)) {
+        asking = true;
+        const go = await window.majakka.ask("Discard your changes to the settings?");
+        asking = false;
+        if (go === null) return;
+        fill(before);
+      }
+      before = null;
+      drawer.close();
+      compare();
+    };
+    document.getElementById("workflow-settings-open").addEventListener("click", openSettings);
+    for (const el of drawer.querySelectorAll("[data-cancel]")) el.addEventListener("click", cancelSettings);
+    drawer.addEventListener("cancel", (e) => {
+      if (e.target !== drawer) return;
+      e.preventDefault();
+      if (!list.hidden) close(); // Escape closes the suggestions first
+      else if (named) cancelSettings();
+    });
+    // Browsers close it after a second Escape, whatever the page says.
+    drawer.addEventListener("close", () => before && drawer.showModal());
+    let pressed = null; // so that selecting text, and letting go beside it, does not close it
+    drawer.addEventListener("pointerdown", (e) => (pressed = e.target));
+    drawer.addEventListener("click", (e) => e.target === drawer && pressed === drawer && named && cancelSettings());
+    settings.addEventListener("submit", (e) => {
+      e.preventDefault();
+      e.stopPropagation(); // this page stays
+      settings.elements.name.value = settings.elements.name.value.trim();
+      const wrong = [...settings.elements].find((el) => el.willValidate && !el.checkValidity());
+      if (wrong) {
+        for (let fold = wrong.closest("details"); fold; fold = fold.parentElement.closest("details")) fold.open = true;
+        wrong.reportValidity();
+        return;
+      }
+      before = null;
+      drawer.close();
+      showName();
+      changed();
+    });
+
+    fill(data);
     if (!data.unsaved) was = now(); // else it was refused, and is not saved
     compare();
+    if (!named) openSettings();
   };
 
   window.majakka.setUpWorkflow = () => {

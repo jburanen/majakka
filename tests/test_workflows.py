@@ -302,7 +302,13 @@ def test_editor(client: TestClient, lab: LabPlugin) -> None:
         form = {"csrf": csrf_from(c, "/workflows"), "name": "Nightly", "steps": steps}
         return c.post(path, data=form)
 
+    assert 'data-icon="plugin:lab_tools"' in page and data["name"] == ""
     assert "Add at least one action." in post("/workflows/new", "[]").text
+    empty = {"kind": "group", "match": "any", "conditions": []}
+    for condition in (empty, {**empty, "conditions": [empty]}):
+        r = post("/workflows/new", json.dumps([_if() | {"condition": condition}]))
+        assert "add at least one condition" in r.text
+        assert _data(r.text)["name"] == "Nightly"
     for nonsense in ("", "{}", "[1]"):
         assert "could not be read" in post("/workflows/new", nonsense).text
     r = post("/workflows/new", json.dumps([_step(ttl=5)]))
@@ -536,6 +542,16 @@ def test_a_check_in_the_job_and_the_editor(client: TestClient, lab: LabPlugin) -
     assert data["steps"] == made["steps"]
     found = {a["short_name"]: (a["answers"], a["fails_with"]) for a in data["actions"]}
     assert found["look"] == ("a name is there", "must") and found["rename"] == ("", "")
+
+
+def test_the_table_shows_the_plugins(client: TestClient, lab: LabPlugin) -> None:
+    c = client
+    icon = '<a href="/plugins/apt" title="Apt Packages">'
+    made = _made(c, [_if(_look("gone"))]).json()
+    page = c.get("/workflows").text
+    assert '<span title="Lab tools">' in page and icon not in page
+    del _rt(c).plugins.plugins["lab_tools"]  # as for hosts: not one that is off
+    assert made["id"] in (page := c.get("/workflows").text) and "Lab tools" not in page
 
 
 @pytest.mark.parametrize(

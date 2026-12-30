@@ -1370,6 +1370,8 @@ long it stays:
   dismisses it. Use it for something they should not miss.
 
 Both stay in the notifications, behind the bell in the title bar, until the user dismisses them.
+Transient ones with the level `SUCCESS` are gone from there after the user signs out, or the session ends. The bell has a dot for the levels
+`WARNING` and `ERROR` only.
 
 ```python
 from majakka.core.models import ToastLevel

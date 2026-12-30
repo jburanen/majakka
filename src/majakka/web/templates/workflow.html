@@ -1,35 +1,20 @@
-{# The page to add or edit a workflow. Not a drawer, as it needs the room. workflow.js fills in the actions and the steps. #}
+{# The page to add or edit a workflow. Not a drawer, as it needs the room. workflow.js fills in the steps. #}
 {% extends "base.html" %}
 {% from "_crumbs.html" import crumbs with context %}
-{% from "_icons.html" import icon %}
+{% from "_icons.html" import icon, plugin_shape with context %}
 {% from "_macros.html" import errors as error_list %}
 {% block title %}{{ workflow.name if workflow else 'Add a workflow' }} · Majakka{% endblock %}
 {% block content %}
-<div class="page-head">{% if workflow %}{{ crumbs('Workflow', '/workflows', 'Workflows', name=workflow.name) }}{% else %}{{ crumbs('Add a workflow', '/workflows', 'Workflows') }}{% endif %}{% include "_bell.html" %}</div>
+<div class="page-head">{% if workflow %}{{ crumbs('Workflow', '/workflows', 'Workflows', name=workflow.name) }}{% else %}{{ crumbs('Add a workflow', '/workflows', 'Workflows') }}{% endif %}
+  <div class="actions"><button type="button" class="outline with-icon" id="workflow-settings-open">{{ icon('gear') }}Workflow Settings</button>{% include "_bell.html" %}</div></div>
 <div class="card builder-page">
   {{ error_list(errors) }}
   <form method="post" id="workflow-form" action="{{ '/workflows/' ~ workflow.id ~ '/edit' if workflow else '/workflows/new' }}" novalidate>
     <input type="hidden" name="csrf" value="{{ csrf }}">
     {# workflow.js fills these in when the form is sent. #}
+    {% for part in ('name', 'description') %}<input type="hidden" name="{{ part }}" value="{{ v[part] }}">{% endfor %}
     {% for part in ('steps', 'variables', 'triggers') %}<input type="hidden" name="{{ part }}" value="[]">{% endfor %}
     <div class="drawer-cols builder">
-      <fieldset class="builder-about">
-        <legend>Workflow</legend>
-        <div class="fields">
-          <div class="field"><label for="f-name">Name <span class="req">*</span></label>
-            <input id="f-name" type="text" name="name" value="{{ v.name }}" maxlength="128" placeholder="Monthly updates" required></div>
-          <div class="field"><label for="f-description">Description</label>
-            <input id="f-description" type="text" name="description" value="{{ v.description }}" maxlength="1000"></div>
-        </div>
-      </fieldset>
-      <div class="builder-variables">
-        <fieldset>
-          <legend>Variables</legend>
-          <p class="help hint">Values that steps can use. Drag one onto a field, or type <code>{{ '{{' }}</code> in it. They are stored and logged as they are: never use one for a password.</p>
-          <div class="var-list" id="variables"></div>
-          <button type="button" class="secondary with-icon" id="add-variable">{{ icon('add') }}Add variable</button>
-        </fieldset>
-      </div>
       <div class="builder-flow">
         <fieldset>
           <legend>Starts by itself</legend>
@@ -40,25 +25,17 @@
         </fieldset>
         <fieldset data-drop>
           <legend>Steps</legend>
-          <p class="help hint">They run from top to bottom. After a step that fails, the rest is skipped, unless the step says to go on.</p>
+          <p class="help hint">They run from top to bottom. After a step that fails, the rest is skipped, unless the step says to go on. Select one to change it.</p>
           <ol class="step-list" id="steps"></ol>
+          <button type="button" class="with-icon" id="add-step">{{ icon('add') }}Add action</button>
         </fieldset>
       </div>
-      <div class="builder-actions">
-        <fieldset>
-          <legend>Actions</legend>
-          <p class="help hint">Drag an action into the steps, or press Add.</p>
-          <div class="builder-filter">
-            <input type="search" id="action-search" placeholder="Search actions" aria-label="Search actions">
-            <select id="action-plugin" aria-label="Plugin">
-              <option value="">All plugins</option>
-              {% for id, name in plugins %}<option value="{{ id }}">{{ name }}</option>{% endfor %}
-            </select>
-          </div>
-          <ul class="action-list" id="actions"></ul>
-          <p class="muted" id="no-actions" hidden>No matching actions.</p>
-        </fieldset>
-      </div>
+      {# The fields of the step or condition that is selected. #}
+      <section class="builder-editor" id="editor" aria-labelledby="editor-title" hidden>
+        <div class="editor-head"><div><h2 id="editor-title" tabindex="-1"></h2><p id="editor-kind"></p></div>
+          <button type="button" class="icon-button quiet" id="editor-close" title="Close" aria-label="Close">{{ icon('x') }}</button></div>
+        <div class="editor-body" id="editor-body"></div>
+      </section>
     </div>
   </form>
   {% if workflow %}
@@ -66,6 +43,42 @@
     <input type="hidden" name="csrf" value="{{ csrf }}">
   </form>
   {% endif %}
+  {# The name, the description and the variables. It looks like any drawer, but is part of the page, as the workflow may not be saved yet. #}
+  <dialog class="drawer page-drawer" id="workflow-settings-drawer" aria-labelledby="workflow-settings-title">
+    <form id="workflow-settings" novalidate>
+      <header class="drawer-head">{{ icon('gear') }}<div><h2 id="workflow-settings-title">Workflow Settings</h2></div>
+        <button type="button" class="icon-button quiet" data-cancel title="Close (Esc)" aria-label="Close">{{ icon('x') }}</button></header>
+      <div class="drawer-body"><div class="drawer-cols">
+        <div>
+          <div class="field"><label for="f-name">Name <span class="req">*</span></label>
+            <input id="f-name" type="text" name="name" maxlength="128" placeholder="Monthly updates" autocomplete="off" required></div>
+          <div class="field"><label for="f-description">Description</label>
+            <input id="f-description" type="text" name="description" maxlength="1000" autocomplete="off"></div>
+          <fieldset>
+            <legend>Variables</legend>
+            <p class="help hint">Values that steps can use. Type <code>{{ '{{' }}</code> in a field of a step, or press <code>{ }</code> beside it. They are stored and logged as they are: never use one for a password.</p>
+            <div class="var-list" id="variables"></div>
+            <button type="button" class="secondary with-icon" id="add-variable">{{ icon('add') }}Add variable</button>
+          </fieldset>
+        </div>
+      </div></div>
+      <div class="drawer-foot"><button type="submit">Save</button>
+        <button type="button" class="link" data-cancel>Cancel</button>
+        <span class="muted">Stored when you save the workflow</span></div>
+    </form>
+  </dialog>
+  <dialog class="card add-dialog" id="add-item" aria-labelledby="add-item-title">
+    <div class="add-item-head"><h2 id="add-item-title"></h2>
+      <button type="button" class="icon-button quiet" id="add-item-close" title="Close" aria-label="Close">{{ icon('x') }}</button></div>
+    <input type="search" id="add-item-search" autocomplete="off">
+    <div class="segmented" role="group" aria-label="How to find it">
+      <button type="button" data-tab="host">By host</button><button type="button" data-tab="action">By action</button><button type="button" data-tab="blocks">Blocks</button>
+    </div>
+    <div class="add-item-cols"><div class="add-item-side" id="add-item-side"></div><div class="add-item-found" id="add-item-found"></div></div>
+  </dialog>
+  {# For workflow.js, which makes the rows. #}
+  {% for name in ('add', 'alert', 'branch', 'cat_archive', 'copy', 'delete', 'down', 'equals', 'gate_and', 'gate_not', 'gate_or', 'grip', 'history', 'more', 'up') %}<template data-icon="{{ name }}">{{ icon(name) }}</template>{% endfor %}
+  {% for id, shapes in shapes.items() %}<template data-icon="plugin:{{ id }}">{{ plugin_shape(id, shapes) }}</template>{% endfor %}
   <script type="application/json" id="workflow-data">{{ data | tojson }}</script>
   <div class="drawer-foot builder-foot"><button type="submit" form="workflow-form">Save</button>
     <a class="button secondary" href="/workflows">Cancel</a>

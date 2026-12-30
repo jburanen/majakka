@@ -159,8 +159,10 @@ begins, once for each host. Majakka looks once a minute. There is no event for a
 that began while Majakka was off.
 
 The editor (`static/workflow.js`) is a page of its own, `/workflows/new` or `/workflows/<id>/edit`: the one exception to the rule
-that forms are in a [drawer](#extension-points), as it needs the space. In it, actions are dragged from a searchable list or added
-with a button, and variables are dragged onto fields or chosen from suggestions. An input of the same name and type as a
+that forms are in a [drawer](#extension-points), as it needs the space. Its name, description and variables are in a drawer of the page itself,
+which keeps them there until the workflow is saved. Each step and condition is a row, and the one that is selected has its fields in a panel beside
+the steps. They are added from a dialog, by host, by action or as a block (If, And, Or, Not), and are moved by dragging or with the menu of the row.
+Variables are chosen from suggestions in the fields. An input of the same name and type as a
 variable, or as one in an earlier step, is filled in with that value, and follows it until it is edited. So are the hosts, as
 far as the plugin may use them. This happens in the editor only: the API stores what it is sent.
 

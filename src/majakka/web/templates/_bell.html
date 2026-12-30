@@ -1,5 +1,5 @@
 {# In the title bar of every page, left of the pencil: opens the notifications (toast_routes.py). majakka.js
-   keeps the dot current. Design standard: it is there on every page, last if there is no pencil. #}
+   keeps the dot current: for warnings and errors only. Design standard: it is there on every page, last if there is no pencil. #}
 {% from "_icons.html" import icon %}
-{% set bell_label = 'Notifications' ~ (', ' ~ notices ~ ' not dismissed' if notices else '') %}
-<a class="button icon-button secondary bell" id="bell" href="/notifications" title="Notifications" aria-label="{{ bell_label }}">{{ icon('bell') }}<span class="bell-dot"{% if not notices %} hidden{% endif %}></span></a>
+{% set bell_label = 'Notifications' ~ (', ' ~ alerts ~ (' warning or error' if alerts == 1 else ' warnings or errors') if alerts else '') %}
+<a class="button icon-button secondary bell" id="bell" href="/notifications" title="Notifications" aria-label="{{ bell_label }}">{{ icon('bell') }}<span class="bell-dot"{% if not alerts %} hidden{% endif %}></span></a>

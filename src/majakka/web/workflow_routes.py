@@ -25,6 +25,7 @@ from majakka.core.workflow_spec import (
     Workflow,
     WorkflowError,
     WorkflowSpec,
+    calls,
     refs,
     run_values,
     walk,
@@ -59,6 +60,8 @@ def _messages(exc: ValidationError) -> list[str]:
     for e in exc.errors():
         field, *rest = e["loc"] or ("",)
         said = e["msg"].removeprefix("Value error, ")
+        if e["type"] == "too_short" and rest and rest[-1] == "conditions":
+            said = "add at least one condition"
         if field == "steps" and rest:
             # With the steps that it is in: "2, then 1". The rest is about the form of the data.
             place = [str(int(x) + 1) if isinstance(x, int) else str(x) for x in rest]
@@ -134,12 +137,12 @@ async def _editor(
             },
             "needs_window": BEGINS,
             "unsaved": bool(errors),
-            **{part: values[part] for part in PARTS},
+            **{part: values[part] for part in ("name", "description", *PARTS)},
             "events": rt.workflows.events(),
             "ops": OPS,
             "backs_up": rt.jobs.backs_up(),
         },
-        plugins=sorted({(a["plugin"], a["plugin_name"]) for a in actions}, key=lambda p: p[1]),
+        shapes={i: rt.plugins.plugins[i].instance.manifest.icon for i in sorted(hosts)},
         time_zone=rt.system.time_zone,
         errors=errors or [],
     )
@@ -209,12 +212,22 @@ async def _question(
 async def workflows(request: Request, _: Reader) -> Response:
     rt = _rt(request)
     found = await rt.workflows.all()
+    manifests = {i: p.instance.manifest for i, p in rt.plugins.plugins.items()}
+    placed = {w.id: walk(w.steps) for w in found}
+    used = {i: {c.plugin for p in steps for c in calls(p.step)} for i, steps in placed.items()}
     return await render(
         request,
         "workflows.html",
         workflows=found,
         questions={w.id: (await _question(rt, w))[0] for w in found if not w.asks},
-        placed={w.id: walk(w.steps) for w in found},
+        placed=placed,
+        # Also those that conditions ask. Without the ones that are off, as for hosts.
+        used={
+            i: sorted(
+                (manifests[p] for p in ids & set(manifests)), key=lambda m: m.long_name.lower()
+            )
+            for i, ids in used.items()
+        },
         next_runs={w.id: rt.workflow_triggers.next_run(w) for w in found},
         events=rt.workflows.events(),
         titles={w.id: {f"{{{{{v.name}}}}}": v.title for v in w.variables} for w in found},

@@ -10,6 +10,21 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.4.16] - 2026-12-30
+
+### Added
+
+- **[core]** Workflows: actions and conditions are added from a dialog, by host, by action, or as a block: If, And, Or and Not. Steps and
+  conditions can be duplicated, and conditions can be dragged, also into and out of blocks.
+- **[core]** The table of workflows shows which plugins each one uses.
+
+### Changed
+
+- **[core]** The workflow editor has a row for each step and condition, with its fields in a panel beside it. Blocks can be folded. The
+  name, the description and the variables are in a drawer, behind **Workflow Settings**, which opens first for a new workflow. Variables are
+  chosen in the fields, and are no longer dragged.
+- **[core]** Notifications that something worked are gone after the session ends, and the bell has a dot for warnings and errors only.
+
 ## [0.4.15] - 2026-12-29
 
 ### Added

@@ -208,14 +208,16 @@
     const SEEN = "majakka_toast_seen"; // per tab: newest transient toast shown
     const seen = () => Number(sessionStorage.getItem(SEEN) ?? 0);
 
-    // The bell in the title bar has a dot while there are toasts that the user did not dismiss.
-    let notices = 0;
-    const showNotices = (n) => {
-      notices = n;
+    // The bell in the title bar has a dot while there are warnings or errors that the user did not dismiss.
+    let notices = 0; // all, also those without a dot
+    let alerts = 0;
+    const showNotices = (count, n) => {
+      notices = count;
+      alerts = n;
       const bell = document.getElementById("bell");
       if (!bell) return;
       bell.querySelector(".bell-dot").hidden = !n;
-      bell.setAttribute("aria-label", n ? `Notifications, ${n} not dismissed` : "Notifications");
+      bell.setAttribute("aria-label", n ? `Notifications, ${n} ${n === 1 ? "warning or error" : "warnings or errors"}` : "Notifications");
     };
     // If this fails, they are back in the notifications, and a persistent toast with the next poll.
     const dismiss = (address, fields = {}) => {
@@ -233,12 +235,13 @@
       const items = all ? [...drawer.querySelectorAll("[data-notice]")] : [button.closest("[data-notice]")];
       const [{ dataset: { notice: newest } }] = items;
       const next = all ? null : items[0].nextElementSibling ?? items[0].previousElementSibling;
+      const gone = items.filter((item) => item.matches(".toast-warning, .toast-error")).length;
       for (const item of items) {
         toasts.querySelector(`[data-id="${item.dataset.notice}"], [data-flash="${item.dataset.notice}"]`)?.remove();
         item.remove();
       }
       (next?.querySelector("[data-dismiss]") ?? drawer).focus();
-      showNotices(Math.max(0, notices - items.length));
+      showNotices(Math.max(0, notices - items.length), Math.max(0, alerts - gone));
       if (all) dismiss("/notifications/dismiss", { until: newest });
       else dismiss(`/toasts/${newest}/dismiss`);
     });
@@ -360,7 +363,7 @@
           const found = await response.json();
           const count = Number(response.headers.get("X-Majakka-Notices") ?? 0);
           const other = count !== notices || found.some((t) => !toasts.querySelector(`[data-id="${t.id}"]`));
-          showNotices(count);
+          showNotices(count, Number(response.headers.get("X-Majakka-Alerts") ?? 0));
           if (other) document.dispatchEvent(new CustomEvent("majakka:notices"));
           found.forEach(toast);
           // Dismissed in another tab.

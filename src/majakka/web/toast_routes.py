@@ -11,9 +11,9 @@ from majakka.core.auth.models import Principal, Role
 from majakka.core.models import ToastLevel
 from majakka.core.plugins import ActionResult
 from majakka.core.runtime import Runtime
-from majakka.core.toasts import Toast
+from majakka.core.toasts import ALERTS, Toast
 from majakka.web.drawers import fragment, over, wanted
-from majakka.web.security import require_page, verify_csrf
+from majakka.web.security import notices, require_page, verify_csrf
 
 router = APIRouter(include_in_schema=False)
 Reader = Annotated[Principal, Depends(require_page(Role.READ_ONLY))]
@@ -57,7 +57,10 @@ def result_toast(
     return toast_json(rt, toast)
 
 
-NOTICES_HEADER = "X-Majakka-Notices"  # how many are not dismissed, for the dot on the bell
+NOTICES_HEADER = "X-Majakka-Notices"  # how many are in the notifications
+ALERTS_HEADER = (
+    "X-Majakka-Alerts"  # how many of them are warnings or errors, for the dot on the bell
+)
 JOBS_HEADER = "X-Majakka-Jobs"  # how many jobs are queued or running, for the sidebar
 PLUGINS_HEADER = "X-Majakka-Plugins"  # the plugins running an action now, for the sidebar
 
@@ -69,7 +72,9 @@ async def toasts(
     rt = _rt(request)
     response.headers[JOBS_HEADER] = str(rt.jobs.busy())
     response.headers[PLUGINS_HEADER] = ",".join(rt.jobs.working())
-    response.headers[NOTICES_HEADER] = str(len(rt.toasts.kept(principal)))
+    kept = notices(request, principal)
+    response.headers[NOTICES_HEADER] = str(len(kept))
+    response.headers[ALERTS_HEADER] = str(sum(t.level in ALERTS for t in kept))
     return [toast_json(rt, t) for t in rt.toasts.pending(principal, after)]
 
 
@@ -78,7 +83,7 @@ async def notifications(request: Request, principal: Reader) -> Response:
     if not wanted(request):
         return over("/", request)
     rt = _rt(request)
-    found = [toast_json(rt, t) | {"at": t.at} for t in rt.toasts.kept(principal)]
+    found = [toast_json(rt, t) | {"at": t.at} for t in notices(request, principal)]
     return await fragment(request, "_notifications.html", toasts=found)
 
 
