@@ -13,6 +13,7 @@ from typing import Literal
 
 from pydantic import BaseModel
 
+from . import placeholder
 from .conf import ConfError, Directive, parse, servers, word
 
 FOLDER = "snippets"
@@ -384,6 +385,8 @@ def parts(text: str, files: list[str]) -> list[Part]:
     def locations(block: Directive, at: str) -> None:
         inside = [d for d in block.block if d.name == "location" and d.body >= 0]
         for i, d in enumerate(inside):
+            if d.args == [placeholder.NAME]:
+                continue  # visitors only get there through the location above it
             part = _part(d, f"{at}.{i}", files)
             part.acme = ACME in part.name
             out.append(part)
@@ -402,7 +405,7 @@ def parts(text: str, files: list[str]) -> list[Part]:
     return out
 
 
-Serves = Literal["proxy", "app", "files", "redirect", "other"]
+Serves = Literal["proxy", "app", "files", "redirect", "page", "other"]
 _APPS = {"fastcgi_pass", "uwsgi_pass", "scgi_pass"}
 
 
@@ -419,6 +422,8 @@ def serves(text: str) -> Serves:
 
     found = [d for s in servers(parse(text)) for d in inside(s.block)]
     names = {d.name for d in found}
+    if any(d.name == "location" and d.args == [placeholder.NAME] for d in found):
+        return "page"
     if names & {"proxy_pass", "grpc_pass"}:
         return "proxy"
     if names & _APPS:

@@ -73,6 +73,13 @@ log = get_logger(__name__)
 
 CORE = "_core"  # not a valid plugin id, so it can never clash with one
 DASHBOARD = "_dashboard"  # the page; others are in AvailablePanel.page
+# A user can have several dashboards, as tabs. The first one that everybody has is DASHBOARD, the
+# others are "_dashboard/<id>". Their names and order are kept as if they were the panels of a page:
+# [{"id", "name"}].
+DASHBOARDS = "_dashboards"
+MAIN = "main"  # the id of the one that everybody has
+MAX_DASHBOARDS = 12
+MAX_NAME = 40
 HOSTS = "_hosts"  # the Hosts page
 JOBS = "_jobs"  # the Jobs page
 JOB_LIMIT = 1000  # the newest jobs that the Jobs page shows and counts
@@ -444,6 +451,23 @@ def kind_of(content: PanelContent) -> str:
     return ""
 
 
+@dataclass(frozen=True)
+class DashboardTab:
+    """One of the dashboards of a user."""
+
+    id: str
+    name: str
+    first: bool = False  # it opens at /
+
+    @property
+    def page(self) -> str:
+        return DASHBOARD if self.id == MAIN else f"{DASHBOARD}/{self.id}"
+
+    @property
+    def href(self) -> str:
+        return "/" if self.first else f"/dashboards/{self.id}"
+
+
 class PanelError(Exception):
     """A plugin's panel code failed, timed out, or returned the wrong thing."""
 
@@ -475,9 +499,13 @@ def _checked(fields: list[InputField], given: dict[str, str]) -> dict[str, str]:
     return found
 
 
+def is_dashboard(page: str) -> bool:
+    return page == DASHBOARD or page.startswith(f"{DASHBOARD}/")
+
+
 def is_plugin_page(page: str) -> bool:
     """A page of a plugin: its main page, one of its own, or that of a host."""
-    return page not in (DASHBOARD, HOSTS, JOBS)
+    return page not in (HOSTS, JOBS) and not is_dashboard(page)
 
 
 def _widget_link(entry: dict[str, str]) -> Link | None:
@@ -545,13 +573,13 @@ class DashboardService:
     def available(self, principal: Principal, page: str = DASHBOARD) -> dict[str, AvailablePanel]:
         """Every panel this user can add to a page: the dashboard, or that of a plugin."""
         found = self.panels(principal).items()
-        if page == DASHBOARD:
+        if is_dashboard(page):
             return {k: p for k, p in found if p.for_dashboard}
         return {k: p for k, p in found if p.page == page}
 
     def can_change(self, page: str) -> bool:
         """Always on pages of Majakka itself. The author decides about a plugin's pages."""
-        if page in (DASHBOARD, HOSTS, JOBS):
+        if not is_plugin_page(page):
             return True
         plugin = self._plugins.get(page.split("/")[0])
         return plugin is not None and plugin.manifest.customizable
@@ -760,7 +788,7 @@ class DashboardService:
         return {w.key: w for w in found}
 
     def _usual_widgets(self, page: str, available: dict[str, AvailableWidget]) -> list[str]:
-        if page == DASHBOARD:
+        if is_dashboard(page):
             return [k for k, w in available.items() if w.source == CORE]
         jobs = [f"{CORE}/{w}" for w in JOB_WIDGETS if f"{CORE}/{w}" in available]
         if page == JOBS:
@@ -919,7 +947,7 @@ class DashboardService:
     @staticmethod
     def _default(page: str, available: dict[str, AvailablePanel]) -> list[Placement]:
         """The page's own panels, but not those that are not there at first (PanelSpec.usual):
-        on the dashboard, the built-in ones, without links."""
+        on the dashboard, the built-in ones, without links. Other dashboards have none at first."""
         specs = [
             (k, p.spec)
             for k, p in available.items()
@@ -949,7 +977,7 @@ class DashboardService:
             for p in saved.panels
             if p["panel"] in available
         ]
-        if page == DASHBOARD:
+        if is_dashboard(page):
             return chosen
         # A panel that the plugin got since then goes after the one it usually follows.
         place = 0
@@ -965,6 +993,50 @@ class DashboardService:
     def _check_page(self, page: str) -> None:
         if not self.can_change(page):
             raise ValueError("The panels on this page cannot be changed.")
+
+    # ------------------------------------------------------------------ dashboards
+    async def dashboards(self, principal: Principal) -> list[DashboardTab]:
+        """The user's dashboards in order: one, until they add others."""
+        saved = await self._saved(principal, DASHBOARDS)
+        entries = saved.panels if saved else [{"id": MAIN, "name": "Dashboard"}]
+        return [DashboardTab(e["id"], e["name"], n == 0) for n, e in enumerate(entries)]
+
+    async def save_dashboards(
+        self, principal: Principal, wanted: list[tuple[str, str]]
+    ) -> list[DashboardTab]:
+        """The ids and names of all that are to be there, in order. An empty id is a new one. Those
+        that are left out are deleted, with their panels. Returns the new ones."""
+        names = [" ".join(name.split()) for _, name in wanted]
+        if not wanted:
+            raise ValueError("Keep at least one dashboard.")
+        if len(wanted) > MAX_DASHBOARDS:
+            raise ValueError(f"There can be up to {MAX_DASHBOARDS} dashboards.")
+        if any(not n for n in names):
+            raise ValueError("Every dashboard needs a name.")
+        if any(len(n) > MAX_NAME for n in names):
+            raise ValueError(f"A name has up to {MAX_NAME} characters.")
+        if len({n.casefold() for n in names}) != len(names):
+            raise ValueError("Two dashboards have the same name.")
+        async with self._changing:
+            now = {t.id: t for t in await self.dashboards(principal)}
+            ids = [i for i, _ in wanted if i]
+            if len(set(ids)) != len(ids) or any(i not in now for i in ids):
+                raise ValueError("The dashboards were changed meanwhile. Open this again.")
+            entries = [
+                {"id": i or secrets.token_hex(4), "name": n}
+                for (i, _), n in zip(wanted, names, strict=True)
+            ]
+            async with self._db.session() as s, s.begin():
+                for i, tab in now.items():
+                    if i not in ids and (
+                        rec := await s.get(LayoutRecord, (principal.key, tab.page))
+                    ):
+                        await s.delete(rec)
+                await s.merge(
+                    LayoutRecord(owner=principal.key, page=DASHBOARDS, panels=entries, removed=[])
+                )
+        await self._audit.record("dashboard.edit", dashboards=", ".join(names))
+        return [t for t in await self.dashboards(principal) if t.id not in now]
 
     async def _log(self, page: str, **detail: Any) -> None:
         if page != DASHBOARD:
@@ -1010,8 +1082,23 @@ class DashboardService:
         await self._log(page, panels=len(placements))
 
     async def links_panel(self, principal: Principal, panel_id: str) -> Placement | None:
-        layout = await self.layout(principal)
-        return next((p for p in layout if p.panel == LINKS and p.id == panel_id), None)
+        found = await self._links(principal, panel_id)
+        return found[2] if found else None
+
+    async def links_tab(self, principal: Principal, panel_id: str) -> DashboardTab | None:
+        """The dashboard that a Links panel is on."""
+        found = await self._links(principal, panel_id)
+        return found[0] if found else None
+
+    async def _links(
+        self, principal: Principal, panel_id: str
+    ) -> tuple[DashboardTab, list[Placement], Placement] | None:
+        for tab in await self.dashboards(principal):
+            layout = await self.layout(principal, tab.page)
+            for p in layout:
+                if p.panel == LINKS and p.id == panel_id:
+                    return tab, layout, p
+        return None
 
     async def save_links(
         self,
@@ -1025,17 +1112,17 @@ class DashboardService:
         if len(links) > MAX_LINKS:
             raise ValueError(f"A panel has up to {MAX_LINKS} links.")
         async with self._changing:
-            layout = await self.layout(principal)
-            panel = next((p for p in layout if p.panel == LINKS and p.id == panel_id), None)
-            if panel is None:
+            found = await self._links(principal, panel_id)
+            if found is None:
                 raise ValueError("This panel is not on your dashboard any more.")
+            tab, layout, panel = found
             panel.title, panel.links = " ".join(title.split()), links
             panel.subtitle, panel.icon = " ".join(subtitle.split()), icon_tag(icon)
-            await self._store(principal, layout)
-        await self._log(DASHBOARD, panel=panel.title or LINKS_PANEL.title, links=len(links))
+            await self._store(principal, layout, tab.page)
+        await self._log(tab.page, panel=panel.title or LINKS_PANEL.title, links=len(links))
 
-    async def add(self, principal: Principal, key: str) -> AvailablePanel:
-        """Put a panel at the end of the dashboard, with its usual size and settings."""
+    async def add(self, principal: Principal, key: str, page: str = DASHBOARD) -> AvailablePanel:
+        """Put a panel at the end of a dashboard, with its usual size and settings."""
         panel = self.available(principal).get(key)
         if panel is None:
             raise ValueError("This panel is not available for the dashboard.")
@@ -1047,9 +1134,9 @@ class DashboardService:
                 f"{spec.title} needs settings. Add it with Customize on the dashboard."
             ) from None
         async with self._changing:
-            layout = await self.layout(principal)
+            layout = await self.layout(principal, page)
             if not panel.multiple and any(p.panel == key for p in layout):
-                raise ValueError(f"{spec.title} is already on your dashboard.")
+                raise ValueError(f"{spec.title} is already on this dashboard.")
             if len(layout) >= MAX_PANELS:
                 raise ValueError(f"A dashboard has up to {MAX_PANELS} panels.")
             new = Placement(
@@ -1059,8 +1146,8 @@ class DashboardService:
                 settings=settings,
                 hide_tools=spec.hide_tools,
             )
-            await self._store(principal, [*layout, new])
-        await self._log(DASHBOARD, panels=len(layout) + 1)
+            await self._store(principal, [*layout, new], page)
+        await self._log(page, panels=len(layout) + 1)
         return panel
 
     async def resize(

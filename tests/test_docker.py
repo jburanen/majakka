@@ -1185,6 +1185,105 @@ def test_edit_build_arguments(client: TestClient, docker: FakeDocker) -> None:
     assert any("up -d --build" in c for c in docker.ran)
 
 
+SECTIONS = """x-build: &build
+  context: .
+  args:
+    # The commit to build
+    APP_REF: abc-dirty
+x-app: &app
+  image: "app:1"
+  init: true
+  retries: 3
+  environment:
+    - TZ=UTC
+    - DB_PASSWORD=s3cr3t
+x-command: &command serve
+x-mounts: &mounts
+  - ./data:/data
+x-both: &both
+  <<: *app
+  restart: always
+services:
+  web:
+    <<: *app
+    build: *build
+    command: *command
+    volumes: *mounts
+  worker:
+    <<: *both
+    build: *build
+  db:
+    image: postgres:16
+"""
+
+
+def test_the_shared_sections_of_a_file() -> None:
+    c = Compose(SECTIONS)
+    found = {s.title: s for s in c.shared()}
+    assert list(found) == [
+        "Shared values",
+        "x-build",
+        "x-build / args",
+        "x-app",
+        "x-app / environment",
+        "x-mounts",
+        "x-both",
+    ]
+    assert found["x-build / args"].used_by == ["web", "worker"]
+    assert found["x-app"].used_by == ["web", "worker"] and found["x-mounts"].used_by == ["web"]
+    assert found["x-both"].items == [("restart", "always")]  # not what it merges
+    c.set_shared(("x-build", "args"), "APP_REF", "0123456")
+    c.set_shared(("x-app",), "image", "app:2")
+    c.set_shared(("x-app",), "init", "false")
+    c.set_shared(("x-app",), "retries", "4")
+    c.set_shared(("x-app", "environment"), "TZ", "Europe/Helsinki")
+    c.set_shared((), "x-command", "work")
+    c.set_shared_list(("x-mounts",), ["./data:/data", "./more:/more"])
+    c.set_shared(("x-both",), "image", "app:3")  # in place of what it merges
+    expected = SECTIONS
+    for old, new in (
+        ("abc-dirty", '"0123456"'),  # a number for YAML, without quotes
+        ("app:1", "app:2"),
+        ("init: true", "init: false"),
+        ("retries: 3", "retries: 4"),
+        ("TZ=UTC", "TZ=Europe/Helsinki"),
+        ("&command serve", "&command work"),
+        ("  - ./data:/data\n", "  - ./data:/data\n  - ./more:/more\n"),
+        ("  restart: always\n", '  restart: always\n  image: "app:3"\n'),
+    ):
+        assert old in expected
+        expected = expected.replace(old, new)
+    assert c.dump() == Compose(expected).dump()
+    after = Compose(c.dump())
+    assert after.service("web").image == "app:2" and after.service("worker").image == "app:3"
+    assert after.service("web").command == "work"
+    with pytest.raises(ComposeError, match="Change them in x-build / args"):
+        c.set_build_arg("web", "APP_REF", "x")
+    for path, key in ((("x-build",), "args"), (("x-app",), "a b"), ((), "command")):
+        with pytest.raises(ComposeError):
+            c.set_shared(path, key, "x")
+
+
+def test_edit_shared_sections(client: TestClient, docker: FakeDocker) -> None:
+    assert "x-" not in "".join(re.findall(r"<legend>.*?</legend>", _edit(client)))
+    path = WHERE["path"]
+    docker.files[path] = SECTIONS
+    form = _edit(client)
+    assert "x-build / args" in form and "Shared by web, worker." in form
+    assert "abc-dirty" in form and "s3cr3t" not in form
+    assert _save(client, x2=[["a b", "x"]])["errors"].keys() == {"x2.0"}
+    assert docker.files[path] == SECTIONS
+    body = _save(client, x2=[["APP_REF", "def"]], x4=[["TZ", "UTC"], ["DB_PASSWORD", None]])
+    if body.get("ask"):
+        fields = {"x2": [["APP_REF", "def"]], "x4": [["TZ", "UTC"], ["DB_PASSWORD", None]]}
+        body = _save(client, **fields, confirmed="true")
+    assert body["ok"], body
+    assert docker.files[path] == SECTIONS.replace("abc-dirty", "def")
+    # The versions of the services that use a section are compared too.
+    asked = _save(client, x3=[["image", "app:2"], ["init", "true"], ["retries", "3"]])
+    assert "app" in json.dumps(asked["ask"]) and "app:1" in docker.files[path]
+
+
 def test_git_pull_for_a_project_that_builds(client: TestClient, docker: FakeDocker) -> None:
     _open_project(client)
     assert 'data-action="git_pull"' not in _panel(client, "project", **WHERE)

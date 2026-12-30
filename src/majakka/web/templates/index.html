@@ -1,11 +1,20 @@
 {% extends "base.html" %}
-{% block title %}Dashboard · Majakka{% endblock %}
+{% from "_icons.html" import icon_link %}
+{% block title %}{{ tab.name }} · Majakka{% endblock %}
 {% block head %}<script src="/static/dashboard.js?v={{ asset_version }}" defer></script>{% endblock %}
 
 {% block content %}
-<div class="page-head">
-  <h1>Dashboard</h1>
-  {% include "_panel_actions.html" %}
+{# With several dashboards, their tabs take the place of the title, as on the page of a plugin. #}
+{% set tabbed = dashboards | length > 1 %}
+<div class="page-head{% if tabbed %} tabbed{% endif %}">
+  <div class="page-title">{% if tabbed %}<h1 class="unseen">{{ tab.name }}</h1>
+    <nav class="plugin-tabs" aria-label="Dashboards">
+      {% for t in dashboards %}<a href="{{ t.href }}"{% if t == tab %} aria-current="page"{% endif %}>{{ t.name }}</a>{% endfor %}
+    </nav>{% else %}<h1>{{ tab.name }}</h1>{% endif %}</div>
+  <div class="actions">
+    {% set title_buttons %}{{ icon_link('tabs', 'Edit dashboards' if tabbed else 'Add a dashboard', '/dashboard/tabs' if tabbed else '/dashboard/tabs?add=1') }}{% endset %}
+    {% include "_panel_actions.html" %}
+  </div>
 </div>
 {% include "_panels.html" %}
 {% endblock %}

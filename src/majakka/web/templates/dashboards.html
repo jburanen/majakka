@@ -1,0 +1,29 @@
+{# The drawer with the dashboards of a user, which are tabs: see _drawer_parts.html and links.js. #}
+{% from "_drawer_parts.html" import head, cancel with context %}
+{% from "_icons.html" import icon, icon_button %}
+{% from "_macros.html" import errors as error_list %}
+{% macro row(r) %}
+<li class="link-row">
+  {% call icon_button('grip', 'Drag to move, or use the arrow keys', look='quiet', type='button') %} data-move-link{% endcall %}
+  <input type="hidden" name="id" value="{{ r.id }}">
+  <div class="field"><input type="text" name="name" value="{{ r.name }}" maxlength="{{ max_name }}" placeholder="Storage" aria-label="Name" autocomplete="off"></div>
+  {% call icon_button('delete', 'Delete this dashboard', type='button') %} data-remove{% endcall %}
+</li>
+{% endmacro %}
+{% call head('dashboards', 1, 'Dashboards') %}{{ icon('tabs') }}{% endcall %}
+<div class="drawer-body">
+  <div data-answer>{{ error_list(errors) }}</div>
+  <form method="post" id="drawer-form" action="/dashboard/tabs" novalidate>
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <fieldset>
+      <legend>Your dashboards</legend>
+      <p class="help hint">Each is a tab with its own panels and widgets, and only you see them. The first one opens when you go
+        to the dashboard. Deleting one also deletes how its panels are arranged.</p>
+      <ol class="link-rows" id="link-rows">{% for r in rows %}{{ row(r) }}{% endfor %}</ol>
+      <template id="link-row">{{ row({'id': '', 'name': ''}) }}</template>
+      <p><button type="button" class="secondary with-icon" id="add-link">{{ icon('add') }} Add a dashboard</button></p>
+    </fieldset>
+  </form>
+</div>
+<footer class="drawer-foot"><button type="submit" form="drawer-form">Save</button>
+  {{ cancel() }}</footer>

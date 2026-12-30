@@ -49,7 +49,7 @@ from majakka.core.plugins import (
     pem,
 )
 
-from . import adding, cert_pages, certs, edit, pages, passwords, rules, sites
+from . import adding, cert_pages, certs, edit, pages, passwords, placeholder, rules, sites
 from .adding import Work
 from .api import Address, Api, ApiError, File, parse_url
 from .conf import ConfError
@@ -64,7 +64,7 @@ _ICON = (  # the N of Nginx UI's logo, a little bolder so it can be read when sm
     'h-27.06V60.38h28.38Z"/>'
 )
 _KEY = "nginx_ui"
-_ON_SITES = ("protect", "unprotect", "enable", "maintenance", "disable")
+_ON_SITES = ("protect", "unprotect", "enable", "maintenance", "disable", "set_page")
 _AT_ONCE = 6  # requests at the same time
 SHOW_TIME = 9  # seconds to read what a page shows
 NO_ADDRESS = "Enter the address of Nginx UI and an access token in the settings of this plugin."
@@ -110,7 +110,7 @@ class NginxUiPlugin(Plugin):
         short_name="nginx-ui",
         long_name="Nginx UI",
         icon=_ICON,
-        version="0.4.1",
+        version="0.4.2",
         description="The sites and certificates of Nginx UI and its nodes, and who gets in to each "
         "site: networks that need no password, and users for everyone else.",
         author="Majakka contributors",
@@ -220,19 +220,29 @@ class NginxUiPlugin(Plugin):
             ActionSpec(
                 short_name="add_site",
                 name="Add a site",
-                description="A reverse proxy, files or a redirect, with its certificate. It is "
-                "turned on.",
+                description="A reverse proxy, files, a redirect or a placeholder page, with its "
+                "certificate. It is turned on.",
                 workflow=True,
                 inputs=adding.for_workflow(),
                 timeout_seconds=1800,
             ),
             ActionSpec(
+                short_name="set_page",
+                name="Change placeholder pages",
+                description="What the page of a site says that was added with a placeholder page.",
+                workflow=True,
+                inputs=[_SITES, *adding.page_fields()],
+                timeout_seconds=900,
+            ),
+            ActionSpec(
                 short_name="edit_site",
                 name="Edit a site",
-                description="Who gets in to its servers and locations, and its certificate.",
+                description="Who gets in to its servers and locations, its certificate, and "
+                "what its placeholder page says.",
                 inputs=[
                     InputField(name="site", label="Site", required=True, max_length=300),
                     InputField(name="access", label="Rules", max_length=20_000),
+                    *adding.page_fields(required=False),
                     *_HTTPS,
                 ],
                 timeout_seconds=1800,
@@ -539,6 +549,7 @@ class NginxUiPlugin(Plugin):
                     whole = await api_.site(site.name)
                 site.parts = rules.parts(whole["config"], files)
                 site.serves = rules.serves(whole["config"])
+                site.page = placeholder.read(whole["config"])
             except (ApiError, ConfError) as exc:
                 site.problem = f"It cannot be read: {exc}"
                 return site
@@ -639,6 +650,10 @@ class NginxUiPlugin(Plugin):
         if part and len(sites) != 1:
             raise ValueError("Choose one site to change a part of it.")
         rule = _rule_file(state, str(inputs.get("rule") or "")) if action == "protect" else ""
+        page = ("", "")
+        if action == "set_page":
+            title = placeholder.check_title(str(inputs.get("page_title") or ""))
+            page = title, placeholder.check_text(title, str(inputs.get("page_text") or ""))
         lines, done, failed = [], 0, 0
         for site in sites:
             try:
@@ -649,6 +664,8 @@ class NginxUiPlugin(Plugin):
                     elif action == "maintenance":
                         await api_.maintain(site.name)
                         said = "in maintenance"
+                    elif action == "set_page":
+                        said = await self._set_page(api_, site, *page)
                     else:
                         said = await self._edit(api_, state, site, action, rule, part)
                 done += 1
@@ -658,6 +675,17 @@ class NginxUiPlugin(Plugin):
         await self._read()
         first = lines[0] if len(lines) == 1 else f"{done} of {len(sites)} sites done."
         return ActionResult(ok=not failed, message=first, output="\n".join(lines))
+
+    @staticmethod
+    async def _set_page(api_: Api, site: Site, title: str, text: str) -> str:
+        now = await api_.site(site.name)
+        if maker := now.get("managed_by") or site.made_by:
+            raise ValueError(f"{maker} makes this site, so it is left alone")
+        new = placeholder.change(now["config"], title, text)
+        if new == now["config"]:
+            return "nothing to change"
+        await api_.save_site(site.name, now, new)
+        return "the page is changed"
 
     async def _edit(
         self, api_: Api, state: State, site: Site, action: str, rule: str, part: str
@@ -918,6 +946,7 @@ class NginxUiPlugin(Plugin):
         if params.get("seen") != edit.seen(site):
             raise ValueError("This site was changed meanwhile. Close this and open it again.")
         changes, https = edit.changes(state, site, params), params.get("https", "")
+        page = edit.page(site, params)
         names, wrong = sites.names_of(site.parts), ""
         try:
             if https == adding.UPLOAD:
@@ -927,7 +956,7 @@ class NginxUiPlugin(Plugin):
                 wrong = _not_for(have, names) if have else ""
         except ValueError as exc:
             raise edit.Wrong({"https": str(exc)}) from exc
-        if not changes and not https:
+        if not changes and not https and not page:
             return ActionResult(message="Nothing was changed.", changed=False)
         if (changes or wrong) and params.get("confirmed") != "true":
             return ActionResult(message="", ask=_ask_edit(state, site, changes, wrong))
@@ -937,6 +966,8 @@ class NginxUiPlugin(Plugin):
         if changes:
             by = {p.at: p.name for p in site.parts}
             inputs["access"] = json.dumps([[at, by[at], rule] for at, rule in changes.items()])
+        if page:
+            inputs["page_title"], inputs["page_text"] = page
         job = await self._start_work("edit_site", site.key, inputs)
         return ActionResult(
             message=f"Changing {_label(state, site)}…{note}", job_id=job, persistent=bool(note)
@@ -1219,11 +1250,28 @@ class NginxUiPlugin(Plugin):
         return f"{spec.name} is there" + (", with HTTPS." if https else ", with HTTP only.")
 
     async def _edit_site(self, inputs: dict[str, str], lines: list[str]) -> str:
-        """Who gets in comes first, so that new servers for HTTPS have the rules too."""
+        """The certificate comes last, so that new servers for HTTPS have the rules too."""
         said = ""
+        if title := inputs.get("page_title", ""):
+            text = placeholder.check_text(title, inputs.get("page_text", ""))
+            async with self._lock:
+                state = await self._read()
+                site = _site(state, inputs.get("site", ""))
+                async with self._open(self._node(site.server)) as api_:
+                    page = await self._set_page(api_, site, title, text)
+                await self._read()
+            said = f"{_label(state, site)}: {page}."
+            lines.append(said)
         if access := inputs.get("access", ""):
             async with self._lock:
-                said = await self._change_access(inputs.get("site", ""), json.loads(access), lines)
+                try:
+                    said = await self._change_access(
+                        inputs.get("site", ""), json.loads(access), lines
+                    )
+                except (ApiError, ConfError, ValueError) as exc:
+                    if not said:
+                        raise
+                    raise ApiError(f"The page is changed, but not who gets in. {exc}") from exc
         if not inputs.get("https"):
             return said
         try:
@@ -1231,7 +1279,7 @@ class NginxUiPlugin(Plugin):
         except (ApiError, ConfError, ValueError) as exc:
             if not said:
                 raise
-            raise ApiError(f"Who gets in is changed, but not the certificate. {exc}") from exc
+            raise ApiError(f"The rest is changed, but not the certificate. {exc}") from exc
 
     async def _change_access(self, key: str, changes: list[list[str]], lines: list[str]) -> str:
         """All of them at once: nginx has either the old site or the new one."""

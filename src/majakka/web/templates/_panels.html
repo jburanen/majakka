@@ -52,7 +52,7 @@
 {% endif %}
 {# On a phone the dashboard and Hosts have only graphs and links, if they have any: see "phones" in majakka.css. #}
 {% set ns = namespace(graphs=false) %}{% for item in layout if panel_kinds.get(item.panel) in ('ring', 'chart', 'links') %}{% set ns.graphs = true %}{% endfor %}
-<div class="dashboard" id="dashboard"{% if ns.graphs and (is_dashboard or panel_page == '_hosts') %} data-phone-graphs{% elif panel_page == '_jobs' %} data-phone-table-first{% endif %} data-csrf="{{ csrf }}"{% if panel_address %} data-address="{{ panel_address | join(' ') }}"{% endif %}>
+<div class="dashboard" id="dashboard"{% if not is_dashboard and dashboards | length > 1 %} data-dashboards="{{ dashboard_choices | tojson | forceescape }}"{% endif %}{% if ns.graphs and (is_dashboard or panel_page == '_hosts') %} data-phone-graphs{% elif panel_page == '_jobs' %} data-phone-table-first{% endif %} data-csrf="{{ csrf }}"{% if panel_address %} data-address="{{ panel_address | join(' ') }}"{% endif %}>
   {% for item in layout %}{{ draw(available[item.panel], item) }}{% endfor %}
 </div>
 <p class="muted" id="no-panels" hidden>There are no panels here. Choose <strong>Customize</strong> to add some.</p>

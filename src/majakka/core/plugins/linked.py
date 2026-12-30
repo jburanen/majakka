@@ -37,6 +37,23 @@ class LinkedItem(BaseModel):
     # None if that is not known. If it is a host in Majakka, they count as its backups. For plugins
     # with DataPoint.BACKUPS in their manifest's enriches (since plugin API 8.10).
     backups: int | None = Field(default=None, ge=0)
+    # The network interfaces of the host that it is on, by their LinkedInterface.id, such as
+    # "vmbr0" (since plugin API 9.10).
+    networks: tuple[str, ...] = ()
+
+
+class LinkedInterface(BaseModel):
+    """A network interface of a host, such as a bridge, for the Topology page (since plugin API
+    9.10)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    id: str = Field(min_length=1, max_length=200)  # the plugin's own, unique on the host
+    kind: str = Field(min_length=1, max_length=40)  # for people, one of them: "network bridge"
+    name: str = Field(min_length=1, max_length=200)
+    active: bool = True
+    on: tuple[str, ...] = ()  # the ids of those that it uses, such as the ports of a bridge
+    href: Href | None = None  # its page in Majakka
 
 
 class LinkedHost(NamedTuple):

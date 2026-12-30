@@ -7,6 +7,7 @@ scripts/deploy-dev.sh nginx. Or give it the command that runs a script, in base6
 from __future__ import annotations
 
 import base64
+import html
 import io
 import json
 import os
@@ -26,6 +27,7 @@ from majakka.core.transport.base import CommandResult
 from majakka.plugins.nginx import components, edit, entities, files, letsencrypt, model, state
 from majakka.plugins.nginx.model import Access, Site
 from majakka.plugins.nginx.state import Change, State
+from majakka.plugins.nginx_ui import rules, sites
 
 _HOW = os.environ.get("MAJAKKA_TEST_NGINX", "")
 pytestmark = pytest.mark.skipif(not _HOW, reason="needs a machine to throw away")
@@ -126,6 +128,28 @@ def test_match_any() -> None:
     assert [s.name for s in now.uses("t-any")] == ["t-a"]
     # Others on the host cannot read the hashes.
     assert sh(f"stat -c %a {model.users_file('t-any')}").strip() == "640"
+
+
+def test_a_placeholder_page_of_nginx_ui() -> None:
+    """The largest one that is allowed fits in one argument, and nginx looks at the rule first."""
+    title = "Costs $5 & \\n more"
+    words = {"page_title": title, "page_text": "x" * 1900 + "\n\n" + 'say "hi" ${host}'}
+    spec = sites.check({"domains": "page.example.com", "kind": "page", "rule": "t-page"} | words)
+    spec.rule = "t-page.conf"
+    rule = rules.Rule(kind="networks", networks=[rules.Network(value="127.0.0.9")])
+    sh("mkdir -p /etc/nginx/snippets; cat > /etc/nginx/snippets/t-page.conf", _utf8(rule))
+    site = Site(name="t-page", domains=["page.example.com"])
+    assert "@@done" in add(site, sites.render(spec, ["80"], rule))
+    code, body = visit("page.example.com", "/any/thing", source="127.0.0.9")
+    assert code == 200 and html.escape(title.replace("\\", "")[:5]).replace("$", "&#36;") in body
+    assert "&#36;{host}" in body and body.endswith("</html>")
+    head = "curl -s -o /dev/null -D - --interface 127.0.0.9 -H 'Host: page.example.com' 127.0.0.1"
+    assert "Content-Type: text/html; charset=utf-8" in sh(head)
+    assert visit("page.example.com", source="127.0.0.1")[0] == 403
+
+
+def _utf8(rule: rules.Rule) -> bytes:
+    return rules.new_rule(rule).encode()
 
 
 def test_the_other_kinds_of_lists() -> None:

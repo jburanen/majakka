@@ -15,6 +15,7 @@ from majakka.core.auth.service import AuthService
 from majakka.core.bootstrap import BootstrapService
 from majakka.core.dashboard import DashboardService
 from majakka.core.db import Database
+from majakka.core.doc_site import DocSite
 from majakka.core.domain_accounts import DomainAccounts
 from majakka.core.events import EventBus, PluginEvents
 from majakka.core.facts import known_facts
@@ -109,6 +110,7 @@ class Runtime:
     tls: TlsService
     impact: ImpactService
     os_releases: OsReleases
+    docs: DocSite
     reboots: Reboots
     workflow_triggers: WorkflowTriggers
     maintenance_watch: MaintenanceWatch
@@ -399,6 +401,7 @@ class Runtime:
             OsReleases(
                 db, lambda: [access.os(h) for h in inventory.all()], lambda: system.os_releases
             ),
+            DocSite(),
             reboots,
             workflow_triggers,
             MaintenanceWatch(inventory.all, lambda: system.time_zone, events),

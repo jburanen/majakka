@@ -30,9 +30,11 @@ src/majakka/
 │   ├── os_types.py      OS types: Linux, Windows and those from plugins
 │   ├── host_use.py      Which plugins use which hosts: ticked, or claimed by tag or OS type
 │   ├── impact.py        What else stops when a host restarts, from what plugins know to run on it
+│   ├── topology.py      Hosts, what runs on them and their networks, for the Topology page
 │   ├── reboot.py        Reboots a host, over SSH or WinRM
 │   ├── host_data.py     The data points that plugins report about hosts, and their sums
 │   ├── bootstrap.py     Creates service accounts on hosts
+│   ├── doc_site.py      What is on the documentation website, for the search
 │   ├── os_releases.py   Newer major versions of the OS of hosts, from endoflife.date
 │   ├── host_keys.py     Trusted SSH host keys: stored, imported, known_hosts file
 │   ├── links.py         The links in the Links panels of the dashboard
@@ -262,6 +264,14 @@ name in their manifest. A new one is a core change.
 are hosts in Majakka themselves, by address or else by name, and goes on with those. So the impact of a restart reaches
 from a hypervisor to the containers in its virtual machines. Nothing is stored: plugins answer from what they last read,
 so the impact is as current as that.
+
+**Topology** (`core/topology.py`, `web/topology_routes.py`): the same items, and the interfaces from `Plugin.interfaces()`, as one
+graph, without what the user may not see. A guest that is a host in Majakka is one node. `static/topology.js` draws it, and `static/topology-groups.js` finds groups by their connections and places them. Where a user dragged things is
+in their preferences.
+
+**Search** (`web/search_routes.py`, `core/doc_site.py`): a drawer that searches in what the user may open. Nothing is indexed: it reads what core and
+the plugins have in memory, and workflows from the database. The documentation website is read page by page, by its links from `/docs`, when someone searches, and kept
+in memory for a day. The search in it happens in Majakka. A new page there is found by itself, with its headings (`h1` to `h3`), and an `id` on a heading makes the result lead to it.
 
 **Rebooting a host**: one drawer, `/hosts/<id>/reboot` (`web/reboot_routes.py`), shows the impact and starts a job of the kind
 `host.reboot`. Plugins open it with `?plugin=<id>`, and only for hosts that they use or that one of their linked items is: the drawer and the job both check that. Plugins that are a

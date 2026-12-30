@@ -71,6 +71,14 @@ def no_real_releases(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def no_real_docs(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def fetch(address: str) -> str:
+        return ""
+
+    monkeypatch.setattr("majakka.core.doc_site.fetch", fetch)
+
+
+@pytest.fixture(autouse=True)
 def no_real_dns(monkeypatch: pytest.MonkeyPatch) -> dict[str, set[str]]:
     """The addresses that linked items and hosts have in DNS, by name: none, until a test adds
     some."""

@@ -1,0 +1,10 @@
+{# Groups of results. outside: they are on another site, in a new tab. #}
+{% from "_icons.html" import icon with context %}
+{% for g in groups if g.results %}
+<h3>{{ g.title }}</h3>
+<ul>{% for r in g.results %}
+  <li><a href="{{ r.href }}"{% if outside %} target="_blank" rel="noopener"{% endif %}>{{ icon(r.icon) }}<span>{{ r.name }}{% if r.detail %}<small>{{ r.detail }}</small>{% endif %}{% if r.text %}<small>{{ r.text }}</small>{% endif %}</span></a></li>{% endfor %}
+</ul>
+{% if g.others %}<p class="more">{{ g.others }} more. Type more to find {{ 'it' if g.others == 1 else 'them' }}.</p>{% endif %}
+{% endfor %}
+{% if failed %}<p class="more">The documentation website cannot be reached now.</p>{% endif %}

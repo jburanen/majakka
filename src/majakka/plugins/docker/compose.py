@@ -17,7 +17,14 @@ from typing import Any
 from ruamel.yaml import YAML
 from ruamel.yaml.comments import CommentedMap, CommentedSeq
 from ruamel.yaml.error import YAMLError
-from ruamel.yaml.scalarstring import DoubleQuotedScalarString
+from ruamel.yaml.scalarbool import ScalarBoolean
+from ruamel.yaml.scalarint import ScalarInt
+from ruamel.yaml.scalarstring import (
+    DoubleQuotedScalarString,
+    PlainScalarString,
+    ScalarString,
+    SingleQuotedScalarString,
+)
 from ruamel.yaml.util import load_yaml_guess_indent
 
 MAX_SIZE = 512 * 1024  # bytes: larger files are not compose files we can show
@@ -46,6 +53,11 @@ _TAG = re.compile(
     rf"^(?P<repo>.+?)(?::(?P<tag>(?=[\w$]){_TAG_PART}{{1,128}}))?(?:@(?P<digest>\S+))?$"
 )
 IMAGE = re.compile(r"^[a-z0-9][a-z0-9._/:@-]{0,254}$", re.IGNORECASE)
+
+
+SHARED = "x-"  # how a section starts that compose skips, for parts that services share
+SHARED_KEY = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_./@-]{0,127}$")
+MAX_VALUE = 4000  # characters of a value that the forms can change
 
 
 class ComposeError(ValueError):
@@ -204,6 +216,22 @@ class Service:
     networks: list[str] = field(default_factory=list)
     network_mode: str = ""
     command: str = ""
+
+
+@dataclass(slots=True)
+class Shared:
+    """A mapping or a list in a section x-..., with its values of one line. What else is in it is
+    left alone."""
+
+    path: tuple[str, ...]  # ("x-build", "args"), or () for the sections that are one value
+    used_by: list[str]  # services
+    # One of these two: a list such as KEY=value has names too.
+    items: list[tuple[str, str | None]] | None = None
+    values: list[str] | None = None
+
+    @property
+    def title(self) -> str:
+        return " / ".join(self.path) or "Shared values"
 
 
 class Compose:
@@ -408,6 +436,120 @@ class Compose:
     def remove_build_arg(self, service: str, key: str) -> None:
         _remove_variable(self._build(service), "args", key, service)
 
+    # ------------------------------------------------------------------ sections x-...
+    def shared(self) -> list[Shared]:
+        """The mappings and lists of the sections x-..., each followed by those in it. One that is
+        an alias of another is only there once."""
+        found: list[Shared] = []
+        seen: set[int] = set()
+        uses = {name: _reached(raw) for name, raw in self.services.items()}
+
+        def users(node: Any) -> list[str]:
+            inside = _reached(node)
+            return [str(name) for name, its in uses.items() if its & inside]
+
+        def add(path: tuple[str, ...], node: Any) -> None:
+            if id(node) in seen:
+                return
+            seen.add(id(node))
+            if isinstance(node, CommentedMap):
+                items = [(str(k), _one_line(node[k])) for k in _own(node) if _is_value(node[k])]
+                found.append(Shared(path, users(node), items=items))
+                for key in _own(node):
+                    if isinstance(node[key], CommentedMap | CommentedSeq):
+                        add((*path, str(key)), node[key])
+            elif isinstance(node, CommentedSeq) and node and all(map(_is_value, node)):
+                texts = [_text(v) for v in node]
+                if all(ENV_KEY.match(t.partition("=")[0]) for t in texts) and "=" in "".join(texts):
+                    found.append(Shared(path, users(node), items=env_items(node)))
+                else:
+                    found.append(Shared(path, users(node), values=texts))
+
+        sections = [k for k in self.data if str(k).startswith(SHARED)]
+        if single := [k for k in sections if _is_value(self.data[k])]:
+            named = [s for s, its in uses.items() if any(id(self.data[k]) in its for k in single)]
+            items = [(str(k), _one_line(self.data[k])) for k in single]
+            found.append(Shared((), list(map(str, named)), items=items))
+        for key in sections:
+            add((str(key),), self.data[key])
+        return found
+
+    def _shared(self, path: tuple[str, ...]) -> Any:
+        node: Any = self.data
+        for key in path:
+            node = node.get(key) if isinstance(node, CommentedMap) else None
+        if not isinstance(node, CommentedMap | CommentedSeq):
+            raise ComposeError(f"There is no {' / '.join(path)[:80]} in the file.")
+        return node
+
+    def check_shared(self, path: tuple[str, ...], key: str, value: str) -> None:
+        node = self._shared(path)
+        there = _own(node) if isinstance(node, CommentedMap) else []
+        if key in there and not _is_value(node[key]):
+            raise ComposeError(f"{key} is there already, with more than one line in it.")
+        if key not in there and not SHARED_KEY.match(key):
+            raise ComposeError("A name has letters, digits and _ . / @ - and no spaces.")
+        if not path and not key.startswith(SHARED):
+            raise ComposeError(f"The name of a shared value starts with {SHARED}.")
+        if isinstance(node, CommentedSeq):
+            check_env(key, value)
+        if "\n" in value or "\r" in value:
+            raise ComposeError("A value is one line.")
+
+    def set_shared(self, path: tuple[str, ...], key: str, value: str) -> None:
+        """A number or true stays one, and an anchor stays with its value."""
+        self.check_shared(path, key, value)
+        node = self._shared(path)
+        if isinstance(node, CommentedSeq):
+            for i, item in enumerate(node):
+                if _text(item).partition("=")[0] == key:
+                    node[i] = self._instead(item, f"{key}={value}")
+                    return
+            node.append(_bare(f"{key}={value}"))
+        elif key in _own(node):
+            node[key] = self._instead(node[key], value)
+        else:
+            node[key] = _bare(value)
+
+    def remove_shared(self, path: tuple[str, ...], key: str) -> None:
+        node = self._shared(path)
+        if isinstance(node, CommentedMap) and key in _own(node):
+            del node[key]
+            return
+        if isinstance(node, CommentedSeq):
+            for i, item in enumerate(node):
+                if _text(item).partition("=")[0] == key:
+                    del node[i]
+                    return
+        raise ComposeError(f"There is no {key[:80]!r} any more. Reload the page.")
+
+    def set_shared_list(self, path: tuple[str, ...], values: list[str]) -> None:
+        items = self._shared(path)
+        if any("\n" in v or "\r" in v for v in values):
+            raise ComposeError("A value is one line.")
+        now = [_text(x) for x in items]
+        steps = SequenceMatcher(None, now, values, autojunk=False).get_opcodes()
+        for step, start, end, first, last in reversed(steps):  # from the end: indexes stay right
+            if step == "equal":
+                continue
+            new, both = values[first:last], min(end - start, last - first)
+            for i in range(both):
+                items[start + i] = self._instead(items[start + i], new[i])
+            for _ in range(end - start - both):
+                del items[start + both]
+            for i, value in enumerate(new[both:]):
+                items.insert(start + both + i, _bare(value))
+
+    def _instead(self, old: Any, text: str) -> Any:
+        """This value in place of ``old``, also where aliases name it."""
+        new = _like(old, text)
+        anchor = getattr(old, "anchor", None)
+        if anchor is None or not anchor.value:
+            return new
+        new = _anchored(new, anchor.value)
+        _swap(self.data, old, new, set())
+        return new
+
     def _build(self, service: str) -> CommentedMap:
         """How a service is built, to change it. The short form, a folder, becomes a mapping."""
         raw = self._raw(service)
@@ -420,6 +562,7 @@ class Compose:
         if not isinstance(build, CommentedMap):
             raise ComposeError(f"{service} is not built from a Dockerfile.")
         # With a YAML anchor, a change for one service would be one for the others too.
+        args = build.get("args")
         for name, other in self.services.items():
             its = other.get("build") if name != service and isinstance(other, dict) else None
             if its is build or (
@@ -427,9 +570,11 @@ class Compose:
                 and build.get("args") is not None
                 and its.get("args") is build["args"]
             ):
+                titles = {id(self._shared(x.path)): x.title for x in self.shared() if x.path}
+                where = titles.get(id(args)) or titles.get(id(build))
                 raise ComposeError(
-                    f"{service} and {name} share their build arguments with a YAML anchor. "
-                    "Change them in the file on the host."
+                    f"{service} and {name} share their build arguments with a YAML anchor. Change "
+                    f"them in {where or 'the file on the host'}."
                 )
         return build
 
@@ -477,6 +622,92 @@ _ITEMS: dict[str, tuple[Callable[[Any], str], Callable[[str], str]]] = {
 
 def merges(mapping: CommentedMap) -> bool:
     return bool(getattr(mapping, "merge", None))
+
+
+def _own(mapping: CommentedMap) -> list[Any]:
+    """Its keys, without those that it merges from others with <<."""
+    if not merges(mapping):
+        return list(mapping)
+    return [k for k in mapping if k in mapping._ok]
+
+
+def _is_value(value: Any) -> bool:
+    """One that a form can show in one line."""
+    if isinstance(value, dict | list):
+        return False
+    text = _text(value)
+    return "\n" not in text and len(text) <= MAX_VALUE
+
+
+def _one_line(value: Any) -> str | None:
+    return None if value is None else _text(value)
+
+
+def _reached(node: Any, found: set[int] | None = None) -> set[int]:
+    """The ids of all that is in it, also by aliases and merges. Only mappings, lists and values
+    with an anchor: Python may have others, such as true, only once."""
+    found = set() if found is None else found
+    if id(node) in found:
+        return found
+    if isinstance(node, dict):
+        found.add(id(node))
+        for value in (*node.values(), *(getattr(node, "merge", None) or ())):
+            _reached(value, found)
+    elif isinstance(node, list):
+        found.add(id(node))
+        for value in node:
+            _reached(value, found)
+    elif (anchor := getattr(node, "anchor", None)) is not None and anchor.value:
+        found.add(id(node))
+    return found
+
+
+def _swap(node: Any, old: Any, new: Any, seen: set[int]) -> None:
+    if id(node) in seen:
+        return
+    seen.add(id(node))
+    if isinstance(node, CommentedMap):
+        places: list[Any] = _own(node)
+    elif isinstance(node, CommentedSeq):
+        places = list(range(len(node)))
+    else:
+        return
+    for at in places:
+        if node[at] is old:
+            node[at] = new
+        else:
+            _swap(node[at], old, new, seen)
+
+
+def _like(old: Any, text: str) -> Any:
+    """The text as a value of the type that ``old`` has, or else in its quotes."""
+    if isinstance(old, bool | ScalarBoolean) and text in ("true", "false"):
+        return text == "true"
+    if isinstance(old, int) and re.fullmatch(r"-?(0|[1-9]\d{0,17})", text):
+        return int(text)
+    if isinstance(old, float) and re.fullmatch(r"-?(0|[1-9]\d{0,8})\.\d{1,6}", text):
+        return float(text)
+    if isinstance(old, DoubleQuotedScalarString | SingleQuotedScalarString):
+        return type(old)(text)
+    return _bare(text)
+
+
+def _bare(text: str) -> Any:
+    """Without quotes, if it cannot be anything but text. ruamel adds those that YAML needs."""
+    if re.match(r"[A-Za-z_/$]|\.{1,2}(/|$)", text) and text.lower() not in _WORDS:
+        return text
+    return scalar(text)
+
+
+def _anchored(value: Any, name: str) -> Any:
+    if isinstance(value, bool):
+        return ScalarBoolean(value, anchor=name)
+    if isinstance(value, int):
+        return ScalarInt(value, anchor=name)
+    kind = type(value) if isinstance(value, ScalarString) else PlainScalarString
+    if isinstance(value, float):
+        kind = DoubleQuotedScalarString
+    return kind(str(value), anchor=name)
 
 
 def _after(mapping: CommentedMap, *keys: str) -> int:

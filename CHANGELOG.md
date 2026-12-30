@@ -10,6 +10,56 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.4.25] - 2026-12-30
+
+### Changed
+
+- **[core]** Topology puts things with many connections among each other together, and fills the window. A button arranges them in columns, as before.
+  Each arrangement keeps what the user dragged.
+
+## [0.4.24] - 2026-12-30
+
+### Added
+
+- **[core]** Search over everything, beside the bell on every page, or with Ctrl+K or `/`: hosts and what runs on them, workflows, dashboards, pages, panels, settings and
+  the documentation website. It opens in a drawer. Majakka reads the documentation from majakka.dev once a day when someone searches; what they type is not sent there.
+
+## [0.4.23] - 2026-12-30
+
+### Changed
+
+- **[core]** While the panels of a dashboard or another page are edited, its title bar stays in view, with Save, Cancel and Reset.
+
+## [0.4.22] - 2026-12-30
+
+### Added
+
+- **[core]** Topology, a page below Operate: hosts with the virtual machines, projects and containers on them, and their network
+  interfaces. Zoom, drag things to another place, fold them, find them by name, and hide kinds. Each user has an arrangement of their own.
+  Plugin API 9.10: `Plugin.interfaces()`, `LinkedInterface` and `LinkedItem.networks`.
+- **[modular:proxmox]** The Topology page shows the bridges, bonds, VLANs and ports of a host, and the guests on them.
+
+## [0.4.21] - 2026-12-30
+
+### Added
+
+- **[modular:nginx_ui]** A new site can be a placeholder page with a title and a text, also in workflows. The drawer of the site and the
+  workflow step **Change placeholder pages** change what it says.
+
+## [0.4.20] - 2026-12-30
+
+### Added
+
+- **[core]** Several dashboards, as tabs: add, name, order and delete them with the button at the top of the dashboard. Other pages ask
+  to which one a panel goes.
+
+## [0.4.19] - 2026-12-30
+
+### Added
+
+- **[modular:docker]** The drawer of a project also edits the shared sections of its compose file: those at the top that start with `x-`,
+  which services use with an anchor.
+
 ## [0.4.18] - 2026-12-30
 
 ### Added

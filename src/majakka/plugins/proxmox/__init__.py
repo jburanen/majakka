@@ -27,6 +27,7 @@ from majakka.core.plugins import (
     DataPoint,
     FieldType,
     InputField,
+    LinkedInterface,
     LinkedItem,
     OSTypeSpec,
     PageSpec,
@@ -50,6 +51,7 @@ from .api import (
     ApiError,
     Guest,
     Image,
+    Interface,
     NodeState,
     Setup,
     TokenRefusedError,
@@ -93,6 +95,8 @@ IMAGES_FRESH = 30  # seconds that the ISO images that were read are recent enoug
 # Its /etc/os-release is that of Debian.
 READ_OS = """v=$(dpkg-query -W -f='${Version}' pve-manager) &&
 printf 'NAME="Proxmox VE"\\nVERSION_ID="%s"\\n' "$v\""""
+# By the type in the API, for people. Those of Open vSwitch are the same, with OVS before them.
+INTERFACES = {"bridge": "network bridge", "bond": "network bond", "vlan": "VLAN"}
 MAX_GUESTS = 500  # in one action
 # Action -> what it is in the API, what to say meanwhile, and whether the guest runs afterwards
 # (None: it has to run before).
@@ -136,7 +140,7 @@ class ProxmoxPlugin(Plugin):
         long_name="Proxmox VE",
         icon='<path d="M4 6l5.5 6L4 18M20 6l-5.5 6L20 18M8.5 5L12 8.8 15.5 5M8.5 19l3.5-3.8 '
         '3.5 3.8"/>',
-        version="0.1.22",
+        version="0.1.23",
         author="Majakka contributors",
         capabilities=[Capability.VIRTUALIZATION, Capability.CONTAINERS, Capability.BACKUP],
         homepage="https://www.proxmox.com/en/products/proxmox-virtual-environment/overview",
@@ -145,7 +149,7 @@ class ProxmoxPlugin(Plugin):
         "start, stop, restart and snapshot guests, open their consoles, and change their ISO "
         "images.",
         tier=PluginTier.CORE,
-        api_version="9.7",
+        api_version="9.10",
         uses_hosts=True,
         enriches=[DataPoint.BACKUPS],  # of its guests, for the hosts that they are
         refresh=RefreshSpec(action="list"),
@@ -436,6 +440,27 @@ class ProxmoxPlugin(Plugin):
             return []
         guests = sorted(state.guests, key=lambda g: g.vmid)
         return [_item(state, g) for g in guests if not g.template]
+
+    async def interfaces(self, host: Host) -> list[LinkedInterface]:
+        """Those that are active, or used by a guest or another one."""
+        state = self._state(host)
+        if state is None:
+            return []
+        below = {i.iface: _below(i) for i in state.interfaces}
+        used = {x for found in below.values() for x in found}
+        used |= {n for g in state.guests if not g.template for n in _networks(state, g)}
+        return [
+            LinkedInterface(
+                id=i.iface,
+                kind=INTERFACES.get(i.type.lower().removeprefix("ovs"), "network interface"),
+                name=i.iface,
+                active=i.active,
+                on=below[i.iface],
+                href="/plugins/proxmox",
+            )
+            for i in state.interfaces
+            if i.active or i.iface in used
+        ]
 
     # ------------------------------------------------------------------ snapshots
     def backs_up_before_updates(self) -> bool:
@@ -868,8 +893,22 @@ def _item(state: NodeState, g: Guest) -> LinkedItem:
         href="/plugins/proxmox",
         names=(g.name,) if g.name else (),
         addresses=tuple(_addresses(setup)),
+        networks=_networks(state, g),
         backups=None if state.backups is None else state.backups.get(g.vmid, 0),
     )
+
+
+def _networks(state: NodeState, g: Guest) -> tuple[str, ...]:
+    """The interfaces that its network cards are on: that of the VLAN, if the host has one."""
+    setup = state.setups.get(g.vmid)
+    vlans = {i.vlan: i.iface for i in state.interfaces if i.vlan}
+    cards = [(nic.bridge, nic.vlan) for nic in setup.nics] if setup else []
+    return tuple(dict.fromkeys(vlans.get(c, c[0]) for c in cards))
+
+
+def _below(i: Interface) -> tuple[str, ...]:
+    """The interfaces that it uses: the ports of a bridge or bond, or what a VLAN is on."""
+    return (*i.bridge_ports.split(), *i.slaves.split(), *((i.vlan[0],) if i.vlan else ()))
 
 
 def _addresses(setup: Setup | None) -> list[str]:

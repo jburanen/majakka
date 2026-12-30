@@ -935,6 +935,26 @@ button.use-var:hover:enabled, button.use-var:focus-visible { background: var(--h
 .notices:has(li) + .no-notices, #drawer:not(:has([data-notice])) [data-dismiss-all] { display: none; }
 body:has(#drawer.open [data-notices]) > .toasts { display: none; }
 /* Its dot: there are warnings or errors that the user did not dismiss. */
+.title-tools { display: flex; flex: none; gap: 1rem; align-items: center; }
+/* While the panels of a page are edited, its title bar stays in view, with Save, Cancel and Reset. */
+@media (min-height: 30rem) {
+  .page-head:has(#edit-actions:not([hidden])) { position: sticky; top: 0; z-index: 5; margin: -.75rem -1.5rem .5rem; padding: .75rem 1.5rem; background: var(--bg);
+    box-shadow: 0 1px var(--line); }
+  .page-head.tabbed:has(#edit-actions:not([hidden])) { padding-bottom: 0; margin-bottom: 1.25rem; box-shadow: none; }
+  html:has(#edit-actions:not([hidden])) { scroll-padding-top: 6rem; }
+}
+/* The search over everything (search.js). */
+.search-field { position: sticky; top: 0; z-index: 1; padding-bottom: .75rem; background: var(--panel); }
+.search-field input { width: 100%; box-sizing: border-box; margin: 0; }
+.search-groups h3 { margin: .9rem 0 .3rem; color: var(--muted); font-size: .8rem; font-weight: 600; }
+.search-groups ul { margin: 0; padding: 0; list-style: none; }
+.search-groups a { display: flex; gap: .7rem; padding: .45rem .6rem; border-radius: 6px; color: var(--fg); text-decoration: none; }
+.search-groups a:is(:hover, :focus-visible) { background: var(--hover-fill); }
+.search-groups a > .icon { flex: none; margin-top: .1rem; color: var(--muted); }
+.search-groups a > span { min-width: 0; overflow-wrap: anywhere; }
+.search-groups small { display: block; color: var(--muted); }
+.search-groups .more { margin: .2rem .6rem; color: var(--muted); font-size: .85rem; }
+.search-groups[aria-busy=true] { opacity: .6; }
 .bell { position: relative; }
 .bell-dot { position: absolute; top: .3rem; right: .3rem; width: .55rem; height: .55rem; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px var(--bg); }
 .bell-dot[hidden] { display: none; }
@@ -1412,3 +1432,36 @@ tbody tr.in-drawer, tbody tr.in-drawer:hover { background: var(--hover); box-sha
   .phone-list [data-phone=line] { flex-basis: 100%; min-width: 0; }
   .phone-list [data-phone=uptime]:not([data-sort]) { display: none; }
 }
+/* The Topology page (topology.js). */
+.topology { display: flex; flex-direction: column; gap: .6rem; min-height: 20rem; }
+.topology-tools { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .8rem; }
+.topology-tools input[type=search] { flex: 0 1 16rem; width: auto; margin: 0; }
+.topology-kinds { display: flex; flex-wrap: wrap; gap: .4rem; }
+.topology-kinds button { padding: .3rem .75rem; background: none; border: 1px solid var(--line); border-radius: 6px; color: var(--muted); }
+.topology-kinds button[aria-pressed=true] { background: var(--hover); border-color: var(--accent); color: var(--fg); }
+.topology-kinds button:hover:enabled { background: var(--hover-fill); filter: none; }
+.topology-buttons { display: flex; margin-left: auto; }
+.topology-view { position: relative; flex: 1; min-height: 0; overflow: hidden; border: 1px solid var(--line); border-radius: 6px;
+  background: var(--bg) radial-gradient(var(--line) 1px, transparent 1px) 0 0 / 24px 24px; cursor: grab; touch-action: none; user-select: none; }
+.topology-view.dragging, .topology-view.dragging * { cursor: grabbing; }
+.topology-canvas { position: absolute; top: 0; left: 0; width: 0; height: 0; transform-origin: 0 0; }
+.topology-canvas svg { position: absolute; width: 1px; height: 1px; overflow: visible; pointer-events: none; }
+.topology-canvas path { fill: none; stroke: var(--muted); stroke-opacity: .6; stroke-width: 1.5; }
+.topology-canvas path.net { stroke: var(--info); stroke-dasharray: 5 4; stroke-opacity: .45; }
+.topology-canvas path.lit { stroke-opacity: 1; stroke-width: 2.5; }
+.topology-empty { position: absolute; inset: 0; display: grid; place-content: center; margin: 0; pointer-events: none; }
+.topology-empty[hidden] { display: none; }
+.topology-node { position: absolute; top: 0; left: 0; box-sizing: border-box; display: flex; align-items: center; gap: .5rem; width: 200px; height: 44px;
+  padding: 0 .6rem; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; font-size: .85rem; line-height: 1.25; }
+.topology-node.host { border-color: var(--accent); }
+.topology-node.network { border-radius: 22px; border-color: var(--info); }
+.topology-node:hover { background: var(--hover); }
+.topology-node.other { opacity: .25; }
+.topology-node .dot { flex: none; width: .6rem; height: .6rem; box-sizing: border-box; }
+.topology-node .words { flex: 1; min-width: 0; }
+.topology-node .words > * { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.topology-node .name { color: var(--fg); font-weight: 600; text-decoration: none; }
+.topology-node a.name:hover { text-decoration: underline; }
+.topology-node .kind { color: var(--muted); font-size: .75rem; }
+.topology-node .node-fold { flex: none; min-width: 1.5rem; height: 1.5rem; padding: 0 .3rem; background: var(--hover); color: var(--fg); font-size: .8rem; line-height: 1; }
+.topology-node .node-fold:hover:enabled { background: var(--hover-fill); filter: none; }
