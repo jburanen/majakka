@@ -238,6 +238,7 @@ class Runtime:
                 may_reboot=lambda host: maintenance.may_reboot(host),
                 impact=lambda host: impact.of(host),
                 host_of=lambda item: impact.host_of(item),
+                linked_host=lambda item: impact.linked_host(item),
             )
 
         plugins = PluginManager(

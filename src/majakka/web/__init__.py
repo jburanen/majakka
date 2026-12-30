@@ -35,6 +35,7 @@ from majakka.web.nav import (
 )
 from majakka.web.security import csrf_token, current_principal, flash_toasts, pop_flashes
 from majakka.web.tables import table_columns
+from majakka.web.tree import tree
 
 WEB_DIR = Path(__file__).parent
 templates = Jinja2Templates(directory=WEB_DIR / "templates")
@@ -130,6 +131,7 @@ templates.env.filters["duration"] = duration
 templates.env.filters["month"] = month
 templates.env.filters["utc"] = utc_time
 templates.env.filters["local_time"] = local_time
+templates.env.filters["tree"] = tree
 
 
 async def column_choices(db: Database, principal: Principal) -> dict[str, dict[str, Any]]:

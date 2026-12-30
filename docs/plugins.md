@@ -233,6 +233,7 @@ in the colour of the text, like its own icons. Allowed are the shapes `path`, `c
 | `ctx.may_reboot` | `may_reboot(host)` says whether the host may be restarted now, by its maintenance window. Ask right before restarting it: the window can close while a job runs. If not, leave the host running, and say so (`PatchResult.reboot_held`). Outside a window that applies to all jobs, core only runs actions that change nothing: set `reads_only=True` on those in the manifest, and `simulates_with="dry_run"` on one that only simulates with that input (both since 8.2). Since plugin API 8.1 |
 | `ctx.impact` | `await impact(host)` says what else stops when the host restarts, see [Linked items](#linked-items). Since plugin API 8.4 |
 | `ctx.host_of` | `await host_of(item)` is the name of the host in Majakka that a `LinkedItem` is itself, or `""`. Since plugin API 8.6. Link to its details with `/hosts/named/<name>`, the name through `urllib.parse.quote` |
+| `ctx.linked_host` | `await linked_host(item)` is the same host as a `LinkedHost` with its `id` and `name`, such as for `Button(reboot=...)`, or `None`. Since plugin API 9.6 |
 | `ctx.host_setting` | `host_setting(name)` is the host that an administrator chose in a setting of the type `HOST`, or `None`. The plugin may connect to it, also if it uses no hosts. Since plugin API 8.11 |
 | `ctx.logger` | structlog logger bound to the plugin id |
 | `ctx.time_zone()` | Majakka's time zone, such as `"Europe/Helsinki"`. For a schedule of the plugin's own, check the crontab expression that a user gives with `check_cron(value)`, which raises `ValueError` with a message for the user, and find when it next runs with `next_run(cron, ctx.time_zone(), after)`. Since plugin API 7.17 |
@@ -383,6 +384,22 @@ async def back_up(self, host: Host, item: str) -> ActionResult:
   backup at all, return `ok=True` and say so in the message, which the job shows.
 - Core asks once for each job and host, not when updates are only simulated, and records it as `<short name>.backup`.
 - A plugin with the capability `backup` does not have to implement it.
+
+### Reboots from outside
+
+A plugin that can restart its linked items, such as a virtual machine through its hypervisor, implements `RebootProvider`
+(since plugin API 9.6). The [drawer to reboot a host](#rebooting-a-host) that is one of them then has a second button, **Reboot via
+<long name>**, which also works if Majakka cannot sign in to the host:
+
+```python
+async def reboot_item(self, host: Host, item: str) -> ActionResult:
+    await self._restart(host, item)
+    return ActionResult(message=f"{item} restarted.")
+```
+
+- `host` is the one that the item runs on, which the plugin uses, and `item` is the `LinkedItem.id`. Only items that run are offered.
+- Wait until the restart is done, and return `ok=False` with the reason if it failed.
+- Core does it in the job `host.reboot`, and checks the maintenance windows of both hosts first.
 
 ### Backups of hosts
 
@@ -1219,7 +1236,7 @@ Check in `drawer_action()` that what the user saw is still so, if a change made 
 
 Core has one drawer to reboot a host, for its own pages and those of plugins (since plugin API 9.3). It shows the
 [linked items](#linked-items) that stop along with the host, whichever plugins know of them, and the jobs that still work on it.
-Do not make your own. A plugin can open it for the hosts that it uses, and needs no `DrawerSpec` or action for it:
+Do not make your own. A plugin can open it for the hosts that it uses, and (since plugin API 9.6) for those that one of its linked items is, see `ctx.linked_host`. It needs no `DrawerSpec` or action for it:
 
 ```python
 Button(reboot=host.id, label=f"Reboot {host.name}", icon="restart")  # in a panel
@@ -1227,8 +1244,8 @@ Cell(text="Restart needed", href=reboot_href("apt", host.id))  # or a link
 ```
 
 Core signs in to the host and reboots it in a job, `host.reboot`, unless its maintenance window is closed. Only operators and
-administrators see the button. In a table, others see its `note` as a dot, and the link as plain text. A panel with a button for a host that the plugin does
-not use fails to load. An action that restarts a host as part of its own work, such as after updates, still does that itself,
+administrators see the button. In a table, others see its `note` as a dot, and the link as plain text. For any other host, the
+drawer does not open. An action that restarts a host as part of its own work, such as after updates, still does that itself,
 with `restarts_with` and `ctx.may_reboot()`.
 
 ## Widgets

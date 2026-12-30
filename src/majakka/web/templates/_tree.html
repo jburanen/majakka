@@ -1,0 +1,3 @@
+{# The first cell of a row of linked items, see web/tree.py. majakka.js opens and folds them. The caller is the name. #}
+{% from "_icons.html" import icon %}
+{% macro tree_cell(name, depth, folds) %}<td><div class="tree-item" style="--depth: {{ depth }}">{% if depth %}{{ icon('turn') }}{% endif %}{% if folds %}<button type="button" class="fold" data-fold aria-expanded="false" aria-label="What is in {{ name }}"></button>{% endif %}{{ caller() }}</div></td>{% endmacro %}

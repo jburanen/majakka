@@ -24,7 +24,14 @@ from majakka.core.plugins.data import DataPoint, Enricher, _no_data
 from majakka.core.plugins.drawers import DrawerContent, DrawerSpec
 from majakka.core.plugins.fields import FieldType, InputField, check_fields
 from majakka.core.plugins.icons import Icon
-from majakka.core.plugins.linked import Impact, LinkedItem, _no_host, _no_impact
+from majakka.core.plugins.linked import (
+    Impact,
+    LinkedHost,
+    LinkedItem,
+    _no_host,
+    _no_impact,
+    _no_linked_host,
+)
 from majakka.core.plugins.notify import EventSpec, NotifierSpec
 from majakka.core.plugins.os_types import OSTypeSpec
 from majakka.core.plugins.panels import (
@@ -50,7 +57,7 @@ if TYPE_CHECKING:
 # Bump the major number on any breaking change to the plugin-facing API
 # (this package except manager.py, core/models.py, and PluginContext),
 # and the minor number when something is added.
-PLUGIN_API_VERSION = "9.5"
+PLUGIN_API_VERSION = "9.6"
 _WEB = r"^https?://[^\s/]+(/\S*)?$"
 
 
@@ -413,6 +420,8 @@ class PluginContext:
     # The name of the host in Majakka that an item is itself, by its addresses and names, also in
     # DNS, or "" if there is none. See linked.py. Since plugin API 8.6.
     host_of: Callable[[LinkedItem], Awaitable[str]] = _no_host
+    # The same with its id, such as for Button.reboot, or None. Since plugin API 9.6.
+    linked_host: Callable[[LinkedItem], Awaitable[LinkedHost | None]] = _no_linked_host
 
 
 class Plugin:

@@ -17,6 +17,7 @@ from majakka.core.plugins import (
     FieldType,
     Filters,
     InputField,
+    LinkedHost,
     PanelContent,
     Series,
     Table,
@@ -145,19 +146,25 @@ def nodes(known: Known, problems: Mapping[str, str], busy: bool, chosen: Host) -
 
 
 # ------------------------------------------------------------------ guests
-def _buttons(host: Host, g: Guest) -> list[Button | str]:
-    """Those for its row, in three columns."""
+def _buttons(host: Host, g: Guest, itself: LinkedHost | None) -> list[Button | str]:
+    """Those for its row, in three columns. ``itself``: the host in Majakka that the guest is. Core
+    restarts that one, and shows first what else stops."""
     if g.template:
         return ["", "", ""]
     about = {"host": host.id, "guests": str(g.vmid)}
-    what = f"{g.name} ({g.vmid})" if g.name else str(g.vmid)
+    what = _what(g)
     if not g.running:
-        return [Button(action="start", label="Start", icon="run", params=about), "", ""]
+        start = Button(
+            action="start", label="Start", icon="run", confirm=f"Start {what}?", params=about
+        )
+        return [start, "", ""]
     down, again = f"Shut down {what}?", f"Restart {what}?"
     now = f"Stop {what} at once, as if you pull the plug? It can lose data."
     return [
         Button(action="stop", label="Shut down", icon="power", confirm=down, params=about),
-        Button(action="restart", label="Restart", icon="restart", confirm=again, params=about),
+        Button(reboot=itself.id, label="Restart", icon="restart")
+        if itself
+        else Button(action="restart", label="Restart", icon="restart", confirm=again, params=about),
         Button(
             action="stop",
             label="Force stop",
@@ -271,11 +278,11 @@ def guests(
     doing: Doing,
     busy: bool,
     here: Host,
-    hosts_too: Mapping[int, str] | None = None,
+    hosts_too: Mapping[int, LinkedHost] | None = None,
 ) -> PanelContent:
     """The guests of ``here``: all, or those in the parts that were chosen in the rings. Each
     ring is about other guests, so with a part chosen in both, the guests of both are shown.
-    ``hosts_too``: by id, the names of those that are hosts in Majakka."""
+    ``hosts_too``: by id, those that are hosts in Majakka."""
     chosen = {(kind, view[by]) for by, kind in RINGS.items() if view.get(by) in STATES}
     rows: list[list[Cell | Button | str | int | float | None]] = []
     keys = []
@@ -294,7 +301,8 @@ def guests(
             if chosen and (g.template or (g.kind, _state(g)) not in chosen):
                 continue
             now = doing.get((host.id, g.vmid))
-            buttons: list[Button | str] = ["", "", ""] if now else _buttons(host, g)
+            itself = (hosts_too or {}).get(g.vmid)
+            buttons: list[Button | str] = ["", "", ""] if now else _buttons(host, g, itself)
             setup = state.setups.get(g.vmid)
             keys.append(f"{g.vmid}{ON}{name}")
             rows.append(
@@ -310,7 +318,7 @@ def guests(
                     _iso(host, state, g),
                     _agent(setup, g),
                     ", ".join(setup.addresses) if setup else None,
-                    None if g.template else (hosts_too or {}).get(g.vmid) or _add_host(host, g),
+                    None if g.template else itself.name if itself else _add_host(host, g),
                     ", ".join(f"{bridge}{vlans}" for bridge, vlans in _bridges(state, g).items()),
                     g.tags.replace(";", ", "),
                     _console(host, state, g),
@@ -333,7 +341,7 @@ def guests(
         if chosen
         else "No virtual machines or containers to show.",
         select=[
-            Button(action="start", label="Start"),
+            Button(action="start", label="Start", confirm="Start the selected ones?"),
             Button(action="stop", label="Shut down", confirm="Shut down the selected ones?"),
             Button(action="restart", label="Restart", confirm="Restart the selected ones?"),
             Button(

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import html
+import re
 from datetime import UTC, datetime
 from typing import Any, cast
 
@@ -329,3 +330,15 @@ def test_guests_of_proxmox_are_hosts_too(client: TestClient, docker: None) -> No
     names = ("apps", "Shop", "web-app", "web-db", "watcher", "dns", "spare")
     at = [tree.index(f"{name}<") for name in names]
     assert at == sorted(at) and "debian" not in tree
+    # Projects are folded at first, but not a virtual machine that is a host. What has no project
+    # is beside them.
+    for page in (details, drawer_get(client, "/hosts/pve1/reboot").text):
+        rows = re.findall(r'<tr data-depth="(\d)"( hidden)?>(.*?)</td>', page, re.DOTALL)
+        shown = {
+            re.sub("<[^>]*>", "", r).strip(): (d, bool(h), "data-fold" in r) for d, h, r in rows
+        }
+        assert shown["apps"] == ("0", False, False)
+        assert shown["Shop"] == ("1", False, True)
+        assert shown["web-app"] == shown["web-db"] == ("2", True, False)
+        assert shown["watcher"] == ("1", False, False)
+        assert shown["dns"] == ("0", False, False)

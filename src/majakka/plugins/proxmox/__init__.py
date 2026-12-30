@@ -132,7 +132,7 @@ class ProxmoxPlugin(Plugin):
         long_name="Proxmox VE",
         icon='<path d="M4 6l5.5 6L4 18M20 6l-5.5 6L20 18M8.5 5L12 8.8 15.5 5M8.5 19l3.5-3.8 '
         '3.5 3.8"/>',
-        version="0.1.20",
+        version="0.1.21",
         author="Majakka contributors",
         capabilities=[Capability.VIRTUALIZATION, Capability.CONTAINERS, Capability.BACKUP],
         homepage="https://www.proxmox.com/en/products/proxmox-virtual-environment/overview",
@@ -141,7 +141,7 @@ class ProxmoxPlugin(Plugin):
         "start, stop, restart and snapshot guests, open their consoles, and change their ISO "
         "images.",
         tier=PluginTier.CORE,
-        api_version="9.0",
+        api_version="9.6",
         uses_hosts=True,
         enriches=[DataPoint.BACKUPS],  # of its guests, for the hosts that they are
         refresh=RefreshSpec(action="list"),
@@ -444,6 +444,10 @@ class ProxmoxPlugin(Plugin):
         except Exception as exc:  # noqa: BLE001 - core shows it with the job
             return ActionResult(ok=False, message=_text(exc))
 
+    async def reboot_item(self, host: Host, item: str) -> ActionResult:
+        """Core calls this from its drawer to reboot a host that is one of the guests."""
+        return await self.run_action("restart", host, {"guests": item})
+
     async def _snapshots(self, host: Host, inputs: dict[str, Any]) -> ActionResult:
         try:
             wanted = guest_ids(inputs["guests"])
@@ -744,10 +748,10 @@ class ProxmoxPlugin(Plugin):
         if panel_id == "guests":
             state = self._state(chosen)
             guests = [g for g in state.guests if not g.template] if state else []
-            names = await asyncio.gather(
-                *(self.ctx.host_of(_item(state, g)) for g in guests if state)
+            found = await asyncio.gather(
+                *(self.ctx.linked_host(_item(state, g)) for g in guests if state)
             )
-            hosts_too = {g.vmid: name for g, name in zip(guests, names, strict=True) if name}
+            hosts_too = {g.vmid: h for g, h in zip(guests, found, strict=True) if h}
             return pages.guests(known, view, self._doing, busy, chosen, hosts_too)
         if panel_id == "storage":
             return pages.storage(known, chosen)

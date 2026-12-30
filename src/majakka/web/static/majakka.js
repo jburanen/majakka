@@ -550,8 +550,8 @@
     return wrap;
   };
   // A question with checkboxes below it, each { name, label, help, checked }, and what else is
-  // between them. Returns whether each is checked, by name, or null if the user does not go on.
-  const ask = (question, options = [], between = [], yes = "OK") =>
+  // between them. ``danger``: a red button to go on. Returns whether each is checked, by name, or null if the user does not go on.
+  const ask = (question, options = [], between = [], { danger = false } = {}) =>
     new Promise((answer) => {
       const dialog = html("dialog", "card ask");
       const text = html("p", "ask-text", question);
@@ -569,7 +569,7 @@
       });
       const form = html("form");
       form.method = "dialog";
-      const go = html("button", "", yes);
+      const go = html("button", danger ? "danger" : "", "OK");
       go.value = "go";
       const cancel = html("button", "secondary", "Cancel");
       cancel.type = "button";
@@ -879,6 +879,19 @@
     button.title = on ? "A favorite: click to remove it" : "Mark as a favorite";
     button.closest("tr")?.toggleAttribute("data-favorite", on);
   };
+  // Linked items (_tree.html): show or hide what is in one. What is folded in there stays so.
+  document.addEventListener("click", (e) => {
+    const button = e.target.closest("button[data-fold]");
+    if (!button) return;
+    button.setAttribute("aria-expanded", String(button.getAttribute("aria-expanded") !== "true"));
+    let folded = Infinity; // the depth of the folded one that the row is in
+    for (const row of button.closest("tbody").rows) {
+      const depth = Number(row.dataset.depth);
+      if (depth <= folded) folded = Infinity;
+      row.hidden = depth > folded;
+      if (!row.hidden && row.querySelector('[data-fold][aria-expanded="false"]')) folded = depth;
+    }
+  });
   document.addEventListener("click", (e) => {
     const button = e.target.closest("button.star[data-favorite]");
     if (!button || button.closest(".panel")) return;

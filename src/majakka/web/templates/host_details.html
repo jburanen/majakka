@@ -3,6 +3,7 @@
    not here, and more that a plugin shows about a host is on its page for that host. #}
 {% from "_drawer_groups.html" import foot, parts with context %}
 {% from "_drawer_parts.html" import head, cancel with context %}
+{% from "_tree.html" import tree_cell %}
 {% from "_icons.html" import icon, os_logo_svg, plugin_shape with context %}
 {% macro fact(label) %}<div class="fact"><span>{{ label }}</span><span>{{ caller() }}</span></div>{% endmacro %}
 {% macro access(s) %}{% if s.state.value == 'refused' %}<span class="status critical">{{ icon('x') }}{{ s.message }}</span>{% elif s.state.value == 'working' %}<span class="status ok">{{ icon('check') }}{{ s.message }}</span>{% else %}<span class="muted">{{ s.message }}</span>{% endif %}{% endmacro %}
@@ -42,7 +43,7 @@
     {% if contains %}
     <p class="help hint">What runs on this host, and on the hosts among that, as plugins last read it. It stops while this host restarts.</p>
     <div class="table-wrap"><table><thead><tr><th>Name</th><th>Kind</th><th class="fixed">Running</th><th>Host</th></tr></thead>
-      <tbody>{% for k in contains %}<tr><td>{% if k.depth %}<div class="tree-item" style="--depth: {{ k.depth }}">{{ icon('turn') }}{{ item(k) }}</div>{% else %}{{ item(k) }}{% endif %}</td>
+      <tbody>{% for k, folds, hidden in contains | tree %}<tr data-depth="{{ k.depth }}"{% if hidden %} hidden{% endif %}>{% call tree_cell(k.item.name, k.depth, folds) %}{{ item(k) }}{% endcall %}
         <td title="From {{ plugin_names.get(k.plugin_id, k.plugin_id) }}">{{ k.item.kind }}</td><td class="fixed">{{ 'yes' if k.item.running else 'no' }}</td>
         <td>{% if k.host %}{{ host_link(k.host) }}{% else %}<span class="muted">-</span>{% endif %}</td></tr>{% endfor %}</tbody>
     </table></div>

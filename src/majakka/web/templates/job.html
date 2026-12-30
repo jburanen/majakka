@@ -60,6 +60,7 @@
   <div class="card-head"><h2>{{ names.get(host_id, host_id) }}</h2>{{ status('succeeded' if r.ok else 'failed') }}</div>
   {% if r.error %}<pre>{{ r.error }}</pre>{% endif %}
   {% if r.rebooting %}<p>Rebooting, one minute after it accepted the command.</p>{{ stopped(r) }}{% endif %}
+  {% if r.rebooted %}<p>{{ r.rebooted }}</p>{{ stopped(r) }}{% endif %}
   {% if r.pending is defined %}
     {% if r.pending %}<p>{{ r.pending | length }} update(s) available.</p>{{ updates(r.pending) }}
     {% else %}<p class="muted">Up to date.</p>{% endif %}
