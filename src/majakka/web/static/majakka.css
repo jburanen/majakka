@@ -720,7 +720,8 @@ pre.code { margin: 0; padding: .6rem .75rem; overflow: auto; background: var(--b
 .flow { overflow-x: auto; }
 .flow-cell { display: flex; align-items: center; gap: .5rem; }
 :is(th, td).narrow { width: 1px; white-space: nowrap; } /* as narrow as its contents: a table does not take min-content */
-td.narrow .plugin-hosts > span:last-child { display: flex; flex-direction: column; align-items: flex-start; } /* a host per line */
+/* The hosts of a plugin are on one line. Only very many go on below it. */
+td.narrow .plugin-hosts > span:last-child { width: max-content; max-width: 32rem; white-space: normal; }
 /* Two columns that share what the others leave, evenly: what is in them does not count for their width. */
 :is(th, td).half { width: 50%; min-width: 11rem; }
 td.half > div { container-type: inline-size; overflow-wrap: break-word; }
