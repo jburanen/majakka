@@ -121,6 +121,14 @@ class PluginOptions:
             vault.delete(name)
             await self._audited(plugin_id, [name], "cleared")
 
+    async def forget(self, plugin_id: str) -> None:
+        """All settings of a plugin that was removed, with its secrets."""
+        if self._vault is not None:
+            self._vault(plugin_id).clear()
+        if plugin_id in self._saved:
+            self._saved = {i: v for i, v in self._saved.items() if i != plugin_id}
+            await self._db.set_setting(SETTING, self._saved)
+
     async def _audited(self, plugin_id: str, names: Collection[str], what: str) -> None:
         manifest = self._manifest(plugin_id)
         if manifest:

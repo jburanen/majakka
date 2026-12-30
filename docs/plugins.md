@@ -4,9 +4,50 @@ A plugin is a subclass of `majakka.core.plugins.Plugin`. It has a `manifest`
 that says what it is, with the [capabilities](#capabilities) it has. There is nothing to
 register beyond the plugin itself.
 
+- **Start:** [Your first plugin](#your-first-plugin) · [The plugin class](#the-plugin-class) · [Rules](#rules) · [Testing](#testing)
+- **What it is:** [Capabilities](#capabilities) · [README and source](#readme-and-source) · [The icon](#the-icon)
+- **Hosts:** [What a plugin gets: `self.ctx`](#what-a-plugin-gets-selfctx) · [Using hosts](#using-hosts) · [Patch providers](#patch-providers) · [Inventory sources](#inventory-sources) · [OS types](#os-types) · [HTTPS APIs](#https-apis) · [Host prerequisites (SSH-based providers)](#host-prerequisites-ssh-based-providers)
+- **Work and data:** [Actions](#actions) · [Jobs](#jobs) · [Cache](#cache) · [Store](#store) · [Ping](#ping) · [Events](#events) · [Notifications](#notifications)
+- **In the web UI:** [The settings page](#the-settings-page) · [A page in the sidebar](#a-page-in-the-sidebar) · [Dashboard panels](#dashboard-panels) · [Drawers](#drawers) · [Widgets](#widgets) · [Toasts](#toasts)
+- **Beyond the web UI:** [API routes of your own](#api-routes-of-your-own)
+- **Publishing:** [Installing](#installing) · [Importing](#importing)
+
+## Your first plugin
+
+1. Copy the package `majakka_example/` from the [plugin template](../examples/plugin-template) and rename it. It is a full
+   working example: a panel, an action for workflows and an API route.
+2. In its manifest, change at least `id`, `short_name`, `long_name`, `author`, `homepage`, `source_url`, `icon` and
+   `capabilities`. The `id` can never change later: settings and workflows are stored with it.
+3. Write the plugin. Read [Rules](#rules) first, then the section for what you need:
+
+   | Your plugin | Start with |
+   |---|---|
+   | installs updates | [Patch providers](#patch-providers) |
+   | runs commands on hosts | [Using hosts](#using-hosts), [Actions](#actions) |
+   | uses the API of a system or service | [HTTPS APIs](#https-apis), and [OS types](#os-types) if that system is a host |
+   | shows something | [Dashboard panels](#dashboard-panels), [A page in the sidebar](#a-page-in-the-sidebar) |
+   | lets users add or change things | [Drawers](#drawers) |
+   | sends notifications | [Notifiers](#notifiers) |
+   | supplies hosts | [Inventory sources](#inventory-sources) |
+
+4. [Test it](#testing), with Majakka installed next to it: `pip install -e .` in a clone of Majakka.
+5. Run `majakka plugin-manifest <folder>`, pack the folder, and [import it](#importing) on the Plugins page.
+
+## The plugin class
+
+These are the main parts of a plugin. Leave out what you do not need:
+
 ```python
-from majakka.core.models import Host, PendingUpdate, PatchOptions, PatchResult
-from majakka.core.plugins import ActionSpec, Capability, Plugin, PluginManifest, PluginTier
+from majakka.core.models import Host, PatchOptions, PatchResult, PendingUpdate
+from majakka.core.plugins import (
+    ActionResult,
+    ActionSpec,
+    Capability,
+    PanelContent,
+    Plugin,
+    PluginManifest,
+    PluginTier,
+)
 
 
 class MyPlugin(Plugin):
@@ -21,7 +62,7 @@ class MyPlugin(Plugin):
         homepage="https://tool.example.com",  # required: the website of what it works with
         source_url="https://github.com/example/my-plugin",  # optional, see "README and source"
         tier=PluginTier.MODULAR,  # CORE is only for plugins that ship with Majakka
-        api_version="9.8",  # PLUGIN_API_VERSION this was written for
+        api_version="9.10",  # see "The version of the plugin API"
         requires=[],  # other plugin ids that must load first
         uses_hosts=True,  # only if it works with hosts
         default_tag="my-tag",  # optional, see "Using hosts"
@@ -58,7 +99,20 @@ PLUGIN = MyPlugin  # needed for drop-in loading
 The short name has up to 24 lower case letters and hyphens, such as `my-plugin`, and starts and ends with a letter.
 With any other character the plugin does not load. Neither does it if
 another one has the same short name, or if it is the first part of one of Majakka's own
-[log names](architecture.md#logs), such as `host` or `auth`.
+[log names](architecture.md#logs), such as `host` or `auth`. The id `import` is reserved too.
+
+`setup()` runs each time the plugin is loaded: when Majakka starts, when someone enables it, and after an import. If it raises,
+the plugin does not load, and the Plugins page says why. `teardown()` runs when it is disabled, replaced or removed, and when
+Majakka stops: end background tasks there. A plugin that does not load never stops Majakka or other plugins.
+
+### The version of the plugin API
+
+`PLUGIN_API_VERSION` is `major.minor`. The minor number goes up when something is added, and the major one when a plugin
+may have to change. "Since plugin API 9.6" below means that it was added then. The [changelog](../CHANGELOG.md) says
+what changed.
+
+Set `api_version` to the version that you wrote the plugin for, and raise it when you use something newer. A plugin with
+another major number does not load. To be [imported](#importing), its minor number cannot be higher than that of Majakka either.
 
 ### Doing the same as another plugin
 
@@ -109,6 +163,70 @@ Majakka does not use `HealthChecker` until the health-check framework is there, 
 
 The list is fixed, so that plugins for the same thing have the same name for it. If none fits, propose another one: it is
 added to `core/plugins/capabilities.py`, and to this table.
+
+## Patch providers
+
+A plugin that installs updates has `Capability.PATCHING`, `uses_hosts=True` and the actions `check` and `apply`. Core
+calls these three methods, for one host at a time, in the jobs that users start and the steps of workflows:
+
+```python
+async def supports(self, host: Host) -> bool:
+    return host.os_type == "linux"  # from what is known: do not connect
+
+
+async def check(self, host: Host) -> list[PendingUpdate]:
+    async with await self.ctx.transports.open(host) as t:
+        found = await t.run("my-tool list --updates")
+    if not found.ok:  # also found.stdout, found.stderr and found.exit_status
+        raise RuntimeError(found.stderr.strip() or "my-tool failed")
+    return [
+        PendingUpdate(package=n, current_version=old, available_version=new)
+        for n, old, new in (line.split() for line in found.stdout.splitlines())
+    ]
+
+
+async def apply(self, host: Host, options: PatchOptions) -> PatchResult:
+    names = [shlex.quote(n) for n in options.packages or []]  # None: all updates
+    simulate = "--simulate" if options.dry_run else ""
+    async with await self.ctx.transports.open(host) as t:
+        done = await t.run(f"my-tool update {simulate} {' '.join(names)}", sudo=True, timeout=1800)
+    return PatchResult(
+        host_id=host.id,
+        success=done.ok,
+        output=done.stdout,
+        error=None if done.ok else done.stderr,
+    )
+```
+
+- If several patch providers may use a host, core takes the first one whose `supports()` returns `True`.
+- `PendingUpdate.severity` is an `UpdateSeverity`: `SECURITY`, `BUGFIX`, `ENHANCEMENT` or `UNKNOWN`.
+- **Options:** with `dry_run`, change nothing. With `security_only`, install only security updates. Without `allow_reboot`,
+  never restart the host: set `reboot_required` if it needs that. If you did restart it, set `rebooted`. Core
+  takes `allow_reboot` away outside the [maintenance window](#what-a-plugin-gets-selfctx) of the host.
+- Raise in `check()` if the host cannot be read. An empty list means that it is up to date.
+- Report the numbers as [data points](#data-enrichment) too, so that they are on the Hosts page.
+
+## Inventory sources
+
+A plugin that supplies hosts has `Capability.MAJAKKA_HOSTS` and returns them from `discover()`:
+
+```python
+async def discover(self) -> list[Host]:
+    return [
+        Host(
+            id="nas-01",  # permanent: jobs and settings are stored with it
+            name="nas-01.example.lan",
+            connection=Connection(address="192.0.2.20", username="majakka"),
+            tags=["storage"],
+            source=self.manifest.id,
+        )
+    ]
+```
+
+`Host` and `Connection` are in `majakka.core.models`. Core calls it at startup, on every refresh of the inventory and when a
+plugin is enabled or disabled, and keeps the hosts only in memory. Users cannot edit them. If it raises, the source has no hosts until
+the next refresh. A host that a user added wins from one with the same id. The
+[static inventory plugin](../src/majakka/plugins/static_inventory/README.md) does this.
 
 ## The settings page
 
@@ -209,9 +327,10 @@ in the colour of the text, like its own icons. Allowed are the shapes `path`, `c
 
 | Attribute | Use |
 |---|---|
-| `ctx.config` | This plugin's block from `plugins.config.<id>` in `majakka.yaml` |
+| `ctx.plugin_id` | The id of the plugin |
+| `ctx.config` | This plugin's block from `plugins.config.<id>` in `majakka.yaml`. For new plugins, use [settings](#the-settings-page) instead: users can change those in the web UI |
 | `ctx.secrets` | `get(name)` returns `SecretValue` (call `.reveal()` only at the point of use). For a host's secret: `get(host.secret_refs["password"])` |
-| `ctx.transports` | `await ctx.transports.open(host)` returns a `Transport`. Use it as `async with`, then `await t.run(cmd, sudo=True)`. On Windows hosts, `cmd` is PowerShell and `sudo` has no effect. With `stdin=b"..."` (since plugin API 8.12, not on Windows hosts) the command reads that: use it for passwords, as others on the host can see a command, and for files |
+| `ctx.transports` | `await ctx.transports.open(host)` returns a `Transport`. Use it as `async with`, then `await t.run(cmd, sudo=True, timeout=300)`, which returns a result with `ok`, `exit_status`, `stdout` and `stderr`. On Windows hosts, `cmd` is PowerShell and `sudo` has no effect. With `stdin=b"..."` (since plugin API 8.12, not on Windows hosts) the command reads that: use it for passwords, as others on the host can see a command, and for files |
 | `ctx.transports.open_api()` | The HTTPS API of a host, see [HTTPS APIs](#https-apis) |
 | `ctx.transports.open_server_api()` | The HTTPS API of a server from the plugin's settings, also on the local network, see [HTTPS APIs](#https-apis) |
 | `ctx.transports.open_web_api()` | The HTTPS API of a public service, by its name, see [HTTPS APIs](#https-apis) |
@@ -228,7 +347,7 @@ in the colour of the text, like its own icons. Allowed are the shapes `path`, `c
 | `ctx.save_setting_secret` | `await save_setting_secret(name, value)` saves one, such as from a form |
 | `ctx.ping` | `await ping(address)` returns a `PingReply`, see [Ping](#ping) |
 | `ctx.enrich` | `await enrich(host, {DataPoint.UPDATES: 12, ...})` reports data points about a host, see [Data enrichment](#data-enrichment) |
-| `ctx.events` | `subscribe(prefix, handler)`, `await publish(Event(...))` |
+| `ctx.events` | `subscribe(prefix, handler)` and `await publish(Event(...))`, see [Events](#events) |
 | `ctx.toast` | `toast(message, level=ToastLevel.INFO, persistent=False)` shows a short message in the web UI, see [Toasts](#toasts) |
 | `ctx.may_reboot` | `may_reboot(host)` says whether the host may be restarted now, by its maintenance window. Ask right before restarting it: the window can close while a job runs. If not, leave the host running, and say so (`PatchResult.reboot_held`). Outside a window that applies to all jobs, core only runs actions that change nothing: set `reads_only=True` on those in the manifest, and `simulates_with="dry_run"` on one that only simulates with that input (both since 8.2). Since plugin API 8.1 |
 | `ctx.impact` | `await impact(host)` says what else stops when the host restarts, see [Linked items](#linked-items). Since plugin API 8.4 |
@@ -475,7 +594,7 @@ are read.
 ## Actions
 
 List everything the plugin can do in `actions`. The activity log names each action
-`<plugin short name>.<action short name>` , for example `apt.check`.
+`<plugin short name>.<action short name>`, for example `apt.check`.
 
 ```python
 # in the manifest:
@@ -528,7 +647,7 @@ async def run_action(self, action, host, inputs):
 
   ```python
   # in the manifest:
-  lists = ([ListSpec(id="rules", name="Rules", description="Who gets in to a site.")],)
+  lists = [ListSpec(id="rules", name="Rules", description="Who gets in to a site.")]
 
 
   async def list_values(self, list_id):
@@ -720,6 +839,7 @@ if host.os_type == "nas":
     token = self.ctx.secrets.get(host.secret_refs["token"]).reveal()
 ```
 
+- `help` is a sentence below the field, and `placeholder` an example in it.
 - Field types: `TEXT`, `NUMBER`, `BOOL`, `SELECT`, and the secrets `SECRET`,
   `SECRET_TEXT` (more than one line) and `SSH_KEY` (a private key, checked on entry).
 - Fields named `username`, `port` and `auth`, and the first secret, also fill
@@ -820,6 +940,34 @@ async with asyncio.timeout(600), api.open_socket("/v1/deploy") as socket:
 It raises `SocketRefusedError`, with the `status` and `text` of the answer, if the server does not open one. That and
 `CertificateError` are in `majakka.core.plugins`, and are ConnectionErrors too.
 
+## Events
+
+Majakka and its plugins tell each other what happens with events. Subscribe in `setup()`, by the start of the type. The
+subscriptions end by themselves when the plugin is disabled:
+
+```python
+async def setup(self) -> None:
+    self.ctx.events.subscribe("job.failed", self._on_failed)
+
+
+async def _on_failed(self, event: Event) -> None:
+    self.ctx.logger.info("my_plugin.saw_failure", title=event.data["title"])
+```
+
+An `Event` has a `type`, a `source` (`"core"` or the id of a plugin), a `host_id` if it is about one host, `data` and
+`occurred_at`. Those of core have a `title` in `data`:
+
+| Type | When |
+|---|---|
+| `job.succeeded`, `job.partial`, `job.failed` | A job ended. `data` has its `job_id` and `kind` |
+| `host.down`, `host.up` | A host that is pinged stopped answering, or answers again |
+| `host.maintenance` | The maintenance window of a host begins |
+| `exception.accepted`, `exception.withdrawn` | Someone accepted an issue on a host, or no longer does |
+| `auth.failed` | A sign-in failed |
+
+A handler that raises is logged, and stops nothing else. Core waits for the handlers, so start long work in the background. To
+publish events of your own, declare them: see [Events that users can be told of](#events-that-users-can-be-told-of).
+
 ## Notifications
 
 Core decides who is told of what: by the rules on **Settings › Notifications**, and by what each user chooses in
@@ -875,7 +1023,7 @@ class ChatPlugin(Plugin):
 ```
 
 `AddressKind` says what `to` holds: `EMAIL` (for a user, the address in their profile), `TEXT` (users enter their
-own, labelled `address_label`, such as an ntfy topic) or `NONE` (one place, set in the plugin's settings: `to` is
+own, labelled `address_label` and explained in `address_help`, such as an ntfy topic) or `NONE` (one place, set in the plugin's settings: `to` is
 empty, and users cannot choose it for themselves). Keep the server and credentials as [settings](#the-settings-page).
 Send through `ctx.transports`: email with `send_mail()`, which checks the server's certificate (or with
 `certificate=` trusts only that one, for a self-signed server), and web hooks with `open_web_api()`. The
@@ -966,13 +1114,13 @@ those that go in a column beside it.
 | `Stats` | Headline numbers side by side, with optional notes, status and links. Since plugin API 7.17, `buttons=[...]` puts buttons to their right, in two rows |
 | `Table` | Rows of text, numbers, dates, or `Cell`s with a status icon or link, and a `note` after it that is not part of the link. With `dot=True` only a coloured dot, and the text as its tooltip (`color=` gives it a colour that means more than the status, as in `Chart.colors`), with `muted=True` grey text for a value that is not its own, such as an inherited one, and with `tooltip=` text on hover, or with `icon=True` only the status icon. With `os_logo=host.id`, the logo of the OS of that host is before the text. With `filter`, the text is a filter, see below. A `Button` in a row is about that row |
 | `Chart` | `line`, `area` or `bar` graph (bars can be stacked), up to 8 series. Or a `ring`: one series, any number of parts. |
-| `Diff` | Two versions of a text side by side in a fixed-width font, as a diff shows them: removed lines in red on the left, added ones in green on the right. Whole, or with `context=3` only the lines around each change. Since plugin API 7.17 |
+| `Diff` | Two versions of a text side by side in a fixed-width font, as a diff shows them: removed lines in red on the left, added ones in green on the right. Whole, or with `context=3` only the lines around each change. `before_title` and `after_title` are above them. Since plugin API 7.17 |
 | `Divider` | A line across the panel between its parts, such as a status and a form, which then need no panels of their own. Since plugin API 7.17 |
 | `Group` | A titled box around parts that belong together, as on the pages of Settings: `title`, `hint` (what it is for) and `blocks`, of `Text`, `Stats`, `Buttons`, `Form` and `Divider`. For a panel with settings on more than one subject, each with a form of its own. Since plugin API 8.5 |
-| `Diagram` | Boxes joined by arrows, laid out left to right. Each column of boxes is as wide as its longest label, up to about 50 characters |
+| `Diagram` | Boxes (`nodes=[Node(id="a", label="A")]`) joined by arrows (`edges=[Edge(source="a", target="b")]`), laid out left to right. Each column of boxes is as wide as its longest label, up to about 50 characters |
 | `Buttons` | Buttons that call `panel_action()`, with an optional question first. `icon` shows an icon in place of the label, `last` adds a time to the tooltip; `icon="bug"` (since plugin API 7.17) is for a scan for vulnerabilities, and `shield` and `barrier` (since 8.13) are for protection and maintenance. With `icon="power"` and `on=True` or `False` it is a green or gray power button. `disabled=True` shows one that cannot be pressed: say why in its label. `status` makes one that is on orange with a "!" if it is a warning, and `note` says more in its tooltip |
 | `Filters` | Fields that choose what the panel shows, see below. With `buttons=True`, `BOOL` fields are buttons that are on or off |
-| `Form` | Fields with a button. `panel_action()` gets the values in `params`, as text (`"true"` or `"false"` for `BOOL`). `BOOL` fields at the end are next to the button. Since plugin API 7.17: `more=[...]` adds up to three buttons that send the same fields, and `instant=True` sends the form as soon as a field changes, with no button shown, for a choice that is saved at once. Since 7.22, `inline=True` puts the button beside one short field, such as a name and Update, in place of below it. A `Button` with `outline=True` is outlined in the theme colour, the second choice next to a `primary` one |
+| `Form` | Fields with a button. `panel_action()` gets the values in `params`, as text (`"true"` or `"false"` for `BOOL`). `BOOL` fields at the end are next to the button. Since plugin API 7.17: `more=[...]` adds up to three buttons that send the same fields, and `instant=True` sends the form as soon as a field changes, with no button shown, for a choice that is saved at once. Since 7.22, `inline=True` puts the button beside one short field, such as a name and Update, in place of below it. A `Button` with `danger=True` is red, for what deletes or interrupts something, and one with `outline=True` is outlined in the theme colour, the second choice next to a `primary` one |
 
 **Columns:** users can choose the columns of every table, and drag them into another order. You define the defaults: set
 `hidden=["Description"]` to the titles of those that most users don't need, and they stay
@@ -1144,7 +1292,7 @@ Form(
 
 
 async def panel_upload(self, panel_id, action, params, files):
-    for f in files:  # f.name and f.data, which come from the browser: check them
+    for f in files:  # UploadedFile: f.name and f.data, which come from the browser: check them
         ...
     return ActionResult(message=f"Uploaded {len(files)} files.")
 ```
@@ -1338,7 +1486,7 @@ manifest = PluginManifest(
 class MyPlugin(Plugin):
     async def widget_value(self, widget_id: str) -> WidgetValue:
         if widget_id == "outdated":
-            return WidgetValue(value=len(self._outdated), href="/plugins/my-plugin")
+            return WidgetValue(value=len(self._outdated), href="/plugins/my_plugin")  # the id
         raise ValueError(widget_id)
 ```
 
@@ -1422,9 +1570,60 @@ Levels are `INFO`, `SUCCESS`, `WARNING` and `ERROR`. Never put secrets in a
 toast: read-only users see them too. Toasts are kept in memory, the latest 20
 per plugin, and are gone after a restart.
 
+## API routes of your own
+
+Return a FastAPI router from `router()`, for scripts and other systems. It is at `/api/plugins/<id>` while the plugin is loaded:
+
+```python
+def router(self) -> APIRouter:
+    r = APIRouter()
+
+    @r.get("/zones")  # GET /api/plugins/my_plugin/zones
+    async def zones() -> list[str]:
+        return self._zones
+
+    return r
+```
+
+Core checks who asks: `GET` needs the role read-only, and everything else operator. For what only an administrator may do,
+use a panel with `admin_only=True`. The web UI does not need routes: panels and drawers have their own.
+
+## Testing
+
+A plugin is a normal class, so test it without Majakka running. Everything in `PluginContext` that is not given does nothing,
+or raises if there is no harmless answer:
+
+```python
+from unittest.mock import AsyncMock, MagicMock
+
+from majakka.core.plugins import PluginContext
+
+from majakka_example import ExamplePlugin
+
+
+async def test_greet():  # with pytest-asyncio, and asyncio_mode = "auto"
+    ctx = PluginContext(
+        "example",
+        {},
+        secrets=MagicMock(),
+        events=AsyncMock(),
+        transports=MagicMock(),
+        logger=MagicMock(),
+    )
+    result = await ExamplePlugin(ctx).run_action("greet", None, {"who": "you"})
+    assert result.ok
+```
+
+Pass what the test needs, such as `hosts=lambda: [host]`, `settings=lambda: {"ping": True}` or `start_job=AsyncMock()`. For a
+transport, give a class with an `async def run()` that returns what the real command printed. `majakka plugin-manifest <folder>`
+checks the manifest and the imports, and `majakka plugins` lists the plugins that a running installation finds, with their errors.
+
 ## Rules
 
-- Import only from `majakka.core.plugins` and `majakka.core.models`.
+- Import only from `majakka.core.plugins` and `majakka.core.models`. An import from anywhere else in Majakka can break with any release.
+- Reach hosts and servers only through `ctx.transports`, which checks host keys and certificates. Never open connections or run programs yourself.
+- Read secrets only with `ctx.secrets` and `ctx.secret()`, never from files, and call `.reveal()` where you use the value.
+- What users can set goes in [settings](#the-settings-page), not in files or environment variables.
 - Never log secret values, and never put them in a `PatchResult` or an `Event`.
 - Validate anything that goes into a shell command (see `SAFE_PACKAGE` in the
   apt plugin). Quote everything else with `shlex.quote`.
@@ -1437,10 +1636,45 @@ per plugin, and are gone after a restart.
 - **Bundled:** `src/majakka/plugins/<id>/`, plus an entry point in the root `pyproject.toml`.
 - **Pip package:** declare `[project.entry-points."majakka.plugins"]` in your own package.
 - **Drop-in:** put the package directory in the `/plugins` volume.
+- **Import:** an administrator uploads it on the **Plugins** page, or links to it on GitHub. See [Importing](#importing).
 
 Enable and disable plugins on the **Plugins** page. It takes effect at once: core calls
 `teardown()`, ends event subscriptions and removes the plugin's pages and API routes.
-Enabling makes a new instance and calls `setup()`. A newly installed plugin needs a restart.
+Enabling makes a new instance and calls `setup()`. A newly installed plugin needs a restart, except for an imported one.
+
+## Importing
+
+The import button on the **Plugins** page takes a `.tgz` or `.tar.gz` file of up to 10 MB, or a link to a public repository on
+GitHub, or to a branch, tag, commit, release or folder in it. Majakka first checks the plugin without running any of its code, and
+shows the administrator what it offers. Only when that is confirmed, it writes the files to `plugins/` in its data directory, runs
+the code and loads the plugin.
+
+For that, the package has a `manifest.json` next to its `__init__.py`: a copy of the manifest that can be read without running the
+plugin. Do not write it by hand. Make it again whenever the manifest changes, and commit it:
+
+```sh
+majakka plugin-manifest my_plugin          # writes my_plugin/manifest.json, and checks the plugin
+majakka plugin-manifest --check my_plugin  # for CI: fails if the file is not up to date
+tar czf my-plugin.tgz my_plugin
+```
+
+An archive or repository can have other files too, but only one plugin: the only folder with both an `__init__.py` and a
+`manifest.json`. To import one of several in a repository, link to its folder. Majakka lists everything that is wrong:
+
+- `api_version` has the same major number as the `PLUGIN_API_VERSION` of Majakka, and a minor number that is not higher.
+  Set it in the manifest: without it, the file says the version of the Majakka that wrote it.
+- `manifest.json` is a valid manifest, and says the same as the plugin itself. Majakka compares them when the plugin first loads.
+- `__init__.py` defines `PLUGIN`, and its class has the methods that the manifest needs, such as `run_action()` for actions in workflows.
+- It imports only from `majakka.core.plugins`, `majakka.core.models`, its own package (with relative imports, such as
+  `from .api import Client`), the standard library and the packages that come with Majakka. It cannot bring packages of its own.
+- It does not import modules that make connections or run programs, such as `socket`, `subprocess` or `httpx`: use `ctx.transports`.
+- There is no compiled code in it, and there are no links.
+- Its id, short name and OS types are not taken, and the plugins that it `requires` are enabled.
+
+The checks find mistakes. They do not make a plugin safe: once it is confirmed, its code runs inside Majakka with the same access.
+
+Importing another version of an imported plugin replaces it, and keeps its settings and data. If the new one does not load, the
+one from before is put back. Removing an imported plugin deletes its files, settings, secrets, cache and store.
 
 ## Host prerequisites (SSH-based providers)
 

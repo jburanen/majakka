@@ -97,3 +97,11 @@ async def purge(db: Database) -> None:
         await s.commit()
     if isinstance(result, CursorResult) and result.rowcount:
         log.info("plugin_cache.purged", entries=result.rowcount)
+
+
+async def forget(db: Database, plugin_id: str) -> None:
+    """The cache and the store of a plugin that was removed."""
+    async with db.session() as s:
+        for m in (PluginCacheRecord, PluginStoreRecord):
+            await s.execute(delete(m).where(m.plugin_id == plugin_id))
+        await s.commit()

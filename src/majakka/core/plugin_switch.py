@@ -36,7 +36,7 @@ class PluginSwitch:
         self._inventory = inventory
         self._jobs = jobs
         self._configured = configured
-        self._changing = asyncio.Lock()
+        self.changing = asyncio.Lock()  # held while plugins come, go or change
         self._hidden: set[str] = set()
 
     async def load(self, *, save: bool = True) -> None:
@@ -70,7 +70,7 @@ class PluginSwitch:
         manifest = self._plugins.found[plugin_id].manifest
         if not manifest.sidebar:
             raise ValueError(f"{manifest.long_name} has no page for the sidebar.")
-        async with self._changing:
+        async with self.changing:
             if self.in_sidebar(plugin_id) == shown:
                 return
             hidden = self._hidden - {plugin_id} if shown else self._hidden | {plugin_id}
@@ -84,10 +84,23 @@ class PluginSwitch:
             new=state[shown],
         )
 
+    async def keep(self, plugin_id: str, enabled: bool) -> None:
+        """For after a restart."""
+        saved = set(await self._db.get_setting(SETTING, []))
+        new = saved - {plugin_id} if enabled else saved | {plugin_id}
+        await self._db.set_setting(SETTING, sorted(new))
+
+    async def forget(self, plugin_id: str) -> None:
+        """It was removed: if it comes back, it is as any new one."""
+        await self.keep(plugin_id, enabled=True)
+        if plugin_id in self._hidden:
+            self._hidden = self._hidden - {plugin_id}
+            await self._db.set_setting(HIDDEN_SETTING, sorted(self._hidden))
+
     async def set(self, plugin_id: str, enabled: bool) -> None:
         """Raises ValueError, with a message for the user, if it cannot be disabled, or
         if it does not load. In that last case it stays enabled."""
-        async with self._changing:
+        async with self.changing:
             found = self._plugins.found[plugin_id]
             was = plugin_id not in self._plugins.unwanted()
             if enabled:
@@ -98,9 +111,7 @@ class PluginSwitch:
                         f"{found.manifest.long_name} is working on a job. Try again later."
                     )
                 await self._plugins.disable(plugin_id)
-            saved = set(await self._db.get_setting(SETTING, []))
-            new = saved - {plugin_id} if enabled else saved | {plugin_id}
-            await self._db.set_setting(SETTING, sorted(new))
+            await self.keep(plugin_id, enabled)
             # Its hosts and OS types come or go with it.
             await self._inventory.refresh()
         if was != enabled:

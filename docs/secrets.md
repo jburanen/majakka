@@ -55,6 +55,10 @@ least 32 characters:
 openssl rand -base64 48 > secrets/majakka_secret_key && chmod 600 secrets/majakka_secret_key
 ```
 
+In the container, Majakka runs as the user 10001, and Compose keeps the owner of the files. Give them to that user, so that
+only it can read them: `sudo chown 10001 secrets/*`. A file that `docker-compose.yml` lists has to exist: remove the entries of
+those that you do not use.
+
 If you provide neither, Majakka generates one into `/data/.secret_key` and
 logs a warning. That works, but the key then sits in the same volume as the
 data it protects. **Back the key up separately.** If it is lost or changed,

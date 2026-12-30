@@ -1,0 +1,76 @@
+{# The second step of importing a plugin: what it says that it does, from its manifest.json. #}
+{% from "_drawer_parts.html" import head, cancel with context %}
+{% from "_plugin_problems.html" import problem_list %}
+{% from "_icons.html" import icon %}
+{% macro fact(name) %}<div class="fact"><span>{{ name }}</span><span>{{ caller() }}</span></div>{% endmacro %}
+{% macro web(url) %}<a href="{{ url }}" target="_blank" rel="noopener">{{ url }}</a>{% endmacro %}
+{% macro came_from(o) %}{{ o.source }}{% if o.folder %}, folder {{ o.folder }}{% endif %}{% if o.ref %}, {{ o.ref }}{% endif %}{% if o.commit %}, commit <code title="{{ o.commit }}">{{ o.commit[:12] }}</code>{% endif %}{% endmacro %}
+{% if not m %}
+{% call head('plugin-review', 1, 'Import a plugin') %}{{ icon('upload') }}{% endcall %}
+<div class="drawer-body"><div data-answer><p class="status failed">{{ icon('x') }}Majakka no longer has this plugin: it keeps one for half an hour, until it is confirmed. Import it again.</p></div></div>
+<footer class="drawer-foot"><a class="button" href="/plugins/import">Import again</a>{{ cancel('Close') }}</footer>
+{% else %}
+{% call head('plugin-review', 2, 'Import plugin', m.long_name, m.short_name) %}<svg class="icon" width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">{{ m.icon | safe }}</svg>{% endcall %}
+<div class="drawer-body">
+<div data-answer>{{ problem_list(problems, 'This plugin was not imported') }}</div>
+<div class="flash warn">Its code runs inside Majakka, with access to everything that Majakka has: your hosts, their logins and all secrets.
+  The checks do not say that it is safe. Below is what the plugin says about itself. Only import it if you trust its author.</div>
+<div class="drawer-cols">
+<div>
+<fieldset><legend>About</legend>
+  {% if m.description %}<p>{{ m.description }}</p>{% endif %}
+  {% call fact('Version') %}{% if old %}{{ old.version }} &#8627; <strong>{{ m.version }}</strong>{% else %}{{ m.version }}{% endif %}{% endcall %}
+  {% call fact('Author') %}{{ m.author }}{% endcall %}
+  {% call fact('Works with') %}{{ web(m.homepage) }}{% endcall %}
+  {% if m.source_url %}{% call fact('Source') %}{{ web(m.source_url) }}{% endcall %}{% endif %}
+  {% call fact('Imported from') %}{{ came_from(pending.origin) }}{% endcall %}
+  {% if old_origin %}{% call fact('Until now from') %}{{ came_from(old_origin) }}{% endcall %}{% endif %}
+  {% call fact('Size') %}{{ pending.package.size | size }}, {{ pending.package.files | length }} files{% endcall %}
+  {% if m.requires %}{% call fact('Needs') %}{% for r in m.requires %}{{ names.get(r, r) }}{% if not loop.last %}, {% endif %}{% endfor %}{% endcall %}{% endif %}
+  {% if old and stays_off %}<p class="help">The plugin is disabled, and stays so.</p>{% elif old %}<p class="help">It keeps its settings and data.</p>{% else %}<p class="help">It is enabled at once.</p>{% endif %}
+</fieldset>
+<fieldset><legend>Capabilities</legend>
+  {% for c in m.capabilities | sort %}<div class="said"><span class="tag">{{ c.value }}</span> <small class="muted">{{ meanings[c] }}</small></div>{% endfor %}
+</fieldset>
+<fieldset><legend>Data enrichment</legend>
+  {% if m.enriches %}<p class="help hint">What it adds to what Majakka knows about hosts.</p>
+  {% for d in m.enriches %}<div class="said"><span class="tag">{{ d.value }}</span> <small class="muted">{{ data_points[d] }}</small></div>{% endfor %}
+  {% else %}<p class="muted">None: it adds no data to hosts.</p>{% endif %}
+</fieldset>
+<fieldset><legend>Hosts</legend>
+  {% if m.uses_hosts %}
+  {% call fact('Tag') %}{% if tag %}<span class="tag">{{ tag }}</span>{% else %}none: choose it on each host{% endif %}{% endcall %}
+  {% if tag %}{% call fact('Claims now') %}{{ claimed | join(', ') or 'no hosts' }}{% endcall %}{% endif %}
+  {% if m.refresh %}{% call fact('Reads them') %}{% if m.refresh.schedule %}by itself, at <code>{{ m.refresh.schedule }}</code>{% else %}along with the regular refresh{% endif %}{% endcall %}{% endif %}
+  {% else %}<p class="muted">It does not work with hosts.</p>
+  {% if m.refresh %}{% call fact('Reads its data') %}{% if m.refresh.schedule %}by itself, at <code>{{ m.refresh.schedule }}</code>{% else %}along with the regular refresh of hosts{% endif %}{% endcall %}{% endif %}{% endif %}
+  {% if m.os_types %}{% call fact('Adds OS types') %}{{ m.os_types | map(attribute='label') | join(', ') }}{% endcall %}{% endif %}
+</fieldset>
+</div>
+<div>
+<fieldset><legend>Actions</legend>
+  {% for a in m.actions %}<div class="said"><strong>{{ a.name }}</strong> <small class="muted">{{ m.log_name(a.short_name) }}</small>
+    <span>{% if a.reads_only %}<span class="tag">only reads</span>{% endif %}{% if a.patches %}<span class="tag">installs updates</span>{% endif %}{% if a.backs_up %}<span class="tag">makes backups</span>{% endif %}{% if a.restarts_with %}<span class="tag">can restart hosts</span>{% endif %}{% if a.uses_hosts %}<span class="tag">on hosts</span>{% endif %}{% if a.workflow %}<span class="tag">in workflows</span>{% endif %}</span>
+    {% if a.description %}<p class="help">{{ a.description }}</p>{% endif %}</div>
+  {% else %}<p class="muted">None.</p>{% endfor %}
+</fieldset>
+<fieldset><legend>Settings</legend>
+  {% for s in m.settings %}<div class="said">{{ s.label }}{% if s.is_secret %} <span class="tag">secret</span>{% endif %}{% if s.required %} <span class="tag">required</span>{% endif %}</div>
+  {% else %}<p class="muted">None.</p>{% endfor %}
+</fieldset>
+<fieldset><legend>In Majakka</legend>
+  {% call fact('Sidebar') %}{{ 'a page of its own' if m.sidebar else 'no page' }}{% endcall %}
+  {% if m.pages %}{% call fact('More pages') %}{{ m.pages | map(attribute='title') | join(', ') }}{% endcall %}{% endif %}
+  {% if m.panels %}{% call fact('Panels') %}{{ m.panels | map(attribute='title') | join(', ') }}{% endcall %}{% endif %}
+  {% if m.widgets %}{% call fact('Widgets') %}{{ m.widgets | map(attribute='title') | join(', ') }}{% endcall %}{% endif %}
+  {% if m.lists %}{% call fact('Lists') %}{{ m.lists | map(attribute='name') | join(', ') }}{% endcall %}{% endif %}
+  {% if m.events %}{% call fact('Events') %}{{ m.events | map(attribute='label') | join(', ') }}{% endcall %}{% endif %}
+  {% if m.notifier %}{% call fact('Notifications') %}delivers them: {{ m.notifier.label }}{% endcall %}{% endif %}
+</fieldset>
+</div>
+</div>
+<form method="post" id="drawer-form" action="/plugins/import/{{ pending.token }}"><input type="hidden" name="csrf" value="{{ csrf }}"></form>
+</div>
+<footer class="drawer-foot"><button type="submit" form="drawer-form">{{ 'Replace ' ~ old.version if old else 'Import' }}</button>
+  {{ cancel() }}</footer>
+{% endif %}
