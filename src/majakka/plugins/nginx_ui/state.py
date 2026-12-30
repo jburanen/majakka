@@ -32,6 +32,7 @@ class Site(BaseModel):
     # Of its includes, and its rules that let nobody in without one: those that ask for a password.
     passwords: list[str] = []
     files: list[str] = []  # the password files of the site and its includes, not of rules
+    page: tuple[str, str] | None = None  # the title and text of its placeholder page
     made_by: str = ""  # an ingress, which would undo changes
     problem: str = ""
 

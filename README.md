@@ -126,9 +126,10 @@ items are complete. Until then, changes are released as 0.4.x.
 - 📋 `core` Agentic independent code security review
 - 📋 `core` Update/refresh hint text throughout project
 - 📋 `core` Global Search: in header, or invoke with keystroke, include documentation in results
+- 📋 `core` Documentation: build documentation pages at majakka.dev (separate project/repo)
 - 📋 `core` Plugins: Import from tgz/github
-- 📋 `core` Plugin: Review plugins.md for completeness and clarity
-- 📋 `core` Plugin: Review and document design principles on the website and in contributing docs
+- 📋 `core` Plugins: Review plugins.md for completeness and clarity
+- 📋 `core` Plugins: Review and document design principles on the website and in contributing docs
 
 ### Later / ideas
 
@@ -143,12 +144,12 @@ items are complete. Until then, changes are released as 0.4.x.
 - 💡 `core` Separate worker container + queue for large fleets or limited-access networks
 - 💡 `core` Prometheus `/metrics` endpoint, and publish a Grafana dashboard
 - 💡 `core` Plugin marketplace / registry listing
-- 💡 `core` Topology: visualize the relationship of containers to projects to VMs to hypervisors, interfaces to switch ports, etc
+- 💡 `core` Topology: show the switch ports that interfaces are connected to
 
 - 💡 `core` Linux: interfaces, dns, ntp, bash aliases, ssh keys, etc
 - 🚧 `core` Docker: add visibility of orphaned volumes and images no longer associated with any container, and of any crontab jobs related to docker.
 - 🚧 `core` Proxmox VE: revisit authentication options to resolve the 403 error when launching console without an active session already established, read in and display/edit the start at boot settings including a dependency-style visualization
-- 💡 `core` Proxmox VE: implement and text handling of PVE clusters and Ceph filesystems
+- 💡 `core` Proxmox VE: implement and test handling of PVE clusters and Ceph filesystems
 - 🚧 `core` Proxmox VE: the Majakka host column of the guests table should be a link to open the host details drawer
 - 🚧 `core` Restic: add restore capability, or command building for manual pasting
 - 🚧 `core` Nginx UI: add host enrichment to linked items - need to have the nginxui plugin learn it's parent container (and host?)

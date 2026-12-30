@@ -10,6 +10,36 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.4.22] - 2026-12-30
+
+### Added
+
+- **[core]** Topology, a page below Operate: hosts with the virtual machines, projects and containers on them, and their network
+  interfaces. Zoom, drag things to another place, fold them, find them by name, and hide kinds. Each user has an arrangement of their own.
+  Plugin API 9.10: `Plugin.interfaces()`, `LinkedInterface` and `LinkedItem.networks`.
+- **[modular:proxmox]** The Topology page shows the bridges, bonds, VLANs and ports of a host, and the guests on them.
+
+## [0.4.21] - 2026-12-30
+
+### Added
+
+- **[modular:nginx_ui]** A new site can be a placeholder page with a title and a text, also in workflows. The drawer of the site and the
+  workflow step **Change placeholder pages** change what it says.
+
+## [0.4.20] - 2026-12-30
+
+### Added
+
+- **[core]** Several dashboards, as tabs: add, name, order and delete them with the button at the top of the dashboard. Other pages ask
+  to which one a panel goes.
+
+## [0.4.19] - 2026-12-30
+
+### Added
+
+- **[modular:docker]** The drawer of a project also edits the shared sections of its compose file: those at the top that start with `x-`,
+  which services use with an anchor.
+
 ## [0.4.18] - 2026-12-30
 
 ### Added

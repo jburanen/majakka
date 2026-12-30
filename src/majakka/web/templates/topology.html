@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon, icon_button %}
+{% block title %}Topology · Majakka{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>Topology</h1>
+  {% include "_bell.html" %}
+</div>
+{# Down to the bottom of the window. Drawn by topology.js. #}
+<div class="topology" data-csrf="{{ csrf }}">
+  <div class="topology-tools">
+    <input type="search" placeholder="Find by name" aria-label="Find by name" autocomplete="off">
+    <div class="topology-kinds" role="group" aria-label="Kinds to show"></div>
+    <div class="topology-buttons">
+      {% call icon_button('add', 'Zoom in', look='quiet', type='button') %} data-do="in"{% endcall %}
+      {% call icon_button('minus', 'Zoom out', look='quiet', type='button') %} data-do="out"{% endcall %}
+      {% call icon_button('fit', 'Fit everything in the window', look='quiet', type='button') %} data-do="fit"{% endcall %}
+      {% call icon_button('undo', 'Put everything back in its usual place', look='quiet', type='button') %} data-do="reset"{% endcall %}
+    </div>
+  </div>
+  <div class="topology-view" tabindex="0" role="region" aria-label="Topology: drag to move, scroll to zoom, or use the arrow keys, + and -">
+    <div class="topology-canvas"><svg aria-hidden="true"></svg></div>
+    <p class="topology-empty muted" role="status">Loading …</p>
+  </div>
+</div>
+<script src="/static/topology.js?v={{ asset_version }}" defer></script>
+{% endblock %}

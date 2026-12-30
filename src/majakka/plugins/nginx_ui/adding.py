@@ -20,7 +20,7 @@ from majakka.core.plugins import (
     Text,
 )
 
-from . import sites
+from . import placeholder, sites
 from .cert_pages import file_fields
 from .certs import Certificate
 from .pages import title
@@ -28,6 +28,7 @@ from .state import MAIN, State
 
 NAMES = (
     *("server", "domains", "name", "kind", "upstream", "root", "target"),
+    *("page_title", "page_text"),
     *("rule", "max_body", "websockets", "fallback", "keep_path", "https", "redirect"),
 )
 AUTO = "auto"  # one that is there for the names
@@ -37,6 +38,7 @@ KINDS = {
     "proxy": "Another server or container (reverse proxy)",
     "files": "Files on the server of nginx",
     "redirect": "Another address (redirect)",
+    "page": "A placeholder page",
 }
 
 
@@ -120,9 +122,39 @@ def chosen(state: State, server: str, names: list[str], https: str) -> str:
     return f"{how}:{id_}" if key else https
 
 
+def page_fields(
+    when: dict[str, str] | None = None, now: tuple[str, str] = ("", ""), required: bool = True
+) -> list[InputField]:
+    """What a placeholder page says. ``now``: its title and text. Without a title, a new one has
+    the first name of its site."""
+    title, text = now
+    return [
+        InputField(
+            name="page_title",
+            label="Title of the page",
+            required=required,
+            max_length=placeholder.MAX_TITLE,
+            default=title or None,
+            placeholder="Coming soon",
+            help="" if required else "Empty: the first name of the site.",
+            when=when or {},
+        ),
+        InputField(
+            name="page_text",
+            label="Text of the page",
+            lines=5,
+            max_length=placeholder.MAX_TEXT,
+            default=text or None,
+            placeholder="This site is being built.",
+            help="An empty line starts a new paragraph.",
+            when=when or {},
+        ),
+    ]
+
+
 def for_workflow() -> list[InputField]:
     """What a workflow asks for to add a site. The drawer sends the same."""
-    proxy, files, redirect = ({"kind": k} for k in KINDS)
+    proxy, files, redirect, page = ({"kind": k} for k in KINDS)
     return [
         InputField(
             name="domains",
@@ -186,6 +218,7 @@ def for_workflow() -> list[InputField]:
             default=True,
             when=redirect,
         ),
+        *page_fields(when=page, required=False),
         InputField(
             name="rule",
             label="Rule",
@@ -324,15 +357,16 @@ def _site(state: State) -> list[InputField]:
             placeholder="https://www.example.com",
             when={"kind": "redirect"},
         ),
+        *page_fields(when={"kind": "page"}, required=False),
     ]
 
 
 def _options(state: State) -> list[InputField]:
-    """Two kinds of site ask for the same: each has fields of its own, see entered()."""
+    """Several kinds of site ask for the same: each has fields of its own, see entered()."""
     rules = {f: title(f) for f in state.files() if any(r.rule for r in state.of(f))}
     fields = []
-    for kind in ("proxy", "files"):
-        fields += [
+    for kind in ("proxy", "files", "page"):
+        fields.append(
             InputField(
                 name=f"rule_{kind}",
                 label="Who gets in",
@@ -341,15 +375,18 @@ def _options(state: State) -> list[InputField]:
                 default="",
                 help="One of the rules of this plugin.",
                 when={"kind": kind},
-            ),
-            InputField(
-                name=f"max_body_{kind}",
-                label="Largest upload in MB",
-                max_length=7,
-                help="Empty: what nginx allows, which is usually 1 MB.",
-                when={"kind": kind},
-            ),
-        ]
+            )
+        )
+        if kind != "page":
+            fields.append(
+                InputField(
+                    name=f"max_body_{kind}",
+                    label="Largest upload in MB",
+                    max_length=7,
+                    help="Empty: what nginx allows, which is usually 1 MB.",
+                    when={"kind": kind},
+                )
+            )
     return [
         *fields,
         InputField(
@@ -393,7 +430,9 @@ def _typed(fields: list[InputField], before: dict[str, str]) -> list[InputField]
     """With what was entered before."""
     found = []
     for f in fields:
-        name = f.name.removesuffix("_proxy").removesuffix("_files")
+        name = f.name
+        for kind in KINDS:
+            name = name.removesuffix(f"_{kind}")
         if name in before and f.type not in (FieldType.FILES, FieldType.SECRET):
             value: Any = before[name]
             if name == "https" and ":" in value:  # chosen() took the server out

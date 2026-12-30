@@ -27,6 +27,7 @@ from majakka.core.plugins.icons import Icon
 from majakka.core.plugins.linked import (
     Impact,
     LinkedHost,
+    LinkedInterface,
     LinkedItem,
     _no_host,
     _no_impact,
@@ -57,7 +58,7 @@ if TYPE_CHECKING:
 # Bump the major number on any breaking change to the plugin-facing API
 # (this package except manager.py, core/models.py, and PluginContext),
 # and the minor number when something is added.
-PLUGIN_API_VERSION = "9.9"
+PLUGIN_API_VERSION = "9.10"
 _WEB = r"^https?://[^\s/]+(/\S*)?$"
 
 
@@ -549,6 +550,12 @@ class Plugin:
         """What the plugin knows to run on the host, such as virtual machines or containers, also
         what is stopped. Called when pages load: return quickly, from what the plugin has. Since
         plugin API 8.4."""
+        return []
+
+    async def interfaces(self, host: Host) -> list[LinkedInterface]:
+        """The network interfaces of the host that the plugin knows, for the Topology page. What is
+        on them says so with LinkedItem.networks. Return quickly, from what the plugin has. Since
+        plugin API 9.10."""
         return []
 
     async def other_items(self) -> list[LinkedItem]:

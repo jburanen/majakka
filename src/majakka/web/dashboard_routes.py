@@ -27,10 +27,13 @@ from majakka.core.dashboard import (
     LINKS_PANEL,
     LOOK,
     MAJAKKA,
+    MAX_NAME,
     AvailablePanel,
+    DashboardTab,
     PanelError,
     PanelSize,
     Placement,
+    is_dashboard,
     is_plugin_page,
 )
 from majakka.core.jobs import backup_choice
@@ -99,6 +102,8 @@ async def layout_context(
     ``query``: what follows "?" in the address, if the panels are to get it."""
     service = _rt(request).dashboard
     widgets = service.widgets_available(principal, page)
+    tabs = await service.dashboards(principal)
+    on_each = [{p.panel for p in await service.layout(principal, t.page)} for t in tabs]
     if host:
         widgets = await service.with_host_links(widgets, host)
     return {
@@ -112,9 +117,11 @@ async def layout_context(
         # What the panels may change in the address, also if it is not there yet.
         "panel_address": list(query or {}),
         "panel_view": {"host": host} if host else query or {},
-        "is_dashboard": page == DASHBOARD,
+        "is_dashboard": is_dashboard(page),
+        "dashboards": tabs,
+        "dashboard_choices": [{"page": t.page, "name": t.name} for t in tabs],
         "customizable": service.can_change(page),
-        "on_dashboard": {p.panel for p in await service.layout(principal)},
+        "on_dashboard": set.intersection(*on_each),  # those that cannot be added to any
         "widgets": await service.widgets(principal, page, widgets),
         "panel_kinds": service.kinds(service.available(principal, page)),
         "widgets_available": widgets,
@@ -122,17 +129,27 @@ async def layout_context(
     }
 
 
-def _page(request: Request, principal: Principal, form: FormData) -> str:
+async def _tab(request: Request, principal: Principal, page: str) -> DashboardTab:
+    tabs = await _rt(request).dashboard.dashboards(principal)
+    found = next((t for t in tabs if t.page == page), None)
+    if found is None:
+        raise HTTPException(404, "dashboard not found")
+    return found
+
+
+async def _page(request: Request, principal: Principal, form: FormData) -> str:
     page = str(form.get("page", DASHBOARD))
-    if page != DASHBOARD and not _rt(request).dashboard.available(principal, page):
+    if is_dashboard(page):
+        await _tab(request, principal, page)
+    elif not _rt(request).dashboard.available(principal, page):
         raise HTTPException(404, "page not found")
     return page
 
 
-def _address(page: str, form: FormData) -> str:
+async def _address(request: Request, principal: Principal, page: str, form: FormData) -> str:
     """Of a page that exists, see _page()."""
-    if page == DASHBOARD:
-        return "/"
+    if is_dashboard(page):
+        return (await _tab(request, principal, page)).href
     if page == HOSTS:
         return "/hosts"
     if page == JOBS:  # with the time chosen there
@@ -149,8 +166,54 @@ def _address(page: str, form: FormData) -> str:
 
 @router.get("/", response_class=HTMLResponse)
 async def dashboard(request: Request, principal: Reader) -> Response:
-    context = await layout_context(request, principal, DASHBOARD, "/")
-    return await render(request, "index.html", **context)
+    return await _dashboard(request, principal, "")
+
+
+@router.get("/dashboards/{tab_id}", response_class=HTMLResponse)
+async def other_dashboard(request: Request, tab_id: str, principal: Reader) -> Response:
+    return await _dashboard(request, principal, tab_id)
+
+
+async def _dashboard(request: Request, principal: Principal, tab_id: str) -> Response:
+    tabs = await _rt(request).dashboard.dashboards(principal)
+    tab = next((t for t in tabs if t.id == tab_id), tabs[0])
+    if tab_id and tab.first:  # it has one address; one that was deleted has none
+        query = f"?{request.url.query}" if request.url.query else ""
+        return RedirectResponse(f"/{query}", 303)
+    context = await layout_context(request, principal, tab.page, tab.href)
+    return await render(request, "index.html", tab=tab, **context)
+
+
+@router.get("/dashboard/tabs", response_class=HTMLResponse)
+async def edit_tabs(request: Request, principal: Reader) -> Response:
+    """The drawer with the dashboards of the user: add, rename, move and delete them."""
+    if not wanted(request):
+        return over("/", request)
+    tabs = await _rt(request).dashboard.dashboards(principal)
+    rows = [{"id": t.id, "name": t.name} for t in tabs]
+    if request.query_params.get("add"):
+        rows.append({"id": "", "name": ""})
+    return await fragment(request, "dashboards.html", rows=rows, errors=[], max_name=MAX_NAME)
+
+
+@router.post("/dashboard/tabs")
+async def save_tabs(request: Request, principal: Reader) -> Response:
+    await verify_csrf(request)
+    form = await request.form()
+    ids, names = ([str(v).strip() for v in form.getlist(k)] for k in ("id", "name"))
+    given = [(i, n) for i, n in zip(ids, names, strict=False) if i or n]
+    try:
+        new = await _rt(request).dashboard.save_dashboards(principal, given)
+    except ValueError as exc:
+        rows = [{"id": i, "name": n} for i, n in given]
+        errors = [str(exc)]
+        return await fragment(
+            request, "dashboards.html", 400, rows=rows, errors=errors, max_name=MAX_NAME
+        )
+    flash(request, "Dashboards saved.", "success")
+    if new and wanted(request):  # to the first of the new ones, to put something on it
+        return JSONResponse({"page": new[0].href})
+    return await go(request, "/")
 
 
 async def job_range_of(request: Request, principal: Principal) -> str:
@@ -290,11 +353,20 @@ async def add_to_dashboard(request: Request, principal: Reader) -> Response:
     """Add a panel, from the page of its plugin."""
     await verify_csrf(request)
     form = await request.form()
+    service = _rt(request).dashboard
+    tabs = await service.dashboards(principal)
+    tab = await _tab(request, principal, str(form.get("to", tabs[0].page)))
     try:
-        panel = await _rt(request).dashboard.add(principal, str(form.get("panel", "")))
+        panel = await service.add(principal, str(form.get("panel", "")), tab.page)
     except ValueError as exc:
         return JSONResponse({"ok": False, "message": str(exc)}, 409)
-    return JSONResponse({"ok": True, "message": f"Added {panel.spec.title} to your dashboard."})
+    where = f"the dashboard {tab.name}" if len(tabs) > 1 else "your dashboard"
+    # The button stays if it can still be added to another one.
+    layouts = [await service.layout(principal, t.page) for t in tabs]
+    everywhere = all(any(p.panel == panel.key for p in x) for x in layouts)
+    return JSONResponse(
+        {"ok": True, "message": f"Added {panel.spec.title} to {where}.", "everywhere": everywhere}
+    )
 
 
 @router.post("/dashboard/order")
@@ -309,7 +381,7 @@ async def reorder(request: Request, principal: Reader) -> Response:
         new_rows = _places.validate_json(str(form.get("new_rows", "[]")))
     except ValidationError as exc:
         raise HTTPException(400, "the order is not valid") from exc
-    page = _page(request, principal, form)
+    page = await _page(request, principal, form)
     try:
         await _rt(request).dashboard.reorder(principal, places, keys, new_rows, page)
     except ValueError as exc:
@@ -328,7 +400,7 @@ async def resize(request: Request, principal: Reader) -> Response:
         size = PanelSize.model_validate({k: v for k, v in given if v is not None})
     except ValidationError as exc:
         raise HTTPException(400, "the size is not valid") from exc
-    page, panel = _page(request, principal, form), str(form.get("panel", ""))
+    page, panel = await _page(request, principal, form), str(form.get("panel", ""))
     try:
         await _rt(request).dashboard.resize(principal, place, panel, size, page)
     except ValueError as exc:
@@ -346,7 +418,7 @@ async def set_look(request: Request, principal: Reader) -> Response:
         place = TypeAdapter(int).validate_python(form.get("place"))
     except ValidationError as exc:
         raise HTTPException(400, "the place is not valid") from exc
-    page, panel = _page(request, principal, form), str(form.get("panel", ""))
+    page, panel = await _page(request, principal, form), str(form.get("panel", ""))
     look = {k: str(v) for k, v in form.items() if k in LOOK}
     try:
         await _rt(request).dashboard.set_look(principal, place, panel, look, page)
@@ -361,8 +433,8 @@ async def set_look(request: Request, principal: Reader) -> Response:
 async def save_layout(request: Request, principal: Reader) -> Response:
     await verify_csrf(request)
     form = await request.form()
-    page = _page(request, principal, form)
-    what = "dashboard" if page == DASHBOARD else "page"
+    page = await _page(request, principal, form)
+    what = "dashboard" if is_dashboard(page) else "page"
     try:
         placements = _placements.validate_python(json.loads(str(form.get("layout", ""))))
         given = str(form.get("widgets", ""))
@@ -377,21 +449,21 @@ async def save_layout(request: Request, principal: Reader) -> Response:
         flash(request, f"The {what} could not be saved: the layout is not valid.", "error")
     except ValueError as exc:
         flash(request, f"The {what} could not be saved. {exc}", "error")
-    return RedirectResponse(_address(page, form), 303)
+    return RedirectResponse(await _address(request, principal, page, form), 303)
 
 
 @router.post("/dashboard/reset")
 async def reset_layout(request: Request, principal: Reader) -> Response:
     await verify_csrf(request)
     form = await request.form()
-    page = _page(request, principal, form)
-    what = "Dashboard" if page == DASHBOARD else "Page"
+    page = await _page(request, principal, form)
+    what = "Dashboard" if is_dashboard(page) else "Page"
     try:
         await _rt(request).dashboard.reset_layout(principal, page)
         flash(request, f"{what} reset to the default panels.", "success")
     except ValueError as exc:
         flash(request, str(exc), "error")
-    return RedirectResponse(_address(page, form), 303)
+    return RedirectResponse(await _address(request, principal, page, form), 303)
 
 
 @router.get("/dashboard/links/{panel_id}", response_class=HTMLResponse)
@@ -400,7 +472,8 @@ async def edit_links(request: Request, panel_id: str, principal: Reader) -> Resp
     if panel is None:
         raise HTTPException(404, "panel not found")
     if not wanted(request):
-        return over("/", request)
+        tab = await _rt(request).dashboard.links_tab(principal, panel_id)
+        return over(tab.href if tab else "/", request)
     rows = [link.model_dump() for link in panel.links]
     head = {"title": panel.title, "subtitle": panel.subtitle, "icon": panel.icon}
     return await _links_form(request, panel_id, head, rows, [])

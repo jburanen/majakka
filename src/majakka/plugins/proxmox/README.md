@@ -75,6 +75,8 @@ minute, or when you refresh the host. An image with settings from cloud-init doe
 connected to, and also on an interface for its VLAN on that bridge, such as `vmbr0.10`. It is not shown on the ports
 below the bridge.
 
+The Topology page of Majakka has the same interfaces, if they are active or used, with the ports below their bridges.
+
 The addresses of guests are read along with their configuration. Of a virtual machine, they need the QEMU guest agent
 installed and turned on in it. Majakka shows its IPv4 addresses, or its IPv6 addresses if it has none, without those of
 the loopback, links and Docker.

@@ -511,6 +511,9 @@
     if (answer?.done) {
       leaving = true;
       reloadPage();
+    } else if (answer?.page) {
+      leaving = true;
+      location.assign(answer.page);
     } else if (answer?.drawer) {
       stale = true;
       for (const message of answer.messages) window.majakka.toast(message);

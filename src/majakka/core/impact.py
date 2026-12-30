@@ -10,7 +10,13 @@ from dataclasses import dataclass, replace
 from majakka.core.lookups import Addresses, Lookups, address
 from majakka.core.models import Host
 from majakka.core.plugins.base import Plugin
-from majakka.core.plugins.linked import AffectedItem, Impact, LinkedHost, LinkedItem
+from majakka.core.plugins.linked import (
+    AffectedItem,
+    Impact,
+    LinkedHost,
+    LinkedInterface,
+    LinkedItem,
+)
 from majakka.log import get_logger
 
 log = get_logger(__name__)
@@ -173,6 +179,23 @@ class ImpactService:
         except Exception as exc:  # noqa: BLE001 - what the other plugins know still counts
             log.error("impact.plugin_failed", plugin=plugin_id, host=_id(host), error=repr(exc))
             return []
+
+    async def interfaces(self, host: Host) -> dict[str, list[LinkedInterface]]:
+        """The network interfaces of the host, by the plugin that knows them."""
+
+        async def ask(plugin_id: str) -> list[LinkedInterface]:
+            plugin = self._plugin(plugin_id)
+            if plugin is None:
+                return []
+            try:
+                async with asyncio.timeout(TIMEOUT):
+                    return list(await plugin.interfaces(host))
+            except Exception as exc:  # noqa: BLE001 - what the other plugins know still counts
+                log.error("impact.plugin_failed", plugin=plugin_id, host=host.id, error=repr(exc))
+                return []
+
+        users = self._users(host)
+        return dict(zip(users, await asyncio.gather(*map(ask, users)), strict=True))
 
     async def of(self, host: Host) -> Impact:
         """What runs now on the host, and on the hosts that run on it."""

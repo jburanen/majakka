@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 from httpx import Response
 from pydantic import ValidationError
 
-from conftest import ADMIN_PASSWORD, READER_PASSWORD, csrf_from, login
+from conftest import ADMIN_PASSWORD, IN_DRAWER, READER_PASSWORD, csrf_from, drawer_get, login
 from majakka.core import dashboard
 from majakka.core.models import HealthStatus
 from majakka.core.plugins import (
@@ -521,7 +521,8 @@ def test_add_a_panel_from_the_page_of_its_plugin(
     assert button("all") == button("group") == "Add to dashboard" and button("page") == ""
     assert "panel-add" not in c.get("/plugins/demo/hosts/t1").text
     assert "demo/page" not in c.get("/").text  # not offered there either
-    assert add("demo/all").json() == {"ok": True, "message": "Added Everything to your dashboard."}
+    said = {"ok": True, "message": "Added Everything to your dashboard."}
+    assert add("demo/all").json() == said | {"everywhere": True}
     assert _shown(c) == [*usual, "demo/all"] and button("all") == "On your dashboard"
     for panel in ("demo/all", "demo/page", "demo/one", "nope/x", ""):
         assert add(panel).status_code == 409
@@ -1093,3 +1094,83 @@ def test_a_question_comes_before_the_action() -> None:
     for wrong in (InputField(name="x", label="X"), box.model_copy(update={"name": "confirmed"})):
         with pytest.raises(ValidationError):
             Question(text="Go on?", options=[wrong])
+
+
+# ------------------------------------------------------------------ several dashboards
+def _tabs(client: TestClient, *rows: tuple[str, str]) -> Response:
+    data = {
+        "csrf": csrf_from(client, "/"),
+        "id": [i for i, _ in rows],
+        "name": [n for _, n in rows],
+    }
+    return client.post("/dashboard/tabs", data=data, headers=IN_DRAWER)
+
+
+def _panels_at(client: TestClient, address: str) -> list[str]:
+    page = client.get(address).text.partition('id="dashboard"')[2]
+    return re.findall(r'<section class="panel"[^>]* data-panel="([^"]+)"', page)
+
+
+def test_several_dashboards_are_tabs(client: TestClient) -> None:
+    page = client.get("/").text
+    assert "<h1>Dashboard</h1>" in page and 'aria-label="Dashboards"' not in page
+    assert 'value="Dashboard"' in drawer_get(client, "/dashboard/tabs").text
+    storage = _tabs(client, ("main", "Home"), ("", " Storage  <b> ")).json()["page"]
+    page = client.get(storage).text
+    assert "Storage &lt;b&gt;</a>" in page and '<a href="/">Home</a>' in page
+    assert re.search(r'href="/" title="Dashboard"\s+aria-current="page"', page)  # in the sidebar
+    assert _panels_at(client, storage) == [] and _panels_at(client, "/") == DEFAULT
+
+    # Each has its own panels, and the buttons say which they are about.
+    tab = storage.rpartition("/")[2]
+    where = {"csrf": csrf_from(client, storage), "page": f"_dashboard/{tab}"}
+    links = [{"panel": "_core/links", "width": 3, "height": 3}]
+    r = client.post("/dashboard/layout", data=where | {"layout": json.dumps(links)})
+    assert r.url.path == storage and "Dashboard saved." in r.text
+    assert _panels_at(client, storage) == ["_core/links"] and _panels_at(client, "/") == DEFAULT
+    panel = re.findall(r'data-id="([0-9a-f]{16})"', r.text)[0]
+    data = {"csrf": where["csrf"], "title": "Lab", "url": "https://example.com", "text": "Wiki"}
+    data |= {"note": "", "icon": ""}
+    assert client.post(f"/dashboard/links/{panel}", data=data, headers=IN_DRAWER).json()["done"]
+    assert "Wiki" in client.get(storage).text and "Wiki" not in client.get("/").text
+
+    # A panel of another page is added to one of them, until it is on all.
+    def add(**to: str) -> Any:
+        given = {"csrf": where["csrf"], "panel": "_core/reachable"} | to
+        return client.post("/dashboard/add", data=given)
+
+    assert "data-dashboards=" in client.get("/hosts").text
+    said = add(to=where["page"]).json()
+    assert "to the dashboard Storage" in said["message"] and not said["everywhere"]
+    assert add(to=where["page"]).status_code == 409 and add().json()["everywhere"]
+    assert add(to="_dashboard/nope").status_code == 404
+
+    # Another first one opens at /, and one that is deleted takes its panels along.
+    assert _tabs(client, (tab, "Storage"), ("main", "Home")).json() == {"done": True}
+    assert _panels_at(client, "/") == ["_core/links", "_core/reachable"]
+    assert client.get(storage).url.path == "/"
+    assert "_core/jobs" in _panels_at(client, "/dashboards/main")
+    assert _tabs(client, ("main", "Home")).json() == {"done": True}
+    assert client.get(storage).url.path == "/" and "_core/jobs" in _panels_at(client, "/")
+    r = client.post("/dashboard/layout", data=where | {"layout": "[]"})
+    assert r.status_code == 404
+
+
+@pytest.mark.parametrize(
+    ("rows", "why"),
+    [
+        ([], "at least one"),
+        ([("main", "")], "needs a name"),
+        ([("main", "A"), ("", "a")], "same name"),
+        ([("main", "A"), ("main", "B")], "changed meanwhile"),
+        ([("main", "A"), ("deadbeef", "B")], "changed meanwhile"),
+        ([("main", "x" * 41)], "40 characters"),
+        ([("main", "A"), *(("", f"n{i}") for i in range(12))], "up to 12"),
+    ],
+)
+def test_dashboards_that_are_refused(
+    client: TestClient, rows: list[tuple[str, str]], why: str
+) -> None:
+    r = _tabs(client, *rows)
+    assert r.status_code == 400 and why in unescape(r.text)
+    assert "<h1>Dashboard</h1>" in client.get("/").text

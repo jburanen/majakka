@@ -199,7 +199,7 @@ class DockerPlugin(Plugin):
         short_name="docker",
         long_name="Docker",
         icon=ICON,
-        version="0.2.4",
+        version="0.2.5",
         author="Majakka contributors",
         capabilities=[Capability.CONTAINERS],
         homepage="https://www.docker.com",

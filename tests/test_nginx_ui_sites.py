@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import html
 import re
 import threading
 from collections.abc import Sequence
@@ -18,7 +19,7 @@ from majakka.config import Settings
 from majakka.core.os_types import check
 from majakka.core.plugins import CertificateError, SocketRefusedError
 from majakka.core.transport.https import HttpsApi
-from majakka.plugins.nginx_ui import certs, rules, sites
+from majakka.plugins.nginx_ui import certs, placeholder, rules, sites
 from test_https import _issue, _key, _pem
 from test_nginx_ui import (
     SHOP,
@@ -304,6 +305,84 @@ def test_each_kind_of_site_has_its_own_fields(client: TestClient, web: FakeNginx
     given |= {"domains": "b.example.lan"}
     assert _add(client, **given, kind="redirect", target="https://www.example.com")["ok"]
     assert "snippets" not in web.files[0]["sites-available/b.example.lan"]
+
+
+PAGE = {"kind": "page", "page_title": "Shop & more", "page_text": "Costs $5.\n\nA \\ and <b>\nmore"}
+
+
+def test_a_placeholder_page() -> None:
+    given = {"domains": "a.example.com", "rule": RULE} | PAGE
+    rule = rules.Rule(kind="any", file="/etc/nginx/.htpasswd")
+    text = sites.render(sites.check(given), ["80"], rule, 9180)
+    assert placeholder.read(text) == (PAGE["page_title"], PAGE["page_text"])
+    assert "<b>" not in text and "$5" not in text  # neither HTML nor a variable of nginx
+    # A "return" in "location /" would answer before nginx looks at the rule.
+    where = text.partition("location / {")[2].partition("}")[0]
+    assert "try_files" in where and "return" not in where
+    found = rules.parts(text, [RULE])
+    assert rules.serves(text) == "page" and [p.name for p in found if "." in p.at] == [
+        "~ /.well-known/acme-challenge",
+        "/",
+    ]
+    # With HTTPS too, both servers have it, and both change. The rest stays.
+    both = sites.secure(text, "/c.cer", "/k.key", False)
+    new = placeholder.change(both, "Later", "")
+    assert placeholder.read(new) == ("Later", "") and new.count("<h1>Later</h1>") == 2
+    assert placeholder.change(new, PAGE["page_title"], PAGE["page_text"]) == both
+    # Not what someone wrote there, nor other sites.
+    own = both.replace("<h1>", "<h1 class=x>")
+    for other in (own, SHOP):
+        assert placeholder.read(other) is None
+        with pytest.raises(ValueError, match="no placeholder page"):
+            placeholder.change(other, "x", "")
+    assert sites.check(given | {"page_title": ""}).page_title == "a.example.com"
+    for more, why in (
+        ({"page_text": "é&" * 900}, "too long"),
+        ({"page_title": "x" * 101}, "title"),
+    ):
+        with pytest.raises(ValueError, match=why):
+            sites.check(given | more)
+
+
+def test_publishes_and_changes_a_placeholder_page(client: TestClient, web: FakeNginxUi) -> None:
+    assert _run(client, "list").ok
+    given = {"domains": "soon.example.lan", "rule_page": RULE, "https": ""}
+    assert _add(client, **given, **PAGE)["ok"]
+    path = "sites-available/soon.example.lan"
+    text = web.files[0][path]
+    assert f"include snippets/{RULE};" in text and web.status["soon.example.lan"] == "enabled"
+    assert "Placeholder page" in _panel(client, "types")
+    key = "main/soon.example.lan"
+    drawer = _drawer(client, "site", site=key)
+    assert html.escape(PAGE["page_title"]) in drawer and placeholder.NAME not in drawer
+    same = {k: v for k, v in PAGE.items() if k != "kind"}
+    assert "Nothing was changed" in _edit_site(client, key, **same)["toast"]["message"]
+    assert "title" in _edit_site(client, key, **same | {"page_title": " "})["errors"]["page_title"]
+    assert _edit_site(client, key, page_title="Open", page_text="Come in")["ok"]
+    assert placeholder.read(web.files[0][path]) == ("Open", "Come in")
+    assert f"include snippets/{RULE};" in web.files[0][path]
+
+
+def test_a_workflow_publishes_a_placeholder_page(client: TestClient, web: FakeNginxUi) -> None:
+    def run(action: str, **given: Any) -> Any:
+        fields = _plugin(client).manifest.action(action).inputs  # type: ignore[union-attr]
+        checked = check(fields, action, given, [])
+        assert not checked.errors, checked.errors
+        return _run(client, action, **checked.settings)
+
+    assert run("add_site", domains="soon.example.lan", kind="page", page_text="Soon.").ok
+    path = "sites-available/soon.example.lan"
+    assert placeholder.read(web.files[0][path]) == ("soon.example.lan", "Soon.")
+    r = run("set_page", sites="main/soon.example.lan", page_title="Almost", page_text="a\n\nb")
+    assert r.ok and "the page is changed" in r.message, r
+    assert placeholder.read(web.files[0][path]) == ("Almost", "a\n\nb")
+    r = run(
+        "set_page",
+        sites="main/soon.example.lan, main/shop",
+        page_title="Almost",
+        page_text="a\n\nb",
+    )
+    assert not r.ok and "nothing to change" in r.output and "no placeholder page" in r.output
 
 
 def test_websockets_and_the_redirect_can_be_turned_off(

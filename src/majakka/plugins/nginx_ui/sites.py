@@ -10,7 +10,7 @@ from urllib.parse import urlsplit
 
 from pydantic import BaseModel
 
-from . import rules
+from . import placeholder, rules
 from .certs import uncovered
 from .conf import Directive, parse, servers, word
 from .rules import ACME, ANY_NAME, MARK, Part, Rule
@@ -25,7 +25,7 @@ _LOCAL = (".lan", ".local", ".internal", ".home", ".localhost", ".test", ".arpa"
 _TLS = "ssl_protocols TLSv1.2 TLSv1.3;"
 _TO_HTTPS = "return 301 https://$host$request_uri;"
 
-Kind = Literal["proxy", "files", "redirect"]
+Kind = Literal["proxy", "files", "redirect", "page"]
 
 
 class Spec(BaseModel):
@@ -38,6 +38,8 @@ class Spec(BaseModel):
     upstream: str = ""
     root: str = ""
     target: str = ""
+    page_title: str = ""  # of a placeholder page
+    page_text: str = ""
     keep_path: bool = True  # of a redirect
     websockets: bool = True
     fallback: bool = False  # index.html for what is not there
@@ -140,10 +142,14 @@ def check(params: dict[str, str]) -> Spec:
         host = (urlsplit(spec.target).hostname or "").lower()
         if not uncovered(domains, [host]):
             raise ValueError("The site would send its visitors to itself.")
+    elif kind == "page":
+        spec.kind = "page"
+        spec.page_title = placeholder.check_title(params.get("page_title", "") or domains[0])
+        spec.page_text = placeholder.check_text(spec.page_title, params.get("page_text", ""))
     else:
         raise ValueError("Choose what visitors get.")
     if spec.kind != "redirect":
-        size = params.get("max_body", "").strip()
+        size = params.get("max_body", "").strip() if spec.kind != "page" else ""
         if size and not (size.isdecimal() and int(size) <= 1_000_000):
             raise ValueError("Enter the largest upload in MB, as a number.")
         spec.max_body = int(size or 0)
@@ -189,6 +195,8 @@ def render(spec: Spec, listens: list[str], rule: Rule | None, port: int = 0) -> 
     if spec.kind == "redirect":
         to = spec.target.rstrip("/") + "$request_uri" if spec.keep_path else spec.target
         lines += ["location / {", f"    return 301 {word(to)};", "}"]
+    elif spec.kind == "page":
+        lines += placeholder.lines(spec.page_title, spec.page_text)
     elif spec.kind == "files":
         lines += [f"root {spec.root};", "index index.html index.htm;", "", "location / {"]
         lines += [f"    try_files $uri $uri/ {'/index.html' if spec.fallback else '=404'};", "}"]

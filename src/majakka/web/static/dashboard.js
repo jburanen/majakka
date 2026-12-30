@@ -1570,14 +1570,47 @@
   });
 
   // ---------------------------------------------------------------- add to the dashboard
-  grid.addEventListener("click", async (e) => {
+  // With several dashboards, a menu asks to which one.
+  const dashboards = JSON.parse(grid.dataset.dashboards ?? "[]");
+  const addMenu = html("div", "item-menu");
+  addMenu.popover = "auto";
+  addMenu.setAttribute("role", "menu");
+  addMenu.setAttribute("aria-label", "Add to dashboard");
+  if (dashboards.length) document.body.append(addMenu);
+  addMenu.addEventListener("keydown", (e) => {
+    const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+    if (!step) return;
+    e.preventDefault();
+    const all = [...addMenu.children];
+    all[(all.indexOf(document.activeElement) + step + all.length) % all.length].focus();
+  });
+  grid.addEventListener("click", (e) => {
     const button = e.target.closest(".panel-add");
     if (!button) return;
+    if (!dashboards.length) return void addPanel(button);
+    addMenu.replaceChildren(...dashboards.map(({ page, name }) => {
+      const item = html("button", "", name);
+      item.type = "button";
+      item.setAttribute("role", "menuitem");
+      item.addEventListener("click", () => {
+        addMenu.hidePopover();
+        addPanel(button, page);
+      });
+      return item;
+    }));
+    addMenu.showPopover();
+    const [at, size] = [button.getBoundingClientRect(), addMenu.getBoundingClientRect()];
+    addMenu.style.left = `${Math.max(8, at.right - size.width)}px`;
+    addMenu.style.top = `${at.bottom + size.height + 8 > window.innerHeight ? Math.max(8, at.top - size.height - 4) : at.bottom + 4}px`;
+    addMenu.firstElementChild.focus();
+  });
+  const addPanel = async (button, page) => {
     button.disabled = true; // not twice
     button.ariaBusy = "true";
     const form = new FormData();
     form.set("csrf", csrf);
     form.set("panel", button.closest(".panel").dataset.panel);
+    if (page) form.set("to", page);
     let result = { ok: false, message: "The panel could not be added. Reload the page and try again." };
     try {
       const response = await fetch("/dashboard/add", { method: "POST", body: form });
@@ -1588,11 +1621,11 @@
     }
     button.ariaBusy = null;
     window.majakka.toast({ message: result.message, level: result.ok ? "success" : "error" });
-    if (result.ok && !("multiple" in button.dataset)) {
+    if (result.ok && result.everywhere && !("multiple" in button.dataset)) {
       button.title = "On your dashboard";
       button.setAttribute("aria-label", button.title);
     } else button.disabled = false;
-  });
+  };
 
   // ---------------------------------------------------------------- widgets
   // Numbers in the title bar: each loads its own, and again every WidgetSpec.refresh_seconds.

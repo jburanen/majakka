@@ -241,7 +241,9 @@ class Profiles:
             prefs = await s.get(PreferenceRecord, owner)
             sidebar = await s.get(SidebarRecord, owner)
             layouts = await s.scalar(
-                select(func.count()).select_from(LayoutRecord).where(LayoutRecord.owner == owner)
+                select(func.count())
+                .select_from(LayoutRecord)
+                .where(LayoutRecord.owner == owner, LayoutRecord.page != "_dashboards")
             )
             tables = await s.scalar(
                 select(func.count())

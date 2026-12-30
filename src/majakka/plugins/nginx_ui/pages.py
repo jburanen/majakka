@@ -48,6 +48,7 @@ TYPES = {
     "proxy": "Reverse proxy",
     "files": "Files on the server",
     "redirect": "Redirect",
+    "page": "Placeholder page",
     "app": "App (FastCGI)",
     "other": "Other",
 }

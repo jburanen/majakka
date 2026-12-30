@@ -214,7 +214,8 @@ class HostDataRecord(Base):
 
 
 class LayoutRecord(Base):
-    """The panels one user has on a page: which ones, in what order and size."""
+    """The panels one user has on a page: which ones, in what order and size. Of the page
+    "_dashboards", the panels are the dashboards themselves: see DASHBOARDS in dashboard.py."""
 
     __tablename__ = "layouts"
 

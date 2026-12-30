@@ -37,7 +37,13 @@ from majakka.core.plugins.drawers import (
     rows_of,
 )
 from majakka.core.plugins.fields import FieldType, InputField, Suggest
-from majakka.core.plugins.linked import AffectedItem, Impact, LinkedHost, LinkedItem
+from majakka.core.plugins.linked import (
+    AffectedItem,
+    Impact,
+    LinkedHost,
+    LinkedInterface,
+    LinkedItem,
+)
 from majakka.core.plugins.notify import AddressKind, EventSpec, NotifierSpec
 from majakka.core.plugins.os_types import LINUX, OSTypeSpec
 from majakka.core.plugins.panels import (
@@ -123,6 +129,7 @@ __all__ = [
     "InventorySource",
     "Link",
     "LinkedHost",
+    "LinkedInterface",
     "LinkedItem",
     "Links",
     "ListSpec",

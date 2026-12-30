@@ -27,7 +27,7 @@ schedule in the settings.
 |---|---|
 | Nginx UI | The version of Nginx UI and of its nginx, for each server |
 | Sites by Access | A ring of all sites, also those that are off. Each counts once: as public if anyone gets in to a server of it, or else by its rule, access list or password file. Click a part to see only those sites |
-| Sites by Type | A ring of all sites, by what visitors get: another server (reverse proxy), an app (FastCGI, uWSGI or SCGI), files on the server of nginx, or a redirect. A site with several counts as the first of these |
+| Sites by Type | A ring of all sites, by what visitors get: another server (reverse proxy), an app (FastCGI, uWSGI or SCGI), files on the server of nginx, a redirect, or a placeholder page. A site with several counts as the first of these |
 | Sites | Each site, who gets in, and what decides it. Protect sites, take rules away, turn sites on or off, or put them in maintenance |
 | Certificates | Each certificate, when it ends, the sites that use it and who renews it. Add and delete them |
 | Rules | Each rule, its networks, its password file, and the sites that use it |
@@ -36,7 +36,7 @@ What you add or edit is in a drawer on the right, with one Save. Click the name 
 
 | Drawer | What is in it |
 |---|---|
-| Edit site | The rule of each server and location, and the certificate. Majakka first shows what changes about who gets in, and then changes all of it in one job |
+| Edit site | The rule of each server and location, the certificate, and what its placeholder page says. Majakka first shows what changes about who gets in, and then changes all of it in one job |
 | Edit rule | Its name, networks, password file, title and servers. With a new name, the sites follow |
 | Edit certificate | Its name, and files to replace it. Only for your own |
 | Add a site, a rule, a certificate or a user | See below |
@@ -60,13 +60,16 @@ In the title bar at first, and for the dashboard too, two widgets: **Nginx Sites
 
 **Add Site**, above the table of sites, has three groups. Nothing is made before everything in them is checked.
 
-1. **Site**: the names that visitors use, and what they get: another server or container, files, or a redirect.
+1. **Site**: the names that visitors use, and what they get: another server or container, files, a redirect, or a placeholder page.
 2. **Access and options**: a rule or everyone, the largest upload, WebSockets and the like.
 3. **HTTPS**: a certificate that is there, one that you upload, a new one from Let's Encrypt,
    or none.
 
 A job then makes the site and turns it on. The panel Sites shows how that went.
 
+- **A placeholder page** has a title and some text, for a site that is not ready yet. Nginx UI does not take HTML files, so the page is
+  in the configuration of the site, which limits it to 2,000 characters of text, or fewer if many of them are not plain letters. Browsers do not keep it, and search engines are asked not to list
+  it. Majakka does not change a page whose HTML someone else edited. In a workflow, **Add a site** publishes one, and **Change placeholder pages** changes it.
 - **Let's Encrypt with a DNS record** uses the access to a DNS that is set up in Nginx UI. The certificate comes first, so the
   site has HTTPS from the start. It is the only way for names with a `*`.
 - **Let's Encrypt on port 80** has to reach the site from the internet, so the site first gets only HTTP, already with its rule.

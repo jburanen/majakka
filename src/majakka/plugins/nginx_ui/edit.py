@@ -19,7 +19,7 @@ from majakka.core.plugins import (
     rows_of,
 )
 
-from . import adding, pages, passwords, sites
+from . import adding, pages, passwords, placeholder, sites
 from .rules import Part, Rule
 from .state import Site, State
 
@@ -46,7 +46,7 @@ def access_name(at: str) -> str:
 def seen(s: Site) -> str:
     """Changes with what the fields of the drawer are about."""
     found = [(p.at, p.name, p.rule, p.lists) for p in s.parts]
-    return hashlib.sha256(repr(found).encode()).hexdigest()[:16]
+    return hashlib.sha256(repr((found, s.page)).encode()).hexdigest()[:16]
 
 
 def _can_change(p: Part) -> bool:
@@ -99,6 +99,21 @@ def changes(state: State, s: Site, params: dict[str, str]) -> dict[str, str]:
     if wrong:
         raise Wrong(wrong)
     return found
+
+
+def page(s: Site, params: dict[str, str]) -> tuple[str, str] | None:
+    """The new title and text of its placeholder page, if they change. Raises Wrong."""
+    if s.page is None or "page_title" not in params:
+        return None
+    try:
+        title = placeholder.check_title(params["page_title"])
+    except ValueError as exc:
+        raise Wrong({"page_title": str(exc)}) from exc
+    try:
+        text = placeholder.check_text(title, params.get("page_text", ""))
+    except ValueError as exc:
+        raise Wrong({"page_text": str(exc)}) from exc
+    return (title, text) if (title, text) != s.page else None
 
 
 def _https(state: State, s: Site) -> DrawerGroup:
@@ -163,6 +178,9 @@ def site(state: State, s: Site, busy: bool = False, problem: str = "") -> Drawer
                 parts=[_access(state, s, p) for p in (server, *inside)],
             )
         )
+    if s.page:
+        fields = Fields(fields=adding.page_fields(now=s.page))
+        groups.insert(0, DrawerGroup(title="Placeholder page", parts=[fields]))
     params = {"site": s.key, "seen": seen(s)}
     return DrawerContent(
         name=s.name,

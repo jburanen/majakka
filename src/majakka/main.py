@@ -46,6 +46,7 @@ from majakka.web import (
     system_routes,
     table_routes,
     toast_routes,
+    topology_routes,
     workflow_routes,
 )
 from majakka.web.https import HttpsListener, HttpsRedirect
@@ -175,6 +176,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(table_routes.router)
     app.include_router(ops_routes.router)
     app.include_router(map_routes.router)
+    app.include_router(topology_routes.router)
     app.include_router(host_routes.router)
     app.include_router(host_details_routes.router)
     app.include_router(reboot_routes.router)

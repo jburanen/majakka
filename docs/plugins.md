@@ -356,6 +356,22 @@ async def linked_items(self, host: Host) -> list[LinkedItem]:
 - Give `names` and `addresses` only to what has an OS of its own. Core looks for the host with one of these addresses,
   also in DNS, or else by the names, and goes on with what runs on that host. If several hosts fit, it takes none.
 
+The Topology page draws the linked items. If the plugin knows the network interfaces of a host too, it can add them (since plugin
+API 9.10), and say with `LinkedItem.networks` which ones an item is on:
+
+```python
+from majakka.core.plugins import LinkedInterface
+
+
+async def interfaces(self, host: Host) -> list[LinkedInterface]:
+    return [
+        LinkedInterface(id="vmbr0", kind="network bridge", name="vmbr0", on=("eno1",)),
+        LinkedInterface(id="eno1", kind="network interface", name="eno1", active=False),
+    ]
+```
+
+`on` has the ids of the interfaces that it uses, such as the ports of a bridge. As above, answer from what the plugin has.
+
 `await self.ctx.impact(host)` has all that runs now, also on the hosts among it: `summary`, such as "2 Docker projects, 1
 Docker container", `lines()`, and `items`. An action that may restart its hosts names the input that allows it in
 `ActionSpec.restarts_with`, and returns `ActionResult(..., restarted=True)` if it did. Core then says what stops before a

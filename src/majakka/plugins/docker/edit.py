@@ -34,6 +34,7 @@ from .compose import (
     SERVICE_NAME,
     Compose,
     ComposeError,
+    Shared,
     check_env,
     check_project_name,
     join_image,
@@ -98,6 +99,31 @@ def _build_args(
     name: str, items: Sequence[tuple[str, str | None]] = (), shown_for: str = ""
 ) -> Rows:
     return _variables(name, items, shown_for, "Add argument", ("APP_VERSION", "1.2.0"))
+
+
+def _shared(name: str, part: Shared) -> Rows:
+    if part.values is None:
+        return _variables(name, part.items or (), "", "Add value", ("APP_VERSION", "1.2.0"))
+    column = InputField(name="value", label="Value", max_length=4000)
+    rows: list[list[str | None]] = [[v] for v in part.values]
+    return Rows(name=name, columns=[column], rows=rows, add="Add value")
+
+
+def _shared_groups(compose: Compose) -> list[DrawerGroup]:
+    """The sections x-..., by the number that their fields have."""
+    groups = []
+    for i, part in enumerate(compose.shared()):
+        hint = f"Shared by {', '.join(part.used_by)}." if part.used_by else "No service uses it."
+        if part.values and any("=" in v and is_secret(v.partition("=")[0]) for v in part.values):
+            content: DrawerPart = Text(
+                text="It may have secrets: change it in the file.", hint=True
+            )
+        else:
+            content = _shared(f"x{i}", part)
+        groups.append(
+            DrawerGroup(title=part.title[:80], hint=hint[:500], collapsible=True, parts=[content])
+        )
+    return groups
 
 
 def _shown(key: str, value: str | None) -> str | None:
@@ -267,6 +293,7 @@ def project(
                 ],
             )
         )
+    left += _shared_groups(compose)
     its = [(f"s{i}", name, compose.service(name)) for i, name in enumerate(names)]
     build_args: list[DrawerPart] = [
         _build_args(f"{at}_args", s.build_args, n) for at, n, s in its if s.build
@@ -379,6 +406,7 @@ def _set_variables(
     put: Callable[[str, str], None],
     remove: Callable[[str], None],
     wrong: dict[str, str],
+    check: Callable[[str, str], object] = check_env,
 ) -> bool:
     """Set those that changed, and remove those that are gone. Returns whether any did."""
     old = dict(now)
@@ -395,7 +423,7 @@ def _set_variables(
         elif key in old and value == (old[key] or ""):
             continue
         else:
-            _try(wrong, name, lambda key=key, value=value: check_env(key, value))  # type: ignore[misc]
+            _try(wrong, name, lambda key=key, value=value: check(key, value))  # type: ignore[misc]
             todo.append((key, value))
     gone = [key for key in old if key not in keys]
     if wrong:
@@ -425,7 +453,7 @@ def edited(p: Project, view: ProjectView, params: Mapping[str, str]) -> Edited:
     if view.compose is None:
         raise ComposeError(view.error or "The compose file cannot be read.")
     c = Compose(view.text)
-    out = Edited(c)
+    out, shared = Edited(c), c.shared()
     wrong: dict[str, str] = {}
     name = params.get("name", c.name_in_file).strip()
     if name != c.name_in_file:
@@ -442,9 +470,39 @@ def edited(p: Project, view: ProjectView, params: Mapping[str, str]) -> Edited:
             out.files[file_name] = env
     for i, service in enumerate(c.service_names):
         _edit_service(c, service, f"s{i}", params, wrong)
+    # After the services: those that merge a section are compared with what it was.
+    if _edit_shared(c, shared, params, wrong) and not wrong:
+        out.compose = Compose(c.dump())  # so that they have what it is now
     if wrong:
         raise Wrong(wrong)
     return out
+
+
+def _edit_shared(
+    c: Compose, shared: Sequence[Shared], params: Mapping[str, str], wrong: dict[str, str]
+) -> bool:
+    """``shared``: as the user saw it. Returns whether any of it changes."""
+    changed = False
+    for i, part in enumerate(shared):
+        rows, path = _shared(f"x{i}", part), part.path
+        if rows.name not in params:
+            continue
+        if part.values is None:
+            changed |= _set_variables(
+                part.items or (),
+                rows,
+                params,
+                lambda key, value, path=path: c.set_shared(path, key, value),  # type: ignore[misc]
+                lambda key, path=path: c.remove_shared(path, key),  # type: ignore[misc]
+                wrong,
+                lambda key, value, path=path: c.check_shared(path, key, value),  # type: ignore[misc]
+            )
+            continue
+        given = [str(row[0]) for row in rows_of(params, rows)]
+        if given != part.values:
+            changed = True
+            _try(wrong, rows.name, lambda: c.set_shared_list(path, given))  # noqa: B023 - now
+    return changed
 
 
 def _edit_service(
