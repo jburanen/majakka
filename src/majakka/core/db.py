@@ -11,6 +11,7 @@ Argon2id hashes.
 from __future__ import annotations
 
 import logging
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -24,6 +25,7 @@ from sqlalchemy import (
     Boolean,
     Connection,
     DateTime,
+    Float,
     Integer,
     LargeBinary,
     String,
@@ -120,6 +122,16 @@ class AuthProviderRecord(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=_now, onupdate=_now
     )
+    sessions_since: Mapped[float] = mapped_column(Float, default=time.time)  # as for local users
+
+
+class EndedSessionRecord(Base):
+    """A session that someone signed out of. Its cookie would work until it expires."""
+
+    __tablename__ = "ended_sessions"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    until: Mapped[float] = mapped_column(Float)  # it has expired by then, in Unix time
 
 
 class LocalUserRecord(Base):
@@ -134,6 +146,8 @@ class LocalUserRecord(Base):
     disabled: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Sessions from before this do not count, in Unix time: such as before a new password.
+    sessions_since: Mapped[float] = mapped_column(Float, default=time.time)
 
 
 class HostRecord(Base):

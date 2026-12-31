@@ -16,7 +16,7 @@ from typing import Any
 
 from ldap3.core.exceptions import LDAPException
 from pydantic import BaseModel
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 
 from majakka.core.auth.models import Identity, Principal, Role, RoleMapping
 from majakka.core.auth.passwords import (
@@ -28,15 +28,21 @@ from majakka.core.auth.passwords import (
 from majakka.core.auth.providers import SPECS, ProviderSpec, ProviderType, ldap_discovery
 from majakka.core.auth.providers.ldap import LdapAuthenticator, LdapConfig
 from majakka.core.auth.urls import parse_origin
-from majakka.core.db import AuthProviderRecord, Database, LocalUserRecord
+from majakka.core.db import (
+    AuthProviderRecord,
+    Database,
+    EndedSessionRecord,
+    LocalUserRecord,
+)
 from majakka.core.logbook import AuditLog
 from majakka.core.secrets import SecretNotFoundError, SecretStore, check_reference
-from majakka.core.system import SystemSettings
+from majakka.core.system import MAX_SESSION_HOURS, SystemSettings
 from majakka.log import get_logger
 
 log = get_logger(__name__)
 
 USERNAME_RE = re.compile(r"^[a-z0-9][a-z0-9._@-]{0,63}$")
+MAX_USERNAME = 320  # characters: the longest email address
 SECRET_REF_PREFIX = "secret:"  # noqa: S105 - a prefix, not a password
 
 
@@ -62,6 +68,7 @@ class LoginThrottle:
         self.max_failures, self.window, self.lockout = max_failures, window, lockout
         self._failures: dict[str, deque[float]] = defaultdict(deque)
         self._locked_until: dict[str, float] = {}
+        self._cleaned = time.monotonic()
 
     def _keys(self, username: str, client: str) -> list[str]:
         return [f"u:{username.casefold()}", f"c:{client}"]
@@ -70,8 +77,19 @@ class LoginThrottle:
         now = time.monotonic()
         return any(self._locked_until.get(k, 0) > now for k in self._keys(username, client))
 
+    def _clean(self, now: float) -> None:
+        """Forget what no longer counts: anyone can make up names."""
+        if now - self._cleaned < self.window:
+            return
+        self._cleaned = now
+        for k in [k for k, q in self._failures.items() if not q or q[-1] < now - self.window]:
+            del self._failures[k]
+        for k in [k for k, until in self._locked_until.items() if until <= now]:
+            del self._locked_until[k]
+
     def failure(self, username: str, client: str) -> None:
         now = time.monotonic()
+        self._clean(now)
         for k in self._keys(username, client):
             q = self._failures[k]
             q.append(now)
@@ -104,6 +122,7 @@ class AuthService:
         self.throttle = LoginThrottle()
         self.setup_token: str | None = None
         self._setup_complete = False
+        self._ended: dict[str, float] = {}  # EndedSessionRecord, by id
         # Called after each sign-in, see Profiles.learn().
         self.on_login: Callable[[Principal], Awaitable[None]] | None = None
 
@@ -111,6 +130,9 @@ class AuthService:
     async def init(self) -> None:
         self._setup_complete = bool(await self.get_setting("setup_complete", False))
         self.public_url = await self.get_setting("public_url")
+        async with self.db.session() as s:
+            ended = (await s.execute(select(EndedSessionRecord))).scalars()
+            self._ended = {r.id: r.until for r in ended}
         if not self._setup_complete:
             self.setup_token = os.environ.get("MAJAKKA_SETUP_TOKEN") or pysecrets.token_urlsafe(18)
             # Printed on purpose: whoever can read the container logs owns the
@@ -244,6 +266,7 @@ class AuthService:
                 if error := validate_password(password):
                     raise AuthError(error)
                 rec.password_hash = hash_password(password)
+                rec.sessions_since = time.time()
                 changes["password"] = "changed"  # noqa: S105 - never the value
             if role is not None and role != rec.role:
                 changes["role"] = role.label
@@ -251,6 +274,7 @@ class AuthService:
             if disabled is not None and disabled != rec.disabled:
                 changes["disabled"] = disabled
                 rec.disabled = disabled
+                rec.sessions_since = time.time()
             if break_glass is not None and break_glass != rec.break_glass:
                 changes["break_glass"] = break_glass
                 rec.break_glass = break_glass
@@ -365,6 +389,9 @@ class AuthService:
                 position = (await s.scalar(select(func.max(AuthProviderRecord.position)))) or 0
                 rec = AuthProviderRecord(type=type_.value, position=position + 1)
                 s.add(rec)
+            elif rec.role_mapping != mapping.model_dump() or rec.enabled != enabled:
+                # Roles are read at sign-in: with other ones, everyone signs in again.
+                rec.sessions_since = time.time()
             rec.name = name.strip()
             rec.preset = preset
             rec.enabled = enabled
@@ -467,7 +494,7 @@ class AuthService:
 
     async def login_password(self, username: str, password: str, client: str) -> LoginResult:
         username = username.strip()
-        if not username or not password:
+        if not username or not password or len(username) > MAX_USERNAME:
             return LoginResult()
         if self.throttle.locked(username, client):
             return LoginResult(error="Too many failed attempts. Try again in a few minutes.")
@@ -496,8 +523,8 @@ class AuthService:
         """Local accounts take precedence; returns None if no such local user."""
         rec = await self.get_local_user(username)
         if rec is None:
+            verify_password(None, password)  # equal timing for unknown users
             if not await self.list_providers(enabled_only=True):
-                verify_password(None, password)  # equal timing for unknown users
                 return LoginResult()
             return None
         if not verify_password(rec.password_hash, password) or rec.disabled:
@@ -538,19 +565,39 @@ class AuthService:
             return LoginResult(principal)
         return LoginResult()
 
+    async def end_session(self, principal: Principal) -> None:
+        """Its cookie no longer works, wherever there is a copy of it."""
+        if not principal.session_id:
+            return
+        now = time.time()
+        # However long sessions may last by then.
+        until = principal.auth_time + MAX_SESSION_HOURS * 3600
+        async with self.db.session() as s, s.begin():
+            await s.execute(delete(EndedSessionRecord).where(EndedSessionRecord.until < now))
+            await s.merge(EndedSessionRecord(id=principal.session_id, until=until))
+        self._ended = {i: u for i, u in self._ended.items() if u >= now}
+        self._ended[principal.session_id] = until
+
     async def validate_session(self, principal: Principal) -> Principal | None:
-        """Re-check a session: expiry, and that local accounts still exist."""
+        """Re-check a session: that it did not expire or end, and that the account or login
+        method still exists and had no change since that ends it."""
         if time.time() - principal.auth_time > self.system.session_seconds:
+            return None
+        if not principal.session_id or principal.session_id in self._ended:
             return None
         if principal.provider == "local":
             rec = await self.get_local_user(principal.username)
-            if rec is None or rec.disabled:
+            if rec is None or rec.disabled or principal.auth_time < rec.sessions_since:
                 return None
             if Role(rec.role) != principal.role:
                 principal = principal.model_copy(update={"role": Role(rec.role)})
         elif principal.provider.split(":")[0] in {t.value for t in ProviderType}:
             rec_id = principal.provider.split(":", 1)[1]
             provider = await self.get_provider(int(rec_id)) if rec_id.isdigit() else None
-            if provider is None or not provider.enabled:
+            if (
+                provider is None
+                or not provider.enabled
+                or principal.auth_time < provider.sessions_since
+            ):
                 return None
         return principal

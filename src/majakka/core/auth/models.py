@@ -86,6 +86,7 @@ class Principal(BaseModel):
     provider: str  # "local" or "<type>:<provider id>"
     provider_name: str = ""
     auth_time: float = Field(default_factory=time.time)
+    session_id: str = ""  # made at sign-in, so that this one session can be ended
 
     @property
     def given_name(self) -> str:

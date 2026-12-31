@@ -190,6 +190,13 @@ library. The Docker image includes it; for a plain `pip install`, use
 `majakka[saml]`. SAML needs an https [Majakka address](#majakkas-address) so the
 sign-in request can be matched to the response.
 
+A response is only accepted if it answers a sign-in that the same browser started
+at Majakka in the last 10 minutes, and only once. If your IdP starts the sign-in
+itself, such as from a list of apps, let that app open Majakka's address, or turn
+on **Allow sign-in that did not start at Majakka**. That is less safe: someone could
+make another person's browser sign in with the wrong account. Signatures with
+SHA-1 are refused.
+
 ## Authentik: guided setup
 
 Majakka generates an Authentik
@@ -252,6 +259,10 @@ shown again. To use a Docker secret instead, enter `secret:<name>` in the field
 - Session cookies are signed, `HttpOnly` and `SameSite=Lax`. They are `Secure` when
   `MAJAKKA_BASE_URL` is https, and on requests for a saved https
   [Majakka address](#majakkas-address) when the proxy passes on the `Host` header. You get a new session at sign-in.
+- Signing out ends the session for every copy of its cookie. A new password for a local account,
+  or disabling it, ends all of its sessions, except the one in which someone sets their own password.
+- Roles of a login method are read at sign-in. If you change which groups have which role, its users
+  sign in again. A change of someone's groups at the directory or IdP counts from their next sign-in.
 - Every form has a CSRF token, and every page sends anti-framing headers.
 - Failed sign-ins are throttled: after 5 failures in 5 minutes, that username
   or client is locked out for 5 minutes.

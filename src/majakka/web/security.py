@@ -188,12 +188,15 @@ async def current_principal(request: Request) -> Principal | None:
 
 def sign_in(request: Request, principal: Principal) -> None:
     request.session.clear()  # new session on sign-in (no fixation)
+    principal = principal.model_copy(update={"session_id": pysecrets.token_urlsafe(24)})
     request.session[SESSION_KEY] = principal.model_dump(mode="json")
     request.session[SINCE_KEY] = now_id()
     request.state.principal = principal
 
 
-def sign_out(request: Request) -> None:
+async def sign_out(request: Request) -> None:
+    if principal := await current_principal(request):
+        await _runtime(request).auth.end_session(principal)
     request.session.clear()
     request.state.principal = None
 

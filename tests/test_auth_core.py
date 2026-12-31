@@ -9,7 +9,12 @@ from majakka.core.auth.models import Principal, Role, RoleMapping
 from majakka.core.auth.passwords import hash_password, validate_password, verify_password
 from majakka.core.auth.providers.oidc import OidcConfig, identity_from_claims
 from majakka.core.auth.providers.saml import SPEC as SAML_SPEC
-from majakka.core.auth.providers.saml import SamlConfig, identity_from_assertion
+from majakka.core.auth.providers.saml import (
+    SamlConfig,
+    UsedAssertions,
+    identity_from_assertion,
+    is_answer,
+)
 from majakka.core.auth.service import LoginThrottle
 from majakka.core.secrets import SecretStore, SecretVault, load_master_key
 
@@ -73,6 +78,35 @@ def test_throttle_locks_after_failures() -> None:
     assert t.locked("bob", "198.51.100.7")
     assert t.locked("bob", "198.51.100.8")  # per-username lock
     assert not t.locked("carol", "198.51.100.8")
+
+
+def test_throttle_forgets_old_names() -> None:
+    t = LoginThrottle(max_failures=1, window=0.05, lockout=0.05)
+    for n in range(50):
+        t.failure(f"made-up-{n}", "198.51.100.7")
+    time.sleep(0.15)
+    t.failure("bob", "198.51.100.8")
+    assert set(t._failures) | set(t._locked_until) == {"u:bob", "c:198.51.100.8"}
+
+
+def test_saml_response_must_answer_this_browser() -> None:
+    cfg = SamlConfig()
+    assert is_answer(cfg, "_r1", "_r1")
+    assert not is_answer(cfg, None, "_r1")  # no request cookie
+    assert not is_answer(cfg, "_r1", None)  # the response names no request
+    assert not is_answer(cfg, None, None)
+    unasked = SamlConfig(allow_unsolicited=True)
+    assert is_answer(unasked, None, None)
+    assert not is_answer(unasked, "_r1", "_r2")
+
+
+def test_saml_assertion_counts_once() -> None:
+    used = UsedAssertions()
+    until = time.time() + 60
+    assert used.use(1, "_a1", until)
+    assert not used.use(1, "_a1", until)
+    assert used.use(2, "_a1", until)  # another login method
+    assert not used.use(1, None, until)
 
 
 # ------------------------------------------------------------------ vault

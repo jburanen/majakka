@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from typing import Any
+from urllib.parse import quote
 
 from authlib.integrations.base_client.errors import OAuthError
 from fastapi import APIRouter, HTTPException, Request
@@ -30,6 +31,7 @@ from majakka.web.security import (
 router = APIRouter(include_in_schema=False)
 log = get_logger(__name__)
 SAML_RID_COOKIE = "majakka_saml_rid"
+_used = saml_provider.UsedAssertions()
 
 
 def _rt(request: Request) -> Any:
@@ -100,7 +102,7 @@ async def login_submit(request: Request) -> Response:
     )
     if result.principal is None:
         flash(request, result.error, "error")
-        return RedirectResponse(f"/login?password=1&next={next_url}", 303)
+        return RedirectResponse(f"/login?password=1&next={quote(next_url, safe='/')}", 303)
     sign_in(request, result.principal)
     return RedirectResponse(next_url, 303)
 
@@ -110,7 +112,7 @@ async def logout(request: Request) -> Response:
     await verify_csrf(request)
     if await current_principal(request):
         await _rt(request).auth.audit.record("auth.logout")
-    sign_out(request)
+    await sign_out(request)
     flash(request, "You have signed out.")
     return RedirectResponse("/login", 303)
 
@@ -222,17 +224,22 @@ async def saml_acs(request: Request, provider_id: int) -> Response:
         except BadSignature:
             request_id = None
     auth = _saml_auth(request, rec, post)
+    cfg = rt.auth.config(rec)
     auth.process_response(request_id=request_id)
+    reason = ""
     if auth.get_errors() or not auth.is_authenticated():
-        log.warning(
-            "auth.saml_failed",
-            provider=rec.id,
-            errors=auth.get_errors(),
-            reason=auth.get_last_error_reason(),
-        )
-        response = await _finish(request, rec, None, f"Sign-in with {rec.name} failed.")
+        reason = auth.get_last_error_reason() or "not authenticated"
+    elif not saml_provider.is_answer(cfg, request_id, auth.get_last_response_in_response_to()):
+        reason = "it does not answer a request of this browser"
+    elif not _used.use(
+        rec.id, auth.get_last_assertion_id(), auth.get_last_assertion_not_on_or_after()
+    ):
+        reason = "the assertion was used before"
+    if reason:
+        log.warning("auth.saml_failed", provider=rec.id, errors=auth.get_errors(), reason=reason)
+        text = f"Sign-in with {rec.name} failed. Try again from this page."
+        response = await _finish(request, rec, None, text)
     else:
-        cfg = rt.auth.config(rec)
         identity = saml_provider.identity_from_assertion(
             cfg, auth.get_nameid(), auth.get_attributes()
         )

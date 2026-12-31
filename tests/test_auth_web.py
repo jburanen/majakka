@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from html import unescape
 from typing import Any
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from fastapi.testclient import TestClient
@@ -126,6 +127,74 @@ def test_open_redirect_and_csrf(setup_client: TestClient) -> None:
     r = _post(c, "/logout", "/", {})
     assert r.headers["location"] == "/login"
     assert c.get("/api/auth/me").status_code == 401
+
+
+def test_the_page_asked_for_keeps_its_parameters(setup_client: TestClient) -> None:
+    c = setup_client
+    data = {"username": "admin", "password": "wrong", "next": "/jobs?a=1&b=2"}
+    r = _post(c, "/login", "/login", data)
+    assert parse_qs(urlsplit(r.headers["location"]).query)["next"] == ["/jobs?a=1&b=2"]
+
+
+def _me(client: TestClient, cookie: str) -> int:
+    """With a copy of a session cookie, as from another browser."""
+    client.cookies.clear()
+    status = client.get("/api/auth/me", headers={"cookie": cookie}).status_code
+    client.cookies.clear()
+    return int(status)
+
+
+def _cookie(client: TestClient) -> str:
+    return "; ".join(f"{k}={v}" for k, v in client.cookies.items())
+
+
+def test_sign_out_ends_the_session_everywhere(client: TestClient) -> None:
+    first = _cookie(client)
+    client.cookies.clear()
+    login(client, "admin", ADMIN_PASSWORD)
+    second = _cookie(client)
+    _post(client, "/logout", "/", {})
+    assert _me(client, second) == 401
+    assert _me(client, first) == 200  # another session of the same user
+    auth = _auth(client)
+    auth._ended.clear()
+    client.portal.call(auth.init)  # type: ignore[union-attr]  # as after a restart
+    assert _me(client, second) == 401
+
+
+def test_a_new_password_ends_the_other_sessions(client: TestClient) -> None:
+    copy = _cookie(client)
+    page = "/settings/auth/users/admin"
+    new = {"role": "administrator", "break_glass": "1", "password": "another-long-password"}
+    assert _post(client, page, page, new).headers["location"] == "/settings/auth"
+    assert client.get("/api/auth/me").status_code == 200  # who changed it stays signed in
+    assert _me(client, copy) == 401
+
+
+def test_disabling_an_account_ends_its_sessions(reader_client: TestClient) -> None:
+    c = reader_client
+    for disabled in (True, False):
+        c.portal.call(  # type: ignore[union-attr]
+            lambda d=disabled: _auth(c).update_local_user("reader", disabled=d)
+        )
+    assert c.get("/api/auth/me").status_code == 401
+
+
+def test_unknown_names_take_as_long_with_sso(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _save_oidc(client, "authentik")
+    checked: list[str | None] = []
+
+    def verify(password_hash: str | None, password: str) -> bool:
+        checked.append(password_hash)
+        return False
+
+    monkeypatch.setattr("majakka.core.auth.service.verify_password", verify)
+    client.portal.call(  # type: ignore[union-attr]
+        lambda: _auth(client).login_password("nobody", "x", "198.51.100.7")
+    )
+    assert checked == [None]
 
 
 def test_deleted_local_user_loses_session(reader_client: TestClient) -> None:
@@ -296,6 +365,32 @@ def test_break_glass_only_mode(ldap_client: TestClient) -> None:
     r = c.post("/login", data={"username": "reader", "password": READER_PASSWORD, "csrf": token})
     assert "restricted to break-glass" in r.text
     login(c, "admin", ADMIN_PASSWORD)  # break-glass still works
+
+
+def test_other_roles_end_the_sessions_of_a_login_method(ldap_client: TestClient) -> None:
+    c = ldap_client
+    login(c, "alice", "alice-password-1")
+    auth = _auth(c)
+    rec = c.portal.call(auth.list_providers)[0]  # type: ignore[union-attr]
+
+    def save(mapping: RoleMapping) -> None:
+        c.portal.call(  # type: ignore[union-attr]
+            lambda: auth.save_provider(
+                rec.id,
+                type_=ProviderType.LDAP,
+                name=rec.name,
+                preset=rec.preset,
+                enabled=True,
+                config=rec.config,
+                new_secrets={},
+                mapping=mapping,
+            )
+        )
+
+    save(RoleMapping.model_validate(rec.role_mapping))
+    assert c.get("/api/auth/me").status_code == 200  # nothing changed
+    save(RoleMapping(read_only_groups=["lab-admins"]))
+    assert c.get("/api/auth/me").status_code == 401
 
 
 def test_mapping_required(client: TestClient) -> None:
