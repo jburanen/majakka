@@ -179,19 +179,21 @@ items are complete. Until then, changes are released as 0.5.x.
 
 ### v0.6: Virtualization and Networking
 
-- 📋 `core` Agentic independent code security review
-- 📋 `core` Documentation: update documentation pages at majakka.dev (separate project/repo)
-- 📋 `core` Update/refresh hint text throughout project
+- 📋 `core` Agentic independent code security review (every release)
+- 📋 `core` Documentation: update documentation pages at majakka.dev (every release)
+- 📋 `core` Update/refresh hint text throughout project (every release)
 - 🚧 `core` Proxmox VE: the Majakka host column of the guests table should be a link to open the host details drawer
-- 📋 `core` Unifi OS: wireless/wired networks configured, device versions and patching
 - 📋 `core` Switches: port status and control, vlan config and assignment, trunk ports
+- 🚧 `core` Docker: add visibility of orphaned volumes and images no longer associated with any container, and of any crontab jobs related to docker.
+- 🚧 `core` Nginx UI: add host enrichment to linked items - need to have the nginxui plugin learn its parent container (and host?)
+- 💡 `core` Jobs: live command output on job pages while a job runs, kept with the job for a set time, with download
+- 💡 `core` `dnf` / `yum` patch provider (RHEL, Rocky, Alma, Fedora)
 
-### Later / ideas
+### Later / Ideas / External Development
 
 - 💡 `core` Health-check framework, plus status history with retention limits. Basic checks: reachability, disk, service state, certificate expiry
 - 💡 `core` Health gate: after a job changes a host, check that it still works, and stop before the next host if not. Set per host or tag, for workflows and plugin pages alike
 - 💡 `core` Workflows: steps that drain a host before work and bring it back after, by any plugin that can
-- 💡 `core` Jobs: live command output on job pages while a job runs, kept with the job for a set time, with download
 - 💡 `core` Incoming webhooks: verified endpoints that plugins can subscribe to
 - 💡 `core` Authentication: API tokens for automation and scripts, scoped to a role
 - 💡 `core` Authentication: optional role per plugin, still mapped from groups
@@ -203,22 +205,20 @@ items are complete. Until then, changes are released as 0.5.x.
 - 📋 `core` Proxmox VE: implement and test handling of PVE clusters and Ceph filesystems
 
 - 💡 `core` Linux: interfaces, dns, ntp, bash aliases, ssh keys, etc
-- 🚧 `core` Docker: add visibility of orphaned volumes and images no longer associated with any container, and of any crontab jobs related to docker.
 - 🚧 `core` Proxmox VE: revisit authentication options to resolve the 403 error when launching console without an active session already established, read in and display/edit the start at boot settings including a dependency-style visualization
 - 🚧 `core` Restic: add restore capability, or command building for manual pasting
-- 🚧 `core` Nginx UI: add host enrichment to linked items - need to have the nginxui plugin learn its parent container (and host?)
 - 💡 `core` Prometheus: target health monitoring (and config?)
 - 💡 `core` Hosts: add terminal/ssh access
 
+- 📋 `modular` Unifi OS: wireless/wired networks configured, device versions and patching
 - 📋 `modular` Check Point: republish https://github.com/jburanen/Convoy as plugin
 - 💡 `modular` More notifiers: Gotify, Discord and Slack webhooks
 - 💡 `modular` Active Directory: Users and Computers, Group Policy
-- 💡 `modular` `dnf` / `yum` patch provider (RHEL, Rocky, Alma, Fedora)
 - 💡 `modular` Authentik: internal user management, blueprints import, apps/providers/etc
 - 💡 `modular` Check Point: interfaces, dns, ntp, etc
 - 💡 `modular` Windows: interfaces, dns, ntp, etc
 - 💡 `modular` Raspberry Pi: updates via apt, docker, raspberry pi connect status, version, headless or with display, interfaces, dns, ntp, etc
-- 💡 `modular` Rsyslog
+- 💡 `modular` Rsyslog webui for log viewing/filtering
 - 💡 `modular` Home Assistant
 - 💡 `modular` GitHub
 - 💡 `modular` TrueNAS, pfSense/OPNsense, Synology appliance plugins
