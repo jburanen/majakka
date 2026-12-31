@@ -1,0 +1,74 @@
+name: Release
+
+# Builds the Docker image of a release and pushes it to ghcr.io. See "Release flow" in
+# docs/development.md.
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+
+permissions:
+  contents: read
+
+concurrency: release  # one at a time: both move the tag "latest"
+
+# Actions have the commit they are at, not a tag that can move. Dependabot updates them.
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/${{ github.repository }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: The tag fits the version and is on main
+        run: |
+          grep -qxF "__version__ = \"${GITHUB_REF_NAME#v}\"" src/majakka/__init__.py
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
+        with:
+          context: .
+          push: false
+          load: true
+          # No COMMIT: the sidebar of a release shows the version, not a build number.
+          build-args: |
+            VERSION=${{ github.ref_name }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.licenses=MIT
+          tags: |
+            ${{ env.IMAGE }}:${{ github.ref_name }}
+            ${{ env.IMAGE }}:latest
+      - name: SAML tests in the image
+        run: |
+          docker run --rm --user root -e MAJAKKA_TEST_SAML=1 -v "$PWD/tests:/src/tests:ro" \
+            --entrypoint sh "$IMAGE:$GITHUB_REF_NAME" -c 'pip install -q --root-user-action=ignore pytest pytest-asyncio \
+              && cp -r /src/tests /tmp/tests && cd /tmp \
+              && python -m pytest -q -p no:cacheprovider tests/test_saml.py'
+      # As in the quick start of the README.
+      - name: The example compose file starts it
+        run: |
+          mkdir -p "$RUNNER_TEMP/majakka"/{config,plugins,secrets}
+          cp deploy/docker-compose.example.yml "$RUNNER_TEMP/majakka/docker-compose.yml"
+          cp env.example "$RUNNER_TEMP/majakka/.env"
+          cd "$RUNNER_TEMP/majakka"
+          openssl rand -base64 48 > secrets/majakka_secret_key
+          chmod 600 secrets/* && sudo chown 10001 secrets/*
+          docker compose up -d --pull never --wait --wait-timeout 120 || { docker compose logs; exit 1; }
+          curl -fsS http://127.0.0.1:8080/api/health
+          docker compose down --volumes
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # The image that was tested, not another build.
+      - run: |
+          docker push "$IMAGE:$GITHUB_REF_NAME"
+          docker push "$IMAGE:latest"

@@ -1,10 +1,10 @@
 # Example Docker Compose deployment for Majakka.
 #
-#   cp deploy/docker-compose.example.yml docker-compose.yml   # untracked
-#   cp env.example .env                                        # untracked
-#   cp config/majakka.example.yaml   config/majakka.yaml       # untracked
-#   mkdir -p secrets && cp ~/.ssh/<lab-key> secrets/ssh_key_lab
-#   openssl rand -base64 48 > secrets/majakka_secret_key && chmod 600 secrets/*
+# Save it as docker-compose.yml, with env.example as .env beside it. See "Quick start" in README.md.
+#
+#   mkdir -p config plugins secrets
+#   openssl rand -base64 48 > secrets/majakka_secret_key
+#   chmod 600 secrets/* && sudo chown 10001 secrets/*
 #   docker compose up -d
 #   docker compose logs majakka | grep setup_token   # then open the web UI
 #
@@ -14,9 +14,10 @@ name: majakka
 
 services:
   majakka:
-    image: ${MAJAKKA_IMAGE:-ghcr.io/OWNER/majakka:latest}
-    build:
-      context: ${MAJAKKA_BUILD_CONTEXT:-.}
+    image: ${MAJAKKA_IMAGE:-ghcr.io/jburanen/majakka:latest}
+    # To build from a clone of the repository instead, also set MAJAKKA_IMAGE=majakka:dev in .env:
+    # build:
+    #   context: ${MAJAKKA_BUILD_CONTEXT:-.}
     container_name: majakka
     restart: unless-stopped
     env_file: .env
@@ -29,11 +30,11 @@ services:
       # - "${MAJAKKA_PUBLISH_TLS_ADDR:-0.0.0.0}:${MAJAKKA_PUBLISH_TLS_PORT:-8443}:8443"
     volumes:
       - majakka-data:/data
-      - ./config:/config:ro            # majakka.yaml
+      - ./config:/config:ro            # optional majakka.yaml
       - ./plugins:/plugins:ro          # optional drop-in plugins
     secrets:
       - majakka_secret_key   # master key: signs sessions, encrypts the secret vault
-      - ssh_key_lab
+      # - ssh_key_lab  # optional: an SSH key for hosts, reference as secret:ssh_key_lab in the UI
       # - majakka_tls_cert  # optional: HTTPS, see MAJAKKA_TLS_CERT_FILE in .env
       # - majakka_tls_key
       # - ldap_bind_password  # optional: reference as secret:ldap_bind_password in the UI
@@ -69,8 +70,8 @@ volumes:
 secrets:
   majakka_secret_key:
     file: ./secrets/majakka_secret_key
-  ssh_key_lab:
-    file: ./secrets/ssh_key_lab
+  # ssh_key_lab:
+  #   file: ./secrets/ssh_key_lab
   postgres_password:
     file: ./secrets/postgres_password
   # majakka_tls_cert:

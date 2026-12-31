@@ -68,6 +68,9 @@ def test_the_chain_is_put_in_order() -> None:
     leaf, key = _issue("www.example.com", middle)
     files = [_pem(CA[0]) + _pem(middle[0]), _pem(leaf), _key(key)]
     assert certs.read_upload(files).chain == (_pem(leaf) + _pem(middle[0])).decode()
+    # One that was cut off before the others changes nothing.
+    cut = _pem(leaf)[:200] + b"\n"
+    assert certs.read_upload([cut + files[0], *files[1:]]).chain == certs.read_upload(files).chain
 
 
 @pytest.mark.parametrize(

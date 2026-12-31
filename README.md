@@ -6,7 +6,7 @@ Majakka is a web-based oversight, monitoring and patch-orchestration platform
 for homelab and lab environments. It watches your machines and tells you what
 needs attention. It also drives patching with each platform's own tools.
 
-> **Status:** early development (pre-alpha). APIs and config will change.
+> **Status:** beta. APIs and config can still change.
 
 ## Screenshots
 
@@ -101,18 +101,53 @@ full access to your hosts and secrets, so only import plugins from authors you t
 
 ## Quick start (Docker Compose)
 
+Majakka comes as a ready-made image, `ghcr.io/jburanen/majakka`. You need neither its source code nor a build.
+
+**What you need**
+
+- A Linux machine with an x86-64 processor, Docker Engine, and Docker Compose v2 (`docker compose version`).
+- Access from it to `ghcr.io` to download the image, and to the hosts that Majakka will look after: SSH for Linux,
+  WinRM for Windows, HTTPS for APIs.
+- `curl` and `openssl` for the steps below, and `sudo` for one of them.
+
+**Install**
+
 ```sh
-cp deploy/docker-compose.example.yml docker-compose.yml
-cp env.example .env
-cp config/majakka.example.yaml   config/majakka.yaml
-mkdir -p secrets
+mkdir -p majakka/{config,plugins,secrets} && cd majakka
+curl -fsSL https://raw.githubusercontent.com/jburanen/majakka/main/deploy/docker-compose.example.yml -o docker-compose.yml
+curl -fsSL https://raw.githubusercontent.com/jburanen/majakka/main/env.example -o .env
 openssl rand -base64 48 > secrets/majakka_secret_key   # master key: sessions + secret vault
-cp ~/.ssh/<lab-key> secrets/ssh_key_lab   # optional: without it, remove both ssh_key_lab entries from docker-compose.yml
 chmod 600 secrets/* && sudo chown 10001 secrets/*      # the user that Majakka runs as in the container
-docker compose up -d --build
-docker compose logs majakka | grep setup_token   # one-time token for the wizard
-# then open http://127.0.0.1:8080 and follow the first-run wizard
 ```
+
+In `.env`, set `MAJAKKA_BASE_URL` to the address that you will open in the browser: `http://127.0.0.1:8080` to try it on
+the same machine, or the `https://` address of your reverse proxy. With an `https://` address here, sign-in over plain
+`http://` does not work. Then start it:
+
+```sh
+docker compose up -d
+docker compose logs majakka | grep setup_token   # one-time token for the wizard
+# then open that address and follow the first-run wizard
+```
+
+Back up `secrets/majakka_secret_key` somewhere else: without it, the stored secrets cannot be read.
+
+**Update**
+
+Back up the `majakka-data` volume first, because an older Majakka does not start on a newer database. An update also stops
+jobs that are running.
+
+```sh
+docker compose pull && docker compose up -d
+```
+
+`latest` is the newest release, which is still a beta. To stay on one version, set it in `.env`, for example
+`MAJAKKA_IMAGE=ghcr.io/jburanen/majakka:v0.5.0`. [CHANGELOG.md](CHANGELOG.md) has what changed.
+
+**Build it yourself** instead, for development or another processor: see
+[docs/development.md](docs/development.md#build-the-image-from-source).
+
+**First steps**
 
 The wizard creates a local break-glass administrator. It then connects your
 directory or identity provider: LDAP / Active Directory, OIDC or SAML. See
@@ -140,21 +175,15 @@ Each item reads `status | tier | feature`. Status key: 🚧 in progress · 📋 
 Completed items move to [CHANGELOG.md](CHANGELOG.md).
 
 Each version below is a milestone: Majakka moves to that version once all of its
-items are complete. Until then, changes are released as 0.4.x.
-
-### v0.5: Workflows and Initial Beta Release
-
-- 📋 `core` Agentic independent code security review
+items are complete. Until then, changes are released as 0.5.x.
 
 ### v0.6: Virtualization and Networking
 
 - 📋 `core` Agentic independent code security review
 - 📋 `core` Documentation: update documentation pages at majakka.dev (separate project/repo)
 - 📋 `core` Update/refresh hint text throughout project
-- 📋 `core` Proxmox VE: implement and test handling of PVE clusters and Ceph filesystems
 - 🚧 `core` Proxmox VE: the Majakka host column of the guests table should be a link to open the host details drawer
 - 📋 `core` Unifi OS: wireless/wired networks configured, device versions and patching
-- 📋 `core` FreeRADIUS: republish https://github.com/jburanen/docker-freeradius-ldap as plugin
 - 📋 `core` Switches: port status and control, vlan config and assignment, trunk ports
 
 ### Later / ideas
@@ -171,6 +200,7 @@ items are complete. Until then, changes are released as 0.4.x.
 - 💡 `core` Prometheus `/metrics` endpoint, and publish a Grafana dashboard
 - 💡 `core` Plugin marketplace / registry listing
 - 💡 `core` Topology: show the switch ports that interfaces are connected to
+- 📋 `core` Proxmox VE: implement and test handling of PVE clusters and Ceph filesystems
 
 - 💡 `core` Linux: interfaces, dns, ntp, bash aliases, ssh keys, etc
 - 🚧 `core` Docker: add visibility of orphaned volumes and images no longer associated with any container, and of any crontab jobs related to docker.

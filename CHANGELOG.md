@@ -10,6 +10,33 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.5.0] - 2026-12-30
+
+The first beta release, which completes the v0.5 milestone. APIs and config can still change.
+
+### Added
+
+- **[core]** Docker images to download, `ghcr.io/jburanen/majakka`: Majakka no longer has to be built from its source. `latest` is the
+  newest release, and each release also has its own tag, such as `v0.5.0`. For x86-64.
+
+### Changed
+
+- **[core]** The example compose file uses that image, and no longer needs an SSH key file. To build from source, uncomment `build:`
+  in it. Compose files that you already have work as before.
+- **[core]** The link to the documentation in the sidebar is now majakka.dev, beside the version. The build number is below the version, and a click on it copies
+  it. Released images do not show one.
+
+### Security
+
+- **[core]** An independent AI security review of the code is complete. What came out of it is in the versions before this one.
+
+## [0.4.33] - 2026-12-30
+
+### Fixed
+
+- **[modular:nginx_ui]** A malformed certificate file no longer keeps Majakka busy for seconds.
+- **[core]** The same for the trusted certificates in settings, and for the text of an SVG that is pasted as an icon.
+
 ## [0.4.32] - 2026-12-30
 
 ### Security
