@@ -6,7 +6,8 @@ import re
 import textwrap
 from dataclasses import dataclass
 
-_PEM = re.compile(r"-----BEGIN CERTIFICATE-----(.*?)-----END CERTIFICATE-----", re.S)
+# Not .*?: with many beginnings and no end, that takes minutes. Base64 has no hyphens.
+_PEM = re.compile(r"-----BEGIN CERTIFICATE-----([^-]*)-----END CERTIFICATE-----")
 
 
 @dataclass(frozen=True)

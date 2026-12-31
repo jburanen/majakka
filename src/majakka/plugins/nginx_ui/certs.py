@@ -31,7 +31,8 @@ SOON = timedelta(days=30)  # to replace one by hand
 MAX_FILE = 200_000  # bytes, of an upload
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._-]{0,59}", re.ASCII)
 _DNS_NAME = re.compile(r"(\*\.)?[a-z0-9_-]+(\.[a-z0-9_-]+)+", re.ASCII | re.IGNORECASE)
-_PEM = re.compile(rb"-----BEGIN ([A-Z0-9 ]+)-----.*?-----END \1-----", re.S)
+# Up to the next beginning at most: with many of those and no end, .*? alone takes seconds.
+_PEM = re.compile(rb"-----BEGIN ([A-Z0-9 ]+)-----(?:(?!-----BEGIN ).)*?-----END \1-----", re.S)
 
 # Who gets the next one. "acme": Nginx UI, from Let's Encrypt or another authority like it.
 Kind = Literal["acme", "own", "self", "synced"]

@@ -237,7 +237,9 @@ window.majakka.setUpIcons = (place) => {
       if (upload) upload.ariaBusy = null;
     }
   };
-  const isSvg = (text) => /^\s*(<\?xml[^>]*>\s*)?(<!--[\s\S]*?-->\s*)*<svg[\s>]/i.test(text);
+  // A remark ends at its first -->: with .*? there are many ways to split a text that has a lot of
+  // them, and trying them all freezes the page.
+  const isSvg = (text) => /^\s*(<\?xml[^>]*>\s*)?(<!--(?:(?!-->)[\s\S])*-->\s*)*<svg[\s>]/i.test(text);
   root.addEventListener("paste", (e) => {
     if (!isIcon(e.target)) return;
     const text = e.clipboardData?.getData("text/plain") ?? "";

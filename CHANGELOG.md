@@ -10,6 +10,13 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.4.33] - 2026-12-30
+
+### Fixed
+
+- **[modular:nginx_ui]** A malformed certificate file no longer keeps Majakka busy for seconds.
+- **[core]** The same for the trusted certificates in settings, and for the text of an SVG that is pasted as an icon.
+
 ## [0.4.32] - 2026-12-30
 
 ### Security
