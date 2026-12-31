@@ -185,7 +185,6 @@ items are complete. Until then, changes are released as 0.5.x.
 - 🚧 `core` Proxmox VE: the Majakka host column of the guests table should be a link to open the host details drawer
 - 📋 `core` Switches: port status and control, vlan config and assignment, trunk ports
 - 🚧 `core` Docker: add visibility of orphaned volumes and images no longer associated with any container, and of any crontab jobs related to docker.
-- 🚧 `core` Nginx UI: add host enrichment to linked items - need to have the nginxui plugin learn its parent container (and host?)
 - 💡 `core` Jobs: live command output on job pages while a job runs, kept with the job for a set time, with download
 - 💡 `core` `dnf` / `yum` patch provider (RHEL, Rocky, Alma, Fedora)
 

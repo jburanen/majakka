@@ -855,8 +855,9 @@ def test_the_page_follows_what_is_going_on(client: TestClient, pve: Pve) -> None
     assert _run(client, "list").ok
     plugin = _plugin(client)
     assert "data-reload" not in _panel(client, "guests")
-    _press(client, "guests", "start", host="pve1", guests="102")
+    started = _press(client, "guests", "start", host="pve1", guests="102").json()
     assert "data-reload" in _panel(client, "guests")  # also before the job has begun
+    _job(client, started)  # wait for it: it is done with that guest at the end
     plugin._pressed = 0
     plugin._doing["pve1", 101] = "shutting down"
     page = _panel(client, "guests")

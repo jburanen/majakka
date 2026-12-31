@@ -475,6 +475,29 @@ async def linked_items(self, host: Host) -> list[LinkedItem]:
 - Give `names` and `addresses` only to what has an OS of its own. Core looks for the host with one of these addresses,
   also in DNS, or else by the names, and goes on with what runs on that host. If several hosts fit, it takes none.
 
+Some plugins only know the address of what they look after, such as a server that may be a container on any host. Core can find
+the host and the container (since plugin API 9.12), also when another plugin knows the container:
+
+```python
+from majakka.core.plugins import LinkedItem, Place
+
+
+async def other_items(self) -> list[LinkedItem]:
+    at = Place(address="proxy.example.lan", port=443)
+    return [
+        LinkedItem(id="ui", kind="web server", name="Proxy", at=at),
+        LinkedItem(id="site:web", kind="site", name="web", parent="ui"),
+    ]
+```
+
+- The host is the one with that address, also in DNS. On it, core takes the running item with the port in its `ports`, or
+  the address in its `aliases`. If no host has the address, it can be a name in a network of containers, on any host.
+- If several fit, core takes none. It cannot see that an address is that of another proxy, so let users choose: `Place(host=...)` takes the
+  id of a host, from a setting of the type `HOST`, and `item` the name of the container.
+- `await self.ctx.place_of(place)` has the host and the item, to show them, or is None.
+- A plugin whose items can have others in them gives those `ports` (the TCP ports of the host) and `aliases` (its names in its network).
+- After a job that changed the host, core also starts the `refresh` of the plugin, although it does not use the host.
+
 The Topology page draws the linked items. If the plugin knows the network interfaces of a host too, it can add them (since plugin
 API 9.10), and say with `LinkedItem.networks` which ones an item is on:
 

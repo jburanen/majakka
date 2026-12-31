@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from collections import Counter
 from typing import Any
+from urllib.parse import quote
 
 from majakka.core.models import HealthStatus
 from majakka.core.plugins import (
@@ -16,6 +17,7 @@ from majakka.core.plugins import (
     Link,
     Links,
     PanelContent,
+    Placed,
     Series,
     Stat,
     Stats,
@@ -26,7 +28,7 @@ from majakka.core.plugins import (
 )
 
 from .rules import ANY_NAME, Part, Rule
-from .state import Site, State
+from .state import MAIN, Site, State
 
 HOME = "/plugins/nginx_ui"
 DOCKER = (
@@ -73,17 +75,33 @@ def title(file: str) -> str:
     return file.removesuffix(".conf")
 
 
-def overview(state: State, error: str, read: Button) -> PanelContent:
-    """The versions: of the first server, or of each if there are several."""
+def overview(
+    state: State, error: str, read: Button, where: Placed | None = None, wrong: str = ""
+) -> PanelContent:
+    """The versions: of the first server, or of each if there are several. ``where``: the host and
+    the container of the first, and ``wrong``: what is not right in the settings about them."""
     items = []
     for server in state.servers:
         on = f" on {server.name}" if state.several else ""
         nginx, _, number = server.nginx.partition("/")
         items.append(Stat(label=f"Nginx UI{on}", value=server.version or "Not known"))
         items.append(Stat(label=f"{nginx or 'nginx'}{on}", value=number or "Not known"))
+    if where:
+        on = f" of {MAIN}" if state.several else ""
+        host = where.host
+        items.append(
+            Stat(
+                label=f"Host{on}", value=host.name, href=f"/hosts/{quote(host.id, safe='')}/details"
+            )
+        )
+        if where.item:
+            kind = where.item.kind
+            items.append(Stat(label=f"{kind}{on}", value=where.item.name, href=where.item.href))
     blocks: list[Any] = [Stats(items=items, buttons=[read])]
     if error:
         blocks.append(Text(text=error, status=HealthStatus.CRITICAL))
+    if wrong:
+        blocks.append(Text(text=wrong, status=HealthStatus.WARNING))
     for server in state.servers:
         if server.problem:
             blocks.append(

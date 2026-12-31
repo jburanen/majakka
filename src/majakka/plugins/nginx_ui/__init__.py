@@ -2,9 +2,10 @@
 
 A core plugin: it ships with Majakka, and uses nothing but the public plugin API. It asks the API of
 Nginx UI (nginxui.com) at the address in its settings, see api.py: Nginx UI is no host in Majakka,
-and is often a container. It reaches the nodes of a cluster through it too. Nginx UI tests each
-change with nginx and undoes one that nginx refuses. The rules are those of its plugin Access Gate,
-see rules.py, so both can be used side by side.
+and is often a container. Core finds which one, and on which host, see _place(). It reaches the
+nodes of a cluster through it too. Nginx UI tests each change with nginx and undoes one that nginx
+refuses. The rules are those of its plugin Access Gate, see rules.py, so both can be used side by
+side.
 """
 
 from __future__ import annotations
@@ -31,9 +32,12 @@ from majakka.core.plugins import (
     DrawerSpec,
     FieldType,
     InputField,
+    LinkedItem,
     ListSpec,
     PanelContent,
     PanelSpec,
+    Place,
+    Placed,
     Plugin,
     PluginContext,
     PluginManifest,
@@ -65,6 +69,7 @@ _ICON = (  # the N of Nginx UI's logo, a little bolder so it can be read when sm
 )
 _KEY = "nginx_ui"
 _ON_SITES = ("protect", "unprotect", "enable", "maintenance", "disable", "set_page")
+_WHERE = "Where it runs"
 _AT_ONCE = 6  # requests at the same time
 SHOW_TIME = 9  # seconds to read what a page shows
 NO_ADDRESS = "Enter the address of Nginx UI and an access token in the settings of this plugin."
@@ -110,14 +115,14 @@ class NginxUiPlugin(Plugin):
         short_name="nginx-ui",
         long_name="Nginx UI",
         icon=_ICON,
-        version="0.4.3",
+        version="0.4.4",
         description="The sites and certificates of Nginx UI and its nodes, and who gets in to each "
         "site: networks that need no password, and users for everyone else.",
         author="Majakka contributors",
         homepage="https://nginxui.com",
         source_url="https://github.com/jburanen/majakka/tree/main/src/majakka/plugins/nginx_ui",
         tier=PluginTier.CORE,
-        api_version="9.9",
+        api_version="9.12",
         capabilities=[Capability.PROXY, Capability.WEB_SERVER],
         refresh=RefreshSpec(action="list"),
         sidebar=True,
@@ -154,7 +159,27 @@ class NginxUiPlugin(Plugin):
                 default=False,
                 help="Only in a network that you trust: others in it could read the access token.",
             ),
+            InputField(
+                name="host",
+                label="Host",
+                type=FieldType.HOST,
+                group=_WHERE,
+                help="The host that Nginx UI runs on.",
+            ),
+            InputField(
+                name="container",
+                label="Container",
+                placeholder="nginx-ui",
+                max_length=200,
+                group=_WHERE,
+                help="The name of its container there, as the Docker plugin shows it.",
+            ),
         ],
+        group_help={
+            _WHERE: "Optional. Majakka looks for the host at the address above, and for the "
+            "container that publishes its port. Choose them here if it finds none or the wrong "
+            "ones, such as when the address is that of another proxy."
+        },
         lists=[
             ListSpec(id="rules", name="Rules", description="The rules for who gets in to a site.")
         ],
@@ -437,6 +462,52 @@ class NginxUiPlugin(Plugin):
 
     def can_refresh(self) -> bool:
         return self._ready()
+
+    # ------------------------------------------------------------------ where it runs
+    def _place(self) -> Place | None:
+        """What is known about where Nginx UI runs: core finds the rest."""
+        try:
+            at = parse_url(self._setting("url"))
+        except ApiError:
+            return None
+        host = self.ctx.host_setting("host")
+        return Place(
+            address=at.host,
+            port=at.port,
+            host=host.id if host else "",
+            item=self._setting("container"),
+        )
+
+    async def other_items(self) -> list[LinkedItem]:
+        """Nginx UI itself, and its enabled sites. Not its nodes: where those run is not known."""
+        state, place = self._state(), self._place()
+        if state is None or place is None:
+            return []
+        items = [LinkedItem(id="ui", kind="web server", name="Nginx UI", href=pages.HOME, at=place)]
+        return items + [
+            LinkedItem(
+                id=f"site:{s.name}"[:500],
+                kind="Nginx UI site",
+                name=s.name[:200],
+                parent="ui",
+                href=pages.site_href(s.key),
+            )
+            for s in state.sites
+            if s.server == MAIN and s.status == "enabled" and s.name
+        ]
+
+    async def _where(self) -> tuple[Placed | None, str]:
+        """Where it runs, and what is wrong with the settings about that."""
+        place, chosen = self._place(), self._setting("host")
+        if place is None:
+            return None, ""
+        found = await self.ctx.place_of(place)
+        if chosen and not place.host:
+            return found, "The host in the settings of this plugin is no longer there."
+        if place.item and not (found and found.item):
+            on = f" on {found.host.name}" if found else ""
+            return found, f"There is no container {place.item}{on}, as far as Majakka knows."
+        return found, ""
 
     async def certificate_source(self, field: str, values: dict[str, Any]) -> CertificateSource:
         try:
@@ -757,7 +828,7 @@ class NginxUiPlugin(Plugin):
             return PanelContent(blocks=blocks)
         read = Button(action="list", label="Read again", icon="refresh", last=state.read_at)
         if panel_id == "overview":
-            return pages.overview(state, self._error, read)
+            return pages.overview(state, self._error, read, *await self._where())
         if panel_id in pages.FILTERS:
             return pages.ring(state, panel_id, view)
         if panel_id == "sites":

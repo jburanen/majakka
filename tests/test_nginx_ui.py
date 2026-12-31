@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import threading
 from collections.abc import Iterator, Sequence
+from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlencode, urlsplit
@@ -19,6 +20,7 @@ from fastapi.testclient import TestClient
 
 from conftest import csrf_from, drawer_get
 from majakka.core.plugins import Chart
+from majakka.plugins.docker.state import Container, HostState
 from majakka.plugins.nginx_ui import NginxUiPlugin, certs, passwords, rules
 from majakka.plugins.nginx_ui.api import ApiError, parse_url
 from majakka.plugins.nginx_ui.edit import seen
@@ -1058,3 +1060,72 @@ def test_an_access_list_only_gives_way_to_networks(client: TestClient, web: Fake
     _run(client, "list")
     said = _edit_site(client, "main/old", access_0=FILES[0])
     assert "access list" in said["errors"]["access_0"]
+
+
+# ------------------------------------------------------------------ where it runs
+def _docker(client: TestClient, port: int) -> None:
+    """Docker on t1, which has the address of this machine, with Nginx UI in a container."""
+    rt: Any = client.app.state.runtime  # type: ignore[attr-defined]
+    client.portal.call(rt.host_use.save_tag, "docker", "apt")  # type: ignore[union-attr]
+    old = rt.inventory._discovered["t1"]
+    here = old.connection.model_copy(update={"address": "127.0.0.1"})
+    rt.inventory._discovered["t1"] = old.model_copy(update={"connection": here})
+
+    def box(name: str, ports: str = "") -> Container:
+        return Container(id=name, name=name, image="x", state="running", status="Up", ports=ports)
+
+    rt.plugins.get("docker")._states["t1"] = HostState(
+        address="127.0.0.1",
+        read_at=datetime.now(UTC),
+        containers=[box("proxy", f"{port}->443/tcp"), box("nginx-ui", "80/tcp")],
+    )
+
+
+def test_is_in_its_container_with_its_sites(client: TestClient, web: FakeNginxUi) -> None:
+    assert _run(client, "list").ok
+    assert "Host of main" not in _panel(client, "overview")  # no host has the address
+    _docker(client, int(web.url.rpartition(":")[2]))
+
+    def inside() -> list[str]:
+        found = client.get("/api/hosts/t1/impact").json()["items"]
+        return [f"{'  ' * i['depth']}{i['name']}" for i in found]
+
+    sites = ["    shop", "    wiki"]  # not "old", which is off, nor those of the node
+    assert inside() == ["nginx-ui", "proxy", "  Nginx UI", *sites]
+    # That is another proxy: the user says so.
+    _set(client, container="nginx-ui")
+    assert inside() == ["nginx-ui", "  Nginx UI", *sites, "proxy"]
+    page = _panel(client, "overview")
+    assert "Docker container of main" in page and "t1.example.lan" in page
+    assert "/hosts/t1/details" in page
+    details = drawer_get(client, "/hosts/t1/details").text
+    assert "Nginx UI site" in details and "drawer=" in details
+    _set(client, container="gone", host="t1")
+    assert "There is no container gone on t1.example.lan" in _panel(client, "overview")
+    assert inside() == ["nginx-ui", "proxy", "Nginx UI", "  shop", "  wiki"]
+
+
+def test_is_read_after_its_host_changed(
+    client: TestClient, web: FakeNginxUi, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert _run(client, "list").ok
+    rt: Any = client.app.state.runtime  # type: ignore[attr-defined]
+    started = []
+
+    async def start(plugin: str, action: str, hosts: Any = (), **_: str) -> str:
+        started.append((plugin, action, list(hosts)))
+        return "job"
+
+    monkeypatch.setattr(rt.jobs, "start_action", start)
+
+    def change() -> None:
+        started.clear()
+        hosts = [rt.inventory.get("t1")]
+        call = client.portal.call  # type: ignore[union-attr]
+        call(rt.plugin_refresh.after_change, hosts, (), "After: x")
+
+    change()
+    assert "nginx_ui" not in [p for p, *_ in started]
+    _docker(client, int(web.url.rpartition(":")[2]))
+    change()
+    assert ("nginx_ui", "list", []) in started

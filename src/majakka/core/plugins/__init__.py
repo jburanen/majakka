@@ -43,6 +43,8 @@ from majakka.core.plugins.linked import (
     LinkedHost,
     LinkedInterface,
     LinkedItem,
+    Place,
+    Placed,
 )
 from majakka.core.plugins.notify import AddressKind, EventSpec, NotifierSpec
 from majakka.core.plugins.os_types import LINUX, OSTypeSpec
@@ -144,6 +146,8 @@ __all__ = [
     "PatchProvider",
     "Pick",
     "PingReply",
+    "Place",
+    "Placed",
     "Plugin",
     "PluginCache",
     "PluginContext",

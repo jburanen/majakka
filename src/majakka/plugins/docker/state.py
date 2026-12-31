@@ -50,6 +50,7 @@ _FIELDS = (
     "{{.CreatedAt}}",
 )
 PS_FORMAT = "\t".join(_FIELDS)
+_PUBLISHED = re.compile(r"(?:(.+):)?(\d{1,5})(?:-(\d{1,5}))?->[\d-]+/tcp", re.ASCII)
 DENIED = "permission denied"  # what docker says without access to its socket
 _ANY = ("0.0.0.0", "::")  # noqa: S104 - all addresses, of IPv4 or of IPv6
 
@@ -194,6 +195,17 @@ class Container(BaseModel):
     @property
     def running(self) -> bool:
         return self.state == "running"
+
+    @property
+    def published(self) -> tuple[int, ...]:
+        """The TCP ports of the host that lead to it, from ``ports``: "8080->80/tcp". Not those
+        that only the host itself can reach."""
+        found: set[int] = set()
+        for part in self.ports.split(", "):
+            m = _PUBLISHED.fullmatch(part)
+            if m and not (m[1] or "").startswith(("127.", "[::1]", "::1")):
+                found |= set(range(int(m[2]), min(int(m[3] or m[2]), 65535) + 1))
+        return tuple(sorted(found))
 
     @property
     def scanned_as(self) -> str:

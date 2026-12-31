@@ -96,7 +96,7 @@ async def topology(
             if not can_read(k.plugin_id):
                 continue
             item = k.item
-            parent = mine.get((k.plugin_id, item.parent), place)
+            parent = mine.get(k.above, place) if k.above else place
             if k.host and (node := f"host:{k.host.id}") in nodes:
                 # Hosts can be on each other, if names mislead, and one can be found twice.
                 if not nodes[node].parent and node not in above(parent):

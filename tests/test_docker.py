@@ -32,6 +32,7 @@ from majakka.plugins.docker.envfile import HIDDEN, EnvFile, interpolate, mask_se
 from majakka.plugins.docker.lint import Level, findings, line_changes, standardize
 from majakka.plugins.docker.state import (
     PS_FORMAT,
+    Container,
     HostSettings,
     Project,
     _running_ports,
@@ -2117,3 +2118,17 @@ def test_the_script_that_writes_files(
         "compose.yaml.majakka-backup": "one\n",
         ".env.majakka-backup": "A=1\n",
     }
+
+
+@pytest.mark.parametrize(
+    ("ports", "found"),
+    [
+        ("8080->80/tcp, 8443->443/tcp", (8080, 8443)),
+        ("192.0.2.5:8000-8002->8000-8002/tcp", (8000, 8001, 8002)),
+        ("80/tcp, 53->53/udp, 127.0.0.1:9000->9000/tcp, [::1]:9001->9001/tcp", ()),
+        ("", ()),
+    ],
+)
+def test_the_ports_that_lead_to_a_container(ports: str, found: tuple[int, ...]) -> None:
+    box = Container(id="a", name="a", image="x", state="running", status="Up", ports=ports)
+    assert box.published == found

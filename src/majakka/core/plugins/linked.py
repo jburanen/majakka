@@ -11,11 +11,24 @@ from __future__ import annotations
 from collections import Counter
 from typing import NamedTuple
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from majakka.core.plugins.panels import Href
 
 MAX_LINES = 200  # of Impact.lines()
+
+
+class Place(BaseModel):
+    """Where an item of Plugin.other_items() runs, as far as its plugin can tell: core finds the
+    host and the item that it is in, such as a container, whichever plugin knows that one (since
+    plugin API 9.12). Without ``host`` and ``item``, by what answers at the address."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    address: str = ""  # the name or IP address at which Majakka reaches it
+    port: int = Field(default=0, ge=0, le=65535)  # there
+    host: str = ""  # the id of its host, if a user chose it
+    item: str = ""  # the name of the item that it is in, such as a container, if a user said so
 
 
 class LinkedItem(BaseModel):
@@ -40,6 +53,20 @@ class LinkedItem(BaseModel):
     # The network interfaces of the host that it is on, by their LinkedInterface.id, such as
     # "vmbr0" (since plugin API 9.10).
     networks: tuple[str, ...] = ()
+    # For what can have the items of other plugins in it, such as a container (since plugin API
+    # 9.12). See Place. The TCP ports of the host at which it answers, and the names that others in
+    # its own network reach it by.
+    ports: tuple[int, ...] = ()
+    aliases: tuple[str, ...] = ()
+    # Only in Plugin.other_items(): it runs on a host, but its plugin does not know which one. It is
+    # then among the items there, with its parts (since plugin API 9.12).
+    at: Place | None = None
+
+    @model_validator(mode="after")
+    def _no_host_itself(self) -> LinkedItem:
+        if self.at and (self.names or self.addresses or self.backups is not None):
+            raise ValueError("an item with 'at' cannot be a host: no names, addresses or backups")
+        return self
 
 
 class LinkedInterface(BaseModel):
@@ -61,6 +88,13 @@ class LinkedHost(NamedTuple):
 
     id: str
     name: str
+
+
+class Placed(NamedTuple):
+    """What core found for a Place (since plugin API 9.12)."""
+
+    host: LinkedHost
+    item: LinkedItem | None  # that it is in. None: on the host itself, or that is not known
 
 
 class AffectedItem(BaseModel):
@@ -115,5 +149,10 @@ async def _no_host(item: LinkedItem) -> str:
 
 
 async def _no_linked_host(item: LinkedItem) -> LinkedHost | None:
+    """The same."""
+    return None
+
+
+async def _no_place(place: Place) -> Placed | None:
     """The same."""
     return None
