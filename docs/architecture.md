@@ -51,6 +51,7 @@ src/majakka/
 │   ├── plugin_options.py The settings that plugins declare themselves
 │   ├── schedule.py      The regular refresh of the hosts
 │   ├── plugin_refresh.py The same for what plugins know about their hosts
+│   ├── refresh_after.py That again after jobs that changed something
 │   ├── events.py        Async pub/sub event bus
 │   ├── live.py          Tells open pages what changed
 │   ├── maintenance.py   When hosts may be restarted, or worked on
@@ -285,6 +286,10 @@ by default. **Settings → General** has the schedule, as a crontab expression, 
 which is UTC until it is changed. Two runs are at least 15 minutes apart. Runs that were due while
 Majakka was not running are skipped. Then the plugins with a `refresh` in their manifest read
 their hosts again, as jobs, unless they have their own schedule (`core/plugin_refresh.py`).
+
+**After a job** that may have changed a host, also if it failed, all plugins with a `refresh` that use the host read it again
+(`core/refresh_after.py`). If the job restarted the host, they wait until it is back: until its uptime says that it has started
+since, for up to two hours. The same goes for the hosts that ran on it. Jobs that only read or simulate start nothing.
 
 A host can have a **maintenance window** (`core/maintenance.py`), in the same time zone. Outside it, plugins may not
 restart the host (`ctx.may_reboot()`), or, if the window applies to all jobs, the job engine

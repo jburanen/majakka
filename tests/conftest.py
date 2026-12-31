@@ -13,6 +13,7 @@ from ldap3 import MOCK_SYNC, OFFLINE_SLAPD_2_4, Connection, Server
 from majakka.config import PluginSettings, Settings
 from majakka.core.auth.models import Role
 from majakka.core.host_keys import HostKey, HostKeyError, HostKeyService
+from majakka.core.refresh_after import RefreshAfter
 from majakka.main import create_app
 
 ADMIN_PASSWORD = "correct-horse-battery"
@@ -102,6 +103,13 @@ def scan_only_this_machine(monkeypatch: pytest.MonkeyPatch) -> None:
         return await real(host, port)
 
     monkeypatch.setattr(HostKeyService, "_scan", staticmethod(scan))
+
+
+@pytest.fixture(autouse=True)
+def no_refresh_after_jobs(monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest) -> None:
+    """Jobs that change a host start others that read it. Only the tests of that want them."""
+    if not {"refreshes", "real_refreshes"} & set(request.fixturenames):
+        monkeypatch.setattr(RefreshAfter, "changed", lambda *_: None)
 
 
 def csrf_from(client: TestClient, path: str) -> str:

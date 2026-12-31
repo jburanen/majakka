@@ -591,6 +591,11 @@ finds in `self.ctx.cache`. Users can change the schedule on the settings page of
 in either direction. Along with the host refresh, only hosts that Majakka could just sign in to
 are read.
 
+Core also runs it after each job that may have changed one of your hosts, whichever plugin the job was of, and once a host
+that a job restarted is back. So say what your actions do: set `reads_only` or `simulates_with` on those that change nothing,
+and return `ActionResult(restarted=True)` or `PatchResult(rebooted=True)` after a restart. After an action without hosts,
+your plugin reads its own data again. For changes that you make without a job, read the host yourself.
+
 ## Actions
 
 List everything the plugin can do in `actions`. The activity log names each action

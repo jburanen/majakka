@@ -116,6 +116,21 @@ JOB_KINDS = {
 }
 
 
+@dataclass
+class Changes:
+    """What a job may have changed, also if it failed: see refresh_after.py. Not what only reads or
+    simulates."""
+
+    hosts: set[str] = field(default_factory=set)  # ids
+    plugins: set[str] = field(default_factory=set)  # those with an action that was about no host
+    # The hosts that the job restarted, and those that ran on them, with a time before that.
+    restarted: dict[str, datetime] = field(default_factory=dict)
+
+    def restart(self, host: Host, at: datetime, affected: Impact | None) -> None:
+        also = [i.host for i in affected.items if i.host] if affected else []
+        self.restarted |= dict.fromkeys([host.id, *also], at)
+
+
 def job_plugin(job: JobRecord) -> str | None:
     """The id of the plugin that started the job, or None for Majakka itself."""
     if job.kind == PLUGIN_RUN and (steps := job.params.get("steps")):
@@ -175,11 +190,17 @@ class JobEngine:
         self._working: Counter[str] = Counter()  # plugin id -> running actions
         # Job id -> the hosts that were backed up for it: once is enough for all of its steps.
         self._backed_up: dict[str, set[str]] = {}
+        self._changes: dict[str, Changes] = {}  # by job id, while it runs
         self._workflows: Counter[str] = Counter()  # workflow id -> its runs now
         # Called when busy() or working() may have changed.
         self.on_busy_change: Callable[[], None] = lambda: None
         # With the id of a plugin whose actions have all ended.
         self.on_work_done: Callable[[str], None] = lambda _: None
+        # After a job that may have changed something, with its title.
+        self.on_changed: Callable[[str, Changes], None] = lambda *_: None
+
+    def _changed(self, job_id: str) -> Changes:
+        return self._changes.setdefault(job_id, Changes())
 
     async def submit(
         self, kind: JobKind, host_ids: list[str], params: dict[str, Any], actor: str
@@ -255,9 +276,12 @@ class JobEngine:
         action: str,
         hosts: Iterable[Host] = (),
         inputs: dict[str, Any] | None = None,
+        *,
+        trigger: str = "",
     ) -> str:
         """For ``ctx.start_job()``: a plugin runs one of its own actions. Its mistakes
-        are ValueErrors, and so are inputs that do not fit the action's fields."""
+        are ValueErrors, and so are inputs that do not fit the action's fields. ``trigger``: what
+        started it, if not a user."""
         plugin = self._plugins.plugins[plugin_id].instance
         m = plugin.manifest
         spec = m.action(action)
@@ -282,7 +306,13 @@ class JobEngine:
             backup=backup_choice.get() if spec.patches else "",
         )
         actor = current_actor()
-        params = {"title": spec.name, "hosts": host_ids, "steps": [step.model_dump()]}
+        params: dict[str, Any] = {
+            "title": spec.name,
+            "hosts": host_ids,
+            "steps": [step.model_dump()],
+        }
+        if trigger:
+            params["trigger"] = trigger
         job_id = await self._create(PLUGIN_RUN, params, actor)
         await self._activity.record(
             "job.start",
@@ -404,6 +434,7 @@ class JobEngine:
     async def _make_backup(self, job_id: str, host: Host, way: _BackupWay) -> str:
         """Returns what the plugin says about it. Raises _BackupFailed."""
         manifest = way.plugin.manifest
+        self._changed(job_id).hosts.add(way.place.id)
         try:
             with self._work(manifest.id):
                 async with asyncio.timeout(way.timeout):
@@ -498,7 +529,7 @@ class JobEngine:
             if known.item.running and isinstance(self._plugins.get(known.plugin_id), RebootProvider)
         }
 
-    async def _reboot_via(self, plugin_id: str, host: Host) -> str:
+    async def _reboot_via(self, job_id: str, plugin_id: str, host: Host) -> str:
         """Returns what the plugin says about it. Raises _NotPossible."""
         place, known = (await self.reboots_via(host)).get(plugin_id, (None, None))
         plugin = self._plugins.get(plugin_id)
@@ -506,6 +537,7 @@ class JobEngine:
             raise _NotPossible(f"The plugin cannot reboot {host.name}, or it does not run now.")
         if refusal := self._maintenance.refusal(place):
             raise _NotPossible(refusal)
+        self._changed(job_id).hosts.add(place.id)
         try:
             with self._work(plugin_id):
                 async with asyncio.timeout(REBOOT_TIMEOUT):
@@ -516,7 +548,7 @@ class JobEngine:
             raise _NotPossible(result.message)
         return result.message
 
-    async def _reboot_host(self, host: Host, params: dict[str, Any]) -> Outcome:
+    async def _reboot_host(self, job_id: str, host: Host, params: dict[str, Any]) -> Outcome:
         """``params["plugin"]``: whose page it was asked for on, if any. ``params["via"]``: the
         plugin that is to do it, in place of Majakka itself."""
         if set(params) - {"plugin", "via"}:  # such as dry_run: it cannot be simulated
@@ -528,15 +560,17 @@ class JobEngine:
             raise _NotPossible(refusal)
         # Before: afterwards, plugins may have read that it is all stopped.
         affected = await self._impact.of(host)
+        asked = datetime.now(UTC)
         outcome: Outcome
         if via := params.get("via"):
-            outcome = {"ok": True, "rebooted": await self._reboot_via(via, host)}
+            outcome = {"ok": True, "rebooted": await self._reboot_via(job_id, via, host)}
         else:
             try:
                 await self._reboot(host)
             except RebootError as exc:
                 raise _NotPossible(str(exc)) from exc
             outcome = {"ok": True, "rebooting": True}
+        self._changed(job_id).restart(host, asked, affected)
         if affected:
             outcome["stopped"] = affected.lines()
         return outcome
@@ -551,7 +585,7 @@ class JobEngine:
                 provider = None if reboots else await self._provider_for(host)
                 reads = kind is JobKind.PATCH_CHECK or params.get("dry_run") is True
                 if reboots:
-                    outcome: Outcome = await self._reboot_host(host, params)
+                    outcome: Outcome = await self._reboot_host(job_id, host, params)
                 elif not reads and (refusal := self._maintenance.refusal(host)):
                     outcome = {"ok": False, "error": refusal}
                 elif provider is None:
@@ -578,8 +612,13 @@ class JobEngine:
                         backup = (
                             "" if options.dry_run else await self._back_up(job_id, host, choice)
                         )
+                        asked = datetime.now(UTC)
+                        if not options.dry_run:
+                            self._changed(job_id).hosts.add(host.id)
                         with self._work(provider.manifest.id):
                             result = await provider.apply(host, options)
+                        if result.rebooted:
+                            self._changed(job_id).restart(host, asked, affected)
                         if held and result.reboot_required:
                             result = result.model_copy(update={"reboot_held": True})
                         outcome = {
@@ -779,6 +818,7 @@ class JobEngine:
                         raise _NotPossible(str(exc)) from exc
                     step = step.model_copy(update={"inputs": inputs})
                 affected = await self._affected(step, host)
+                asked = datetime.now(UTC)
                 result, backup = await self._run_action(job_id, kind, step, host_id, host)
                 outcome: Outcome = {
                     "ok": result.ok,
@@ -789,6 +829,8 @@ class JobEngine:
                     outcome["answer"] = result.answer
                 if backup:
                     outcome["backup"] = backup
+                if result.restarted and host:
+                    self._changed(job_id).restart(host, asked, affected)
                 if result.restarted and affected:
                     outcome["stopped"] = affected.lines()
             except TimeoutError:
@@ -845,6 +887,10 @@ class JobEngine:
             raise _NotPossible(refusal)
         patches = host is not None and spec.patches and not reads
         backup = await self._back_up(job_id, host, step.backup) if patches and host else ""
+        if not reads and host is not None:
+            self._changed(job_id).hosts.add(host.id)
+        elif not reads:
+            self._changed(job_id).plugins.add(step.plugin)
         with self._work(step.plugin):
             async with asyncio.timeout(spec.timeout_seconds):
                 result: Any = await plugin.run_action(spec.short_name, host, checked.settings)
@@ -880,6 +926,8 @@ class JobEngine:
             )
         )
         log.info("job.finished", job=job_id, kind=kind, status=status)
+        if changes := self._changes.pop(job_id, None):
+            self.on_changed(title, changes)
 
     async def _publish(self, event_type: str, job_id: str, kind: str, **data: Any) -> None:
         """How a job goes on, for live updates. No one is notified of these."""
