@@ -115,6 +115,8 @@ Several people work on Majakka at once.
 - New plugins and features go on a feature branch (`feat/<name>`) with a pull request.
 - Before every commit, run `ruff check . && ruff format --check . && mypy`, and the tests you
   touched. CI runs all of them, and pytest, on every push and pull request.
+- After a change to the dependencies in `pyproject.toml`, run `uv lock` and commit `uv.lock`: CI and
+  the image install exactly what it has, and fail if it does not fit.
 - Before merging, check that `gh pr checks` is green, and fetch main: if someone else has
   merged, take the next free `__version__`, and keep their CHANGELOG section below yours.
 - `.github/CODEOWNERS` lists the files that steer CI, the hooks and every contributor's Claude
