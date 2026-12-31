@@ -31,8 +31,6 @@ SOON = timedelta(days=30)  # to replace one by hand
 MAX_FILE = 200_000  # bytes, of an upload
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._-]{0,59}", re.ASCII)
 _DNS_NAME = re.compile(r"(\*\.)?[a-z0-9_-]+(\.[a-z0-9_-]+)+", re.ASCII | re.IGNORECASE)
-# Up to the next beginning at most: with many of those and no end, .*? alone takes seconds.
-_PEM = re.compile(rb"-----BEGIN ([A-Z0-9 ]+)-----(?:(?!-----BEGIN ).)*?-----END \1-----", re.S)
 
 # Who gets the next one. "acme": Nginx UI, from Let's Encrypt or another authority like it.
 Kind = Literal["acme", "own", "self", "synced"]
@@ -193,6 +191,19 @@ class Pair:
     signed: bool = True  # with the certificate of who signed it, or by itself
 
 
+def _blocks(data: bytes) -> list[tuple[bytes, bytes]]:
+    """The PEM blocks in a file, each with its label. Not a pattern: one that looks for the end of
+    each beginning takes seconds if there are many without an end."""
+    found = []
+    for part in data.split(b"-----BEGIN ")[1:]:
+        label, _, rest = part.partition(b"-----")
+        end = b"-----END " + label + b"-----"
+        body, ended, _ = rest.partition(end)
+        if ended:
+            found.append((label, b"-----BEGIN " + label + b"-----" + body + end))
+    return found
+
+
 def read_upload(files: list[bytes], password: str = "") -> Pair:
     """The certificate and key in these files, in any order: PEM, DER or PKCS #12 (.pfx). Raises
     ValueError, which never repeats what is in them."""
@@ -202,18 +213,17 @@ def read_upload(files: list[bytes], password: str = "") -> Pair:
     if any(len(data) > MAX_FILE for data in files):
         raise ValueError("One of the files is too large for a certificate.")
     for data in files:
-        blocks = list(_PEM.finditer(data))
+        blocks = _blocks(data)
         if not blocks:
             _binary(data, secret, found, keys)
-        for block in blocks:
-            label = block[1]
+        for label, block in blocks:
             if label in (b"CERTIFICATE", b"TRUSTED CERTIFICATE", b"X509 CERTIFICATE"):
                 try:
-                    found.append(x509.load_pem_x509_certificate(block[0]))
+                    found.append(x509.load_pem_x509_certificate(block))
                 except ValueError as exc:
                     raise ValueError("One of the certificates cannot be read.") from exc
             elif label.endswith(b"PRIVATE KEY"):
-                keys.append(_key(block[0], secret))
+                keys.append(_key(block, secret))
     if not found:
         raise ValueError("There is no certificate in these files. Choose it together with its key.")
     if not keys:
