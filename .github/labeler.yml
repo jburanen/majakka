@@ -1,0 +1,62 @@
+# The labels that .github/workflows/labels.yml puts on pull requests, by the folders they change.
+# Every bundled plugin has one, named like its folder. A test checks that none is missing.
+
+"plugin:apt":
+  - changed-files:
+      - any-glob-to-any-file: src/majakka/plugins/apt/**
+
+"plugin:docker":
+  - changed-files:
+      - any-glob-to-any-file: src/majakka/plugins/docker/**
+
+"plugin:msft_dhcp":
+  - changed-files:
+      - any-glob-to-any-file: src/majakka/plugins/msft_dhcp/**
+
+"plugin:msft_dns":
+  - changed-files:
+      - any-glob-to-any-file: src/majakka/plugins/msft_dns/**
+
+"plugin:msft_wu":
+  - changed-files:
+      - any-glob-to-any-file: src/majakka/plugins/msft_wu/**
+
+"plugin:namecheap":
+  - changed-files:
+      - any-glob-to-any-file: src/majakka/plugins/namecheap/**
+
+"plugin:nginx":
+  - changed-files:
+      - any-glob-to-any-file: src/majakka/plugins/nginx/**
+
+"plugin:nginx_ui":
+  - changed-files:
+      - any-glob-to-any-file: src/majakka/plugins/nginx_ui/**
+
+"plugin:npm":
+  - changed-files:
+      - any-glob-to-any-file: src/majakka/plugins/npm/**
+
+"plugin:ntfy":
+  - changed-files:
+      - any-glob-to-any-file: src/majakka/plugins/ntfy/**
+
+"plugin:oxidized":
+  - changed-files:
+      - any-glob-to-any-file: src/majakka/plugins/oxidized/**
+
+"plugin:proxmox":
+  - changed-files:
+      - any-glob-to-any-file: src/majakka/plugins/proxmox/**
+
+"plugin:restic":
+  - changed-files:
+      - any-glob-to-any-file: src/majakka/plugins/restic/**
+
+"plugin:smtp":
+  - changed-files:
+      - any-glob-to-any-file: src/majakka/plugins/smtp/**
+
+"plugin:static_inventory":
+  - changed-files:
+      - any-glob-to-any-file: src/majakka/plugins/static_inventory/**
