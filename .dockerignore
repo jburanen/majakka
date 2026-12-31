@@ -26,6 +26,11 @@ secrets
 **/secrets
 *.pem
 *.key
+*.p12
+*.pfx
+*.ppk
+*.kdbx
+*.token
 *.local
 *.local.*
 .git-blocklist

@@ -1,12 +1,14 @@
 """SAML end to end: a signed assertion is accepted, a tampered one is not.
 
 Needs python3-saml and the native xmlsec library, so it runs in the Docker
-image (``scripts/deploy-dev.sh build``) and is skipped elsewhere.
+image (``scripts/deploy-dev.sh build``, and CI) and is skipped elsewhere. With
+``MAJAKKA_TEST_SAML`` set it is never skipped.
 """
 
 from __future__ import annotations
 
 import base64
+import os
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
@@ -14,7 +16,8 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 from fastapi.testclient import TestClient
 
-pytest.importorskip("onelogin.saml2.auth")
+if not os.environ.get("MAJAKKA_TEST_SAML"):
+    pytest.importorskip("onelogin.saml2.auth")
 
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization

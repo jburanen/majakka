@@ -20,10 +20,22 @@
 
 # Build, dependencies and deployment
 /pyproject.toml                     @jburanen
+/uv.lock                            @jburanen
 /Dockerfile                         @jburanen
 /deploy/                            @jburanen
 /scripts/deploy-dev.sh              @jburanen
+/scripts/factory-reset.sh           @jburanen
 
 # Public plugin API and authentication
 /src/majakka/core/plugins/          @jburanen
 /src/majakka/core/auth/             @jburanen
+
+# Secrets, connections to hosts, code from outside, and what protects the web UI and API
+/src/majakka/core/secrets.py                @jburanen
+/src/majakka/core/inventory.py              @jburanen
+/src/majakka/core/transport/                @jburanen
+/src/majakka/core/plugin_import.py          @jburanen
+/src/majakka/core/plugin_package.py         @jburanen
+/src/majakka/web/security.py                @jburanen
+/src/majakka/web/request_checks.py          @jburanen
+/src/majakka/web/auth_routes.py             @jburanen

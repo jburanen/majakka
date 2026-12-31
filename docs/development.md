@@ -26,7 +26,17 @@ first to notice.
 - **With Claude Code**: the hooks in `.claude/settings.json` run ruff on each Python file
   Claude edits, and tell Claude at the start of a session if the pre-commit hooks, ruff or the
   blocklist are missing. They use the `.venv` of the project if there is one.
-- **In CI**, on every push and pull request: gitleaks, ruff, mypy, pytest and a Docker build.
+- **In CI**, on every push and pull request: gitleaks, the check for files that must stay private,
+  ruff, mypy, pytest, a Docker build, and the SAML tests in that image.
+
+### Dependencies
+
+`uv.lock` has the exact version and hash of every Python package. CI and the Docker image install
+those. After a change to the dependencies in `pyproject.toml`, run `uv lock`
+([uv](https://docs.astral.sh/uv/), `pip install uv`) and commit both files. `uv lock --upgrade`
+takes the newest versions. Dependabot opens pull requests for new versions, and for the digests of
+the images in the `Dockerfile` and the actions in CI. What compiles lxml and xmlsec in the image,
+such as setuptools and the Debian packages, is not locked.
 
 ruff is pinned to one version in `pyproject.toml` and `.pre-commit-config.yaml`, so that all
 of these agree. A test fails if the two differ: update both together.

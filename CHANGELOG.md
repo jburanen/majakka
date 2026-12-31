@@ -10,6 +10,12 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.4.32] - 2026-12-30
+
+### Security
+
+- **[core]** The Docker image is built from fixed versions: base images by digest, and Python packages by hash, from `uv.lock`.
+
 ## [0.4.31] - 2026-12-30
 
 ### Security

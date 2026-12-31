@@ -86,7 +86,7 @@ case "$ACTION" in
   build)
     sync_tree
     ssh "$DEV_SSH_HOST" "cd '$DEV_DEPLOY_DIR' && docker build -q --build-arg COMMIT='$(commit)' -t majakka:dev . \
-      && docker run --rm --user root -v \"\$PWD/tests\":/src/tests:ro --entrypoint sh majakka:dev \
+      && docker run --rm --user root -e MAJAKKA_TEST_SAML=1 -v \"\$PWD/tests\":/src/tests:ro --entrypoint sh majakka:dev \
         -c 'pip install -q --root-user-action=ignore pytest pytest-asyncio \
           && cp -r /src/tests /tmp/tests && cd /tmp && python -m pytest -q -p no:cacheprovider tests/test_saml.py'"
     ;;

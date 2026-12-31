@@ -35,7 +35,8 @@ commits for secrets or private names before CI does.
    API, so we can agree on core vs plugin before you write it.
 2. Work on a branch: `feat/<name>`, `fix/<name>` or `docs/<name>`.
 3. Before each commit run `ruff check . && ruff format --check . && mypy` and the tests you
-   touched. CI also runs gitleaks, the full test suite and a Docker build.
+   touched. CI also runs gitleaks, the full test suite and a Docker build. After a change to the
+   dependencies in `pyproject.toml`, run `uv lock` and commit `uv.lock` too.
 4. A functional change raises the third number of `__version__` in
    `src/majakka/__init__.py` and gets a [CHANGELOG.md](CHANGELOG.md) entry tagged `[core]`
    or `[modular:<id>]`. A changed plugin raises its manifest version and updates its
@@ -48,8 +49,8 @@ keep their CHANGELOG section below yours.
 
 ## Test on your dev host
 
-CI runs lint, types and the test suite on every push. Use your own dev host for what CI
-cannot cover: the SAML tests in the built image, real apt and a running stack.
+CI runs lint, types, the test suite and the SAML tests in the built image on every push. Use
+your own dev host for what CI cannot cover: real apt and a running stack.
 `scripts/deploy-dev.sh` does this. Your dev host's name and address go only in
 `~/.ssh/config` and the untracked `deploy/dev-host.env`, never in a tracked file.
 
@@ -73,7 +74,7 @@ The settings that a plugin has for one host go in the **Host details** drawer, a
 ## Files that need the maintainer's review
 
 [.github/CODEOWNERS](.github/CODEOWNERS) lists them: the Claude Code settings and hooks,
-the leak guards, CI, build files, the plugin API and authentication. Changes there are
+the leak guards, CI, build files, the plugin API, authentication, and the code for secrets and connections. Changes there are
 welcome, but they are reviewed with extra care, because they affect every contributor.
 
 ## Security issues
