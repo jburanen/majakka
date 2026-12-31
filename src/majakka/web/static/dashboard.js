@@ -1176,6 +1176,7 @@
       start: () => wait(panel, button),
       stop: () => stopWaiting(panel),
       left: leftTheApp,
+      ...look,
     });
     if (!result) return;
     if (result.ok && result.href) {

@@ -61,7 +61,7 @@ def kept_back(output: str) -> list[str]:
     return sorted(found[1].split()) if found else []
 
 
-def _reason(stdout: str, stderr: str) -> str:
+def reason(stdout: str, stderr: str) -> str:
     errors = [x.strip() for x in stderr.splitlines() if x.startswith("E:")]
     return (
         "\n".join(errors)[:2000] or stderr.strip()[-500:] or stdout.strip()[-500:] or "apt failed."
@@ -105,7 +105,7 @@ class Previews:
             preview.step, preview.problem = "failed", str(exc)[:500] or type(exc).__name__
             return
         if not ok:
-            preview.step, preview.problem = "failed", _reason(stdout, stderr)
+            preview.step, preview.problem = "failed", reason(stdout, stderr)
             return
         preview.changes = parse_plan(stdout)
         preview.removed = removals(stdout)

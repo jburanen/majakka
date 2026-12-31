@@ -386,6 +386,8 @@ ButtonIcon = Literal[
     "bug",
     "check",  # since plugin API 8.9, as "undo"
     "delete",
+    "delete_linked",  # with what needs it (since plugin API 9.11, as "delete_settings")
+    "delete_settings",  # with its settings
     "disc",
     "download",
     "github",  # the logo (since plugin API 9.2)
@@ -499,6 +501,9 @@ class Table(_Strict):
     # ``primary`` and has an icon with its label is at the right end of the row.
     # Read-only users see that time, but not the button.
     tools: list[Button] = Field(default_factory=list)
+    # A tool with the icon "refresh" goes beside the title of the panel, with how long ago that was.
+    # True: it stays with the other tools, and says that in its tooltip (since plugin API 9.11).
+    refresh_in_tools: bool = False
     # A short hint after the search box and the tools, such as how long the rows are kept.
     note: str = Field(default="", max_length=200)
     # A star at the start of each row, which users click to mark it as a favorite. Each user's

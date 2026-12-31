@@ -592,8 +592,8 @@
     });
 
   // Sends an action of a plugin, and asks what it asks first (ActionResult.ask). ``form`` has the
-  // csrf token and files. Returns the answer, or null if the user does not go on, or is signed out.
-  const sendAction = async (address, form, params, { start, stop, left }) => {
+  // csrf token and files. ``danger``: as for ask(). Returns the answer, or null if the user does not go on, or is signed out.
+  const sendAction = async (address, form, params, { start, stop, left, danger = false }) => {
     for (;;) {
       form.set("params", JSON.stringify(params));
       start();
@@ -613,7 +613,7 @@
       const between = changes.length ? [changesTable(result.ask)] : [];
       if (note) between.push(html("p", "help", note));
       const boxes = options.map((o) => ({ name: o.name, label: o.label, help: o.help, checked: o.default === true }));
-      const answer = await ask(text, boxes, between);
+      const answer = await ask(text, boxes, between, { danger });
       if (answer === null) return null;
       for (const [name, checked] of Object.entries(answer)) params[name] = String(checked);
       params.confirmed = "true";

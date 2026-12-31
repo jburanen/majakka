@@ -147,6 +147,11 @@ def _keys(html: str) -> list[str]:
     return re.findall(r'data-key="([^"]+)"', html)
 
 
+def _names(html: str) -> list[str]:
+    """The packages in the table of a host."""
+    return re.findall(r'title="Remove (\S+)"', html)
+
+
 def _ring(html: str) -> dict[str, int]:
     match = re.search(r'data-chart="([^"]+)"', html)
     assert match
@@ -317,7 +322,11 @@ def test_check_fills_every_panel(client: TestClient, host: FakeHost) -> None:
     assert '<a href="/plugins/apt/hosts/t1">t1.example.lan</a>' in page
     page = _panel(client, "host", host="t1")
     # Not the one that was removed. The one of another architecture has it in its name.
-    assert _keys(page) == ["openssl", "curl", "libc6", "libc6:i386", "libcurl4"]
+    assert _names(page) == ["openssl", "curl", "libc6", "libc6:i386", "libcurl4"]
+    tools = page.split('class="table-tools"')[1].split("table-wrap")[0]
+    order = [tools.index(x) for x in ('type="search"', 'data-action="check"', 'data-filter="kind"')]
+    assert order == sorted(order) and "data-title-tool" not in page and "data-key" not in page
+    assert re.search(r'<table [^>]*class="hide-3"', page)  # Type, until someone turns it on
     assert "&lt;b&gt;URLs" in page and "<b>URLs" not in page
     assert 'title="Upgrade openssl to 3.0.13-2"' in page and page.count('data-action="apply"') == 2
     assert "</svg>3.0.13-2</span></td>" in page  # the new version, below the installed one
@@ -345,7 +354,7 @@ def test_filter_and_search_the_packages_of_a_host(
 ) -> None:
     _read(client)
     assert host.changes == []  # needs no root
-    assert _keys(_panel(client, "host", host="t1", **view)) == expected
+    assert _names(_panel(client, "host", host="t1", **view)) == expected
 
 
 def test_packages_are_still_known_after_a_restart(client: TestClient, host: FakeHost) -> None:
@@ -442,7 +451,8 @@ def test_page_of_a_host(client: TestClient, host: FakeHost) -> None:
     assert offered == ["types", "sizes", "hosts", "systems", "pending"]
     page = client.get("/plugins/apt/hosts/t1").text
     shown = page.split('id="dashboard"')[1]
-    assert re.findall(r'data-panel="([^"]+)"', shown) == ["apt/host"]
+    panels = ["apt/host_types", "apt/host_fixable", "apt/host"]
+    assert re.findall(r'data-panel="([^"]+)"', shown) == panels
     assert (
         '<a href="/plugins/apt">Apt Packages</a>' in page
         and 'Host <span class="name">t1.example.lan</span>' in page
@@ -704,27 +714,60 @@ PLAN = CommandResult(0, "Remv openssl [3]\nRemv curl [8]\n" + DONE, "")
 
 def test_remove_stops_if_others_need_it(client: TestClient, host: FakeHost) -> None:
     host.answers["--simulate remove"] = PLAN
-    result = _job(client, "host", "remove", host="t1", selected="openssl")
-    assert not result["ok"] and "would go too: curl" in result["message"]
+    body = _press(client, "host", "remove", host="t1", packages="openssl").json()
+    assert not body["ok"] and "would go too: curl" in body["toast"]["message"]
     assert host.changes == ["--simulate remove -- openssl"]
-    result = _job(client, "host", "remove", host="t1", selected="openssl", dependents="true")
+    # The job checks it again: the host may have changed since the question.
+    sure = {"host": "t1", "packages": "openssl", "confirmed": "true"}
+    result = _job(client, "host", "remove", **sure)
+    assert not result["ok"] and "would go too: curl" in result["message"]
+    assert not any(c.startswith("remove") for c in host.changes)
+    result = _job(client, "host", "remove", **sure, dependents="true")
     assert result["ok"] and host.changes[-1] == "remove -- openssl"
 
 
+@pytest.mark.parametrize("how", [{}, {"purge": "true"}, {"dependents": "true"}])
+def test_every_removal_is_simulated_before_it_asks(
+    client: TestClient, host: FakeHost, how: dict[str, str]
+) -> None:
+    _read(client)
+    verb = "purge" if "purge" in how else "remove"
+    others = "Remv curl [8]\nInst wget (1.2 Debian)\n" if "dependents" in how else ""
+    host.answers[f"--simulate {verb}"] = CommandResult(0, f"Remv openssl [3]\n{others}{DONE}", "")
+    params = {"host": "t1", "packages": "openssl", **how}
+    ask = _press(client, "host", "remove", **params).json()["ask"]
+    assert host.changes == [f"--simulate {verb} -- openssl"]  # and nothing else yet
+    found = [(c["name"], c["after"]) for c in ask["changes"]]
+    also = [("curl", "removed"), ("wget", "1.2")] if others else []
+    assert found == [("openssl", "removed"), *also]
+    assert ("with its settings" in ask["text"]) is ("purge" in how)
+    assert ("1 package that would go too" in ask["text"]) is bool(others)
+    assert ("No other package" in ask["note"]) is (not others)
+    assert _job(client, "host", "remove", **params, confirmed="true")["ok"]
+    assert host.changes[-1] == f"{verb} -- openssl"
+
+
 def test_simulated_removal_names_the_others(client: TestClient, host: FakeHost) -> None:
+    """In workflows."""
     host.answers["--simulate purge"] = PLAN
-    params = {"host": "t1", "selected": "openssl", "purge": "true", "dry_run": "true"}
-    result = _job(client, "host", "remove", **params)
-    assert result["ok"] and "would go: curl" in result["message"]
+    plugin = _plugin(client)
+    (t1,) = plugin.ctx.hosts()
+    inputs = {"packages": "openssl", "purge": True, "dry_run": True}
+    result = client.portal.call(plugin.run_action, "remove", t1, inputs)  # type: ignore[union-attr]
+    assert result.ok and "would go: curl" in result.message
     assert host.changes == ["--simulate purge -- openssl"]
 
 
 def test_removal_refusals(client: TestClient, host: FakeHost) -> None:
     assert not _press(client, "host", "remove", host="", selected="curl").json()["ok"]
-    result = _job(client, "host", "remove", host="t1", selected="nginx")
+    body = _press(client, "host", "remove", host="t1", packages="nginx").json()
+    assert not body["ok"] and "Not installed: nginx" in body["toast"]["message"]
+    result = _job(client, "host", "remove", host="t1", packages="nginx", confirmed="true")
     assert not result["ok"] and "Not installed: nginx" in result["message"]
     host.answers["--simulate remove"] = CommandResult(100, "", "E: Essential packages")
-    result = _job(client, "host", "remove", host="t1", selected="libc6")
+    body = _press(client, "host", "remove", host="t1", packages="libc6").json()
+    assert not body["ok"] and "Essential" in body["toast"]["message"]
+    result = _job(client, "host", "remove", host="t1", packages="libc6", confirmed="true")
     assert not result["ok"] and "Essential" in result["output"]
     assert not any(c.startswith("remove") for c in host.changes)
 
@@ -840,6 +883,26 @@ def _settle(client: TestClient) -> None:
             await found._scoring
 
     client.portal.call(wait)  # type: ignore[union-attr]
+
+
+def test_rings_of_a_host_filter_its_packages(client: TestClient, looked: FakeHost) -> None:
+    for panel in ("host_types", "host_fixable"):
+        assert "Nothing read yet" in _panel(client, panel, host="t1")
+    _read(client)
+    _settle(client)
+    sizes = _ring(_panel(client, "host_types", host="t1"))
+    assert sum(sizes.values()) == 2
+    # Each CVE once, by its own score, and not each update by its worst.
+    fixes = _ring(_panel(client, "host_fixable", host="t1"))
+    assert fixes == {"critical": 1, "high": 1, "medium": 0, "low": 0, "unknown": 0}
+
+    def shown(**view: str) -> list[str]:
+        return _names(_panel(client, "host", host="t1", **view))
+
+    assert shown(fixes="critical") == shown(fixes="high") == ["openssl"]
+    assert shown(fixes="low") == [] and len(shown(fixes="nonsense")) == 5
+    assert {len(shown(size=k)) for k, n in sizes.items() if n} == {n for n in sizes.values() if n}
+    assert shown(fixes="high", kind="unneeded") == []
 
 
 def test_cves_of_updates(client: TestClient, looked: FakeHost) -> None:

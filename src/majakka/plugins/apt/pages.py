@@ -16,19 +16,20 @@ from majakka.core.plugins import (
     ChartColor,
     DataPoint,
     FieldType,
-    Filters,
     Form,
     InputField,
     Link,
     Links,
     PanelContent,
     Pick,
+    Question,
     Series,
     Table,
     Text,
     chosen_keys,
     utc_text,
 )
+from majakka.core.plugins import Change as Changed
 
 from .cves import Cves
 from .install import Change, Group, Installation
@@ -204,6 +205,56 @@ def ring(known: Known, by: str, cves: Cves | None) -> PanelContent:
     return PanelContent(blocks=[chart])
 
 
+def _fixed(u: PendingUpdate, cves: Cves) -> dict[str, str]:
+    """The CVEs that an update resolves, each with its own one of SEVERITIES."""
+    found = {}
+    for cve in cves.of(u) or []:
+        known = cves.score(cve)
+        score = known.score if known else None
+        found[cve] = "unknown" if score is None else _word(score)
+    return found
+
+
+def fixable(state: HostState | None, cves: Cves | None) -> PanelContent:
+    """The CVEs that the pending updates of one host resolve, each once, by severity."""
+    if cves is None:
+        return PanelContent(blocks=[Text(text="Looking up CVEs is off in the plugin settings.")])
+    if state is None:
+        return PanelContent(blocks=[Text(text="Nothing read yet.")])
+    found: dict[str, str] = {}
+    for u in state.updates:
+        found |= _fixed(u, cves)
+    if not found:
+        return PanelContent(blocks=[Text(text="No known CVEs that an update fixes.")])
+    counts = Counter(found.values())
+    chart = Chart(
+        kind="ring",
+        title="",
+        unit="CVEs",
+        labels=list(SEVERITIES.values()),
+        keys=list(SEVERITIES),
+        filter=FIXES,
+        series=[Series(name="CVEs", values=[counts[k] for k in SEVERITIES])],
+        colors=list(SEVERITY_COLORS.values()),
+    )
+    return PanelContent(blocks=[chart])
+
+
+def _ring_choice(state: HostState, view: dict[str, str], cves: Cves | None) -> set[str] | None:
+    """The packages with an update that fits what is chosen in the rings of a host, or None if
+    nothing is."""
+    sizes = chosen_keys(view.get("size", ""), SIZES)
+    fixes = chosen_keys(view.get(FIXES, ""), SEVERITIES) if cves else None
+    if sizes is None and fixes is None:
+        return None
+    return {
+        u.package
+        for u in state.updates
+        if (sizes is None or size(u) in sizes)
+        and (fixes is None or (cves and fixes & set(_fixed(u, cves).values())))
+    }
+
+
 # The CVE columns of the hosts: a severity each. A click puts "<severity> <host id>" in view[CVES],
 # and filters the updates by it.
 CVES = "cves"
@@ -215,6 +266,7 @@ LEVEL_SEVERITIES = {
     "lower": {"medium", "low", "unknown"},
 }
 NOT_CHOSEN = "none"
+FIXES = "fixes"  # what the ring of fixable CVEs of one host puts in the view
 
 
 def _cve_choice(view: dict[str, str]) -> tuple[str, str] | None:
@@ -553,9 +605,15 @@ def _all_hosts_buttons(read: list[tuple[Host, HostState]], label: dict[str, str]
 
 # ------------------------------------------------------------------ one host
 def packages(
-    host: Host, state: HostState | None, kind: str, working: list[Text], cves: Cves | None
+    host: Host,
+    state: HostState | None,
+    view: dict[str, str],
+    working: list[Text],
+    cves: Cves | None,
 ) -> PanelContent:
-    """Every package on a host, those with updates first."""
+    """Every package on a host, those with updates first. Or those with an update that fits what
+    was chosen in the rings."""
+    kind = view.get("kind", "")
     kind = kind if kind in KINDS else "all"
     check = Button(
         action="check",
@@ -571,12 +629,16 @@ def packages(
     updates = {u.package: u for u in state.updates}
     security = {u.package for u in state.security}
     unneeded = set(state.unneeded)
+    chosen = _ring_choice(state, view, cves)
     shown = [
         p
         for p in state.packages
-        if kind in ("all", "auto" if p.auto else "manual")
-        or (kind == "updates" and p.name in updates)
-        or (kind == "unneeded" and p.name in unneeded)
+        if (chosen is None or p.name in chosen)
+        and (
+            kind in ("all", "auto" if p.auto else "manual")
+            or (kind == "updates" and p.name in updates)
+            or (kind == "unneeded" and p.name in unneeded)
+        )
     ]
     shown.sort(key=lambda p: (p.name not in security, p.name not in updates, p.name))
     rows: list[list[Cell | Links | Button | str | float | None]] = []
@@ -592,29 +654,32 @@ def packages(
                 _megabytes(p.size),
                 p.summary,
                 _upgrade(host, u) if u else Cell(text=""),
+                *_remove_buttons(host, p.name),
             ]
         )
     table = Table(
         columns=[
             *("Package", "Version", "Type"),
             *(["CVEs"] if cves else []),
-            *("Reason", "Size", "Description", ""),
+            *("Reason", "Size", "Description", "", "", "", ""),
         ],
+        hidden=["Type"],
+        fixed=["Size"],
         lines=2,
-        keys=[p.name for p in shown],
         rows=rows,
         empty="No such packages.",
         search=True,
         page_size=PAGE,
-        select=_remove_buttons(host),
-    )
-    field = InputField(
-        name="kind", label="Show", type=FieldType.SELECT, choices=KINDS, default=kind
+        tools=[check],
+        refresh_in_tools=True,
+        filters=[
+            InputField(
+                name="kind", label="Show", type=FieldType.SELECT, choices=KINDS, default=kind
+            )
+        ],
     )
     read_at = Table(columns=["Last read"], rows=[[state.read_at]])
-    return PanelContent(
-        blocks=[Filters(fields=[field]), *working, Buttons(items=[check]), table, read_at]
-    )
+    return PanelContent(blocks=[*working, table, read_at])
 
 
 def _upgrade(host: Host, update: PendingUpdate) -> Button:
@@ -628,34 +693,56 @@ def _upgrade(host: Host, update: PendingUpdate) -> Button:
     )
 
 
-def _remove_buttons(host: Host) -> list[Button]:
-    here = {"host": host.id}
-    safe = "If other packages need them, nothing is removed."
+def _remove_buttons(host: Host, package: str) -> list[Button]:
+    """Three ways to remove one package. Each is simulated first, and then asks: see removal()."""
+    here = {"host": host.id, "packages": package}
     return [
-        Button(action="remove", label="Simulate removal", params={**here, "dry_run": "true"}),
+        Button(action="remove", label=f"Remove {package}", icon="delete", params=here, danger=True),
         Button(
             action="remove",
-            label="Remove",
-            params=here,
-            confirm=f"Remove these packages from {host.name}? {safe}",
-            danger=True,
-        ),
-        Button(
-            action="remove",
-            label="Remove with settings",
+            label=f"Remove {package} with its settings",
+            icon="delete_settings",
             params={**here, "purge": "true"},
-            confirm=f"Remove these packages and their configuration files from {host.name}? {safe}",
             danger=True,
         ),
         Button(
             action="remove",
-            label="Remove with dependents",
+            label=f"Remove {package} with its dependents",
+            icon="delete_linked",
             params={**here, "dependents": "true"},
-            confirm=f"Remove these packages from {host.name}, AND every package that needs them? "
-            "Simulate the removal first to see which.",
             danger=True,
         ),
     ]
+
+
+def removal(
+    host: Host,
+    state: HostState | None,
+    names: list[str],
+    others: list[str],
+    changes: Sequence[Change],
+    purge: bool,
+) -> Question:
+    """What a simulation says that removing ``names`` does: ``others`` go too, and ``changes`` are
+    installed or upgraded in their place."""
+    versions = state.versions() if state else {}
+    what = names[0] if len(names) == 1 else _count(len(names), "package")
+    text = f"Remove {what}" + (" with its settings" if purge else "")
+    if others:
+        text += f", and {_count(len(others), 'package')} that would go too,"
+    rows = [Changed(name=n, before=versions.get(n) or "installed", after="removed") for n in names]
+    rows += [
+        Changed(name=n, detail="Goes too", before=versions.get(n) or "installed", after="removed")
+        for n in others
+    ]
+    rows += [Changed(name=c.name, before=c.old or "not installed", after=c.new) for c in changes]
+    note = "Simulated on the host just now. Nothing has changed yet."
+    return Question(
+        text=f"{text} from {host.name}?",
+        columns=("Package", "Version"),
+        changes=rows,
+        note=note if others else f"No other package would be removed. {note}",
+    )
 
 
 # ------------------------------------------------------------------ installing

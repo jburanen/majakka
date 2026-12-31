@@ -8,6 +8,7 @@
   "capabilities": [
     "networking"
   ],
+  "api_version": "9.10",
   "author": "Your name",
   "homepage": "https://github.com/jburanen/majakka",
   "source_url": "https://github.com/jburanen/majakka/tree/main/examples/plugin-template",
@@ -44,6 +45,5 @@
       ]
     }
   ],
-  "sidebar": true,
-  "api_version": "9.10"
+  "sidebar": true
 }

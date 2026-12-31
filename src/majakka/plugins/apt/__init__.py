@@ -38,7 +38,7 @@ from majakka.core.plugins import (
 
 from . import pages
 from .cves import PREFIX, Cves
-from .install import Installation, Installer
+from .install import Installation, Installer, parse_plan
 from .state import (
     LOCALE,
     MAX_CHANGELOGS,
@@ -53,7 +53,7 @@ from .state import (
     summary,
 )
 from .upgrade import MODES as UPGRADES
-from .upgrade import Previews
+from .upgrade import Previews, reason
 
 # Waits for another apt that is busy. Keeps configuration files that were changed, as
 # nobody is there to answer dpkg's question.
@@ -63,6 +63,7 @@ _APT = (
 )
 _CHANGE_TIMEOUT = 3600
 _MAX_OUTPUT = 20_000
+_ASK_TIMEOUT = 25  # to simulate a removal while the user waits: core stops after 30
 MODES = {
     "full": "All, also if packages must be removed (full-upgrade)",
     "upgrade": "All that need no removals (upgrade)",
@@ -125,6 +126,7 @@ _TABLE_WIDTH = 10.5  # as wide as the four rings above
 # What the rings filter the tables by. Each panel: the id, and the name in its view.
 _RING_OF = {"types": "severity", "sizes": "size", "hosts": "on", "systems": "os"}
 RINGS = list(_RING_OF.values())
+HOST_RINGS = ["size", pages.FIXES]  # the same, on the page of a host
 TABLES = [*RINGS, pages.CVES]  # the tables follow the CVE columns of the hosts too
 
 
@@ -149,6 +151,22 @@ def _overview(id: str, title: str, description: str, **more: Any) -> PanelSpec:
     )
 
 
+def _host_ring(id: str, title: str, description: str) -> PanelSpec:
+    """On the page of a host. A click filters the packages there."""
+    return PanelSpec(
+        id=id,
+        title=title,
+        description=description,
+        min_width=260,
+        width=3,
+        height=2.5,
+        refresh_seconds=30,
+        shares=HOST_RINGS,
+        per_host=True,
+        kind="ring",
+    )
+
+
 def _tags(text: str) -> set[str]:
     return {t.strip().casefold() for t in text.split(",")} - {""}
 
@@ -159,14 +177,14 @@ class AptPlugin(Plugin):
         short_name="apt",
         long_name="Apt Packages",
         icon='<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9"/>',
-        version="0.3.34",
+        version="0.3.35",
         author="Majakka contributors",
         capabilities=[Capability.PATCHING],
         homepage="https://wiki.debian.org/Apt",
         source_url="https://github.com/jburanen/majakka/tree/main/src/majakka/plugins/apt",
         description="Find, install, update and remove packages with apt over SSH.",
         tier=PluginTier.CORE,
-        api_version="9.4",
+        api_version="9.11",
         uses_hosts=True,
         default_tag="apt",
         refresh=RefreshSpec(action="list"),  # no apt-get update: that is up to the user
@@ -335,6 +353,16 @@ class AptPlugin(Plugin):
                 *("preview", "apply", "cancel"),
                 page="upgrade",
             ),
+            _host_ring(
+                "host_types",
+                "Updates by Type",
+                "A ring of the pending updates of one host, by how much the version changes.",
+            ),
+            _host_ring(
+                "host_fixable",
+                "Fixable by Severity",
+                "A ring of the CVEs that the pending updates of one host resolve, by CVSS score.",
+            ),
             _panel(
                 "host",
                 "Packages",
@@ -342,6 +370,8 @@ class AptPlugin(Plugin):
                 14,
                 *("check", "apply", "remove"),
                 per_host=True,
+                shares=HOST_RINGS,
+                kind="table",
             ),
         ],
     )
@@ -447,9 +477,11 @@ class AptPlugin(Plugin):
             if address := found.get(u.package):
                 u.metadata["changelog"] = address
 
-    async def _simulate(self, host: Host, command: str) -> tuple[bool, str, str]:
-        """For a preview of an upgrade."""
-        async with self._connect(host, "simulating an upgrade") as t:
+    async def _simulate(
+        self, host: Host, command: str, doing: str = "simulating an upgrade"
+    ) -> tuple[bool, str, str]:
+        """For a preview of an upgrade, or the question before a removal."""
+        async with self._connect(host, doing) as t:
             res = await self._apt(t, command, dry_run=True)
         return res.ok, res.stdout, res.stderr
 
@@ -570,7 +602,7 @@ class AptPlugin(Plugin):
 
     async def _remove(self, host: Host, inputs: dict[str, Any]) -> ActionResult:
         names = package_names(inputs["packages"])
-        command = f"{'purge' if inputs.get('purge') else 'remove'} -- {quoted(names)}"
+        command = _removal(names, bool(inputs.get("purge")))
         async with self._connect(host, "removing packages") as t:
             installed = (await self._read(t, host)).versions()
             if missing := [n for n in names if n not in installed]:
@@ -592,6 +624,37 @@ class AptPlugin(Plugin):
                     output=_output(plan),
                 )
             return await self._change(t, host, command, dry_run=False)
+
+    async def _ask_removal(self, host: Host, inputs: dict[str, Any]) -> ActionResult:
+        """Simulates a removal on the page of a host, and asks whether to do what came out."""
+
+        def refuse(message: str) -> ActionResult:
+            return ActionResult(ok=False, message=message, changed=False)
+
+        if doing := self._working.get(host.id):
+            return refuse(f"{host.name} is busy ({doing}). Try again when that is done.")
+        names, purge = package_names(inputs["packages"]), bool(inputs.get("purge"))
+        try:
+            async with asyncio.timeout(_ASK_TIMEOUT):
+                ok, stdout, stderr = await self._simulate(
+                    host, _removal(names, purge), "simulating a removal"
+                )
+        except TimeoutError:
+            return refuse(f"{host.name} took too long to simulate this. Nothing was removed.")
+        if not ok:
+            return refuse(f"apt-get refuses to remove this: {reason(stdout, stderr)}")
+        gone = removals(stdout)
+        if missing := [n for n in names if n not in gone]:
+            return refuse(f"Not installed: {', '.join(missing)}. Check for updates to reload.")
+        others = [n for n in gone if n not in names]
+        if others and not inputs.get("dependents"):
+            return refuse(
+                "Nothing was removed, because these packages would go too: "
+                f"{', '.join(others)}. Remove with dependents if you want that."
+            )
+        plan = parse_plan(stdout)
+        question = pages.removal(host, self._state(host), names, others, plan, purge)
+        return ActionResult(message="", ask=question)
 
     async def _autoremove(self, host: Host, inputs: dict[str, Any]) -> ActionResult:
         command = f"{'--purge ' if inputs.get('purge') else ''}autoremove"
@@ -668,12 +731,16 @@ class AptPlugin(Plugin):
         cves = self._cves if self._with_cves() else None
         hosts = await self._hosts()
         names = pages.labels(hosts)
-        if panel_id == "host":
+        if panel_id in ("host", "host_types", "host_fixable"):
             host = next((h for h in hosts if h.id == view.get("host")), None)
             if host is None:
                 return pages.no_hosts()
-            kind = view.get("kind", "")
-            return pages.packages(host, self._state(host), kind, self._in_progress([host]), cves)
+            state = self._state(host)
+            if panel_id == "host_types":
+                return pages.ring([(host, state)], "size", cves)
+            if panel_id == "host_fixable":
+                return pages.fixable(state, cves)
+            return pages.packages(host, state, view, self._in_progress([host]), cves)
         tags = _tags(view.get("tags", ""))
         if tags:
             hosts = [h for h in hosts if tags & _tags(",".join(h.tags))]
@@ -724,6 +791,8 @@ class AptPlugin(Plugin):
         try:
             if "packages" in given and not package_names(given["packages"]):
                 raise ValueError("Choose at least one package.")  # and not all of them
+            if action == "remove" and given.get("confirmed") != "true":
+                return await self._ask_removal(hosts[0], inputs)
             job = await self.ctx.start_job(action, hosts, inputs)
         except ValueError as exc:
             return ActionResult(ok=False, message=str(exc))
@@ -862,6 +931,10 @@ def _inputs(spec: ActionSpec, given: dict[str, str]) -> dict[str, Any]:
         for f in spec.inputs
         if f.name in given
     }
+
+
+def _removal(names: list[str], purge: bool) -> str:
+    return f"{'purge' if purge else 'remove'} -- {quoted(names)}"
 
 
 def _output(result: Any) -> str:

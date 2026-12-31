@@ -10,6 +10,22 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.5.2] - 2026-12-31
+
+### Added
+
+- **[modular:apt]** Two rings on the page of a host, which filter its packages: Updates by Type, and Fixable by Severity, the CVEs that
+  its updates resolve.
+- **[core]** Plugin API 9.11: `Table.refresh_in_tools` keeps the refresh button with the other tools of a table, and buttons have two new
+  icons, `delete_settings` and `delete_linked`.
+
+### Changed
+
+- **[modular:apt]** On the page of a host, the buttons to remove a package are in its row, in place of selecting packages first. Every
+  removal is simulated before it asks, and the question lists all packages that would go. The button for only a simulation is gone.
+- **[modular:apt]** There, the search, the refresh button and the menu of what to show are on one line, and the column Type is hidden at first.
+- **[core]** The button to go on is red in every question of a red button, also in those that a plugin asks after it checked something.
+
 ## [0.5.1] - 2026-12-30
 
 ### Fixed

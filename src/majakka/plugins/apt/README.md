@@ -70,10 +70,22 @@ which downloads nothing, once for each new version of a package.
 ## The page of a host
 
 Click the name of a host to see every package on it, with the available version if there is an
-update. Those with updates are first. The button in the row of a package upgrades only that one, and
-never removes others. Select packages to remove them, or to simulate that first. You can also show
-only the packages with an update, those installed on request or as a dependency, and those that
-nothing needs any more.
+update. Those with updates are first. Next to the search box, a button checks for updates, and a menu shows
+only the packages with an update, those installed on request or as a dependency, or those that
+nothing needs any more. The column Type, which says whether an update is labeled as security, is hidden until you turn it on.
+
+Two rings above the packages filter them with a click, and clear that with another:
+
+- **Updates by Type** has the pending updates: major, minor, patch or other.
+- **Fixable by Severity** has the CVEs that those updates resolve, each one once, by its own CVSS score. A click shows the
+  packages with an update that resolves such a CVE.
+
+The buttons in the row of a package are about that one only:
+
+- **Upgrade**, if there is an update. It never removes other packages.
+- **Remove**, **Remove with settings** (also its configuration files, purge), and **Remove with dependents** (also every package that
+  needs it). Majakka always simulates it on the host first, then lists every package that would go, and asks. If other packages need
+  it, the first two remove nothing, and name those packages.
 
 ## Installing packages
 
