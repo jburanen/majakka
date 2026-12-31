@@ -10,7 +10,7 @@ python3.12 -m venv .venv
 pip install -e ".[dev]"
 pre-commit install
 cp .git-blocklist.example .git-blocklist   # list your real private strings
-pytest -q
+pytest -q -n 8                  # on 8 processor cores at once; without -n, one test at a time
 ```
 
 `pre-commit install` is needed once in every clone: git does not install hooks by itself.
