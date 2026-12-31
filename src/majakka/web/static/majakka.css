@@ -188,13 +188,19 @@ h3 { font-size: 1rem; }
 .about-version { display: flex; align-items: baseline; gap: .5rem; margin: .5rem 0 .25rem; }
 .about-version .about { align-items: baseline; margin: 0; }
 .about-version .about .icon { align-self: center; }
-.about-version .commit { color: var(--muted); font: inherit; font-size: .8rem; text-decoration: none; }
-.about-version .commit:hover { color: var(--fg); text-decoration: underline; }
+/* The build number is right below the version, both about as tall as the icon beside them. */
+.about-version:has(.commit) { display: grid; grid-template-columns: auto 1fr; align-items: center; }
+.about-version:has(.commit) .about { grid-area: 1 / 1; }
+.about-version:has(.commit) .about .label { margin-bottom: .75rem; line-height: .85rem; }
+.about-version .commit { display: grid; grid-area: 1 / 1; place-self: end start; margin: 0 0 0 2.6rem; padding: 0;
+  border: 0; background: none; color: var(--muted); font: inherit; font-size: .7rem; line-height: .75rem; }
+.about-version .commit > span { grid-area: 1 / 1; text-align: left; }
+.about-version .commit:hover { background: none; color: var(--fg); text-decoration: underline; }
+.about-version .commit.copied { color: var(--ok); text-decoration: none; }
+.commit:not(.copied) .done, .commit.copied > :not(.done) { visibility: hidden; }
+.about-version .site { width: fit-content; color: var(--muted); font-size: .8rem; text-decoration: none; }
+.about-version .site:hover { color: var(--fg); text-decoration: underline; }
 .about:hover .label { text-decoration: underline; }
-.about-version .copy { align-self: center; margin: 0 0 0 -.25rem; padding: .2rem; }
-.copy .icon { width: .95rem; height: .95rem; }
-.copy .icon + .icon, .copy.copied .icon { display: none; }
-.copy.copied .icon + .icon { display: inline; color: var(--ok); }
 .sidebar :focus-visible { outline-offset: -2px; }
 .sidebar-foot { padding: .5rem; border-top: 1px solid var(--line); }
 .who { display: flex; align-items: center; gap: .3rem; white-space: nowrap; }

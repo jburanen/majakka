@@ -347,9 +347,12 @@ def test_the_full_build_number_can_be_copied(
     for dirty, copied in ((False, "a" * 40), (True, "a" * 40 + "-dirty")):
         monkeypatch.setitem(templates.env.globals, "commit", Commit("a" * 40, dirty))
         page = client.get("/").text
-        assert f'data-copy="{copied}"' in page and f">{'a' * 7}{'+' if dirty else ''}</a>" in page
+        assert (
+            f'data-copy="{copied}"' in page and f">{'a' * 7}{'+' if dirty else ''}</span>" in page
+        )
     monkeypatch.setitem(templates.env.globals, "commit", None)
-    assert "data-copy" not in client.get("/").text
+    page = client.get("/").text  # as in a released image
+    assert "data-copy" not in page and 'href="https://majakka.dev"' in page
 
 
 def _add_jobs(client: TestClient) -> None:

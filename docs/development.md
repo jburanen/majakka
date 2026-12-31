@@ -60,8 +60,10 @@ cp env.example .env                                       # then set MAJAKKA_IMA
 mkdir -p secrets
 openssl rand -base64 48 > secrets/majakka_secret_key
 chmod 600 secrets/* && sudo chown 10001 secrets/*
-docker compose up -d --build
+docker compose build --build-arg COMMIT="$(git rev-parse HEAD)" && docker compose up -d
 ```
+
+`COMMIT` is the build number that the sidebar shows below the version, and that a click copies. Released images have none.
 
 Set `MAJAKKA_BASE_URL` in `.env` too, as in the [quick start](../README.md#quick-start-docker-compose). The first build takes
 some minutes, because it compiles lxml and xmlsec.

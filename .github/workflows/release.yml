@@ -35,9 +35,9 @@ jobs:
           context: .
           push: false
           load: true
+          # No COMMIT: the sidebar of a release shows the version, not a build number.
           build-args: |
             VERSION=${{ github.ref_name }}
-            COMMIT=${{ github.sha }}
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
