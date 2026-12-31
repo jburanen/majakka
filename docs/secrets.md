@@ -43,7 +43,11 @@ and never stored in the database. Local-user passwords are stored only as
 Argon2id hashes.
 
 To use a Docker secret instead of typing the value, enter `secret:<name>` in the
-field. The master key is refused.
+field. The master key is refused. For the credentials of a host, only administrators can choose a Docker secret:
+whoever chooses one also decides which machine gets it. Operators can change such a host, and it keeps its secret.
+
+Saved credentials belong to the machine that they were entered for. If you change the address or port of a host, or turn
+off the check of its host key or certificate, enter them again.
 
 ### Master key
 
@@ -119,7 +123,8 @@ offers all of them. If you use a temporary administrator, Majakka checks the dom
 with the account.
 
 If the account has access to a new host already, choose it under **Use an existing account** when you add the host. No
-password is needed.
+password is needed. Majakka signs in on that host with the account at once, so only add machines that you trust: one that
+someone else controls could try to guess the password from that sign-in.
 
 If you change the password in the domain, enter the new one under **Settings → Host credentials**. Majakka tries it on
 one host, and if that works, saves it for all hosts with that account. If the host refuses it, nothing changes: a wrong

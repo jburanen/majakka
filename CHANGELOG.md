@@ -10,6 +10,15 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.4.29] - 2026-12-30
+
+### Security
+
+- **[core]** Changing the address or port of a host, or turning off the check of its host key or certificate, asks for its credentials
+  again. Saved ones stay with the machine that they were entered for.
+- **[core]** Only administrators can choose a Docker secret (`secret:<name>`) as a credential of a host. Hosts that have one keep it.
+- **[core]** Login methods refuse the master key as a secret, as hosts already did.
+
 ## [0.4.28] - 2026-12-30
 
 ### Added

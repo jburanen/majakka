@@ -30,7 +30,7 @@ from majakka.core.auth.providers.ldap import LdapAuthenticator, LdapConfig
 from majakka.core.auth.urls import parse_origin
 from majakka.core.db import AuthProviderRecord, Database, LocalUserRecord
 from majakka.core.logbook import AuditLog
-from majakka.core.secrets import SecretNotFoundError, SecretStore
+from majakka.core.secrets import SecretNotFoundError, SecretStore, check_reference
 from majakka.core.system import SystemSettings
 from majakka.log import get_logger
 
@@ -377,6 +377,10 @@ class AuthService:
                     continue
                 if value.startswith(SECRET_REF_PREFIX):
                     ref = value[len(SECRET_REF_PREFIX) :].strip()
+                    try:
+                        check_reference(ref)
+                    except ValueError as exc:
+                        raise AuthError(f"Secret {ref!r}: {exc}.") from exc
                     if not self.secrets.exists(ref):
                         raise AuthError(f"Secret {ref!r} was not found.")
                     stored[f] = ref

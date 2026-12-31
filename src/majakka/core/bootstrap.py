@@ -29,7 +29,7 @@ from majakka.core.bootstrap_scripts import (
 )
 from majakka.core.domain_accounts import DomainAccounts
 from majakka.core.host_keys import HostKeyError, HostKeyService, KeySource
-from majakka.core.inventory import HostError, InventoryService
+from majakka.core.inventory import REFERENCE, HostError, InventoryService
 from majakka.core.logbook import ActivityLog
 from majakka.core.models import Host
 from majakka.core.os_types import check_private_key
@@ -344,7 +344,13 @@ class BootstrapService:
                 f"Something went wrong ({type(exc).__name__}). {_maybe(r) if started else ''}"
             ) from exc
         try:
-            return await self._inventory.set_account(host.id, host.connection.address, settings)
+            # A Docker secret only if the host that has the account already uses it, not one that
+            # someone typed as a password.
+            password = str(settings.get("password", "")) if r.same_as else ""
+            known = [password.removeprefix(REFERENCE)] if password.startswith(REFERENCE) else []
+            return await self._inventory.set_account(
+                host.id, host.connection.address, settings, references=known
+            )
         except HostError as exc:
             raise BootstrapError(_unusable(r, str(exc).rstrip("."))) from exc
 

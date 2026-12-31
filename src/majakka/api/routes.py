@@ -280,10 +280,11 @@ def _host_failure(exc: HostError) -> HTTPException:
 
 
 @router.post("/hosts", status_code=201)
-async def create_host(spec: HostSpec, rt: RuntimeDep) -> HostInfo:
-    """Define a host. Without an ``id``, one is made from the name."""
+async def create_host(spec: HostSpec, rt: RuntimeDep, principal: PrincipalDep) -> HostInfo:
+    """Define a host. Without an ``id``, one is made from the name. Only administrators can choose
+    a Docker secret as a credential."""
     try:
-        return _info(rt, await rt.inventory.create(spec))
+        return _info(rt, await rt.inventory.create(spec, any_secret=principal.can_administer()))
     except HostError as exc:
         raise _host_failure(exc) from exc
 
@@ -316,11 +317,15 @@ async def host_impact(host_id: str, rt: RuntimeDep) -> Impact:
 
 
 @router.put("/hosts/{host_id}")
-async def update_host(host_id: str, spec: HostSpec, rt: RuntimeDep) -> HostInfo:
-    """Replace a host's settings. Secrets that are left out keep their value. The
+async def update_host(
+    host_id: str, spec: HostSpec, rt: RuntimeDep, principal: PrincipalDep
+) -> HostInfo:
+    """Replace a host's settings. Secrets that are left out keep their value, unless the address,
+    the port or the checks of the host change: then they have to be sent again. The
     id cannot change, and hosts supplied by a plugin are read-only."""
     try:
-        return _info(rt, await rt.inventory.update(host_id, spec))
+        saved = await rt.inventory.update(host_id, spec, any_secret=principal.can_administer())
+        return _info(rt, saved)
     except HostError as exc:
         raise _host_failure(exc) from exc
 

@@ -29,7 +29,7 @@
     {%- if f.min is not none %} min="{{ f.min }}"{% endif %}{% if f.max is not none %} max="{{ f.max }}"{% endif %}>
   {% endif %}
   {% endif %}
-  {% if f.help or f.is_secret %}<p class="help">{{ f.help }}{% if f.is_secret %} Stored encrypted. Or <code>secret:&lt;name&gt;</code> for a Docker secret.{% endif %}</p>{% endif %}
+  {% if f.help or f.is_secret %}<p class="help">{{ f.help }}{% if f.is_secret %} Stored encrypted.{% if principal.can_administer() %} Or <code>secret:&lt;name&gt;</code> for a Docker secret.{% endif %}{% if saved %} Enter it again if you change the address or port, or turn a check off.{% endif %}{% endif %}</p>{% endif %}
 </div>
 {% endmacro %}
 {% call head('host', 3, 'Host' if host else 'Add a host', host.name if host else '', host.connection.address if host else '') %}{{ icon('server') }}{% endcall %}
