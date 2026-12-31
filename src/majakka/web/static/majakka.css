@@ -199,9 +199,9 @@ h3 { font-size: 1rem; }
 .about-version .about { margin: 0; }
 /* The build number, on a line of its own below those links. A click copies it. */
 .build { margin: 0 0 .25rem; padding: 0 .6rem; color: var(--muted); font-size: .8rem; white-space: nowrap; }
-.build .commit { display: inline-grid; padding: 0; border: 0; background: none; color: var(--accent); font: inherit; }
+.build .commit { display: inline-grid; padding: 0; border: 0; background: none; color: inherit; font: inherit; }
 .build .commit > span { grid-area: 1 / 1; text-align: left; }
-.build .commit:hover { background: none; text-decoration: underline; }
+.build .commit:hover { background: none; color: var(--fg); text-decoration: underline; }
 .build .commit.copied { color: var(--ok); text-decoration: none; }
 .commit:not(.copied) .done, .commit.copied > :not(.done) { visibility: hidden; }
 .about-version .site { display: flex; align-items: center; gap: .4rem; width: fit-content; color: var(--muted); font-size: .8rem; text-decoration: none; }

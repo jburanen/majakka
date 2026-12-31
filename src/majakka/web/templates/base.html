@@ -72,7 +72,7 @@
       <a class="label site no-external" href="https://majakka.dev/docs" target="_blank" rel="noopener" title="Documentation of Majakka, on majakka.dev">{{ icon('book') }}<span>majakka.dev</span></a>
       </div>
       {%- if commit %}{% set build = commit.sha ~ ('-dirty' if commit.dirty else '') %}
-      <div class="label build">Dev build <button type="button" class="commit" data-copy="{{ build }}" title="Copy the full build number, {{ build }}" aria-label="Copy the full build number"><span>{{ commit.short }}{% if commit.dirty %}+{% endif %}</span><span class="done">Copied</span></button></div>{% endif %}
+      <div class="label build">Development build <button type="button" class="commit" data-copy="{{ build }}" title="Copy the full build number, {{ build }}" aria-label="Copy the full build number"><span>{{ commit.short }}{% if commit.dirty %}+{% endif %}</span><span class="done">Copied</span></button></div>{% endif %}
     </div>
   </aside>
   {# On a phone, in place of the sidebar, which the last button opens. #}
