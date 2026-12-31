@@ -5,6 +5,11 @@ on:
     branches: [main]
   pull_request:
 
+# A new push to a pull request stops the run of the one before it. On main, every run finishes.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
   pull-requests: read  # gitleaks-action lists PR commits
@@ -43,7 +48,7 @@ jobs:
       - run: ruff check .
       - run: ruff format --check .
       - run: mypy
-      - run: pytest -q
+      - run: pytest -q -n auto
 
   docker:
     runs-on: ubuntu-latest
@@ -57,6 +62,10 @@ jobs:
           push: false
           load: true
           tags: majakka:ci
+          # Compiling lxml and xmlsec takes minutes, and only changes with the dependencies or the
+          # base images. Releases are built without this cache.
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
       # They need the native xmlsec library, so the test job skips them.
       - name: SAML tests in the image
         run: |
