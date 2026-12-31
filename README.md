@@ -217,6 +217,7 @@ items are complete. Until then, changes are released as 0.5.x.
 - 💡 `modular` Authentik: internal user management, blueprints import, apps/providers/etc
 - 💡 `modular` Check Point: interfaces, dns, ntp, etc
 - 💡 `modular` Windows: interfaces, dns, ntp, etc
+- 💡 `modular` Homepage: gui editor for gethomepage.dev
 - 💡 `modular` Raspberry Pi: updates via apt, docker, raspberry pi connect status, version, headless or with display, interfaces, dns, ntp, etc
 - 💡 `modular` Rsyslog
 - 💡 `modular` Home Assistant
