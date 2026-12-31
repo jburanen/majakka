@@ -763,7 +763,7 @@ def test_changing_the_iso_image(client: TestClient, pve: Pve) -> None:
 
     # What a browser sends is checked.
     body = _press(c, "guests", "images", host="pve1", guest="103").json()
-    assert not body["ok"] and "No such virtual machine" in body["message"]
+    assert not body["ok"] and "No such virtual machine" in body["toast"]["message"]
     for wrong in ("nas:iso/other.iso", "local:iso/a.iso,media=disk", "local:images/x.qcow2"):
         result = _run(c, "iso", guest="101", image=wrong)
         assert not result.ok and "no such ISO image" in result.message
