@@ -71,6 +71,9 @@ Plugins import only from `majakka.core.plugins` and `majakka.core.models`. See
 The settings that a plugin has for one host go in the **Host details** drawer, and its tables about a host on its page for that host: see
 [Host details](docs/plugins.md#host-details).
 
+Every link to another site opens in a new tab and has the external link icon after its text. That happens by itself, see
+[Web UI](docs/architecture.md#web-ui): never add the icon by hand.
+
 ## Files that need the maintainer's review
 
 [.github/CODEOWNERS](.github/CODEOWNERS) lists them: the Claude Code settings and hooks,

@@ -413,7 +413,7 @@ async def resize(request: Request, principal: Reader) -> Response:
 @router.post("/dashboard/look")
 async def set_look(request: Request, principal: Reader) -> Response:
     """How the panel at ``place`` looks there: any of LOOK, such as ``legend``, "beside" or
-    "on_ring", or ``hide_tools``, "true" or "false"."""
+    "on_ring", or ``hide_tools`` or ``collapsed``, "true" or "false"."""
     await verify_csrf(request)
     form = await request.form()
     try:

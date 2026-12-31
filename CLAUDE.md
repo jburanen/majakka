@@ -55,6 +55,13 @@ A page below another one has a link back and a title: `Hosts › Host web-01`. I
 title is the kind of thing and then its name, in the theme colour. Use `crumbs(title, href, label, name=...)`, and in
 plugins `PageSpec(title=..., about=...)`. Never put the name in the title itself.
 
+## Links to other sites
+
+Every link to something outside Majakka opens in a new tab and has the external link icon after its text, as large as the
+text and in its colour. `majakka.css` and `majakka.js` do both by the address of the link: never add an icon by hand. Still
+write `target="_blank" rel="noopener"` in templates. A link with only an icon has no second one, and needs an `aria-label`. If a link
+has more in it than its text, give the text the class `external`.
+
 ## Host details
 
 The settings that a plugin has for one host go in the **Host details** drawer (`/hosts/<id>/details?plugin=<id>`,

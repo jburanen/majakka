@@ -60,6 +60,16 @@
 *, *::before, *::after { box-sizing: border-box; }
 body { margin: 0; min-height: 100vh; background: var(--bg); color: var(--fg); line-height: 1.45; }
 a { color: var(--accent); }
+/* A link to another site has this icon after its text, as large as the text and in its colour, and opens in a new tab: see
+   majakka.js. That goes by the address, so nothing has to be done for it. Not for one with only an icon: those have an
+   aria-label. "external" is for the text in a link that has more in it. The spaces make room for the icon, and keep it
+   on the line of the last word. */
+a:is([href^="https://"], [href^="http://"], [target="_blank"]):not([aria-label], [aria-hidden], :has(.external))::after,
+a.widget-value[target="_blank"]::after, .external::after {
+  content: "\a0\a0\a0\a0\a0"; flex: none; background: currentColor;
+  --open: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='2 2 20 20' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5'/%3E%3C/svg%3E");
+  -webkit-mask: var(--open) .25em center / 1em 1em no-repeat; mask: var(--open) .25em center / 1em 1em no-repeat;
+}
 h1 { font-size: 1.5rem; margin: 0; }
 h2 { font-size: 1.1rem; margin: 0 0 .75rem; }
 h3 { font-size: 1rem; }
@@ -371,14 +381,20 @@ tbody tr:has(.choose[aria-pressed=true]) { background: var(--hover); box-shadow:
 .panel-legend svg:last-child, .panel[data-legend=on_ring] .panel-legend svg:first-child { display: none; }
 .panel[data-legend=on_ring] .panel-legend svg:last-child { display: block; }
 .panel[data-hide-tools] .panel-body .table-tools { display: none; }
+/* Only the title bar. Not on a phone, which has no buttons to expand it. */
+@media (min-width: 640.02px) {
+  .panel[data-collapsed] > .panel-body, .panel[data-collapsed] > .panel-tools, .panel[data-collapsed] .panel-search, .panel[data-collapsed] .panel-legend { display: none; }
+  .panel[data-collapsed] > .panel-head { padding-bottom: .6rem; }
+  .panel[data-collapsed] .panel-collapse .icon { transform: rotate(180deg); }
+}
 .table-note { margin: -.2rem 0 .5rem; color: var(--muted); font-size: .8rem; }
 /* Bright while the search bar is shown, dim while it is hidden; brighter on hover either way. */
 .panel-search { flex: none; }
 .panel .panel-search { color: var(--fg); }
 .panel[data-hide-tools] .panel-search { color: var(--muted); opacity: .6; }
 .panel[data-hide-tools] .panel-search:hover { opacity: 1; }
-.panel-search, .panel-legend, .panel-move, .panel-add, .panel-edit, .panel-settings, .panel-remove, .panel-resize { padding: .15rem; background: none; color: var(--muted); line-height: 0; }
-.panel-search:hover, .panel-legend:hover, .panel-add:hover:enabled, .panel-edit:hover, .panel-settings:hover, .panel-remove:hover, .panel-move:hover, .panel-resize:hover { color: var(--fg); }
+.panel-search, .panel-legend, .panel-collapse, .panel-move, .panel-add, .panel-edit, .panel-settings, .panel-remove, .panel-resize { padding: .15rem; background: none; color: var(--muted); line-height: 0; }
+.panel-search:hover, .panel-legend:hover, .panel-collapse:hover, .panel-add:hover:enabled, .panel-edit:hover, .panel-settings:hover, .panel-remove:hover, .panel-move:hover, .panel-resize:hover { color: var(--fg); }
 .panel-add { flex: none; }
 .panel-add:enabled .icon + .icon, .panel-add:disabled .icon:first-child { display: none; }
 .editing .panel-settings, .editing .panel-remove { display: block; }
@@ -523,7 +539,6 @@ tbody tr:has(.choose[aria-pressed=true]) { background: var(--hover); box-shadow:
 .widget-link { justify-content: center; align-self: stretch; }
 .widget-link .widget-value { display: inline-flex; align-items: center; gap: .4rem; font-size: 1rem; color: var(--fg); text-decoration: none; white-space: nowrap; }
 .widget-link .widget-value .link-icon { width: 1.5rem; height: 1.5rem; }
-.widget-link .widget-value > .icon { width: .85rem; height: .85rem; color: var(--muted); }
 .widget-link a.widget-value[href]:hover span { text-decoration: underline; }
 .widgets .widget-edit { display: none; position: absolute; top: -.5rem; right: .55rem; padding: .1rem; }
 .widget-edit .icon { width: .9rem; height: .9rem; }

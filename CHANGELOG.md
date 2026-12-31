@@ -17,12 +17,21 @@ Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 - **[modular:docker]** The Host details have two new groups above the Docker settings: the orphaned volumes and images, which belong to
   no container and no compose project, and the cron jobs whose command or script mentions Docker.
 - **[core]** Plugin API 9.13: with `PanelSpec.details_group`, a panel in the Host details is in a group of its own.
+- **[core]** Panels can be collapsed to their title bar, with a button among their tools or a double-click on the title. That is kept for
+  each place of a panel. A collapsed panel loads nothing until it is expanded.
 - **[modular:msft_dns]** A ring with the entries per reverse zone of the chosen server.
 
 ### Changed
 
+- **[core]** Every link to another site opens in a new tab, and has an icon after its text that says so.
 - **[modular:msft_dns]** The ring Entries per zone is now Entries per forward zone. The four rings share one row.
+- **[modular:msft_dns]** The buttons Forward, Reverse and Forwarder are beside the search box of the zones, not above it.
 - **[modular:proxmox]** The name in the column **Majakka host** of the guests is a link that opens the Host details of that host.
+
+### Fixed
+
+- **[core]** Resizing a panel near the bottom of the window no longer makes it grow and scroll out of control. The page only scrolls
+  while the pointer is held at the very edge of the window, slowly.
 
 ## [0.5.4] - 2026-12-31
 

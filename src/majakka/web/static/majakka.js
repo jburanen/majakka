@@ -5,6 +5,15 @@
   const toggle = document.getElementById("nav-toggle");
   const sidebar = document.getElementById("sidebar");
 
+  // Links to other sites open in a new tab, also those that a plugin or a script made without saying so. Their icon is
+  // in majakka.css.
+  document.addEventListener("click", (e) => {
+    const link = e.target.closest?.("a[href]");
+    if (!link || link.target || !/^https?:$/.test(link.protocol) || link.origin === location.origin) return;
+    link.target = "_blank";
+    link.relList.add("noopener");
+  }, true);
+
   // Sign-in page: opening the username and password section goes straight to its first field.
   document.getElementById("password-login")?.addEventListener("toggle", (e) => {
     if (e.target.open) document.getElementById("u").focus();

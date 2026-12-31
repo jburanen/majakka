@@ -1301,6 +1301,9 @@ that, it opens in a tab.
 **A meter in a cell:** `Cell(text="45 of 50", meter=0.9, status=HealthStatus.CRITICAL)` shows a bar that is that
 full before the text, in the colour of the status.
 
+**Links to other sites:** any `href` that starts with `https://` or `http://` opens in a new tab, and gets the external link icon
+after its text by itself. Do not add one.
+
 **Links in a cell:** `Links(links=[Link(text="CVE-2026-1", href="https://...", pill="9.8", status=...)], sort=9.8)` is a cell
 with any number of links, each with a pill before it if you want. The first three are shown, and the others after a click.
 `sort` is the number that the column is sorted by. Since plugin API 7.18, a `Link` without `href` is plain text, such

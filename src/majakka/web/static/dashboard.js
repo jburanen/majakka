@@ -31,6 +31,12 @@
   const loaded = new WeakSet(); // panels that have shown their contents
   const searching = (panel) => Object.entries(viewOf(panel)).some(([k, v]) => k.startsWith("search.") && v);
 
+  // A phone has only the graphs and links of some pages, and no widgets ("phones" in majakka.css).
+  // What it leaves out is not asked for either, until the window gets wider.
+  const phone = window.matchMedia("(max-width: 640px)");
+  // Only the title bar is shown, and nothing is loaded. A phone has no button for it, so it shows all.
+  const isCollapsed = (panel) => "collapsed" in panel.dataset && !phone.matches;
+
   // ---------------------------------------------------------------- sizes
   // A panel keeps the width its user chose, but is drawn wider when that many
   // columns would be narrower than the plugin's minimum on this screen.
@@ -72,14 +78,14 @@
   // PanelSpec.fit "height" and "window": these keep their width, until a user chooses a size.
   const LOWEST = 4; // rows, if there is hardly any room below the other panels
   const isAuto = (panel, kind) =>
-    panel.dataset.fit === kind && usual(panel) && !panel.classList.contains("resizing");
+    panel.dataset.fit === kind && !isCollapsed(panel) && usual(panel) && !panel.classList.contains("resizing");
   const fitHeights = (m) => {
     const top = (p) => p.getBoundingClientRect().top;
     const low = panels().filter((p) => isAuto(p, "height") && loaded.has(p));
     const rows = new Map();
     // Without scroll bars until all heights are set: Chrome keeps one that makes the text just too narrow to fit.
     // With a size that a user chose, forms and text still grow where they would scroll, such as in the next step.
-    const grown = panels().filter((p) => p.dataset.fit === "height" && loaded.has(p) && !low.includes(p)
+    const grown = panels().filter((p) => p.dataset.fit === "height" && loaded.has(p) && !low.includes(p) && !isCollapsed(p)
       && !p.querySelector("table, .plot"));
     for (const p of [...low, ...grown]) p.classList.add("fitting-height");
     const needed = (p) => {
@@ -117,6 +123,13 @@
     for (const p of panels()) {
       const drawn = p.style.getPropertyValue("--w");
       const width = Math.max(Number(p.dataset.width), minColumns(p, m));
+      if (isCollapsed(p)) { // as high as its title bar; the size it had stays in its dataset
+        p.classList.remove("bare");
+        if (!p.classList.contains("fitted")) p.style.setProperty("--w", tracks(width));
+        const head = p.querySelector(":scope > .panel-head").offsetHeight + 2; // and the border
+        p.style.setProperty("--h", Math.ceil((head + m.gap) / m.row - 0.001));
+        continue;
+      }
       // PanelSpec.fit: at its usual size, a panel is only as large as its content.
       const shrink = p.dataset.fit === "content" && loaded.has(p) && usual(p)
         && !p.classList.contains("resizing");
@@ -156,7 +169,7 @@
       p.style.setProperty("--tools", `${head.offsetWidth - parseFloat(getComputedStyle(head).paddingRight) + gap}px`);
     };
     // One as large as its content has room enough.
-    if (!iconsOnly(p) || p.matches(".fitted, .measuring")) {
+    if (!iconsOnly(p) || isCollapsed(p) || p.matches(".fitted, .measuring")) {
       set(false);
       return;
     }
@@ -814,7 +827,7 @@
       const size = `${contentRect.width} ${contentRect.height}`;
       if (drawnIn.get(target) === size) continue;
       drawnIn.set(target, size);
-      drawCharts(target.closest(".panel"));
+      if (!isCollapsed(target.closest(".panel"))) drawCharts(target.closest(".panel"));
     }
   });
 
@@ -1043,10 +1056,8 @@
       after.after(button);
     }
   };
-  // A phone has only the graphs and links of some pages, and no widgets ("phones" in majakka.css).
-  // What it leaves out is not asked for either, until the window gets wider.
-  const phone = window.matchMedia("(max-width: 640px)");
   const load = async (panel) => {
+    if (isCollapsed(panel)) return; // it loads once it is expanded
     const body = panel.querySelector(".panel-body");
     // The previous content stays, dimmed. Not if that would be every few seconds.
     if (!body.querySelector("[data-reload]")) panel.classList.add("loading");
@@ -1088,7 +1099,7 @@
       body.querySelectorAll("details").forEach((d, i) => (d.open = open[i] ?? d.open));
       body.querySelectorAll("[data-clamp]").forEach((b, i) => { if (unfolded[i]) b.dataset.open = unfolded[i]; });
       foldLinks(body);
-      drawCharts(panel);
+      if (!isCollapsed(panel)) drawCharts(panel); // it can be collapsed while it loads
       showLegendButton(panel);
       showSearchButton(panel);
       if (segment) body.querySelector(`button[data-segment="${CSS.escape(segment)}"]`)?.focus({ preventScroll: true });
@@ -1303,6 +1314,39 @@
     if (clientY < 50 && movementY < 0) window.scrollBy(0, -14);
     else if (clientY > window.innerHeight - 50 && movementY > 0) window.scrollBy(0, 14);
   };
+  // While a panel is resized, the page only scrolls if the pointer is held at the very edge of the window, slowly and
+  // at the same speed on every screen. The panel grows with it, so faster would run away. `scrolled` is called after.
+  const EDGE = 6; // pixels
+  const SCROLL_SPEED = 240; // pixels per second
+  const edgeScroll = (scrolled) => {
+    let [y, way, frame, before, rest] = [0, 0, 0, 0, 0];
+    const wanted = () => (way > 0 && y >= window.innerHeight - EDGE) || (way < 0 && y <= EDGE);
+    const tick = (now) => {
+      frame = 0;
+      if (!wanted()) return;
+      rest += (SCROLL_SPEED * clamp(now - before, 0, 50)) / 1000; // not a leap after a slow frame
+      before = now;
+      const whole = Math.floor(rest);
+      rest -= whole;
+      if (whole) {
+        window.scrollBy({ top: way * whole, behavior: "instant" });
+        scrolled();
+      }
+      frame = requestAnimationFrame(tick);
+    };
+    return {
+      // Turning back stops it at once.
+      at: (m) => {
+        way = Math.sign(m.clientY - y) || way;
+        y = m.clientY;
+        if (frame || !wanted()) return;
+        [before, rest] = [performance.now(), 0];
+        frame = requestAnimationFrame(tick);
+      },
+      from: (e) => { y = e.clientY; },
+      stop: () => cancelAnimationFrame(frame),
+    };
+  };
   // Follow the pointer until it is released.
   const follow = (e, panel, className, move, done = () => {}) => {
     e.preventDefault();
@@ -1362,6 +1406,48 @@
     if (editing) return;
     const hide = String("hideTools" in panel.dataset);
     send("/dashboard/look", { place: placed.indexOf(panel), panel: panel.dataset.panel, hide_tools: hide }, "search bar");
+  });
+  // The button that collapses a panel to its title bar, or a double-click on the title. Of this place only, as those above.
+  const toggleCollapsed = (panel) => {
+    const collapse = !("collapsed" in panel.dataset);
+    if (collapse) panel.dataset.collapsed = "";
+    else delete panel.dataset.collapsed;
+    const button = panel.querySelector(".panel-collapse");
+    const what = collapse ? "Expand" : "Collapse";
+    button.title = `${what}, or double-click the title`;
+    button.setAttribute("aria-label", `${what} this panel`);
+    button.setAttribute("aria-expanded", String(!collapse));
+    fit();
+    if (!collapse) start(panel); // what it shows may be old
+    if (editing) return;
+    send("/dashboard/look", { place: placed.indexOf(panel), panel: panel.dataset.panel, collapsed: String(collapse) }, "collapsed panel");
+  };
+  // Its title, if that can be double-clicked: not on a phone, nor in a panel that cannot be changed.
+  const foldingTitle = (e) => {
+    const title = !phone.matches && !e.target.closest("button") && e.target.closest(".panel-title");
+    return title && title.closest(".panel").querySelector(".panel-collapse") ? title : null;
+  };
+  grid.addEventListener("click", (e) => {
+    const panel = e.target.closest(".panel-collapse")?.closest(".panel");
+    if (panel) toggleCollapsed(panel);
+  });
+  grid.addEventListener("mousedown", (e) => {
+    if (e.detail > 1 && foldingTitle(e)) e.preventDefault(); // it selects no text
+  });
+  grid.addEventListener("dblclick", (e) => {
+    const title = foldingTitle(e);
+    if (title) toggleCollapsed(title.closest(".panel"));
+  });
+  // On the dashboard, a title is a link too: it waits a moment for a second click. Not for the keyboard (detail 0), or
+  // for a click that opens a new tab.
+  const DOUBLE_CLICK = 300; // milliseconds
+  let following = 0;
+  grid.addEventListener("click", (e) => {
+    const link = foldingTitle(e) && e.target.closest("a");
+    if (!link || !e.detail || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+    e.preventDefault();
+    clearTimeout(following);
+    if (e.detail === 1) following = setTimeout(() => location.assign(link.href), DOUBLE_CLICK);
   });
   const startsRow = (panel) => "newRow" in panel.dataset; // also if it would fit on the row before
   const setStartsRow = (panel, on) => {
@@ -1443,15 +1529,24 @@
     const before = sizeOf(panel);
     const chosen = "chosen" in panel.dataset;
     startAtDrawn(panel); // so that it does not jump
-    let moved = false;
-    follow(e, panel, "resizing", (m) => {
-      moved = true;
-      scrollAtEdge(m);
-      const w = box.width + m.clientX + window.scrollX - x;
-      const h = box.height + m.clientY + window.scrollY - y;
-      const snap = (pixels, track) => Math.round((pixels + gap) / (track * STEP)) * STEP / TRACKS;
+    let moved = null; // the last move of the pointer
+    const snap = (pixels, track) => Math.round((pixels + gap) / (track * STEP)) * STEP / TRACKS;
+    const draw = () => {
+      // The page does not get shorter until the end: at its bottom, that would scroll it, and so shrink the panel more.
+      grid.style.minHeight = `${grid.offsetHeight}px`;
+      const w = box.width + moved.clientX + window.scrollX - x;
+      const h = box.height + moved.clientY + window.scrollY - y;
       resize(panel, snap(w, column), snap(h, row));
+    };
+    const edge = edgeScroll(draw);
+    edge.from(e);
+    follow(e, panel, "resizing", (m) => {
+      moved = m;
+      draw();
+      edge.at(m);
     }, () => {
+      edge.stop();
+      grid.style.minHeight = "";
       if (!moved && !chosen) { // a click: it stays as it was
         [panel.dataset.width, panel.dataset.height] = before.split(" ");
         delete panel.dataset.chosen;
@@ -1758,8 +1853,7 @@
     value.rel = "noopener noreferrer";
     const preview = linkDialog.querySelector(".icon-preview").cloneNode(true).childNodes;
     const text = link.text.trim() ? [html("span", "", link.text)] : [];
-    const mark = value.querySelector(":scope > .icon"); // that it goes elsewhere: drawn by the server
-    value.replaceChildren(...[...preview].filter((n) => n.nodeType === 1), ...text, mark);
+    value.replaceChildren(...[...preview].filter((n) => n.nodeType === 1), ...text);
     const name = link.text.trim() || link.url;
     widget.title = name;
     if (text.length) value.removeAttribute("aria-label");
@@ -1933,6 +2027,7 @@
       settings: settingsOf(p),
       legend: p.dataset.legend ?? "beside",
       hide_tools: "hideTools" in p.dataset || "toolsShownFor" in p.dataset,
+      collapsed: "collapsed" in p.dataset,
       id: p.dataset.id ?? "",
     })));
   });

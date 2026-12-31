@@ -986,6 +986,14 @@ def test_each_place_of_a_ring_keeps_its_own_legend(client: TestClient, docker: F
     assert hide("docker", hosts, "false") == 204
     assert "data-hide-tools" not in client.get("/plugins/docker").text
     assert hide("docker", hosts, "maybe") == 400
+    # Collapsed to its title bar, in one place only too. Its size is kept.
+    data = {"csrf": csrf, "page": "docker", "place": hosts, "panel": "docker/hosts"}
+    for value, there in (("true", True), ("false", False)):
+        answer = client.post("/dashboard/look", data=data | {"collapsed": value})
+        assert answer.status_code == 204
+        page = client.get("/plugins/docker").text
+        assert ('data-collapsed data-panel="docker/hosts"' in page) == there
+        assert "data-collapsed" not in client.get("/").text
     data = {"csrf": csrf, "page": "docker", "place": hosts, "panel": "docker/hosts", "title": "x"}
     assert client.post("/dashboard/look", data=data).status_code == 409  # not a look
     # The button, hidden until the script finds a ring in the panel; never the title dialog.

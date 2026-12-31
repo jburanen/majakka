@@ -103,6 +103,9 @@ Conventions:
   titles that sort the table when clicked, and the button to choose the columns and their order; `hidden` has those that are off by default.
 - A page below another one has `crumbs` from `_crumbs.html` as its title. Add `?from={{ here | urlencode }}` to a
   link to it if it can be opened from several pages.
+- A link to another site opens in a new tab and has the external link icon after its text, in the size and colour of the
+  text. `majakka.css` and `majakka.js` do that by its address. A link with only an icon gets none: give it an `aria-label`.
+  If a link has more in it than its text, give the text the class `external`.
 - What a button does to one row is in that row, not at the top of the page.
 
 The dashboard consists of panels, from plugins plus a few built in. Each one loads
