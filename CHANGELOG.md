@@ -10,6 +10,58 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.5.6] - 2026-12-31
+
+### Added
+
+- **[core]** Plugin API 9.14: a plugin can show the screen or terminal of something on a host in the browser, with
+  `PluginManifest.console_action`, `Plugin.open_console()` and `Button.console`. A WebSocket of an API can send bytes. With noVNC 1.7.0
+  and xterm.js 6.0.0, now bundled. A reverse proxy in front of Majakka has to pass on WebSockets for it.
+- **[core]** Also in plugin API 9.14: `Question.choices` lets the user choose one of a list in a modal, `Node.lines` puts several things
+  in one box of a diagram, the cell symbol `info` is the button for details of the Hosts page, and table columns with only percentages
+  are centered, as those with only numbers are.
+
+### Changed
+
+- **[modular:proxmox]** The console of a guest opens in Majakka, without signing in to Proxmox VE. It is only for operators and
+  administrators, and who opened it is in the activity log. This needs a new API token, with the privilege `VM.Console`: create one with
+  the key in the row of the host.
+- **[modular:proxmox]** The boot sequence shows the guests with the same order in one box, as Proxmox VE starts them together.
+- **[modular:proxmox]** The ISO image to put in a CD drive is chosen in a modal, and no longer on a page of its own.
+- **[modular:docker]** The cron jobs for Docker are only those that run the docker command, themselves or in a shell script, and no
+  longer those with "docker" somewhere in a path or name.
+
+## [0.5.5] - 2026-12-31
+
+### Added
+
+- **[modular:docker]** The Host details have two new groups above the Docker settings: the orphaned volumes and images, which belong to
+  no container and no compose project, and the cron jobs whose command or script mentions Docker.
+- **[core]** Plugin API 9.13: with `PanelSpec.details_group`, a panel in the Host details is in a group of its own.
+- **[core]** Panels can be collapsed to their title bar, with a button among their tools or a double-click on the title. That is kept for
+  each place of a panel. A collapsed panel loads nothing until it is expanded.
+- **[modular:proxmox]** The guests have a column **Start at boot**, and a drawer to change it with the order and delays. The Host details
+  show the boot sequence of a Proxmox host. This needs a new API token: create one with the key in the row of the host. It has the
+  privileges `VM.Config.Options` and `Sys.Modify` too. The README of the plugin says why.
+- **[modular:proxmox]** The panel Proxmox hosts shows how much of the RAM and CPU cores of each host is configured for guests, in
+  yellow or red if that is a lot. The settings of the plugin say from which percentages.
+- **[core]** Plugin API 9.13: `Diagram.vertical` draws a diagram from top to bottom, and `Cell.color` also colours plain text.
+- **[modular:msft_dns]** A ring with the entries per reverse zone of the chosen server.
+
+### Changed
+
+- **[core]** Every link to another site opens in a new tab, and has an icon after its text that says so.
+- **[modular:msft_dns]** The ring Entries per zone is now Entries per forward zone. The four rings share one row.
+- **[modular:msft_dns]** The buttons Forward, Reverse and Forwarder are beside the search box of the zones, not above it.
+- **[modular:proxmox]** Storage and Networking moved from the page and the dashboard to the Host details of each Proxmox host. A button in
+  the panel Proxmox hosts opens them, and so do the interfaces on the Topology page.
+- **[modular:proxmox]** The name in the column **Majakka host** of the guests is a link that opens the Host details of that host.
+
+### Fixed
+
+- **[core]** Resizing a panel near the bottom of the window no longer makes it grow and scroll out of control. The page only scrolls
+  while the pointer is held at the very edge of the window, slowly.
+
 ## [0.5.4] - 2026-12-31
 
 ### Added

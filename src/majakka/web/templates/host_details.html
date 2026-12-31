@@ -9,6 +9,13 @@
 {% macro access(s) %}{% if s.state.value == 'refused' %}<span class="status critical">{{ icon('x') }}{{ s.message }}</span>{% elif s.state.value == 'working' %}<span class="status ok">{{ icon('check') }}{{ s.message }}</span>{% else %}<span class="muted">{{ s.message }}</span>{% endif %}{% endmacro %}
 {% macro item(k) %}{% if k.item.href %}<a href="{{ k.item.href }}">{{ k.item.name }}</a>{% else %}{{ k.item.name }}{% endif %}{% endmacro %}
 {% macro host_link(h) %}<a href="/hosts/{{ h.id | urlencode }}/details">{{ h.name }}</a>{% endmacro %}
+{% macro panel(a) %}
+    <section class="panel" data-panel="{{ a.key }}" data-title="" data-usual-title="{{ a.spec.title }}" data-min-width="0" data-refresh="{{ a.spec.refresh_seconds or '' }}"
+             data-settings="{{ {'host': host.id} | tojson | forceescape }}" data-shares="{{ a.spec.shares | join(' ') }}" aria-label="{{ a.spec.title }}">
+      <header class="panel-head"><div class="panel-title"><h2>{{ a.spec.title }}</h2></div></header>
+      <div class="panel-body"><p class="muted">Loading...</p></div>
+    </section>
+{% endmacro %}
 {% call head('host-details' if plugin else 'host-facts', 3 if plugin else 1, 'Host', host.name, host.connection.address) %}{{ os_logo_svg(os_logo) if os_logo else icon('server') }}{% endcall %}
 <div class="drawer-body">
 <div class="drawer-cols host-details{% if not plugin %} one{% endif %}">
@@ -52,14 +59,12 @@
 </div>
 {% if plugin %}
 <div>
+  {% for a in panels if a.spec.details_group %}
+  <details class="group own"{% if a.spec.details_group == 'open' %} open{% endif %}><summary>{{ a.spec.title }}</summary>{{ panel(a) }}</details>
+  {% endfor %}
+  {% if content or problem or panels | rejectattr('spec.details_group') | list %}
   <details class="group" open data-source="{{ plugin.id }}"><summary>{{ plugin_shape(plugin.id, plugin.icon) }}{{ plugin.long_name }}</summary>
-    {% for a in panels %}
-    <section class="panel" data-panel="{{ a.key }}" data-title="" data-usual-title="{{ a.spec.title }}" data-min-width="0" data-refresh="{{ a.spec.refresh_seconds or '' }}"
-             data-settings="{{ {'host': host.id} | tojson | forceescape }}" data-shares="{{ a.spec.shares | join(' ') }}" aria-label="{{ a.spec.title }}">
-      <header class="panel-head"><div class="panel-title"><h2>{{ a.spec.title }}</h2></div></header>
-      <div class="panel-body"><p class="muted">Loading...</p></div>
-    </section>
-    {% endfor %}
+    {% for a in panels if not a.spec.details_group %}{{ panel(a) }}{% endfor %}
     {% if content %}
     <form id="drawer-form" data-plugin="{{ plugin.id }}" data-post="/drawers/{{ settings.key }}/actions/" novalidate>
       <div class="drawer-cols">{% for column in content.columns %}<div>{% for g in column %}
@@ -68,6 +73,7 @@
     </form>
     {% elif problem %}<p class="help">{{ problem }}</p>{% endif %}
   </details>
+  {% endif %}
 </div>
 {% endif %}
 </div>

@@ -335,7 +335,7 @@ def test_assets_load_behind_an_https_proxy(setup_client: TestClient) -> None:
 def test_sidebar_links_to_the_project(client: TestClient) -> None:
     page = client.get("/").text
     foot = page[page.index('class="sidebar-foot"') :]
-    links = re.findall(r'class="(?:about|label site)" href="([^"]+)"', foot)
+    links = re.findall(r'class="(?:about|label site) no-external" href="([^"]+)"', foot)
     assert links == ["https://github.com/jburanen/majakka", "https://majakka.dev/docs"]
     assert 'href="https://github.com/jburanen/majakka"' in page
     assert f'<span class="label">v{__version__}</span>' in page
@@ -347,12 +347,14 @@ def test_the_full_build_number_can_be_copied(
     for dirty, copied in ((False, "a" * 40), (True, "a" * 40 + "-dirty")):
         monkeypatch.setitem(templates.env.globals, "commit", Commit("a" * 40, dirty))
         page = client.get("/").text
+        assert "Development build <button" in page
         assert (
             f'data-copy="{copied}"' in page and f">{'a' * 7}{'+' if dirty else ''}</span>" in page
         )
     monkeypatch.setitem(templates.env.globals, "commit", None)
     page = client.get("/").text  # as in a released image
-    assert "data-copy" not in page and 'class="label site" href="https://majakka.dev/docs"' in page
+    assert "data-copy" not in page and "Development build" not in page
+    assert 'class="label site no-external" href="https://majakka.dev/docs"' in page
 
 
 def _add_jobs(client: TestClient) -> None:

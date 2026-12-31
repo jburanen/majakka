@@ -913,6 +913,21 @@ def test_diagram_boxes_are_as_wide_as_their_labels() -> None:
     assert drawing.width == box["c"].x + box["c"].w + 4
 
 
+def test_a_vertical_diagram_goes_down() -> None:
+    drawing = diagram_layout(
+        Diagram(
+            title="d",
+            vertical=True,
+            nodes=[Node(id=i, label=i) for i in "abc"],
+            edges=[Edge(source="a", target="b"), Edge(source="b", target="c")],
+        )
+    )
+    a, b, c = drawing.boxes
+    assert a.x == b.x == c.x and a.y < b.y < c.y
+    assert drawing.height == c.y + 36 + 4 and drawing.width == a.w + 8
+    assert len(drawing.arrows) == len(drawing.paths) == 2
+
+
 # ------------------------------------------------------------------ Hosts page
 def test_panels_on_the_hosts_page(client: TestClient) -> None:
     usual = [

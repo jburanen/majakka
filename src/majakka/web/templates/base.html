@@ -67,12 +67,12 @@
       {%- if org_logo %}
       <img class="org-logo" src="/org/logo?v={{ org_logo }}" alt="Organization logo">{% endif %}
       <div class="about-version">
-      <a class="about" href="{{ repo_url }}" target="_blank" rel="noopener" title="Majakka v{{ version }} on GitHub">
+      <a class="about no-external" href="{{ repo_url }}" target="_blank" rel="noopener" title="Majakka v{{ version }} on GitHub">
         {{ icon('github') }}<span class="label">v{{ version }}</span></a>
-      {%- if commit %}{% set build = commit.sha ~ ('-dirty' if commit.dirty else '') %}
-      <button type="button" class="label commit" data-copy="{{ build }}" title="Copy the full build number, {{ build }}" aria-label="Copy the full build number"><span>{{ commit.short }}{% if commit.dirty %}+{% endif %}</span><span class="done">Copied</span></button>{% endif %}
-      <a class="label site" href="https://majakka.dev/docs" target="_blank" rel="noopener" title="Documentation of Majakka, on majakka.dev">{{ icon('book') }}<span>majakka.dev</span></a>
+      <a class="label site no-external" href="https://majakka.dev/docs" target="_blank" rel="noopener" title="Documentation of Majakka, on majakka.dev">{{ icon('book') }}<span>majakka.dev</span></a>
       </div>
+      {%- if commit %}{% set build = commit.sha ~ ('-dirty' if commit.dirty else '') %}
+      <div class="label build">Development build <button type="button" class="commit" data-copy="{{ build }}" title="Copy the full build number, {{ build }}" aria-label="Copy the full build number"><span>{{ commit.short }}{% if commit.dirty %}+{% endif %}</span><span class="done">Copied</span></button></div>{% endif %}
     </div>
   </aside>
   {# On a phone, in place of the sidebar, which the last button opens. #}

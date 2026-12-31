@@ -5,8 +5,9 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from decimal import ROUND_HALF_UP, Decimal
+from itertools import groupby, pairwise
 from math import ceil
-from urllib.parse import urlencode
+from urllib.parse import quote
 
 from majakka.core.models import HealthStatus, Host
 from majakka.core.plugins import (
@@ -14,17 +15,28 @@ from majakka.core.plugins import (
     Button,
     Cell,
     Chart,
+    ChartColor,
+    Choice,
+    Diagram,
+    DrawerContent,
+    DrawerGroup,
+    Edge,
+    Fields,
     FieldType,
     Filters,
     InputField,
     LinkedHost,
+    Node,
+    NodeLine,
     PanelContent,
+    Question,
     Series,
     Table,
     Text,
+    host_href,
 )
 
-from .api import PORT, Guest, Image, NodeState, Setup, Storage
+from .api import Boot, Guest, Image, NodeState, Setup, Storage
 
 OK, WARNING, CRITICAL = HealthStatus.OK, HealthStatus.WARNING, HealthStatus.CRITICAL
 UNKNOWN = HealthStatus.UNKNOWN
@@ -34,8 +46,14 @@ RINGS = {"vms": "qemu", "containers": "lxc"}
 STATES = {"running": "Running", "stopped": "Stopped"}
 ON = " on "  # between the id of a guest and its host, in what a user selects
 PAGE = 50  # rows
+MAX_IMAGES = 1000  # as many as a question can have
+MAX_BOOT = 99  # guests in the boot sequence: a diagram has 100 boxes, and one is the host
+MAX_BOOT = 10**9 - 1  # of the order and the delays
 GB = 1024**3
 ALMOST_FULL, FULL = 75, 95  # percent of a storage in use: yellow, and red
+# From how many percent of the RAM and CPUs of a host, configured for guests, the text is yellow and
+# red. The names are those of the settings.
+LIMITS = {"ram_yellow": 80, "ram_red": 95, "cpu_yellow": 150, "cpu_red": 175}
 Known = Sequence[tuple[Host, NodeState | None]]
 Doing = Mapping[tuple[str, int], str]  # (host id, guest id) -> such as "starting"
 
@@ -80,10 +98,10 @@ def _state(g: Guest) -> str:
     return "running" if g.running else "stopped"
 
 
-def _running(s: NodeState, kind: str) -> str:
+def _running(s: NodeState, kind: str) -> Cell:
     """Such as "17 (of 27)", without templates."""
     found = [g.running for g in s.guests if g.kind == kind and not g.template]
-    return f"{sum(found)} (of {len(found)})"
+    return Cell(text=str(sum(found)), hint=f"(of {len(found)})")
 
 
 def ring(known: Known, panel_id: str, chosen: Host) -> PanelContent:
@@ -108,9 +126,57 @@ def ring(known: Known, panel_id: str, chosen: Host) -> PanelContent:
     return PanelContent(blocks=[chart])
 
 
-def nodes(known: Known, problems: Mapping[str, str], busy: bool, chosen: Host) -> PanelContent:
+def _given(part: float, yellow: int, red: int, tooltip: str) -> Cell:
+    """How much of something the host gives to its guests. The colour goes by what is shown."""
+    percent = round(100 * part)
+    color: ChartColor | None = "red" if percent >= red else "yellow" if percent >= yellow else None
+    return Cell(text=f"{percent}%", color=color, tooltip=tooltip)
+
+
+def _given_ram(s: NodeState, limits: Mapping[str, int]) -> Cell | None:
+    if not s.memory:
+        return None
+    guests = [g for g in s.guests if not g.template]
+    given = sum(g.maxmem for g in guests)
+    running = sum(g.maxmem for g in guests if g.running)
+    text = (
+        f"{_whole_gb(given)} of {_whole_gb(s.memory)}, of which {_whole_gb(running)} for guests "
+        "that are running"
+    )
+    return _given(given / s.memory, limits["ram_yellow"], limits["ram_red"], text)
+
+
+def _given_cpus(s: NodeState, limits: Mapping[str, int]) -> Cell | None:
+    if not s.cpus:
+        return None
+    given = running = 0.0
+    unlimited = 0
+    for g in s.guests:
+        if g.template:
+            continue
+        setup = s.setups.get(g.vmid)
+        # Of a container without a limit, Proxmox VE says that it has all CPUs of the host.
+        if g.kind == "lxc" and g.cpus >= s.cpus and not (setup and setup.cores):
+            unlimited += 1
+            continue
+        given += g.cpus
+        running += g.cpus if g.running else 0
+    text = f"{given:g} of {s.cpus} CPUs, of which {running:g} for guests that are running"
+    if unlimited:
+        text += f". Not counted: {unlimited} container(s) without a limit"
+    return _given(given / s.cpus, limits["cpu_yellow"], limits["cpu_red"], text)
+
+
+def nodes(
+    known: Known,
+    problems: Mapping[str, str],
+    busy: bool,
+    chosen: Host,
+    limits: Mapping[str, int],
+) -> PanelContent:
     """``problems``: by host id, why its last reading failed. ``busy``: it changes soon. A click
-    on a host chooses it for the other panels on the page: ``chosen`` is the one now."""
+    on a host chooses it for the other panels on the page: ``chosen`` is the one now. ``limits``: as
+    LIMITS."""
     blocks: list[Block] = []
     rows: list[list[Cell | Button | str | None]] = []
     for name, host, s in _named(known):
@@ -133,15 +199,26 @@ def nodes(known: Known, problems: Mapping[str, str], busy: bool, chosen: Host) -
             "created there before stops working.",
             params=about,
         )
+        found: list[Cell | Button | str | None]
         if s:
             system = str(host.facts.get("os", "")) or None  # core finds out, see READ_OS
-            found = [system, _uptime(s.uptime), *(_running(s, k) for k in KINDS)]
+            found = [
+                *(system, _uptime(s.uptime), *(_running(s, k) for k in KINDS)),
+                *(_given_ram(s, limits), _given_cpus(s, limits)),
+            ]
         else:
-            found = ["not read yet", "", "", ""]
+            found = ["not read yet", "", "", "", "", ""]
         choice = Cell(text=name, filter="host", value=host.id, chosen=host.id == chosen.id)
-        rows.append([choice, *found, refresh, connect])
-    columns = ["Host", "Version", "Uptime", "VMs", "LXCs", "", ""]
-    blocks.append(Table(columns=columns, rows=rows))
+        details = Cell(
+            text="Host details: boot sequence, storage and networking",
+            symbol="info",
+            href=host_href("proxmox", host.id),
+        )
+        rows.append([choice, *found, details, refresh, connect])
+    columns = ["Host", "Version", "Uptime", "VMs", "LXCs", "RAM", "CPU cores", "", "", ""]
+    # Not what they use: Majakka does not monitor that.
+    groups = {"Configured for guests": ["RAM", "CPU cores"]}
+    blocks.append(Table(columns=columns, groups=groups, rows=rows))
     return PanelContent(blocks=blocks, reload_seconds=2 if busy else None)
 
 
@@ -208,7 +285,7 @@ def _what(g: Guest) -> str:
 
 
 def _iso(host: Host, state: NodeState, g: Guest) -> Cell | Button | None:
-    """A click ejects the ISO image, or goes to the page to choose one. Containers have no CD
+    """A click ejects the ISO image, or asks which one to put in. Containers have no CD
     drive."""
     setup = state.setups.get(g.vmid)
     if setup is None or g.kind != "qemu":
@@ -236,18 +313,11 @@ def _iso(host: Host, state: NodeState, g: Guest) -> Cell | Button | None:
     )
 
 
-def _console(host: Host, state: NodeState, g: Guest) -> Cell | None:
-    """The console of the web interface of Proxmox VE, which asks the user to sign in there."""
+def _console(host: Host, g: Guest) -> Button | None:
     if g.template or not g.running:
         return None
-    address = host.connection.address
-    where = f"[{address}]" if ":" in address else address
-    kind = (
-        {"console": "kvm", "novnc": "1"} if g.kind == "qemu" else {"console": "lxc", "xtermjs": "1"}
-    )
-    about = {**kind, "vmid": g.vmid, "vmname": g.name, "node": state.node, "resize": "scale"}
-    href = f"https://{where}:{host.settings.get('api_port', PORT)}/?{urlencode(about)}"
-    return Cell(text="Open the console", symbol="console", href=href, window=True)
+    about = {"host": host.id, "guest": str(g.vmid)}
+    return Button(console=True, label="Open the console", icon="console", params=about)
 
 
 def _cpus(setup: Setup | None, g: Guest) -> str | int | None:
@@ -270,6 +340,34 @@ def _agent(setup: Setup | None, g: Guest) -> str | None:
     if g.kind != "qemu" or setup is None:
         return None
     return "yes" if setup.agent else "no"
+
+
+def _boot(setup: Setup | None, g: Guest) -> Cell | str | None:
+    """Whether it starts with its host, such as "yes, order 1"."""
+    if setup is None or g.template:
+        return None
+    boot = setup.boot
+    if not boot.on:
+        return "no"
+    text = "yes" if boot.order is None else f"yes, order {boot.order}"
+    waits = [
+        f"{label}: {value} s"
+        for label, value in (("Startup delay", boot.up), ("Shutdown timeout", boot.down))
+        if value is not None
+    ]
+    return Cell(text=text, tooltip=", ".join(waits))
+
+
+def _edit_boot(host: Host, setup: Setup | None, g: Guest) -> Button | None:
+    if setup is None or g.template:
+        return None
+    about = {"host": host.id, "guest": str(g.vmid)}
+    return Button(drawer="boot", label="Edit the start at boot", icon="pencil", params=about)
+
+
+def _details(itself: LinkedHost) -> Cell:
+    """Opens its Host details. Not host_href(): this plugin does not use most guests itself."""
+    return Cell(text=itself.name, href=f"/hosts/{quote(itself.id, safe='')}/details")
 
 
 def guests(
@@ -317,11 +415,13 @@ def guests(
                     _ram(g.maxmem),
                     _iso(host, state, g),
                     _agent(setup, g),
+                    _boot(setup, g),
                     ", ".join(setup.addresses) if setup else None,
-                    None if g.template else itself.name if itself else _add_host(host, g),
+                    None if g.template else _details(itself) if itself else _add_host(host, g),
                     ", ".join(f"{bridge}{vlans}" for bridge, vlans in _bridges(state, g).items()),
                     g.tags.replace(";", ", "),
-                    _console(host, state, g),
+                    _edit_boot(host, setup, g),
+                    _console(host, g),
                     *buttons,
                 ]
             )
@@ -329,10 +429,14 @@ def guests(
     table = Table(
         columns=[
             *("ID", "State", "Name", "Type", "Host", "Uptime", "CPUs", "RAM", "ISO", "Agent"),
-            *("IP address", "Majakka host", "Network", "Tags", "", "", "", ""),
+            *("Start at boot", "IP address", "Majakka host", "Network", "Tags"),
+            *("", "", "", "", ""),
         ],
         hidden=_hidden("CPUs", "Network", "Tags"),
-        fixed=["ID", "State", "Name", "Type", "Uptime", "CPUs", "RAM", "ISO", "Agent"],
+        fixed=[
+            *("ID", "State", "Name", "Type", "Uptime", "CPUs", "RAM", "ISO", "Agent"),
+            "Start at boot",
+        ],
         rows=rows,
         keys=keys,
         search=True,
@@ -356,49 +460,119 @@ def guests(
     return PanelContent(blocks=[*blocks, table], reload_seconds=2 if busy else None)
 
 
-def images(host: Host, g: Guest, found: Sequence[Image] | None, problem: str = "") -> PanelContent:
-    """The ISO images to choose from for the CD drive of a virtual machine. ``found``: None if
-    they could not be read."""
-    if problem or found is None:
-        return PanelContent(
-            blocks=[
-                Text(
-                    text=problem or "Reading the ISO images.", status=CRITICAL if problem else None
-                )
-            ],
-            reload_seconds=None if problem else 2,
+def choose_image(g: Guest, found: Sequence[Image]) -> Question:
+    """Which ISO image to put in the CD drive of a virtual machine."""
+    choices = [
+        Choice(
+            value=i.volid,
+            label=i.name,
+            hint=" · ".join([i.storage, *([_whole_gb(i.size, least=1)] if i.size else [])]),
         )
-    what = _what(g)
-    rows = [
-        [
-            i.name,
-            i.storage,
-            _whole_gb(i.size, least=1) if i.size else None,
-            Button(
-                action="iso",
-                label="Put it in the CD drive",
-                icon="disc",
-                confirm=f"Put {i.name} in the CD drive of {what}?",
-                params={"host": host.id, "guest": str(g.vmid), "image": i.volid},
-            ),
-        ]
-        for i in found
+        for i in found[:MAX_IMAGES]
     ]
-    table = Table(
-        columns=["ISO image", "Storage", "Size", ""],
-        fixed=["Storage", "Size"],
-        rows=rows,
-        search=True,
-        page_size=PAGE,
-        empty="No ISO images on the storages of this host.",
+    return Question(text=f"Put an ISO image in the CD drive of {_what(g)}?", choices=choices)
+
+
+# ------------------------------------------------------------------ start at boot
+def edit_boot(host: Host, g: Guest, boot: Boot) -> DrawerContent:
+    """The drawer for one guest."""
+
+    def number(name: str, label: str, value: int | None, help: str) -> InputField:
+        return InputField(
+            name=name,
+            label=label,
+            type=FieldType.NUMBER,
+            default=value if value is None or value <= MAX_BOOT else None,
+            min=0,
+            max=MAX_BOOT,
+            help=help,
+        )
+
+    fields = [
+        InputField(
+            name="on",
+            label="Start at boot",
+            type=FieldType.BOOL,
+            default=boot.on,
+            help=f"Start it when {host.name} starts.",
+        ),
+        number(
+            "order",
+            "Order",
+            boot.order,
+            "The lowest starts first, and shuts down last. Empty: after all that have one.",
+        ),
+        number(
+            "up",
+            "Startup delay in seconds",
+            boot.up,
+            "How long to wait after starting it, before the next one starts. Empty: 3 for a "
+            "virtual machine, and none for a container.",
+        ),
+        number(
+            "down",
+            "Shutdown timeout in seconds",
+            boot.down,
+            "How long it gets to shut down when the host does. Empty: what Proxmox VE uses.",
+        ),
+    ]
+    return DrawerContent(
+        name=_what(g),
+        columns=[[DrawerGroup(title="Start at boot", parts=[Fields(fields=fields)])]],
+        save=Button(
+            action="boot",
+            label="Save",
+            primary=True,
+            params={"host": host.id, "guest": str(g.vmid)},
+        ),
     )
-    text = f"Choose the ISO image to put in the CD drive of {what}."
-    return PanelContent(blocks=[Text(text=text), table])
 
 
-def no_guest() -> PanelContent:
-    text = "No such virtual machine with a CD drive. Go back, and choose one again."
-    return PanelContent(blocks=[Text(text=text)])
+def boot_order(state: NodeState) -> list[tuple[Guest, Boot]]:
+    """The guests that start with the host, in the order in which Proxmox VE starts them."""
+    found = [
+        (g, setup.boot)
+        for g in state.guests
+        if not g.template and (setup := state.setups.get(g.vmid)) and setup.boot.on
+    ]
+    return sorted(found, key=lambda x: (x[1].order is None, x[1].order or 0, x[0].vmid))
+
+
+def boot_sequence(host: Host, state: NodeState | None) -> PanelContent:
+    """What starts after what when the host boots, from top to bottom."""
+    if state is None:
+        return PanelContent(blocks=[Text(text="Nothing read yet.")])
+    blocks: list[Block] = []
+    unknown = [
+        _what(g) for g in state.guests if not g.template and state.setups.get(g.vmid) is None
+    ]
+    if unknown:
+        text = f"Not known, as their configuration could not be read: {', '.join(unknown)}."
+        blocks.append(Text(text=text, status=WARNING))
+    order = boot_order(state)
+    if not order:
+        text = "No virtual machine or container is set to start at boot."
+        return PanelContent(blocks=[*blocks, Text(text=text)])
+    nodes = [Node(id="host", label=f"{host.name} boots")]
+    for number, guests in groupby(order[:MAX_BOOT], key=lambda x: x[1].order):
+        lines = [
+            NodeLine(
+                label=_what(g) + (f" · then wait {boot.up} s" if boot.up else ""),
+                status=OK if g.running else CRITICAL,
+            )
+            for g, boot in guests
+        ]
+        label = "No order" if number is None else f"Order {number}"
+        nodes.append(Node(id=label, label=label, lines=lines))
+    edges = [Edge(source=a.id, target=b.id) for a, b in pairwise(nodes)]
+    title = (
+        "Proxmox VE starts everything in one box together, apart from the waits shown, and goes on "
+        "to the next box once all of it has started. The marks show what is running now."
+    )
+    blocks.append(Diagram(title=title, vertical=True, nodes=nodes, edges=edges))
+    if (more := len(order) - MAX_BOOT) > 0:
+        blocks.append(Text(text=f"And {more} more after these."))
+    return PanelContent(blocks=blocks)
 
 
 # ------------------------------------------------------------------ storage and networking
@@ -421,11 +595,10 @@ def _storage_status(s: Storage) -> Cell | str:
     return Cell(text="active", status=OK) if s.active else Cell(text="not active", status=CRITICAL)
 
 
-def storage(known: Known, here: Host) -> PanelContent:
+def storage(state: NodeState | None) -> PanelContent:
     rows = [
         [
             s.storage,
-            name,
             s.type,
             _storage_status(s),
             _usage(s),
@@ -434,16 +607,15 @@ def storage(known: Known, here: Host) -> PanelContent:
             ", ".join(sorted(filter(None, s.content.split(",")))),
             "yes" if s.shared else "no",
         ]
-        for name, _, state in _named(known, here)
         for s in (state.storages if state else [])
     ]
     columns = [
-        *("Storage", "Host", "Type", "Status", "In use", "Used", "Size"),
+        *("Storage", "Type", "Status", "In use", "Used", "Size"),
         *("Content", "Shared"),
     ]
     empty = "No storage to show."
-    hidden = _hidden("Type", "Status", "Shared")
-    fixed = ["Storage", "Host", "Type", "Status", "In use", "Used", "Size", "Shared"]
+    hidden = ["Type", "Status", "Shared"]
+    fixed = ["Storage", "Type", "Status", "In use", "Used", "Size", "Shared"]
     table = Table(columns=columns, hidden=hidden, fixed=fixed, rows=rows, empty=empty)
     return PanelContent(blocks=[table])
 
@@ -464,7 +636,7 @@ def _users(state: NodeState) -> dict[str, list[str]]:
     return found
 
 
-def networks(known: Known, view: Mapping[str, str], here: Host) -> PanelContent:
+def networks(state: NodeState | None, view: Mapping[str, str]) -> PanelContent:
     """The interfaces that fit all buttons that are on. At first, that is only Active."""
     active, with_ip, assigned = (
         view.get(name, usual) == "true"
@@ -472,44 +644,37 @@ def networks(known: Known, view: Mapping[str, str], here: Host) -> PanelContent:
     )
     rows = []
     blocks: list[Block] = []
-    for name, _, state in _named(known, here):
-        if state and state.hides_bridges:
-            text = (
-                f"{name}: Proxmox VE leaves out the bridges, because the API token lacks the "
-                "privilege SDN.Audit. To fix it, create a new API token with the key in the panel "
-                "Proxmox hosts."
-            )
-            blocks.append(Text(text=text, status=WARNING))
-        users = _users(state) if state else {}
-        for i in state.interfaces if state else []:
-            addresses = ", ".join(filter(None, (i.cidr or i.address, i.cidr6)))
-            used_by = ", ".join(users.get(i.iface, []))
-            if (
-                (active and not i.active)
-                or (with_ip and not addresses)
-                or (assigned and not used_by)
-            ):
-                continue
-            rows.append(
-                [
-                    i.iface,
-                    name,
-                    i.type,
-                    # Not every interface is in use, so this is no problem by itself.
-                    Cell(text="active", status=OK) if i.active else "not active",
-                    used_by,
-                    addresses,
-                    ", ".join(filter(None, (i.gateway, i.gateway6))),
-                    i.bridge_ports or i.slaves,
-                    "yes" if i.bridge_vlan_aware else "no",
-                    "yes" if i.autostart else "no",
-                    " ".join(i.comments.split()),
-                ]
-            )
+    if state and state.hides_bridges:
+        text = (
+            "Proxmox VE leaves out the bridges, because the API token lacks the privilege "
+            "SDN.Audit. To fix it, create a new API token with the key in the panel Proxmox hosts."
+        )
+        blocks.append(Text(text=text, status=WARNING))
+    users = _users(state) if state else {}
+    for i in state.interfaces if state else []:
+        addresses = ", ".join(filter(None, (i.cidr or i.address, i.cidr6)))
+        used_by = ", ".join(users.get(i.iface, []))
+        if (active and not i.active) or (with_ip and not addresses) or (assigned and not used_by):
+            continue
+        rows.append(
+            [
+                i.iface,
+                i.type,
+                # Not every interface is in use, so this is no problem by itself.
+                Cell(text="active", status=OK) if i.active else "not active",
+                used_by,
+                addresses,
+                ", ".join(filter(None, (i.gateway, i.gateway6))),
+                i.bridge_ports or i.slaves,
+                "yes" if i.bridge_vlan_aware else "no",
+                "yes" if i.autostart else "no",
+                " ".join(i.comments.split()),
+            ]
+        )
     extra = ["Address", "Gateway", "Ports", "VLAN aware", "Starts at boot", "Comment"]
     table = Table(
-        columns=["Interface", "Host", "Type", "Status", "VMs/LXCs", *extra],
-        hidden=_hidden(*extra),
+        columns=["Interface", "Type", "Status", "VMs/LXCs", *extra],
+        hidden=extra,
         rows=rows,
         empty="No such network interfaces.",
     )

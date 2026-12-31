@@ -20,8 +20,8 @@ more, each shows its own copy.
 
 | Panel | What it does |
 |---|---|
-| Ping results, Entries by type, Entries per zone | Rings about the chosen server: how many of the entries that are pinged answer, and what its zones hold |
-| Zones | The zones of the chosen server, and how many of the entries that are pinged answer. The buttons above it show only forward or reverse zones, or forwarders. Click a zone for its entries, or its pencil to edit it. Click the star of a zone to keep it at the top, for you |
+| Ping results, Entries by type, Entries per forward zone, Entries per reverse zone | Rings about the chosen server: how many of the entries that are pinged answer, and what its zones hold |
+| Zones | The zones of the chosen server, and how many of the entries that are pinged answer. The buttons beside the search box show only forward or reverse zones, or forwarders. Click a zone for its entries, or its pencil to edit it. Click the star of a zone to keep it at the top, for you |
 | DNS servers | Click the row of a server to see its zones: the other panels are about that one, and name it in their titles. The arrow reads it again, and shows when that was last done |
 | Entries (page of a zone) | The entries, to change with the pencil or remove with the bin. Select rows to remove several |
 | DNS servers (page of a zone) | Those that have this zone. Click one to see its copy |

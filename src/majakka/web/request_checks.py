@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from urllib.parse import urlsplit
 
-from fastapi import HTTPException, Request
+from fastapi import HTTPException
+from starlette.requests import HTTPConnection
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 BODY_KEY = "majakka.body"  # in the ASGI scope: the _Body of the request
@@ -79,14 +80,15 @@ class BodyLimit:
         await self.app(scope, limited, watched)
 
 
-def allow_body(request: Request, size: int) -> None:
+def allow_body(request: HTTPConnection, size: int) -> None:
     """Let this request be up to ``size`` bytes. Call it after the check of who sent it, and before
     anything reads it."""
-    body: _Body = request.scope[BODY_KEY]
-    body.limit = max(body.limit, size)
+    body: _Body | None = request.scope.get(BODY_KEY)
+    if body is not None:  # a WebSocket has none
+        body.limit = max(body.limit, size)
 
 
-def from_elsewhere(request: Request, own: str) -> bool:
+def from_elsewhere(request: HTTPConnection, own: str) -> bool:
     """Whether a page of another site made the browser send this, also one on the same domain.
     Programs send neither header. ``own``: Majakka's address, for a proxy that changes ``Host``."""
     site = request.headers.get("sec-fetch-site")

@@ -38,7 +38,13 @@ from majakka.core.dashboard import (
 )
 from majakka.core.jobs import backup_choice
 from majakka.core.links import MAX_LINKS, Link, icon_sources, icon_tag
-from majakka.core.plugins import ActionResult, UploadedFile, drawer_href, reboot_href
+from majakka.core.plugins import (
+    ActionResult,
+    UploadedFile,
+    console_href,
+    drawer_href,
+    reboot_href,
+)
 from majakka.core.runtime import Runtime
 from majakka.core.system import NUMBER_FORMATS
 from majakka.core.workflows import BackupChoice
@@ -71,6 +77,7 @@ _places = TypeAdapter(Annotated[list[int], Field(max_length=1000)])
 templates.env.globals["diagram_layout"] = diagram_layout
 templates.env.globals["drawer_href"] = drawer_href
 templates.env.globals["reboot_href"] = reboot_href
+templates.env.globals["console_href"] = console_href
 templates.env.globals["diff_rows"] = diff_rows
 templates.env.globals["table_page"] = table_page
 templates.env.globals["column_looks"] = column_looks
@@ -413,7 +420,7 @@ async def resize(request: Request, principal: Reader) -> Response:
 @router.post("/dashboard/look")
 async def set_look(request: Request, principal: Reader) -> Response:
     """How the panel at ``place`` looks there: any of LOOK, such as ``legend``, "beside" or
-    "on_ring", or ``hide_tools``, "true" or "false"."""
+    "on_ring", or ``hide_tools`` or ``collapsed``, "true" or "false"."""
     await verify_csrf(request)
     form = await request.form()
     try:

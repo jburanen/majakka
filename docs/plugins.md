@@ -8,7 +8,7 @@ register beyond the plugin itself.
 - **What it is:** [Capabilities](#capabilities) · [README and source](#readme-and-source) · [The icon](#the-icon)
 - **Hosts:** [What a plugin gets: `self.ctx`](#what-a-plugin-gets-selfctx) · [Using hosts](#using-hosts) · [Patch providers](#patch-providers) · [Inventory sources](#inventory-sources) · [OS types](#os-types) · [HTTPS APIs](#https-apis) · [Host prerequisites (SSH-based providers)](#host-prerequisites-ssh-based-providers)
 - **Work and data:** [Actions](#actions) · [Jobs](#jobs) · [Cache](#cache) · [Store](#store) · [Ping](#ping) · [Events](#events) · [Notifications](#notifications)
-- **In the web UI:** [The settings page](#the-settings-page) · [A page in the sidebar](#a-page-in-the-sidebar) · [Dashboard panels](#dashboard-panels) · [Drawers](#drawers) · [Widgets](#widgets) · [Toasts](#toasts)
+- **In the web UI:** [The settings page](#the-settings-page) · [A page in the sidebar](#a-page-in-the-sidebar) · [Dashboard panels](#dashboard-panels) · [Drawers](#drawers) · [Consoles](#consoles) · [Widgets](#widgets) · [Toasts](#toasts)
 - **Beyond the web UI:** [API routes of your own](#api-routes-of-your-own)
 - **Publishing:** [Installing](#installing) · [Importing](#importing)
 
@@ -814,6 +814,9 @@ Open it with `Cell(text=host.name, href=host_href("docker", host.id))`, over the
 
 For a few facts and buttons that belong to the settings, such as when the last scan was, give a panel `per_host=True` and
 `in_details=True` (since plugin API 9.5): it is above the settings, and not on the page for the host.
+For something else about the host, such as a table, add `details_group="open"` or `"folded"` (since plugin API 9.13): the
+panel is then in a group of its own, with its title, above the group with the settings. A folded one is loaded once a
+user opens it.
 
 ## OS types
 
@@ -966,7 +969,9 @@ async with asyncio.timeout(600), api.open_socket("/v1/deploy") as socket:
 ```
 
 It raises `SocketRefusedError`, with the `status` and `text` of the answer, if the server does not open one. That and
-`CertificateError` are in `majakka.core.plugins`, and are ConnectionErrors too.
+`CertificateError` are in `majakka.core.plugins`, and are ConnectionErrors too. For a server that sends bytes, read them with
+`socket.chunks()`, and send bytes with `send()`. `open_socket(path, compress=False)` is for one that does not take compressed
+messages (both since plugin API 9.14).
 
 ## Events
 
@@ -1140,12 +1145,12 @@ those that go in a column beside it.
 |---|---|
 | `Text` | A paragraph, with an optional heading and status icon. With `hint=True` it is smaller and gray. With `code=True` (since plugin API 7.17) it is in a fixed-width font with its lines and spaces kept, such as a file, and scrolls sideways if a line is too long. With a `label` (since plugin API 8.14), that comes before it on the same line, small and gray, such as the name of a field before what was entered |
 | `Stats` | Headline numbers side by side, with optional notes, status and links. Since plugin API 7.17, `buttons=[...]` puts buttons to their right, in two rows |
-| `Table` | Rows of text, numbers, dates, or `Cell`s with a status icon or link, and a `note` after it that is not part of the link. With `dot=True` only a coloured dot, and the text as its tooltip (`color=` gives it a colour that means more than the status, as in `Chart.colors`), with `muted=True` grey text for a value that is not its own, such as an inherited one, and with `tooltip=` text on hover, or with `icon=True` only the status icon. With `os_logo=host.id`, the logo of the OS of that host is before the text. With `filter`, the text is a filter, see below. A `Button` in a row is about that row |
+| `Table` | Rows of text, numbers, dates, or `Cell`s with a status icon or link, and a `note` after it that is not part of the link. With `dot=True` only a coloured dot, and the text as its tooltip (`color=` gives it a colour that means more than the status, as in `Chart.colors`; since plugin API 9.13, plain text without a status can have one too), with `muted=True` grey text for a value that is not its own, such as an inherited one, and with `tooltip=` text on hover, or with `icon=True` only the status icon. With `os_logo=host.id`, the logo of the OS of that host is before the text. With `filter`, the text is a filter, see below. A `Button` in a row is about that row |
 | `Chart` | `line`, `area` or `bar` graph (bars can be stacked), up to 8 series. Or a `ring`: one series, any number of parts. |
 | `Diff` | Two versions of a text side by side in a fixed-width font, as a diff shows them: removed lines in red on the left, added ones in green on the right. Whole, or with `context=3` only the lines around each change. `before_title` and `after_title` are above them. Since plugin API 7.17 |
 | `Divider` | A line across the panel between its parts, such as a status and a form, which then need no panels of their own. Since plugin API 7.17 |
 | `Group` | A titled box around parts that belong together, as on the pages of Settings: `title`, `hint` (what it is for) and `blocks`, of `Text`, `Stats`, `Buttons`, `Form` and `Divider`. For a panel with settings on more than one subject, each with a form of its own. Since plugin API 8.5 |
-| `Diagram` | Boxes (`nodes=[Node(id="a", label="A")]`) joined by arrows (`edges=[Edge(source="a", target="b")]`), laid out left to right. Each column of boxes is as wide as its longest label, up to about 50 characters |
+| `Diagram` | Boxes (`nodes=[Node(id="a", label="A")]`) joined by arrows (`edges=[Edge(source="a", target="b")]`), laid out left to right. Each column of boxes is as wide as its longest label, up to about 50 characters. With `vertical=True` (since plugin API 9.13), it goes from top to bottom, such as for a long chain. `Node(lines=[NodeLine(label="B")])` (since plugin API 9.14) puts things that belong together in one box, below its label |
 | `Buttons` | Buttons that call `panel_action()`, with an optional question first. `icon` shows an icon in place of the label, `last` adds a time to the tooltip; `icon="bug"` (since plugin API 7.17) is for a scan for vulnerabilities, `shield` and `barrier` (since 8.13) are for protection and maintenance, and `delete_settings` and `delete_linked` (since 9.11) are for deleting something with its settings, or with what needs it. With `icon="power"` and `on=True` or `False` it is a green or gray power button. `disabled=True` shows one that cannot be pressed: say why in its label. `status` makes one that is on orange with a "!" if it is a warning, and `note` says more in its tooltip |
 | `Filters` | Fields that choose what the panel shows, see below. With `buttons=True`, `BOOL` fields are buttons that are on or off |
 | `Form` | Fields with a button. `panel_action()` gets the values in `params`, as text (`"true"` or `"false"` for `BOOL`). `BOOL` fields at the end are next to the button. Since plugin API 7.17: `more=[...]` adds up to three buttons that send the same fields, and `instant=True` sends the form as soon as a field changes, with no button shown, for a choice that is saved at once. Since 7.22, `inline=True` puts the button beside one short field, such as a name and Update, in place of below it. A `Button` with `danger=True` is red, for what deletes or interrupts something, and one with `outline=True` is outlined in the theme colour, the second choice next to a `primary` one |
@@ -1157,7 +1162,7 @@ hidden until a user turns them on. Without `hidden`, all are shown. A column wit
 choices are kept by title, and by the place of the table in the panel. A search also looks in
 hidden columns.
 
-Columns of only numbers or dots are centered by themselves, and so are those with icons. Put the titles of
+Columns of only numbers, percentages (since plugin API 9.14) or dots are centered by themselves, and so are those with icons. Put the titles of
 columns with short things, such as a status or a number, in `fixed=["Status"]`: they are only as wide as they need
 to be, and the other columns share the rest.
 
@@ -1284,7 +1289,8 @@ because the number may be a port or an id. Numbers in text that a plugin writes 
 the colour of the status, or grey without one, with the text as its tooltip. The symbols: `console` and `disc`, and
 since plugin API 7.19 `spinner`: a turning blue circle for something that is being done now, such as in the state
 column of a host that an action is working on (`Cell(text="Installing updates", symbol="spinner")`); since 7.22
-`list`, for something about layout that is not urgent. With an
+`list`, for something about layout that is not urgent; and since 9.14 `info`, which with an `href` is the button for
+details that the Hosts page has too. With an
 `href`, the symbol is the link, in the colour of links if it has no status.
 
 **A symbol before the text:** `Cell(text="Public", mark="globe")` (since plugin API 8.13) shows the symbol in the theme
@@ -1297,6 +1303,9 @@ that, it opens in a tab.
 
 **A meter in a cell:** `Cell(text="45 of 50", meter=0.9, status=HealthStatus.CRITICAL)` shows a bar that is that
 full before the text, in the colour of the status.
+
+**Links to other sites:** any `href` that starts with `https://` or `http://` opens in a new tab, and gets the external link icon
+after its text by itself. Do not add one.
 
 **Links in a cell:** `Links(links=[Link(text="CVE-2026-1", href="https://...", pill="9.8", status=...)], sort=9.8)` is a cell
 with any number of links, each with a pill before it if you want. The first three are shown, and the others after a click.
@@ -1388,7 +1397,9 @@ leaves the field, it is shown in words below it. Every field for such a schedule
 on what is there now, leave it out, and return `ActionResult(message=..., ask=Question(...))` from `panel_action()` without
 doing anything. `Question(text=..., changes=[Change(name=..., before=..., after=...)], options=[...])` shows a table of what
 changes, with an arrow to the new version, and checkboxes (`FieldType.BOOL`). If the user goes on, `panel_action()` is called
-again with the same `params`, the checkboxes as `"true"` or `"false"`, and `confirmed` as `"true"`. It has 30 seconds each time.
+again with the same `params`, the checkboxes as `"true"` or `"false"`, and `confirmed` as `"true"`. It has 30 seconds each time. With `choices=[Choice(value=..., label=..., hint=...)]` (since plugin API
+9.14), the user has to choose one of them to go on, and `params["chosen"]` is its value. A long list has a search box. Check
+the value, as a browser can send anything.
 
 **After a job:** when the actions of a plugin that ran in a job have ended, all of its panels on open pages load again.
 
@@ -1491,6 +1502,40 @@ Core signs in to the host and reboots it in a job, `host.reboot`, unless its mai
 administrators see the button. In a table, others see its `note` as a dot, and the link as plain text. For any other host, the
 drawer does not open. An action that restarts a host as part of its own work, such as after updates, still does that itself,
 with `restarts_with` and `ctx.may_reboot()`.
+
+## Consoles
+
+A plugin can show the screen or the terminal of something on a host, in a window of its own (since plugin API 9.14). The
+plugin connects with its own login, and core does the rest: the page, the WebSocket to the browser, and the check of who may
+use it. Only operators and administrators can. Name the action that it is in the activity log in the manifest, with
+`console_action="console"`, and give a panel a button:
+
+```python
+Button(
+    console=True, label="Open the console", icon="console", params={"host": host.id, "vm": "101"}
+)
+```
+
+`params` needs the id of the host as `host`. `open_console()` gets them, and gives a `Console`:
+
+```python
+class Shell(Console):
+    kind = "terminal"  # or "screen", for VNC
+
+    async def send(self, data: bytes) -> None: ...  # what the user typed
+    async def resize(self, columns: int, rows: int) -> None: ...  # only for a terminal
+    async def output(self) -> AsyncIterator[bytes]: ...  # until it ends
+
+
+@asynccontextmanager
+async def open_console(self, view: dict[str, str]) -> AsyncIterator[Console]:
+    async with self._connect(view) as shell:  # raise ValueError if there is no such thing
+        yield shell
+```
+
+`name` is what it is of, for the title and the activity log. If VNC asks for a password, give it as `password`: the browser
+gets it, so use one that is only for this connection. Everyone who may use the plugin gets the console with the rights of the
+plugin's login. Say so in the README.
 
 ## Widgets
 

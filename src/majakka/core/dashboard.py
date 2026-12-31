@@ -342,7 +342,7 @@ class PanelSize(BaseModel):
 
 
 # What a user changes of how a panel looks in one place, with a button of the panel.
-LOOK = ("legend", "hide_tools")
+LOOK = ("legend", "hide_tools", "collapsed")
 
 
 class Placement(PanelSize):
@@ -359,6 +359,8 @@ class Placement(PanelSize):
     legend: Literal["beside", "on_ring"] = "beside"
     # Hide the row above its tables: their search, filters and buttons. Of this place only too.
     hide_tools: bool = False
+    # Only its title bar is shown. Its size is kept, for when it is expanded again.
+    collapsed: bool = False
     # Only of a Links panel. The browser sends the id back, but never the links.
     id: str = Field(default="", pattern=r"^[0-9a-f]{0,32}$")
     links: list[Link] = Field(default_factory=list)
@@ -618,11 +620,17 @@ class DashboardService:
                 raise PanelError(f"there is no host {b.reboot!r} to reboot")
             if b.drawer and b.drawer not in drawers:
                 raise PanelError(f"drawer {b.drawer!r} is not in PluginManifest.drawers")
+            if b.console and not self._has_consoles(panel.source):
+                raise PanelError("PluginManifest.console_action is missing")
             if b.action and b.action not in panel.spec.actions:
                 raise PanelError(f"action {b.action!r} is not in PanelSpec.actions")
         return content
 
     # ------------------------------------------------------------------ drawers
+    def _has_consoles(self, source: str) -> bool:
+        loaded = self._plugins.plugins.get(source)
+        return loaded is not None and loaded.instance.manifest.console_action is not None
+
     def _drawer_ids(self, source: str) -> set[str]:
         loaded = self._plugins.plugins.get(source)
         return {d.id for d in loaded.instance.manifest.drawers} if loaded else set()

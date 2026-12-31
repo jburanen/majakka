@@ -26,7 +26,7 @@ from pydantic import BaseModel, Field
 
 from majakka.core.plugins import check_cron
 
-from . import daemon
+from . import daemon, orphans
 from .compose import Compose, ComposeError
 from .cves import SCHEDULE
 from .envfile import EnvFile, interpolate, masked
@@ -134,7 +134,7 @@ def read_command(folders: Sequence[str], added: Sequence[str], skip_hidden: bool
         "[ -n \"$iids\" ] && docker image inspect --format '{{.Id}} {{json .RepoDigests}}' $iids"
         " 2>/dev/null; "
         "echo @@projects; docker compose ls -a --format json 2>/dev/null; "
-        f"{daemon.READ}"
+        f"{orphans.READ}{daemon.READ}"
         f"echo @@files; {find}{extra}"
         "echo @@end"
     )
@@ -239,6 +239,9 @@ class Project(BaseModel):
     kind: str = ""  # BUILD or RELEASE, if a user said so; empty: as its file says
     networks: int = 0  # that the services use
     volumes: int = 0  # defined at the top of the file
+    # Those with a name of their own there, and external ones. Docker names the others after the
+    # project, and labels them with it.
+    volume_names: list[str] = Field(default_factory=list)
     error: str = ""  # why the file could not be read
 
     @property
@@ -289,6 +292,9 @@ class HostState(BaseModel):
     containers: list[Container] = Field(default_factory=list)
     projects: list[Project] = Field(default_factory=list)
     logging: daemon.Logging | None = None  # where the logs of its containers go
+    # Those that no container uses. None: not read yet, by a version that did not look for them.
+    spare_volumes: list[orphans.Volume] | None = None
+    spare_images: list[orphans.StoredImage] | None = None
 
     def project(self, path: str) -> Project | None:
         return next((p for p in self.projects if p.path == path), None)
@@ -459,6 +465,11 @@ def parse(text: str, address: str, now: datetime) -> HostState:
         ),
         projects=sorted(projects.values(), key=lambda p: p.path)[:MAX_FILES],
         logging=daemon.parse(parts),
+        spare_volumes=orphans.parse_volumes(parts.get("volumes", "")),
+        spare_images=orphans.parse_images(
+            parts.get("all_images", ""),
+            (line.partition(" ")[2].strip() for line in parts.get("image_ids", "").splitlines()),
+        ),
     )
 
 
@@ -480,6 +491,7 @@ def describe(project: Project, text: str | None) -> None:
     project.builds = [s.name for s in compose.all_services() if s.build]
     project.networks = len(compose.networks_used())
     project.volumes = len(compose.top("volumes"))
+    project.volume_names = compose.volume_names()
 
 
 # ------------------------------------------------------------------ one project

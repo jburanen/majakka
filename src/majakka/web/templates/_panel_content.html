@@ -1,5 +1,5 @@
 {% from "_tables.html" import table_head, star with context %}
-{% from "_icons.html" import icon, os_logo_svg %}
+{% from "_icons.html" import icon, icon_link, os_logo_svg %}
 {% from "_panel_inputs.html" import input %}
 {% set status_icons = {'ok': 'check', 'warning': 'alert', 'critical': 'x', 'unknown': 'clock'} %}
 {% macro mark(status, text) %}<span class="status {{ status.value }}">{{ icon(status_icons[status.value]) }}{{ text }}</span>{% endmacro %}
@@ -17,18 +17,20 @@
   {%- elif c is string or c is number %}{{ c | number(group=false) }}
   {%- elif c.strftime is defined %}<span class="nowrap">{{ c | local_time }}</span>
   {%- elif c.dot %}<span class="dot {{ ('color-' ~ c.color) if c.color else c.status.value }}" role="img" title="{{ c.text }}" aria-label="{{ c.text }}"></span>
+  {%- elif c.symbol == 'info' and c.href %}{{ icon_link('info', c.text, c.href) }}
   {%- elif c.symbol and c.href %}<a class="symbol status{% if c.symbol == 'spinner' %} running{% elif c.status %} {{ c.status.value }}{% endif %}" href="{{ c.href }}"{{ target(c.href, c.window) }} title="{{ c.text }}" aria-label="{{ c.text }}">{{ icon(c.symbol) }}</a>
   {%- elif c.symbol %}<span class="status{% if c.symbol == 'spinner' %} running{% elif c.status %} {{ c.status.value }}{% endif %}" role="img" title="{{ c.text }}" aria-label="{{ c.text }}">{{ icon(c.symbol) }}</span>
   {%- elif c.icon %}<span class="status {{ c.status.value }}" role="img" title="{{ c.text }}" aria-label="{{ c.text }}">{{ icon(status_icons[c.status.value]) }}</span>
   {%- elif c.meter is not none %}<span class="meter{% if c.status %} {{ c.status.value }}{% endif %}"><span class="gauge" role="img" aria-label="{{ (c.meter * 100) | round | int }}%"><span style="width: {{ (c.meter * 100) | round(1) }}%"></span></span>{{ linked(c.href, c.text) }}</span>{% if c.note %} {{ c.note }}{% endif %}
   {%- elif c.os_logo %}<span class="os">{{ os_logo_svg(os_logo(c.os_logo)) }}<span>{{ words(c) }}</span></span>
-  {%- elif c.muted or c.tooltip %}<span{% if c.muted %} class="muted"{% endif %}{% if c.tooltip %} title="{{ c.tooltip }}"{% endif %}>{{ words(c) }}</span>
+  {%- elif c.muted or c.tooltip or c.color %}<span{% if c.muted %} class="muted"{% elif c.color %} class="text-{{ c.color }}"{% endif %}{% if c.tooltip %} title="{{ c.tooltip }}"{% endif %}>{{ words(c) }}</span>
   {%- else %}{{ words(c) }}{% endif -%}
 {%- endmacro %}
 {% macro look(x) %}{{ 'off' if not x.on else 'failing' if x.status and x.status.value in ('warning', 'critical') else 'waiting' if x.status and x.status.value == 'unknown' else 'on' }}{% endmacro %}
 {% macro state(x) %}{% set text = x.label if x.disabled else x.note or ('On' if x.on else 'Off') %}<span class="power {{ look(x) }}{% if x.disabled %} unavailable{% endif %}" role="img" title="{{ text }}" aria-label="{{ text }}">{{ icon(x.icon or 'power') }}</span>{% endmacro %}
-{% macro opens(x) %}{% if x.reboot or panel_key.split('/')[0] ~ '/' ~ x.drawer in own_drawers %}{% if x.disabled %}<button type="button" class="secondary{% if x.icon and not x.with_label %} icon-button{% endif %}" title="{{ x.label }}" aria-label="{{ x.label }}" disabled>{% else %}<a class="button {{ 'danger' if x.danger else '' if x.primary else 'outline' if x.outline else 'secondary' }}{% if x.icon %} {{ 'with-icon' if x.with_label else 'icon-button' }}{% endif %}" href="{{ reboot_href(panel_key.split('/')[0], x.reboot) if x.reboot else drawer_href(panel_key.split('/')[0], x.drawer, x.params) }}"{% if x.icon and not x.with_label %}{% set hint = (x.note ~ '. ' if x.note else '') ~ x.label %} title="{{ hint }}" aria-label="{{ hint }}"{% endif %}>{% endif %}{% if x.icon %}{{ icon(x.icon) }}{% endif %}{% if x.with_label or not x.icon %}{{ x.label }}{% endif %}{{ '</button>' | safe if x.disabled else '</a>' | safe }}{% endif %}{% endmacro %}
-{% macro button(x, number=None, type='button') %}{% if x.drawer or x.reboot %}{{ opens(x) }}{% else %}{{ presses(x, number, type) }}{% endif %}{% endmacro %}
+{# A console opens in a window of its own: dashboard.js. #}
+{% macro opens(x) %}{% if x.console %}<a class="button secondary{% if x.icon and not x.with_label %} icon-button{% elif x.icon %} with-icon{% endif %}" href="{{ console_href(panel_key.split('/')[0], x.params) }}" target="_blank" rel="noopener" data-window title="{{ x.label }}" aria-label="{{ x.label }}">{% if x.icon %}{{ icon(x.icon) }}{% endif %}{% if x.with_label or not x.icon %}{{ x.label }}{% endif %}</a>{% elif x.reboot or panel_key.split('/')[0] ~ '/' ~ x.drawer in own_drawers %}{% if x.disabled %}<button type="button" class="secondary{% if x.icon and not x.with_label %} icon-button{% endif %}" title="{{ x.label }}" aria-label="{{ x.label }}" disabled>{% else %}<a class="button {{ 'danger' if x.danger else '' if x.primary else 'outline' if x.outline else 'secondary' }}{% if x.icon %} {{ 'with-icon' if x.with_label else 'icon-button' }}{% endif %}" href="{{ reboot_href(panel_key.split('/')[0], x.reboot) if x.reboot else drawer_href(panel_key.split('/')[0], x.drawer, x.params) }}"{% if x.icon and not x.with_label %}{% set hint = (x.note ~ '. ' if x.note else '') ~ x.label %} title="{{ hint }}" aria-label="{{ hint }}"{% endif %}>{% endif %}{% if x.icon %}{{ icon(x.icon) }}{% endif %}{% if x.with_label or not x.icon %}{{ x.label }}{% endif %}{{ '</button>' | safe if x.disabled else '</a>' | safe }}{% endif %}{% endmacro %}
+{% macro button(x, number=None, type='button') %}{% if x.drawer or x.reboot or x.console %}{{ opens(x) }}{% else %}{{ presses(x, number, type) }}{% endif %}{% endmacro %}
 {% macro presses(x, number=None, type='button') %}{% set hint = (x.note ~ '. ' if x.note else '') ~ x.label ~ ('. Last: ' ~ (x.last | utc) if x.last else '') %}<button type="{{ type }}" class="{{ 'danger' if x.danger else ('power ' ~ look(x)) if x.on is not none else '' if x.primary else 'outline' if x.outline else 'secondary' }}{% if x.icon %} {{ 'with-icon' if x.with_label else 'icon-button' }}{% endif %}"{% if x.icon or x.last %} title="{{ hint }}" data-local-title{% endif %}{% if x.icon %} aria-label="{{ (x.note ~ '. ' if x.note else '') ~ x.label }}"{% endif %} data-action="{{ x.action }}"
   data-params="{{ x.params | tojson | forceescape }}"{% if x.confirm %} data-confirm="{{ x.confirm }}"{% if x.action in backup_actions and x.params.dry_run != 'true' %} data-backup="{{ 'yes' if backs_up else 'no' }}"{% endif %}{% endif %}{% if number is not none %} data-selection="{{ number }}" disabled{% elif x.disabled %} disabled{% endif %}>{% if x.icon %}{{ icon(x.icon) }}{% endif %}{% if x.with_label or not x.icon %}{{ x.label }}{% endif %}</button>{% endmacro %}
 {# Buttons about a whole table (Table.tools), next to its search box, each with when it was last used. One that
@@ -108,10 +110,14 @@
   <svg width="{{ d.width }}" height="{{ d.height }}" viewBox="0 0 {{ d.width }} {{ d.height }}" role="img" aria-label="{{ b.title }}">
     {# Inline arrowheads: marker ids could clash between panels. #}
     {% for p in d.paths %}<path class="edge" d="{{ p }}"/>{% endfor %}
-    {% for e in b.edges %}{% for box in d.boxes if box.node.id == e.target %}<path class="arrow" d="M{{ box.x }} {{ box.y + 18 }}l-7 -4v8z"/>{% endfor %}{% endfor %}
+    {% for a in d.arrows %}<path class="arrow" d="{{ a }}"/>{% endfor %}
     {% for box in d.boxes %}
-    <foreignObject x="{{ box.x }}" y="{{ box.y }}" width="{{ box.w }}" height="36">
+    <foreignObject x="{{ box.x }}" y="{{ box.y }}" width="{{ box.w }}" height="{{ box.h }}">
+      {% if box.node.lines %}
+      <div class="node with-lines">{% for x in [box.node] + box.node.lines %}<div class="line">{% if x.status %}{{ mark(x.status, '') }}{% endif %}<span>{{ x.label }}</span></div>{% endfor %}</div>
+      {% else %}
       <div class="node">{% if box.node.status %}{{ mark(box.node.status, '') }}{% endif %}<span>{{ box.node.label }}</span></div>
+      {% endif %}
     </foreignObject>
     {% endfor %}
   </svg></div>

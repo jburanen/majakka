@@ -182,9 +182,7 @@ items are complete. Until then, changes are released as 0.5.x.
 - 📋 `core` Agentic independent code security review (every release)
 - 📋 `core` Documentation: update documentation pages at majakka.dev (every release)
 - 📋 `core` Update/refresh hint text throughout project (every release)
-- 🚧 `core` Proxmox VE: the Majakka host column of the guests table should be a link to open the host details drawer
 - 📋 `core` Switches: port status and control, vlan config and assignment, trunk ports
-- 🚧 `core` Docker: add visibility of orphaned volumes and images no longer associated with any container, and of any crontab jobs related to docker.
 - 💡 `core` Jobs: live command output on job pages while a job runs, kept with the job for a set time, with download
 - 💡 `core` `dnf` / `yum` patch provider (RHEL, Rocky, Alma, Fedora)
 
@@ -192,6 +190,7 @@ items are complete. Until then, changes are released as 0.5.x.
 
 - 💡 `core` Health-check framework, plus status history with retention limits. Basic checks: reachability, disk, service state, certificate expiry
 - 💡 `core` Health gate: after a job changes a host, check that it still works, and stop before the next host if not. Set per host or tag, for workflows and plugin pages alike
+- 💡 `core` Nginx UI: add capability to manage more than one instance
 - 💡 `core` Workflows: steps that drain a host before work and bring it back after, by any plugin that can
 - 💡 `core` Incoming webhooks: verified endpoints that plugins can subscribe to
 - 💡 `core` Authentication: API tokens for automation and scripts, scoped to a role
@@ -202,9 +201,10 @@ items are complete. Until then, changes are released as 0.5.x.
 - 💡 `core` Plugin marketplace / registry listing
 - 💡 `core` Topology: show the switch ports that interfaces are connected to
 - 📋 `core` Proxmox VE: implement and test handling of PVE clusters and Ceph filesystems
+- 💡 `core` Proxmox VE: open consoles as the signed-in user with single sign-on (OpenID Connect), as an option per host, so that Proxmox VE applies and logs their own account
+- 💡 `core` Proxmox VE: investigate adding copy/paste support
 
 - 💡 `core` Linux: interfaces, dns, ntp, bash aliases, ssh keys, etc
-- 🚧 `core` Proxmox VE: revisit authentication options to resolve the 403 error when launching console without an active session already established, read in and display/edit the start at boot settings including a dependency-style visualization
 - 🚧 `core` Restic: add restore capability, or command building for manual pasting
 - 💡 `core` Prometheus: target health monitoring (and config?)
 - 💡 `core` Hosts: add terminal/ssh access

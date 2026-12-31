@@ -135,9 +135,16 @@ def test_it_has_only_the_plugin_it_is_opened_from(
     assert groups("/hosts/t1/details") == facts
     # These have no settings for a host. What they show about one is on their page for it.
     assert groups(host_href("apt", "t1")) == groups(host_href("demo", "t1")) == facts
-    assert groups(host_href("docker", "t1"))[:4] == [*facts, "Docker"]
+    own = ["Orphaned volumes and images", "Cron jobs for Docker"]
+    assert groups(host_href("docker", "t1"))[:6] == [*facts, *own, "Docker"]
     page = drawer_get(client, host_href("docker", "t1")).text
-    assert re.findall(r'data-panel="([^"]+)"', page) == ["docker/host_settings"]
+    assert re.findall(r'data-panel="([^"]+)"', page) == [
+        "docker/orphans",
+        "docker/cron",
+        "docker/host_settings",
+    ]
+    assert '<details class="group own"><summary>Orphaned volumes and images</summary>' in page
+    assert '<details class="group own" open><summary>Cron jobs for Docker</summary>' in page
     for plugin, panel in (("apt", "apt/host"), ("demo", "demo/one")):
         page = client.get(f"/plugins/{plugin}/hosts/t1").text
         assert f'data-panel="{panel}"' in page
@@ -226,6 +233,8 @@ def test_what_a_manifest_can_say(demo: DemoPlugin) -> None:
         DrawerSpec(id="a", title="A", host_settings=True, button="Open")
     with pytest.raises(ValidationError, match="for a panel with per_host"):
         PanelSpec(id="a", title="A", in_details=True)
+    with pytest.raises(ValidationError, match="for a panel with in_details"):
+        PanelSpec(id="a", title="A", per_host=True, details_group="open")
 
 
 def test_every_group_of_the_host_settings_folds(client: TestClient) -> None:

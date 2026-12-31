@@ -19,7 +19,6 @@ from majakka.core.plugins import (
     DrawerPart,
     Fields,
     FieldType,
-    Filters,
     InputField,
     PanelContent,
     Series,
@@ -269,9 +268,10 @@ def types_ring(s: Server, busy: bool) -> PanelContent:
     return _ring(s, _largest(found), "Entries by type", busy)
 
 
-def zones_ring(s: Server, busy: bool) -> PanelContent:
-    found = Counter({z.name: len(s.entries(z)) for z in s.zones})
-    return _ring(s, _largest(found), "Entries per zone", busy)
+def zones_ring(s: Server, kind: str, busy: bool) -> PanelContent:
+    """``kind``: "forward" or "reverse", which zones it is about."""
+    found = Counter({z.name: len(s.entries(z)) for z in s.zones if _kind(z) == kind})
+    return _ring(s, _largest(found), f"Entries per {kind} zone", busy)
 
 
 def _power(on: bool, what: str, params: dict[str, str], unavailable: str = "") -> Button:
@@ -365,12 +365,12 @@ def zones(s: Server, pings: Pings, busy: bool, kinds: set[str]) -> PanelContent:
         search=True,
         page_size=PAGE,
         empty="No zones of this kind." if kinds and s.zones else empty,
+        filters=[
+            InputField(name=k, label=label, type=FieldType.BOOL, default=k in kinds)
+            for k, label in KINDS.items()
+        ],
     )
-    buttons = [
-        InputField(name=k, label=label, type=FieldType.BOOL, default=k in kinds)
-        for k, label in KINDS.items()
-    ]
-    blocks = [*_problems([s]), Filters(fields=buttons, buttons=True), table]
+    blocks: list[Block] = [*_problems([s]), table]
     if s.state and (hidden := len(s.state.zones) - len(s.zones)):
         text = f"{count(hidden, 'system zone is', 'system zones are')} hidden. {HIDDEN}"
         blocks.append(Text(text=text))

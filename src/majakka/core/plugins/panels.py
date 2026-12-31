@@ -108,6 +108,10 @@ class PanelSpec(_Strict):
     # when that is opened from this plugin, above the settings of DrawerSpec.host_settings. For a
     # few facts and buttons that belong to those. Its size does not count there.
     in_details: bool = False
+    # With in_details, since plugin API 9.13: in a group of its own, with its title, above the group
+    # with the settings of the plugin. For what is not about those, such as a table. "open" or
+    # "folded" is how the group is at first. A folded one is loaded once a user opens it.
+    details_group: Literal["open", "folded"] | None = None
     # The id of one of ``PluginManifest.pages``: this panel is only there, and not on the dashboard
     # or the main page of the plugin.
     page: Id | None = None
@@ -125,6 +129,8 @@ class PanelSpec(_Strict):
         _check_inputs(self.settings)
         if self.in_details and not self.per_host:
             raise ValueError("in_details is for a panel with per_host")
+        if self.details_group and not self.in_details:
+            raise ValueError("details_group is for a panel with in_details")
         if self.per_host and (self.settings or self.multiple):
             raise ValueError("settings and multiple are for the dashboard, not for per_host")
         if self.page and (self.per_host or self.settings or self.multiple):
@@ -232,7 +238,8 @@ class Stat(_Strict):
 
 # spinner: something runs (since API 7.19). list: about layout, nothing urgent (since 7.22).
 # globe: anyone can reach it (since 8.13).
-CellSymbol = Literal["console", "disc", "spinner", "list", "globe"]
+# info: with href, the button for details as on the Hosts page (since 9.14).
+CellSymbol = Literal["console", "disc", "spinner", "list", "globe", "info"]
 # Colours that say something, in the colours of the theme: see Chart.colors and Cell.color.
 ChartColor = Literal["red", "orange", "yellow", "green", "blue", "grey"]
 
@@ -251,8 +258,9 @@ class Cell(_Strict):
     # hover, such as where it comes from.
     muted: bool = False
     tooltip: str = ""
-    # Dots only: this colour in place of that of the status, where it says more, such as how
+    # For a dot: this colour in place of that of the status, where it says more, such as how
     # severe something is. The status still decides how the column sorts.
+    # Since plugin API 9.13 also for plain text, without a status: the text is in this colour.
     color: ChartColor | None = None
     icon: bool = False  # the same, with only the icon of the status
     os_logo: str = ""  # the id of a host: show the logo of its OS before the text
@@ -336,8 +344,12 @@ class Cell(_Strict):
             raise ValueError("a window is for a link to another site")
         if (self.muted or self.tooltip) and (self.dot or self.icon or self.symbol):
             raise ValueError("a dot, icon or symbol has its text as its tooltip already")
-        if self.color and not self.dot:
-            raise ValueError("only a dot can have a colour")
+        if (
+            self.color
+            and not self.dot
+            and (self.status or self.symbol or self.filter or self.muted or self.os_logo)
+        ):
+            raise ValueError("only a dot or plain text can have a colour")
         if self.dot and self.icon:
             raise ValueError("choose a dot or an icon")
         if self.filter:
@@ -385,6 +397,7 @@ ButtonIcon = Literal[
     "barrier",  # maintenance (since plugin API 8.13, as "shield")
     "bug",
     "check",  # since plugin API 8.9, as "undo"
+    "console",  # since plugin API 9.14
     "delete",
     "delete_linked",  # with what needs it (since plugin API 9.11, as "delete_settings")
     "delete_settings",  # with its settings
@@ -418,6 +431,10 @@ class Button(_Strict):
     # ctx.linked_host. As for ``drawer``, not in a Form, or with ``confirm``. See
     # reboot_href() too (since plugin API 9.3).
     reboot: str = ""
+    # Or: opens a console in a window of its own, and Plugin.open_console() gets ``params``, with
+    # the id of the host as "host" (since plugin API 9.14). As for ``drawer``, not in a Form, or
+    # with ``confirm``.
+    console: bool = False
     label: str
     confirm: str = ""  # ask this question first
     danger: bool = False
@@ -442,10 +459,13 @@ class Button(_Strict):
 
     @model_validator(mode="after")
     def _status_of_something(self) -> Button:
-        if [bool(self.action), bool(self.drawer), bool(self.reboot)].count(True) != 1:
+        does = [bool(self.action), bool(self.drawer), bool(self.reboot), self.console]
+        if does.count(True) != 1:
             raise ValueError("a button needs an action, or a drawer to open")
-        if (self.drawer or self.reboot) and (self.confirm or self.on is not None):
+        if not self.action and (self.confirm or self.on is not None):
             raise ValueError("a button that opens a drawer has no question, and is not on or off")
+        if self.console and not self.params.get("host"):
+            raise ValueError("a button for a console needs the id of its host in params")
         if self.status and not self.on:
             raise ValueError("the status of a button is for one that is on")
         if self.with_label and not self.icon:
@@ -661,10 +681,18 @@ def chosen_keys(value: str, keys: Iterable[str]) -> set[str] | None:
     return {value} if value in set(keys) else None
 
 
+class NodeLine(_Strict):
+    label: str
+    status: HealthStatus | None = None
+
+
 class Node(_Strict):
     id: str
     label: str
     status: HealthStatus | None = None
+    # Things that belong together, one below the other in the box, with ``label`` as their
+    # heading (since plugin API 9.14).
+    lines: list[NodeLine] = Field(default_factory=list, max_length=100)
 
 
 class Edge(_Strict):
@@ -677,6 +705,7 @@ class Diagram(_Strict):
 
     type: Literal["diagram"] = "diagram"
     title: str
+    vertical: bool = False  # from top to bottom, such as for a long chain (since plugin API 9.13)
     nodes: list[Node] = Field(min_length=1, max_length=100)
     edges: list[Edge] = Field(default_factory=list, max_length=300)
 
@@ -858,6 +887,14 @@ class Change(_Strict):
     after: str  # on a line below it, after an arrow, as Cell.to
 
 
+class Choice(_Strict):
+    """One thing to choose in a Question. Since plugin API 9.14."""
+
+    value: str = Field(min_length=1)
+    label: str = Field(min_length=1)
+    hint: str = ""  # small and grey after it, such as where it is and its size
+
+
 class Question(_Strict):
     """Ask this before the action is done, with what it would change. Since plugin API 8.10."""
 
@@ -868,12 +905,17 @@ class Question(_Strict):
     note: str = ""  # small and grey below them, such as what could not be checked
     # Checkboxes, of the type BOOL. panel_action() gets them as "true" or "false", by name.
     options: list[InputField] = Field(default_factory=list, max_length=4)
+    # The user has to choose one of these to go on. A long list has a search box. panel_action()
+    # gets its value as params["chosen"]: check it, as a browser can send anything (since plugin
+    # API 9.14).
+    choices: list[Choice] = Field(default_factory=list, max_length=1000)
 
     @model_validator(mode="after")
     def _only_checkboxes(self) -> Question:
         _check_inputs(self.options)
-        if any(f.type is not FieldType.BOOL or f.name == "confirmed" for f in self.options):
-            raise ValueError("the options of a question are BOOL fields, not named confirmed")
+        taken = ("confirmed", "chosen")
+        if any(f.type is not FieldType.BOOL or f.name in taken for f in self.options):
+            raise ValueError(f"the options of a question are BOOL fields, not named {taken}")
         return self
 
 

@@ -9,6 +9,7 @@ from typing import Any
 from fastapi import HTTPException, Request
 from pydantic import ValidationError
 from starlette.middleware.sessions import SessionMiddleware
+from starlette.requests import HTTPConnection
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from majakka.core import logbook
@@ -62,7 +63,7 @@ class LogContext:
         self.app = app
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] == "http":
+        if scope["type"] in ("http", "websocket"):
             client = scope.get("client")
             logbook.begin_request(client[0] if client else None)
         await self.app(scope, receive, send)
@@ -163,11 +164,11 @@ class Forbidden(Exception):
     pass
 
 
-def _runtime(request: Request) -> Any:
+def _runtime(request: HTTPConnection) -> Any:
     return request.app.state.runtime
 
 
-async def current_principal(request: Request) -> Principal | None:
+async def current_principal(request: HTTPConnection) -> Principal | None:
     if hasattr(request.state, "principal"):
         return request.state.principal  # type: ignore[no-any-return]
     principal: Principal | None = None

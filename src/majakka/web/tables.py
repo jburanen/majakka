@@ -47,8 +47,8 @@ def table_columns(
 
 
 def _centered(cell: Any) -> bool:
-    """Only a number, the circle, symbol or icon of a status, or a button that is on or off, or
-    that reboots a host."""
+    """Only a number or percentage, the circle, symbol or icon of a status, or a button that
+    is on or off, or that reboots a host."""
     if isinstance(cell, Button):
         return cell.on is not None or bool(cell.reboot)
     if isinstance(cell, Cell):
@@ -63,7 +63,7 @@ def _centered(cell: Any) -> bool:
                 and not cell.to
                 and not cell.below
                 and not cell.os_logo
-                and cell.text.isdecimal()
+                and cell.text.removesuffix("%").isdecimal()
             )
         )
     return isinstance(cell, int | float)

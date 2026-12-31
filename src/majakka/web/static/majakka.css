@@ -60,6 +60,16 @@
 *, *::before, *::after { box-sizing: border-box; }
 body { margin: 0; min-height: 100vh; background: var(--bg); color: var(--fg); line-height: 1.45; }
 a { color: var(--accent); }
+/* A link to another site has this icon after its text, as large as the text and in its colour, and opens in a new tab: see
+   majakka.js. That goes by the address, so nothing has to be done for it. Not for one with only an icon: those have an
+   aria-label. "external" is for the text in a link that has more in it. The spaces make room for the icon, and keep it
+   on the line of the last word. "no-external" is only for the two links at the bottom of the sidebar, which have none. */
+a:is([href^="https://"], [href^="http://"], [target="_blank"]):not([aria-label], [aria-hidden], .no-external, :has(.external))::after,
+a.widget-value[target="_blank"]::after, .external::after {
+  content: "\a0\a0\a0\a0\a0"; flex: none; background: currentColor;
+  --open: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='2 2 20 20' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5'/%3E%3C/svg%3E");
+  -webkit-mask: var(--open) .25em center / 1em 1em no-repeat; mask: var(--open) .25em center / 1em 1em no-repeat;
+}
 h1 { font-size: 1.5rem; margin: 0; }
 h2 { font-size: 1.1rem; margin: 0 0 .75rem; }
 h3 { font-size: 1rem; }
@@ -187,15 +197,12 @@ h3 { font-size: 1rem; }
 .about:hover, .about[aria-current] { color: var(--fg); }
 .about-version { display: flex; align-items: center; gap: .5rem; margin: .5rem 0 .25rem; }
 .about-version .about { margin: 0; }
-/* The build number is right below the version, both about as tall as the icon beside them. */
-.about-version:has(.commit) { display: grid; grid-template-columns: auto 1fr; }
-.about-version:has(.commit) .about { grid-area: 1 / 1; }
-.about-version:has(.commit) .about .label { margin-bottom: .75rem; line-height: .85rem; }
-.about-version .commit { display: grid; grid-area: 1 / 1; place-self: end start; margin: 0 0 0 2.6rem; padding: 0;
-  border: 0; background: none; color: var(--muted); font: inherit; font-size: .7rem; line-height: .75rem; }
-.about-version .commit > span { grid-area: 1 / 1; text-align: left; }
-.about-version .commit:hover { background: none; color: var(--fg); text-decoration: underline; }
-.about-version .commit.copied { color: var(--ok); text-decoration: none; }
+/* The build number, on a line of its own below those links. A click copies it. */
+.build { margin: 0 0 .25rem; padding: 0 .6rem; color: var(--muted); font-size: .8rem; white-space: nowrap; }
+.build .commit { display: inline-grid; padding: 0; border: 0; background: none; color: inherit; font: inherit; }
+.build .commit > span { grid-area: 1 / 1; text-align: left; }
+.build .commit:hover { background: none; color: var(--fg); text-decoration: underline; }
+.build .commit.copied { color: var(--ok); text-decoration: none; }
 .commit:not(.copied) .done, .commit.copied > :not(.done) { visibility: hidden; }
 .about-version .site { display: flex; align-items: center; gap: .4rem; width: fit-content; color: var(--muted); font-size: .8rem; text-decoration: none; }
 .about-version .site:hover { color: var(--fg); }
@@ -290,6 +297,12 @@ div.plugin-icons { display: flex; flex-wrap: wrap; }
 .dot.bad, .dot.critical { background: var(--error); }
 .dot.warning { background: var(--caution); }
 .dot.unknown { border: 2px solid var(--muted); }
+.text-red { color: var(--error); }
+.text-orange { color: var(--warn); }
+.text-yellow { color: var(--caution); }
+.text-green { color: var(--ok); }
+.text-blue { color: var(--accent); }
+.text-grey { color: var(--muted); }
 .dot.color-red { background: var(--error); }
 .dot.color-orange { background: var(--warn); }
 .dot.color-yellow { background: var(--caution); }
@@ -371,14 +384,20 @@ tbody tr:has(.choose[aria-pressed=true]) { background: var(--hover); box-shadow:
 .panel-legend svg:last-child, .panel[data-legend=on_ring] .panel-legend svg:first-child { display: none; }
 .panel[data-legend=on_ring] .panel-legend svg:last-child { display: block; }
 .panel[data-hide-tools] .panel-body .table-tools { display: none; }
+/* Only the title bar. Not on a phone, which has no buttons to expand it. */
+@media (min-width: 640.02px) {
+  .panel[data-collapsed] > .panel-body, .panel[data-collapsed] > .panel-tools, .panel[data-collapsed] .panel-search, .panel[data-collapsed] .panel-legend { display: none; }
+  .panel[data-collapsed] > .panel-head { padding-bottom: .6rem; }
+  .panel[data-collapsed] .panel-collapse .icon { transform: rotate(180deg); }
+}
 .table-note { margin: -.2rem 0 .5rem; color: var(--muted); font-size: .8rem; }
 /* Bright while the search bar is shown, dim while it is hidden; brighter on hover either way. */
 .panel-search { flex: none; }
 .panel .panel-search { color: var(--fg); }
 .panel[data-hide-tools] .panel-search { color: var(--muted); opacity: .6; }
 .panel[data-hide-tools] .panel-search:hover { opacity: 1; }
-.panel-search, .panel-legend, .panel-move, .panel-add, .panel-edit, .panel-settings, .panel-remove, .panel-resize { padding: .15rem; background: none; color: var(--muted); line-height: 0; }
-.panel-search:hover, .panel-legend:hover, .panel-add:hover:enabled, .panel-edit:hover, .panel-settings:hover, .panel-remove:hover, .panel-move:hover, .panel-resize:hover { color: var(--fg); }
+.panel-search, .panel-legend, .panel-collapse, .panel-move, .panel-add, .panel-edit, .panel-settings, .panel-remove, .panel-resize { padding: .15rem; background: none; color: var(--muted); line-height: 0; }
+.panel-search:hover, .panel-legend:hover, .panel-collapse:hover, .panel-add:hover:enabled, .panel-edit:hover, .panel-settings:hover, .panel-remove:hover, .panel-move:hover, .panel-resize:hover { color: var(--fg); }
 .panel-add { flex: none; }
 .panel-add:enabled .icon + .icon, .panel-add:disabled .icon:first-child { display: none; }
 .editing .panel-settings, .editing .panel-remove { display: block; }
@@ -523,7 +542,6 @@ tbody tr:has(.choose[aria-pressed=true]) { background: var(--hover); box-shadow:
 .widget-link { justify-content: center; align-self: stretch; }
 .widget-link .widget-value { display: inline-flex; align-items: center; gap: .4rem; font-size: 1rem; color: var(--fg); text-decoration: none; white-space: nowrap; }
 .widget-link .widget-value .link-icon { width: 1.5rem; height: 1.5rem; }
-.widget-link .widget-value > .icon { width: .85rem; height: .85rem; color: var(--muted); }
 .widget-link a.widget-value[href]:hover span { text-decoration: underline; }
 .widgets .widget-edit { display: none; position: absolute; top: -.5rem; right: .55rem; padding: .1rem; }
 .widget-edit .icon { width: .9rem; height: .9rem; }
@@ -723,6 +741,11 @@ pre.code { margin: 0; padding: .6rem .75rem; overflow: auto; background: var(--b
 .diagram .arrow { fill: var(--muted); }
 .node { display: flex; align-items: center; justify-content: center; gap: .35rem; height: 36px; padding: 0 .5rem;
   background: var(--bg); border: 1px solid var(--line); border-radius: 6px; font-size: .85rem; }
+/* A heading with lines below it: the heights are those in diagram.py. */
+.node.with-lines { display: block; height: 100%; }
+.node .line { display: flex; align-items: center; gap: .35rem; height: 24px; }
+.node .line:first-child { justify-content: center; height: 35px; font-weight: 600; }
+.node .line > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .flow { overflow-x: auto; }
 .flow-cell { display: flex; align-items: center; gap: .5rem; }
 :is(th, td).narrow { width: 1px; padding-right: 1.5rem; white-space: nowrap; } /* as narrow as its contents: a table does not take min-content */
@@ -1275,6 +1298,14 @@ pre { background: var(--bg); padding: .5rem; border-radius: 6px; overflow-x: aut
 .ask-changes { max-height: 45vh; overflow: auto; margin-bottom: 1rem; }
 .ask-changes td { vertical-align: top; overflow-wrap: anywhere; }
 .ask-changes .help { margin: 0; }
+/* One of many to choose: Question.choices. */
+.ask input[type=search] { width: 100%; margin-bottom: .5rem; }
+.ask-choices { max-height: 45vh; overflow: auto; margin-bottom: 1rem; border: 1px solid var(--line); border-radius: 6px; }
+.ask-choices label { display: flex; align-items: center; gap: .5rem; margin: 0; padding: .4rem .6rem; }
+.ask-choices label[hidden] { display: none; }
+.ask-choices label:hover { background: var(--hover); }
+.ask-choices label > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.ask-choices label > small { flex: none; }
 .crop-dialog { width: min(48rem, 94vw); max-height: 94vh; margin: auto; color: var(--fg); }
 .crop-dialog::backdrop { background: var(--shadow); }
 .crop-dialog h2 { margin-top: 0; }
@@ -1334,6 +1365,8 @@ dialog.page-drawer[open] { display: block; visibility: visible; transform: none;
 .host-details .fact .status { white-space: normal; }
 .host-details .panel { overflow: visible; margin: .75rem 0 0; border: 0; border-radius: 0; }
 .host-details .panel-head { padding: 0; }
+.host-details .own > .panel { margin: 0; }
+.host-details .own > .panel > .panel-head { display: none; } /* the group has its title */
 .host-details .panel-body { flex: none; max-height: 32rem; padding: .4rem 0 .8rem; }
 .host-details .drawer-cols { margin-top: 1rem; }
 .host-details .drawer-cols details.group:last-child { margin-bottom: .5rem; }
@@ -1498,3 +1531,13 @@ tbody tr.in-drawer, tbody tr.in-drawer:hover { background: var(--hover); box-sha
 .topology-node .kind { color: var(--muted); font-size: .75rem; }
 .topology-node .node-fold { flex: none; min-width: 1.5rem; height: 1.5rem; padding: 0 .3rem; background: var(--hover); color: var(--fg); font-size: .8rem; line-height: 1; }
 .topology-node .node-fold:hover:enabled { background: var(--hover-fill); filter: none; }
+
+/* ------------------------------------------------------------------ the window of a console */
+body.console { display: flex; flex-direction: column; height: 100vh; margin: 0; overflow: hidden; }
+body.console header { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: .4rem .75rem; border-bottom: 1px solid var(--line); }
+body.console h1 { margin: 0; overflow: hidden; font-size: 1rem; text-overflow: ellipsis; white-space: nowrap; }
+.console-tools { display: flex; flex: none; gap: .5rem; }
+#console-view { flex: 1; min-height: 0; margin: 0; padding: 0; max-width: none; background: #000; }
+.console-said { position: fixed; inset: auto 0 1.5rem; display: flex; align-items: center; justify-content: center; gap: .75rem; width: fit-content; max-width: 90vw; margin: auto; padding: .6rem 1rem; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; }
+.console-said[hidden] { display: none; }
+.console-said p { margin: 0; }

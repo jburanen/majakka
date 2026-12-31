@@ -36,7 +36,20 @@ These are settings of each host, in its details: click the name of a host in a t
 
 ## The details of a host
 
-Click the name of a host to open its **Host details** drawer. The group of Docker there has:
+Click the name of a host to open its **Host details** drawer. Above the group of Docker, there are two others:
+
+- **Orphaned volumes and images** (folded at first): the volumes and images that no container uses, running or stopped, and
+  that belong to no compose project. What a project that is down still needs is not there: volumes that Docker labelled
+  with its name, or that its compose file names, and the images in that file or built for it. If an image in the file has
+  a variable, only what is before the variable counts. While scans for CVEs are on, what Trivy needs is not there either.
+  The plugin only finds the projects described above, so check that nothing else needs a volume before you remove it.
+- **Cron jobs for Docker**: the cron jobs that run the command `docker` or `docker-compose`, also after something such as
+  `sudo` or `&&`, or that run a shell script by its full path that does. A path or name with "docker" in it, such as in
+  `restic backup /opt/docker`, does not count. They come from `/etc/crontab`, `/etc/cron.d`, `/etc/cron.hourly` and the like, and the crontabs of
+  all users. Without sudo, only that of Majakka's login is read. Other jobs never leave the host. What looks like a
+  secret in a command is hidden.
+
+The group of Docker has:
 
 | Panel | What it does |
 |---|---|
@@ -298,7 +311,8 @@ host. It is as current as the last time the host was read.
 ## What it keeps
 
 The cache has what the lists show: the containers of each host, and the path, name and services of
-each project, the tags of images from registries and the digest that each tag has there, and the CVEs found in each image. Of Docker's own settings it has only where logs go. It holds no file contents and no variables:
+each project, the tags of images from registries and the digest that each tag has there, and the CVEs found in each image. Of Docker's own settings it has only where logs go. It also has the names of the volumes and images that no container uses. Cron jobs are
+kept in memory only. It holds no file contents and no variables:
 those are kept in memory while the pages of a project are open, and read again after ten minutes or
 a change. Nothing is sent to a
 registry but the name of an image.

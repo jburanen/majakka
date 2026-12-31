@@ -78,6 +78,13 @@ are checked in one place. Pages also ask regularly, more often while the stream 
 every 20 seconds, and starts again after 10 minutes. Hidden tabs close theirs. It works within one process, as the event bus.
 A reverse proxy must not buffer it: Majakka sends `X-Accel-Buffering: no`, which nginx follows.
 
+## Consoles
+
+`web/console_routes.py` shows a console that a plugin opens (`core/plugins/console.py`), on a page of its own. The plugin
+connects to the host, and Majakka passes the bytes on over a WebSocket, to noVNC or xterm.js in the browser (both in
+`static/vendor`, unchanged). Only operators and administrators can open one, never a page of another site. It is in the
+activity log, and what goes over it is not. Every 20 seconds, Majakka checks that the user may still use it.
+
 ## Web UI
 
 Pages are server-rendered Jinja templates that extend `web/templates/base.html`.
@@ -103,6 +110,10 @@ Conventions:
   titles that sort the table when clicked, and the button to choose the columns and their order; `hidden` has those that are off by default.
 - A page below another one has `crumbs` from `_crumbs.html` as its title. Add `?from={{ here | urlencode }}` to a
   link to it if it can be opened from several pages.
+- A link to another site opens in a new tab and has the external link icon after its text, in the size and colour of the
+  text. `majakka.css` and `majakka.js` do that by its address. A link with only an icon gets none: give it an `aria-label`.
+  If a link has more in it than its text, give the text the class `external`. The two links at the bottom of the
+  sidebar are an exception, with the class `no-external`.
 - What a button does to one row is in that row, not at the top of the page.
 
 The dashboard consists of panels, from plugins plus a few built in. Each one loads

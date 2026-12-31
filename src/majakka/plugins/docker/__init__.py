@@ -54,7 +54,7 @@ from majakka.core.plugins import (
     utc_text,
 )
 
-from . import daemon, edit, pages, registry, relocate
+from . import cron, daemon, edit, pages, registry, relocate
 from .changes import Changes, Image, compare, images_command, parse_images, versions
 from .compose import Compose, ComposeError, check_project_name, split_image
 from .cves import (
@@ -199,14 +199,14 @@ class DockerPlugin(Plugin):
         short_name="docker",
         long_name="Docker",
         icon=ICON,
-        version="0.2.7",
+        version="0.2.9",
         author="Majakka contributors",
         capabilities=[Capability.CONTAINERS],
         homepage="https://www.docker.com",
         source_url="https://github.com/jburanen/majakka/tree/main/src/majakka/plugins/docker",
         description="Control containers, and manage compose projects and their files, over SSH.",
         tier=PluginTier.CORE,
-        api_version="9.12",
+        api_version="9.13",
         uses_hosts=True,
         default_tag="docker",
         refresh=RefreshSpec(action="read"),
@@ -617,6 +617,30 @@ class DockerPlugin(Plugin):
                 hide_tools=True,
             ),
             PanelSpec(
+                id="orphans",
+                title="Orphaned volumes and images",
+                description="The volumes and images on one host that belong to no container and "
+                "no compose project.",
+                per_host=True,
+                in_details=True,
+                details_group="folded",
+                refresh_seconds=60,
+                actions=["read"],
+                kind="table",
+            ),
+            PanelSpec(
+                id="cron",
+                title="Cron jobs for Docker",
+                description="The cron jobs on one host that run the docker command, themselves or "
+                "in a shell script.",
+                per_host=True,
+                in_details=True,
+                details_group="open",
+                refresh_seconds=60,
+                actions=["read"],
+                kind="table",
+            ),
+            PanelSpec(
                 id="host_settings",
                 title="Status",
                 description="The scans for CVEs of one host, and where its containers log.",
@@ -652,6 +676,9 @@ class DockerPlugin(Plugin):
         self._asking: dict[str, asyncio.Task[None]] = {}
         # What an image says is its version, by its repository and digest: that never changes.
         self._versions: dict[str, str] = {}
+        # Host id -> its cron jobs about Docker. Memory only: a command can hold a secret.
+        self._crons: dict[str, cron.CronJobs] = {}
+        self._reading_crons: dict[str, asyncio.Task[None]] = {}
         self._sudo: dict[str, bool] = {}  # host id -> docker needs sudo there
         self._locks: dict[str, asyncio.Lock] = {}
         self._errors: dict[str, str] = {}  # host id -> why it could not be read
@@ -688,7 +715,12 @@ class DockerPlugin(Plugin):
         self._scheduler = asyncio.create_task(self._schedule_scans())
 
     async def teardown(self) -> None:
-        tasks = [*self._reading.values(), *self._looking.values(), *self._asking.values()]
+        tasks = [
+            *self._reading.values(),
+            *self._reading_crons.values(),
+            *self._looking.values(),
+            *self._asking.values(),
+        ]
         for task in [*tasks, *([self._scheduler] if self._scheduler else [])]:
             task.cancel()
 
@@ -1140,12 +1172,41 @@ class DockerPlugin(Plugin):
                     describe(p, texts.get(p.path))
         _set_kinds(state.projects, (await self._kinds()).get(host.id, {}))
         self._states[host.id] = state
+        self._crons.pop(host.id, None)  # read again when someone looks
         self._errors.pop(host.id, None)
         try:
             await self.ctx.cache.set(f"state:{host.id}", state.model_dump(mode="json"))
         except ValueError as exc:  # too large: it stays in memory
             self.ctx.logger.warning("docker.not_cached", host=host.id, error=str(exc))
         return state
+
+    async def _read_crons(self, host: Host) -> None:
+        """As root if possible: only root can read the crontabs of all users."""
+        now = datetime.now(UTC)
+        try:
+            async with self._connect(host) as t:
+                as_root = True
+                parts = sections((await t.run(cron.COMMAND, timeout=60, sudo=True)).stdout)
+                if "end" not in parts:
+                    as_root = False
+                    parts = sections((await t.run(cron.COMMAND, timeout=60)).stdout)
+            if "end" not in parts:
+                raise RuntimeError("The host did not answer completely. Try again.")
+            found = cron.CronJobs(now, cron.parse(parts.get("jobs", "")), as_root)
+        except Exception as exc:  # noqa: BLE001 - shown in the panel
+            found = cron.CronJobs(now, error=_text(exc))
+        finally:
+            self._reading_crons.pop(host.id, None)
+        self._crons[host.id] = found
+
+    def _cron_jobs(self, host: Host) -> cron.CronJobs | None:
+        """None while they are read for the first time. Old ones are shown while they are read
+        again."""
+        found = self._crons.get(host.id)
+        old = found is None or datetime.now(UTC) - found.read_at > VIEW_AGE
+        if old and host.id not in self._reading_crons:
+            self._reading_crons[host.id] = asyncio.create_task(self._read_crons(host))
+        return found
 
     async def _read_project(self, host: Host, project: Project) -> ProjectView:
         async with self._connect(host) as t:
@@ -1874,12 +1935,16 @@ class DockerPlugin(Plugin):
         known = self._known()
         if not known:
             return pages.no_hosts()
-        if panel_id == "host_settings":
+        if panel_id in ("host_settings", "orphans", "cron"):
             host = self._host(view.get("host", ""))
             if host is None:
                 return pages.no_hosts()
+            if panel_id == "cron":
+                return pages.cron_jobs(host, self._cron_jobs(host))
             settings = await self._settings_of(host)
             state = self._state(host)
+            if panel_id == "orphans":
+                return pages.orphaned(host, settings, state)
             scan = self._scans.get(host.id)
             next_scan = self._next_scan(host, settings)
             return pages.host_panel(
@@ -1996,7 +2061,8 @@ class DockerPlugin(Plugin):
             what = found[1].title if found else host_.name
             return ActionResult(message=f"Scanning {what} for CVEs…", job_id=job)
         if action == "read":
-            job = await self.ctx.start_job("read", self._hosts(), {})
+            only = self._host(params["host"]) if params.get("host") else None
+            job = await self.ctx.start_job("read", [only] if only else self._hosts(), {})
             return ActionResult(message="Reading Docker…", job_id=job)
         if action == "update":
             host_ = self._host(params.get("host", ""))

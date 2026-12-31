@@ -58,7 +58,8 @@ def test_link_widgets_show_what_the_user_gave_them(client: TestClient) -> None:
     assert re.findall(r'data-widget="([^"]+)"', bar) == [LINK, "_core/hosts", LINK]
     links = bar.split('class="widget widget-link"')[1:]
     assert 'href="https://console.example.lan" target="_blank"' in links[0]
-    assert re.search(r"<span>Console</span><svg [^>]*icon", links[0])  # it opens another site
+    # It opens another site: majakka.css adds the icon for that, and nothing else does.
+    assert "<span>Console</span></a>" in links[0]
     assert "<span>Console</span>" in links[0] and "link-icon mono" in links[0]
     # What it shows is there for the dialog, with the address as it is kept.
     kept = json.loads(re.search(r'data-link="([^"]+)"', links[0])[1].replace("&#34;", '"'))  # type: ignore[index]
