@@ -101,7 +101,7 @@
 
   {% if record and mode == 'settings' %}
   <form method="post" action="/settings/auth/providers/{{ record.id }}/delete" class="danger-zone"
-        onsubmit="return confirm('Delete this login method? Its users will no longer be able to sign in.')">
+        data-confirm="Delete this login method? Its users will no longer be able to sign in.">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <button type="submit" class="danger">Delete login method</button>
   </form>

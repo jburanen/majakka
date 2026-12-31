@@ -15,6 +15,7 @@ from majakka.core.plugin_package import MAX_ARCHIVE, PackageError, Problem
 from majakka.core.plugins import CAPABILITIES, DATA_POINTS
 from majakka.core.runtime import Runtime
 from majakka.web.drawers import fragment, go, over, wanted
+from majakka.web.request_checks import allow_body
 from majakka.web.security import flash, require_page, verify_csrf
 
 router = APIRouter(include_in_schema=False)
@@ -48,6 +49,7 @@ async def check(request: Request, who: Admin) -> Response:
     if int(size) > MAX_ARCHIVE + FORM_SIZE:
         text = f"The file is larger than {MAX_ARCHIVE // 1_000_000} MB."
         return await _form(request, [Problem(text)], 400)
+    allow_body(request, MAX_ARCHIVE + FORM_SIZE)
     await verify_csrf(request)
     form = await request.form()
     file, link = form.get("file"), str(form.get("link", "")).strip()

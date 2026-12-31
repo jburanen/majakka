@@ -23,6 +23,7 @@ from majakka.core.plugins import (
 from majakka.core.runtime import Runtime
 from majakka.web.dashboard_routes import MAX_UPLOAD, uploaded
 from majakka.web.drawers import fragment, over, wanted
+from majakka.web.request_checks import allow_body
 from majakka.web.security import Forbidden, require_page, verify_csrf
 from majakka.web.toast_routes import result_toast
 
@@ -117,6 +118,7 @@ async def drawer_action(
         raise HTTPException(411, "the length of the request is missing")
     if int(size) > MAX_UPLOAD:
         raise HTTPException(413, "this is too large")
+    allow_body(request, MAX_UPLOAD)
     await verify_csrf(request)
     if action not in found.spec.actions:
         raise HTTPException(404, "action not found")

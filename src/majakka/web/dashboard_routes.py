@@ -46,6 +46,7 @@ from majakka.web import column_choices, render, templates
 from majakka.web.diagram import layout as diagram_layout
 from majakka.web.diff import diff_rows
 from majakka.web.drawers import fragment, go, over, wanted
+from majakka.web.request_checks import allow_body
 from majakka.web.security import Forbidden, flash, require_page, verify_csrf
 from majakka.web.tables import column_groups, column_looks, table_page
 from majakka.web.toast_routes import result_toast
@@ -322,6 +323,7 @@ async def panel_action(
         raise HTTPException(411, "the length of the request is missing")
     if int(size) > MAX_UPLOAD:
         raise HTTPException(413, f"at most {MAX_UPLOAD // 1_000_000} MB at a time")
+    allow_body(request, MAX_UPLOAD)
     await verify_csrf(request)
     if action not in found.spec.actions:
         raise HTTPException(404, "action not found")

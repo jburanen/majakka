@@ -10,6 +10,22 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.4.31] - 2026-12-30
+
+### Security
+
+- **[core]** Requests have a maximum size: 1 MB before sign-in and for the API, 10 MB for pages after it, and more only where files are
+  uploaded.
+- **[core]** API: changes that a page of another site makes the browser send are refused, also from the same domain. Scripts and other
+  programs work as before.
+- **[core]** Pages have a Content-Security-Policy: scripts only run if they come from Majakka itself.
+- **[core]** `/docs` and `/openapi.json` need sign-in, and `/docs` loads a fixed version of Swagger UI that the browser checks.
+- **[core]** The master key file that Majakka generates is never readable for others, not even while it is made.
+
+### Fixed
+
+- **[core]** `GET /api/jobs` refuses a `limit` below 1.
+
 ## [0.4.30] - 2026-12-30
 
 ### Security

@@ -103,8 +103,10 @@ def load_master_key(secrets_dir: Path, data_dir: Path) -> bytes:
         else:
             data_dir.mkdir(parents=True, exist_ok=True)
             value = pysecrets.token_urlsafe(48)
-            key_file.write_text(value + "\n", encoding="utf-8")
-            os.chmod(key_file, 0o600)
+            # Never readable for others, not even for a moment.
+            made = os.open(key_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with open(made, "w", encoding="utf-8") as f:
+                f.write(value + "\n")
             log.warning(
                 "secrets.generated_master_key",
                 hint="Provide MAJAKKA_SECRET_KEY or the majakka_secret_key Docker secret "

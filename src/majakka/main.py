@@ -24,6 +24,7 @@ from majakka.log import configure_logging
 from majakka.web import (
     WEB_DIR,
     account_routes,
+    api_docs_routes,
     auth_routes,
     dashboard_routes,
     drawer_routes,
@@ -52,6 +53,7 @@ from majakka.web import (
     workflow_routes,
 )
 from majakka.web.https import HttpsListener, HttpsRedirect
+from majakka.web.request_checks import SECURITY_HEADERS, BodyLimit
 from majakka.web.security import (
     SESSION_COOKIE,
     BackgroundRequests,
@@ -65,11 +67,6 @@ from majakka.web.security import (
 )
 
 SETUP_ALLOWED = ("/setup", "/static/", "/api/health")
-SECURITY_HEADERS = {
-    "X-Frame-Options": "DENY",
-    "X-Content-Type-Options": "nosniff",
-    "Referrer-Policy": "same-origin",
-}
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -88,7 +85,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         await listener.stop()
         await runtime.stop()
 
-    app = FastAPI(title="Majakka", version=__version__, lifespan=lifespan)
+    # Without the built-in pages about the API, which are open to everyone: see api_docs_routes.
+    app = FastAPI(
+        title="Majakka",
+        version=__version__,
+        lifespan=lifespan,
+        docs_url=None,
+        redoc_url=None,
+        openapi_url=None,
+    )
     app.state.runtime = runtime
     plugin_routes: dict[str, list[BaseRoute]] = {}
 
@@ -128,7 +133,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             response.headers.setdefault(name, value)
         return response
 
-    # Added first = runs inside the session middleware.
+    app.add_middleware(BodyLimit)  # added first = innermost, which it has to be
+    # Added before the session middleware = runs inside it.
     app.add_middleware(BaseHTTPMiddleware, dispatch=setup_gate)
     app.add_middleware(
         Sessions,
@@ -167,6 +173,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app.include_router(public_router)
     app.include_router(api_router)
+    app.include_router(api_docs_routes.router)
     app.include_router(auth_routes.router)
     app.include_router(setup_routes.router)
     app.include_router(dashboard_routes.router)
