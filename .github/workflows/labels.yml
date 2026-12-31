@@ -1,0 +1,28 @@
+name: Labels
+
+# Labels pull requests with the plugins they change, see .github/labeler.yml.
+#
+# pull_request_target, because pull requests from forks get no token that may add labels
+# otherwise. It runs with the workflow and the labels of main. Never check out or run code of the
+# pull request here: it would get this token.
+on:
+  pull_request_target:
+
+concurrency:
+  group: labels-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions: {}
+
+jobs:
+  plugins:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read  # reads labeler.yml
+      pull-requests: write
+      issues: write  # creates labels that do not exist yet
+    steps:
+      - uses: actions/labeler@bf12e9b00b37c5c0ca2b87b79b2daf7891dbda13  # v7.0.0
+        with:
+          sync-labels: true  # removes a label when the pull request no longer changes that plugin

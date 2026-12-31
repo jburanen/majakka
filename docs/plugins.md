@@ -1633,7 +1633,8 @@ checks the manifest and the imports, and `majakka plugins` lists the plugins tha
 
 ## Installing
 
-- **Bundled:** `src/majakka/plugins/<id>/`, plus an entry point in the root `pyproject.toml`.
+- **Bundled:** `src/majakka/plugins/<id>/`, plus an entry point in the root `pyproject.toml`
+  and a label for pull requests in `.github/labeler.yml`.
 - **Pip package:** declare `[project.entry-points."majakka.plugins"]` in your own package.
 - **Drop-in:** put the package directory in the `/plugins` volume.
 - **Import:** an administrator uploads it on the **Plugins** page, or links to it on GitHub. See [Importing](#importing).
