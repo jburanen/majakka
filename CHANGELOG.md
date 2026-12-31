@@ -10,6 +10,14 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.5.3] - 2026-12-31
+
+### Added
+
+- **[core]** After a job that may have changed a host, all plugins that use the host read it again, in jobs of their own. After a
+  restart by Majakka, they do that once the host is back, and the same goes for the hosts that ran on it, such as virtual machines.
+  Jobs that only read or simulate start nothing. The page of such a job says after which one it ran.
+
 ## [0.5.2] - 2026-12-31
 
 ### Added

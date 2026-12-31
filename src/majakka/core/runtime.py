@@ -48,6 +48,7 @@ from majakka.core.plugins.manager import PluginManager
 from majakka.core.profiles import Profiles
 from majakka.core.proxies import ProxyService
 from majakka.core.reboot import Reboots
+from majakka.core.refresh_after import RefreshAfter
 from majakka.core.schedule import HostRefresh
 from majakka.core.secrets import (
     HOST_VAULT,
@@ -116,6 +117,7 @@ class Runtime:
     workflow_triggers: WorkflowTriggers
     maintenance_watch: MaintenanceWatch
     plugin_import: PluginImport
+    refresh_after: RefreshAfter
 
     def overall_status(self, host: Host, trusted: bool) -> HostStatus:
         """``trusted``: there is a trusted key for the host's address."""
@@ -322,6 +324,8 @@ class Runtime:
         system.on_ping_change = pings.check_soon
         plugin_refresh = PluginRefresh(db, audit, plugins, host_use, inventory, jobs, system)
         host_refresh.after = plugin_refresh.with_hosts
+        refresh_after = RefreshAfter(plugin_refresh, access, inventory)
+        jobs.on_changed = refresh_after.changed
         domains = DomainAccounts(inventory, access, transports, secrets)
         bootstrap = BootstrapService(inventory, transports, host_keys, activity, access, domains)
 
@@ -412,6 +416,7 @@ class Runtime:
             PluginImport(
                 settings.data_dir / IMPORT_DIR, db, audit, plugins, switch, options, inventory, jobs
             ),
+            refresh_after,
         )
 
     async def start(self) -> None:
@@ -459,6 +464,7 @@ class Runtime:
         await self.tls.stop()
         await self.maintenance_watch.stop()
         await self.workflow_triggers.stop()
+        await self.refresh_after.stop()
         await self.plugin_refresh.stop()
         await self.host_refresh.stop()
         await self.pings.stop()

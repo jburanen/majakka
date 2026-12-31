@@ -568,7 +568,7 @@ def test_refreshes_by_itself_once_it_has_an_address(
     runtime = client.app.state.runtime  # type: ignore[attr-defined]
     started = []
 
-    async def start(plugin_id: str, action: str, hosts: Any) -> None:
+    async def start(plugin_id: str, action: str, hosts: Any, trigger: str = "") -> None:
         started.append((plugin_id, action, list(hosts)))
 
     monkeypatch.setattr(runtime.jobs, "start_action", start)

@@ -3,14 +3,15 @@
 A plugin names the action that reads its data again in ``PluginManifest.refresh``. Core runs
 it as a job, on the plugin's hosts if it uses any: along with the refresh of the hosts (see
 schedule.py), or on a schedule of its own from the plugin's settings page. Like there, runs that
-were due while Majakka was not running are skipped.
+were due while Majakka was not running are skipped. It also does so after jobs that changed
+something, see refresh_after.py.
 """
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -115,6 +116,22 @@ class PluginRefresh:
             if plugin_id in self._host_use.plugins_for(host):
                 await self._start(plugin_id, [host])
 
+    async def after_change(
+        self, hosts: Iterable[Host], plugins: Collection[str], trigger: str
+    ) -> None:
+        """A job, named in ``trigger``, may have changed these hosts, and what these plugins look
+        after. Each plugin reads its own, also one with its own schedule."""
+        hosts = list(hosts)
+        for plugin_id, manifest in self.users().items():
+            if not manifest.uses_hosts:
+                its = []
+            elif plugin_id in plugins:
+                its = self._host_use.hosts_for(plugin_id)
+            else:
+                its = [h for h in hosts if plugin_id in self._host_use.plugins_for(h)]
+            if its or (plugin_id in plugins and not manifest.uses_hosts):
+                await self._start(plugin_id, its, trigger)
+
     async def due(self, since: datetime, until: datetime) -> None:
         """Start those whose own schedule has a run after ``since``, up to ``until``."""
         for plugin_id in self.users():
@@ -122,7 +139,7 @@ class PluginRefresh:
             if cron and next_run(cron, self._system.time_zone, since) <= until:
                 await self._start(plugin_id, self._host_use.hosts_for(plugin_id))
 
-    async def _start(self, plugin_id: str, hosts: Iterable[Host]) -> None:
+    async def _start(self, plugin_id: str, hosts: Iterable[Host], trigger: str = "") -> None:
         manifest, plugin = self.users()[plugin_id], self._plugins.get(plugin_id)
         refresh = manifest.refresh
         assert refresh is not None and plugin is not None
@@ -130,7 +147,7 @@ class PluginRefresh:
         if not ready and (manifest.uses_hosts or not self._can(plugin)):
             return
         try:
-            await self._jobs.start_action(plugin_id, refresh.action, ready)
+            await self._jobs.start_action(plugin_id, refresh.action, ready, trigger=trigger)
         except Exception as exc:  # noqa: BLE001 - the others go on, and this one next time
             log.error("plugin.refresh_failed", plugin=plugin_id, error=repr(exc))
 

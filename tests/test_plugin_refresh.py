@@ -29,7 +29,7 @@ def started(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> list[tuple[A
     """What was started, in place of real jobs."""
     found: list[tuple[Any, ...]] = []
 
-    async def start(plugin_id: str, action: str, hosts: Any) -> str:
+    async def start(plugin_id: str, action: str, hosts: Any, trigger: str = "") -> str:
         found.append((plugin_id, action, [h.id for h in hosts]))
         return "job"
 
