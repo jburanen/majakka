@@ -1521,3 +1521,13 @@ tbody tr.in-drawer, tbody tr.in-drawer:hover { background: var(--hover); box-sha
 .topology-node .kind { color: var(--muted); font-size: .75rem; }
 .topology-node .node-fold { flex: none; min-width: 1.5rem; height: 1.5rem; padding: 0 .3rem; background: var(--hover); color: var(--fg); font-size: .8rem; line-height: 1; }
 .topology-node .node-fold:hover:enabled { background: var(--hover-fill); filter: none; }
+
+/* ------------------------------------------------------------------ the window of a console */
+body.console { display: flex; flex-direction: column; height: 100vh; margin: 0; overflow: hidden; }
+body.console header { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: .4rem .75rem; border-bottom: 1px solid var(--line); }
+body.console h1 { margin: 0; overflow: hidden; font-size: 1rem; text-overflow: ellipsis; white-space: nowrap; }
+.console-tools { display: flex; flex: none; gap: .5rem; }
+#console-view { flex: 1; min-height: 0; margin: 0; padding: 0; max-width: none; background: #000; }
+.console-said { position: fixed; inset: auto 0 1.5rem; display: flex; align-items: center; justify-content: center; gap: .75rem; width: fit-content; max-width: 90vw; margin: auto; padding: .6rem 1rem; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; }
+.console-said[hidden] { display: none; }
+.console-said p { margin: 0; }

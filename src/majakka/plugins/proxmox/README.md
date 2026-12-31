@@ -27,7 +27,7 @@ Majakka signs in over SSH and creates with `pveum`:
 
 | What | Name | Why |
 |---|---|---|
-| Role | `Majakka` | `Datastore.Audit`, `SDN.Audit`, `Sys.Audit`, `Sys.Modify`, `VM.Audit`, `VM.Config.CDROM`, `VM.Config.Options`, `VM.PowerMgmt`, `VM.Snapshot`, and `VM.GuestAgent.Audit` (`VM.Monitor` before Proxmox VE 9): see everything, start and stop guests, change the disc in their CD drives and when they start at boot (see below for `Sys.Modify`), make and delete snapshots (but not go back to one), and ask their guest agents for their addresses |
+| Role | `Majakka` | `Datastore.Audit`, `SDN.Audit`, `Sys.Audit`, `Sys.Modify`, `VM.Audit`, `VM.Config.CDROM`, `VM.Config.Options`, `VM.Console`, `VM.PowerMgmt`, `VM.Snapshot`, and `VM.GuestAgent.Audit` (`VM.Monitor` before Proxmox VE 9): see everything, start and stop guests, open their consoles, change the disc in their CD drives and when they start at boot (see below for `Sys.Modify`), make and delete snapshots (but not go back to one), and ask their guest agents for their addresses |
 | User | `majakka@pve` | Has that role on `/`. It has no password, so nobody can sign in with it |
 | API token | `majakka-<id of the host>` | What Majakka uses. Has the same role, and no more |
 
@@ -103,10 +103,21 @@ RAM is yellow from 80% and red from 95%, and CPU cores are yellow from 150% and 
 
 ### The console
 
-The button with a screen opens the console of a running guest in a window of its own: noVNC for a virtual machine, and
-xterm.js for a container. It is the console of the web interface of Proxmox VE, at the address of the host in Majakka,
-so your browser has to reach that, and it asks you to sign in there with your own account. Majakka's API token is not
-used for it.
+The button with a screen opens the console of a running guest in a window of its own: the screen of a virtual machine, or
+the terminal of a container. Only operators and administrators have it.
+
+Majakka connects to Proxmox VE with its API token, and passes the console on to your browser. So you do not have to sign in
+to Proxmox VE, and your browser does not have to reach it. It also means that Proxmox VE does not check who you are: every
+operator can open the console of every guest, and the tasks in Proxmox VE say `majakka@pve`. Who opened which console is in
+the activity log of Majakka, as `pve.console`. What is typed or shown is not kept.
+
+- A console closes when your session in Majakka ends, or when you may no longer use it.
+- A reverse proxy in front of Majakka has to pass on WebSockets. Use HTTPS, as for all of Majakka: people type passwords here.
+- Older versions of Proxmox VE do not give the terminal of a container to API tokens. Majakka then shows it as a picture, in
+  which you cannot select text.
+
+Tokens that Majakka created before version 0.1.25 of this plugin lack the privilege `VM.Console`. The key in the row of the
+host creates a new one.
 
 ### Starting guests at boot
 
@@ -161,7 +172,7 @@ In a cluster, each host only shows its own node. Add every node as a host to see
 
 ## Actions
 
-They run as jobs, and wait until Proxmox VE is done. All but `pve.connect`, `pve.images`, `pve.add_host`, `pve.boot` and `pve.backup` can be steps in workflows.
+They run as jobs, and wait until Proxmox VE is done. All but `pve.connect`, `pve.images`, `pve.add_host`, `pve.boot`, `pve.console` and `pve.backup` can be steps in workflows.
 Their fields suggest the guests of the chosen hosts.
 
 | Action | What it does |
@@ -173,6 +184,7 @@ Their fields suggest the guests of the chosen hosts.
 | `pve.restart` | Shut guests down and start them again |
 | `pve.snapshot` | Take snapshots of guests. They are called `majakka-manual-` and the time, and Majakka does not delete them |
 | `pve.iso` | Put an ISO image in the CD drive of a virtual machine, such as `local:iso/debian-13.iso`, or eject it |
+| `pve.console` | In the activity log: someone opened the console of a guest |
 | `pve.boot` | Change whether a guest starts with its host, and when. Only for the drawer |
 | `pve.images` | Go to the ISO images that a virtual machine can use. Only for the button in the table |
 | `pve.add_host` | Go to the form for a new host, filled in for a guest. Only for the button in the table |

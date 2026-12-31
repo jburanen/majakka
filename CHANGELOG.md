@@ -10,6 +10,20 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.5.6] - 2026-12-31
+
+### Added
+
+- **[core]** Plugin API 9.14: a plugin can show the screen or terminal of something on a host in the browser, with
+  `PluginManifest.console_action`, `Plugin.open_console()` and `Button.console`. A WebSocket of an API can send bytes. With noVNC 1.7.0
+  and xterm.js 6.0.0, now bundled. A reverse proxy in front of Majakka has to pass on WebSockets for it.
+
+### Changed
+
+- **[modular:proxmox]** The console of a guest opens in Majakka, without signing in to Proxmox VE. It is only for operators and
+  administrators, and who opened it is in the activity log. This needs a new API token, with the privilege `VM.Console`: create one with
+  the key in the row of the host.
+
 ## [0.5.5] - 2026-12-31
 
 ### Added

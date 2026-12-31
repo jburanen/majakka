@@ -969,7 +969,9 @@ async with asyncio.timeout(600), api.open_socket("/v1/deploy") as socket:
 ```
 
 It raises `SocketRefusedError`, with the `status` and `text` of the answer, if the server does not open one. That and
-`CertificateError` are in `majakka.core.plugins`, and are ConnectionErrors too.
+`CertificateError` are in `majakka.core.plugins`, and are ConnectionErrors too. For a server that sends bytes, read them with
+`socket.chunks()`, and send bytes with `send()`. `open_socket(path, compress=False)` is for one that does not take compressed
+messages (both since plugin API 9.14).
 
 ## Events
 
@@ -1497,6 +1499,40 @@ Core signs in to the host and reboots it in a job, `host.reboot`, unless its mai
 administrators see the button. In a table, others see its `note` as a dot, and the link as plain text. For any other host, the
 drawer does not open. An action that restarts a host as part of its own work, such as after updates, still does that itself,
 with `restarts_with` and `ctx.may_reboot()`.
+
+## Consoles
+
+A plugin can show the screen or the terminal of something on a host, in a window of its own (since plugin API 9.14). The
+plugin connects with its own login, and core does the rest: the page, the WebSocket to the browser, and the check of who may
+use it. Only operators and administrators can. Name the action that it is in the activity log in the manifest, with
+`console_action="console"`, and give a panel a button:
+
+```python
+Button(
+    console=True, label="Open the console", icon="console", params={"host": host.id, "vm": "101"}
+)
+```
+
+`params` needs the id of the host as `host`. `open_console()` gets them, and gives a `Console`:
+
+```python
+class Shell(Console):
+    kind = "terminal"  # or "screen", for VNC
+
+    async def send(self, data: bytes) -> None: ...  # what the user typed
+    async def resize(self, columns: int, rows: int) -> None: ...  # only for a terminal
+    async def output(self) -> AsyncIterator[bytes]: ...  # until it ends
+
+
+@asynccontextmanager
+async def open_console(self, view: dict[str, str]) -> AsyncIterator[Console]:
+    async with self._connect(view) as shell:  # raise ValueError if there is no such thing
+        yield shell
+```
+
+`name` is what it is of, for the title and the activity log. If VNC asks for a password, give it as `password`: the browser
+gets it, so use one that is only for this connection. Everyone who may use the plugin gets the console with the rights of the
+plugin's login. Say so in the README.
 
 ## Widgets
 

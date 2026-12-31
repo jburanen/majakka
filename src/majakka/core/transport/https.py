@@ -82,10 +82,10 @@ class ApiSocket:
     def __init__(self, connection: ClientConnection, where: str) -> None:
         self._connection, self._where = connection, where
 
-    async def send(self, text: str) -> None:
-        """Raises ConnectionError."""
+    async def send(self, data: str | bytes) -> None:
+        """Text, or since plugin API 9.14 bytes. Raises ConnectionError."""
         try:
-            await self._connection.send(text)
+            await self._connection.send(data)
         except ConnectionClosed as exc:
             raise ConnectionError(f"{self._where} closed the connection.") from exc
 
@@ -95,6 +95,15 @@ class ApiSocket:
         try:
             async for message in self._connection:
                 yield message if isinstance(message, str) else message.decode(errors="replace")
+        except ConnectionClosed as exc:
+            raise ConnectionError(f"The connection to {self._where} was lost.") from exc
+
+    async def chunks(self) -> AsyncIterator[bytes]:
+        """The same for a server that sends bytes, such as those of a console (since plugin API
+        9.14)."""
+        try:
+            async for message in self._connection:
+                yield message.encode() if isinstance(message, str) else message
         except ConnectionClosed as exc:
             raise ConnectionError(f"The connection to {self._where} was lost.") from exc
 
@@ -165,11 +174,11 @@ class HttpsApi:
         return ApiResponse(r.status_code, r.reason_phrase, r.text, headers)
 
     @asynccontextmanager
-    async def open_socket(self, path: str) -> AsyncIterator[ApiSocket]:
+    async def open_socket(self, path: str, *, compress: bool = True) -> AsyncIterator[ApiSocket]:
         """A WebSocket on the same server, with the same headers and check of its certificate, for
         an API that tells how something goes while it runs (since plugin API 8.14). Raises
         CertificateError, SocketRefusedError if the server answers but does not open it, or
-        ConnectionError."""
+        ConnectionError. ``compress=False`` (since 9.14): do not offer to compress messages."""
         if not path.startswith("/"):
             raise ValueError("the path must start with /")
         try:
@@ -181,6 +190,7 @@ class HttpsApi:
                 proxy=None,
                 open_timeout=TIMEOUT,
                 max_size=MAX_MESSAGE,
+                compression="deflate" if compress else None,
             )
         except InvalidStatus as exc:
             status, body = exc.response.status_code, exc.response.body or b""

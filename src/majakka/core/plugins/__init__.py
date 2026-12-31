@@ -22,6 +22,7 @@ from majakka.core.plugins.capabilities import (
     UpdateBackups,
 )
 from majakka.core.plugins.certificates import CertificateSource, pem
+from majakka.core.plugins.console import Console, console_href
 from majakka.core.plugins.data import DATA_POINTS, DataPoint
 from majakka.core.plugins.drawers import (
     DrawerContent,
@@ -110,6 +111,7 @@ __all__ = [
     "Change",
     "Chart",
     "ChartColor",
+    "Console",
     "DataPoint",
     "Diagram",
     "Diff",
@@ -174,6 +176,7 @@ __all__ = [
     "WidgetValue",
     "check_cron",
     "chosen_keys",
+    "console_href",
     "drawer_href",
     "host_href",
     "next_run",

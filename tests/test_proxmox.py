@@ -445,7 +445,7 @@ def test_creates_and_stores_a_token(
     assert (result.ok, result.message) == (True, "4 guest(s), 2 running, 3 storage(s).")
     (script,) = pve.scripts
     privileges = "Datastore.Audit SDN.Audit Sys.Audit Sys.Modify VM.Audit VM.Config.CDROM"
-    privileges += " VM.Config.Options VM.PowerMgmt VM.Snapshot"
+    privileges += " VM.Config.Options VM.Console VM.PowerMgmt VM.Snapshot"
     assert f"privileges='{privileges}'\n" in script
     assert "agent=VM.GuestAgent.Audit\nagent_before=VM.Monitor\n" in script
     assert "token=majakka-pve1\n" in script and "--privsep 1" in script
@@ -597,15 +597,12 @@ def test_the_page(client: TestClient, pve: Pve) -> None:
     usual = ["ID", "State", "Name", "Type", "Uptime", "CPUs", "RAM", "ISO", "Agent"]
     assert fixed == [*usual, "Start at boot"]
 
-    # The console of the web interface of Proxmox VE, in a window of its own.
-    console = re.search(r'<a class="symbol status" href="([^"]+)"[^>]*>', by_id[101])
+    # The console, in a window of its own.
+    console = re.search(r'<a [^>]*href="(/consoles/[^"]+)"[^>]*>', by_id[101])
     assert console and "data-window" in console[0] and 'target="_blank"' in console[0]
-    assert html.unescape(console[1]) == (
-        f"https://127.0.0.1:{pve.port}/?console=kvm&novnc=1&vmid=101&vmname=web%3Cb%3E"
-        "&node=pve-a&resize=scale"
-    )
-    assert "console=lxc&amp;xtermjs=1" in by_id[103]
-    assert "console=" not in by_id[102] and "console=" not in by_id[900]  # stopped, a template
+    assert html.unescape(console[1]) == "/consoles/proxmox?host=pve1&guest=101"
+    assert "/consoles/" in by_id[103]
+    assert "/consoles/" not in by_id[102] and "/consoles/" not in by_id[900]  # stopped, a template
 
     # Majakka does not monitor performance.
     assert 'data-column="CPU"' not in guests and 'data-column="Memory"' not in guests
@@ -915,7 +912,8 @@ def test_the_page_reads_the_api_again(client: TestClient, pve: Pve) -> None:
 
 
 def test_read_only_users_have_no_buttons(reader_client: TestClient, pve: Pve) -> None:
-    assert "data-action" not in _panel(reader_client, "guests")
+    guests = _panel(reader_client, "guests")
+    assert "data-action" not in guests and "/consoles/" not in guests
     assert _press(reader_client, "guests", "stop", host="pve1", guests="101").status_code == 403
 
 

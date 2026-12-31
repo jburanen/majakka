@@ -78,6 +78,13 @@ are checked in one place. Pages also ask regularly, more often while the stream 
 every 20 seconds, and starts again after 10 minutes. Hidden tabs close theirs. It works within one process, as the event bus.
 A reverse proxy must not buffer it: Majakka sends `X-Accel-Buffering: no`, which nginx follows.
 
+## Consoles
+
+`web/console_routes.py` shows a console that a plugin opens (`core/plugins/console.py`), on a page of its own. The plugin
+connects to the host, and Majakka passes the bytes on over a WebSocket, to noVNC or xterm.js in the browser (both in
+`static/vendor`, unchanged). Only operators and administrators can open one, never a page of another site. It is in the
+activity log, and what goes over it is not. Every 20 seconds, Majakka checks that the user may still use it.
+
 ## Web UI
 
 Pages are server-rendered Jinja templates that extend `web/templates/base.html`.

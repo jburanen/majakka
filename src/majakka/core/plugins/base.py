@@ -9,6 +9,7 @@ interfaces from :mod:`majakka.core.plugins.capabilities`.
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Iterable, Sequence
+from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any, ClassVar, Protocol
@@ -20,6 +21,7 @@ from majakka.core.plugins.actions import ActionSpec, ListSpec, Suggestion
 from majakka.core.plugins.cache import MemoryCache, PluginCache, PluginStore
 from majakka.core.plugins.capabilities import Capability
 from majakka.core.plugins.certificates import CertificateSource
+from majakka.core.plugins.console import Console
 from majakka.core.plugins.data import DataPoint, Enricher, _no_data
 from majakka.core.plugins.drawers import DrawerContent, DrawerSpec
 from majakka.core.plugins.fields import FieldType, InputField, check_fields
@@ -61,7 +63,7 @@ if TYPE_CHECKING:
 # Bump the major number on any breaking change to the plugin-facing API
 # (this package except manager.py, core/models.py, and PluginContext),
 # and the minor number when something is added.
-PLUGIN_API_VERSION = "9.13"
+PLUGIN_API_VERSION = "9.14"
 _WEB = r"^https?://[^\s/]+(/\S*)?$"
 
 
@@ -131,6 +133,9 @@ class PluginManifest(BaseModel):
     drawers: list[DrawerSpec] = Field(default_factory=list)
     # Everything the plugin can do, also what its panel buttons do.
     actions: list[ActionSpec] = Field(default_factory=list)
+    # The short name of the action that opening a console is in the activity log, if the plugin has
+    # consoles: see Plugin.open_console() (since 9.14).
+    console_action: str | None = None
     # Lists that variables of workflows can take their choices from (since 9.9). See ListSpec.
     lists: list[ListSpec] = Field(default_factory=list)
     # True: the plugin gets an entry in the sidebar, for a page with its panels.
@@ -201,6 +206,11 @@ class PluginManifest(BaseModel):
                 raise ValueError("refresh needs an action, with uses_hosts if the plugin has it")
             if any(f.required and f.default is None for f in spec.inputs):
                 raise ValueError("the action for refresh cannot have inputs that are required")
+        if self.console_action is not None:
+            if self.console_action not in actions:
+                raise ValueError("console_action must be one of the plugin's actions")
+            if not self.uses_hosts:
+                raise ValueError("consoles are on hosts: they need uses_hosts")
         undeclared = {a for p in self.panels for a in p.actions} - actions
         if undeclared:
             raise ValueError(f"panel actions missing from actions: {sorted(undeclared)}")
@@ -526,6 +536,15 @@ class Plugin:
     ) -> ActionResult:
         """Like drawer_action(), for a drawer with a FILES field, if the user chose files. As for
         panel_upload(), check everything. Since plugin API 9.1."""
+        raise NotImplementedError
+
+    def open_console(self, view: dict[str, str]) -> AbstractAsyncContextManager[Console]:
+        """For a plugin with PluginManifest.console_action: connect to a console, and close it at
+        the end. Write it with ``@asynccontextmanager``. ``view`` has the params of the
+        Button.console that was pressed. Core checked that the user is an operator or
+        administrator, and that the plugin uses the host ``view["host"]``. The rest comes from the
+        browser: check it. Raise ValueError with a message for the user if it cannot be opened.
+        Since plugin API 9.14."""
         raise NotImplementedError
 
     async def run_action(

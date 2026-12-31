@@ -11,7 +11,7 @@ import asyncio
 import re
 import time
 from collections.abc import AsyncIterator, Sequence
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 from datetime import UTC, datetime
 from functools import partial
 from typing import Any
@@ -24,6 +24,7 @@ from majakka.core.plugins import (
     ActionSpec,
     Capability,
     CertificateError,
+    Console,
     DataPoint,
     DrawerContent,
     DrawerSpec,
@@ -57,6 +58,7 @@ from .api import (
     Image,
     Interface,
     NodeState,
+    NotAllowedError,
     Setup,
     TokenRefusedError,
     check_token,
@@ -163,7 +165,7 @@ class ProxmoxPlugin(Plugin):
         long_name="Proxmox VE",
         icon='<path d="M4 6l5.5 6L4 18M20 6l-5.5 6L20 18M8.5 5L12 8.8 15.5 5M8.5 19l3.5-3.8 '
         '3.5 3.8"/>',
-        version="0.1.24",
+        version="0.1.25",
         author="Majakka contributors",
         capabilities=[Capability.VIRTUALIZATION, Capability.CONTAINERS, Capability.BACKUP],
         homepage="https://www.proxmox.com/en/products/proxmox-virtual-environment/overview",
@@ -172,7 +174,7 @@ class ProxmoxPlugin(Plugin):
         "start, stop, restart and snapshot guests, open their consoles, and change their ISO "
         "images and whether they start at boot.",
         tier=PluginTier.CORE,
-        api_version="9.13",
+        api_version="9.14",
         uses_hosts=True,
         enriches=[DataPoint.BACKUPS],  # of its guests, for the hosts that they are
         refresh=RefreshSpec(action="list"),
@@ -294,6 +296,13 @@ class ProxmoxPlugin(Plugin):
                 uses_hosts=True,
             ),
             ActionSpec(
+                short_name="console",
+                name="Open the console of a guest",
+                description="See the screen of a virtual machine or the terminal of a container, "
+                "and use it.",
+                uses_hosts=True,
+            ),
+            ActionSpec(
                 short_name="add_host",
                 name="Add a guest as a host",
                 description="Go to the form to add a host, filled in for a guest.",
@@ -359,6 +368,7 @@ class ProxmoxPlugin(Plugin):
                 uses_hosts=True,
             ),
         ],
+        console_action="console",
         drawers=[DrawerSpec(id="boot", title="Start at boot", actions=["boot"])],
         pages=[PageSpec(id="iso", title="ISO image", about="guest")],
         panels=[
@@ -829,6 +839,38 @@ class ProxmoxPlugin(Plugin):
         return ActionResult(
             message=f"{what}: {starts}" + (f" ({after.startup})." if after.startup else ".")
         )
+
+    @asynccontextmanager
+    async def open_console(self, view: dict[str, str]) -> AsyncIterator[Console]:
+        host = next((h for h in self._hosts() if h.id == view.get("host")), None)
+        state = self._state(host) if host else None
+        guests = state.guests if state else []
+        g = next((g for g in guests if str(g.vmid) == view.get("guest") and not g.template), None)
+        if host is None or state is None or g is None:
+            raise ValueError("There is no such virtual machine or container any more.")
+        async with AsyncExitStack() as stack:
+            try:
+                console = await self._connect_console(stack, host, state.node, g)
+            except Exception as exc:
+                raise ValueError(_text(exc)) from exc
+            yield console
+
+    async def _connect_console(
+        self, stack: AsyncExitStack[Any], host: Host, node: str, g: Guest
+    ) -> Console:
+        certificate = await self._known_certificate(host)
+        if certificate is None:
+            raise ApiError("Majakka has not read this host yet. Refresh it first.")
+        api = Api(await stack.enter_async_context(self._open(host, certificate)))
+        name = f"{g.name or 'Guest'} ({g.vmid})"
+        if g.kind == "lxc":
+            try:
+                return await stack.enter_async_context(api.terminal(node, g, name))
+            except (NotAllowedError, TokenRefusedError, CertificateError):
+                raise
+            except (ApiError, OSError) as exc:  # an older Proxmox VE: its screen does work
+                self.ctx.logger.info("proxmox.no_terminal", host=host.id, error=str(exc))
+        return await stack.enter_async_context(api.screen(node, g, name))
 
     async def _images(self, host: Host, state: NodeState) -> list[Image]:
         """The ISO images on the host, read again after a while."""

@@ -1,0 +1,28 @@
+{# A console of a plugin, in a window of its own: see console_routes.py and static/console.js. #}
+{% from "_icons.html" import icon with context -%}
+<!DOCTYPE html>
+<html lang="en" data-theme="{{ look.theme }}" style="{{ look.style }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Console › {{ host.name }}</title>
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v={{ asset_version }}">
+  <link rel="stylesheet" href="/static/vendor/xterm/xterm.css?v={{ asset_version }}">
+  <link rel="stylesheet" href="/static/majakka.css?v={{ asset_version }}">
+  <script type="module" src="/static/console.js?v={{ asset_version }}"></script>
+</head>
+<body class="console" data-socket="{{ socket }}">
+  <header>
+    <h1>Console › <span class="name" id="console-name">{{ host.name }}</span></h1>
+    <span class="console-tools">
+      <button type="button" class="secondary" id="console-keys" hidden>Ctrl+Alt+Del</button>
+      <button type="button" class="secondary" id="console-full">Full screen</button>
+    </span>
+  </header>
+  <main id="console-view"></main>
+  <div class="console-said" id="console-said" role="status">
+    <p>Connecting...</p>
+    <button type="button" id="console-again" hidden>Connect again</button>
+  </div>
+</body>
+</html>

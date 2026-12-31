@@ -396,6 +396,7 @@ ButtonIcon = Literal[
     "barrier",  # maintenance (since plugin API 8.13, as "shield")
     "bug",
     "check",  # since plugin API 8.9, as "undo"
+    "console",  # since plugin API 9.14
     "delete",
     "delete_linked",  # with what needs it (since plugin API 9.11, as "delete_settings")
     "delete_settings",  # with its settings
@@ -429,6 +430,10 @@ class Button(_Strict):
     # ctx.linked_host. As for ``drawer``, not in a Form, or with ``confirm``. See
     # reboot_href() too (since plugin API 9.3).
     reboot: str = ""
+    # Or: opens a console in a window of its own, and Plugin.open_console() gets ``params``, with
+    # the id of the host as "host" (since plugin API 9.14). As for ``drawer``, not in a Form, or
+    # with ``confirm``.
+    console: bool = False
     label: str
     confirm: str = ""  # ask this question first
     danger: bool = False
@@ -453,10 +458,13 @@ class Button(_Strict):
 
     @model_validator(mode="after")
     def _status_of_something(self) -> Button:
-        if [bool(self.action), bool(self.drawer), bool(self.reboot)].count(True) != 1:
+        does = [bool(self.action), bool(self.drawer), bool(self.reboot), self.console]
+        if does.count(True) != 1:
             raise ValueError("a button needs an action, or a drawer to open")
-        if (self.drawer or self.reboot) and (self.confirm or self.on is not None):
+        if not self.action and (self.confirm or self.on is not None):
             raise ValueError("a button that opens a drawer has no question, and is not on or off")
+        if self.console and not self.params.get("host"):
+            raise ValueError("a button for a console needs the id of its host in params")
         if self.status and not self.on:
             raise ValueError("the status of a button is for one that is on")
         if self.with_label and not self.icon:

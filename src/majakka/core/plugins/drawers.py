@@ -152,7 +152,7 @@ class DrawerContent(_Strict):
             raise ValueError("rows and fields need names of their own")
         if any(set(names) & b.params.keys() for b in (self.save, *self.more) if b):
             raise ValueError("a field and a parameter have the same name")
-        if any(b.drawer or b.reboot for b in self.buttons()):
+        if any(not b.action for b in self.buttons()):
             raise ValueError("the buttons of a drawer do something, and open no other drawer")
         switches = [p for p in self.parts if isinstance(p, Switch)]
         if len(switches) > 1:

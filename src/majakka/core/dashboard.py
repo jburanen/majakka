@@ -620,11 +620,17 @@ class DashboardService:
                 raise PanelError(f"there is no host {b.reboot!r} to reboot")
             if b.drawer and b.drawer not in drawers:
                 raise PanelError(f"drawer {b.drawer!r} is not in PluginManifest.drawers")
+            if b.console and not self._has_consoles(panel.source):
+                raise PanelError("PluginManifest.console_action is missing")
             if b.action and b.action not in panel.spec.actions:
                 raise PanelError(f"action {b.action!r} is not in PanelSpec.actions")
         return content
 
     # ------------------------------------------------------------------ drawers
+    def _has_consoles(self, source: str) -> bool:
+        loaded = self._plugins.plugins.get(source)
+        return loaded is not None and loaded.instance.manifest.console_action is not None
+
     def _drawer_ids(self, source: str) -> set[str]:
         loaded = self._plugins.plugins.get(source)
         return {d.id for d in loaded.instance.manifest.drawers} if loaded else set()

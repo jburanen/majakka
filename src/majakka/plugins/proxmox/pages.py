@@ -7,7 +7,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from decimal import ROUND_HALF_UP, Decimal
 from itertools import pairwise
 from math import ceil
-from urllib.parse import quote, urlencode
+from urllib.parse import quote
 
 from majakka.core.models import HealthStatus, Host
 from majakka.core.plugins import (
@@ -33,7 +33,7 @@ from majakka.core.plugins import (
     host_href,
 )
 
-from .api import PORT, Boot, Guest, Image, NodeState, Setup, Storage
+from .api import Boot, Guest, Image, NodeState, Setup, Storage
 
 OK, WARNING, CRITICAL = HealthStatus.OK, HealthStatus.WARNING, HealthStatus.CRITICAL
 UNKNOWN = HealthStatus.UNKNOWN
@@ -309,18 +309,11 @@ def _iso(host: Host, state: NodeState, g: Guest) -> Cell | Button | None:
     )
 
 
-def _console(host: Host, state: NodeState, g: Guest) -> Cell | None:
-    """The console of the web interface of Proxmox VE, which asks the user to sign in there."""
+def _console(host: Host, g: Guest) -> Button | None:
     if g.template or not g.running:
         return None
-    address = host.connection.address
-    where = f"[{address}]" if ":" in address else address
-    kind = (
-        {"console": "kvm", "novnc": "1"} if g.kind == "qemu" else {"console": "lxc", "xtermjs": "1"}
-    )
-    about = {**kind, "vmid": g.vmid, "vmname": g.name, "node": state.node, "resize": "scale"}
-    href = f"https://{where}:{host.settings.get('api_port', PORT)}/?{urlencode(about)}"
-    return Cell(text="Open the console", symbol="console", href=href, window=True)
+    about = {"host": host.id, "guest": str(g.vmid)}
+    return Button(console=True, label="Open the console", icon="console", params=about)
 
 
 def _cpus(setup: Setup | None, g: Guest) -> str | int | None:
@@ -424,7 +417,7 @@ def guests(
                     ", ".join(f"{bridge}{vlans}" for bridge, vlans in _bridges(state, g).items()),
                     g.tags.replace(";", ", "),
                     _edit_boot(host, setup, g),
-                    _console(host, state, g),
+                    _console(host, g),
                     *buttons,
                 ]
             )

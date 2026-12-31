@@ -8,24 +8,27 @@ import ipaddress
 import json
 import re
 import shlex
-from collections.abc import Mapping
+from collections.abc import AsyncIterator, Mapping
+from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
+from majakka.core.plugins import Console
+
 USER = "majakka@pve"  # for the API only: it has no password
 ROLE = "Majakka"
-# See everything, start and stop guests, change the disc in their CD drives and their options, and
-# make and delete snapshots. It cannot roll back to one.
+# See everything, start and stop guests, open their consoles, change the disc in their CD drives and
+# their options, and make and delete snapshots. It cannot roll back to one.
 # Without SDN.Audit, the API leaves out bridges, and does not say so.
 # VM.Config.Options is for the start at boot. Proxmox VE also wants Sys.Modify on / to change the
 # order and delays of a virtual machine. That one allows more, such as changing the network of the
 # host: Majakka uses it for nothing else.
 PRIVILEGES = (
     "Datastore.Audit SDN.Audit Sys.Audit Sys.Modify VM.Audit VM.Config.CDROM VM.Config.Options "
-    "VM.PowerMgmt VM.Snapshot"
+    "VM.Console VM.PowerMgmt VM.Snapshot"
 )
 # To ask the QEMU guest agent for the addresses of a guest. Proxmox VE 9 has the first, and
 # Proxmox VE 8 only the second.
@@ -37,6 +40,8 @@ READ_AT_ONCE = 8  # configurations of guests
 SETUPS_FRESH = timedelta(minutes=1)  # they take a request for each guest
 POLL = 1.0  # seconds between looks at a task
 PORT = 8006  # of the API and the web interface
+CONSOLE_TIMEOUT = 15  # seconds for a console to begin
+MAX_SENT = 64 * 1024  # bytes in one message: Proxmox VE takes up to 128 KiB
 _TOKEN = re.compile(r"[^\s!=@]+@[^\s!=@]+![^\s!=@]+=[\x21-\x7e]+")
 
 
@@ -270,6 +275,54 @@ class NodeState(BaseModel):
     backups: dict[int, int] | None = None
 
 
+class _Socket(Console):
+    """A console over a WebSocket of the API."""
+
+    def __init__(self, socket: Any, name: str) -> None:
+        self._socket, self.name = socket, name
+
+    async def send(self, data: bytes) -> None:
+        # Proxmox VE does not take messages in fragments, or larger ones.
+        for start in range(0, len(data), MAX_SENT):
+            await self._socket.send(data[start : start + MAX_SENT])
+
+
+class Screen(_Socket):
+    kind = "screen"
+
+    def __init__(self, socket: Any, name: str, password: str) -> None:
+        super().__init__(socket, name)
+        self.password = password
+
+    def output(self) -> AsyncIterator[bytes]:
+        return self._socket.chunks()  # type: ignore[no-any-return]
+
+
+class Terminal(_Socket):
+    """That of a container, as termproxy of Proxmox VE has it: what is typed goes there as
+    "0:<bytes>:<text>", and a size as "1:<columns>:<rows>:"."""
+
+    kind = "terminal"
+
+    def __init__(self, socket: Any, name: str, chunks: AsyncIterator[bytes], first: bytes) -> None:
+        super().__init__(socket, name)
+        self._chunks, self._first = chunks, first
+
+    async def send(self, data: bytes) -> None:
+        for start in range(0, len(data), MAX_SENT):
+            part = data[start : start + MAX_SENT]
+            await self._socket.send(b"0:%d:%s" % (len(part), part))
+
+    async def resize(self, columns: int, rows: int) -> None:
+        await self._socket.send(b"1:%d:%d:" % (columns, rows))
+
+    async def output(self) -> AsyncIterator[bytes]:
+        if self._first:
+            yield self._first
+        async for chunk in self._chunks:
+            yield chunk
+
+
 class Api:
     """The API of one host, over ``HttpsApi``."""
 
@@ -421,6 +474,41 @@ class Api:
             raise ApiError("That is not a CD drive or an ISO image.")
         path = f"/nodes/{node}/qemu/{vmid}/config"
         await self._call("PUT", path, data={drive: f"{disc},media=cdrom"})
+
+    @asynccontextmanager
+    async def _console(self, path: str, begun: Any) -> AsyncIterator[Any]:
+        """The WebSocket to what was begun. Its ticket is only for that."""
+        about = urlencode({"port": begun["port"], "vncticket": begun["ticket"]})
+        where = f"/api2/json{path}/vncwebsocket?{about}"
+        async with self._http.open_socket(where, compress=False) as socket:
+            yield socket
+
+    @asynccontextmanager
+    async def screen(self, node: str, g: Guest, name: str) -> AsyncIterator[Screen]:
+        """Over VNC. For a container, that is its terminal as a picture."""
+        path = f"/nodes/{node}/{g.kind}/{g.vmid}"
+        begun = await self._call("POST", f"{path}/vncproxy", data={"websocket": "1"})
+        async with self._console(path, begun) as socket:
+            # Older versions use the ticket itself as the password.
+            yield Screen(socket, name, str(begun.get("password") or begun["ticket"]))
+
+    @asynccontextmanager
+    async def terminal(self, node: str, g: Guest, name: str) -> AsyncIterator[Terminal]:
+        """Only for containers. Older versions of Proxmox VE refuse it to API tokens."""
+        path = f"/nodes/{node}/{g.kind}/{g.vmid}"
+        begun = await self._call("POST", f"{path}/termproxy", data={})
+        async with self._console(path, begun) as socket:
+            await socket.send(f"{begun['user']}:{begun['ticket']}\n".encode())
+            chunks, first = socket.chunks(), b""
+            async with asyncio.timeout(CONSOLE_TIMEOUT):
+                while len(first) < 2:
+                    chunk = await anext(chunks, None)
+                    if chunk is None:
+                        raise ApiError("Proxmox VE closed the terminal.")
+                    first += chunk
+            if not first.startswith(b"OK"):
+                raise ApiError("Proxmox VE refused the terminal.")
+            yield Terminal(socket, name, chunks, first[2:])
 
     async def set_boot(self, node: str, g: Guest, before: Boot, after: Boot) -> None:
         """Only sends what is different: changing the startup of a virtual machine takes a
