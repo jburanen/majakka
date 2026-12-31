@@ -19,6 +19,12 @@ Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 - **[core]** Plugin API 9.13: with `PanelSpec.details_group`, a panel in the Host details is in a group of its own.
 - **[core]** Panels can be collapsed to their title bar, with a button among their tools or a double-click on the title. That is kept for
   each place of a panel. A collapsed panel loads nothing until it is expanded.
+- **[modular:proxmox]** The guests have a column **Start at boot**, and a drawer to change it with the order and delays. The Host details
+  show the boot sequence of a Proxmox host. This needs a new API token: create one with the key in the row of the host. It has the
+  privileges `VM.Config.Options` and `Sys.Modify` too. The README of the plugin says why.
+- **[modular:proxmox]** The panel Proxmox hosts shows how much of the RAM and CPU cores of each host is configured for guests, in
+  yellow or red if that is a lot. The settings of the plugin say from which percentages.
+- **[core]** Plugin API 9.13: `Diagram.vertical` draws a diagram from top to bottom, and `Cell.color` also colours plain text.
 - **[modular:msft_dns]** A ring with the entries per reverse zone of the chosen server.
 
 ### Changed
@@ -26,6 +32,8 @@ Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 - **[core]** Every link to another site opens in a new tab, and has an icon after its text that says so.
 - **[modular:msft_dns]** The ring Entries per zone is now Entries per forward zone. The four rings share one row.
 - **[modular:msft_dns]** The buttons Forward, Reverse and Forwarder are beside the search box of the zones, not above it.
+- **[modular:proxmox]** Storage and Networking moved from the page and the dashboard to the Host details of each Proxmox host. A button in
+  the panel Proxmox hosts opens them, and so do the interfaces on the Topology page.
 - **[modular:proxmox]** The name in the column **Majakka host** of the guests is a link that opens the Host details of that host.
 
 ### Fixed

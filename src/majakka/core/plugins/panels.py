@@ -257,8 +257,9 @@ class Cell(_Strict):
     # hover, such as where it comes from.
     muted: bool = False
     tooltip: str = ""
-    # Dots only: this colour in place of that of the status, where it says more, such as how
+    # For a dot: this colour in place of that of the status, where it says more, such as how
     # severe something is. The status still decides how the column sorts.
+    # Since plugin API 9.13 also for plain text, without a status: the text is in this colour.
     color: ChartColor | None = None
     icon: bool = False  # the same, with only the icon of the status
     os_logo: str = ""  # the id of a host: show the logo of its OS before the text
@@ -342,8 +343,12 @@ class Cell(_Strict):
             raise ValueError("a window is for a link to another site")
         if (self.muted or self.tooltip) and (self.dot or self.icon or self.symbol):
             raise ValueError("a dot, icon or symbol has its text as its tooltip already")
-        if self.color and not self.dot:
-            raise ValueError("only a dot can have a colour")
+        if (
+            self.color
+            and not self.dot
+            and (self.status or self.symbol or self.filter or self.muted or self.os_logo)
+        ):
+            raise ValueError("only a dot or plain text can have a colour")
         if self.dot and self.icon:
             raise ValueError("choose a dot or an icon")
         if self.filter:
@@ -683,6 +688,7 @@ class Diagram(_Strict):
 
     type: Literal["diagram"] = "diagram"
     title: str
+    vertical: bool = False  # from top to bottom, such as for a long chain (since plugin API 9.13)
     nodes: list[Node] = Field(min_length=1, max_length=100)
     edges: list[Edge] = Field(default_factory=list, max_length=300)
 

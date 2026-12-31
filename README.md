@@ -203,7 +203,7 @@ items are complete. Until then, changes are released as 0.5.x.
 - 📋 `core` Proxmox VE: implement and test handling of PVE clusters and Ceph filesystems
 
 - 💡 `core` Linux: interfaces, dns, ntp, bash aliases, ssh keys, etc
-- 🚧 `core` Proxmox VE: revisit authentication options to resolve the 403 error when launching console without an active session already established, read in and display/edit the start at boot settings including a dependency-style visualization
+- 🚧 `core` Proxmox VE: revisit authentication options to resolve the 403 error when launching console without an active session already established
 - 🚧 `core` Restic: add restore capability, or command building for manual pasting
 - 💡 `core` Prometheus: target health monitoring (and config?)
 - 💡 `core` Hosts: add terminal/ssh access

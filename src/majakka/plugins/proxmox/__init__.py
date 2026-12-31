@@ -25,6 +25,8 @@ from majakka.core.plugins import (
     Capability,
     CertificateError,
     DataPoint,
+    DrawerContent,
+    DrawerSpec,
     FieldType,
     InputField,
     LinkedInterface,
@@ -40,6 +42,7 @@ from majakka.core.plugins import (
     RefreshSpec,
     Suggest,
     Suggestion,
+    host_href,
 )
 
 from . import pages
@@ -49,6 +52,7 @@ from .api import (
     USER,
     Api,
     ApiError,
+    Boot,
     Guest,
     Image,
     Interface,
@@ -98,6 +102,13 @@ printf 'NAME="Proxmox VE"\\nVERSION_ID="%s"\\n' "$v\""""
 # By the type in the API, for people. Those of Open vSwitch are the same, with OVS before them.
 INTERFACES = {"bridge": "network bridge", "bond": "network bond", "vlan": "VLAN"}
 MAX_GUESTS = 500  # in one action
+BOOT_NUMBERS = {
+    "order": "Order",
+    "up": "Startup delay in seconds",
+    "down": "Shutdown timeout in seconds",
+}
+# The panels in the Host details, which are about that host.
+DETAILS = ("boot", "storage", "networks")
 # Action -> what it is in the API, what to say meanwhile, and whether the guest runs afterwards
 # (None: it has to run before).
 POWER: dict[str, tuple[str, str, bool | None]] = {
@@ -129,6 +140,18 @@ def _power(short_name: str, name: str, description: str, *inputs: InputField) ->
     )
 
 
+def _limit(name: str, label: str) -> InputField:
+    return InputField(
+        name=name,
+        group="RAM and CPU cores configured for guests",
+        label=label,
+        type=FieldType.NUMBER,
+        default=pages.LIMITS[name],
+        min=1,
+        max=10_000,
+    )
+
+
 def _panel(id: str, title: str, description: str, **more: Any) -> PanelSpec:
     return PanelSpec(id=id, title=title, description=description, refresh_seconds=15, **more)
 
@@ -147,16 +170,18 @@ class ProxmoxPlugin(Plugin):
         source_url="https://github.com/jburanen/majakka/tree/main/src/majakka/plugins/proxmox",
         description="See the virtual machines, containers, storage and networks of Proxmox VE, "
         "start, stop, restart and snapshot guests, open their consoles, and change their ISO "
-        "images.",
+        "images and whether they start at boot.",
         tier=PluginTier.CORE,
-        api_version="9.10",
+        api_version="9.13",
         uses_hosts=True,
         enriches=[DataPoint.BACKUPS],  # of its guests, for the hosts that they are
         refresh=RefreshSpec(action="list"),
         group_help={
+            "RAM and CPU cores configured for guests": "For the colours in Proxmox hosts. "
+            "The percentages are of what the host has, and count guests that are stopped too.",
             "Snapshots": "For virtual machines and containers that are hosts in Majakka too. "
             "Tokens that Majakka created before version 0.1.17 of this plugin may not make "
-            "snapshots: create a new one with the key in the row of the Proxmox host."
+            "snapshots: create a new one with the key in the row of the Proxmox host.",
         },
         settings=[
             InputField(
@@ -180,6 +205,10 @@ class ProxmoxPlugin(Plugin):
                 help="After a new one, Majakka deletes its older ones from before updates. It "
                 "never deletes others.",
             ),
+            _limit("ram_yellow", "RAM: yellow from this percentage"),
+            _limit("ram_red", "RAM: red from this percentage"),
+            _limit("cpu_yellow", "CPU cores: yellow from this percentage"),
+            _limit("cpu_red", "CPU cores: red from this percentage"),
         ],
         sidebar=True,
         os_types=[
@@ -295,12 +324,42 @@ class ProxmoxPlugin(Plugin):
                 timeout_seconds=300,
             ),
             ActionSpec(
+                short_name="boot",
+                name="Change the start at boot of a guest",
+                description="Choose whether a virtual machine or container starts with its host, "
+                "and when.",
+                uses_hosts=True,
+                inputs=[
+                    InputField(
+                        name="guest",
+                        label="ID of the virtual machine or container",
+                        required=True,
+                        max_length=20,
+                    ),
+                    InputField(
+                        name="on", label="Start at boot", type=FieldType.BOOL, default=False
+                    ),
+                    *(
+                        InputField(
+                            name=name,
+                            label=label,
+                            type=FieldType.NUMBER,
+                            min=0,
+                            max=pages.MAX_BOOT,
+                        )
+                        for name, label in BOOT_NUMBERS.items()
+                    ),
+                ],
+                timeout_seconds=300,
+            ),
+            ActionSpec(
                 short_name="images",
                 name="Choose an ISO image",
                 description="Go to the ISO images that a virtual machine can use.",
                 uses_hosts=True,
             ),
         ],
+        drawers=[DrawerSpec(id="boot", title="Start at boot", actions=["boot"])],
         pages=[PageSpec(id="iso", title="ISO image", about="guest")],
         panels=[
             _panel(
@@ -326,7 +385,8 @@ class ProxmoxPlugin(Plugin):
             _panel(
                 "nodes",
                 "Proxmox hosts",
-                "The version, uptime and number of guests of each Proxmox VE host, to choose the "
+                "The version, uptime and number of guests of each Proxmox VE host, and how much of "
+                "its RAM and CPU cores is configured for them. A click on a host chooses the "
                 "one that the other panels on the same page are about.",
                 shares=["host"],
                 min_width=400,
@@ -357,23 +417,32 @@ class ProxmoxPlugin(Plugin):
                 actions=["iso"],
             ),
             _panel(
+                "boot",
+                "Boot sequence",
+                "The guests that start with the host, in the order in which they do.",
+                per_host=True,
+                in_details=True,
+                details_group="open",
+                kind="diagram",
+            ),
+            _panel(
                 "storage",
                 "Storage",
-                "The storage of the chosen host, and how full it is.",
-                shares=["host"],
-                min_width=400,
-                width=6,
-                height=4,
+                "The storage of the host, and how full it is.",
+                per_host=True,
+                in_details=True,
+                details_group="open",
+                kind="table",
             ),
             _panel(
                 "networks",
                 "Networking",
-                "The bridges, bonds and other network interfaces of the chosen host, and the "
-                "guests on them.",
-                shares=["host"],
-                min_width=400,
-                width=6,
-                height=4,
+                "The bridges, bonds and other network interfaces of the host, and the guests on "
+                "them.",
+                per_host=True,
+                in_details=True,
+                details_group="open",
+                kind="table",
             ),
         ],
     )
@@ -456,7 +525,7 @@ class ProxmoxPlugin(Plugin):
                 name=i.iface,
                 active=i.active,
                 on=below[i.iface],
-                href="/plugins/proxmox",
+                href=host_href("proxmox", host.id),
             )
             for i in state.interfaces
             if i.active or i.iface in used
@@ -634,6 +703,8 @@ class ProxmoxPlugin(Plugin):
                 return await self._snapshots(host, inputs)
             if action == "iso":
                 return await self._iso(host, inputs)
+            if action == "boot":
+                return await self._boot(host, inputs)
             return await self._list(host, renew=action == "connect")
         except Exception as exc:  # noqa: BLE001 - also shown on the page
             return ActionResult(ok=False, message=self._failed(host, exc))
@@ -735,6 +806,30 @@ class ProxmoxPlugin(Plugin):
                 self._failed(host, exc)
         return ActionResult(message=message)
 
+    async def _boot(self, host: Host, inputs: dict[str, Any]) -> ActionResult:
+        wanted = str(inputs["guest"])
+        after = Boot(on=bool(inputs.get("on")), **{n: inputs.get(n) for n in BOOT_NUMBERS})
+        async with self._api(host) as api:
+            state = await self._read(api, host)
+            g = next((g for g in state.guests if str(g.vmid) == wanted and not g.template), None)
+            if g is None:
+                return _no_such(host, [wanted[:20]])
+            # Not what was read before: it could have changed since.
+            config = await api.get(f"/nodes/{state.node}/{g.kind}/{g.vmid}/config")
+            before = setup_of(config).boot
+            await api.set_boot(state.node, g, before, after)
+            try:
+                await self._read(api, host, all_of_it=True)
+            except Exception as exc:  # noqa: BLE001 - what was done still counts
+                self._failed(host, exc)
+        what = f"{g.name or 'Guest'} ({g.vmid})"
+        if after == before:
+            return ActionResult(message=f"{what}: nothing to change.")
+        starts = "starts at boot" if after.on else "does not start at boot"
+        return ActionResult(
+            message=f"{what}: {starts}" + (f" ({after.startup})." if after.startup else ".")
+        )
+
     async def _images(self, host: Host, state: NodeState) -> list[Image]:
         """The ISO images on the host, read again after a while."""
         at, found = self._read_images.get(host.id, (-float(IMAGES_FRESH), []))
@@ -778,26 +873,69 @@ class ProxmoxPlugin(Plugin):
             return pages.no_hosts()
         if panel_id == "iso":
             return await self._iso_page(hosts, view)
+        if panel_id in DETAILS:
+            host = next((h for h in hosts if h.id == view.get("host")), None)
+            if host is None:
+                return pages.no_hosts()
+            self._freshen([host])
+            if panel_id == "boot":
+                return pages.boot_sequence(host, self._state(host))
+            if panel_id == "storage":
+                return pages.storage(self._state(host))
+            return pages.networks(self._state(host), view)
         first = self._freshen(hosts)
         busy = self._running > 0 or time.monotonic() - self._pressed < JUST
         # The host chosen in the panel Proxmox hosts, or the first one: the others are about it.
         chosen = next((h for h in hosts if h.id == view.get("host")), hosts[0])
         known = [(h, self._state(h)) for h in hosts]
         if panel_id == "nodes":
-            return pages.nodes(known, self._problems, busy or first, chosen)
+            saved = self.ctx.settings()
+            limits = {name: int(saved.get(name) or usual) for name, usual in pages.LIMITS.items()}
+            return pages.nodes(known, self._problems, busy or first, chosen, limits)
         if panel_id in pages.RINGS:
             return pages.ring(known, panel_id, chosen)
-        if panel_id == "guests":
-            state = self._state(chosen)
-            guests = [g for g in state.guests if not g.template] if state else []
-            found = await asyncio.gather(
-                *(self.ctx.linked_host(_item(state, g)) for g in guests if state)
-            )
-            hosts_too = {g.vmid: h for g, h in zip(guests, found, strict=True) if h}
-            return pages.guests(known, view, self._doing, busy, chosen, hosts_too)
-        if panel_id == "storage":
-            return pages.storage(known, chosen)
-        return pages.networks(known, view, chosen)
+        state = self._state(chosen)
+        guests = [g for g in state.guests if not g.template] if state else []
+        found = await asyncio.gather(
+            *(self.ctx.linked_host(_item(state, g)) for g in guests if state)
+        )
+        hosts_too = {g.vmid: h for g, h in zip(guests, found, strict=True) if h}
+        return pages.guests(known, view, self._doing, busy, chosen, hosts_too)
+
+    # ------------------------------------------------------------------ the drawer
+    def _boot_of(self, view: dict[str, str]) -> tuple[Host, Guest, Boot]:
+        host = next((h for h in self._hosts() if h.id == view.get("host")), None)
+        state = self._state(host) if host else None
+        for g in state.guests if state else []:
+            setup = state.setups.get(g.vmid) if state else None
+            if host and setup and not g.template and str(g.vmid) == view.get("guest"):
+                return host, g, setup.boot
+        raise ValueError("No such virtual machine or container. Reload the page.")
+
+    async def drawer_view(self, drawer_id: str, view: dict[str, str]) -> DrawerContent:
+        return pages.edit_boot(*self._boot_of(view))
+
+    async def drawer_action(
+        self, drawer_id: str, action: str, params: dict[str, str]
+    ) -> ActionResult:
+        inputs: dict[str, Any] = {"on": params.get("on") == "true"}
+        errors = {}
+        for name in BOOT_NUMBERS:
+            if text := params.get(name, "").strip():
+                if re.fullmatch(r"[0-9]{1,9}", text):
+                    inputs[name] = int(text)
+                else:
+                    errors[name] = "Enter a whole number, or leave it empty."
+        if errors:
+            return ActionResult(ok=False, message="", errors=errors)
+        try:
+            host, g, _ = self._boot_of(params)
+            job = await self.ctx.start_job(action, [host], {**inputs, "guest": str(g.vmid)})
+        except ValueError as exc:
+            return ActionResult(ok=False, message=str(exc))
+        self._pressed = time.monotonic()
+        message = f"Changing the start at boot of {g.name or g.vmid}: started."
+        return ActionResult(message=message, job_id=job)
 
     async def panel_action(
         self, panel_id: str, action: str, params: dict[str, str]

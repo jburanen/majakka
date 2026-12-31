@@ -300,6 +300,12 @@ div.plugin-icons { display: flex; flex-wrap: wrap; }
 .dot.bad, .dot.critical { background: var(--error); }
 .dot.warning { background: var(--caution); }
 .dot.unknown { border: 2px solid var(--muted); }
+.text-red { color: var(--error); }
+.text-orange { color: var(--warn); }
+.text-yellow { color: var(--caution); }
+.text-green { color: var(--ok); }
+.text-blue { color: var(--accent); }
+.text-grey { color: var(--muted); }
 .dot.color-red { background: var(--error); }
 .dot.color-orange { background: var(--warn); }
 .dot.color-yellow { background: var(--caution); }

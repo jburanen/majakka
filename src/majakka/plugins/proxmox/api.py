@@ -17,10 +17,16 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 
 USER = "majakka@pve"  # for the API only: it has no password
 ROLE = "Majakka"
-# See everything, start and stop guests, change the disc in their CD drives, and make and delete
-# snapshots. Nothing else: it cannot roll back to one.
+# See everything, start and stop guests, change the disc in their CD drives and their options, and
+# make and delete snapshots. It cannot roll back to one.
 # Without SDN.Audit, the API leaves out bridges, and does not say so.
-PRIVILEGES = "Datastore.Audit SDN.Audit Sys.Audit VM.Audit VM.Config.CDROM VM.PowerMgmt VM.Snapshot"
+# VM.Config.Options is for the start at boot. Proxmox VE also wants Sys.Modify on / to change the
+# order and delays of a virtual machine. That one allows more, such as changing the network of the
+# host: Majakka uses it for nothing else.
+PRIVILEGES = (
+    "Datastore.Audit SDN.Audit Sys.Audit Sys.Modify VM.Audit VM.Config.CDROM VM.Config.Options "
+    "VM.PowerMgmt VM.Snapshot"
+)
 # To ask the QEMU guest agent for the addresses of a guest. Proxmox VE 9 has the first, and
 # Proxmox VE 8 only the second.
 AGENT_PRIVILEGES = ("VM.GuestAgent.Audit", "VM.Monitor")
@@ -118,6 +124,21 @@ class Nic(BaseModel):
     vlan: str = ""
 
 
+class Boot(BaseModel):
+    """Whether a guest starts with its host, and when."""
+
+    on: bool = False
+    order: int | None = None  # None: after all that have one
+    up: int | None = None  # seconds to wait before the next one starts; None = the usual
+    down: int | None = None  # seconds that it gets to shut down; None = the usual
+
+    @property
+    def startup(self) -> str:
+        """As Proxmox VE has it, such as "order=1,up=30"."""
+        parts = {"order": self.order, "up": self.up, "down": self.down}
+        return ",".join(f"{k}={v}" for k, v in parts.items() if v is not None)
+
+
 class Setup(BaseModel):
     """What the page shows from the configuration of a guest."""
 
@@ -130,6 +151,7 @@ class Setup(BaseModel):
     fixed: list[str] = []  # addresses that Proxmox VE gives it, also if it does not run
     os: str = ""  # as Proxmox VE names it, such as l26, win11 or debian
     addresses: list[str] = []  # that the guest has now, as the agent or Proxmox VE says
+    boot: Boot = Field(default_factory=Boot)
 
 
 class Image(BaseModel):
@@ -193,6 +215,12 @@ def setup_of(config: Mapping[str, Any]) -> Setup:
                 found.iso = ", ".join(filter(None, (found.iso, name)))
         elif key == "agent":  # such as "1", or "enabled=1,fstrim_cloned_disks=1"
             found.agent = "1" in (first, parts.get("enabled"))
+        elif key == "onboot":
+            found.boot.on = first == "1"
+        elif key == "startup":  # such as "order=1,up=30,down=60", or only "1"
+            for value in values:
+                if m := re.fullmatch(r"\s*(?:(order|up|down)=)?(\d+)\s*", value):
+                    setattr(found.boot, m[1] or "order", int(m[2]))
         elif key == "ostype":
             found.os = first
         elif key in ("sockets", "cores"):
@@ -229,6 +257,8 @@ class NodeState(BaseModel):
     read_at: datetime
     node: str
     uptime: int = 0
+    memory: int = 0  # bytes that the host has; 0 = not known
+    cpus: int = 0  # as Proxmox VE counts them, with the threads of each core; 0 = not known
     guests: list[Guest] = []
     storages: list[Storage] = []
     interfaces: list[Interface] = []
@@ -392,6 +422,17 @@ class Api:
         path = f"/nodes/{node}/qemu/{vmid}/config"
         await self._call("PUT", path, data={drive: f"{disc},media=cdrom"})
 
+    async def set_boot(self, node: str, g: Guest, before: Boot, after: Boot) -> None:
+        """Only sends what is different: changing the startup of a virtual machine takes a
+        privilege that turning it on or off does not."""
+        data = {}
+        if after.on != before.on:
+            data["onboot"] = "1" if after.on else "0"
+        if after.startup != before.startup:
+            data |= {"startup": after.startup} if after.startup else {"delete": "startup"}
+        if data:
+            await self._call("PUT", f"/nodes/{node}/{g.kind}/{g.vmid}/config", data=data)
+
     async def _read(self, address: str, now: datetime) -> NodeState:
         node = await self._node()
         paths = ("status", "qemu", "lxc", "storage", "network")
@@ -405,6 +446,8 @@ class Api:
                 read_at=now,
                 node=node,
                 uptime=status.get("uptime") or 0,
+                memory=(status.get("memory") or {}).get("total") or 0,
+                cpus=(status.get("cpuinfo") or {}).get("cpus") or 0,
                 guests=sorted(map(Guest.model_validate, guests), key=lambda g: g.vmid),
                 storages=sorted(map(Storage.model_validate, storages), key=lambda s: s.storage),
                 interfaces=sorted(map(Interface.model_validate, interfaces), key=lambda i: i.iface),

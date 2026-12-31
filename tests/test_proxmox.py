@@ -180,6 +180,7 @@ class Pve:
                 "uptime": 3 * 86400 + 7200,
                 "cpu": 0.0712,
                 "memory": {"used": 8 * GB, "total": 32 * GB},
+                "cpuinfo": {"cpus": 8, "cores": 4, "sockets": 1},
             },
             f"{node}/storage": [
                 {
@@ -260,10 +261,20 @@ class Pve:
                     {"name": "eth0", "inet": "192.0.2.23/24", "inet6": "2001:db8::23/64"},
                 ],
             )
-        if method == "PUT" and (m := re.fullmatch(f"{node}/qemu/(\\d+)/config", path)):
-            if "VM.Config.CDROM" not in self.privileges:
-                return 403, "Permission check failed", None
-            self.nets[int(m[1])].update(self.form)
+        if method == "PUT" and (m := re.fullmatch(f"{node}/(qemu|lxc)/(\\d+)/config", path)):
+            for key in (*self.form, self.form.get("delete", "")):
+                need = {"onboot": "VM.Config.Options", "startup": "VM.Config.Options"}
+                if (
+                    key != "delete"
+                    and key
+                    and need.get(key, "VM.Config.CDROM") not in (self.privileges)
+                ):
+                    return 403, "Permission check failed", None
+                if key == "startup" and m[1] == "qemu" and "Sys.Modify" not in self.privileges:
+                    return 403, "Permission check failed", None
+            config = self.nets[int(m[2])]
+            config.update({k: v for k, v in self.form.items() if k != "delete"})
+            config.pop(self.form.get("delete", ""), None)
             return 200, "OK", None
         if m := re.fullmatch(f"{node}/(qemu|lxc)/(\\d+)/config", path):
             if int(m[2]) not in self.nets:
@@ -433,8 +444,8 @@ def test_creates_and_stores_a_token(
     result = _run(c, "list")
     assert (result.ok, result.message) == (True, "4 guest(s), 2 running, 3 storage(s).")
     (script,) = pve.scripts
-    privileges = "Datastore.Audit SDN.Audit Sys.Audit VM.Audit VM.Config.CDROM VM.PowerMgmt"
-    privileges += " VM.Snapshot"
+    privileges = "Datastore.Audit SDN.Audit Sys.Audit Sys.Modify VM.Audit VM.Config.CDROM"
+    privileges += " VM.Config.Options VM.PowerMgmt VM.Snapshot"
     assert f"privileges='{privileges}'\n" in script
     assert "agent=VM.GuestAgent.Audit\nagent_before=VM.Monitor\n" in script
     assert "token=majakka-pve1\n" in script and "--privsep 1" in script
@@ -583,7 +594,8 @@ def test_the_page(client: TestClient, pve: Pve) -> None:
         th = re.search(rf'<th[^>]*data-column="{re.escape(column)}"[^>]*>', guests)
         assert th and ("data-usual" in th[0]) is shown
     fixed = re.findall(r'<th class="[^"]*fixed"[^>]*data-column="([^"]+)"', guests)
-    assert fixed == ["ID", "State", "Name", "Type", "Uptime", "CPUs", "RAM", "ISO", "Agent"]
+    usual = ["ID", "State", "Name", "Type", "Uptime", "CPUs", "RAM", "ISO", "Agent"]
+    assert fixed == [*usual, "Start at boot"]
 
     # The console of the web interface of Proxmox VE, in a window of its own.
     console = re.search(r'<a class="symbol status" href="([^"]+)"[^>]*>', by_id[101])
@@ -598,11 +610,11 @@ def test_the_page(client: TestClient, pve: Pve) -> None:
     # Majakka does not monitor performance.
     assert 'data-column="CPU"' not in guests and 'data-column="Memory"' not in guests
 
-    storage = _text(_panel(c, "storage"))
+    storage = _text(_panel(c, "storage", host="pve1"))
     assert "95%" in storage and "iso, vztmpl" in storage
     assert "95 GB" in storage and "100 GB" in storage and "(GB)" not in storage
-    assert 'class="meter' in _panel(c, "storage")
-    assert "nas pve1 nfs not active" in storage and "old pve1 dir disabled" in storage
+    assert 'class="meter' in _panel(c, "storage", host="pve1")
+    assert "nas nfs not active" in storage and "old dir disabled" in storage
 
 
 def test_cd_drives() -> None:
@@ -621,6 +633,100 @@ def test_cd_drives() -> None:
     assert iso(ide2="cdrom,media=cdrom") == "CD drive of the host"
     assert iso(ide2="none,media=cdrom") == iso(ide2="lvm:vm-1-cloudinit,media=cdrom") == ""
     assert iso(scsi0="local:iso/a.iso,size=1G", description="ide2: x.iso,media=cdrom") == ""
+
+
+def test_what_is_configured_for_guests(client: TestClient, pve: Pve) -> None:
+    c = client
+    _add(c, pve)
+
+    def shown() -> list[tuple[str, str]]:
+        """The colour and the text of RAM and CPU cores."""
+        assert _run(c, "list").ok
+        page = _panel(c, "nodes")
+        cells = re.findall(r"<td[^>]*>((?:(?!</td>).)*\d%(?:(?!</td>).)*)</td>", page, re.DOTALL)
+        colour = [re.search(r'class="text-(\w+)"', x) for x in cells]
+        return [(m[1] if m else "", _text(x)) for m, x in zip(colour, cells, strict=True)]
+
+    # 9.5 of 32 GB, and 12 + 2 of 8 CPUs.
+    assert shown() == [("", "30%"), ("red", "175%")]
+    assert "for guests that are running" in _panel(c, "nodes")
+    pve.guests[102] |= {"maxmem": 16 * GB}  # stopped, but it counts
+    pve.guests[900] |= {"maxmem": 99 * GB, "cpus": 99}  # a template does not
+    pve.guests[101]["cpus"] = 10
+    assert shown() == [("yellow", "80%"), ("yellow", "150%")]
+    # Proxmox VE says that a container without a limit has all CPUs of the host.
+    pve.guests[103]["cpus"] = "8"
+    assert shown()[1] == ("", "125%")
+    assert "Not counted: 1 container" in _panel(c, "nodes")
+
+    limits = {"ram_yellow": 50, "ram_red": 75, "cpu_yellow": 120, "cpu_red": 200}
+    _call(c, _plugin(c).ctx.save_settings, limits)
+    assert shown() == [("red", "80%"), ("yellow", "125%")]
+
+
+def test_start_at_boot_in_a_configuration() -> None:
+    def boot(**config: str) -> api.Boot:
+        return api.setup_of(config).boot
+
+    assert boot() == api.Boot() and not boot(onboot="0").on
+    assert boot(onboot="1", startup="order=2,up=30,down=60") == api.Boot(
+        on=True, order=2, up=30, down=60
+    )
+    assert boot(startup="3").order == 3  # the short form
+    assert boot(startup="up=5") == api.Boot(up=5)
+    for text in ("order=0,up=30", "down=60", ""):
+        assert boot(startup=text).startup == text
+
+
+def test_changing_the_start_at_boot(client: TestClient, pve: Pve) -> None:
+    c = client
+    pve.nets[101] |= {"onboot": "1", "startup": "order=2"}
+    pve.nets[102] = {"onboot": "1"}
+    pve.nets[103] |= {"onboot": "1", "startup": "order=1,up=30"}
+    pve.nets[900] |= {"onboot": "1"}  # a template never starts
+    _add(c, pve)
+    assert _run(c, "list").ok
+
+    def sequence() -> list[str]:
+        page = _panel(c, "boot", host="pve1")
+        return [html.unescape(x) for x in re.findall(r"<span>([^<]+)</span></div>", page)]
+
+    assert sequence() == [
+        "pve1 boots",
+        "1. dns (103) · order 1 · then wait 30 s",
+        "2. web<b> (101) · order 2",
+        "3. db (102) · no order",
+    ]
+    assert "yes, order 2" in _panel(c, "guests")
+    page = drawer_get(c, "/hosts/pve1/details?plugin=proxmox").text
+    titles = ("Boot sequence", "Storage", "Networking")
+    assert [page.index(f"<summary>{t}<") for t in titles] == sorted(
+        page.index(f"<summary>{t}<") for t in titles
+    )
+
+    drawer = drawer_get(c, "/drawers/proxmox/boot?host=pve1&guest=103").text
+    assert "dns (103)" in drawer and 'data-field="order"' in drawer
+
+    def save(guest: str, **params: str) -> dict[str, Any]:
+        about = {"host": "pve1", "guest": guest, **params}
+        data = {"csrf": csrf_from(c, "/hosts"), "params": json.dumps(about)}
+        found = c.post("/drawers/proxmox/boot/actions/boot", data=data).json()
+        return found  # type: ignore[no-any-return]
+
+    assert _job(c, save("101", on="true", order="0", up="", down="90"))["ok"]
+    assert pve.nets[101]["startup"] == "order=0,down=90"
+    assert sequence()[1].startswith("1. web<b> (101) · order 0")
+    assert _job(c, save("103", on="false", order="", up="", down=""))["ok"]
+    assert pve.nets[103]["onboot"] == "0" and "startup" not in pve.nets[103]
+
+    assert "order" in save("101", on="true", order="first")["errors"]
+    assert not save("900", on="true")["ok"]  # a template
+
+    # On and off does not need the privilege that the order of a virtual machine does.
+    pve.privileges.discard("Sys.Modify")
+    assert _job(c, save("102", on="false", order="", up="", down=""))["ok"]
+    refused = _job(c, save("102", on="false", order="5", up="", down=""))
+    assert not refused["ok"] and "Create a new API token" in refused["message"]
 
 
 def test_changing_the_iso_image(client: TestClient, pve: Pve) -> None:
@@ -688,10 +794,10 @@ def test_networking(client: TestClient, pve: Pve) -> None:
     assert _run(c, "list").ok
 
     def shown(**view: str) -> list[str]:
-        return re.findall(r"<tr><td>([\w.]+)</td>", _panel(c, "networks", **view))
+        return re.findall(r"<tr><td>([\w.]+)</td>", _panel(c, "networks", host="pve1", **view))
 
-    page = _panel(c, "networks")
-    bridge = "vmbr0 pve1 bridge active web&lt;b&gt;, dns 192.0.2.5/24 192.0.2.1 eno1"
+    page = _panel(c, "networks", host="pve1")
+    bridge = "vmbr0 bridge active web&lt;b&gt;, dns 192.0.2.5/24 192.0.2.1 eno1"
     assert bridge in _text(page)  # without the template
     for column, usual in (("VMs/LXCs", True), ("Address", False), ("Gateway", False)):
         th = re.search(f'<th[^>]*data-column="{column}"[^>]*>', page)
@@ -706,9 +812,9 @@ def test_networking(client: TestClient, pve: Pve) -> None:
     assert shown(ip="true") == shown(active="false", ip="true") == ["vmbr0"]
     used = ["guests", "vmbr0", "vmbr0.10"]
     assert shown(assigned="true") == shown(active="false", assigned="true") == used
-    vlans = _text(_panel(c, "networks", assigned="true"))
-    assert "guests pve1 vlan active web&lt;b&gt; no" in vlans
-    assert "vmbr0.10 pve1 vlan active web&lt;b&gt; no" in vlans
+    vlans = _text(_panel(c, "networks", host="pve1", assigned="true"))
+    assert "guests vlan active web&lt;b&gt; no" in vlans
+    assert "vmbr0.10 vlan active web&lt;b&gt; no" in vlans
     assert "SDN.Audit" not in page
 
     # The configurations of the guests are not read each time.
@@ -728,7 +834,7 @@ def test_networking(client: TestClient, pve: Pve) -> None:
     pve.guests[104] = {"kind": "lxc", "name": "new", "status": "running"}
     pve.nets[104] = {"net0": "name=eth0,bridge=vmbr0"}
     _call(c, read_again)
-    assert configs() == 5 and "dns, new" in _panel(c, "networks")
+    assert configs() == 5 and "dns, new" in _panel(c, "networks", host="pve1")
     state = plugin._states["pve1"]
     assert state.setups_at
     state.setups_at -= api.SETUPS_FRESH
@@ -744,10 +850,10 @@ def test_a_token_that_may_not_see_bridges(client: TestClient, pve: Pve) -> None:
     assert _run(client, "list").ok
     pve.privileges.remove("SDN.Audit")
     assert _run(client, "list").ok
-    page = _panel(client, "networks")
+    page = _panel(client, "networks", host="pve1")
     assert "privilege SDN.Audit" in page and "vmbr0.10" in page and "<td>vmbr0</td>" not in page
     assert _run(client, "connect").ok
-    page = _panel(client, "networks")
+    page = _panel(client, "networks", host="pve1")
     assert "privilege SDN.Audit" not in page and "<td>vmbr0</td>" in page
 
 
@@ -770,7 +876,7 @@ def test_the_other_panels_are_about_the_chosen_host(client: TestClient, pve: Pve
     assert re.search(r'data-key="\d+ on pve1"', _panel(client, "guests"))
     assert not re.search(r'data-key="\d+ on pve1"', _panel(client, "guests", host="pve2"))
     # All rows are about one host.
-    assert not any(map(shown, ("guests", "storage", "networks"))) and shown("nodes")
+    assert not any([shown("guests")]) and shown("nodes")
 
 
 def test_the_rings_filter_the_guests(client: TestClient, pve: Pve) -> None:
