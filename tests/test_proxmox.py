@@ -1160,7 +1160,10 @@ def test_a_guest_can_be_added_as_a_host(client: TestClient, pve: Pve) -> None:
     assert not _press(c, "guests", "add_host", host="pve1", guest="900").json()["ok"]
     _guest_host(c)
     assert offered() == {"102", "103"}
-    assert "<td>web</td>" in _panel(c, "guests")  # the host that it is
+    host_id = _rt(c).inventory.all()[-1].id
+    details = f"/hosts/{host_id}/details"
+    assert f'<a href="{details}">web</a>' in _panel(c, "guests")  # the host that it is
+    assert drawer_get(c, details).status_code == 200
 
     # Majakka restarts that one itself, after it showed what else stops.
     rows = {

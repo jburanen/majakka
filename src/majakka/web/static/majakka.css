@@ -1334,6 +1334,8 @@ dialog.page-drawer[open] { display: block; visibility: visible; transform: none;
 .host-details .fact .status { white-space: normal; }
 .host-details .panel { overflow: visible; margin: .75rem 0 0; border: 0; border-radius: 0; }
 .host-details .panel-head { padding: 0; }
+.host-details .own > .panel { margin: 0; }
+.host-details .own > .panel > .panel-head { display: none; } /* the group has its title */
 .host-details .panel-body { flex: none; max-height: 32rem; padding: .4rem 0 .8rem; }
 .host-details .drawer-cols { margin-top: 1rem; }
 .host-details .drawer-cols details.group:last-child { margin-bottom: .5rem; }

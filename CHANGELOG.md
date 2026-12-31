@@ -10,6 +10,20 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.5.5] - 2026-12-31
+
+### Added
+
+- **[modular:docker]** The Host details have two new groups above the Docker settings: the orphaned volumes and images, which belong to
+  no container and no compose project, and the cron jobs whose command or script mentions Docker.
+- **[core]** Plugin API 9.13: with `PanelSpec.details_group`, a panel in the Host details is in a group of its own.
+- **[modular:msft_dns]** A ring with the entries per reverse zone of the chosen server.
+
+### Changed
+
+- **[modular:msft_dns]** The ring Entries per zone is now Entries per forward zone. The four rings share one row.
+- **[modular:proxmox]** The name in the column **Majakka host** of the guests is a link that opens the Host details of that host.
+
 ## [0.5.4] - 2026-12-31
 
 ### Added

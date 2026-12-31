@@ -269,9 +269,10 @@ def types_ring(s: Server, busy: bool) -> PanelContent:
     return _ring(s, _largest(found), "Entries by type", busy)
 
 
-def zones_ring(s: Server, busy: bool) -> PanelContent:
-    found = Counter({z.name: len(s.entries(z)) for z in s.zones})
-    return _ring(s, _largest(found), "Entries per zone", busy)
+def zones_ring(s: Server, kind: str, busy: bool) -> PanelContent:
+    """``kind``: "forward" or "reverse", which zones it is about."""
+    found = Counter({z.name: len(s.entries(z)) for z in s.zones if _kind(z) == kind})
+    return _ring(s, _largest(found), f"Entries per {kind} zone", busy)
 
 
 def _power(on: bool, what: str, params: dict[str, str], unavailable: str = "") -> Button:

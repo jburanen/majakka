@@ -182,9 +182,7 @@ items are complete. Until then, changes are released as 0.5.x.
 - 📋 `core` Agentic independent code security review (every release)
 - 📋 `core` Documentation: update documentation pages at majakka.dev (every release)
 - 📋 `core` Update/refresh hint text throughout project (every release)
-- 🚧 `core` Proxmox VE: the Majakka host column of the guests table should be a link to open the host details drawer
 - 📋 `core` Switches: port status and control, vlan config and assignment, trunk ports
-- 🚧 `core` Docker: add visibility of orphaned volumes and images no longer associated with any container, and of any crontab jobs related to docker.
 - 💡 `core` Jobs: live command output on job pages while a job runs, kept with the job for a set time, with download
 - 💡 `core` `dnf` / `yum` patch provider (RHEL, Rocky, Alma, Fedora)
 
@@ -192,6 +190,7 @@ items are complete. Until then, changes are released as 0.5.x.
 
 - 💡 `core` Health-check framework, plus status history with retention limits. Basic checks: reachability, disk, service state, certificate expiry
 - 💡 `core` Health gate: after a job changes a host, check that it still works, and stop before the next host if not. Set per host or tag, for workflows and plugin pages alike
+- 💡 `core` Nginx UI: add capability to manage more than one instance
 - 💡 `core` Workflows: steps that drain a host before work and bring it back after, by any plugin that can
 - 💡 `core` Incoming webhooks: verified endpoints that plugins can subscribe to
 - 💡 `core` Authentication: API tokens for automation and scripts, scoped to a role

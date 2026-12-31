@@ -38,7 +38,7 @@ from majakka.core.plugins import (
 )
 from majakka.core.plugins import host_href as details_href
 
-from . import daemon, edit, relocate
+from . import cron, daemon, edit, orphans, relocate
 from .changes import Changes
 from .compose import RESTART, split_image
 from .cves import HostScan, ImageScan, Severity, Vulnerability
@@ -134,6 +134,75 @@ def host_panel(
     if buttons:
         blocks.append(Buttons(items=buttons))
     return PanelContent(blocks=blocks)
+
+
+def _read_host(host: Host, at: datetime | None) -> Button:
+    return Button(
+        action="read", label="Read again", icon="refresh", last=at, params={"host": host.id}
+    )
+
+
+def orphaned(host: Host, settings: HostSettings, state: HostState | None) -> PanelContent:
+    """The volumes and images that belong to no container and no project."""
+    if state is None or state.spare_volumes is None or state.spare_images is None:
+        read = Button(action="read", label="Read now", params={"host": host.id})
+        return PanelContent(blocks=[Text(text="Not known yet."), Buttons(items=[read])])
+    blocks: list[Block] = []
+    if any(p.error for p in state.projects):
+        text = "Not all compose files could be read. What only those use is here too."
+        blocks.append(Text(text=text, status=WARNING))
+    rows: list[list[Cell | str | None]] = [
+        [
+            "Volume",
+            Cell(text=v.name[:12], tooltip=v.name, hint="anonymous") if v.anonymous else v.name,
+            v.project or None,
+            None,
+            v.created or None,
+        ]
+        for v in orphans.orphaned_volumes(state.spare_volumes, state.projects, settings.scan)
+    ]
+    for i in orphans.orphaned_images(state.spare_images, state.projects, settings.scan):
+        short = i.id.removeprefix("sha256:")[:12]
+        name = i.name or Cell(text=short, tooltip=i.id, hint="no name")
+        rows.append(["Image", name, None, i.size or None, i.created or None])
+    table = Table(
+        columns=["Kind", "Name", "Was of project", "Size", "Created"],
+        fixed=["Kind", "Size", "Created"],
+        rows=rows,
+        search=len(rows) > 10,
+        page_size=25,
+        tools=[_read_host(host, state.read_at)],
+        refresh_in_tools=True,
+        empty="No orphaned volumes or images.",
+    )
+    return PanelContent(blocks=[*blocks, table])
+
+
+def cron_jobs(host: Host, found: cron.CronJobs | None) -> PanelContent:
+    """``found``: None while they are read."""
+    if found is None:
+        return reading("the cron jobs")
+    if found.error:
+        return PanelContent(
+            blocks=[
+                Text(text=f"The cron jobs could not be read: {found.error}", status=CRITICAL),
+                Buttons(items=[_read_host(host, found.read_at)]),
+            ]
+        )
+    blocks: list[Block] = []
+    if not found.as_root:
+        text = "Without sudo, the crontabs of other users cannot be read, so they are not here."
+        blocks.append(Text(text=text, hint=True))
+    table = Table(
+        columns=["When", "User", "Command", "File"],
+        fixed=["When", "User"],
+        rows=[[j.when, j.user, j.command, j.file] for j in found.jobs],
+        page_size=25,
+        tools=[_read_host(host, found.read_at)],
+        refresh_in_tools=True,
+        empty="No cron jobs that have to do with Docker.",
+    )
+    return PanelContent(blocks=[*blocks, table])
 
 
 def _pending(now: daemon.Logging) -> str:

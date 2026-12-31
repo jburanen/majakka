@@ -337,7 +337,8 @@ def test_one_server_at_a_time(ready: TestClient, dns: Dns) -> None:
         zones, form = _panel(ready, "zones", **view), _panel(ready, "add_zone", **view)
         assert _title(zones) == f"Zones on {name}"
         assert f'<option value="{name}" selected>{name}</option>' in form
-        assert _title(_panel(ready, "zones_ring", **view)) == f"Entries per zone on {name}"
+        for ring, kind in (("zones_ring", "forward"), ("reverse_zones_ring", "reverse")):
+            assert _title(_panel(ready, ring, **view)) == f"Entries per {kind} zone on {name}"
         assert ("other.lan" in zones) == (name == "dns2")
         assert ("in-addr.arpa" in zones) == (name == "dns1")
     # A panel on the dashboard can always be about one server.
@@ -361,7 +362,7 @@ def test_the_order_of_the_panels(ready: TestClient) -> None:
     for address, wanted, fits in (
         (
             "",
-            ["ping_ring", "types_ring", "zones_ring", "zones", "servers"],
+            ["ping_ring", "types_ring", "zones_ring", "reverse_zones_ring", "zones", "servers"],
             ["window", "height"],
         ),
         (
@@ -891,7 +892,8 @@ def test_rings(ready: TestClient, dns: Dns) -> None:
 
     assert ring("ping_ring") == {"Answers": 1, "No answer": 1}
     assert ring("types_ring") == {"A": 2, "CNAME": 1, "PTR": 1, "SOA": 1, "TXT": 1}
-    assert ring("zones_ring") == {"example.lan": 5, "2.0.192.in-addr.arpa": 1}
+    assert ring("zones_ring") == {"example.lan": 5}
+    assert ring("reverse_zones_ring") == {"2.0.192.in-addr.arpa": 1}
 
 
 def test_only_primary_zones_can_be_changed(ready: TestClient, dns: Dns) -> None:

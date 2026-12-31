@@ -6,7 +6,7 @@ from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from decimal import ROUND_HALF_UP, Decimal
 from math import ceil
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 
 from majakka.core.models import HealthStatus, Host
 from majakka.core.plugins import (
@@ -272,6 +272,11 @@ def _agent(setup: Setup | None, g: Guest) -> str | None:
     return "yes" if setup.agent else "no"
 
 
+def _details(itself: LinkedHost) -> Cell:
+    """Opens its Host details. Not host_href(): this plugin does not use most guests itself."""
+    return Cell(text=itself.name, href=f"/hosts/{quote(itself.id, safe='')}/details")
+
+
 def guests(
     known: Known,
     view: Mapping[str, str],
@@ -318,7 +323,7 @@ def guests(
                     _iso(host, state, g),
                     _agent(setup, g),
                     ", ".join(setup.addresses) if setup else None,
-                    None if g.template else itself.name if itself else _add_host(host, g),
+                    None if g.template else _details(itself) if itself else _add_host(host, g),
                     ", ".join(f"{bridge}{vlans}" for bridge, vlans in _bridges(state, g).items()),
                     g.tags.replace(";", ", "),
                     _console(host, state, g),

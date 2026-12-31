@@ -108,6 +108,10 @@ class PanelSpec(_Strict):
     # when that is opened from this plugin, above the settings of DrawerSpec.host_settings. For a
     # few facts and buttons that belong to those. Its size does not count there.
     in_details: bool = False
+    # With in_details, since plugin API 9.13: in a group of its own, with its title, above the group
+    # with the settings of the plugin. For what is not about those, such as a table. "open" or
+    # "folded" is how the group is at first. A folded one is loaded once a user opens it.
+    details_group: Literal["open", "folded"] | None = None
     # The id of one of ``PluginManifest.pages``: this panel is only there, and not on the dashboard
     # or the main page of the plugin.
     page: Id | None = None
@@ -125,6 +129,8 @@ class PanelSpec(_Strict):
         _check_inputs(self.settings)
         if self.in_details and not self.per_host:
             raise ValueError("in_details is for a panel with per_host")
+        if self.details_group and not self.in_details:
+            raise ValueError("details_group is for a panel with in_details")
         if self.per_host and (self.settings or self.multiple):
             raise ValueError("settings and multiple are for the dashboard, not for per_host")
         if self.page and (self.per_host or self.settings or self.multiple):

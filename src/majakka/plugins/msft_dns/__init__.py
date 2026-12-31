@@ -145,7 +145,7 @@ class MsftDnsPlugin(Plugin):
         icon='<circle cx="12" cy="6.5" r="5"/><path d="M7 6.5h10M12 1.5c2.6 2.8 2.6 7.2 0 10'
         'c-2.6-2.8-2.6-7.2 0-10z"/><path d="M6.5 14h11v4h-11zM12 14v4M2 18h20v4.5H2zM8.7 18v4.5'
         'M15.3 18v4.5"/>',
-        version="0.3.2",
+        version="0.3.3",
         author="Majakka contributors",
         capabilities=[Capability.DNS],
         homepage="https://learn.microsoft.com/en-us/windows-server/networking/dns/dns-overview",
@@ -428,7 +428,7 @@ class MsftDnsPlugin(Plugin):
                     title=title,
                     description=description,
                     min_width=240,
-                    width=4,
+                    width=3,
                     height=2.6667,
                     refresh_seconds=15,
                     shares=["host"],
@@ -438,7 +438,16 @@ class MsftDnsPlugin(Plugin):
                 for id, title, description in (
                     ("ping", "Ping results", "How many of the A entries that are pinged answer."),
                     ("types", "Entries by type", "The entries of all zones, by type."),
-                    ("zones", "Entries per zone", "How many entries each zone has."),
+                    (
+                        "zones",
+                        "Entries per forward zone",
+                        "How many entries each forward zone has.",
+                    ),
+                    (
+                        "reverse_zones",
+                        "Entries per reverse zone",
+                        "How many entries each reverse zone has.",
+                    ),
                 )
             ),
             PanelSpec(
@@ -978,7 +987,9 @@ class MsftDnsPlugin(Plugin):
                 if panel_id == "types_ring":
                     return pages.types_ring(chosen, busy)
                 if panel_id == "zones_ring":
-                    return pages.zones_ring(chosen, busy)
+                    return pages.zones_ring(chosen, "forward", busy)
+                if panel_id == "reverse_zones_ring":
+                    return pages.zones_ring(chosen, "reverse", busy)
                 kinds = {k for k in pages.KINDS if view.get(k) == "true"}
                 return pages.zones(chosen, pings, busy, kinds)
             if panel_id == "zone_servers":

@@ -814,6 +814,9 @@ Open it with `Cell(text=host.name, href=host_href("docker", host.id))`, over the
 
 For a few facts and buttons that belong to the settings, such as when the last scan was, give a panel `per_host=True` and
 `in_details=True` (since plugin API 9.5): it is above the settings, and not on the page for the host.
+For something else about the host, such as a table, add `details_group="open"` or `"folded"` (since plugin API 9.13): the
+panel is then in a group of its own, with its title, above the group with the settings. A folded one is loaded once a
+user opens it.
 
 ## OS types
 

@@ -305,6 +305,20 @@ class Compose:
         """The names under a top-level key, such as volumes or networks."""
         return names(self.data.get(key))
 
+    def volume_names(self) -> list[str]:
+        """What Docker calls the volumes that the file names itself: those with ``name``, and
+        external ones."""
+        volumes = self.data.get("volumes")
+        found = []
+        for key, value in volumes.items() if isinstance(volumes, dict) else ():
+            if not isinstance(value, dict):
+                continue
+            external = value.get("external")
+            own = value.get("name") or (external.get("name") if isinstance(external, dict) else "")
+            if own or external:
+                found.append(_text(own or key))
+        return found
+
     def networks_used(self) -> list[str]:
         """The networks that the services are on: those they name, and "default" for a service
         that names none, as compose then puts it on the default network of the project."""
