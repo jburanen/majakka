@@ -23,7 +23,7 @@ The first beta release, which completes the v0.5 milestone. APIs and config can 
 
 - **[core]** The example compose file uses that image, and no longer needs an SSH key file. To build from source, uncomment `build:`
   in it. Compose files that you already have work as before.
-- **[core]** The sidebar has a link to the documentation on majakka.dev beside the version. The build number is below the version, and a click on it copies
+- **[core]** The link to the documentation in the sidebar is now majakka.dev, beside the version. The build number is below the version, and a click on it copies
   it. Released images do not show one.
 
 ### Security

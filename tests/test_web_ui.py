@@ -335,8 +335,8 @@ def test_assets_load_behind_an_https_proxy(setup_client: TestClient) -> None:
 def test_sidebar_links_to_the_project(client: TestClient) -> None:
     page = client.get("/").text
     foot = page[page.index('class="sidebar-foot"') :]
-    links = re.findall(r'class="about" href="([^"]+)"', foot)
-    assert links == ["https://majakka.dev/docs", "https://github.com/jburanen/majakka"]
+    links = re.findall(r'class="(?:about|label site)" href="([^"]+)"', foot)
+    assert links == ["https://github.com/jburanen/majakka", "https://majakka.dev/docs"]
     assert 'href="https://github.com/jburanen/majakka"' in page
     assert f'<span class="label">v{__version__}</span>' in page
 
