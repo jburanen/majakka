@@ -263,7 +263,16 @@ shown again. To use a Docker secret instead, enter `secret:<name>` in the field
   or disabling it, ends all of its sessions, except the one in which someone sets their own password.
 - Roles of a login method are read at sign-in. If you change which groups have which role, its users
   sign in again. A change of someone's groups at the directory or IdP counts from their next sign-in.
-- Every form has a CSRF token, and every page sends anti-framing headers.
+- Every form has a CSRF token, and every page sends anti-framing headers. The API has no token:
+  it refuses changes that a page of another site makes the browser send, also one on the same domain.
+  If your proxy changes the `Host` header, save [Majakka's address](#majakkas-address).
+- A Content-Security-Policy only lets scripts from Majakka itself run.
+- Requests can be 1 MB before sign-in and for the API, and 10 MB on pages after it. Only what takes
+  uploads allows more.
+- The description of the API (`/docs`, `/openapi.json`) needs sign-in.
+- Majakka does not send HSTS: browsers apply it to every port of a host name, so it would also block
+  the plain-http port, which is the way back in if a certificate is wrong, and other services on
+  that machine. If Majakka has a name of its own, turn HSTS on in your reverse proxy.
 - Failed sign-ins are throttled: after 5 failures in 5 minutes, that username
   or client is locked out for 5 minutes.
 - After sign-in, users are only ever redirected to a path on Majakka itself,

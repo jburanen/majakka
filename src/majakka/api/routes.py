@@ -454,7 +454,9 @@ async def create_job(req: JobRequest, rt: RuntimeDep, actor: ActorDep) -> dict[s
 
 
 @router.get("/jobs")
-async def list_jobs(rt: RuntimeDep, limit: int = 50) -> list[dict[str, Any]]:
+async def list_jobs(
+    rt: RuntimeDep, limit: Annotated[int, Query(ge=1)] = 50
+) -> list[dict[str, Any]]:
     async with rt.db.session() as s:
         rows = (
             await s.execute(

@@ -17,6 +17,7 @@ from majakka.core.dashboard import CORE
 from majakka.core.models import ToastLevel
 from majakka.core.proxies import ProxyService
 from majakka.core.toasts import Toast, now_id
+from majakka.web.request_checks import SIGNED_IN, allow_body, from_elsewhere
 
 SESSION_KEY = "principal"
 SINCE_KEY = "since"  # when it began, as toasts.now_id()
@@ -183,6 +184,7 @@ async def current_principal(request: Request) -> Principal | None:
     request.state.principal = principal
     if principal is not None:
         logbook.set_actor(principal.username)
+        allow_body(request, SIGNED_IN)
     return principal
 
 
@@ -230,7 +232,13 @@ async def authorize_api(request: Request) -> Principal:
 
     The module (plugin id) is passed to the role check so per-module RBAC can
     be added later without touching every route.
+
+    There is no CSRF token here, so a change must not come from a page of another site.
     """
+    if request.method not in READ_METHODS and from_elsewhere(
+        request, _runtime(request).auth.base_url
+    ):
+        raise HTTPException(403, "requests from other sites are not allowed")
     principal = await current_principal(request)
     if principal is None:
         raise HTTPException(401, "authentication required")
