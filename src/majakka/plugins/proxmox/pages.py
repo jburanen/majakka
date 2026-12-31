@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from decimal import ROUND_HALF_UP, Decimal
-from itertools import pairwise
+from itertools import groupby, pairwise
 from math import ceil
 from urllib.parse import quote
 
@@ -26,6 +26,7 @@ from majakka.core.plugins import (
     InputField,
     LinkedHost,
     Node,
+    NodeLine,
     PanelContent,
     Series,
     Table,
@@ -43,7 +44,7 @@ RINGS = {"vms": "qemu", "containers": "lxc"}
 STATES = {"running": "Running", "stopped": "Stopped"}
 ON = " on "  # between the id of a guest and its host, in what a user selects
 PAGE = 50  # rows
-MAX_BOXES = 99  # guests in the boot sequence: a diagram has 100, and one is the host
+MAX_BOOT = 99  # guests in the boot sequence: a diagram has 100 boxes, and one is the host
 MAX_BOOT = 10**9 - 1  # of the order and the delays
 GB = 1024**3
 ALMOST_FULL, FULL = 75, 95  # percent of a storage in use: yellow, and red
@@ -94,10 +95,10 @@ def _state(g: Guest) -> str:
     return "running" if g.running else "stopped"
 
 
-def _running(s: NodeState, kind: str) -> str:
+def _running(s: NodeState, kind: str) -> Cell:
     """Such as "17 (of 27)", without templates."""
     found = [g.running for g in s.guests if g.kind == kind and not g.template]
-    return f"{sum(found)} (of {len(found)})"
+    return Cell(text=str(sum(found)), hint=f"(of {len(found)})")
 
 
 def ring(known: Known, panel_id: str, chosen: Host) -> PanelContent:
@@ -207,7 +208,7 @@ def nodes(
         choice = Cell(text=name, filter="host", value=host.id, chosen=host.id == chosen.id)
         details = Cell(
             text="Host details: boot sequence, storage and networking",
-            symbol="list",
+            symbol="info",
             href=host_href("proxmox", host.id),
         )
         rows.append([choice, *found, details, refresh, connect])
@@ -582,21 +583,23 @@ def boot_sequence(host: Host, state: NodeState | None) -> PanelContent:
         text = "No virtual machine or container is set to start at boot."
         return PanelContent(blocks=[*blocks, Text(text=text)])
     nodes = [Node(id="host", label=f"{host.name} boots")]
-    for i, (g, boot) in enumerate(order[:MAX_BOXES], 1):
-        parts = [
-            f"{i}. {_what(g)}",
-            "no order" if boot.order is None else f"order {boot.order}",
-            *([f"then wait {boot.up} s"] if boot.up else []),
+    for number, guests in groupby(order[:MAX_BOOT], key=lambda x: x[1].order):
+        lines = [
+            NodeLine(
+                label=_what(g) + (f" · then wait {boot.up} s" if boot.up else ""),
+                status=OK if g.running else CRITICAL,
+            )
+            for g, boot in guests
         ]
-        status = OK if g.running else CRITICAL
-        nodes.append(Node(id=str(g.vmid), label=" · ".join(parts), status=status))
+        label = "No order" if number is None else f"Order {number}"
+        nodes.append(Node(id=label, label=label, lines=lines))
     edges = [Edge(source=a.id, target=b.id) for a, b in pairwise(nodes)]
     title = (
-        "Proxmox VE starts these from top to bottom. It goes on to the next order once everything "
-        "in the one before has started. The marks show what is running now."
+        "Proxmox VE starts everything in one box together, apart from the waits shown, and goes on "
+        "to the next box once all of it has started. The marks show what is running now."
     )
     blocks.append(Diagram(title=title, vertical=True, nodes=nodes, edges=edges))
-    if (more := len(order) - MAX_BOXES) > 0:
+    if (more := len(order) - MAX_BOOT) > 0:
         blocks.append(Text(text=f"And {more} more after these."))
     return PanelContent(blocks=blocks)
 

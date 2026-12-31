@@ -199,7 +199,7 @@ class DockerPlugin(Plugin):
         short_name="docker",
         long_name="Docker",
         icon=ICON,
-        version="0.2.8",
+        version="0.2.9",
         author="Majakka contributors",
         capabilities=[Capability.CONTAINERS],
         homepage="https://www.docker.com",
@@ -631,8 +631,8 @@ class DockerPlugin(Plugin):
             PanelSpec(
                 id="cron",
                 title="Cron jobs for Docker",
-                description="The cron jobs on one host whose command, or the script it runs, "
-                "mentions Docker.",
+                description="The cron jobs on one host that run the docker command, themselves or "
+                "in a shell script.",
                 per_host=True,
                 in_details=True,
                 details_group="open",

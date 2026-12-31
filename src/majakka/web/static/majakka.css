@@ -744,6 +744,11 @@ pre.code { margin: 0; padding: .6rem .75rem; overflow: auto; background: var(--b
 .diagram .arrow { fill: var(--muted); }
 .node { display: flex; align-items: center; justify-content: center; gap: .35rem; height: 36px; padding: 0 .5rem;
   background: var(--bg); border: 1px solid var(--line); border-radius: 6px; font-size: .85rem; }
+/* A heading with lines below it: the heights are those in diagram.py. */
+.node.with-lines { display: block; height: 100%; }
+.node .line { display: flex; align-items: center; gap: .35rem; height: 24px; }
+.node .line:first-child { justify-content: center; height: 35px; font-weight: 600; }
+.node .line > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .flow { overflow-x: auto; }
 .flow-cell { display: flex; align-items: center; gap: .5rem; }
 :is(th, td).narrow { width: 1px; padding-right: 1.5rem; white-space: nowrap; } /* as narrow as its contents: a table does not take min-content */

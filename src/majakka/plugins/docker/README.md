@@ -43,8 +43,9 @@ Click the name of a host to open its **Host details** drawer. Above the group of
   with its name, or that its compose file names, and the images in that file or built for it. If an image in the file has
   a variable, only what is before the variable counts. While scans for CVEs are on, what Trivy needs is not there either.
   The plugin only finds the projects described above, so check that nothing else needs a volume before you remove it.
-- **Cron jobs for Docker**: the cron jobs whose command mentions Docker, or runs a script by its full path that does, not
-  counting comments. They come from `/etc/crontab`, `/etc/cron.d`, `/etc/cron.hourly` and the like, and the crontabs of
+- **Cron jobs for Docker**: the cron jobs that run the command `docker` or `docker-compose`, also after something such as
+  `sudo` or `&&`, or that run a shell script by its full path that does. A path or name with "docker" in it, such as in
+  `restic backup /opt/docker`, does not count. They come from `/etc/crontab`, `/etc/cron.d`, `/etc/cron.hourly` and the like, and the crontabs of
   all users. Without sudo, only that of Majakka's login is read. Other jobs never leave the host. What looks like a
   secret in a command is hidden.
 

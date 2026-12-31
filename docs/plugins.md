@@ -1150,7 +1150,7 @@ those that go in a column beside it.
 | `Diff` | Two versions of a text side by side in a fixed-width font, as a diff shows them: removed lines in red on the left, added ones in green on the right. Whole, or with `context=3` only the lines around each change. `before_title` and `after_title` are above them. Since plugin API 7.17 |
 | `Divider` | A line across the panel between its parts, such as a status and a form, which then need no panels of their own. Since plugin API 7.17 |
 | `Group` | A titled box around parts that belong together, as on the pages of Settings: `title`, `hint` (what it is for) and `blocks`, of `Text`, `Stats`, `Buttons`, `Form` and `Divider`. For a panel with settings on more than one subject, each with a form of its own. Since plugin API 8.5 |
-| `Diagram` | Boxes (`nodes=[Node(id="a", label="A")]`) joined by arrows (`edges=[Edge(source="a", target="b")]`), laid out left to right. Each column of boxes is as wide as its longest label, up to about 50 characters. With `vertical=True` (since plugin API 9.13), it goes from top to bottom, such as for a long chain |
+| `Diagram` | Boxes (`nodes=[Node(id="a", label="A")]`) joined by arrows (`edges=[Edge(source="a", target="b")]`), laid out left to right. Each column of boxes is as wide as its longest label, up to about 50 characters. With `vertical=True` (since plugin API 9.13), it goes from top to bottom, such as for a long chain. `Node(lines=[NodeLine(label="B")])` (since plugin API 9.14) puts things that belong together in one box, below its label |
 | `Buttons` | Buttons that call `panel_action()`, with an optional question first. `icon` shows an icon in place of the label, `last` adds a time to the tooltip; `icon="bug"` (since plugin API 7.17) is for a scan for vulnerabilities, `shield` and `barrier` (since 8.13) are for protection and maintenance, and `delete_settings` and `delete_linked` (since 9.11) are for deleting something with its settings, or with what needs it. With `icon="power"` and `on=True` or `False` it is a green or gray power button. `disabled=True` shows one that cannot be pressed: say why in its label. `status` makes one that is on orange with a "!" if it is a warning, and `note` says more in its tooltip |
 | `Filters` | Fields that choose what the panel shows, see below. With `buttons=True`, `BOOL` fields are buttons that are on or off |
 | `Form` | Fields with a button. `panel_action()` gets the values in `params`, as text (`"true"` or `"false"` for `BOOL`). `BOOL` fields at the end are next to the button. Since plugin API 7.17: `more=[...]` adds up to three buttons that send the same fields, and `instant=True` sends the form as soon as a field changes, with no button shown, for a choice that is saved at once. Since 7.22, `inline=True` puts the button beside one short field, such as a name and Update, in place of below it. A `Button` with `danger=True` is red, for what deletes or interrupts something, and one with `outline=True` is outlined in the theme colour, the second choice next to a `primary` one |
@@ -1162,7 +1162,7 @@ hidden until a user turns them on. Without `hidden`, all are shown. A column wit
 choices are kept by title, and by the place of the table in the panel. A search also looks in
 hidden columns.
 
-Columns of only numbers or dots are centered by themselves, and so are those with icons. Put the titles of
+Columns of only numbers, percentages (since plugin API 9.14) or dots are centered by themselves, and so are those with icons. Put the titles of
 columns with short things, such as a status or a number, in `fixed=["Status"]`: they are only as wide as they need
 to be, and the other columns share the rest.
 
@@ -1289,7 +1289,8 @@ because the number may be a port or an id. Numbers in text that a plugin writes 
 the colour of the status, or grey without one, with the text as its tooltip. The symbols: `console` and `disc`, and
 since plugin API 7.19 `spinner`: a turning blue circle for something that is being done now, such as in the state
 column of a host that an action is working on (`Cell(text="Installing updates", symbol="spinner")`); since 7.22
-`list`, for something about layout that is not urgent. With an
+`list`, for something about layout that is not urgent; and since 9.14 `info`, which with an `href` is the button for
+details that the Hosts page has too. With an
 `href`, the symbol is the link, in the colour of links if it has no status.
 
 **A symbol before the text:** `Cell(text="Public", mark="globe")` (since plugin API 8.13) shows the symbol in the theme

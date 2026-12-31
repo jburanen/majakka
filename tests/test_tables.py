@@ -54,6 +54,8 @@ def test_numbers_and_circles_are_centered(client: TestClient) -> None:
     rows = [["a", 1, dot, status, None, "1"], ["b", None, dot, status, None, 2]]
     table = Table(columns=["Name", "No", "State", "Text", "Empty", "Mixed"], rows=rows)
     assert column_looks(table) == ["", "center", "center", "", "", ""]
+    shares = Table(columns=["Used"], rows=[[Cell(text="79%")], [Cell(text="302%", color="red")]])
+    assert column_looks(shares) == ["center"]
     page = client.get("/dashboard/panels/_core/hosts").text
     assert '<th class="center" data-column="Hosts"' in page and '<td class="center">1</td>' in page
 

@@ -690,9 +690,12 @@ def test_changing_the_start_at_boot(client: TestClient, pve: Pve) -> None:
 
     assert sequence() == [
         "pve1 boots",
-        "1. dns (103) · order 1 · then wait 30 s",
-        "2. web<b> (101) · order 2",
-        "3. db (102) · no order",
+        "Order 1",
+        "dns (103) · then wait 30 s",
+        "Order 2",
+        "web<b> (101)",
+        "No order",
+        "db (102)",
     ]
     assert "yes, order 2" in _panel(c, "guests")
     page = drawer_get(c, "/hosts/pve1/details?plugin=proxmox").text
@@ -712,7 +715,9 @@ def test_changing_the_start_at_boot(client: TestClient, pve: Pve) -> None:
 
     assert _job(c, save("101", on="true", order="0", up="", down="90"))["ok"]
     assert pve.nets[101]["startup"] == "order=0,down=90"
-    assert sequence()[1].startswith("1. web<b> (101) · order 0")
+    assert sequence()[1:3] == ["Order 0", "web<b> (101)"]
+    assert _job(c, save("103", on="true", order="0", up="", down=""))["ok"]
+    assert sequence()[1:4] == ["Order 0", "web<b> (101)", "dns (103)"]  # together in one box
     assert _job(c, save("103", on="false", order="", up="", down=""))["ok"]
     assert pve.nets[103]["onboot"] == "0" and "startup" not in pve.nets[103]
 

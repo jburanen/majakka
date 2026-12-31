@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 from majakka.plugins.docker import cron, orphans
 from majakka.plugins.docker.cves import TRIVY, VOLUME
 from majakka.plugins.docker.envfile import HIDDEN
@@ -62,6 +64,34 @@ def test_images_of_containers_and_projects_are_not_orphaned() -> None:
     images = orphans.parse_images(text, ["sha256:1"])
     found = orphans.orphaned_images(images, [_project()], scans=True)
     assert [i.name for i in found] == ["postgres:15", ""]
+
+
+def test_only_commands_that_run_docker_count() -> None:
+    for command in (
+        "docker system prune -f",
+        "/usr/bin/docker volume prune --all",
+        "cd /opt/web && docker compose pull",
+        "cd /opt/web; docker-compose up -d",
+        "sudo -u admin docker ps",
+        "TAG=1 nice -n 10 docker build .",
+        "flock -n /run/x.lock timeout 60 docker pull redis",
+        "bash -lc 'docker ps'",
+        'echo "$(docker ps -q)"',
+        "[ -f /x ] || docker start web",
+        "if true; then docker ps; fi",
+    ):
+        assert re.search(cron.RUNS, command), command
+    for command in (
+        "restic backup /var/lib/docker/volumes",
+        "restic backup /opt/docker",
+        "python3 /home/admin/docker-nginx/update.py",
+        "/opt/docker/backup.sh",
+        "sudo systemctl restart docker",
+        "apt-get install docker",
+        "cd /opt/docker && ls",
+        "tar cf /backup/docker.tar /srv",
+    ):
+        assert not re.search(cron.RUNS, command), command
 
 
 def test_cron_jobs_are_read_without_secrets() -> None:

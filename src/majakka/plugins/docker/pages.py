@@ -200,7 +200,7 @@ def cron_jobs(host: Host, found: cron.CronJobs | None) -> PanelContent:
         page_size=25,
         tools=[_read_host(host, found.read_at)],
         refresh_in_tools=True,
-        empty="No cron jobs that have to do with Docker.",
+        empty="No cron jobs that run the docker command.",
     )
     return PanelContent(blocks=[*blocks, table])
 

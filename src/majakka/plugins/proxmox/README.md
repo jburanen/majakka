@@ -58,7 +58,7 @@ host on the Hosts page.
 | Panel | What it does |
 |---|---|
 | Virtual machines, Containers | Rings with how many are running (green) and stopped (red) on the chosen host, without templates. Click a part to see only those guests in the table, and again to see all. With a part chosen in both rings, the table shows both |
-| Proxmox hosts | Click a host to choose it: the other panels on the same page are about that one, the first one at first. Version (the one on the Hosts page), uptime, and how many virtual machines and containers run on each host, such as 17 (of 27), how much of its RAM and CPU cores is configured for guests (see below), and why it could not be read if that failed. Buttons refresh it, and create a new API token. The button with a list opens the Host details, see below |
+| Proxmox hosts | Click a host to choose it: the other panels on the same page are about that one, the first one at first. Version (the one on the Hosts page), uptime, and how many virtual machines and containers run on each host, such as 17 (of 27), how much of its RAM and CPU cores is configured for guests (see below), and why it could not be read if that failed. Buttons refresh it, and create a new API token. The button with an i opens the Host details, see below |
 | Virtual machines and containers | The guests of the chosen host. **State**: a green check is running, a red X is stopped, and a clock means that it is starting or stopping now. **CPUs** of a virtual machine are all of them, then sockets and cores, such as 12(2,6). **ISO** is a green disc if an ISO image or a CD is in its drive (point at it for the name), and a grey one if not: see below. **Agent** says whether the QEMU guest agent is turned on in a virtual machine. **Start at boot** says whether a guest starts with its host, and its order (point at it for the delays). The pencil changes that, see below. **IP address** is what a running guest has: virtual machines say it with their guest agent. **Network** (hidden at first) is what its network cards are on, with their VLAN. **Majakka host** is the host in Majakka that a guest is, with a link that opens its Host details, or a button to add it, see below. With buttons to open the console, and to start, shut down, restart and force stop each one. Or select several. Each of these asks first. **Restart** of a guest that is a host in Majakka opens the drawer to reboot that host, with what else stops. There, Majakka signs in to the host to reboot it, or with **Reboot via Proxmox VE**, Proxmox VE restarts the guest. Of others, and of several at once, Proxmox VE restarts them. **Force stop** is for guests that do not react: it is like pulling the plug |
 
 All rows of the table of guests are about the chosen host, so its column Host is hidden. The button at the end of the
@@ -68,7 +68,7 @@ These are in the Host details of a Proxmox host, each in a group of its own:
 
 | Group | What it shows |
 |---|---|
-| Boot sequence | The guests that start with the host, from top to bottom in the order in which Proxmox VE starts them, with their order and startup delay. A green check is running now, and a red X is stopped |
+| Boot sequence | The guests that start with the host, from top to bottom in the order in which Proxmox VE starts them, with their startup delay. Those with the same order start together, and are in one box. A green check is running now, and a red X is stopped |
 | Storage | The storage of the host: a bar of how full it is, yellow from 75% and red from 95%, and how much is used of its size, in whole GB. Type, Status and Shared are hidden columns |
 | Networking | The bridges, bonds and other interfaces of the host, and the VMs and LXC containers with a network card on them. The buttons **Active** (on at first), **With IP** and **Assigned to VM** show only the interfaces that fit all of those that are on. Addresses, gateways and ports are hidden columns |
 
@@ -124,9 +124,10 @@ host creates a new one.
 The pencil in the row of a guest opens a drawer to choose whether it starts with its host, its order, its startup delay,
 and how long it gets to shut down. Templates never start, so they have none.
 
-Proxmox VE starts the guests with the lowest order first, and those without one last. Guests with the same order start by
-their ID, each after the startup delay of the one before: 3 seconds after a virtual machine and none after a container, if
-it has none of its own. The next order only begins once all of the one before have started. That means that Proxmox VE
+Proxmox VE starts the guests with the lowest order first, and those without one last. Guests with the same order start
+together, without waiting until the others have started. They do so by their ID, each after the startup delay of the one
+before: 3 seconds after a virtual machine and none after a container, if it has none of its own. How many can be starting at
+the same time is limited by the setting for the maximum number of workers of the datacenter. The next order only begins once all of the one before have started. That means that Proxmox VE
 has started them, not that what runs in them is ready: use a startup delay for that. Guests that the high availability
 of a cluster manages are started by that, and not in this sequence. Majakka does not know which ones those are.
 

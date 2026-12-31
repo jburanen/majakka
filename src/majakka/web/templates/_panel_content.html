@@ -1,5 +1,5 @@
 {% from "_tables.html" import table_head, star with context %}
-{% from "_icons.html" import icon, os_logo_svg %}
+{% from "_icons.html" import icon, icon_link, os_logo_svg %}
 {% from "_panel_inputs.html" import input %}
 {% set status_icons = {'ok': 'check', 'warning': 'alert', 'critical': 'x', 'unknown': 'clock'} %}
 {% macro mark(status, text) %}<span class="status {{ status.value }}">{{ icon(status_icons[status.value]) }}{{ text }}</span>{% endmacro %}
@@ -17,6 +17,7 @@
   {%- elif c is string or c is number %}{{ c | number(group=false) }}
   {%- elif c.strftime is defined %}<span class="nowrap">{{ c | local_time }}</span>
   {%- elif c.dot %}<span class="dot {{ ('color-' ~ c.color) if c.color else c.status.value }}" role="img" title="{{ c.text }}" aria-label="{{ c.text }}"></span>
+  {%- elif c.symbol == 'info' and c.href %}{{ icon_link('info', c.text, c.href) }}
   {%- elif c.symbol and c.href %}<a class="symbol status{% if c.symbol == 'spinner' %} running{% elif c.status %} {{ c.status.value }}{% endif %}" href="{{ c.href }}"{{ target(c.href, c.window) }} title="{{ c.text }}" aria-label="{{ c.text }}">{{ icon(c.symbol) }}</a>
   {%- elif c.symbol %}<span class="status{% if c.symbol == 'spinner' %} running{% elif c.status %} {{ c.status.value }}{% endif %}" role="img" title="{{ c.text }}" aria-label="{{ c.text }}">{{ icon(c.symbol) }}</span>
   {%- elif c.icon %}<span class="status {{ c.status.value }}" role="img" title="{{ c.text }}" aria-label="{{ c.text }}">{{ icon(status_icons[c.status.value]) }}</span>
@@ -111,8 +112,12 @@
     {% for p in d.paths %}<path class="edge" d="{{ p }}"/>{% endfor %}
     {% for a in d.arrows %}<path class="arrow" d="{{ a }}"/>{% endfor %}
     {% for box in d.boxes %}
-    <foreignObject x="{{ box.x }}" y="{{ box.y }}" width="{{ box.w }}" height="36">
+    <foreignObject x="{{ box.x }}" y="{{ box.y }}" width="{{ box.w }}" height="{{ box.h }}">
+      {% if box.node.lines %}
+      <div class="node with-lines">{% for x in [box.node] + box.node.lines %}<div class="line">{% if x.status %}{{ mark(x.status, '') }}{% endif %}<span>{{ x.label }}</span></div>{% endfor %}</div>
+      {% else %}
       <div class="node">{% if box.node.status %}{{ mark(box.node.status, '') }}{% endif %}<span>{{ box.node.label }}</span></div>
+      {% endif %}
     </foreignObject>
     {% endfor %}
   </svg></div>

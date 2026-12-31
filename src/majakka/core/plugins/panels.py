@@ -238,7 +238,8 @@ class Stat(_Strict):
 
 # spinner: something runs (since API 7.19). list: about layout, nothing urgent (since 7.22).
 # globe: anyone can reach it (since 8.13).
-CellSymbol = Literal["console", "disc", "spinner", "list", "globe"]
+# info: with href, the button for details as on the Hosts page (since 9.14).
+CellSymbol = Literal["console", "disc", "spinner", "list", "globe", "info"]
 # Colours that say something, in the colours of the theme: see Chart.colors and Cell.color.
 ChartColor = Literal["red", "orange", "yellow", "green", "blue", "grey"]
 
@@ -680,10 +681,18 @@ def chosen_keys(value: str, keys: Iterable[str]) -> set[str] | None:
     return {value} if value in set(keys) else None
 
 
+class NodeLine(_Strict):
+    label: str
+    status: HealthStatus | None = None
+
+
 class Node(_Strict):
     id: str
     label: str
     status: HealthStatus | None = None
+    # Things that belong together, one below the other in the box, with ``label`` as their
+    # heading (since plugin API 9.14).
+    lines: list[NodeLine] = Field(default_factory=list, max_length=100)
 
 
 class Edge(_Strict):

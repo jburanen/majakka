@@ -1,5 +1,5 @@
-"""The cron jobs of a host that have to do with Docker: those whose command mentions it, or runs a
-script that does.
+"""The cron jobs of a host that run the docker command, themselves or in a shell script. A path or
+name with "docker" in it does not count.
 
 The host picks them, so that its other jobs never leave it. Commands can hold passwords: they are
 kept in memory only, and what looks like a secret is hidden before that.
@@ -8,6 +8,7 @@ kept in memory only, and what looks like a secret is hidden before that.
 from __future__ import annotations
 
 import re
+import shlex
 from dataclasses import dataclass, field
 from datetime import datetime
 
@@ -25,12 +26,31 @@ _MYSQL = re.compile(r"mysql|mariadb", re.I)
 _SHORT = re.compile(rf"(?<=\s)-p{_VALUE}")
 _USER = re.compile(r"(?<=\s)(-u\s*)([^\s:]+):\S+")
 
-# Reads lines of a crontab, and prints those about Docker: "<file> TAB <user> TAB <line>". The user
-# is empty if the line itself says it. A script counts by what is in it, without its comments, and
-# not the files that a command writes to.
+# Where docker is the command that runs, and not an argument or part of a path. Both grep -E and
+# Python read it, so it has plain spaces and tabs, and no classes such as \s.
+_W = "[^ \t;&|]"  # a character of a word
+_S = "[ \t]+"
+_ARG = f"(-{_W}+({_S}[^- \t;&|]{_W}*)?|[0-9]{_W}*)"  # "-n 10", or the 60 of "timeout 60"
+_ASSIGN = """[A-Za-z_][A-Za-z0-9_]*=("[^"]*"|'[^']*'|[^ \t;&|"']*)"""
+_WRAPPERS = (
+    "sudo|doas|nice|ionice|timeout|env|nohup|time|exec|command|chronic|xargs|setsid|stdbuf|"
+    "systemd-run|systemd-cat"
+)
+_BEFORE = (
+    f"(!|[{{]|if|then|else|elif|do|while|until|{_ASSIGN}|({_W}*/)?({_WRAPPERS})({_S}{_ARG})*|"
+    f"({_W}*/)?flock({_S}({_ARG}|/{_W}*))*){_S}"
+)
+RUNS = (
+    f"""(^|[;&|()`]|[ \t]-[a-z]*c{_S}["'])[ \t]*({_BEFORE})*"""
+    f"""({_W}*/)?docker(-compose)?([ \t;&|)`"']|$)"""
+)
+
+# Reads lines of a crontab, and prints those that run docker: "<file> TAB <user> TAB <line>". The
+# user is empty if the line itself says it. A shell script counts by what is in it, without its
+# comments, and not the files that a command writes to.
 _SCRIPT = r"""export LC_ALL=C; set -f
 about() {
-  case $1 in *[Dd][Oo][Cc][Kk][Ee][Rr]*) return 0;; esac
+  printf '%s\n' "$1" | grep -Eq "$runs" && return 0
   to=
   for w in $1; do
     if [ -n "$to" ]; then to=; continue; fi
@@ -38,15 +58,18 @@ about() {
     w=${w#[\"\'\(]}; w=${w%%[\"\'\;\&\|\)]*}
     case $w in /*) ;; *) continue;; esac
     [ -f "$w" ] && [ -r "$w" ] || continue
-    case $w in *.sh) ;; *) [ "$(head -c 2 "$w" | tr -d '\0')" = '#!' ] || continue;; esac
-    head -c 262144 "$w" | grep -v '^[[:space:]]*#' | grep -qi docker && return 0
+    case $w in *.sh) ;; *) head -n 1 "$w" | tr -d '\0' | grep -Eq '^#!.*sh( |$)' || continue;; esac
+    head -c 262144 "$w" | grep -v '^[[:space:]]*#' | grep -Eq "$runs" && return 0
   done
   return 1
 }
 show() {
   while read -r l || [ -n "$l" ]; do
     case $l in ''|'#'*) continue;; esac
-    about "$l" && printf '%s\t%s\t%s\n' "$1" "$2" "$l"
+    case $l in @*) n=1;; *) n=5;; esac
+    [ -n "$2" ] || n=$((n + 1))
+    c=$(printf '%s\n' "$l" | sed -E "s/^([^[:space:]]+[[:space:]]+){$n}//")
+    about "$c" && printf '%s\t%s\t%s\n' "$1" "$2" "$l"
   done
 }
 in_folder() {
@@ -68,7 +91,7 @@ else
 fi
 echo @@end
 """
-COMMAND = f"{{ {_SCRIPT}}} 2>/dev/null"
+COMMAND = f"{{ runs={shlex.quote(RUNS)}\n{_SCRIPT}}} 2>/dev/null"
 
 
 @dataclass(frozen=True, slots=True)
