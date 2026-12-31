@@ -8,6 +8,7 @@ it, SAML shows as unavailable in the web UI.
 from __future__ import annotations
 
 import importlib.util
+import time
 from typing import Any
 from urllib.parse import urlparse
 
@@ -45,6 +46,12 @@ class SamlConfig(BaseModel):
         widget="textarea",
     )
     want_assertions_signed: bool = setting(True, title="Require signed assertions")
+    allow_unsolicited: bool = setting(
+        False,
+        title="Allow sign-in that did not start at Majakka",
+        help="For identity providers that start it themselves, such as from a list of apps. Less "
+        "safe: someone could make another person's browser sign in with the wrong account.",
+    )
     sign_requests: bool = setting(False, title="Sign authentication requests")
     sp_x509_cert: str = setting(
         "", title="SP certificate", help="Only needed to sign requests.", widget="textarea"
@@ -148,6 +155,7 @@ def build_settings(cfg: SamlConfig, sp_key: str, base_url: str, provider_id: int
             "wantAssertionsSigned": cfg.want_assertions_signed,
             "wantMessagesSigned": False,
             "requestedAuthnContext": False,
+            "rejectDeprecatedAlgorithm": True,  # signatures with SHA-1
         },
     }
 
@@ -184,6 +192,32 @@ def fill_from_metadata(cfg: SamlConfig) -> SamlConfig:
             "idp_x509_cert": idp.get("x509cert", cfg.idp_x509_cert),
         }
     )
+
+
+def is_answer(cfg: SamlConfig, asked: str | None, in_response_to: str | None) -> bool:
+    """Whether a response answers the request that this browser was sent away with, ``asked``. The
+    library lets one pass that names no request, and does not check it without ``asked``."""
+    if asked and in_response_to:
+        return asked == in_response_to
+    return cfg.allow_unsolicited
+
+
+class UsedAssertions:
+    """Each assertion signs someone in once. In memory: they are only valid for minutes."""
+
+    def __init__(self) -> None:
+        self._until: dict[tuple[int, str], float] = {}
+
+    def use(self, provider_id: int, assertion_id: str | None, until: float | None) -> bool:
+        """False if it was used before, or has no id. ``until``: when it expires, in Unix time."""
+        now = time.time()
+        self._until = {k: u for k, u in self._until.items() if u > now}
+        key = (provider_id, assertion_id or "")
+        if not assertion_id or key in self._until:
+            return False
+        # A while longer, as the clocks of the two may differ.
+        self._until[key] = max(until or 0, now) + 600
+        return True
 
 
 def identity_from_assertion(

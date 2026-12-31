@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -19,7 +20,7 @@ from majakka.web.provider_forms import (
     handle_provider_post,
     provider_form,
 )
-from majakka.web.security import flash, require_page, verify_csrf
+from majakka.web.security import flash, require_page, sign_in, verify_csrf
 
 router = APIRouter(include_in_schema=False)
 Admin = Annotated[Principal, Depends(require_page(Role.ADMINISTRATOR))]
@@ -161,17 +162,21 @@ async def edit_user(request: Request, username: str, _: Admin) -> Response:
 
 
 @router.post("/settings/auth/users/{username}")
-async def update_user(request: Request, username: str, _: Admin) -> Response:
+async def update_user(request: Request, username: str, who: Admin) -> Response:
     await verify_csrf(request)
     form = await request.form()
+    password = str(form.get("password", "")) or None
     try:
         await _rt(request).auth.update_local_user(
             username,
             role=Role.from_label(str(form.get("role", "read-only"))),
             disabled="disabled" in form,
             break_glass="break_glass" in form,
-            password=str(form.get("password", "")) or None,
+            password=password,
         )
+        if password and who.provider == "local" and who.username == username:
+            # A new password ends the sessions of the account, but not the one it was set in.
+            sign_in(request, who.model_copy(update={"auth_time": time.time()}))
         flash(request, f"Saved {username}.", "success")
     except (AuthError, ValueError) as exc:
         flash(request, str(exc), "error")

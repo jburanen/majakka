@@ -10,6 +10,23 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.4.30] - 2026-12-30
+
+### Security
+
+Everyone has to sign in once more after this update.
+
+- **[core]** Signing out ends the session itself, not only the cookie in that browser. A new password, or disabling an account, ends all
+  sessions of that account, and other roles for a login method end those of its users.
+- **[core]** SAML: a response only signs someone in if it answers a sign-in that the same browser started, and only once. For an identity
+  provider that starts the sign-in itself, turn on **Allow sign-in that did not start at Majakka** in the login method.
+- **[core]** SAML: signatures with SHA-1 are refused.
+- **[core]** Sign-in takes as long for unknown usernames with every combination of login methods, and the lockout forgets old names.
+
+### Fixed
+
+- **[core]** After a wrong password, the page that was asked for keeps all of its parameters.
+
 ## [0.4.29] - 2026-12-30
 
 ### Security
