@@ -50,6 +50,22 @@ export MAJAKKA_ENV=development MAJAKKA_CONFIG_FILE=./config/majakka.yaml \
 majakka serve
 ```
 
+## Build the image from source
+
+The example compose file runs the released image. To build your own, in a clone of the repository:
+
+```sh
+cp deploy/docker-compose.example.yml docker-compose.yml   # then uncomment build: in it
+cp env.example .env                                       # then set MAJAKKA_IMAGE=majakka:dev
+mkdir -p secrets
+openssl rand -base64 48 > secrets/majakka_secret_key
+chmod 600 secrets/* && sudo chown 10001 secrets/*
+docker compose up -d --build
+```
+
+Set `MAJAKKA_BASE_URL` in `.env` too, as in the [quick start](../README.md#quick-start-docker-compose). The first build takes
+some minutes, because it compiles lxml and xmlsec.
+
 ## Database changes
 
 Majakka upgrades its database with [Alembic](https://alembic.sqlalchemy.org/)
@@ -83,8 +99,8 @@ untracked files.
    ```
 2. `cp deploy/dev-host.env.example deploy/dev-host.env` and set `DEV_SSH_HOST=majakka-dev`.
 3. Set up the dev host once, in `$DEV_DEPLOY_DIR`. Create `.env`,
-   `docker-compose.yml`, `config/` and `secrets/` from the examples. These
-   files are created on the host and are never synced from your workstation.
+   `docker-compose.yml`, `config/` and `secrets/` from the examples, and turn on
+   [building from source](#build-the-image-from-source). These files are created on the host and are never synced from your workstation.
 4. Deploy and test:
    ```sh
    scripts/deploy-dev.sh up     # sync tracked files, build and start
@@ -130,7 +146,8 @@ access to GitHub.
 
 1. Clone the repository on the dev host. The clone is the deploy directory:
    create `.env`, `docker-compose.yml`, `config/` and `secrets/` in it from
-   the examples, once. Git ignores them, so pulls never touch them.
+   the examples, once, and turn on
+   [building from source](#build-the-image-from-source). Git ignores them, so pulls never touch them.
 2. Bring in the commits to test, then run the same actions with `--local`:
    ```sh
    git fetch && git switch <branch> && git pull --ff-only   # or main
@@ -182,8 +199,14 @@ of `__version__` in `src/majakka/__init__.py` and gets a section in
 
 Roadmap versions are milestones. The second number goes up, and the third goes
 back to 0, only when every item of that milestone is complete: releases stay on
-0.4.x until all v0.5 items are done, then 0.5.0 follows.
+0.5.x until all v0.6 items are done, then 0.6.0 follows.
 
-## Release flow (planned)
+## Release flow
 
-Tag `vX.Y.Z` → CI builds the image and pushes it to GHCR.
+1. Merge the version to release to `main`, and wait until CI is green there.
+2. Create a release with the tag `vX.Y.Z`, the same as `__version__`. While Majakka is a beta, mark it as a pre-release:
+   ```sh
+   gh release create vX.Y.Z --target main --prerelease --title "vX.Y.Z (beta)" --notes "..."
+   ```
+3. The tag starts `.github/workflows/release.yml`. It checks that the tag fits the version and is on `main`, builds the
+   image, tests it, and pushes it to `ghcr.io/jburanen/majakka` as `vX.Y.Z` and `latest`.
