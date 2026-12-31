@@ -16,6 +16,7 @@ from majakka.core.plugins import (
     Cell,
     Chart,
     ChartColor,
+    Choice,
     Diagram,
     DrawerContent,
     DrawerGroup,
@@ -28,6 +29,7 @@ from majakka.core.plugins import (
     Node,
     NodeLine,
     PanelContent,
+    Question,
     Series,
     Table,
     Text,
@@ -44,6 +46,7 @@ RINGS = {"vms": "qemu", "containers": "lxc"}
 STATES = {"running": "Running", "stopped": "Stopped"}
 ON = " on "  # between the id of a guest and its host, in what a user selects
 PAGE = 50  # rows
+MAX_IMAGES = 1000  # as many as a question can have
 MAX_BOOT = 99  # guests in the boot sequence: a diagram has 100 boxes, and one is the host
 MAX_BOOT = 10**9 - 1  # of the order and the delays
 GB = 1024**3
@@ -282,7 +285,7 @@ def _what(g: Guest) -> str:
 
 
 def _iso(host: Host, state: NodeState, g: Guest) -> Cell | Button | None:
-    """A click ejects the ISO image, or goes to the page to choose one. Containers have no CD
+    """A click ejects the ISO image, or asks which one to put in. Containers have no CD
     drive."""
     setup = state.setups.get(g.vmid)
     if setup is None or g.kind != "qemu":
@@ -457,49 +460,17 @@ def guests(
     return PanelContent(blocks=[*blocks, table], reload_seconds=2 if busy else None)
 
 
-def images(host: Host, g: Guest, found: Sequence[Image] | None, problem: str = "") -> PanelContent:
-    """The ISO images to choose from for the CD drive of a virtual machine. ``found``: None if
-    they could not be read."""
-    if problem or found is None:
-        return PanelContent(
-            blocks=[
-                Text(
-                    text=problem or "Reading the ISO images.", status=CRITICAL if problem else None
-                )
-            ],
-            reload_seconds=None if problem else 2,
+def choose_image(g: Guest, found: Sequence[Image]) -> Question:
+    """Which ISO image to put in the CD drive of a virtual machine."""
+    choices = [
+        Choice(
+            value=i.volid,
+            label=i.name,
+            hint=" · ".join([i.storage, *([_whole_gb(i.size, least=1)] if i.size else [])]),
         )
-    what = _what(g)
-    rows = [
-        [
-            i.name,
-            i.storage,
-            _whole_gb(i.size, least=1) if i.size else None,
-            Button(
-                action="iso",
-                label="Put it in the CD drive",
-                icon="disc",
-                confirm=f"Put {i.name} in the CD drive of {what}?",
-                params={"host": host.id, "guest": str(g.vmid), "image": i.volid},
-            ),
-        ]
-        for i in found
+        for i in found[:MAX_IMAGES]
     ]
-    table = Table(
-        columns=["ISO image", "Storage", "Size", ""],
-        fixed=["Storage", "Size"],
-        rows=rows,
-        search=True,
-        page_size=PAGE,
-        empty="No ISO images on the storages of this host.",
-    )
-    text = f"Choose the ISO image to put in the CD drive of {what}."
-    return PanelContent(blocks=[Text(text=text), table])
-
-
-def no_guest() -> PanelContent:
-    text = "No such virtual machine with a CD drive. Go back, and choose one again."
-    return PanelContent(blocks=[Text(text=text)])
+    return Question(text=f"Put an ISO image in the CD drive of {_what(g)}?", choices=choices)
 
 
 # ------------------------------------------------------------------ start at boot

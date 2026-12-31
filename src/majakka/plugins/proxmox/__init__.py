@@ -33,7 +33,6 @@ from majakka.core.plugins import (
     LinkedInterface,
     LinkedItem,
     OSTypeSpec,
-    PageSpec,
     PanelContent,
     PanelSpec,
     Plugin,
@@ -95,6 +94,7 @@ LOGO = (
 OS_TYPE = "proxmox"
 FRESH = 10  # seconds that what was read is recent enough for the page
 JUST = 5  # seconds in which a job that a button started should have begun
+ASK_TIMEOUT = 25  # someone waits for a list to choose from, and core stops that after 30 s
 READ_TIMEOUT = 60
 AT_ONCE = 4  # guests of a host that start or stop at the same time
 IMAGES_FRESH = 30  # seconds that the ISO images that were read are recent enough
@@ -364,13 +364,12 @@ class ProxmoxPlugin(Plugin):
             ActionSpec(
                 short_name="images",
                 name="Choose an ISO image",
-                description="Go to the ISO images that a virtual machine can use.",
+                description="Choose one of the ISO images that a virtual machine can use.",
                 uses_hosts=True,
             ),
         ],
         console_action="console",
         drawers=[DrawerSpec(id="boot", title="Start at boot", actions=["boot"])],
-        pages=[PageSpec(id="iso", title="ISO image", about="guest")],
         panels=[
             _panel(
                 "vms",
@@ -416,15 +415,6 @@ class ProxmoxPlugin(Plugin):
                 height=6,
                 actions=[*POWER, "iso", "images", "add_host"],
                 kind="table",
-            ),
-            _panel(
-                "iso",
-                "ISO images",
-                "The ISO images that a virtual machine can use, to put one in its CD drive.",
-                page="iso",
-                width=12,
-                height=8,
-                actions=["iso"],
             ),
             _panel(
                 "boot",
@@ -885,36 +875,11 @@ class ProxmoxPlugin(Plugin):
         self._read_images[host.id] = (time.monotonic(), found)
         return found
 
-    async def _iso_page(self, hosts: list[Host], view: dict[str, str]) -> PanelContent:
-        host = next((h for h in hosts if h.id == view.get("host")), None)
-        state = self._state(host) if host else None
-        g = (
-            next((g for g in state.guests if str(g.vmid) == view.get("id")), None)
-            if state
-            else None
-        )
-        setup = state.setups.get(g.vmid) if state and g else None
-        if (
-            host is None
-            or state is None
-            or g is None
-            or g.kind != "qemu"
-            or not setup
-            or not setup.cd_drives
-        ):
-            return pages.no_guest()
-        try:
-            return pages.images(host, g, await self._images(host, state))
-        except Exception as exc:  # noqa: BLE001 - shown on the page
-            return pages.images(host, g, None, _text(exc))
-
     # ------------------------------------------------------------------ panels
     async def panel_view(self, panel_id: str, view: dict[str, str]) -> PanelContent:
         hosts = self._hosts()
         if not hosts:
             return pages.no_hosts()
-        if panel_id == "iso":
-            return await self._iso_page(hosts, view)
         if panel_id in DETAILS:
             host = next((h for h in hosts if h.id == view.get("host")), None)
             if host is None:
@@ -989,7 +954,7 @@ class ProxmoxPlugin(Plugin):
         if action == "add_host":
             return self._add_host(hosts, params)
         if action in ("iso", "images"):
-            return await self._iso_step(hosts, panel_id, action, params)
+            return await self._iso_step(hosts, action, params)
         try:
             if "selected" in params:
                 chosen = _selected(params["selected"], hosts)
@@ -1035,9 +1000,9 @@ class ProxmoxPlugin(Plugin):
         )
 
     async def _iso_step(
-        self, hosts: list[Host], panel_id: str, action: str, params: dict[str, str]
+        self, hosts: list[Host], action: str, params: dict[str, str]
     ) -> ActionResult:
-        """The ISO column of the guests, and the buttons on the page of ISO images."""
+        """The ISO column of the guests: eject the image, or ask which one to put in."""
         host = next((h for h in hosts if h.id == params.get("host")), None)
         state = self._state(host) if host else None
         g = (
@@ -1045,22 +1010,26 @@ class ProxmoxPlugin(Plugin):
             if state
             else None
         )
-        if host is None or g is None or g.kind != "qemu":
+        if host is None or state is None or g is None or g.kind != "qemu":
             return ActionResult(ok=False, message="No such virtual machine. Reload the page.")
-        if action == "images":
+        image = ""
+        if action == "images" and not (image := params.get("chosen", "")):
             self._read_images.pop(host.id, None)  # read them again: one may have been uploaded
-            about = {"guest": g.name or str(g.vmid), "host": host.id, "id": g.vmid}
-            return ActionResult(
-                message="",
-                href=f"/plugins/proxmox/pages/iso?{urlencode(about)}",
-            )
-        image = params.get("image", "")
+            try:
+                async with asyncio.timeout(ASK_TIMEOUT):
+                    found = await self._images(host, state)
+            except Exception as exc:  # noqa: BLE001 - shown to the user
+                text = f"The ISO images on {host.name} could not be read: {_text(exc)}"
+                return ActionResult(ok=False, message=text)
+            if not found:
+                text = f"There are no ISO images on the storages of {host.name}."
+                return ActionResult(ok=False, message=text)
+            return ActionResult(message="", ask=pages.choose_image(g, found))
         job = await self.ctx.start_job("iso", [host], {"guest": str(g.vmid), "image": image})
         self._pressed = time.monotonic()
         doing = "Putting in the ISO image" if image else "Ejecting the ISO image"
         message = f"{doing} of {g.name or g.vmid}: started."
-        back = "/plugins/proxmox" if panel_id == "iso" else None
-        return ActionResult(message=message, job_id=job, href=back)
+        return ActionResult(message=message, job_id=job)
 
 
 def _item(state: NodeState, g: Guest) -> LinkedItem:

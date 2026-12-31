@@ -158,9 +158,8 @@ that DNS does not know, can only be found by name: install the guest agent in it
 
 ### ISO images
 
-A click on a green disc ejects the ISO image, after asking. A click on a grey one goes to a page with the ISO images on
-the storages of the host that hold them. **Put it in the CD drive** puts the one you choose in the first empty CD drive,
-after asking. A virtual machine without a CD drive shows "no CD drive": add one in Proxmox VE first. It works while the
+A click on a green disc ejects the ISO image, after asking. A click on a grey one lists the ISO images on the
+storages of the host that hold them. **OK** puts the one you choose in the first empty CD drive. A virtual machine without a CD drive shows "no CD drive": add one in Proxmox VE first. It works while the
 guest runs, too.
 
 Tokens that Majakka created before version 0.1.13 of this plugin lack the privileges to change ISO images and to ask guest
@@ -187,7 +186,7 @@ Their fields suggest the guests of the chosen hosts.
 | `pve.iso` | Put an ISO image in the CD drive of a virtual machine, such as `local:iso/debian-13.iso`, or eject it |
 | `pve.console` | In the activity log: someone opened the console of a guest |
 | `pve.boot` | Change whether a guest starts with its host, and when. Only for the drawer |
-| `pve.images` | Go to the ISO images that a virtual machine can use. Only for the button in the table |
+| `pve.images` | Choose one of the ISO images that a virtual machine can use. Only for the button in the table |
 | `pve.add_host` | Go to the form for a new host, filled in for a guest. Only for the button in the table |
 | `pve.backup` | In the activity log: the snapshot that Majakka took before updates |
 

@@ -749,25 +749,21 @@ def test_changing_the_iso_image(client: TestClient, pve: Pve) -> None:
     row = next(r for r in _panel(c, "guests").split("<tr>") if 'data-key="101 on pve1"' in r)
     assert 'aria-label="No ISO image. Choose one"' in row
 
-    # Choose one on a page of its own, with what is on the storages that hold ISO images.
+    # Choose one in a modal, with what is on the storages that hold ISO images.
     body = _press(c, "guests", "images", host="pve1", guest="101").json()
-    assert (
-        body["ok"]
-        and body["href"] == "/plugins/proxmox/pages/iso?guest=web%3Cb%3E&host=pve1&id=101"
-    )
-    page = c.get(body["href"])
-    assert page.status_code == 200 and "ISO image" in page.text and "web&lt;b&gt;" in page.text
-    images = _panel(c, "iso", host="pve1", id="101")
-    assert _text(images).index("alpine.iso local") < _text(images).index("debian-13.iso local")
-    assert "alpine.iso local 1 GB" in _text(images)  # 60 MB: never 0 GB
-    assert 'data-confirm="Put alpine.iso in the CD drive of web&lt;b&gt; (101)?"' in images
-    body = _press(c, "iso", "iso", host="pve1", guest="101", image="local:iso/alpine.iso").json()
-    assert body["href"] == "/plugins/proxmox"
+    assert body["ask"]["text"] == "Put an ISO image in the CD drive of web<b> (101)?"
+    choices = body["ask"]["choices"]
+    assert [x["label"] for x in choices] == ["alpine.iso", "debian-13.iso"]
+    assert choices[0]["hint"] == "local · 1 GB"  # 60 MB: never 0 GB
+    assert pve.nets[101]["ide2"] == "none,media=cdrom"  # nothing was done yet
+    chosen = {"chosen": choices[0]["value"], "confirmed": "true"}
+    body = _press(c, "guests", "images", host="pve1", guest="101", **chosen).json()
     assert done(body) == "web<b> (101): put alpine.iso in its CD drive (ide2)."
     assert pve.nets[101]["ide2"] == "local:iso/alpine.iso,media=cdrom"
 
     # What a browser sends is checked.
-    assert "No such virtual machine" in _panel(c, "iso", host="pve1", id="103")
+    body = _press(c, "guests", "images", host="pve1", guest="103").json()
+    assert not body["ok"] and "No such virtual machine" in body["message"]
     for wrong in ("nas:iso/other.iso", "local:iso/a.iso,media=disk", "local:images/x.qcow2"):
         result = _run(c, "iso", guest="101", image=wrong)
         assert not result.ok and "no such ISO image" in result.message

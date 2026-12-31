@@ -1397,7 +1397,9 @@ leaves the field, it is shown in words below it. Every field for such a schedule
 on what is there now, leave it out, and return `ActionResult(message=..., ask=Question(...))` from `panel_action()` without
 doing anything. `Question(text=..., changes=[Change(name=..., before=..., after=...)], options=[...])` shows a table of what
 changes, with an arrow to the new version, and checkboxes (`FieldType.BOOL`). If the user goes on, `panel_action()` is called
-again with the same `params`, the checkboxes as `"true"` or `"false"`, and `confirmed` as `"true"`. It has 30 seconds each time.
+again with the same `params`, the checkboxes as `"true"` or `"false"`, and `confirmed` as `"true"`. It has 30 seconds each time. With `choices=[Choice(value=..., label=..., hint=...)]` (since plugin API
+9.14), the user has to choose one of them to go on, and `params["chosen"]` is its value. A long list has a search box. Check
+the value, as a browser can send anything.
 
 **After a job:** when the actions of a plugin that ran in a job have ended, all of its panels on open pages load again.
 

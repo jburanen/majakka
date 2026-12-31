@@ -60,7 +60,8 @@ plugins `PageSpec(title=..., about=...)`. Never put the name in the title itself
 Every link to something outside Majakka opens in a new tab and has the external link icon after its text, as large as the
 text and in its colour. `majakka.css` and `majakka.js` do both by the address of the link: never add an icon by hand. Still
 write `target="_blank" rel="noopener"` in templates. A link with only an icon has no second one, and needs an `aria-label`. If a link
-has more in it than its text, give the text the class `external`.
+has more in it than its text, give the text the class `external`. Only the version and majakka.dev at the bottom of the
+sidebar have no icon (class `no-external`), as the user decided: do not add more exceptions without asking.
 
 ## Host details
 

@@ -15,9 +15,11 @@ Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 ### Added
 
 - **[core]** Plugin API 9.14: a plugin can show the screen or terminal of something on a host in the browser, with
-  `PluginManifest.console_action`, `Plugin.open_console()` and `Button.console`. A WebSocket of an API can send bytes. `Node.lines` puts several things in one box of a diagram.
-  Table columns with only percentages are centered, as those with only numbers are. With noVNC 1.7.0
+  `PluginManifest.console_action`, `Plugin.open_console()` and `Button.console`. A WebSocket of an API can send bytes. With noVNC 1.7.0
   and xterm.js 6.0.0, now bundled. A reverse proxy in front of Majakka has to pass on WebSockets for it.
+- **[core]** Also in plugin API 9.14: `Question.choices` lets the user choose one of a list in a modal, `Node.lines` puts several things
+  in one box of a diagram, the cell symbol `info` is the button for details of the Hosts page, and table columns with only percentages
+  are centered, as those with only numbers are.
 
 ### Changed
 
@@ -25,6 +27,7 @@ Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
   administrators, and who opened it is in the activity log. This needs a new API token, with the privilege `VM.Console`: create one with
   the key in the row of the host.
 - **[modular:proxmox]** The boot sequence shows the guests with the same order in one box, as Proxmox VE starts them together.
+- **[modular:proxmox]** The ISO image to put in a CD drive is chosen in a modal, and no longer on a page of its own.
 - **[modular:docker]** The cron jobs for Docker are only those that run the docker command, themselves or in a shell script, and no
   longer those with "docker" somewhere in a path or name.
 

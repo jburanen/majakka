@@ -112,7 +112,8 @@ Conventions:
   link to it if it can be opened from several pages.
 - A link to another site opens in a new tab and has the external link icon after its text, in the size and colour of the
   text. `majakka.css` and `majakka.js` do that by its address. A link with only an icon gets none: give it an `aria-label`.
-  If a link has more in it than its text, give the text the class `external`.
+  If a link has more in it than its text, give the text the class `external`. The two links at the bottom of the
+  sidebar are an exception, with the class `no-external`.
 - What a button does to one row is in that row, not at the top of the page.
 
 The dashboard consists of panels, from plugins plus a few built in. Each one loads

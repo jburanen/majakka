@@ -562,8 +562,9 @@
     return wrap;
   };
   // A question with checkboxes below it, each { name, label, help, checked }, and what else is
-  // between them. ``danger``: a red button to go on. Returns whether each is checked, by name, or null if the user does not go on.
-  const ask = (question, options = [], between = [], { danger = false } = {}) =>
+  // between them. ``danger``: a red button to go on. ``choices``: one of them has to be chosen, each { value, label, hint }.
+  // Returns whether each checkbox is checked, by name, and the value of the choice as "chosen", or null if the user does not go on.
+  const ask = (question, options = [], between = [], { danger = false, choices = [] } = {}) =>
     new Promise((answer) => {
       const dialog = html("dialog", "card ask");
       const text = html("p", "ask-text", question);
@@ -588,16 +589,46 @@
       cancel.addEventListener("click", () => dialog.close());
       const actions = html("p", "actions");
       actions.append(go, cancel);
+      const list = html("div", "ask-choices");
+      const search = html("input");
+      let picked = null;
+      if (choices.length) {
+        list.setAttribute("role", "radiogroup");
+        list.setAttribute("aria-labelledby", text.id);
+        go.disabled = true;
+        for (const { value, label, hint } of choices) {
+          const row = html("label");
+          const radio = html("input");
+          radio.type = "radio";
+          radio.name = "chosen";
+          radio.addEventListener("change", () => {
+            picked = value;
+            go.disabled = false;
+          });
+          row.append(radio, html("span", "", label));
+          if (hint) row.append(html("small", "muted", hint));
+          list.append(row);
+        }
+        search.type = "search";
+        search.placeholder = "Search";
+        search.setAttribute("aria-label", "Search");
+        search.addEventListener("input", () => {
+          const words = search.value.toLowerCase().split(/\s+/);
+          for (const row of list.children) row.hidden = !words.every((w) => row.textContent.toLowerCase().includes(w));
+        });
+        between = [...between, ...(choices.length > 8 ? [search] : []), list];
+      }
       form.append(text, ...between, ...fields, actions);
       dialog.append(form);
       dialog.addEventListener("close", () => {
         dialog.remove();
         const chosen = Object.fromEntries([...boxes].map(([name, box]) => [name, box.checked]));
+        if (picked !== null) chosen.chosen = picked;
         answer(dialog.returnValue === "go" ? chosen : null);
       });
       document.body.append(dialog);
       dialog.showModal();
-      go.focus();
+      (search.isConnected ? search : (list.querySelector("input") ?? go)).focus();
     });
 
   // Sends an action of a plugin, and asks what it asks first (ActionResult.ask). ``form`` has the
@@ -618,11 +649,11 @@
       if (!result.ask) return result;
       // Nothing was done yet. Ask, and send the same again with the answer.
       stop();
-      const { text, changes, note, options } = result.ask;
+      const { text, changes, note, options, choices } = result.ask;
       const between = changes.length ? [changesTable(result.ask)] : [];
       if (note) between.push(html("p", "help", note));
       const boxes = options.map((o) => ({ name: o.name, label: o.label, help: o.help, checked: o.default === true }));
-      const answer = await ask(text, boxes, between, { danger });
+      const answer = await ask(text, boxes, between, { danger, choices });
       if (answer === null) return null;
       for (const [name, checked] of Object.entries(answer)) params[name] = String(checked);
       params.confirmed = "true";

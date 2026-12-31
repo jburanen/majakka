@@ -887,6 +887,14 @@ class Change(_Strict):
     after: str  # on a line below it, after an arrow, as Cell.to
 
 
+class Choice(_Strict):
+    """One thing to choose in a Question. Since plugin API 9.14."""
+
+    value: str = Field(min_length=1)
+    label: str = Field(min_length=1)
+    hint: str = ""  # small and grey after it, such as where it is and its size
+
+
 class Question(_Strict):
     """Ask this before the action is done, with what it would change. Since plugin API 8.10."""
 
@@ -897,12 +905,17 @@ class Question(_Strict):
     note: str = ""  # small and grey below them, such as what could not be checked
     # Checkboxes, of the type BOOL. panel_action() gets them as "true" or "false", by name.
     options: list[InputField] = Field(default_factory=list, max_length=4)
+    # The user has to choose one of these to go on. A long list has a search box. panel_action()
+    # gets its value as params["chosen"]: check it, as a browser can send anything (since plugin
+    # API 9.14).
+    choices: list[Choice] = Field(default_factory=list, max_length=1000)
 
     @model_validator(mode="after")
     def _only_checkboxes(self) -> Question:
         _check_inputs(self.options)
-        if any(f.type is not FieldType.BOOL or f.name == "confirmed" for f in self.options):
-            raise ValueError("the options of a question are BOOL fields, not named confirmed")
+        taken = ("confirmed", "chosen")
+        if any(f.type is not FieldType.BOOL or f.name in taken for f in self.options):
+            raise ValueError(f"the options of a question are BOOL fields, not named {taken}")
         return self
 
 
