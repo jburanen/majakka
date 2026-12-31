@@ -1513,10 +1513,10 @@ tbody tr.in-drawer, tbody tr.in-drawer:hover { background: var(--hover); box-sha
 .topology-hint { position: absolute; left: .5rem; bottom: .5rem; margin: 0; padding: .15rem .5rem; border-radius: 6px; background: var(--bg); color: var(--muted); font-size: .8rem; pointer-events: none; }
 @media (pointer: coarse) { .topology-hint { display: none; } } /* there, one finger moves the view */
 .topology-canvas { position: absolute; top: 0; left: 0; width: 0; height: 0; transform-origin: 0 0; }
-.topology-canvas svg { position: absolute; width: 1px; height: 1px; overflow: visible; pointer-events: none; }
-.topology-canvas path { fill: none; stroke: var(--muted); stroke-opacity: .6; stroke-width: 1.5; }
-.topology-canvas path.net { stroke: var(--info); stroke-dasharray: 5 4; stroke-opacity: .45; }
-.topology-canvas path.lit { stroke-opacity: 1; stroke-width: 2.5; }
+.topology-canvas > svg { position: absolute; width: 1px; height: 1px; overflow: visible; pointer-events: none; }
+.topology-canvas > svg path { fill: none; stroke: var(--muted); stroke-opacity: .6; stroke-width: 1.5; }
+.topology-canvas > svg path.net { stroke: var(--info); stroke-dasharray: 5 4; stroke-opacity: .45; }
+.topology-canvas > svg path.lit { stroke-opacity: 1; stroke-width: 2.5; }
 /* A group: behind its nodes and their lines, with its name above them. */
 .topology-group { position: absolute; top: 0; left: 0; box-sizing: border-box; border: 1.5px solid color-mix(in srgb, var(--accent) 55%, transparent); border-radius: 10px;
   background: color-mix(in srgb, var(--accent) 9%, transparent); cursor: grab; }
