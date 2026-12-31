@@ -29,9 +29,12 @@ from majakka.core.plugins.linked import (
     LinkedHost,
     LinkedInterface,
     LinkedItem,
+    Place,
+    Placed,
     _no_host,
     _no_impact,
     _no_linked_host,
+    _no_place,
 )
 from majakka.core.plugins.notify import EventSpec, NotifierSpec
 from majakka.core.plugins.os_types import OSTypeSpec
@@ -58,7 +61,7 @@ if TYPE_CHECKING:
 # Bump the major number on any breaking change to the plugin-facing API
 # (this package except manager.py, core/models.py, and PluginContext),
 # and the minor number when something is added.
-PLUGIN_API_VERSION = "9.11"
+PLUGIN_API_VERSION = "9.12"
 _WEB = r"^https?://[^\s/]+(/\S*)?$"
 
 
@@ -427,6 +430,9 @@ class PluginContext:
     host_of: Callable[[LinkedItem], Awaitable[str]] = _no_host
     # The same with its id, such as for Button.reboot, or None. Since plugin API 9.6.
     linked_host: Callable[[LinkedItem], Awaitable[LinkedHost | None]] = _no_linked_host
+    # The host, and the item on it, such as a container, that something runs in, or None if that is
+    # not certain. For what the plugin gives as LinkedItem.at. Since plugin API 9.12.
+    place_of: Callable[[Place], Awaitable[Placed | None]] = _no_place
 
 
 class Plugin:
@@ -561,6 +567,7 @@ class Plugin:
     async def other_items(self) -> list[LinkedItem]:
         """What the plugin looks after that runs on none of its hosts, such as switches whose
         configuration a server backs up. If one is a host in Majakka, its ``backups`` count there.
+        One with ``at`` does run on a host, and core finds it (since plugin API 9.12).
         Return quickly, from what the plugin has. Since plugin API 8.11."""
         return []
 

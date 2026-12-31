@@ -10,6 +10,18 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.5.4] - 2026-12-31
+
+### Added
+
+- **[modular:nginx_ui]** Majakka finds the host and the container that Nginx UI runs in. Nginx UI and its enabled sites are then in the
+  Host details, on the Topology page, in the search, and in what a restart of the host also stops. If Majakka finds the wrong one, or
+  none, choose them in the settings of the plugin.
+- **[core]** After a job changed or restarted that host, the plugin reads its sites again too.
+- **[core]** Plugin API 9.12: a plugin that does not know where something runs gives its address as `LinkedItem.at`, and core finds the
+  host and the item of another plugin that it is in, by `LinkedItem.ports` and `aliases`. `ctx.place_of()` tells the plugin.
+- **[modular:docker]** Containers are linked items with their published ports and their names, so that others can be found in them.
+
 ## [0.5.3] - 2026-12-31
 
 ### Added

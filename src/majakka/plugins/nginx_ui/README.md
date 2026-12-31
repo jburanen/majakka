@@ -21,11 +21,25 @@ With an address that starts with `http://`, others in the network can read the t
 Then open **Nginx UI** in the sidebar and read the sites. From then on, Majakka reads them along with the hosts, or on the
 schedule in the settings.
 
+### Where it runs
+
+Majakka looks for the host at the address, and on it for the container that publishes the port, if the **Docker** plugin uses that host.
+If the address is only a name in a Docker network, it looks for a container with that name on all hosts. The panel **Nginx UI** shows what it
+found. Nginx UI and its enabled sites are then below that container in the details of the host, on the Topology page, and in
+what a restart of the host stops, and Majakka reads the sites again after a job changed that host.
+
+Choose the **Host** and the **Container** in the settings if Majakka finds none or the wrong ones:
+
+- if the address leads to another proxy, Majakka takes the container of that proxy;
+- a container in the network of its host (`network_mode: host`) publishes no ports.
+
+Majakka does not look for the nodes of a cluster.
+
 ## The page
 
 | Panel | What it does |
 |---|---|
-| Nginx UI | The version of Nginx UI and of its nginx, for each server |
+| Nginx UI | The version of Nginx UI and of its nginx, for each server, and the host and container that it runs in |
 | Sites by Access | A ring of all sites, also those that are off. Each counts once: as public if anyone gets in to a server of it, or else by its rule, access list or password file. Click a part to see only those sites |
 | Sites by Type | A ring of all sites, by what visitors get: another server (reverse proxy), an app (FastCGI, uWSGI or SCGI), files on the server of nginx, a redirect, or a placeholder page. A site with several counts as the first of these |
 | Sites | Each site, who gets in, and what decides it. Protect sites, take rules away, turn sites on or off, or put them in maintenance |

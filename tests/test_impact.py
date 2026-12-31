@@ -16,7 +16,8 @@ from majakka.core.impact import ImpactService
 from majakka.core.jobs import JobKind
 from majakka.core.lookups import Lookups
 from majakka.core.models import Connection, Host
-from majakka.core.plugins import ActionSpec, FieldType, InputField, LinkedItem, Plugin
+from majakka.core.plugins import ActionSpec, FieldType, InputField, LinkedItem, Place, Plugin
+from majakka.core.topology import topology
 from majakka.core.workflows import StepSpec, WorkflowSpec
 from majakka.plugins.docker.state import Container, HostState, Project
 from majakka.plugins.proxmox.api import Guest, NodeState, Setup
@@ -390,3 +391,100 @@ def test_guests_of_proxmox_are_hosts_too(client: TestClient, docker: None) -> No
         assert shown["web-app"] == shown["web-db"] == ("2", True, False)
         assert shown["watcher"] == ("1", False, False)
         assert shown["dns"] == ("0", False, False)
+
+
+# ------------------------------------------------------------------ what says only its address
+class Server(Fake):
+    """Uses no hosts, and knows only where Majakka reaches what it looks after."""
+
+    def __init__(self, place: Place) -> None:
+        super().__init__()
+        self.place = place
+
+    async def other_items(self) -> list[LinkedItem]:
+        return [
+            LinkedItem(id="ui", kind="server", name="UI", at=self.place),
+            LinkedItem(id="s", kind="site", name="shop", parent="ui"),
+            LinkedItem(id="else", kind="switch", name="no place"),
+        ]
+
+
+def _with_server(hosts: list[Host], place: Place, **boxes: list[LinkedItem]) -> ImpactService:
+    plugins = {"boxes": Fake(**boxes), "server": Server(place)}
+    return ImpactService(
+        lambda _: ["boxes"],
+        lambda i: cast(Plugin, plugins[i]) if i in plugins else None,
+        lambda: hosts,
+        lambda: ["server"],
+    )
+
+
+def _in(name: str, port: int = 0, **more: Any) -> LinkedItem:
+    return _container(name, ports=(port,) if port else (), aliases=(name,), **more)
+
+
+async def test_finds_the_container_of_a_server(no_real_dns: dict[str, set[str]]) -> None:
+    a, b = _host("a", "192.0.2.1"), _host("b", "box.example.lan")
+    no_real_dns |= {"ui.example.lan": {"192.0.2.2"}, "box.example.lan": {"192.0.2.2"}}
+    project = LinkedItem(id="p", kind="project", name="ui")  # no container, but the same name
+    there = [project, _in("ui", 8443, parent="p"), _in("db", 5432)]
+
+    async def lines(place: Place, **boxes: list[LinkedItem]) -> tuple[list[str], list[str]]:
+        service = _with_server([a, b], place, **boxes)
+        return (await service.of(a)).lines(), (await service.of(b)).lines()
+
+    inside = ["project ui", "  container ui", "    server UI", "      site shop", "container db"]
+    place = Place(address="ui.example.lan", port=8443)
+    # The same port on another host says nothing.
+    assert await lines(place, a=[_in("other", 8443)], b=there) == (["container other"], inside)
+    # Nothing has the port, or it is not known which one: on the host.
+    on_host = ["container x", "container y", "server UI", "  site shop"]
+    assert (await lines(place, b=[_in("x"), _in("y")]))[1] == on_host
+    assert (await lines(place, b=[_in("x", 8443), _in("y", 8443)]))[1] == on_host
+    # A name in a network of containers, on any host, but not on two.
+    alias = Place(address="ui", port=9000)
+    assert (await lines(alias, a=[_in("ui")]))[0] == [
+        "container ui",
+        "  server UI",
+        "    site shop",
+    ]
+    assert await lines(alias, a=[_in("ui")], b=[_in("ui")]) == (["container ui"], ["container ui"])
+    # What the user chose counts, and the port of another proxy does not.
+    proxy = [_in("proxy", 443), _in("ui")]
+    chosen = Place(address="ui.example.lan", port=443, host="b", item="ui")
+    assert (await lines(chosen, b=proxy))[1] == [
+        "container proxy",
+        "container ui",
+        "  server UI",
+        "    site shop",
+    ]
+    elsewhere = Place(address="ui.example.lan", port=443, host="a")
+    assert (await lines(elsewhere, a=[_in("proxy", 443)]))[0][1] == "server UI"
+    # Nobody has the address.
+    assert await lines(Place(address="gone.example.lan", port=443), b=there) == (
+        [],
+        ["project ui", "  container ui", "container db"],
+    )
+
+
+async def test_what_is_in_a_stopped_container_stopped_too() -> None:
+    a = _host("a", "192.0.2.1")
+    place = Place(address="192.0.2.1", port=443, host="a", item="ui")
+    service = _with_server([a], place, a=[_in("ui", running=False)])
+    assert [(k.item.id, k.depth, k.item.running) for k in await service.items(a)] == [
+        ("ui", 0, False),
+        ("ui", 1, False),
+        ("s", 2, False),
+    ]
+    found = await service.place_of(place)
+    assert found and found.host.name == "a" and found.item and found.item.name == "ui"
+    assert await service.residents({"a"}) == {"server"} and not await service.residents({"b"})
+    # Who cannot see the containers sees it on the host.
+    seen = await service.tree(a, lambda p: p == "server")
+    assert [(k.item.name, k.depth) for k in seen] == [("UI", 0), ("shop", 1)]
+    drawn = await topology(service, [a], lambda _: True)
+    parents = {n.id: n.parent for n in drawn.nodes}
+    assert parents["item:a/server/ui"] == "item:a/boxes/ui"
+    assert parents["item:a/server/s"] == "item:a/server/ui"
+    with pytest.raises(ValueError, match="'at'"):
+        _vm("x", names=("x",), at=place)

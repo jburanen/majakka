@@ -248,6 +248,7 @@ class Runtime:
                 impact=lambda host: impact.of(host),
                 host_of=lambda item: impact.host_of(item),
                 linked_host=lambda item: impact.linked_host(item),
+                place_of=lambda place: impact.place_of(place),
             )
 
         plugins = PluginManager(
@@ -322,7 +323,9 @@ class Runtime:
         host_refresh = HostRefresh(system, access)
         system.on_reschedule = host_refresh.rescheduled
         system.on_ping_change = pings.check_soon
-        plugin_refresh = PluginRefresh(db, audit, plugins, host_use, inventory, jobs, system)
+        plugin_refresh = PluginRefresh(
+            db, audit, plugins, host_use, inventory, jobs, system, impact.residents
+        )
         host_refresh.after = plugin_refresh.with_hosts
         refresh_after = RefreshAfter(plugin_refresh, access, inventory)
         jobs.on_changed = refresh_after.changed

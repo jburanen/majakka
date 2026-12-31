@@ -268,6 +268,7 @@ name in their manifest. A new one is a core change.
 are hosts in Majakka themselves, by address or else by name, and goes on with those. So the impact of a restart reaches
 from a hypervisor to the containers in its virtual machines. Nothing is stored: plugins answer from what they last read,
 so the impact is as current as that.
+Items whose plugin only knows an address (`LinkedItem.at`), such as Nginx UI, are put on the host and in the container that answer there.
 
 **Topology** (`core/topology.py`, `web/topology_routes.py`): the same items, and the interfaces from `Plugin.interfaces()`, as one
 graph, without what the user may not see. A guest that is a host in Majakka is one node. `static/topology.js` draws it, and `static/topology-groups.js` finds groups by their connections and places them. A box around several selects them to be moved together. Where a user dragged things is

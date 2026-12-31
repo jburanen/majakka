@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-from collections.abc import Collection, Iterable, Mapping
+from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -35,6 +35,10 @@ MINUTE = timedelta(minutes=1)  # the smallest step in a crontab
 WITH_HOSTS = "with the hosts"  # in the audit log
 
 
+async def _none(host_ids: Collection[str]) -> set[str]:
+    return set()
+
+
 class PluginRefresh:
     def __init__(
         self,
@@ -45,7 +49,11 @@ class PluginRefresh:
         inventory: InventoryService,
         jobs: JobEngine,
         system: SystemSettings,
+        residents: Callable[[Collection[str]], Awaitable[set[str]]] = _none,
     ) -> None:
+        """``residents``: the ids of the plugins that look after something on these hosts, by id,
+        without using them, such as a server in a container."""
+        self._residents = residents
         self._db = db
         self._audit = audit
         self._plugins = plugins
@@ -122,6 +130,7 @@ class PluginRefresh:
         """A job, named in ``trigger``, may have changed these hosts, and what these plugins look
         after. Each plugin reads its own, also one with its own schedule."""
         hosts = list(hosts)
+        on_them = await self._residents({h.id for h in hosts}) if hosts else set()
         for plugin_id, manifest in self.users().items():
             if not manifest.uses_hosts:
                 its = []
@@ -129,7 +138,8 @@ class PluginRefresh:
                 its = self._host_use.hosts_for(plugin_id)
             else:
                 its = [h for h in hosts if plugin_id in self._host_use.plugins_for(h)]
-            if its or (plugin_id in plugins and not manifest.uses_hosts):
+            alone = not manifest.uses_hosts and (plugin_id in plugins or plugin_id in on_them)
+            if its or alone:
                 await self._start(plugin_id, its, trigger)
 
     async def due(self, since: datetime, until: datetime) -> None:

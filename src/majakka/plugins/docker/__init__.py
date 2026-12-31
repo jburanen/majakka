@@ -199,14 +199,14 @@ class DockerPlugin(Plugin):
         short_name="docker",
         long_name="Docker",
         icon=ICON,
-        version="0.2.6",
+        version="0.2.7",
         author="Majakka contributors",
         capabilities=[Capability.CONTAINERS],
         homepage="https://www.docker.com",
         source_url="https://github.com/jburanen/majakka/tree/main/src/majakka/plugins/docker",
         description="Control containers, and manage compose projects and their files, over SSH.",
         tier=PluginTier.CORE,
-        api_version="9.7",
+        api_version="9.12",
         uses_hosts=True,
         default_tag="docker",
         refresh=RefreshSpec(action="read"),
@@ -745,6 +745,8 @@ class DockerPlugin(Plugin):
                 running=c.running,
                 parent=f"project:{c.project}" if c.project else "",
                 href=pages.host_href(host),
+                ports=c.published,
+                aliases=tuple(dict.fromkeys(n for n in (c.name, c.service) if n)),
             )
             for c in sorted(state.containers, key=lambda c: c.name)
         ]
