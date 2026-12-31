@@ -24,6 +24,7 @@ from conftest import ADMIN_PASSWORD, csrf_from, login
 from majakka.config import Settings
 from majakka.core.auth.models import Role
 from majakka.core.tls import read_identity
+from majakka.core.transport import HttpsApi
 from majakka.main import create_app
 
 PAGE = "/settings/https"
@@ -306,3 +307,19 @@ def test_a_port_in_use(client: TestClient) -> None:
     with socket.create_server(("127.0.0.1", _tls(client).port)):
         r = _import(client, _issue())
         assert "cannot be used" in r.text and not _tls(client).listening
+
+
+async def test_plain_http_reads_no_certificate_authorities(monkeypatch: pytest.MonkeyPatch) -> None:
+    given: list[Any] = []
+
+    class Client(httpx.AsyncClient):
+        def __init__(self, **kw: Any) -> None:
+            given.append(kw["verify"])
+            super().__init__(**kw)
+
+    monkeypatch.setattr(httpx, "AsyncClient", Client)
+    async with HttpsApi("127.0.0.1", 80, tls=False), HttpsApi("127.0.0.1", 443):
+        plain, https = given
+    assert isinstance(plain, ssl.SSLContext) and plain.cert_store_stats()["x509_ca"] == 0
+    for context in (plain, https):  # should it ever be used, it still checks
+        assert context.verify_mode == ssl.CERT_REQUIRED and context.check_hostname

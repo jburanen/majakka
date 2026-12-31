@@ -10,6 +10,13 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.5.1] - 2026-12-30
+
+### Fixed
+
+- **[core]** Connections over plain HTTP, such as to an Nginx UI without HTTPS, open faster: they no longer read all certificate
+  authorities that they never use.
+
 ## [0.5.0] - 2026-12-30
 
 The first beta release, which completes the v0.5 milestone. APIs and config can still change.
