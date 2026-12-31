@@ -269,7 +269,7 @@ from a hypervisor to the containers in its virtual machines. Nothing is stored: 
 so the impact is as current as that.
 
 **Topology** (`core/topology.py`, `web/topology_routes.py`): the same items, and the interfaces from `Plugin.interfaces()`, as one
-graph, without what the user may not see. A guest that is a host in Majakka is one node. `static/topology.js` draws it, and `static/topology-groups.js` finds groups by their connections and places them. Where a user dragged things is
+graph, without what the user may not see. A guest that is a host in Majakka is one node. `static/topology.js` draws it, and `static/topology-groups.js` finds groups by their connections and places them. A box around several selects them to be moved together. Where a user dragged things is
 in their preferences.
 
 **Search** (`web/search_routes.py`, `core/doc_site.py`): a drawer that searches in what the user may open. Nothing is indexed: it reads what core and

@@ -10,6 +10,17 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.4.28] - 2026-12-30
+
+### Added
+
+- **[core]** Topology: drag a box around several things to select them, and drag one of them to move them all. Shift adds to the selection or takes
+  one out of it, and Esc or a click beside them clears it.
+
+### Changed
+
+- **[core]** Topology: hold Space, or use the middle mouse button, to move the view by dragging. On touch screens one finger still does.
+
 ## [0.4.27] - 2026-12-30
 
 ### Changed
