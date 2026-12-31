@@ -14,7 +14,18 @@ from majakka.core.models import Connection, Host
 from majakka.core.plugins import LinkedInterface, LinkedItem, Plugin
 from majakka.core.topology import Topology, topology
 
-EMPTY = {"arrange": "groups", "moved": {}, "moved_groups": {}, "folds": {}, "hidden": []}
+EMPTY = {
+    "arrange": "groups",
+    "moved": {},
+    "moved_groups": {},
+    "moved_rows": {},
+    "folds": {},
+    "hidden": [],
+    "arranged": None,
+    "arranged_columns": None,
+    "arranged_rows": None,
+    "groups": [],
+}
 
 
 class Fake:
@@ -107,10 +118,19 @@ def test_the_page_and_the_arrangement_of_each_user(client: TestClient) -> None:
     mine = EMPTY | mine | {"arrange": "columns", "moved_groups": {host["id"]: [1, 2]}}
     assert save(mine) == 204
     assert client.get("/topology/data").json()["view"] == mine
+    shop = {"name": "Web <shop>", "nodes": [host["id"], "item:gone"]}  # may come back
+    more = {"arranged": {"folds": {host["id"]: True}, "hidden": []}, "groups": [shop]}
+    more["arranged_columns"] = more["arranged_rows"] = more["arranged"]
+    mine |= more | {"arrange": "rows", "moved_rows": {host["id"]: [3, 4]}}
+    assert save(mine) == 204
+    assert client.get("/topology/data").json()["view"] == mine
+    for wrong in ({"name": "", "nodes": ["x"]}, {"name": "x", "nodes": []}, {"name": "x"}):
+        assert save({"groups": [wrong]}) == 400
+    assert save({"groups": [shop | {"name": "x" * 81}]}) == 400
     assert save({"moved": {"x": [1e9, 0]}}) == 400 and save({"other": 1}) == 400
     assert save({"arrange": "circle"}) == 400
     assert save(mine, "wrong") == 400
     client.cookies.clear()
     assert client.get("/topology/data", follow_redirects=False).status_code in (303, 401)
     login(client, "reader", READER_PASSWORD)
-    assert client.get("/topology/data").json()["view"]["moved"] == {}
+    assert client.get("/topology/data").json()["view"] == EMPTY

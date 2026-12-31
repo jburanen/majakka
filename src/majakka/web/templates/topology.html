@@ -11,20 +11,33 @@
   <div class="topology-tools">
     <input type="search" placeholder="Find by name" aria-label="Find by name" autocomplete="off">
     <div class="topology-kinds" role="group" aria-label="Kinds to show"></div>
+    <div class="topology-actions">
+    <div class="topology-buttons" role="group" aria-label="Arrange">
+      {% call icon_button('topology', 'Arrange by connections', look='quiet', type='button') %} data-arrange="groups"{% endcall %}
+      {% call icon_button('columns', 'Arrange in columns', look='quiet', type='button') %} data-arrange="columns"{% endcall %}
+      {% call icon_button('rows', 'Arrange in rows', look='quiet', type='button') %} data-arrange="rows"{% endcall %}
+    </div>
     <div class="topology-buttons">
+      {% call icon_button('group', 'Draw a group', look='quiet', type='button') %} data-do="group" aria-pressed="false"{% endcall %}
       {% call icon_button('add', 'Zoom in', look='quiet', type='button') %} data-do="in"{% endcall %}
       {% call icon_button('minus', 'Zoom out', look='quiet', type='button') %} data-do="out"{% endcall %}
       {% call icon_button('fit', 'Fit everything in the window', look='quiet', type='button') %} data-do="fit"{% endcall %}
-      {% call icon_button('topology', 'Arrange in columns', look='quiet', type='button') %} data-do="arrange"{% endcall %}
       {% call icon_button('undo', 'Put everything back in its usual place', look='quiet', type='button') %} data-do="reset"{% endcall %}
     </div>
+    </div>
   </div>
-  <div class="topology-view" tabindex="0" role="region" aria-label="Topology: use the arrow keys to move the view, + and - to zoom. With a mouse, drag to select, and drag what is selected to move it">
-    <div class="topology-canvas"><svg aria-hidden="true"></svg></div>
+  <div class="topology-view" tabindex="0" role="region" aria-label="Topology: use the arrow keys to move the view, + and - to zoom. With a mouse, drag to select, and drag what is selected to move it or make a group of it">
+    <div class="topology-canvas"><div class="topology-groups"></div><svg aria-hidden="true"></svg></div>
     <p class="topology-hint">Drag to select, Shift to add · Space + drag to move the view · Scroll to zoom</p>
     <p class="topology-empty muted" role="status">Loading …</p>
   </div>
+  <template class="topology-group-tools">
+    {% call icon_button('check', 'Change this group to what is selected', look='quiet', type='button') %} data-box="take"{% endcall %}
+    {% call icon_button('gather', 'Bring this group together', look='quiet', type='button') %} data-box="gather"{% endcall %}
+    {% call icon_button('x', 'Remove this group, not what is in it', look='quiet', type='button') %} data-box="remove"{% endcall %}
+  </template>
 </div>
 <script src="/static/topology-groups.js?v={{ asset_version }}" defer></script>
+<script src="/static/topology-tree.js?v={{ asset_version }}" defer></script>
 <script src="/static/topology.js?v={{ asset_version }}" defer></script>
 {% endblock %}
