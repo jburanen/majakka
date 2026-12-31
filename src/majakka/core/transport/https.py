@@ -117,10 +117,13 @@ class HttpsApi:
         self._origin = f"{'https' if tls else 'http'}://{self._where}"
         self._headers = dict(headers or {})
         self._tls = tls_context(certificate) if tls else None
+        # For plain HTTP a context that trusts nobody: httpx would read all certificate authorities
+        # for each connection, which takes long, and never use them.
+        verify = self._tls or ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
         self._client = httpx.AsyncClient(
             base_url=self._origin,
             headers=self._headers,
-            verify=self._tls or True,
+            verify=verify,
             timeout=TIMEOUT,
             trust_env=False,
             follow_redirects=False,
