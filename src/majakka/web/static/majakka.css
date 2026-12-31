@@ -1499,7 +1499,10 @@ tbody tr.in-drawer, tbody tr.in-drawer:hover { background: var(--hover); box-sha
 .topology-kinds button { padding: .3rem .75rem; background: none; border: 1px solid var(--line); border-radius: 6px; color: var(--muted); }
 .topology-kinds button[aria-pressed=true] { background: var(--hover); border-color: var(--accent); color: var(--fg); }
 .topology-kinds button:hover:enabled { background: var(--hover-fill); filter: none; }
-.topology-buttons { display: flex; margin-left: auto; }
+.topology-buttons { display: flex; }
+.topology-kinds + .topology-buttons { margin-left: auto; }
+.topology-buttons button[aria-pressed=true] { background: var(--hover); color: var(--accent); }
+.topology-buttons button[aria-pressed=true]:hover { background: var(--hover-fill); }
 .topology-view { position: relative; flex: 1; min-height: 0; overflow: hidden; border: 1px solid var(--line); border-radius: 6px;
   background: var(--bg) radial-gradient(var(--line) 1px, transparent 1px) 0 0 / 24px 24px; touch-action: none; user-select: none; }
 .topology-node { cursor: grab; }
@@ -1514,6 +1517,20 @@ tbody tr.in-drawer, tbody tr.in-drawer:hover { background: var(--hover); box-sha
 .topology-canvas path { fill: none; stroke: var(--muted); stroke-opacity: .6; stroke-width: 1.5; }
 .topology-canvas path.net { stroke: var(--info); stroke-dasharray: 5 4; stroke-opacity: .45; }
 .topology-canvas path.lit { stroke-opacity: 1; stroke-width: 2.5; }
+/* A group: behind its nodes and their lines, with its name above them. */
+.topology-group { position: absolute; top: 0; left: 0; box-sizing: border-box; border: 1.5px solid color-mix(in srgb, var(--accent) 55%, transparent); border-radius: 10px;
+  background: color-mix(in srgb, var(--accent) 9%, transparent); cursor: grab; }
+.topology-group:hover { border-color: var(--accent); }
+.group-bar { display: flex; align-items: center; gap: .1rem; height: 21px; padding: 0 4px; overflow: hidden; }
+.group-name { flex: 0 1 auto; min-width: 0; height: 19px; margin: 0; padding: 0 .35rem; overflow: hidden; background: none; border: 0; border-radius: 4px; color: var(--fg); font: inherit; font-size: .8rem; font-weight: 600; line-height: 19px; text-align: left; text-overflow: ellipsis; white-space: nowrap; }
+button.group-name { cursor: inherit; }
+button.group-name:hover:enabled { background: var(--hover-fill); filter: none; }
+input.group-name { flex: 1; background: var(--bg); outline: 1px solid var(--accent); user-select: text; }
+.group-bar .icon-button { flex: none; min-width: 0; min-height: 0; padding: 1px; opacity: 0; }
+.group-bar .icon { width: 16px; height: 16px; }
+.topology-group:is(:hover, :focus-within) .icon-button { opacity: 1; }
+@media (pointer: coarse) { .group-bar .icon-button { opacity: 1; } }
+.topology-groups:not(.can-take) [data-box=take] { display: none; }
 .topology-empty { position: absolute; inset: 0; display: grid; place-content: center; margin: 0; pointer-events: none; }
 .topology-empty[hidden] { display: none; }
 .topology-node { position: absolute; top: 0; left: 0; box-sizing: border-box; display: flex; align-items: center; gap: .5rem; width: 200px; height: 44px;
@@ -1521,6 +1538,7 @@ tbody tr.in-drawer, tbody tr.in-drawer:hover { background: var(--hover); box-sha
 .topology-node.host { border-color: var(--accent); }
 .topology-node.network { border-radius: 22px; border-color: var(--info); }
 .topology-node:hover { background: var(--hover); }
+.topology-node.lit { background: var(--hover); box-shadow: 0 0 0 2px var(--muted); }
 .topology-node.selected { background: var(--hover); outline: 2px solid var(--accent); outline-offset: 2px; }
 .topology-node.other { opacity: .25; }
 .topology-node .dot { flex: none; width: .6rem; height: .6rem; box-sizing: border-box; }

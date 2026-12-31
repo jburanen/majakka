@@ -283,7 +283,8 @@ Items whose plugin only knows an address (`LinkedItem.at`), such as Nginx UI, ar
 
 **Topology** (`core/topology.py`, `web/topology_routes.py`): the same items, and the interfaces from `Plugin.interfaces()`, as one
 graph, without what the user may not see. A guest that is a host in Majakka is one node. `static/topology.js` draws it, and `static/topology-groups.js` finds groups by their connections and places them. A box around several selects them to be moved together. Where a user dragged things is
-in their preferences.
+in their preferences, and so are their groups: named boxes around nodes, independent of what these run on. By connections, the places are for what was shown when everything
+was last arranged (`arranged`): what is opened later gets new rows (`makeRoom()`), so that folding never rearranges the rest.
 
 **Search** (`web/search_routes.py`, `core/doc_site.py`): a drawer that searches in what the user may open. Nothing is indexed: it reads what core and
 the plugins have in memory, and workflows from the database. The documentation website is read page by page, by its links from `/docs`, when someone searches, and kept

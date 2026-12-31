@@ -23,7 +23,26 @@ MAX_ENTRIES = 2000
 MAX_VIEW = 500_000  # characters
 
 _Id = Annotated[str, Field(max_length=900)]
+_Kind = Annotated[str, Field(max_length=80)]
 _Offset = Annotated[float, Field(ge=-100_000, le=100_000, allow_inf_nan=False)]
+
+
+class Arranged(BaseModel):
+    """What was folded and hidden when everything was last put in its usual place."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    folds: dict[_Id, bool] = Field(default_factory=dict, max_length=MAX_ENTRIES)
+    hidden: list[_Kind] = Field(default_factory=list, max_length=100)
+
+
+class NodeGroup(BaseModel):
+    """Nodes that belong together for the user, such as an app: a box with a name behind them."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=80)
+    nodes: list[_Id] = Field(min_length=1, max_length=MAX_ENTRIES)
 
 
 class View(BaseModel):
@@ -31,16 +50,23 @@ class View(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    arrange: Literal["groups", "columns"] = "groups"
+    # "groups": those with many connections among each other are together.
+    arrange: Literal["groups", "columns", "rows"] = "groups"
     # By node: how far it was dragged from its usual place. What is in it goes along. In columns,
-    # and in groups.
+    # by connections, and in rows.
     moved: dict[_Id, tuple[_Offset, _Offset]] = Field(default_factory=dict, max_length=MAX_ENTRIES)
     moved_groups: dict[_Id, tuple[_Offset, _Offset]] = Field(
         default_factory=dict, max_length=MAX_ENTRIES
     )
+    moved_rows: dict[_Id, tuple[_Offset, _Offset]] = Field(
+        default_factory=dict, max_length=MAX_ENTRIES
+    )
     # Nodes that are open, or folded, unlike at first.
     folds: dict[_Id, bool] = Field(default_factory=dict, max_length=MAX_ENTRIES)
-    hidden: list[Annotated[str, Field(max_length=80)]] = Field(default_factory=list, max_length=100)
+    hidden: list[_Kind] = Field(default_factory=list, max_length=100)
+    # None: as it is now. Folding or hiding something later moves nothing else around.
+    arranged: Arranged | None = None
+    groups: list[NodeGroup] = Field(default_factory=list, max_length=200)
 
 
 def _rt(request: Request) -> Runtime:

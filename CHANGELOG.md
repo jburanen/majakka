@@ -10,6 +10,22 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.5.7] - 2026-12-31
+
+### Added
+
+- **[core]** Topology: groups, such as an app or a system, whatever their parts run on. Select several things and press the new button, or press it
+  first and draw a box. A group is a box with a name behind what is in it. Drag the box to move them all, click it to select them, and click its name to
+  rename it. If something else would be in the box, the parts are brought together. The search finds groups by name. Each user has groups of their own.
+- **[core]** Topology: arrange in rows, with what runs on a host below it and its network interfaces above it. Each arrangement now has a button of its own.
+
+### Changed
+
+- **[core]** Topology: showing or hiding what is in something no longer rearranges everything. It stays where it is, what is opened appears next to it, and
+  only what comes after it makes room, visibly. The same goes for hiding a kind. The button that puts everything back also closes the gaps.
+- **[core]** Topology: with the pointer on something, everything in it stands out, however deep, with the lines between them.
+- **[core]** Topology: in columns, things are level with the first thing in them, and have more space between them.
+
 ## [0.5.6] - 2026-12-31
 
 ### Added

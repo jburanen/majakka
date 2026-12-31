@@ -183,5 +183,76 @@
     return places;
   };
 
-  window.majakka = { ...window.majakka, arrangeGroups: arrange };
+  // Room for ``ids`` that have no place in ``spots`` yet: right below what they are in, on new rows.
+  // What is above stays where it is, and what is below moves down, all by the same.
+  const makeRoom = (spots, ids, parentOf) => {
+    const blocks = new Map(); // what they are in -> those that are new
+    for (const id of ids) {
+      if (spots.has(id)) continue;
+      let above = parentOf(id);
+      while (above && !spots.has(above)) above = parentOf(above);
+      if (!blocks.has(above || "")) blocks.set(above || "", []);
+      blocks.get(above || "").push(id);
+    }
+    const loose = blocks.get("") ?? [];
+    blocks.delete("");
+    const rows = new Map();
+    for (const [above, all] of blocks) {
+      const { x, y } = spots.get(above);
+      rows.set(y, [...(rows.get(y) ?? []), { x, all }]);
+    }
+    const found = new Map(); // id -> [column, row in the block, the y that it belongs to]
+    const added = [];
+    for (const [y, list] of rows) {
+      list.sort((a, b) => a.x - b.x);
+      let [free, high] = [-Infinity, 0];
+      for (const { x, all } of list) {
+        const wide = Math.ceil(Math.sqrt(all.length));
+        const start = Math.max(free, Math.round(x / CELL[0]) - Math.floor((wide - 1) / 2));
+        all.forEach((id, i) => found.set(id, [start + (i % wide), 1 + Math.floor(i / wide), y]));
+        free = start + wide;
+        high = Math.max(high, Math.ceil(all.length / wide));
+      }
+      added.push([y, high * CELL[1]]);
+    }
+    const down = (y) => added.reduce((sum, [row, height]) => sum + (row < y ? height : 0), 0);
+    const places = new Map();
+    for (const [id, { x, y }] of spots) places.set(id, { x, y: y + down(y) });
+    for (const [id, [c, r, y]] of found) places.set(id, { x: c * CELL[0], y: y + down(y) + r * CELL[1] });
+    const bottom = Math.max(-CELL[1], ...[...places.values()].map((p) => p.y)) + CELL[1];
+    const wide = Math.ceil(Math.sqrt(loose.length));
+    loose.forEach((id, i) => places.set(id, { x: (i % wide) * CELL[0], y: bottom + Math.floor(i / wide) * CELL[1] }));
+    return places;
+  };
+
+  // ``spots`` (id -> {x, y}) next to each other, in about the order that they have, at the closest
+  // free place. ``taken``: what is in the way, as {x, y, width, height}. ``edge``: around them.
+  const gather = (spots, taken, edge) => {
+    const n = spots.size;
+    const columns = Math.ceil(Math.sqrt(n / 2));
+    const rows = Math.ceil(n / columns);
+    const [width, height] = [columns * CELL[0], rows * CELL[1]];
+    const all = [...spots].map(([id, p]) => ({ id, ...p }));
+    const [cx, cy] = ["x", "y"].map((k) => all.reduce((sum, p) => sum + p[k], 0) / n);
+    const from = [cx - ((columns - 1) * CELL[0]) / 2, cy - ((rows - 1) * CELL[1]) / 2];
+    const isFree = (x, y) => taken.every((t) => t.x >= x + width + edge || t.x + t.width <= x - edge
+      || t.y >= y + height + edge || t.y + t.height <= y - edge);
+    const steps = [];
+    for (let i = -60; i <= 60; i += 1) {
+      for (let j = -100; j <= 100; j += 1) steps.push([(i * CELL[0]) / 2, (j * CELL[1]) / 2]);
+    }
+    steps.sort((a, b) => Math.hypot(...a) - Math.hypot(...b));
+    const step = steps.find(([x, y]) => isFree(from[0] + x, from[1] + y))
+      ?? [0, Math.max(...taken.map((t) => t.y + t.height)) + edge - from[1]];
+    const places = new Map();
+    all.sort((a, b) => a.y - b.y || a.x - b.x);
+    for (let r = 0; r < rows; r += 1) {
+      all.slice(r * columns, (r + 1) * columns).sort((a, b) => a.x - b.x).forEach(({ id }, c) => {
+        places.set(id, { x: Math.round(from[0] + step[0] + c * CELL[0]), y: Math.round(from[1] + step[1] + r * CELL[1]) });
+      });
+    }
+    return places;
+  };
+
+  window.majakka = { ...window.majakka, arrangeGroups: arrange, makeRoom, gather };
 })();
