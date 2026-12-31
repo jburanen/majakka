@@ -22,6 +22,8 @@ EMPTY = {
     "folds": {},
     "hidden": [],
     "arranged": None,
+    "arranged_columns": None,
+    "arranged_rows": None,
     "groups": [],
 }
 
@@ -118,6 +120,7 @@ def test_the_page_and_the_arrangement_of_each_user(client: TestClient) -> None:
     assert client.get("/topology/data").json()["view"] == mine
     shop = {"name": "Web <shop>", "nodes": [host["id"], "item:gone"]}  # may come back
     more = {"arranged": {"folds": {host["id"]: True}, "hidden": []}, "groups": [shop]}
+    more["arranged_columns"] = more["arranged_rows"] = more["arranged"]
     mine |= more | {"arrange": "rows", "moved_rows": {host["id"]: [3, 4]}}
     assert save(mine) == 204
     assert client.get("/topology/data").json()["view"] == mine

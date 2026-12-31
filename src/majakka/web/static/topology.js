@@ -15,8 +15,7 @@
   const groupLayer = canvas.querySelector(".topology-groups");
   const calm = matchMedia("(prefers-reduced-motion: reduce)");
   const REFRESH = 60_000;
-  const [WIDTH, HEIGHT, COLUMN, ROW, GAP] = [200, 44, 270, 64, 26];
-  const [STEP, LEVEL] = [230, 120]; // in rows: to the next one, and to what is in it
+  const [WIDTH, HEIGHT] = [200, 44];
   const [MIN, MAX] = [0.1, 2.5];
   const MANY = 80; // with more than this, containers of projects start folded
 
@@ -24,7 +23,7 @@
   let links = [];
   let current = null; // the tree() of what is shown
   let children = new Map(); // from it
-  let saved = { arrange: "groups", moved: {}, moved_groups: {}, moved_rows: {}, folds: {}, hidden: [], arranged: null, groups: [] };
+  let saved = { arrange: "groups", moved: {}, moved_groups: {}, moved_rows: {}, folds: {}, hidden: [], arranged: null, arranged_columns: null, arranged_rows: null, groups: [] };
   let at = { x: 0, y: 0, zoom: 1 };
   let places = new Map(); // of the nodes that are shown
   let spots = places; // where they are drawn: on the way to their places, after a change
@@ -159,63 +158,33 @@
     list.forEach((n) => depth(n.id));
     return depths;
   };
-  // What is in a node, and for hosts that are in nothing, their interfaces on the other side.
-  const contents = (node, depth) => {
-    const all = isOpen(node) ? children.get(node.id) ?? [] : [];
-    const networks = depth ? [] : all.filter((n) => n.group === "network");
-    return [networks, all.filter((n) => !networks.includes(n))];
+  // In columns and in rows, see topology-tree.js.
+  const treeOf = ({ below, roots }, open) => {
+    const inTop = new Set(roots.map((n) => n.id));
+    const contents = (id) => (open(nodes.get(id)) ? below.get(id) ?? [] : []);
+    const isSide = (id, n) => inTop.has(id) && n.group === "network";
+    return {
+      roots: roots.map((n) => n.id),
+      below: (id) => contents(id).filter((n) => !isSide(id, n)).map((n) => n.id),
+      networks: (id) => {
+        const found = [];
+        for (const [net, d] of depthsOf(contents(id).filter((n) => isSide(id, n)))) (found[d] ??= []).push(net);
+        return found.filter(Boolean);
+      },
+    };
   };
-  // In both, a node is at the start of what is in it: opening it only moves what comes after it.
-  const placeColumns = (roots) => {
-    const place = (node, depth, top) => {
-      const [networks, inside] = contents(node, depth);
-      let y = top;
-      for (const child of inside) y += place(child, depth + 1, y);
-      const rows = [];
-      for (const [id, d] of depthsOf(networks)) {
-        rows[d] = (rows[d] ?? 0) + 1;
-        places.set(id, { x: -COLUMN * (d + 1), y: top + (rows[d] - 1) * ROW });
-      }
-      places.set(node.id, { x: depth * COLUMN, y: top });
-      return Math.max(ROW, y - top, ...rows.filter(Boolean).map((n) => n * ROW));
-    };
-    let top = 0;
-    for (const root of roots) top += place(root, 0, top) + (children.has(root.id) ? GAP : 0);
-  };
-  // Each host with something on it has rows of its own, below those of the one before it: next to
-  // each other, they would be too wide to read.
-  const placeRows = (roots) => {
-    let low = 0; // the bottom of what has a place
-    const put = (id, x, y) => {
-      places.set(id, { x, y });
-      low = Math.max(low, y + ROW);
-    };
-    const place = (node, depth, left, top) => {
-      const [networks, inside] = contents(node, depth);
-      const columns = [];
-      const depths = depthsOf(networks);
-      const y = top + (networks.length ? Math.max(...depths.values()) + 1 : 0) * LEVEL;
-      for (const [id, d] of depths) {
-        columns[d] = (columns[d] ?? 0) + 1;
-        put(id, left + (columns[d] - 1) * STEP, y - LEVEL * (d + 1));
-      }
-      put(node.id, left, y);
-      let x = left;
-      for (const child of inside.filter((n) => children.has(n.id))) x += place(child, depth + 1, x, y + LEVEL);
-      x += inLines(inside.filter((n) => !children.has(n.id)), x, y + LEVEL);
-      return Math.max(STEP, x - left, ...columns.filter(Boolean).map((n) => n * STEP));
-    };
-    // Those with nothing in them. Many go on more than one line.
-    const inLines = (list, left, top) => {
-      const wide = Math.min(list.length, Math.max(4, Math.ceil(Math.sqrt(list.length))));
-      list.forEach((n, i) => put(n.id, left + (i % wide) * STEP, top + Math.floor(i / wide) * ROW));
-      return wide * STEP;
-    };
-    for (const root of roots.filter((n) => children.has(n.id))) {
-      place(root, 0, 0, low);
-      low += GAP;
-    }
-    inLines(roots.filter((n) => !children.has(n.id)), 0, low);
+  const now = () => ({ folds: { ...saved.folds }, hidden: [...saved.hidden] });
+  let plan = null; // which lines everything is on, until it is arranged again
+  // Arranges everything for what is shown now. If things were dragged, they keep their places: then it
+  // is for what was shown before that.
+  const arrangeAgain = () => {
+    if (saved.arrange === "groups") return;
+    const key = `arranged_${saved.arrange}`;
+    if (!saved[key]) saved[MOVED[saved.arrange]] = {}; // from before 0.5.7: other places
+    if (!Object.keys(moves()).length) saved[key] = now();
+    const { folds, hidden } = saved[key];
+    const usual = treeOf(tree(hidden), (node) => isOpenIn(folds, node));
+    plan = window.majakka.planTree(saved.arrange, usual, (view.clientWidth - 40) / Math.max(1, view.clientHeight - 40));
   };
 
   let lines = []; // the connections() of what is shown
@@ -224,9 +193,8 @@
     places = new Map();
     current = tree(saved.hidden);
     children = current.below;
-    if (saved.arrange === "columns") placeColumns(current.roots);
-    else if (saved.arrange === "rows") placeRows(current.roots);
-    else placeConnected(listed(current, isOpen));
+    if (saved.arrange === "groups") placeConnected(listed(current, isOpen));
+    else places = window.majakka.placeTree(saved.arrange, treeOf(current, isOpen), plan);
     // What was dragged, with what is in it, also if a kind between them is hidden.
     for (const [id, spot] of places) {
       let { x, y } = spot;
@@ -816,10 +784,11 @@
     if (what === "out") zoomTo(at.zoom / 1.25);
     if (what === "reset") {
       saved[MOVED[saved.arrange]] = {};
-      if (saved.arrange === "groups") saved.arranged = { folds: { ...saved.folds }, hidden: [...saved.hidden] };
+      if (saved.arrange === "groups") saved.arranged = now();
     }
     if (arrange) saved.arrange = arrange;
     if (what === "reset" || arrange) {
+      arrangeAgain();
       separateAll();
       save();
       draw();
@@ -854,7 +823,11 @@
     nodes = new Map(data.nodes.map((n) => [n.id, n]));
     links = data.links;
     if (first) saved = data.view;
-    saved.arranged ??= { folds: { ...saved.folds }, hidden: [...saved.hidden] };
+    saved.arranged ??= now();
+    if (first) {
+      arrangeAgain();
+      if (saved.arrange !== "groups" && !Object.keys(moves()).length) separateAll();
+    }
     drawKinds();
     draw();
     if (first) show([...places.keys()]);

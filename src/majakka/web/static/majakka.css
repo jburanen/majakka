@@ -1500,7 +1500,7 @@ tbody tr.in-drawer, tbody tr.in-drawer:hover { background: var(--hover); box-sha
 .topology-kinds button[aria-pressed=true] { background: var(--hover); border-color: var(--accent); color: var(--fg); }
 .topology-kinds button:hover:enabled { background: var(--hover-fill); filter: none; }
 .topology-buttons { display: flex; }
-.topology-kinds + .topology-buttons { margin-left: auto; }
+.topology-actions { display: flex; gap: .8rem; margin-left: auto; }
 .topology-buttons button[aria-pressed=true] { background: var(--hover); color: var(--accent); }
 .topology-buttons button[aria-pressed=true]:hover { background: var(--hover-fill); }
 .topology-view { position: relative; flex: 1; min-height: 0; overflow: hidden; border: 1px solid var(--line); border-radius: 6px;

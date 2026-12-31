@@ -282,7 +282,7 @@ so the impact is as current as that.
 Items whose plugin only knows an address (`LinkedItem.at`), such as Nginx UI, are put on the host and in the container that answer there.
 
 **Topology** (`core/topology.py`, `web/topology_routes.py`): the same items, and the interfaces from `Plugin.interfaces()`, as one
-graph, without what the user may not see. A guest that is a host in Majakka is one node. `static/topology.js` draws it, and `static/topology-groups.js` finds groups by their connections and places them. A box around several selects them to be moved together. Where a user dragged things is
+graph, without what the user may not see. A guest that is a host in Majakka is one node. `static/topology.js` draws it, `static/topology-groups.js` finds groups by their connections and places them, and `static/topology-tree.js` divides columns and rows into the lines that fill the window best. A box around several selects them to be moved together. Where a user dragged things is
 in their preferences, and so are their groups: named boxes around nodes, independent of what these run on. By connections, the places are for what was shown when everything
 was last arranged (`arranged`): what is opened later gets new rows (`makeRoom()`), so that folding never rearranges the rest.
 

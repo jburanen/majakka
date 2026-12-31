@@ -66,6 +66,8 @@ class View(BaseModel):
     hidden: list[_Kind] = Field(default_factory=list, max_length=100)
     # None: as it is now. Folding or hiding something later moves nothing else around.
     arranged: Arranged | None = None
+    arranged_columns: Arranged | None = None
+    arranged_rows: Arranged | None = None
     groups: list[NodeGroup] = Field(default_factory=list, max_length=200)
 
 

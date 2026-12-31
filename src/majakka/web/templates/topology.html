@@ -11,6 +11,7 @@
   <div class="topology-tools">
     <input type="search" placeholder="Find by name" aria-label="Find by name" autocomplete="off">
     <div class="topology-kinds" role="group" aria-label="Kinds to show"></div>
+    <div class="topology-actions">
     <div class="topology-buttons" role="group" aria-label="Arrange">
       {% call icon_button('topology', 'Arrange by connections', look='quiet', type='button') %} data-arrange="groups"{% endcall %}
       {% call icon_button('columns', 'Arrange in columns', look='quiet', type='button') %} data-arrange="columns"{% endcall %}
@@ -22,6 +23,7 @@
       {% call icon_button('minus', 'Zoom out', look='quiet', type='button') %} data-do="out"{% endcall %}
       {% call icon_button('fit', 'Fit everything in the window', look='quiet', type='button') %} data-do="fit"{% endcall %}
       {% call icon_button('undo', 'Put everything back in its usual place', look='quiet', type='button') %} data-do="reset"{% endcall %}
+    </div>
     </div>
   </div>
   <div class="topology-view" tabindex="0" role="region" aria-label="Topology: use the arrow keys to move the view, + and - to zoom. With a mouse, drag to select, and drag what is selected to move it or make a group of it">
@@ -36,5 +38,6 @@
   </template>
 </div>
 <script src="/static/topology-groups.js?v={{ asset_version }}" defer></script>
+<script src="/static/topology-tree.js?v={{ asset_version }}" defer></script>
 <script src="/static/topology.js?v={{ asset_version }}" defer></script>
 {% endblock %}

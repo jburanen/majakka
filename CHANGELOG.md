@@ -22,9 +22,10 @@ Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 ### Changed
 
 - **[core]** Topology: showing or hiding what is in something no longer rearranges everything. It stays where it is, what is opened appears next to it, and
-  only what comes after it makes room, visibly. The same goes for hiding a kind. The button that puts everything back also closes the gaps.
+  the rest makes room, visibly. The same goes for hiding a kind. The button that puts everything back also closes the gaps.
 - **[core]** Topology: with the pointer on something, everything in it stands out, however deep, with the lines between them.
-- **[core]** Topology: in columns, things are level with the first thing in them, and have more space between them.
+- **[core]** Topology: in columns and in rows, everything is arranged to fill the window: what is in something goes on as many lines as that takes, with the
+  thing itself at their middle. What was dragged in columns before goes back to its usual place, once.
 
 ## [0.5.6] - 2026-12-31
 
