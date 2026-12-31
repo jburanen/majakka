@@ -66,7 +66,8 @@ def test_reads_the_documentation_once_and_keeps_it(monkeypatch: pytest.MonkeyPat
 def _find(client: TestClient, q: str, where: str = "results") -> list[tuple[str, str]]:
     r = client.get(f"/search/{where}", params={"q": q})
     assert r.status_code == 200
-    found = re.findall(r'<a href="([^"]+)"[^>]*>.*?<span>([^<]*)', r.text, re.DOTALL)
+    link = r'<a href="([^"]+)"[^>]*>.*?<span>(?:<span class="external">)?([^<]*)'
+    found = re.findall(link, r.text, re.DOTALL)
     return [(name, href) for href, name in found]
 
 

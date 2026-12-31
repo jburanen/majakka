@@ -8,7 +8,7 @@ register beyond the plugin itself.
 - **What it is:** [Capabilities](#capabilities) · [README and source](#readme-and-source) · [The icon](#the-icon)
 - **Hosts:** [What a plugin gets: `self.ctx`](#what-a-plugin-gets-selfctx) · [Using hosts](#using-hosts) · [Patch providers](#patch-providers) · [Inventory sources](#inventory-sources) · [OS types](#os-types) · [HTTPS APIs](#https-apis) · [Host prerequisites (SSH-based providers)](#host-prerequisites-ssh-based-providers)
 - **Work and data:** [Actions](#actions) · [Jobs](#jobs) · [Cache](#cache) · [Store](#store) · [Ping](#ping) · [Events](#events) · [Notifications](#notifications)
-- **In the web UI:** [The settings page](#the-settings-page) · [A page in the sidebar](#a-page-in-the-sidebar) · [Dashboard panels](#dashboard-panels) · [Drawers](#drawers) · [Widgets](#widgets) · [Toasts](#toasts)
+- **In the web UI:** [The settings page](#the-settings-page) · [A page in the sidebar](#a-page-in-the-sidebar) · [Dashboard panels](#dashboard-panels) · [Drawers](#drawers) · [Consoles](#consoles) · [Widgets](#widgets) · [Toasts](#toasts)
 - **Beyond the web UI:** [API routes of your own](#api-routes-of-your-own)
 - **Publishing:** [Installing](#installing) · [Importing](#importing)
 
