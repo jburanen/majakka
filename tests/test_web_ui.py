@@ -352,7 +352,7 @@ def test_the_full_build_number_can_be_copied(
         )
     monkeypatch.setitem(templates.env.globals, "commit", None)
     page = client.get("/").text  # as in a released image
-    assert "data-copy" not in page and 'href="https://majakka.dev"' in page
+    assert "data-copy" not in page and 'class="label site" href="https://majakka.dev/docs"' in page
 
 
 def _add_jobs(client: TestClient) -> None:
