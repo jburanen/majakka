@@ -37,6 +37,7 @@ from majakka.core.plugins import (
     rows_of,
 )
 from majakka.core.plugins.manager import LoadedPlugin
+from majakka.web.drawer_routes import layout_of
 
 EVIL = "<script>alert(1)</script>"
 PORTS = Rows(name="ports", columns=[InputField(name="port", label="Port", max_length=8)])
@@ -280,3 +281,17 @@ def test_only_for_those_who_may(client: TestClient, demo: DemoPlugin) -> None:
     assert "drawer=" not in client.get("/dashboard/panels/demo/all").text
     client.post("/logout", data={"csrf": csrf_from(client, "/hosts")})
     login(client, "admin", ADMIN_PASSWORD)
+
+
+def test_what_a_switch_is_about_is_in_one_frame_with_it() -> None:
+    pair = [InputField(name="key", label="Key"), InputField(name="value", label="Value")]
+    size = Fields(fields=[InputField(name="size", label="Size")], shown_for="a")
+    general = DrawerGroup(title="General", parts=[Text(text="All of it")])
+    service = DrawerGroup(title="Service", parts=[Switch(label="S", choices={"a": "A"}), size])
+    ports = DrawerGroup(title="Ports", parts=[PORTS.model_copy(update={"shown_for": "a"})])
+    env = DrawerGroup(title="Env", parts=[Rows(name="env", columns=pair, shown_for="a")])
+    found = layout_of(DrawerContent(columns=[[general], [service], [ports, env]]))
+    assert found.columns == [[general]] and found.frame == service
+    assert found.beside == [ports] and found.below == [env]
+    plain = layout_of(DrawerContent(columns=[[general], [DrawerGroup(title="P", parts=[PORTS])]]))
+    assert plain.frame is None and len(plain.columns) == 2

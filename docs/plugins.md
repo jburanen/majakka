@@ -1432,7 +1432,7 @@ To open one:
 | `Text` | As in a panel. With a `label`, it is one line of facts |
 | `Fields` | `InputField`s, as in a form |
 | `Rows` | Rows of one or more text fields that users add, change and remove, such as ports. A column can be a `SECRET`: give `None` as its values. `rows_of(params, rows)` reads what they sent. A value of `None` is not shown, such as a password, and comes back as `None` if it stays as it is |
-| `Switch` | Chooses which `Fields` and `Rows` are shown: those with this `shown_for`, such as those of one service. The others are still sent. A group with nothing to show for the choice is hidden |
+| `Switch` | Chooses which `Fields` and `Rows` are shown: those with this `shown_for`, such as those of one service. The others are still sent. A group with nothing to show for the choice is hidden. All groups with a `shown_for` are drawn in one frame with the switch, whichever column they are in, and those with rows of several fields get its full width |
 
 **Save** is at the bottom left and sends all fields. `more=[...]` adds up to two buttons that send them too, and `delete`
 is at the right end and sends only its own `params`. If the result is `ok=False`, the drawer stays open, with `message`

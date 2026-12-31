@@ -1332,6 +1332,18 @@ dialog.page-drawer[open] { display: block; visibility: visible; transform: none;
 .host-reasons { margin: 0; padding: 0; list-style: none; }
 /* A group with nothing for what the switch chose. */
 .drawer-cols :is(fieldset, details.group):has(> [data-shown-for]):not(:has(> div:not([hidden]))) { display: none; }
+/* What a Switch is about, such as one service: all in one frame, and the switch stays in view above it. The frame gets more
+   of the width, as it has groups beside each other. */
+@container (min-width: 60rem) {
+  .drawer-cols.with-switch { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); }
+  .drawer-cols.with-switch > div { grid-column: 1; }
+  .drawer-cols.with-switch > .switched { grid-area: 1 / 2 / span 3; }
+}
+.drawer-cols fieldset.switched { border-color: var(--accent); }
+.switched > legend { color: var(--accent); }
+.switched > .switch-bar { position: sticky; top: -1rem; z-index: 2; margin: 0 -1rem .6rem; padding: .3rem 1rem .5rem; background: var(--panel); border-bottom: 1px solid var(--line); }
+.switched > .switch-bar .field { margin: 0; }
+.switched > .switch-bar .label { display: none; } /* the title of the frame says it */
 .drawer-cols .fields { display: block; }
 #drawer-content, .builder-page { container-type: inline-size; }
 /* The page of a workflow, the only form with a page of its own: its steps. While a step or condition

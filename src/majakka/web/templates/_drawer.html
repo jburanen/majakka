@@ -1,6 +1,6 @@
 {# A drawer of a plugin: DrawerContent. #}
 {% from "_drawer_parts.html" import head, cancel with context %}
-{% from "_drawer_groups.html" import foot, parts with context %}
+{% from "_drawer_groups.html" import foot, group, part, parts with context %}
 {% from "_icons.html" import icon, plugin_shape with context %}
 {% if error %}
 {% call head(drawer.key, 1, drawer.spec.title) %}{{ plugin_shape(drawer.source, drawer.icon) }}{% endcall %}
@@ -10,10 +10,13 @@
 {% call head(drawer.key, content.columns | length, drawer.spec.title, content.name, content.subtitle) %}{{ plugin_shape(drawer.source, drawer.icon) }}{% endcall %}
 <div class="drawer-body">
   <form id="drawer-form" data-plugin="{{ drawer.source }}" data-post="/drawers/{{ drawer.key }}/actions/" novalidate>
-  <div class="drawer-cols">{% for column in content.columns %}<div>{% for g in column %}
-    {% if g.collapsible %}<details class="group"{% if g.open %} open{% endif %}><summary>{{ g.title }}</summary>{{ parts(g) }}</details>
-    {% else %}<fieldset><legend>{{ g.title }}</legend>{{ parts(g) }}</fieldset>{% endif %}
-  {% endfor %}</div>{% endfor %}</div>
+  <div class="drawer-cols{% if layout.frame and layout.columns %} with-switch{% endif %}">{% for column in layout.columns %}<div>{% for g in column %}{{ group(g) }}{% endfor %}</div>{% endfor %}
+  {% if layout.frame %}{% set g = layout.frame %}<fieldset class="switched"><legend>{{ g.title }}</legend>
+    {% for p in g.parts if p.type == 'switch' %}<div class="switch-bar">{{ part(p) }}</div>{% endfor %}
+    <div class="drawer-cols"><div>{{ parts(g, switch=false) }}</div>
+      {% if layout.beside %}<div>{% for g in layout.beside %}{{ group(g) }}{% endfor %}</div>{% endif %}</div>
+    {% for g in layout.below %}{{ group(g) }}{% endfor %}
+  </fieldset>{% endif %}</div>
   </form>
 </div>
 <p class="drawer-said" data-said role="alert" hidden></p>

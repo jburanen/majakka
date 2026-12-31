@@ -10,6 +10,23 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.4.27] - 2026-12-30
+
+### Changed
+
+- **[core]** In a drawer with a switch, everything that the switch is about is in one frame with it, and the switch stays in view.
+- **[modular:docker]** Edit project shows the image, ports, mounts and environment of the chosen service in one frame. The variables in `.env`
+  and the environment have more room.
+- **[modular:docker]** The volumes of a project are a line in Project Controls, below its folder and type, no longer a number under Services.
+- **[modular:docker]** The page of a project has a new layout at first, with Variables in .env file on it. Pages that users
+  arranged keep their layout, and get that panel if it was never on them.
+
+### Fixed
+
+- **[modular:docker]** Running vs compose file no longer shows a difference for ports that the file publishes on `0.0.0.0` when they run that way.
+- **[modular:docker]** Variables with AUTH in their names, such as `RADIUS_AUTH_PORT`, are no longer hidden as secrets, unless another word in
+  the name says that they are one, such as `AUTH_TOKEN`.
+
 ## [0.4.26] - 2026-12-30
 
 ### Added
