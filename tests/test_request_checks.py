@@ -92,7 +92,8 @@ def test_the_api_description_needs_sign_in(setup_client: TestClient) -> None:
 def test_the_api_page(reader_client: TestClient) -> None:
     r = reader_client.get("/docs")
     assert r.text.count("integrity=") == 2
-    assert "https://cdn.jsdelivr.net" in _policy(r.headers["content-security-policy"], "script-src")
+    scripts = _policy(r.headers["content-security-policy"], "script-src")
+    assert scripts == "script-src 'self' https://cdn.jsdelivr.net"
 
 
 def _policy(value: str, name: str) -> str:
@@ -108,8 +109,8 @@ def test_pages_only_run_their_own_scripts(client: TestClient) -> None:
 def test_templates_have_no_inline_scripts() -> None:
     for file in (WEB_DIR / "templates").rglob("*.html"):
         text = file.read_text(encoding="utf-8")
-        assert not re.search(r"\son[a-z]+=[\"']", text), file.name
-        for tag in re.findall(r"<script[^>]*>", text):
+        assert not re.search(r"\son[a-z]+=[\"']", text, re.IGNORECASE), file.name
+        for tag in re.findall(r"<script[^>]*>", text, re.IGNORECASE):
             assert "src=" in tag or "application/json" in tag, file.name
 
 
