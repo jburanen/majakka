@@ -19,12 +19,17 @@
         {%- if n.spec.address.value == 'email' %} {% if allowed_text %}Only to addresses at {{ allowed_text }}{% else %}To any address{% endif %},
         as the <a href="/settings/organization">Organization settings</a> allow.{% endif %}
         {%- if last %} Last sent {{ last.at | local_time }}: {% if last.error %}<span class="warn">{{ last.error }}</span>{% else %}it worked.{% endif %}{% endif %}</p></div>
-    <div class="inline-send">
+    <div>
       {%- if n.spec.address.value != 'none' %}
-      <input type="text" name="to" value="{{ (test_to or {}).get(n.id, '') }}" required autocomplete="off" spellcheck="false"
-             aria-label="Send a test to" placeholder="{{ 'you@example.lan' if n.spec.address.value == 'email' else n.spec.address_label }}">
+      <label class="help" for="test-{{ n.id }}">Send a test to</label>
       {%- endif %}
-      {{ icon_button('send', 'Send a test') }}
+      <div class="inline-send">
+      {%- if n.spec.address.value != 'none' %}
+      <input type="text" id="test-{{ n.id }}" name="to" value="{{ (test_to or {}).get(n.id, '') }}" required autocomplete="off" spellcheck="false"
+             placeholder="{{ 'you@example.lan' if n.spec.address.value == 'email' else n.spec.address_label }}">
+      {%- endif %}
+      <button type="submit" class="secondary with-icon">{{ icon('send') }}{{ 'Send a test' if n.spec.address.value == 'none' else 'Test' }}</button>
+      </div>
     </div>
   </form>
   {% endfor %}

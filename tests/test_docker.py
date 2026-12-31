@@ -34,6 +34,8 @@ from majakka.plugins.docker.state import (
     PS_FORMAT,
     HostSettings,
     Project,
+    _running_ports,
+    _wanted_ports,
     check_settings,
     describe,
     differences,
@@ -316,6 +318,8 @@ def test_env_files_change_one_line_and_keep_the_rest() -> None:
     with pytest.raises(ComposeError):
         env.remove("DB_PASSWORD")
     assert masked("DB_PASSWORD", "secret") == "••••••" and masked("TZ", "UTC") == "UTC"
+    assert masked("RADIUS_AUTH_PORT", "1812") == "1812"  # AUTH alone does not make a secret
+    assert masked("AUTH_TOKEN", "secret") == "••••••"
 
 
 # ------------------------------------------------------------------ best practice
@@ -470,6 +474,27 @@ def test_running_and_compose_file_are_compared_setting_by_setting() -> None:
     assert rows[("web", "Variable TZ")].running == "UTC"
     assert rows[("db", "Container")].running == "none"
     assert "label=com.docker.compose.project=web" in project_command(project)
+
+
+@pytest.mark.parametrize(
+    ("in_file", "running", "same"),
+    [
+        ("0.0.0.0", ["0.0.0.0"], True),
+        ("::", ["::"], True),
+        ("", [""], True),
+        ("", ["0.0.0.0", "::"], True),
+        ("0.0.0.0", [""], False),  # it still listens on IPv6 too
+        ("127.0.0.1", ["0.0.0.0"], False),
+    ],
+)
+def test_ports_are_compared_with_their_addresses(
+    in_file: str, running: list[str], same: bool
+) -> None:
+    port = {"target": 80, "published": "8080", "protocol": "tcp", "host_ip": in_file}
+    want = _wanted_ports({"ports": [port]})
+    binds = [{"HostIp": ip, "HostPort": "8080"} for ip in running]
+    container = {"HostConfig": {"PortBindings": {"80/tcp": binds}}}
+    assert (_running_ports(container, want) == want) is same
 
 
 def test_digests_say_if_a_tag_has_moved_on() -> None:
@@ -1011,6 +1036,7 @@ def test_the_page_of_a_project(client: TestClient, docker: FakeDocker) -> None:
     assert "<form" not in summary and "Released images (detected)" in summary
     assert summary.count('<hr class="block divider">') == 1 and "Start mode" not in summary
     assert "It has no name in its compose file yet" in summary
+    assert "Volumes:</span> data</p>" in summary
     assert "drawer=%2Fdrawers%2Fdocker%2Fproject%3F" in page.text and "Edit project" in page.text
     services = _panel(client, "services", **WHERE)
     assert "nginx:1.25" in services and "service%3Ddb" in services  # its pencil
@@ -1719,7 +1745,7 @@ def test_scans_find_cves_in_containers_and_projects(client: TestClient, docker: 
     # Services: as Containers, a row for each service; a click on one (its Host cell, which is
     # no link) shows only it in CVEs and Best practice, and a second click all again.
     services = _panel(client, "services", **WHERE)
-    assert 'data-choose="of_service" value="web"' in services and "Volumes" in services
+    assert 'data-choose="of_service" value="web"' in services and "Volumes" not in services
     assert 'data-group="CVEs" data-column="Sev"' in services
     assert "pip · in db, web" in cves
     only_web = {**WHERE, "of_service": "web"}
@@ -1843,11 +1869,14 @@ def test_a_project_can_be_scanned_alone(client: TestClient, docker: FakeDocker) 
 
 def test_the_project_page_places_cves_and_best_practice() -> None:
     panels = {p.id: p for p in DockerPlugin.manifest.panels if p.page == "project"}
-    assert panels["cves"].usual and not panels["variables"].usual
+    assert all(p.usual for p in panels.values())
     order = [p.id for p in DockerPlugin.manifest.panels if p.page == "project"]
-    # CVEs below Project Controls, beside the Compose file; Best practice beside Services.
-    assert order[:5] == ["project", "file", "cves", "services", "lint"]
-    assert (panels["cves"].width, panels["lint"].width) == (4, 5)
+    assert order == ["project", "services", "cves", "file", "lint", "variables", "drift"]
+    left, right = ("project", "cves", "lint"), ("services", "file")
+    assert {panels[p].width for p in left} == {4} and {panels[p].width for p in right} == {8}
+    # Both end at the same height, so that the last two are beside each other.
+    heights = [sum(panels[p].height for p in side) for side in (left, right)]
+    assert heights == pytest.approx([23, 23], abs=0.001)
 
 
 def test_the_newest_version_of_an_image() -> None:

@@ -1122,6 +1122,8 @@ def summary(
         Text(label="Folder", text=project.directory),
         Text(label="Type", text=kind + ("" if project.kind else " (detected)")),
     ]
+    if view.compose and (volumes := list(view.compose.top("volumes"))):
+        blocks.append(Text(label="Volumes", text=", ".join(volumes)))
     if view.compose and not project.named:
         blocks.append(
             Text(
@@ -1305,7 +1307,7 @@ def services(
     # What the services share: names under a count, as headline numbers, below the table.
     shared = [
         Stat(label=k.capitalize(), value=len(names), note=", ".join(names)[:200])
-        for k in ("networks", "volumes", "secrets")
+        for k in ("networks", "secrets")
         if (names := list(view.compose.top(k)))
     ]
     if shared:

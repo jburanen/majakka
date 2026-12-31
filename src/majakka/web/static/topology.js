@@ -24,6 +24,7 @@
   let shown = new Map(); // node -> its element
   let first = true;
   let dragging = false;
+  let selected = new Set(); // nodes that move together
 
   const el = (tag, className, text) => {
     const node = document.createElement(tag);
@@ -236,6 +237,9 @@
       card.classList.toggle("other", !!wanted && !`${node.name} ${node.kind}`.toLowerCase().includes(wanted));
     }
   };
+  const markSelected = () => {
+    for (const [id, card] of shown) card.classList.toggle("selected", selected.has(id));
+  };
   const draw = () => {
     const focused = document.activeElement?.closest?.(".topology-node")?.dataset.id;
     const was = document.activeElement?.className;
@@ -245,6 +249,8 @@
     put();
     drawLines();
     mark();
+    selected = new Set([...selected].filter((id) => places.has(id)));
+    markSelected();
     if (focused && was) shown.get(focused)?.querySelector(`.${was}`)?.focus({ preventScroll: true });
     const arrange = box.querySelector("[data-do=arrange]");
     arrange.title = inGroups() ? "Arrange in columns" : "Arrange in groups, by their connections";
@@ -305,7 +311,8 @@
     if (dx || dy) {
       at = { ...at, x: at.x + dx, y: at.y + dy };
       move();
-    } else if (e.key === "+" || e.key === "=") zoomTo(at.zoom * 1.25);
+    } else if (e.key === "Escape" && selected.size) select([]);
+    else if (e.key === "+" || e.key === "=") zoomTo(at.zoom * 1.25);
     else if (e.key === "-") zoomTo(at.zoom / 1.25);
     else return;
     e.preventDefault();
@@ -321,8 +328,55 @@
     move();
   });
 
+  // While Space is down, dragging moves the view. Not where Space presses a button or types.
+  let space = false;
+  const setSpace = (on) => {
+    space = on;
+    view.classList.toggle("panning", on);
+  };
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== " " || e.ctrlKey || e.metaKey || e.altKey) return;
+    const on = e.target;
+    if (on.matches("input, textarea, select") || (on !== view && on.matches(":focus-visible"))) return;
+    if (!space && on !== view && !view.matches(":hover")) return;
+    e.preventDefault(); // it would scroll the page
+    setSpace(true);
+  });
+  document.addEventListener("keyup", (e) => { if (e.key === " ") setSpace(false); });
+  addEventListener("blur", () => setSpace(false));
+
+  const select = (ids) => {
+    selected = new Set(ids);
+    markSelected();
+  };
+  const frame = el("div", "topology-box");
+  frame.hidden = true;
+  view.append(frame);
+  // From where the drag began to the pointer, and what it touches. Its start stays in place when zooming.
+  const drawBox = (x, y) => {
+    const [x0, y0] = [from.start[0] * at.zoom + at.x, from.start[1] * at.zoom + at.y];
+    const [left, top, right, bottom] = [Math.min(x, x0), Math.min(y, y0), Math.max(x, x0), Math.max(y, y0)];
+    frame.hidden = false;
+    Object.assign(frame.style, { left: `${left}px`, top: `${top}px`, width: `${right - left}px`, height: `${bottom - top}px` });
+    const [l, t, r, b] = [(left - at.x) / at.zoom, (top - at.y) / at.zoom, (right - at.x) / at.zoom, (bottom - at.y) / at.zoom];
+    const touched = [...places].filter(([, p]) => p.x < r && p.x + WIDTH > l && p.y < b && p.y + HEIGHT > t).map(([id]) => id);
+    select([...from.before, ...touched]);
+  };
+  // What each node has to be moved by itself, as it also moves with what it is in: of a selection, only
+  // what is selected moves. A node that is dragged alone takes along what is in it.
+  const movers = () => {
+    if (!selected.has(held)) return new Map([[held, 1]]);
+    const found = new Map();
+    for (const id of places.keys()) {
+      const own = Number(selected.has(id)) - Number(selected.has(parentOf(nodes.get(id))?.id));
+      if (own) found.set(id, own);
+    }
+    return found;
+  };
+
   const pointers = new Map();
   let held = null; // the node under the first pointer
+  let doing = ""; // what the first pointer does when it is dragged: "nodes", "view" or "box"
   let from = null;
   let moved = false;
   let pinch = null;
@@ -331,15 +385,25 @@
     return { size: Math.hypot(a[0] - b[0], a[1] - b[1]), x: (a[0] + b[0]) / 2, y: (a[1] + b[1]) / 2 };
   };
   view.addEventListener("pointerdown", (e) => {
-    if (e.button || e.target.closest(".node-fold")) return;
+    const middle = e.button === 1;
+    if ((e.button && !middle) || (!middle && !space && e.target.closest(".node-fold"))) return;
     if (!pointers.size) moved = false;
     pointers.set(e.pointerId, inView(e));
     dragging = true;
     if (pointers.size === 1) {
-      held = e.target.closest(".topology-node")?.dataset.id ?? null;
-      from = { x: e.clientX, y: e.clientY, at: { ...at }, offset: moves()[held] ?? [0, 0] };
+      const [x, y] = inView(e);
+      const pan = middle || space;
+      held = pan ? null : e.target.closest(".topology-node")?.dataset.id ?? null;
+      // Touch screens have no keys: there, dragging moves the view.
+      doing = held ? "nodes" : pan || e.pointerType === "touch" ? "view" : "box";
+      from = {
+        x: e.clientX, y: e.clientY, at: { ...at }, start: [(x - at.x) / at.zoom, (y - at.y) / at.zoom],
+        before: e.shiftKey ? [...selected] : [], shift: e.shiftKey, own: null, pan,
+      };
     } else if (pointers.size === 2) {
-      held = null;
+      if (doing === "nodes" && moved) save();
+      [held, doing] = [null, ""];
+      frame.hidden = true;
       moved = true;
       pinch = { ...spread(), zoom: at.zoom };
     }
@@ -360,10 +424,20 @@
     if (!moved) {
       moved = true;
       view.setPointerCapture(e.pointerId); // not before: a click would be on the view then
-      view.classList.add("dragging");
+      view.classList.add(doing === "box" ? "boxing" : "dragging");
+      if (held) {
+        if (!selected.has(held)) select([]);
+        from.own = [...movers()].map(([id, by]) => [id, by, moves()[id] ?? [0, 0]]);
+      }
     }
-    if (held) {
-      moves()[held] = [from.offset[0] + dx / at.zoom, from.offset[1] + dy / at.zoom].map(Math.round);
+    if (doing === "box") drawBox(...inView(e));
+    else if (held) {
+      const [mx, my] = [Math.round(dx / at.zoom), Math.round(dy / at.zoom)];
+      for (const [id, by, [x, y]] of from.own) {
+        const spot = [x + by * mx, y + by * my];
+        if (spot[0] || spot[1]) moves()[id] = spot;
+        else delete moves()[id]; // in its usual place
+      }
       layout();
       put();
       drawLines();
@@ -375,20 +449,30 @@
   const release = (e) => {
     if (!pointers.delete(e.pointerId)) return;
     if (held && moved) save();
-    [held, from, pinch] = [null, null, null];
+    else if (from && !moved && !from.pan && e.type === "pointerup") { // a click
+      if (held && from.shift) select(selected.has(held) ? [...selected].filter((id) => id !== held) : [...selected, held]);
+      else if (!from.shift && !selected.has(held)) select([]);
+    }
+    [held, from, pinch, doing] = [null, null, null, ""];
+    frame.hidden = true;
     if (pointers.size) return;
     dragging = false;
-    view.classList.remove("dragging");
+    view.classList.remove("dragging", "boxing");
   };
   view.addEventListener("pointerup", release);
   view.addEventListener("pointercancel", release);
-  // The end of a drag is no click on the link that was dragged.
-  view.addEventListener("click", (e) => {
-    if (!moved || e.detail === 0) return;
+  view.addEventListener("mousedown", (e) => { if (e.button === 1) e.preventDefault(); }); // no automatic scrolling
+  // The end of a drag is no click on the link that was dragged, and neither is one that selects.
+  const noClick = (e) => {
+    if (e.detail === 0 && e.type === "click") return; // from the keyboard
+    const selects = e.type === "click" && e.shiftKey && e.target.closest(".topology-node") && !e.target.closest(".node-fold");
+    if (!moved && !selects && !space) return;
     moved = false;
     e.preventDefault();
     e.stopPropagation();
-  }, true);
+  };
+  view.addEventListener("click", noClick, true);
+  view.addEventListener("auxclick", noClick, true);
   view.addEventListener("click", (e) => {
     const id = e.target.closest(".node-fold")?.closest(".topology-node").dataset.id;
     if (!id) return;

@@ -50,8 +50,8 @@ _FIELDS = (
     "{{.CreatedAt}}",
 )
 PS_FORMAT = "\t".join(_FIELDS)
-DENIED = "permission denied"
-_ANY = ("0.0.0.0", "::")  # noqa: S104 - what Docker reports for "all addresses"  # what docker says without access to its socket
+DENIED = "permission denied"  # what docker says without access to its socket
+_ANY = ("0.0.0.0", "::")  # noqa: S104 - all addresses, of IPv4 or of IPv6
 
 
 def quoted(paths: Iterable[str]) -> str:
@@ -633,15 +633,20 @@ def _wanted_ports(service: dict[str, Any]) -> set[str]:
     return found
 
 
-def _running_ports(container: dict[str, Any]) -> set[str]:
+def _running_ports(container: dict[str, Any], wanted: set[str]) -> set[str]:
+    """0.0.0.0 stays, as a file that names it wants no IPv6. For a port that the file gives without
+    an address, it is the same as none."""
     found = set()
     bindings = (container.get("HostConfig") or {}).get("PortBindings") or {}
     for target, binds in bindings.items():
         for b in binds or [{}]:
             published = str(b.get("HostPort") or "")
             ip = str(b.get("HostIp") or "")
-            host = f"{ip}:{published}" if ip and ip not in _ANY else published
-            found.add(f"{host}->{target}" if published else target)
+            bare = f"{published}->{target}" if published else target
+            if not ip or not published or (ip in _ANY and bare in wanted):
+                found.add(bare)
+            else:
+                found.add(f"{ip}:{bare}")
     return found
 
 
@@ -731,7 +736,8 @@ def _compare(
                 name, "Image", image, str(config.get("Image", "")), image == config.get("Image")
             )
         )
-    want, have = _wanted_ports(wanted), _running_ports(c)
+    want = _wanted_ports(wanted)
+    have = _running_ports(c, want)
     rows.append(Difference(name, "Ports", _text_set(want), _text_set(have), want == have))
     want_m, have_m = _wanted_mounts(wanted, volumes), _running_mounts(c)
     for target in sorted(set(want_m) | set(have_m)):

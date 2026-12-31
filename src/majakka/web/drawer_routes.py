@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass, field
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -10,7 +11,15 @@ from pydantic import TypeAdapter, ValidationError
 
 from majakka.core.auth.models import Principal, Role
 from majakka.core.dashboard import AvailableDrawer, NotThere, PanelError
-from majakka.core.plugins import ActionResult, host_href
+from majakka.core.plugins import (
+    ActionResult,
+    DrawerContent,
+    DrawerGroup,
+    Fields,
+    Rows,
+    Switch,
+    host_href,
+)
 from majakka.core.runtime import Runtime
 from majakka.web.dashboard_routes import MAX_UPLOAD, uploaded
 from majakka.web.drawers import fragment, over, wanted
@@ -22,6 +31,37 @@ Reader = Annotated[Principal, Depends(require_page(Role.READ_ONLY))]
 MAX_VIEW = 50  # values that say what a drawer is about
 MAX_VIEW_TEXT = 1000
 MAX_PARAMS = 2_000_000  # characters of what a drawer sends, without files
+
+
+@dataclass(frozen=True, slots=True)
+class Layout:
+    """Where the groups go. Those that the Switch is about are in one frame with it."""
+
+    columns: list[list[DrawerGroup]]  # the others
+    frame: DrawerGroup | None = None  # the one with the switch
+    beside: list[DrawerGroup] = field(default_factory=list)
+    below: list[DrawerGroup] = field(default_factory=list)  # rows of several fields need the width
+
+
+def layout_of(content: DrawerContent) -> Layout:
+    groups = [g for column in content.columns for g in column]
+    frame = next((g for g in groups if any(isinstance(p, Switch) for p in g.parts)), None)
+    if frame is None:
+        return Layout(content.columns)
+    own = [
+        g
+        for g in groups
+        if g is not frame and any(isinstance(p, Fields | Rows) and p.shown_for for p in g.parts)
+    ]
+    below = [g for g in own if any(isinstance(p, Rows) and len(p.columns) > 1 for p in g.parts)]
+    framed = {id(g) for g in (frame, *own)}
+    columns = [[g for g in column if id(g) not in framed] for column in content.columns]
+    return Layout(
+        columns=[column for column in columns if column],
+        frame=frame,
+        beside=[g for g in own if all(g is not b for b in below)],
+        below=below,
+    )
 
 
 def _rt(request: Request) -> Runtime:
@@ -56,7 +96,13 @@ async def drawer_content(request: Request, source: str, drawer: str, principal: 
     except PanelError as exc:
         error, status = f"This could not be loaded: {exc}", 502
     return await fragment(
-        request, "_drawer.html", status, drawer=found, content=content, error=error
+        request,
+        "_drawer.html",
+        status,
+        drawer=found,
+        content=content,
+        layout=layout_of(content) if content else None,
+        error=error,
     )
 
 

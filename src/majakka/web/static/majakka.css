@@ -774,6 +774,9 @@ td.half > div { container-type: inline-size; overflow-wrap: break-word; }
 .setting input[type=checkbox] { justify-self: start; }
 .setting .inline-send { display: flex; gap: .5rem; align-items: center; }
 .setting .inline-send input { flex: 1; min-width: 0; }
+.setting .inline-send button { flex: none; }
+@media (min-width: 801px) { .setting:has(.inline-send input) { grid-template-columns: minmax(0, 1fr) 18rem; } }
+.setting label.help { display: block; margin-bottom: .25rem; font-weight: normal; }
 td.row-actions { width: 1%; white-space: nowrap; }
 td.row-actions form { display: inline; }
 table.choices .tick { width: 1%; white-space: nowrap; text-align: center; }
@@ -1332,6 +1335,18 @@ dialog.page-drawer[open] { display: block; visibility: visible; transform: none;
 .host-reasons { margin: 0; padding: 0; list-style: none; }
 /* A group with nothing for what the switch chose. */
 .drawer-cols :is(fieldset, details.group):has(> [data-shown-for]):not(:has(> div:not([hidden]))) { display: none; }
+/* What a Switch is about, such as one service: all in one frame, and the switch stays in view above it. The frame gets more
+   of the width, as it has groups beside each other. */
+@container (min-width: 60rem) {
+  .drawer-cols.with-switch { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); }
+  .drawer-cols.with-switch > div { grid-column: 1; }
+  .drawer-cols.with-switch > .switched { grid-area: 1 / 2 / span 3; }
+}
+.drawer-cols fieldset.switched { border-color: var(--accent); }
+.switched > legend { color: var(--accent); }
+.switched > .switch-bar { position: sticky; top: -1rem; z-index: 2; margin: 0 -1rem .6rem; padding: .3rem 1rem .5rem; background: var(--panel); border-bottom: 1px solid var(--line); }
+.switched > .switch-bar .field { margin: 0; }
+.switched > .switch-bar .label { display: none; } /* the title of the frame says it */
 .drawer-cols .fields { display: block; }
 #drawer-content, .builder-page { container-type: inline-size; }
 /* The page of a workflow, the only form with a page of its own: its steps. While a step or condition
@@ -1447,8 +1462,14 @@ tbody tr.in-drawer, tbody tr.in-drawer:hover { background: var(--hover); box-sha
 .topology-kinds button:hover:enabled { background: var(--hover-fill); filter: none; }
 .topology-buttons { display: flex; margin-left: auto; }
 .topology-view { position: relative; flex: 1; min-height: 0; overflow: hidden; border: 1px solid var(--line); border-radius: 6px;
-  background: var(--bg) radial-gradient(var(--line) 1px, transparent 1px) 0 0 / 24px 24px; cursor: grab; touch-action: none; user-select: none; }
+  background: var(--bg) radial-gradient(var(--line) 1px, transparent 1px) 0 0 / 24px 24px; touch-action: none; user-select: none; }
+.topology-node { cursor: grab; }
+.topology-view.panning, .topology-view.panning * { cursor: grab; }
+.topology-view.boxing, .topology-view.boxing * { cursor: crosshair; }
 .topology-view.dragging, .topology-view.dragging * { cursor: grabbing; }
+.topology-box { position: absolute; box-sizing: border-box; border: 1px solid var(--accent); border-radius: 2px; background: color-mix(in srgb, var(--accent) 12%, transparent); pointer-events: none; }
+.topology-hint { position: absolute; left: .5rem; bottom: .5rem; margin: 0; padding: .15rem .5rem; border-radius: 6px; background: var(--bg); color: var(--muted); font-size: .8rem; pointer-events: none; }
+@media (pointer: coarse) { .topology-hint { display: none; } } /* there, one finger moves the view */
 .topology-canvas { position: absolute; top: 0; left: 0; width: 0; height: 0; transform-origin: 0 0; }
 .topology-canvas svg { position: absolute; width: 1px; height: 1px; overflow: visible; pointer-events: none; }
 .topology-canvas path { fill: none; stroke: var(--muted); stroke-opacity: .6; stroke-width: 1.5; }
@@ -1461,6 +1482,7 @@ tbody tr.in-drawer, tbody tr.in-drawer:hover { background: var(--hover); box-sha
 .topology-node.host { border-color: var(--accent); }
 .topology-node.network { border-radius: 22px; border-color: var(--info); }
 .topology-node:hover { background: var(--hover); }
+.topology-node.selected { background: var(--hover); outline: 2px solid var(--accent); outline-offset: 2px; }
 .topology-node.other { opacity: .25; }
 .topology-node .dot { flex: none; width: .6rem; height: .6rem; box-sizing: border-box; }
 .topology-node .words { flex: 1; min-width: 0; }

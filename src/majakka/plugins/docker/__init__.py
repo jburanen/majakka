@@ -199,7 +199,7 @@ class DockerPlugin(Plugin):
         short_name="docker",
         long_name="Docker",
         icon=ICON,
-        version="0.2.5",
+        version="0.2.6",
         author="Majakka contributors",
         capabilities=[Capability.CONTAINERS],
         homepage="https://www.docker.com",
@@ -542,9 +542,9 @@ class DockerPlugin(Plugin):
                 shares=pages.FILTERS,
                 kind="table",
             ),
-            # The page of a project, in this order, which places them: Project Controls with
-            # CVEs below it on the left, the Compose file beside both, then Services and Best
-            # practice, and Running vs compose file across the page.
+            # The page of a project, in this order, which places them: on the left Project Controls,
+            # CVEs and Best practice, beside them Services and the Compose file, which end at the
+            # same height, and below them Variables in .env file and Running vs compose file.
             _panel(
                 "project",
                 "Project Controls",
@@ -552,15 +552,19 @@ class DockerPlugin(Plugin):
                 *_PROJECT_ACTIONS,
                 page="project",
                 width=4,
-                height=4,
+                height=3,
             ),
             _panel(
-                "file",
-                "Compose file",
-                "The compose file as it is, or with its variables filled in. Secrets are hidden.",
+                "services",
+                "Services",
+                "The services in the compose file as their containers run, what they depend on, "
+                "and what they share. Click a service to see only it in CVEs and Best practice.",
+                *_CONTAINER_ACTIONS,
                 page="project",
                 width=8,
-                height=11.3333,
+                height=6.3333,
+                kind="table",
+                shares=[pages.SERVICE_PICK],
             ),
             _panel(
                 "cves",
@@ -571,21 +575,17 @@ class DockerPlugin(Plugin):
                 page="project",
                 refresh_seconds=60,
                 width=4,
-                height=7.3333,
+                height=10.3333,
                 kind="table",
                 shares=[pages.SERVICE_PICK],
             ),
             _panel(
-                "services",
-                "Services",
-                "The services in the compose file as their containers run, what they depend on, "
-                "and what they share. Click a service to see only it in CVEs and Best practice.",
-                *_CONTAINER_ACTIONS,
+                "file",
+                "Compose file",
+                "The compose file as it is, or with its variables filled in. Secrets are hidden.",
                 page="project",
-                width=7,
-                height=5,
-                kind="table",
-                shares=[pages.SERVICE_PICK],
+                width=8,
+                height=16.6667,
             ),
             _panel(
                 "lint",
@@ -593,8 +593,8 @@ class DockerPlugin(Plugin):
                 "What could be better in the compose file, and a standard layout to propose.",
                 "layout",
                 page="project",
-                width=5,
-                height=5,
+                width=4,
+                height=9.6667,
                 shares=[pages.SERVICE_PICK],
             ),
             _panel(
@@ -603,9 +603,8 @@ class DockerPlugin(Plugin):
                 "The .env file of the project, and the env files of its services.",
                 page="project",
                 refresh_seconds=None,  # changes only by what users do here
-                width=5,
-                height=5,
-                usual=False,  # not on the page at first
+                width=6,
+                height=6.6667,
                 hide_tools=True,
             ),
             _panel(
@@ -613,8 +612,8 @@ class DockerPlugin(Plugin):
                 "Running vs compose file",
                 "What Docker runs next to what the compose file says, setting by setting.",
                 page="project",
-                width=12,
-                height=5,
+                width=6,
+                height=6.6667,
                 hide_tools=True,
             ),
             PanelSpec(

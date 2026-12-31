@@ -19,8 +19,9 @@
       {% call icon_button('undo', 'Put everything back in its usual place', look='quiet', type='button') %} data-do="reset"{% endcall %}
     </div>
   </div>
-  <div class="topology-view" tabindex="0" role="region" aria-label="Topology: drag to move, scroll to zoom, or use the arrow keys, + and -">
+  <div class="topology-view" tabindex="0" role="region" aria-label="Topology: use the arrow keys to move the view, + and - to zoom. With a mouse, drag to select, and drag what is selected to move it">
     <div class="topology-canvas"><svg aria-hidden="true"></svg></div>
+    <p class="topology-hint">Drag to select, Shift to add · Space + drag to move the view · Scroll to zoom</p>
     <p class="topology-empty muted" role="status">Loading …</p>
   </div>
 </div>

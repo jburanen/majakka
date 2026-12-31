@@ -14,7 +14,7 @@ from .compose import ComposeError, check_env
 MAX_SIZE = 256 * 1024
 _LINE = re.compile(r"^\s*(?:export\s+)?(?P<key>[A-Za-z_][A-Za-z0-9_.]*)\s*=(?P<value>.*)$")
 # Names of variables whose values are not shown on the page.
-_SECRET = re.compile(r"PASS|SECRET|TOKEN|KEY|CREDENTIAL|PRIVATE|AUTH|SALT|COOKIE", re.IGNORECASE)
+_SECRET = re.compile(r"PASS|SECRET|TOKEN|KEY|CREDENTIAL|PRIVATE|SALT|COOKIE", re.IGNORECASE)
 
 
 def is_secret(key: str) -> bool:
