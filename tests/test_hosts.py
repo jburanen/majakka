@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import socket
+import threading
 from types import SimpleNamespace
 from typing import Any
 
@@ -14,6 +15,7 @@ from fastapi.testclient import TestClient
 from conftest import csrf_from, drawer_get, drawer_post
 from majakka.config import Settings
 from majakka.core import ping as ping_module
+from majakka.core.inventory import HostSpec
 from majakka.core.plugins import FieldType, InputField, OSTypeSpec, Plugin, PluginManifest
 from majakka.core.plugins.manager import LoadedPlugin
 from majakka.core.runtime import Runtime
@@ -533,3 +535,102 @@ def test_a_host_has_a_location(client: TestClient) -> None:
     assert 'value="Springfield, IL"' in page and '<li data-kind="city" class="match">' in page
     long = _post(client, "/hosts/placed/edit", {**FORM, "name": "placed", "location": "x" * 201})
     assert long.status_code == 400
+
+
+# ------------------------------------------------------------------ where credentials may go
+@pytest.mark.parametrize(
+    ("address", "changes"),
+    [
+        ("192.0.2.66", {}),
+        ("192.0.2.10", {"port": 2222}),
+        ("192.0.2.10", {"skip_host_key_check": True}),
+    ],
+)
+def test_saved_credentials_stay_with_their_machine(
+    client: TestClient, address: str, changes: dict[str, Any]
+) -> None:
+    c, path = client, f"/api/hosts/{WEB01['name']}"
+    c.post("/api/hosts", json=WEB01)
+    given = {k: v for k, v in WEB01["settings"].items() if k != "password"} | changes
+    moved = {**WEB01, "address": address, "settings": given}
+    r = c.put(path, json=moved)
+    assert r.status_code == 422
+    assert "enter them again" in r.text and "SSH password: enter a value" in r.text
+    now = c.get(path).json()  # nothing changed
+    assert now["connection"]["address"] == "192.0.2.10" and now["settings"]["port"] == 22
+    assert _runtime(c).secrets.get(now["secret_refs"]["password"]).reveal() == PASSWORD
+    moved["settings"] = {**given, "password": "for-this-one"}
+    assert c.put(path, json=moved).status_code == 200
+
+
+def test_saved_credentials_are_not_sent_elsewhere(operator_client: TestClient) -> None:
+    """The whole way: a real server at the new address gets no password."""
+    c, given = operator_client, []
+
+    class Server(asyncssh.SSHServer):
+        def password_auth_supported(self) -> bool:
+            return True
+
+        def validate_password(self, username: str, password: str) -> bool:
+            given.append(password)
+            return False
+
+    ready, port = threading.Event(), []
+    loop = asyncio.new_event_loop()
+
+    async def listen() -> None:
+        key = asyncssh.generate_private_key("ssh-ed25519")
+        server = await asyncssh.create_server(Server, "127.0.0.1", 0, server_host_keys=[key])
+        port.append(server.get_port())
+        ready.set()
+
+    def serve() -> None:
+        loop.run_until_complete(listen())
+        loop.run_forever()
+
+    threading.Thread(target=serve, daemon=True).start()
+    assert ready.wait(10)
+    assert c.post("/api/hosts", json=WEB01).status_code == 201
+    settings = {"username": "x", "auth": "password", "port": port[0], "skip_host_key_check": True}
+    moved = {**WEB01, "address": "127.0.0.1", "settings": settings}
+    path = f"/api/hosts/{WEB01['name']}"
+    c.put(path, json=moved)
+    c.post(f"{path}/test-access")
+    assert given == []
+    # The server does get one that is entered for it, so the test would notice.
+    settings["password"] = "typed"
+    assert c.put(path, json=moved).status_code == 200
+    c.post(f"{path}/test-access")
+    loop.call_soon_threadsafe(loop.stop)
+    assert given == ["typed"]
+
+
+def test_turning_the_check_on_keeps_credentials(client: TestClient) -> None:
+    c, path = client, f"/api/hosts/{WEB01['name']}"
+    c.post("/api/hosts", json=_with(skip_host_key_check=True))
+    given = {k: v for k, v in WEB01["settings"].items() if k != "password"}
+    assert c.put(path, json={**WEB01, "settings": given}).status_code == 200
+
+
+def test_only_administrators_choose_docker_secrets(
+    operator_client: TestClient, settings: Settings
+) -> None:
+    c = operator_client
+    settings.secrets_dir.mkdir()
+    for name in ("lab_password", "ldap_bind_password"):
+        (settings.secrets_dir / name).write_text("x", encoding="utf-8")
+    chosen = _with(password="secret:ldap_bind_password")
+    r = c.post("/api/hosts", json=chosen)
+    assert r.status_code == 422 and "only an administrator" in r.text
+    form = {**FORM, "linux.auth": "password", "linux.password": "secret:lab_password"}
+    assert "only an administrator" in _post(c, "/hosts/new", form).text
+    # One that an administrator chose stays, on that machine.
+    spec = HostSpec.model_validate(_with(password="secret:lab_password"))
+    assert c.portal is not None
+    c.portal.call(lambda: _runtime(c).inventory.create(spec, any_secret=True))
+    path = f"/api/hosts/{WEB01['name']}"
+    assert c.put(path, json={**_with(password=""), "name": "renamed"}).status_code == 200
+    assert c.put(path, json=_with(password="secret:lab_password")).status_code == 200
+    assert c.put(path, json=chosen).status_code == 422
+    moved = {**_with(password="secret:lab_password"), "address": "192.0.2.66"}
+    assert c.put(path, json=moved).status_code == 422

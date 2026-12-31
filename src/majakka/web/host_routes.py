@@ -14,7 +14,7 @@ from majakka.core.access import AccessState
 from majakka.core.auth.models import Principal, Role
 from majakka.core.bootstrap import DEFAULT_ACCOUNT, MAX_NAME, BootstrapRequest
 from majakka.core.host_keys import KeySource
-from majakka.core.inventory import HostError, HostSpec, TagChange
+from majakka.core.inventory import REFERENCE, HostError, HostSpec, TagChange
 from majakka.core.models import DAYS, Host, MaintenanceScope
 from majakka.core.os_types import is_login, same_login
 from majakka.core.plugins import DATA_POINTS
@@ -126,7 +126,11 @@ async def _form(
     )
 
 
-async def _save(request: Request, host: Host | None) -> Response:
+def _place(host: Host) -> tuple[str, int | None]:
+    return host.connection.address.lower(), host.connection.port
+
+
+async def _save(request: Request, who: Principal, host: Host | None) -> Response:
     await verify_csrf(request)
     form = await request.form()
     rt = _rt(request)
@@ -145,12 +149,15 @@ async def _save(request: Request, host: Host | None) -> Response:
     windows = os_type is not None and os_type.service_account == "windows"
     values["same_as"] = same_as if windows and not later else ""
     settings = values["settings"]
+    known: list[str] = []  # a Docker secret that comes with the account of another host
     try:
         if values["same_as"]:
             login = rt.domains.login_of(same_as)
             if login is None:
                 raise HostError("Account: choose one from the list, or enter another one.")
             settings = {**settings, "username": login.username, "password": login.setting}
+            if login.setting.startswith(REFERENCE):
+                known = [login.setting.removeprefix(REFERENCE)]
         spec = HostSpec.model_validate(
             {
                 **{k: v for k, v in values.items() if k not in ("later", "same_as", "window")},
@@ -164,14 +171,29 @@ async def _save(request: Request, host: Host | None) -> Response:
             }
         )
         if host is None:
-            saved = await rt.inventory.create(spec)
+            saved = await rt.inventory.create(
+                spec, any_secret=who.can_administer(), references=known
+            )
         else:
-            saved = await rt.inventory.update(host.id, spec)
+            saved = await rt.inventory.update(
+                host.id, spec, any_secret=who.can_administer(), references=known
+            )
     except ValidationError as exc:
         return await _form(request, values, host, _messages(exc))
     except HostError as exc:
         return await _form(request, values, host, exc.messages)
     flash(request, f"Saved {saved.name}.", "success")
+    if host is not None and _place(host) != _place(saved):
+        # Optional ones: the form asked for the others.
+        gone = host.secret_refs.keys() - saved.secret_refs.keys()
+        labels = [f.label for f in os_type.fields if f.name in gone] if os_type else []
+        if labels:
+            flash(
+                request,
+                f"{saved.name} has another address or port, so these were forgotten: "
+                f"{', '.join(labels)}. Enter them again if it needs them.",
+                "warn",
+            )
     if values["same_as"]:
         found = (await rt.access.test(saved)).login
         if found.state is not AccessState.WORKING:
@@ -220,8 +242,8 @@ async def new_host(
 
 
 @router.post("/hosts/new")
-async def create_host(request: Request, _: Writer) -> Response:
-    return await _save(request, None)
+async def create_host(request: Request, who: Writer) -> Response:
+    return await _save(request, who, None)
 
 
 @router.post("/hosts/tags")
@@ -287,8 +309,8 @@ async def edit_host(request: Request, host_id: str, _: Writer) -> Response:
 
 
 @router.post("/hosts/{host_id}/edit")
-async def update_host(request: Request, host_id: str, _: Writer) -> Response:
-    return await _save(request, _own_host(request, host_id))
+async def update_host(request: Request, host_id: str, who: Writer) -> Response:
+    return await _save(request, who, _own_host(request, host_id))
 
 
 # ------------------------------------------------------------------ service account

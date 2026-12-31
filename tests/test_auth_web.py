@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 from ldap3 import MOCK_SYNC, Server
 
 from conftest import ADMIN_PASSWORD, BASE, READER_PASSWORD, SERVICE_DN, csrf_from, login
+from majakka.config import Settings
 from majakka.core.auth.models import Role, RoleMapping
 from majakka.core.auth.providers import ProviderType
 from majakka.core.auth.providers.ldap import (
@@ -212,6 +213,31 @@ def test_provider_secret_is_vaulted(ldap_client: TestClient) -> None:
         _auth(c).secret(c.portal.call(_auth(c).get_provider, rec.id), "bind_password")
         == "service-password"
     )  # type: ignore[union-attr]
+
+
+def test_the_master_key_is_not_for_login_methods(
+    ldap_client: TestClient, settings: Settings
+) -> None:
+    c = ldap_client
+    settings.secrets_dir.mkdir()
+    (settings.secrets_dir / "majakka_secret_key").write_text("k" * 40, encoding="utf-8")
+    rec = c.portal.call(_auth(c).list_providers)[0]  # type: ignore[union-attr]
+    path = f"/settings/auth/providers/{rec.id}"
+    data = {
+        "name": rec.name,
+        "enabled": "on",
+        **{k: v for k, v in rec.config.items() if isinstance(v, str)},
+        "servers": "ldap://mock",
+        "read_only_groups": "staff",
+        "administrator_groups": "lab-admins",
+    }
+    for ref in ("majakka_secret_key", "key"):
+        data["bind_password"] = f"secret:{ref}"
+        assert "the master key cannot be used" in _post(c, path, path, data).text
+        tested = _post(c, path, path, {**data, "action": "test", "test_username": "bob"})
+        assert "The referenced secret was not found." in tested.text
+    now = c.portal.call(_auth(c).get_provider, rec.id)  # type: ignore[union-attr]
+    assert now.config["bind_password"] == rec.config["bind_password"]
 
 
 def test_ldap_test_button(ldap_client: TestClient) -> None:

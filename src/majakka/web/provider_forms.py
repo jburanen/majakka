@@ -18,6 +18,7 @@ from majakka.core.auth.providers.ldap_discovery import DiscoveryReport
 from majakka.core.auth.service import AuthError
 from majakka.core.auth.urls import parse_origin
 from majakka.core.db import AuthProviderRecord
+from majakka.core.secrets import check_reference
 from majakka.web import render
 from majakka.web.forms import error_messages, fields_for, lines, parse_form
 from majakka.web.security import flash, verify_csrf
@@ -362,8 +363,10 @@ async def _test_ldap(
         return report, None
     password = new_secrets.get("bind_password", "")
     if password.startswith("secret:"):
+        ref = password[len("secret:") :].strip()
         try:
-            password = rt.auth.secrets.get(password[len("secret:") :].strip()).reveal()
+            check_reference(ref)
+            password = rt.auth.secrets.get(ref).reveal()
         except (KeyError, ValueError):
             report.steps.append("The referenced secret was not found.")
             return report, None

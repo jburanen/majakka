@@ -11,7 +11,7 @@ from __future__ import annotations
 import asyncio
 import fnmatch
 import re
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Collection, Mapping
 from typing import Annotated, Any, Self
 
 from pydantic import (
@@ -46,6 +46,11 @@ log = get_logger(__name__)
 OWN_SOURCE = "majakka"  # Host.source of hosts defined in Majakka itself
 REFERENCE = "secret:"  # "secret:<name>" uses a Docker secret instead of a typed value
 _ADDRESS_RE = re.compile(r"[A-Za-z0-9:\[][^\s/@]{0,252}")
+
+ENTER_AGAIN = (
+    "The address, the port or the checks of this host changed. Majakka does not send saved "
+    "credentials to another place: enter them again."
+)
 
 Label = Annotated[
     str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64, pattern=r"^[^,]*$")
@@ -198,7 +203,11 @@ class InventoryService:
         )
 
     # ------------------------------------------------------------------ changes
-    async def create(self, spec: HostSpec) -> Host:
+    async def create(
+        self, spec: HostSpec, *, any_secret: bool = False, references: Collection[str] = ()
+    ) -> Host:
+        """``any_secret``: whether the user may choose any Docker secret as a credential, which is
+        for administrators. ``references``: the names of those that they may use anyway."""
         host_id = spec.id or _id_from(spec.name)
         async with self._changing:
             existing = self.get(host_id)
@@ -207,7 +216,7 @@ class InventoryService:
                     f"There is already a host with the id {host_id} (from {existing.source})."
                 )
             self._check_plugins(spec, [])
-            checked = self._check(spec, {})
+            checked = self._check(spec, {}, None if any_secret else references)
             rec = HostRecord(id=host_id, **_columns(spec), settings=checked.settings)
             rec.secret_refs = self._store(host_id, checked, {})
             async with self._db.session() as s:
@@ -223,8 +232,17 @@ class InventoryService:
         )
         return self._own[host_id]
 
-    async def update(self, host_id: str, spec: HostSpec) -> Host:
-        """Replace everything but the id. Secrets that are left out stay."""
+    async def update(
+        self,
+        host_id: str,
+        spec: HostSpec,
+        *,
+        any_secret: bool = False,
+        references: Collection[str] = (),
+    ) -> Host:
+        """Replace everything but the id. Secrets that are left out stay, but only for the same
+        place: they were entered for that machine, and must not be sent to another one. The other
+        arguments are as for create()."""
         async with self._changing:
             self._check_own(host_id)
             if spec.id not in (None, host_id):
@@ -238,7 +256,14 @@ class InventoryService:
                 types = self.os_types
                 same = same_login(types.get(rec.os_type), types.get(spec.os_type))
                 saved = rec.secret_refs if same or rec.os_type == spec.os_type else {}
-                checked = self._check(spec, saved)
+                known = {*references, *saved.values()}
+                checked = self._check(spec, saved, None if any_secret else known)
+                if _elsewhere(rec.address, rec.settings, spec.address, checked.settings):
+                    saved, kept = {}, checked.kept_secrets
+                    try:
+                        checked = self._check(spec, saved, None if any_secret else references)
+                    except HostError as exc:
+                        raise HostError(*([ENTER_AGAIN] if kept else []), *exc.messages) from None
                 columns = _columns(spec)
                 changed = [c for c, v in columns.items() if getattr(rec, c) != v]
                 old = rec.settings
@@ -291,8 +316,16 @@ class InventoryService:
             await self._audit.record("host.edit", host_id, changed_settings=["tags"])
         return hosts
 
-    async def set_account(self, host_id: str, address: str, settings: dict[str, Any]) -> Host:
-        """Save the login of a new account, if the host is still the same machine."""
+    async def set_account(
+        self,
+        host_id: str,
+        address: str,
+        settings: dict[str, Any],
+        *,
+        references: Collection[str] = (),
+    ) -> Host:
+        """Save the login of a new account, if the host is still the same machine. ``references``
+        is as for create()."""
         self._check_own(host_id)
         t = self._own[host_id]
         if t.connection.address != address:
@@ -309,7 +342,7 @@ class InventoryService:
             maintenance=t.maintenance,
             settings=settings,
         )
-        return await self.update(host_id, spec)
+        return await self.update(host_id, spec, references=references)
 
     async def set_password(self, hosts: list[Host], value: str) -> list[Host]:
         """A new password for the account that all of these use. Returns those that have it now:
@@ -388,7 +421,10 @@ class InventoryService:
             raise HostError(f"Plugins: no enabled plugin that uses hosts is called {names}.")
 
     # ------------------------------------------------------------------ secrets
-    def _check(self, spec: HostSpec, saved: dict[str, str]) -> Checked:
+    def _check(
+        self, spec: HostSpec, saved: dict[str, str], references: Collection[str] | None
+    ) -> Checked:
+        """``references``: the only Docker secrets that may be chosen. None: any."""
         os_type = self.os_types.get(spec.os_type)
         if os_type is None:
             raise HostError("OS type: choose one from the list.")
@@ -404,6 +440,8 @@ class InventoryService:
                 ref = value.removeprefix(REFERENCE).strip()
                 try:
                     check_reference(ref)
+                    if references is not None and ref not in references:
+                        raise ValueError("only an administrator can choose a Docker secret")
                     if not self._secrets.exists(ref):
                         raise ValueError("there is no secret with this name")
                 except ValueError as exc:
@@ -487,6 +525,24 @@ async def _nothing(_: Host) -> None: ...
 
 
 async def _nothing_by_id(_: str) -> None: ...
+
+
+def _elsewhere(
+    old_address: str, old: Mapping[str, Any], address: str, new: Mapping[str, Any]
+) -> bool:
+    """Whether the credentials would go to another place than before, or to one that is checked
+    less."""
+    if address.lower() != old_address.lower():
+        return True
+    if old.get("port") != new.get("port"):
+        return True
+    # Of an API. Another OS type may bring or take one: then nothing saved goes there.
+    if any(old[n] != new[n] for n in old.keys() & new.keys() if n.endswith("_port")):
+        return True
+    if new.get("skip_host_key_check") and not old.get("skip_host_key_check"):
+        return True
+    # Of WinRM: only "https" checks who answers.
+    return old.get("protocol") != new.get("protocol") and new.get("protocol") != "https"
 
 
 def _id_from(name: str) -> str:
