@@ -465,6 +465,8 @@ tbody tr:has(.choose[aria-pressed=true]) { background: var(--hover); box-shadow:
 .panel-fields .submit { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; }
 .panel-fields .submit .field.bool { align-self: center; }
 .panel-fields .field.narrow { flex: none; }
+.panel-fields .field.wide { flex: 1 1 100%; max-width: none; }
+.panel-fields .field.wide textarea { width: 100%; resize: vertical; }
 .panel-fields .narrow select { width: auto; }
 /* Design standard: the button of a form is in its bottom-left corner, below all fields. */
 form.panel-fields > .field.submit { flex: 0 0 100%; max-width: none; margin-top: .25rem; }

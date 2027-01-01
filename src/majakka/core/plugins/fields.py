@@ -56,6 +56,11 @@ class InputField(BaseModel):
     # as label -> value: {"1m": 60, "1h": 3600}.
     presets: dict[str, str | int] = Field(default_factory=dict)
     narrow: bool = False  # SELECT: only as wide as its choices need
+    # Only for the forms in panels (since plugin API 7.22). ``multiline``: TEXT of more than one line,
+    # such as a file. ``from_file``: a button that fills it in from a file on the user's computer, for
+    # such a TEXT and for SECRET_TEXT.
+    multiline: bool = False
+    from_file: bool = False
 
     @property
     def is_secret(self) -> bool:
@@ -79,17 +84,24 @@ class InputField(BaseModel):
                     or (self.max is not None and value > self.max)
                 ):
                     raise ValueError(f"{self.name}: {value!r} is a preset that is not allowed")
+        if self.multiline and self.type is not FieldType.TEXT:
+            raise ValueError(f"{self.name}: multiline is for a text field")
+        if self.from_file and not (self.multiline or self.type is FieldType.SECRET_TEXT):
+            raise ValueError(f"{self.name}: from_file is for a field with more than one line")
         if self.is_secret and self.default is not None:
             raise ValueError(f"{self.name}: a secret cannot have a default")
         return self
 
 
-def check_fields(fields: Iterable[InputField]) -> None:
-    """Names are unique, and ``when`` refers to a choice of an earlier field."""
+def check_fields(fields: Iterable[InputField], *, form: bool = False) -> None:
+    """Names are unique, and ``when`` refers to a choice of an earlier field. ``form``: they are in a
+    form in a panel."""
     seen: dict[str, InputField] = {}
     for f in fields:
         if f.name in seen:
             raise ValueError(f"field {f.name} is declared twice")
+        if not form and (f.multiline or f.from_file):
+            raise ValueError(f"{f.name}: multiline and from_file are for the forms in panels")
         for name, value in f.when.items():
             if name not in seen or value not in seen[name].choices:
                 raise ValueError(f"{f.name}: 'when' needs a choice of an earlier select field")

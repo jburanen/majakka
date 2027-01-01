@@ -1060,6 +1060,22 @@
     if (e.target.dataset.filter) filter(e.target, 300);
     else if (e.target.dataset.field) e.target.dataset.touched = "1";
   });
+  grid.addEventListener("change", async (e) => {
+    // InputField.from_file: the file only fills in the field above it, and is not uploaded.
+    const { fill } = e.target.dataset;
+    if (!fill) return;
+    const [file] = e.target.files;
+    const field = e.target.form?.querySelector(`[data-field="${CSS.escape(fill)}"]`);
+    e.target.value = "";
+    if (!file || !field) return;
+    const text = file.size > field.maxLength ? null : await file.text();
+    if (text === null || text.includes("\0") || text.includes("\ufffd")) {
+      window.majakka.toast({ message: `${file.name} is too large, or is not a text file.`, level: "error" });
+      return;
+    }
+    field.value = text;
+    field.dataset.touched = "1";
+  });
   grid.addEventListener("change", (e) => {
     // A form that is sent as soon as one of its fields changes (Form.instant).
     if (e.target.dataset.field && e.target.form?.hasAttribute("data-instant")) {
