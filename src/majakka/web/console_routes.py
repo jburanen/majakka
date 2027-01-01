@@ -358,7 +358,12 @@ async def _serve(
 
     try:
         await socket.send_json(
-            {"kind": console.kind, "name": console.name, "password": console.password}
+            {
+                "kind": console.kind,
+                "name": console.name,
+                "password": console.password,
+                "clipboard": console.clipboard,
+            }
         )
         if not await ready():
             return

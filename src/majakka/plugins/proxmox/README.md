@@ -27,7 +27,7 @@ Majakka signs in over SSH and creates with `pveum`:
 
 | What | Name | Why |
 |---|---|---|
-| Role | `Majakka` | `Datastore.Audit`, `SDN.Audit`, `Sys.Audit`, `Sys.Modify`, `VM.Audit`, `VM.Config.CDROM`, `VM.Config.Options`, `VM.Console`, `VM.PowerMgmt`, `VM.Snapshot`, and `VM.GuestAgent.Audit` (`VM.Monitor` before Proxmox VE 9): see everything, start and stop guests, open their consoles, change the disc in their CD drives and when they start at boot (see below for `Sys.Modify`), make and delete snapshots (but not go back to one), and ask their guest agents for their addresses |
+| Role | `Majakka` | `Datastore.Audit`, `SDN.Audit`, `Sys.Audit`, `Sys.Modify`, `VM.Audit`, `VM.Config.CDROM`, `VM.Config.HWType`, `VM.Config.Options`, `VM.Console`, `VM.PowerMgmt`, `VM.Snapshot`, and `VM.GuestAgent.Audit` (`VM.Monitor` before Proxmox VE 9): see everything, start and stop guests, open their consoles, change the disc in their CD drives, whether they share their clipboard, and when they start at boot (see below for `Sys.Modify`), make and delete snapshots (but not go back to one), and ask their guest agents for their addresses |
 | User | `majakka@pve` | Has that role on `/`. It has no password, so nobody can sign in with it |
 | API token | `majakka-<id of the host>` | What Majakka uses. Has the same role, and no more |
 
@@ -119,6 +119,29 @@ the activity log of Majakka, as `pve.console`. What is typed or shown is not kep
 Tokens that Majakka created before version 0.1.25 of this plugin lack the privilege `VM.Console`. The key in the row of the
 host creates a new one.
 
+#### Copy and paste
+
+**Paste** opens a box for a text. Over HTTPS, and if your browser allows it, what is on your clipboard is in it already.
+
+- **Type it** works with every virtual machine, also on a sign-in screen or in an installer. Majakka presses the keys one by
+  one, about 50 characters a second at most. Choose the keyboard layout that is set *in the virtual machine*, or some characters come out
+  wrong. There are US, UK, German, and Swedish and Finnish. Caps Lock has to be off there.
+- **Put on its clipboard** is there if the virtual machine shares its clipboard. What you copy in it, you get with
+  **Copy**. Nothing goes either way until you press a button.
+- In the terminal of a container, select a text to copy it. **Paste** needs no layout there.
+
+To share the clipboard of a virtual machine:
+
+1. Install the SPICE guest tools in it: the package `spice-vdagent` on Linux, where it usually needs a desktop, or
+   [those for Windows](https://www.spice-space.org/download.html).
+2. Turn on **Share the clipboard with the console** with the pencil in its row. That needs Proxmox VE 8.1 or later, and a
+   display that is not a serial port.
+3. Restart it with Majakka's button, and **Reboot via Proxmox VE** if Majakka asks, or shut it down and start it again. Restarting from inside it is not enough.
+
+SPICE viewers then no longer share the clipboard with it. With a version of QEMU or of the machine before 10.1, Proxmox VE cannot migrate it while it
+runs. Tokens that Majakka created before version 0.1.27 of this plugin lack the privilege for the setting,
+`VM.Config.HWType`. It also allows other changes to the hardware. The key in the row of the host creates a new one.
+
 #### In Proxmox VE, with the user's own account
 
 An administrator can choose for each host that consoles open in Proxmox VE itself, in the **Host details** under
@@ -202,7 +225,7 @@ In a cluster, each host only shows its own node. Add every node as a host to see
 
 ## Actions
 
-They run as jobs, and wait until Proxmox VE is done. All but `pve.connect`, `pve.images`, `pve.add_host`, `pve.boot`, `pve.console`, `pve.host_settings` and `pve.backup` can be steps in workflows.
+They run as jobs, and wait until Proxmox VE is done. All but `pve.connect`, `pve.images`, `pve.add_host`, `pve.boot`, `pve.clipboard`, `pve.console`, `pve.host_settings` and `pve.backup` can be steps in workflows.
 Their fields suggest the guests of the chosen hosts.
 
 | Action | What it does |
@@ -215,6 +238,7 @@ Their fields suggest the guests of the chosen hosts.
 | `pve.snapshot` | Take snapshots of guests. They are called `majakka-manual-` and the time, and Majakka does not delete them |
 | `pve.iso` | Put an ISO image in the CD drive of a virtual machine, such as `local:iso/debian-13.iso`, or eject it |
 | `pve.console` | In the activity log: someone opened the console of a guest |
+| `pve.clipboard` | Change whether the console of a virtual machine shares its clipboard. Only for the drawer |
 | `pve.host_settings` | Choose where the consoles of a host open. Only for the Host details |
 | `pve.boot` | Change whether a guest starts with its host, and when. Only for the drawer |
 | `pve.images` | Choose one of the ISO images that a virtual machine can use. Only for the button in the table |

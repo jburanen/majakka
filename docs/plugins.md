@@ -1534,7 +1534,8 @@ async def open_console(self, view: dict[str, str]) -> AsyncIterator[Console]:
 ```
 
 `name` is what it is of, for the title and the activity log. If VNC asks for a password, give it as `password`: the browser
-gets it, so use one that is only for this connection. Everyone who may use the plugin gets the console with the rights of the
+gets it, so use one that is only for this connection. If the system shares its clipboard over VNC, set `clipboard = True`
+(since plugin API 9.16): users can then copy and paste both ways, and otherwise only have a text typed. Everyone who may use the plugin gets the console with the rights of the
 plugin's login. Say so in the README.
 
 If the web interface of the host has consoles of its own, it can show one to the user's own account there (since plugin API

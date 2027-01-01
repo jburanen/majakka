@@ -10,6 +10,16 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.5.9] - 2026-12-31
+
+### Added
+
+- **[core]** Consoles have copy and paste. Majakka can type a text into any screen, key by key, for the keyboard layouts US, UK,
+  German, and Swedish and Finnish. If the system shares its clipboard over VNC, that works both ways.
+- **[modular:proxmox]** The pencil in the row of a virtual machine also turns its shared clipboard on and off. This needs a new API
+  token, with the privilege `VM.Config.HWType`: create one with the key in the row of the host.
+- **[core]** Plugin API 9.16: `Console.clipboard` says whether a screen shares its clipboard.
+
 ## [0.5.8] - 2026-12-31
 
 ### Added
