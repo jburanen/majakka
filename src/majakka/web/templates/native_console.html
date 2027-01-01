@@ -1,0 +1,29 @@
+{# On the way to a console in the web interface of its host: see console_routes.py and static/native-console.js. #}
+<!DOCTYPE html>
+<html lang="en" data-theme="{{ look.theme }}" style="{{ look.style }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Console › {{ host.name }}</title>
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v={{ asset_version }}">
+  <link rel="stylesheet" href="/static/majakka.css?v={{ asset_version }}">
+  <script type="module" src="/static/native-console.js?v={{ asset_version }}"></script>
+</head>
+<body class="console" data-then="{{ then }}" data-name="{{ native.name if native else host.name }}" data-where="{{ where }}">
+  <header><h1>Console › <span class="name">{{ native.name if native else host.name }}</span></h1></header>
+  <main class="console-choice">
+    {% if problem %}<p role="alert">{{ problem }}</p>{% endif %}
+    {% if native %}
+    {% if native.sign_in_lasts %}
+    <p>This console is in {{ where }}, where you need to be signed in. If it does not open, sign in there first, and then open it.</p>
+    {% else %}
+    <p>This console is in {{ where }}.</p>
+    {% endif %}
+    <p class="actions">
+      <a class="button" id="console-open" href="{{ open_href }}">Open the console</a>
+      {% if native.sign_in_lasts %}<a class="button secondary" id="console-sign-in" href="{{ sign_in_href }}">Sign in to {{ where }}</a>{% endif %}
+    </p>
+    {% endif %}
+  </main>
+</body>
+</html>

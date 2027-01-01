@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
@@ -12,9 +13,10 @@ import pytest
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
-from majakka.core.plugins import ActionSpec, Console, Plugin, PluginManifest
+from majakka.core.plugins import ActionSpec, Console, NativeConsole, Plugin, PluginManifest
 from majakka.core.plugins.manager import LoadedPlugin
 from majakka.plugins.proxmox import api
+from majakka.web import console_routes
 
 HOST = {
     "name": "web",
@@ -66,6 +68,19 @@ class DemoPlugin(Plugin):
     def __init__(self) -> None:
         self.opened: list[Echo] = []
         self.closed = 0
+        self.native: NativeConsole | None = None
+
+    async def native_console(self, view: dict[str, str]) -> NativeConsole | None:
+        if self.native and view.get("what") == "gone":
+            raise ValueError("It is not there any more.")
+        return self.native
+
+    async def console_sign_in(self, view: dict[str, str]) -> str:
+        if view.get("what") == "crash":
+            raise RuntimeError("a secret")
+        return (
+            "javascript:alert(1)" if view.get("what") == "bad" else "https://idp.example.lan/?a=1"
+        )
 
     @asynccontextmanager
     async def open_console(self, view: dict[str, str]) -> AsyncIterator[Console]:
@@ -144,9 +159,67 @@ def test_who_may_open_one(client: TestClient, demo: DemoPlugin) -> None:
     assert not demo.opened
 
 
+def _then(client: TestClient, query: str = "host=web") -> str:
+    """Where the page of a native console goes by itself."""
+    page = client.get(f"/consoles/demo?{query}")
+    assert page.status_code == 200 and "data-socket" not in page.text
+    return page.text.split('data-then="')[1].split('"')[0]
+
+
+def test_a_console_in_the_web_interface_of_the_host(
+    client: TestClient, demo: DemoPlugin, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    url = "https://web.example.lan/?a=1&b=2"
+    demo.native = NativeConsole(name="shell <1>", url=url, sign_in_lasts=600)
+
+    def go(where: str, query: str = "host=web", **headers: str) -> Any:
+        address = f"/consoles/demo/{where}?{query}"
+        return client.get(address, headers=headers, follow_redirects=False)
+
+    assert _then(client) == "sign-in"
+    there = go("sign-in")
+    assert there.status_code == 303 and there.headers["location"] == "https://idp.example.lan/?a=1"
+    assert _then(client) == "sign-in"  # until the console was opened after it
+    opened = go("open")
+    assert opened.status_code == 303 and opened.headers["location"] == url
+    assert "demo.shell" in _log(client)
+
+    assert _then(client, "host=web&what=other") == "open"
+    assert _then(client) == ""  # again so soon: the user was not signed in, it seems
+    now = time.time()
+    monkeypatch.setattr(console_routes.time, "time", lambda: now + 300)
+    assert _then(client) == "open"
+    assert go("open").status_code == 303  # this is no new sign-in
+    monkeypatch.setattr(console_routes.time, "time", lambda: now + 700)
+    assert _then(client) == "sign-in"
+
+    # Majakka's own login does not go around that.
+    with client.websocket_connect(SOCKET) as ws:
+        assert "web interface" in ws.receive_json()["error"]
+    assert not demo.opened
+
+    for where in ("open", "sign-in"):  # not from a page of another site
+        assert go(where, **{"sec-fetch-site": "cross-site"}).status_code == 403
+        assert "It is not there any more." in go(where, "host=web&what=gone").text
+    crash = go("sign-in", "host=web&what=crash")
+    assert "could not be opened" in crash.text and "secret" not in crash.text
+    assert go("sign-in", "host=web&what=bad").status_code == 200
+
+    demo.native = NativeConsole(name="shell", url=url)
+    assert _then(client) == "open"  # needs no sign-in
+    demo.native = None
+    assert go("open").headers["location"] == "/consoles/demo?host=web"
+
+
+def test_the_address_of_a_native_console() -> None:
+    with pytest.raises(ValueError):
+        NativeConsole(name="x", url="javascript:alert(1)")
+
+
 def test_read_only_users_have_none(reader_client: TestClient) -> None:
     demo = _load(reader_client)
-    assert reader_client.get("/consoles/demo?host=web").status_code == 403
+    for where in ("", "/open", "/sign-in"):
+        assert reader_client.get(f"/consoles/demo{where}?host=web").status_code == 403
     with reader_client.websocket_connect(SOCKET) as ws:
         assert ws.receive_json() == {"error": "Your role does not allow consoles."}
     assert not demo.opened

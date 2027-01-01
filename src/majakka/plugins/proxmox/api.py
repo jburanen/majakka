@@ -12,7 +12,7 @@ from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
 from typing import Any
-from urllib.parse import quote, urlencode
+from urllib.parse import quote, urlencode, urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
@@ -275,6 +275,43 @@ class NodeState(BaseModel):
     backups: dict[int, int] | None = None
 
 
+class HostSettings(BaseModel):
+    """What administrators set for each host, in its Host details. Kept in the plugin's store."""
+
+    native: bool = False  # consoles are in Proxmox VE, with the user's own account there
+    realm: str = ""  # the one of Proxmox VE with OpenID Connect that they sign in with
+    web: str = ""  # the address of its web interface for browsers. Empty: that of the API
+
+
+def web_address(text: str) -> str:
+    """The origin of a web address, as browsers write it: the identity provider compares it with
+    the one that it knows. Raises ValueError with a message for the user."""
+    try:
+        parts = urlsplit(text.strip())
+        port = parts.port
+    except ValueError:
+        parts, port = urlsplit(""), None
+    name = (parts.hostname or "").lower()
+    if (
+        parts.scheme != "https"
+        or not re.fullmatch(r"[a-z0-9._-]+|[0-9a-f:.]+", name)
+        or parts.username is not None
+        or parts.path not in ("", "/")
+        or parts.query
+        or parts.fragment
+    ):
+        raise ValueError("Enter an address such as https://pve.example.lan:8006.")
+    where = f"[{name}]" if ":" in name else name
+    return f"https://{where}" + (f":{port}" if port and port != 443 else "")
+
+
+def console_address(web: str, node: str, g: Guest) -> str:
+    """Of a guest's console in the web interface: noVNC, or xterm.js for a container."""
+    kind = {"console": "kvm", "novnc": 1} if g.kind == "qemu" else {"console": "lxc", "xtermjs": 1}
+    about = {**kind, "vmid": g.vmid, "vmname": g.name, "node": node, "resize": "scale"}
+    return f"{web}/?{urlencode(about)}"
+
+
 class _Socket(Console):
     """A console over a WebSocket of the API."""
 
@@ -349,6 +386,17 @@ class Api:
 
     async def get(self, path: str) -> Any:
         return await self._call("GET", path)
+
+    async def openid_realms(self) -> list[str]:
+        """The realms with which users sign in over OpenID Connect."""
+        found = await self.get("/access/domains")
+        return [str(r["realm"]) for r in found if r.get("type") == "openid"]
+
+    async def sign_in_address(self, realm: str, web: str) -> str:
+        """Where a user signs in with OpenID Connect. The identity provider sends them back to
+        ``web``, and the page there completes it. Only this host can: it keeps what it began."""
+        data = {"realm": realm, "redirect-url": web}
+        return str(await self._call("POST", "/access/openid/auth-url", data=data))
 
     async def _node(self) -> str:
         """The name of the host itself, which can be in a cluster with others."""

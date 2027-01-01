@@ -317,7 +317,20 @@
     const link = e.target.closest("a[data-window]");
     if (!link || e.ctrlKey || e.metaKey || e.shiftKey || e.button !== 0) return;
     e.preventDefault();
-    window.open(link.href, "_blank", "popup,width=1100,height=820,noopener");
+    // A console of Majakka may have to sign in somewhere first, and its window says so: see below.
+    const own = link.origin === location.origin && link.pathname.startsWith("/consoles/");
+    const opened = window.open(link.href, "_blank", `${WINDOW}${own ? "" : ",noopener"}`);
+    if (opened) consoles.add(opened);
+  });
+  const WINDOW = "popup,width=1100,height=820";
+  const consoles = new WeakSet();
+  // From native-console.js, when its window goes on to a sign-in. Nobody can see from here when that is done, so ask.
+  window.addEventListener("message", async (e) => {
+    if (e.origin !== location.origin || !consoles.has(e.source) || e.data?.console !== "sign-in") return;
+    const { name, where, open } = e.data;
+    const text = `Sign in to ${where} in the window that opened. Once you are signed in there, you can close it, and open the console of ${name}.`;
+    // In a window of its own: the other one let go of this page, which then may not change it either.
+    if (await window.majakka.ask(text, [], [], { ok: "Open the console" })) window.open(open, "_blank", `${WINDOW},noopener`);
   });
 
   // ---------------------------------------------------------------- charts

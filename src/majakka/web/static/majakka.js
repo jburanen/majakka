@@ -563,8 +563,9 @@
   };
   // A question with checkboxes below it, each { name, label, help, checked }, and what else is
   // between them. ``danger``: a red button to go on. ``choices``: one of them has to be chosen, each { value, label, hint }.
+  // ``ok``: the text of the button to go on.
   // Returns whether each checkbox is checked, by name, and the value of the choice as "chosen", or null if the user does not go on.
-  const ask = (question, options = [], between = [], { danger = false, choices = [] } = {}) =>
+  const ask = (question, options = [], between = [], { danger = false, choices = [], ok = "OK" } = {}) =>
     new Promise((answer) => {
       const dialog = html("dialog", "card ask");
       const text = html("p", "ask-text", question);
@@ -582,7 +583,7 @@
       });
       const form = html("form");
       form.method = "dialog";
-      const go = html("button", danger ? "danger" : "", "OK");
+      const go = html("button", danger ? "danger" : "", ok);
       go.value = "go";
       const cancel = html("button", "secondary", "Cancel");
       cancel.type = "button";

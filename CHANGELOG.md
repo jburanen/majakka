@@ -10,6 +10,16 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.5.8] - 2026-12-31
+
+### Added
+
+- **[modular:proxmox]** Consoles can open in Proxmox VE itself, in its own window and with the user's own account, signed in with
+  single sign-on (OpenID Connect). Proxmox VE then decides what they may do, and logs it under their name. An administrator
+  chooses that for each host, in the Host details. Majakka's own console is then off for that host.
+- **[core]** Plugin API 9.15: with `Plugin.native_console()` and `Plugin.console_sign_in()`, a console can be one that the web
+  interface of the host shows, after a sign-in there.
+
 ## [0.5.7] - 2026-12-31
 
 ### Added

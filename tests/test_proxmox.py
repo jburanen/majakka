@@ -93,6 +93,7 @@ class Pve:
         self.snapshots: dict[int, list[str]] = {101: ["mine", "majakka-manual-20200101-000000"]}
         self.no_snapshots: set[int] = set()
         self.jobs: list[dict[str, Any]] | None = None  # backup jobs, each with its "guests"
+        self.realms = {"pam": "pam", "pve": "pve"}  # name -> type
         self.form: dict[str, str] = {}  # what the last request sent
         self.images = [
             {"volid": "local:iso/debian-13.iso", "size": 700 * 1024**2, "format": "iso"},
@@ -225,6 +226,10 @@ class Pve:
             fixed[f"{node}/network"] = [i for i in networks if i["type"] != "bridge"]
         if method == "GET" and path in fixed:
             return 200, "OK", fixed[path]
+        if path == "/api2/json/access/domains":
+            return 200, "OK", [{"realm": r, "type": t} for r, t in self.realms.items()]
+        if method == "POST" and path == "/api2/json/access/openid/auth-url":
+            return 200, "OK", f"https://idp.example.lan/?{urllib.parse.urlencode(self.form)}"
         if path == "/api2/json/cluster/backup" and self.jobs is not None:
             return 200, "OK", [{k: v for k, v in j.items() if k != "guests"} for j in self.jobs]
         if m := re.fullmatch(r"/api2/json/cluster/backup/([^/]+)/included_volumes", path):
@@ -729,6 +734,72 @@ def test_changing_the_start_at_boot(client: TestClient, pve: Pve) -> None:
     assert _job(c, save("102", on="false", order="", up="", down=""))["ok"]
     refused = _job(c, save("102", on="false", order="5", up="", down=""))
     assert not refused["ok"] and "Create a new API token" in refused["message"]
+
+
+def test_consoles_in_proxmox(client: TestClient, pve: Pve) -> None:
+    c = client
+    _add(c, pve)
+    assert _run(c, "list").ok
+    usual = f"https://127.0.0.1:{pve.port}"
+
+    def save(**params: str) -> dict[str, Any]:
+        about = {"host": "pve1", **params}
+        data = {"csrf": csrf_from(c, "/hosts"), "params": json.dumps(about)}
+        r = c.post("/drawers/proxmox/host/actions/host_settings", data=data)
+        return r.json()  # type: ignore[no-any-return]
+
+    def go(where: str, guest: str) -> str:
+        address = f"/consoles/proxmox{where}?host=pve1&guest={guest}"
+        r = c.get(address, follow_redirects=False)
+        assert r.status_code == 303, r.text
+        return r.headers["location"]
+
+    page = "/consoles/proxmox?host=pve1&guest=101"
+    assert "data-socket" in c.get(page).text  # the usual choice
+    assert "no realm" in save(consoles="native")["errors"]["realm"]
+    pve.realms["sso"] = "openid"
+    assert "sso" in save(consoles="native", realm="pam")["errors"]["realm"]
+    assert "web" in save(consoles="native", web="http://pve.example.lan")["errors"]
+    assert save(consoles="native")["ok"]  # there is only one realm
+    drawer = drawer_get(c, "/hosts/pve1/details?plugin=proxmox").text
+    assert 'value="sso"' in drawer and usual in drawer
+
+    assert 'data-then="sign-in"' in c.get(page).text
+    sent = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(go("/sign-in", "101")).query))
+    assert sent == {"realm": "sso", "redirect-url": usual}
+    address = urllib.parse.urlsplit(go("/open", "101"))
+    assert f"{address.scheme}://{address.netloc}" == usual
+    about = dict(urllib.parse.parse_qsl(address.query))
+    expected = {"console": "kvm", "novnc": "1", "vmid": "101", "vmname": "web<b>", "node": "pve-a"}
+    assert about == {**expected, "resize": "scale"}
+
+    assert save(consoles="native", realm="sso", web="https://PVE.example.lan:443/")["ok"]
+    assert go("/open", "103").startswith("https://pve.example.lan/?console=lxc&xtermjs=1&vmid=103")
+    assert "no such virtual machine" in c.get(page.replace("101", "900")).text  # a template
+    assert save(consoles="majakka")["ok"]
+    assert "data-socket" in c.get(page).text
+
+
+def test_only_administrators_choose_where_consoles_open(
+    operator_client: TestClient, pve: Pve
+) -> None:
+    c = operator_client
+    data = {"csrf": csrf_from(c, "/hosts"), "params": json.dumps({"host": "pve1"})}
+    r = c.post("/drawers/proxmox/host/actions/host_settings", data=data)
+    assert r.status_code == 403
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["", "pve.example.lan", "https://", "https://a@b", "https://a/b", "https://a?b", "https://a:x"],
+)
+def test_wrong_addresses_of_the_web_interface(text: str) -> None:
+    with pytest.raises(ValueError, match="such as https"):
+        api.web_address(text)
+
+
+def test_addresses_of_the_web_interface() -> None:
+    assert api.web_address(" https://[2001:DB8::1]:8006/ ") == "https://[2001:db8::1]:8006"
 
 
 def test_changing_the_iso_image(client: TestClient, pve: Pve) -> None:

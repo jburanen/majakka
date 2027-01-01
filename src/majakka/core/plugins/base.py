@@ -21,7 +21,7 @@ from majakka.core.plugins.actions import ActionSpec, ListSpec, Suggestion
 from majakka.core.plugins.cache import MemoryCache, PluginCache, PluginStore
 from majakka.core.plugins.capabilities import Capability
 from majakka.core.plugins.certificates import CertificateSource
-from majakka.core.plugins.console import Console
+from majakka.core.plugins.console import Console, NativeConsole
 from majakka.core.plugins.data import DataPoint, Enricher, _no_data
 from majakka.core.plugins.drawers import DrawerContent, DrawerSpec
 from majakka.core.plugins.fields import FieldType, InputField, check_fields
@@ -63,7 +63,7 @@ if TYPE_CHECKING:
 # Bump the major number on any breaking change to the plugin-facing API
 # (this package except manager.py, core/models.py, and PluginContext),
 # and the minor number when something is added.
-PLUGIN_API_VERSION = "9.14"
+PLUGIN_API_VERSION = "9.15"
 _WEB = r"^https?://[^\s/]+(/\S*)?$"
 
 
@@ -545,6 +545,18 @@ class Plugin:
         administrator, and that the plugin uses the host ``view["host"]``. The rest comes from the
         browser: check it. Raise ValueError with a message for the user if it cannot be opened.
         Since plugin API 9.14."""
+        raise NotImplementedError
+
+    async def native_console(self, view: dict[str, str]) -> NativeConsole | None:
+        """If the web interface of the host itself is to show this console, to the account that the
+        user has there: where. None: open_console() does it, and otherwise core never calls that.
+        ``view`` is as for open_console(), and so is ValueError. Since plugin API 9.15."""
+        return None
+
+    async def console_sign_in(self, view: dict[str, str]) -> str:
+        """For a NativeConsole with ``sign_in_lasts``: the address where the user signs in to the
+        web interface, such as that of an identity provider, which sends them back there. Called
+        each time that someone goes there. Since plugin API 9.15."""
         raise NotImplementedError
 
     async def run_action(

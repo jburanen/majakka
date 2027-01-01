@@ -22,7 +22,7 @@ from majakka.core.plugins.capabilities import (
     UpdateBackups,
 )
 from majakka.core.plugins.certificates import CertificateSource, pem
-from majakka.core.plugins.console import Console, console_href
+from majakka.core.plugins.console import Console, NativeConsole, console_href
 from majakka.core.plugins.data import DATA_POINTS, DataPoint
 from majakka.core.plugins.drawers import (
     DrawerContent,
@@ -140,6 +140,7 @@ __all__ = [
     "LinkedItem",
     "Links",
     "ListSpec",
+    "NativeConsole",
     "Node",
     "NodeLine",
     "Notifier",
