@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterator
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -93,7 +93,8 @@ EXCEPTION_ACTIONS = {
 # The part before the dot. Plugins cannot use these as their short name.
 CORE_AREAS = frozenset(a.split(".")[0] for a in (*AUDIT_ACTIONS, *ACTIVITY_ACTIONS))
 
-_actor: ContextVar[str] = ContextVar("log_actor", default="system")
+SYSTEM = "system"  # the actor of what no user asked for
+_actor: ContextVar[str] = ContextVar("log_actor", default=SYSTEM)
 _client: ContextVar[str | None] = ContextVar("log_client", default=None)
 
 
@@ -104,6 +105,16 @@ def begin_request(client: str | None) -> None:
 
 def set_actor(username: str) -> None:
     _actor.set(username)
+
+
+@contextlib.contextmanager
+def acting_as(username: str) -> Iterator[None]:
+    """Background tasks that are started in it keep the name."""
+    token = _actor.set(username)
+    try:
+        yield
+    finally:
+        _actor.reset(token)
 
 
 def current_actor() -> str:

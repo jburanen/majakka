@@ -15,7 +15,7 @@ import contextlib
 import uuid
 from collections import Counter
 from collections.abc import Awaitable, Callable, Coroutine, Iterable, Iterator, Mapping, Sequence
-from contextvars import ContextVar
+from contextvars import ContextVar, copy_context
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -30,7 +30,7 @@ from majakka.core.events import EventBus
 from majakka.core.host_use import HostUse
 from majakka.core.impact import ImpactService, Known
 from majakka.core.inventory import InventoryService
-from majakka.core.logbook import ActivityLog, current_actor
+from majakka.core.logbook import ActivityLog, current_actor, set_actor
 from majakka.core.maintenance import Maintenance
 from majakka.core.models import Event, Host, PatchOptions
 from majakka.core.os_types import check
@@ -209,7 +209,7 @@ class JobEngine:
         await self._activity.record(
             "job.start", subject=kind, job=job_id, actor=actor, detail={"hosts": host_ids, **params}
         )
-        self._start(self._run(job_id, kind, host_ids, params))
+        self._start(self._run(job_id, kind, host_ids, params), actor)
         return job_id
 
     async def run_workflow(
@@ -250,7 +250,7 @@ class JobEngine:
         )
         chain = workflow_chain.set((*workflow_chain.get(), workflow.id))
         try:
-            self._start(self._run_workflow(job_id, workflow, scope))
+            self._start(self._run_workflow(job_id, workflow, scope), actor)
         finally:
             workflow_chain.reset(chain)
         return job_id
@@ -321,7 +321,7 @@ class JobEngine:
             actor=actor,
             detail={"hosts": host_ids, **checked.settings},
         )
-        self._start(self._run_steps(job_id, PLUGIN_RUN, [step]))
+        self._start(self._run_steps(job_id, PLUGIN_RUN, [step]), actor)
         return job_id
 
     def is_working(self, plugin_id: str) -> bool:
@@ -388,9 +388,11 @@ class JobEngine:
         """How many jobs are queued or running now."""
         return len(self._tasks)
 
-    def _start(self, run: Coroutine[Any, Any, None]) -> None:
-        # The task inherits the log context: its entries name the same user.
-        task = asyncio.create_task(run)
+    def _start(self, run: Coroutine[Any, Any, None], actor: str) -> None:
+        # The log entries of the job, and its plugins, name the user that the job itself does.
+        context = copy_context()
+        context.run(set_actor, actor)
+        task = asyncio.create_task(run, context=context)
         self._tasks.add(task)
         task.add_done_callback(self._ended)
         self.on_busy_change()
