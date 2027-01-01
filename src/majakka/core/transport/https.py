@@ -45,6 +45,8 @@ class ApiResponse:
     text: str
     # The headers of the answer, by their names in lower case, such as "content-type".
     headers: Mapping[str, str] = field(default_factory=dict)
+    # The same answer as bytes, for a file (since plugin API 9.17). It may be a secret.
+    content: bytes = field(default=b"", repr=False)
 
     @property
     def ok(self) -> bool:
@@ -156,9 +158,9 @@ class HttpsApi:
         timeout: float = TIMEOUT,
     ) -> ApiResponse:
         """``data`` is sent as a form; ``json`` is sent as JSON; ``files``, as
-        name -> (file name, content), is sent as a form with uploads. Raises CertificateError, or
-        ConnectionError if there is no answer. An answer with an error status is returned like
-        any other."""
+        name -> (file name, content), as a form with uploads (since plugin API 9.17). Raises
+        CertificateError, or ConnectionError if there is no answer. An answer with an error status
+        is returned like any other."""
         if not path.startswith("/"):
             raise ValueError("the path must start with /")
         try:
@@ -179,7 +181,7 @@ class HttpsApi:
                 raise CertificateError(problem) from exc
             raise ConnectionError(f"Cannot connect to {self._where}: {str(exc)[:300]}") from exc
         headers = {k.lower(): v for k, v in r.headers.items()}
-        return ApiResponse(r.status_code, r.reason_phrase, r.text, headers)
+        return ApiResponse(r.status_code, r.reason_phrase, r.text, headers, r.content)
 
     @asynccontextmanager
     async def open_socket(self, path: str, *, compress: bool = True) -> AsyncIterator[ApiSocket]:

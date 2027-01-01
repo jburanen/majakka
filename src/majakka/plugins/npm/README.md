@@ -1,53 +1,72 @@
 # Nginx Proxy Manager
 
-Shows the proxy hosts and SSL certificates of [Nginx Proxy Manager](https://nginxproxymanager.com/),
-and enables or disables proxy hosts. It uses the NPM REST API.
+Shows and manages the proxy hosts, certificates and access lists of
+[Nginx Proxy Manager](https://nginxproxymanager.com/), so that its own pages are rarely needed. It uses the REST API of
+Nginx Proxy Manager.
 
 ## What you need
 
-- Nginx Proxy Manager 2.x.
-- The admin interface must be reachable from Majakka **over HTTPS** on the configured port
-  (default 81). Set up a reverse proxy or a valid TLS certificate for the admin interface if
-  it is not already HTTPS.
+- Nginx Proxy Manager 2.x. The plugin is written for the API of 2.17. Logs need a version whose API has them: with an older
+  one, the page of the log says so.
+- Its admin interface must be reachable from Majakka **over HTTPS**, on the configured port (default 81), with a certificate
+  that the system trusts. If it has none, put a proxy host with a certificate in front of it. If the certificate is
+  self-signed, add its CA to the trust store of the Majakka host.
 - A host in Majakka with the OS type **Nginx Proxy Manager**, which this plugin adds.
-- The admin email address and password.
-
-## How it connects
-
-Majakka signs in with the email and password every time the token expires (usually once a day).
-The token is only kept in memory, so it also signs in after a restart of Majakka. The password is stored encrypted in the host vault.
-
-The admin interface of Nginx Proxy Manager is typically on port 81. Because Majakka
-communicates with it over HTTPS, the certificate must be trusted by the system. If NPM uses a
-self-signed certificate, add its CA to the system trust store of the Majakka host, or put NPM
-itself behind a Let's Encrypt proxy.
+- The email address and password of an account there that may manage proxy hosts, certificates and access lists. It must not
+  need a second factor.
 
 ## The page
 
-| Panel | What it does |
-|---|---|
-| Nginx Proxy Manager | Total proxy hosts, how many are enabled, and SSL certificate status (expired or expiring within 30 days). One status line per host that could not be read |
-| Proxy hosts | All proxy hosts across the chosen NPM instances: status dot (green = enabled, grey = disabled), domain name(s), forward target, SSL certificate, and which Majakka host it belongs to. Select rows to enable or disable them. The pick **All disabled** selects all disabled proxy hosts at once |
+Each panel has a refresh button beside its title, which reads everything again. Majakka also does that every 15 minutes.
 
-**Refresh**, next to the title of the page, reads all Nginx Proxy Manager hosts again. It stays in view when you
-scroll. Only read-write users see it. The panels follow by themselves. Majakka also reads the hosts every 15 minutes; change that on the
-settings page of the plugin.
+| Panel | What it shows |
+|---|---|
+| Three rings | Proxy hosts by status, proxy hosts by SSL, and certificates by status. Click a part of a ring to see only those |
+| Proxy hosts | Source, destination, SSL, access and status |
+| Certificates | Name, provider, expiry and status |
+| Access lists | Name, authorization, access, satisfy, and how many proxy hosts use it |
+
+The ⋮ at the end of a row opens a drawer with everything that can be done with it:
+
+- **Proxy host**: edit all of its settings, with custom locations and the nginx configuration. See its log, enable, disable
+  or delete it.
+- **Certificate**: renew, download or delete it. Nginx Proxy Manager only gives out certificates from Let's Encrypt, so
+  others have no download.
+- **Access list**: edit or delete it. Saved passwords are never shown. Leave one as it is to keep it.
+
+New proxy hosts, certificates and access lists are added with the buttons of the panels. A certificate comes from Let's
+Encrypt, with the HTTP or the DNS challenge, or from PEM files that you upload. Several rows can be selected to enable,
+disable or delete them together.
+
+Majakka only sends what you changed. If someone else changed the same thing meanwhile, it says so and saves nothing.
+
+Not here yet: redirection hosts, streams, 404 hosts, and the users, audit log and settings of Nginx Proxy Manager.
 
 ## Actions
 
-They run as jobs. All can be used as steps in workflows, where the fields suggest the proxy hosts.
+| Action | What it does | In workflows |
+|---|---|---|
+| `npm.check` | Read proxy hosts, certificates and access lists | yes |
+| `npm.add` | Add a proxy host: its domains, where it forwards to, a certificate and an access list | yes |
+| `npm.enable`, `npm.disable` | Enable or disable proxy hosts, by their IDs | yes |
+| `npm.renew` | Renew certificates from Let's Encrypt, by their IDs | yes |
+| `npm.save_host`, `npm.delete` | Save or delete proxy hosts | no |
+| `npm.logs` | Show the log of a proxy host | no |
+| `npm.request_cert`, `npm.upload_cert` | Get a certificate from Let's Encrypt, or upload one | no |
+| `npm.download`, `npm.delete_cert` | Download or delete a certificate | no |
+| `npm.save_access`, `npm.delete_access` | Save or delete access lists | no |
 
-| Action | What it does |
-|---|---|
-| `npm.check` | Read all proxy hosts and SSL certificates and update the cache |
-| `npm.enable` | Enable the proxy hosts with the given IDs (comma-separated) |
-| `npm.disable` | Disable the proxy hosts with the given IDs (comma-separated) |
-| `npm.add` | Add a proxy host: its domains, where it forwards to, a certificate and an access list. For workflows |
-
-`npm.add` uses certificates and access lists that Nginx Proxy Manager already has, by their names. The certificate `auto` is one
-that is valid for all of the domains. It does not get new ones from Let's Encrypt. If nginx refuses the new proxy host, the step
-fails, but Nginx Proxy Manager keeps the proxy host: correct or delete it there.
+`npm.add` uses certificates and access lists that Nginx Proxy Manager already has, by their names. The certificate `auto` is
+one that is valid for all of the domains. If nginx refuses the new proxy host, the step fails, but Nginx Proxy Manager keeps
+the proxy host: correct or delete it on the page.
 
 ## What it keeps
 
-The last read state (proxy hosts and certificates) is in the plugin's cache. The admin password is in the host vault, and is deleted with the host.
+- In its cache: what the panels show. Not the nginx configuration of a proxy host, nor the names or passwords in an access
+  list: those are read when a drawer opens.
+- Only in memory: the token of the API, and the credentials for a DNS provider until the certificate was requested. Nginx
+  Proxy Manager itself keeps those credentials, to renew the certificate.
+- The password of the account is in the encrypted vault, and is deleted with the host.
+
+A downloaded certificate comes with its private key. Only operators can make the link, which works once, within a minute.
+An uploaded key goes to Nginx Proxy Manager and is not kept.

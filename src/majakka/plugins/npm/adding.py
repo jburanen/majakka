@@ -10,14 +10,12 @@ from urllib.parse import urlsplit
 
 from majakka.core.plugins import FieldType, InputField, Suggest
 
+from .editing import domains
 from .state import Certificate, HostState
 
 AUTO = "auto"  # a certificate that is there for all of the domains
-_LABEL = r"[a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?"
-_DOMAIN = re.compile(rf"(\*\.)?{_LABEL}(\.{_LABEL})*", re.ASCII)
 _SERVER = re.compile(r"[a-z0-9_]([a-z0-9_.-]{0,252})", re.ASCII)
 _IPV6 = re.compile(r"[0-9a-f:.]+", re.ASCII)
-MAX_DOMAINS = 100
 
 FIELDS = [
     InputField(
@@ -78,14 +76,7 @@ class Site:
 
 def check(inputs: dict[str, Any]) -> Site:
     """Raises ValueError with a message for the user."""
-    found = [d for d in re.split(r"[\s,;]+", str(inputs.get("domains") or "").lower()) if d]
-    if not found:
-        raise ValueError("Enter at least one domain.")
-    if len(found) > MAX_DOMAINS:
-        raise ValueError(f"At most {MAX_DOMAINS} domains.")
-    for d in found:
-        if len(d) > 253 or not _DOMAIN.fullmatch(d):
-            raise ValueError(f"{d[:80]!r} is not a domain, such as www.example.com.")
+    found = domains(str(inputs.get("domains") or ""))
     text = str(inputs.get("upstream") or "").strip()
     try:
         at = urlsplit(text if "://" in text else f"http://{text}")
@@ -98,7 +89,7 @@ def check(inputs: dict[str, Any]) -> Site:
     if at.path not in ("", "/") or at.query or at.fragment:
         raise ValueError("Forward to: an address without a path.")
     return Site(
-        domains=list(dict.fromkeys(found)),
+        domains=found,
         scheme=at.scheme,
         host=host,
         port=port or (443 if at.scheme == "https" else 80),
@@ -175,12 +166,3 @@ def new_host(
         "locations": [],
         "meta": {},
     }
-
-
-def nginx_problem(made: dict[str, Any]) -> str:
-    """What nginx said about the new one, if it refused it: Nginx Proxy Manager keeps it anyway."""
-    meta = made.get("meta")
-    if not isinstance(meta, dict) or meta.get("nginx_online") is not False:
-        return ""
-    said = " ".join(str(meta.get("nginx_err") or "").split())
-    return said[:300] or "it did not say why."

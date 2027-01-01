@@ -74,6 +74,23 @@ class InputField(BaseModel):
     # as label -> value: {"1m": 60, "1h": 3600}.
     presets: dict[str, str | int] = Field(default_factory=dict)
     narrow: bool = False  # SELECT: only as wide as its choices need
+    # SELECT, only in Table.filters and Form: its choices as buttons side by side, of which one is
+    # pressed at a time, in place of a menu (since plugin API 7.21, in a Form since 8.14).
+    buttons: bool = False
+    # TEXT: more than 1 for a box of this many lines, which keeps line breaks, as for a
+    # certificate (since plugin API 7.25).
+    lines: int = Field(default=1, ge=1, le=20)
+    # Only for PluginManifest.settings, TEXT with lines: a certificate that the server shows can
+    # be fetched into it. Needs Plugin.certificate_source() (since plugin API 8.1).
+    fetch_certificate: bool = False
+    # TEXT, in the forms of panels: a schedule in crontab format. When the user leaves the field,
+    # it is shown in words below it (since plugin API 8.10). Check it with check_cron() yourself.
+    cron: bool = False
+    # Only for the inputs of actions, TEXT and NUMBER: what a step of a workflow suggests while the
+    # user types (since plugin API 9.7). ``several``: TEXT with values separated by commas, each of
+    # which gets suggestions.
+    suggest: Suggest | None = None
+    several: bool = False
 
     @property
     def is_secret(self) -> bool:
@@ -99,17 +116,38 @@ class InputField(BaseModel):
                     or (self.max is not None and value > self.max)
                 ):
                     raise ValueError(f"{self.name}: {value!r} is a preset that is not allowed")
+        if self.lines > 1 and self.type is not FieldType.TEXT:
+            raise ValueError(f"{self.name}: lines are for a text field")
+        if self.cron and self.type is not FieldType.TEXT:
+            raise ValueError(f"{self.name}: a schedule is a text field")
+        if self.suggest and self.type not in (FieldType.TEXT, FieldType.NUMBER):
+            raise ValueError(f"{self.name}: suggestions are for a text or number field")
+        if self.several and self.type is not FieldType.TEXT:
+            raise ValueError(f"{self.name}: only a text field can have several values")
+        if self.fetch_certificate and self.lines == 1:
+            raise ValueError(f"{self.name}: a certificate needs lines")
+        if self.type is FieldType.HOST and self.default is not None:
+            raise ValueError(f"{self.name}: a host cannot have a default")
+        if self.type is FieldType.FILES and self.default is not None:
+            raise ValueError(f"{self.name}: files cannot have a default")
         if self.is_secret and self.default is not None:
             raise ValueError(f"{self.name}: a secret cannot have a default")
         return self
 
 
-def check_fields(fields: Iterable[InputField]) -> None:
-    """Names are unique, and ``when`` refers to a choice of an earlier field."""
+def check_fields(
+    fields: Iterable[InputField], *, settings: bool = False, files: bool = False
+) -> None:
+    """Names are unique, and ``when`` refers to a choice of an earlier field. ``settings``: they
+    are those of a plugin. ``files``: they are those of a form in a panel, or of a drawer."""
     seen: dict[str, InputField] = {}
     for f in fields:
         if f.name in seen:
             raise ValueError(f"field {f.name} is declared twice")
+        if f.type is FieldType.HOST and not settings:
+            raise ValueError(f"{f.name}: only the settings of a plugin can ask for a host")
+        if f.type is FieldType.FILES and not files:
+            raise ValueError(f"{f.name}: only a form in a panel, or a drawer, can ask for files")
         for name, value in f.when.items():
             if name not in seen or value not in seen[name].choices:
                 raise ValueError(f"{f.name}: 'when' needs a choice of an earlier select field")

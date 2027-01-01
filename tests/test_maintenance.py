@@ -236,7 +236,7 @@ def test_which_actions_only_read(client: TestClient) -> None:
         "namecheap": {"read_records", "check_record", "compare_records"},
         "nginx": {"check_dns", "list"},
         "nginx_ui": {"list"},
-        "npm": {"check"},
+        "npm": {"check", "logs", "download"},
         "oxidized": {"list"},
         "proxmox": {"list"},
         "restic": {"list"},

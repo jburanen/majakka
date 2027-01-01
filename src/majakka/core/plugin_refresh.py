@@ -124,16 +124,23 @@ class PluginRefresh:
             if plugin_id in self._host_use.plugins_for(host):
                 await self._start(plugin_id, [host])
 
-    async def now(self, plugin_id: str) -> str:
-        """A user pressed Refresh on a page of the plugin: read all of its hosts, and return the id
-        of the job. Raises ValueError with a message for the user."""
-        manifest = self.users()[plugin_id]
-        assert manifest.refresh is not None
-        hosts = self._host_use.hosts_for(plugin_id)
-        ready = [h for h in hosts if not self._inventory.needs_credentials(h)]
-        if not ready:
-            raise ValueError(f"{manifest.long_name} has no hosts that it can read yet.")
-        return await self._jobs.start_action(plugin_id, manifest.refresh.action, ready)
+    async def after_change(
+        self, hosts: Iterable[Host], plugins: Collection[str], trigger: str
+    ) -> None:
+        """A job, named in ``trigger``, may have changed these hosts, and what these plugins look
+        after. Each plugin reads its own, also one with its own schedule."""
+        hosts = list(hosts)
+        on_them = await self._residents({h.id for h in hosts}) if hosts else set()
+        for plugin_id, manifest in self.users().items():
+            if not manifest.uses_hosts:
+                its = []
+            elif plugin_id in plugins:
+                its = self._host_use.hosts_for(plugin_id)
+            else:
+                its = [h for h in hosts if plugin_id in self._host_use.plugins_for(h)]
+            alone = not manifest.uses_hosts and (plugin_id in plugins or plugin_id in on_them)
+            if its or alone:
+                await self._start(plugin_id, its, trigger)
 
     async def due(self, since: datetime, until: datetime) -> None:
         """Start those whose own schedule has a run after ``since``, up to ``until``."""

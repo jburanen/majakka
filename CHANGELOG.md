@@ -10,7 +10,21 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
-<<<<<<< HEAD
+## [0.5.10] - 2027-01-01
+
+### Added
+
+- **[modular:npm]** Proxy hosts, certificates and access lists of Nginx Proxy Manager can be added, edited and deleted in Majakka.
+  The ⋮ in each row opens a drawer with all that can be done: see the log of a proxy host, enable or disable it, and renew or
+  download a certificate. Certificates come from Let's Encrypt, with the HTTP or the DNS challenge, or from uploaded files.
+- **[core]** Plugin API 9.17: `HttpsApi.request(files=...)` uploads files, and `ApiResponse.content` has an answer as bytes.
+
+### Changed
+
+- **[modular:npm]** The page has three rings with a legend, and a panel each for proxy hosts, certificates and access lists. Every
+  panel has its refresh button beside its title.
+- **[modular:npm]** The token of the API is only in memory. Those that were in the cache are deleted.
+
 ## [0.5.9] - 2026-12-31
 
 ### Added
@@ -1130,16 +1144,6 @@ and live updates, move to v0.3, now named Core Enhancements.
   host (the file's `name:`, `COMPOSE_PROJECT_NAME` in `.env`, or its folder), not after its first service, so
   `docker compose up` and `down` in its folder reach its containers again. Restart creates the containers again
   under that name.
-=======
-## [0.1.89] - 2026-12-23
-
-- **[core]** Plugin API 7.21: `RefreshSpec.button`, a Refresh button next to the title of every page of a plugin, which
-  reads all of its hosts again and stays in view on scrolling.
-- **[modular:npm]** 0.1.1: Refresh is next to the title of the page, and no longer in the panels.
-- **[modular:npm]** Fixed: the token of Nginx Proxy Manager was kept in the database. It is now only in memory, and
-  saved ones are deleted at the next start.
-- **[modular:npm]** Fixed: hosts were never read by themselves. They are now, every 15 minutes unless you change it.
->>>>>>> 3fba130 (feat(core,npm): Refresh next to the page title, token only in memory (0.1.89))
 
 ## [0.1.88] - 2026-12-23
 

@@ -612,12 +612,7 @@ does the action (since plugin API 8.11): implement `can_refresh()` to return `Fa
 such as before an administrator entered the server. Keep what it
 finds in `self.ctx.cache`. Users can change the schedule on the settings page of the plugin,
 in either direction. Along with the host refresh, only hosts that Majakka could just sign in to
-are read: a plugin whose OS types have no service account, such as one for an API, needs a `schedule`.
-
-With `RefreshSpec(action="list", button=True)` (since plugin API 7.21), every page of the plugin has a **Refresh**
-button right after its title, which runs the action on all of its hosts. It stays in view on scrolling. Read-only users do not
-see it. It needs `sidebar=True`. Leave such buttons out of the panels then, and return
-`PanelContent(reload_seconds=2)` while the action runs, so that the panels follow.
+are read.
 
 Core also runs it after each job that may have changed one of your hosts, whichever plugin the job was of, and once a host
 that a job restarted is back. So say what your actions do: set `reads_only` or `simulates_with` on those that change nothing,
@@ -923,6 +918,9 @@ async with self.ctx.transports.open_api(host, port=8443, headers=headers) as api
     if r.ok:  # also r.status, r.reason, r.text and r.headers (names in lower case)
         status = r.json()
 ```
+
+- To upload files, use `files={"certificate": ("site.pem", data)}`, with the name of each field, and the name and bytes of its
+  file. If the answer is a file, its bytes are in `r.content`. Both since plugin API 9.17.
 
 - Without `certificate`, the host needs one that the system trusts. For a self-signed one, pass
   that certificate as PEM: only exactly that one is accepted. Get it in a way that can be trusted, such

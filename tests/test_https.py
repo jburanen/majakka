@@ -323,3 +323,22 @@ async def test_plain_http_reads_no_certificate_authorities(monkeypatch: pytest.M
     assert isinstance(plain, ssl.SSLContext) and plain.cert_store_stats()["x509_ca"] == 0
     for context in (plain, https):  # should it ever be used, it still checks
         assert context.verify_mode == ssl.CERT_REQUIRED and context.check_hostname
+
+
+async def test_sends_files_and_keeps_an_answer_as_bytes(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[httpx.Request] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, content=b"PK\x03\x04\xff")
+
+    class Client(httpx.AsyncClient):
+        def __init__(self, **kw: Any) -> None:
+            super().__init__(**kw, transport=httpx.MockTransport(answer))
+
+    monkeypatch.setattr(httpx, "AsyncClient", Client)
+    async with HttpsApi("192.0.2.5", 443) as api:
+        r = await api.request("POST", "/upload", files={"certificate": ("site.pem", b"data")})
+    assert r.content == b"PK\x03\x04\xff"
+    assert seen[0].headers["content-type"].startswith("multipart/form-data")
+    assert b'name="certificate"; filename="site.pem"' in seen[0].read()
