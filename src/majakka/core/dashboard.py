@@ -41,7 +41,7 @@ from majakka.core.logbook import ActivityLog, AuditLog
 from majakka.core.models import HealthStatus
 from majakka.core.os_types import check_value
 from majakka.core.plugins.actions import ActionSpec
-from majakka.core.plugins.drawers import DrawerContent, DrawerSpec
+from majakka.core.plugins.drawers import DrawerContent, DrawerSpec, Fields
 from majakka.core.plugins.fields import FieldType, InputField
 from majakka.core.plugins.manager import PluginManager
 from majakka.core.plugins.panels import (
@@ -54,7 +54,9 @@ from majakka.core.plugins.panels import (
     Cell,
     Chart,
     ChartColor,
+    Form,
     GridSize,
+    Group,
     PanelContent,
     PanelSpec,
     Series,
@@ -624,7 +626,17 @@ class DashboardService:
                 raise PanelError("PluginManifest.console_action is missing")
             if b.action and b.action not in panel.spec.actions:
                 raise PanelError(f"action {b.action!r} is not in PanelSpec.actions")
+        blocks = [x for b in content.blocks for x in (b.blocks if isinstance(b, Group) else [b])]
+        self._check_direct(
+            panel.source, [f for b in blocks if isinstance(b, Form) for f in b.fields]
+        )
         return content
+
+    def _check_direct(self, source: str, fields: list[InputField]) -> None:
+        loaded = self._plugins.plugins.get(source)
+        settings = loaded.instance.manifest.settings if loaded else []
+        if any(f.direct for f in fields) and not any(f.browser_address for f in settings):
+            raise PanelError("a direct upload needs a setting with browser_address")
 
     # ------------------------------------------------------------------ drawers
     def _has_consoles(self, source: str) -> bool:
@@ -681,6 +693,8 @@ class DashboardService:
         for b in content.buttons():
             if b.action not in drawer.spec.actions:
                 raise PanelError(f"action {b.action!r} is not in DrawerSpec.actions")
+        parts = [p for p in content.parts if isinstance(p, Fields)]
+        self._check_direct(drawer.source, [f for p in parts for f in p.fields])
         return content
 
     async def run_drawer(

@@ -266,7 +266,9 @@ shown again. To use a Docker secret instead, enter `secret:<name>` in the field
 - Every form has a CSRF token, and every page sends anti-framing headers. The API has no token:
   it refuses changes that a page of another site makes the browser send, also one on the same domain.
   If your proxy changes the `Host` header, save [Majakka's address](#majakkas-address).
-- A Content-Security-Policy only lets scripts from Majakka itself run.
+- A Content-Security-Policy only lets scripts from Majakka itself run, and pages only connect to Majakka and to jsDelivr. A plugin
+  can have an address that [large files](plugins.md#direct-uploads) go to: an administrator enters it in its settings, and pages may then connect to exactly
+  that origin, while the plugin is enabled and for users who can use it.
 - Requests can be 1 MB before sign-in and for the API, and 10 MB on pages after it. Only what takes
   uploads allows more.
 - The description of the API (`/docs`, `/openapi.json`) needs sign-in.

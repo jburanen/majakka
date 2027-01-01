@@ -1,0 +1,51 @@
+{
+  "id": "upload_example",
+  "short_name": "upload-example",
+  "long_name": "Upload example",
+  "icon": "<path d=\"M12 16V5M7 9l5-5 5 5M5 20h14\"/>",
+  "version": "0.1.0",
+  "description": "Sends large files from the browser straight to a server.",
+  "capabilities": [
+    "storage"
+  ],
+  "author": "Your name",
+  "homepage": "https://github.com/jburanen/majakka",
+  "source_url": "https://github.com/jburanen/majakka/tree/main/examples/direct-upload",
+  "settings": [
+    {
+      "name": "server",
+      "label": "Address for Majakka",
+      "help": "Where Majakka itself reaches the server, such as http://files:8090.",
+      "required": true
+    },
+    {
+      "name": "browser",
+      "label": "Address for browsers",
+      "help": "Where the browsers of users reach it. Pages of Majakka may send files there.",
+      "placeholder": "https://files.example.lan",
+      "browser_address": true
+    },
+    {
+      "name": "token",
+      "label": "API token",
+      "type": "secret"
+    }
+  ],
+  "panels": [
+    {
+      "id": "files",
+      "title": "Files",
+      "actions": [
+        "upload"
+      ]
+    }
+  ],
+  "actions": [
+    {
+      "short_name": "upload",
+      "name": "Upload files"
+    }
+  ],
+  "sidebar": true,
+  "api_version": "9.18"
+}

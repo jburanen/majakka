@@ -91,6 +91,15 @@ class InputField(BaseModel):
     # which gets suggestions.
     suggest: Suggest | None = None
     several: bool = False
+    # FILES: each file goes from the browser straight to the plugin's own server, and not through
+    # Majakka, for files of any size. Needs Plugin.upload_ticket(), and a setting with
+    # ``browser_address``. See uploads.py (since plugin API 9.18).
+    direct: bool = False
+    # Only for PluginManifest.settings, one TEXT field: the address at which browsers reach the
+    # plugin's server, such as "https://files.example.lan:8443", which is often another one than
+    # Majakka uses. Pages may then send files there. Only an administrator can change it, on the
+    # settings page: ctx.save_settings() cannot (since plugin API 9.18).
+    browser_address: bool = False
 
     @property
     def is_secret(self) -> bool:
@@ -132,6 +141,13 @@ class InputField(BaseModel):
             raise ValueError(f"{self.name}: files cannot have a default")
         if self.is_secret and self.default is not None:
             raise ValueError(f"{self.name}: a secret cannot have a default")
+        if self.direct and self.type is not FieldType.FILES:
+            raise ValueError(f"{self.name}: direct is for a field for files")
+        if self.browser_address:
+            if self.type is not FieldType.TEXT or self.lines > 1 or self.several:
+                raise ValueError(f"{self.name}: a browser address is a text field of one line")
+            if self.default is not None or self.presets:
+                raise ValueError(f"{self.name}: only an administrator can enter a browser address")
         return self
 
 
@@ -146,6 +162,8 @@ def check_fields(
             raise ValueError(f"field {f.name} is declared twice")
         if f.type is FieldType.HOST and not settings:
             raise ValueError(f"{f.name}: only the settings of a plugin can ask for a host")
+        if f.browser_address and not settings:
+            raise ValueError(f"{f.name}: only the settings of a plugin have a browser address")
         if f.type is FieldType.FILES and not files:
             raise ValueError(f"{f.name}: only a form in a panel, or a drawer, can ask for files")
         for name, value in f.when.items():

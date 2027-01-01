@@ -89,6 +89,7 @@ from majakka.core.plugins.panels import (
     utc_text,
 )
 from majakka.core.plugins.ping import PingReply
+from majakka.core.plugins.uploads import DirectUpload, UploadProblem, UploadTicket
 from majakka.core.schedule import check_cron, next_run
 from majakka.core.transport.https import CertificateError, SocketRefusedError
 
@@ -118,6 +119,7 @@ __all__ = [
     "DataPoint",
     "Diagram",
     "Diff",
+    "DirectUpload",
     "Divider",
     "DrawerContent",
     "DrawerGroup",
@@ -175,6 +177,8 @@ __all__ = [
     "Table",
     "Text",
     "UpdateBackups",
+    "UploadProblem",
+    "UploadTicket",
     "UploadedFile",
     "WidgetLink",
     "WidgetSpec",

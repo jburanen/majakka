@@ -22,6 +22,7 @@ from majakka.core.plugins import (
 )
 from majakka.core.runtime import Runtime
 from majakka.web.dashboard_routes import MAX_UPLOAD, uploaded
+from majakka.web.direct_uploads import end_upload, start_upload
 from majakka.web.drawers import fragment, over, wanted
 from majakka.web.request_checks import allow_body
 from majakka.web.security import Forbidden, require_page, verify_csrf
@@ -141,3 +142,19 @@ async def drawer_action(
         return JSONResponse({"ok": False, "message": result.message, "errors": result.errors})
     toast = result_toast(rt, principal, source, action, result)
     return JSONResponse({"ok": True, "toast": toast, "href": result.href})
+
+
+@router.post("/drawers/{source}/{drawer}/actions/{action}/uploads")
+async def drawer_upload_ticket(
+    request: Request, source: str, drawer: str, action: str, principal: Reader
+) -> Response:
+    found = _drawer(request, principal, source, drawer)
+    return await start_upload(request, principal, found, action)
+
+
+@router.post("/drawers/{source}/{drawer}/actions/{action}/uploads/{upload}")
+async def drawer_upload_ended(
+    request: Request, source: str, drawer: str, action: str, upload: str, principal: Reader
+) -> Response:
+    found = _drawer(request, principal, source, drawer)
+    return await end_upload(request, principal, found, action, upload)

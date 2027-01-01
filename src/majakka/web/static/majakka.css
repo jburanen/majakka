@@ -1274,6 +1274,12 @@ pre { background: var(--bg); padding: .5rem; border-radius: 6px; overflow-x: aut
 .upload-chosen { display: inline-flex; align-items: center; gap: .25rem; min-width: 0; }
 .upload-chosen[hidden] { display: none; }
 .upload-name { overflow-wrap: anywhere; }
+/* While the files go to the server of a plugin: only which ones, how far it is, and a button to cancel. */
+.upload[data-uploading] > :is(.button, .muted), .upload[data-uploading] .upload-chosen button { display: none; }
+.upload-progress { flex: 0 0 100%; display: flex; flex-wrap: wrap; align-items: center; gap: .25rem .5rem; }
+.upload-progress[hidden] { display: none; }
+.upload-progress progress { flex: 1 1 8rem; min-width: 0; height: .6rem; accent-color: var(--accent); }
+.upload-sent { flex: 0 0 100%; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .dropping { outline: 2px dashed var(--accent); outline-offset: 4px; border-radius: 6px; background: color-mix(in srgb, var(--accent) 12%, transparent); }
 /* The picture is the button that chooses a new one: the file field itself is hidden. */
 .avatar-choose { position: relative; display: block; border-radius: 50%; cursor: pointer; }

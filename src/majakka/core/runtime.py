@@ -15,6 +15,7 @@ from majakka.core.auth.service import AuthService
 from majakka.core.bootstrap import BootstrapService
 from majakka.core.dashboard import DashboardService
 from majakka.core.db import Database
+from majakka.core.direct_uploads import DirectUploads
 from majakka.core.doc_site import DocSite
 from majakka.core.domain_accounts import DomainAccounts
 from majakka.core.events import EventBus, PluginEvents
@@ -118,6 +119,7 @@ class Runtime:
     maintenance_watch: MaintenanceWatch
     plugin_import: PluginImport
     refresh_after: RefreshAfter
+    direct_uploads: DirectUploads
 
     def overall_status(self, host: Host, trusted: bool) -> HostStatus:
         """``trusted``: there is a trusted key for the host's address."""
@@ -421,6 +423,7 @@ class Runtime:
                 settings.data_dir / IMPORT_DIR, db, audit, plugins, switch, options, inventory, jobs
             ),
             refresh_after,
+            DirectUploads(plugins, options, activity),
         )
 
     async def start(self) -> None:

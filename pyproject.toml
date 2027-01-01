@@ -49,6 +49,7 @@ dev = [
     "pytest>=8.3",
     "pytest-asyncio>=0.24",
     "pytest-xdist>=3.6",  # tests in parallel: pytest -n 8
+    "playwright>=1.49",   # tests in a browser, with the Chrome or Edge that is installed
     "ruff==0.17.8",  # the same version as in .pre-commit-config.yaml
     "mypy>=1.13",
     "pre-commit>=4.0",

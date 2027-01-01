@@ -8,7 +8,7 @@ register beyond the plugin itself.
 - **What it is:** [Capabilities](#capabilities) · [README and source](#readme-and-source) · [The icon](#the-icon)
 - **Hosts:** [What a plugin gets: `self.ctx`](#what-a-plugin-gets-selfctx) · [Using hosts](#using-hosts) · [Patch providers](#patch-providers) · [Inventory sources](#inventory-sources) · [OS types](#os-types) · [HTTPS APIs](#https-apis) · [Host prerequisites (SSH-based providers)](#host-prerequisites-ssh-based-providers)
 - **Work and data:** [Actions](#actions) · [Jobs](#jobs) · [Cache](#cache) · [Store](#store) · [Ping](#ping) · [Events](#events) · [Notifications](#notifications)
-- **In the web UI:** [The settings page](#the-settings-page) · [A page in the sidebar](#a-page-in-the-sidebar) · [Dashboard panels](#dashboard-panels) · [Drawers](#drawers) · [Consoles](#consoles) · [Widgets](#widgets) · [Toasts](#toasts)
+- **In the web UI:** [The settings page](#the-settings-page) · [A page in the sidebar](#a-page-in-the-sidebar) · [Dashboard panels](#dashboard-panels) · [Drawers](#drawers) · [Direct uploads](#direct-uploads) · [Consoles](#consoles) · [Widgets](#widgets) · [Toasts](#toasts)
 - **Beyond the web UI:** [API routes of your own](#api-routes-of-your-own)
 - **Publishing:** [Installing](#installing) · [Importing](#importing)
 
@@ -1362,7 +1362,7 @@ async def panel_upload(self, panel_id, action, params, files):
 ```
 
 Majakka keeps no uploaded files: pass them on, such as with `stdin` to a command on a host. The
-[nginx plugin](../src/majakka/plugins/nginx/README.md) does this.
+[nginx plugin](../src/majakka/plugins/nginx/README.md) does this. For larger files, see [Direct uploads](#direct-uploads).
 
 **A title that says what is shown:** `PanelContent(title=f"Zones on {host.name}")` replaces `PanelSpec.title`, unless
 the user gave the panel a title of their own. `PanelContent(subtitle=...)` puts small grey text after the title, such
@@ -1507,7 +1507,8 @@ was sent. Otherwise it closes and the panels of the plugin load again, or the pa
 another drawer. `ask` and `job_id` work as for `panel_action()`.
 
 A `FILES` field works as in a form. If the user chose files, `drawer_upload(drawer_id, action, params, files)` is called in place
-of `drawer_action()`, and again with the same files after a question.
+of `drawer_action()`, and again with the same files after a question. For files of more than 210 MB, see
+[Direct uploads](#direct-uploads).
 
 #### Secrets in a drawer
 
@@ -1545,6 +1546,83 @@ Core signs in to the host and reboots it in a job, `host.reboot`, unless its mai
 administrators see the button. In a table, others see its `note` as a dot, and the link as plain text. For any other host, the
 drawer does not open. An action that restarts a host as part of its own work, such as after updates, still does that itself,
 with `restarts_with` and `ctx.may_reboot()`.
+
+## Direct uploads
+
+Since plugin API 9.18. Files that are too large for Majakka can go from the browser straight to a server that the plugin
+works with. Majakka only passes on a ticket: none of the file goes through it, so its limits do not count. Users see the
+usual control for files, with progress and a button to cancel, and a question if they leave the page meanwhile.
+
+```python
+# in the manifest:
+settings = [
+    InputField(name="server", label="Address for Majakka", required=True),
+    InputField(name="browser", label="Address for browsers", browser_address=True),
+    InputField(name="token", label="API token", type=FieldType.SECRET),
+]
+
+
+# in the plugin, in a Form of a panel or the Fields of a drawer:
+InputField(name="files", label="Files", type=FieldType.FILES, direct=True)
+
+
+async def upload_ticket(self, upload):  # DirectUpload, for each file
+    if not upload.name.endswith(".tgz"):  # place, action, params, name and size: check them
+        raise ValueError("Choose a .tgz file.")
+    made = await self.ask_server("POST", "/tickets", {"name": upload.name, "size": upload.size})
+    self.sent[upload.id] = made["id"]
+    return UploadTicket(
+        address=f"{self.ctx.settings()['browser']}/upload/{made['id']}",
+        ticket=f"Bearer {made['ticket']}",
+    )
+
+
+async def upload_done(self, upload):
+    found = await self.ask_server("GET", f"/files/{self.sent.pop(upload.id)}")
+    if not found["complete"]:
+        return ActionResult(ok=False, message=f"{upload.name} did not arrive.")
+    return ActionResult(message=f"Uploaded {upload.name}.")
+
+
+async def upload_failed(self, upload, problem):  # UploadProblem
+    await self.ask_server("DELETE", f"/files/{self.sent.pop(upload.id)}")
+```
+
+A complete plugin, with a small server to try it with, is in
+[examples/direct-upload](../examples/direct-upload/README.md).
+
+**The address for browsers.** Majakka often reaches a server by a name that browsers cannot open, so that is a setting of its
+own: one text field with `browser_address=True`. It takes an origin only, such as `https://files.example.lan:8443`, without
+a path and not as an IPv6 address. While the plugin is enabled, pages of Majakka may connect to exactly that origin, for users who can use the
+plugin. Only an administrator can set it, on the settings page or in the API: it has no default, and `ctx.save_settings()` refuses to change it.
+
+**The ticket.** `upload_ticket()` is called after core checked that the user may use the panel or drawer, which has the button
+that was pressed. Use a ticket that is for this one file, by its name and size, for one use, and that expires soon if
+the upload does not begin. `ticket` is the whole value of the `Authorization` header. The user can read it, so never use the API token of
+the plugin: core refuses a ticket with the value of a secret setting in it. It also refuses an address with another origin than
+the one in the settings. The ticket is never logged. Raise `ValueError` with a message for the user to refuse a file.
+
+**Afterwards**, `upload_done()` or `upload_failed()` is called with the same `DirectUpload`. Done only means that the browser says so: ask the server whether the
+file is there and complete. Its result is as for `panel_action()` or `drawer_action()`, but it cannot `ask` anything. If the
+user chose several files, they are sent one after the other, each with a ticket of its own, until one fails. Neither is called if the browser
+crashes, the user's session ends or Majakka restarts during the upload, so the server has to clean up by itself too.
+
+**What the server has to do:**
+
+- Take a `PUT` with the file as the body, `Content-Type: application/octet-stream`, a `Content-Length` and the ticket in `Authorization`. There are no
+  cookies. Any status from 200 to 299 means that it has the file.
+- Allow pages of Majakka to do that (CORS). Browsers first send `OPTIONS` without the ticket. Answer it with `Access-Control-Allow-Origin`
+  (the origin at which users open Majakka), `Access-Control-Allow-Methods: PUT` and
+  `Access-Control-Allow-Headers: Authorization, Content-Type`.
+- Send `Access-Control-Allow-Origin` with errors too. Majakka then tells the user what the status means, such as 413 or 507.
+  Without it, browsers say nothing about why it failed.
+- Have a certificate that browsers trust. If users open Majakka over HTTPS, browsers send nothing to an `http` address.
+- Do not redirect to another origin: the browser blocks that. A proxy in front of it has to allow bodies that large.
+
+Majakka tells users in plain words what went wrong, and gives the plugin the reason as `UploadProblem`: `CANCELLED`, `REFUSED`,
+`UNREACHABLE`, `CERTIFICATE`, `OUTDATED` (the address changed after the page was opened) or `UNREADABLE` (the file changed on the
+user's computer). Browsers do not tell a page why a connection failed. If yours cannot reach the server at all,
+Majakka looks at the certificate itself, so `CERTIFICATE` is its best guess.
 
 ## Consoles
 

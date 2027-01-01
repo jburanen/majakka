@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from urllib.parse import urlsplit
 
 from fastapi import HTTPException
@@ -16,20 +17,27 @@ SIGNED_IN = 10_000_000
 # tiles of maps from any https address that an administrator chose. Styles: many elements have
 # their size, depth or colour in a style attribute. No form-action: browsers also apply it to
 # redirects, such as the one to the https port after someone turns that on.
-CONTENT_POLICY = "; ".join(
+_POLICY = "; ".join(
     (
         "default-src 'self'",
         "script-src 'self'",
         "style-src 'self' 'unsafe-inline'",
         "img-src 'self' data: blob: https:",
-        "connect-src 'self' https://cdn.jsdelivr.net",
+        "connect-src 'self' https://cdn.jsdelivr.net{more}",
         "object-src 'none'",
         "base-uri 'none'",
         "frame-ancestors 'none'",
     )
 )
+
+
+def content_policy(send_to: Iterable[str] = ()) -> str:
+    """``send_to``: the origins that pages may send files to, see core/direct_uploads.py."""
+    return _POLICY.format(more="".join(f" {origin}" for origin in send_to))
+
+
+CONTENT_POLICY = content_policy()
 SECURITY_HEADERS = {
-    "Content-Security-Policy": CONTENT_POLICY,
     "X-Frame-Options": "DENY",
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "same-origin",
