@@ -269,8 +269,9 @@ class Pve:
         if method == "PUT" and (m := re.fullmatch(f"{node}/(qemu|lxc)/(\\d+)/config", path)):
             for key in (*self.form, self.form.get("delete", "")):
                 need = {"onboot": "VM.Config.Options", "startup": "VM.Config.Options"}
+                need |= {"vga": "VM.Config.HWType", "digest": ""}
                 if (
-                    key != "delete"
+                    key not in ("delete", "digest")
                     and key
                     and need.get(key, "VM.Config.CDROM") not in (self.privileges)
                 ):
@@ -278,7 +279,7 @@ class Pve:
                 if key == "startup" and m[1] == "qemu" and "Sys.Modify" not in self.privileges:
                     return 403, "Permission check failed", None
             config = self.nets[int(m[2])]
-            config.update({k: v for k, v in self.form.items() if k != "delete"})
+            config.update({k: v for k, v in self.form.items() if k not in ("delete", "digest")})
             config.pop(self.form.get("delete", ""), None)
             return 200, "OK", None
         if m := re.fullmatch(f"{node}/(qemu|lxc)/(\\d+)/config", path):
@@ -450,7 +451,7 @@ def test_creates_and_stores_a_token(
     assert (result.ok, result.message) == (True, "4 guest(s), 2 running, 3 storage(s).")
     (script,) = pve.scripts
     privileges = "Datastore.Audit SDN.Audit Sys.Audit Sys.Modify VM.Audit VM.Config.CDROM"
-    privileges += " VM.Config.Options VM.Console VM.PowerMgmt VM.Snapshot"
+    privileges += " VM.Config.HWType VM.Config.Options VM.Console VM.PowerMgmt VM.Snapshot"
     assert f"privileges='{privileges}'\n" in script
     assert "agent=VM.GuestAgent.Audit\nagent_before=VM.Monitor\n" in script
     assert "token=majakka-pve1\n" in script and "--privsep 1" in script
@@ -734,6 +735,46 @@ def test_changing_the_start_at_boot(client: TestClient, pve: Pve) -> None:
     assert _job(c, save("102", on="false", order="", up="", down=""))["ok"]
     refused = _job(c, save("102", on="false", order="5", up="", down=""))
     assert not refused["ok"] and "Create a new API token" in refused["message"]
+
+
+def test_the_shared_clipboard(client: TestClient, pve: Pve) -> None:
+    c = client
+    pve.nets[101] |= {"vga": "virtio,memory=64", "digest": "abc"}
+    pve.nets[102] = {"vga": "serial0"}
+    _add(c, pve)
+    assert _run(c, "list").ok
+
+    def drawer(guest: str) -> str:
+        return drawer_get(c, f"/drawers/proxmox/boot?host=pve1&guest={guest}").text
+
+    def save(**params: str) -> dict[str, Any]:
+        about = {"host": "pve1", "guest": "101", "on": "false", **params}
+        data = {"csrf": csrf_from(c, "/hosts"), "params": json.dumps(about)}
+        r = c.post("/drawers/proxmox/boot/actions/boot", data=data)
+        return _job(c, r.json())
+
+    field = 'data-field="clipboard"'
+    assert field in drawer("101")
+    assert field not in drawer("102") and field not in drawer("103")  # no display, a container
+
+    done = save(clipboard="true")
+    assert done["ok"] and "restarted by Proxmox VE" in done["message"]
+    assert pve.nets[101]["vga"] == "virtio,memory=64,clipboard=vnc"
+    assert pve.nets[101].get("onboot") is None  # only what is different
+    assert save(clipboard="true", on="true")["ok"] and pve.nets[101]["onboot"] == "1"
+    assert save(clipboard="false", on="false")["ok"]
+    assert pve.nets[101]["vga"] == "virtio,memory=64" and pve.nets[101]["onboot"] == "0"
+
+    del pve.nets[101]["vga"]  # the usual display
+    assert _run(c, "clipboard", guest="101", on=True).ok
+    assert pve.nets[101]["vga"] == "clipboard=vnc"
+    assert _run(c, "clipboard", guest="101", on=False).ok and "vga" not in pve.nets[101]
+    assert "nothing to change" in _run(c, "clipboard", guest="101", on=False).message
+    assert not _run(c, "clipboard", guest="103", on=True).ok
+
+    pve.privileges.discard("VM.Config.HWType")
+    refused = _run(c, "clipboard", guest="101", on=True)
+    assert not refused.ok and "Create a new API token" in refused.message
 
 
 def test_consoles_in_proxmox(client: TestClient, pve: Pve) -> None:

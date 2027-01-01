@@ -117,7 +117,12 @@ def test_a_console(client: TestClient, demo: DemoPlugin) -> None:
     page = client.get("/consoles/demo?host=web")
     assert page.status_code == 200 and f'data-socket="{SOCKET}"' in page.text
     with client.websocket_connect(SOCKET) as ws:
-        assert ws.receive_json() == {"kind": "terminal", "name": "shell <1>", "password": ""}
+        assert ws.receive_json() == {
+            "kind": "terminal",
+            "name": "shell <1>",
+            "password": "",
+            "clipboard": False,
+        }
         ws.send_text(json.dumps({"columns": 80, "rows": 24}))
         assert ws.receive_bytes() == b"hello"
         ws.send_text(json.dumps({"columns": 10**9, "rows": 24}))  # nonsense is ignored
@@ -254,6 +259,8 @@ class Http:
 
     async def request(self, method: str, path: str, **more: Any) -> Answer:
         self.asked.append(f"{method} {path}")
+        if path.endswith("/status/current"):
+            return Answer({"status": "running", "clipboard": "vnc"})
         begun = {"user": "majakka@pve!majakka-pve1", "ticket": "PVEVNC:a+b", "port": 5900}
         return Answer(begun | ({"password": "abcdefgh"} if "vncproxy" in path else {}))
 

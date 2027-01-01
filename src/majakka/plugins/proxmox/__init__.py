@@ -171,7 +171,7 @@ class ProxmoxPlugin(Plugin):
         long_name="Proxmox VE",
         icon='<path d="M4 6l5.5 6L4 18M20 6l-5.5 6L20 18M8.5 5L12 8.8 15.5 5M8.5 19l3.5-3.8 '
         '3.5 3.8"/>',
-        version="0.1.26",
+        version="0.1.27",
         author="Majakka contributors",
         capabilities=[Capability.VIRTUALIZATION, Capability.CONTAINERS, Capability.BACKUP],
         homepage="https://www.proxmox.com/en/products/proxmox-virtual-environment/overview",
@@ -180,7 +180,7 @@ class ProxmoxPlugin(Plugin):
         "start, stop, restart and snapshot guests, open their consoles, and change their ISO "
         "images and whether they start at boot.",
         tier=PluginTier.CORE,
-        api_version="9.15",
+        api_version="9.16",
         uses_hosts=True,
         enriches=[DataPoint.BACKUPS],  # of its guests, for the hosts that they are
         refresh=RefreshSpec(action="list"),
@@ -368,6 +368,24 @@ class ProxmoxPlugin(Plugin):
                 timeout_seconds=300,
             ),
             ActionSpec(
+                short_name="clipboard",
+                name="Change the shared clipboard of a virtual machine",
+                description="Choose whether the console of a virtual machine shares its clipboard.",
+                uses_hosts=True,
+                inputs=[
+                    InputField(
+                        name="guest",
+                        label="ID of the virtual machine",
+                        required=True,
+                        max_length=20,
+                    ),
+                    InputField(
+                        name="on", label="Share the clipboard", type=FieldType.BOOL, default=False
+                    ),
+                ],
+                timeout_seconds=300,
+            ),
+            ActionSpec(
                 short_name="host_settings",
                 name="Change the Proxmox VE settings of a host",
                 description="Choose where the consoles of its guests open.",
@@ -381,7 +399,7 @@ class ProxmoxPlugin(Plugin):
         ],
         console_action="console",
         drawers=[
-            DrawerSpec(id="boot", title="Start at boot", actions=["boot"]),
+            DrawerSpec(id="boot", title="Guest", actions=["boot"]),
             # For administrators: it decides with whose rights everyone uses the consoles.
             DrawerSpec(
                 id="host",
@@ -726,6 +744,8 @@ class ProxmoxPlugin(Plugin):
                 return await self._iso(host, inputs)
             if action == "boot":
                 return await self._boot(host, inputs)
+            if action == "clipboard":
+                return await self._clipboard(host, inputs)
             return await self._list(host, renew=action == "connect")
         except Exception as exc:  # noqa: BLE001 - also shown on the page
             return ActionResult(ok=False, message=self._failed(host, exc))
@@ -850,6 +870,28 @@ class ProxmoxPlugin(Plugin):
         return ActionResult(
             message=f"{what}: {starts}" + (f" ({after.startup})." if after.startup else ".")
         )
+
+    async def _clipboard(self, host: Host, inputs: dict[str, Any]) -> ActionResult:
+        wanted, on = str(inputs["guest"]), bool(inputs.get("on"))
+        async with self._api(host) as api:
+            state = await self._read(api, host)
+            g = next((g for g in state.guests if str(g.vmid) == wanted and not g.template), None)
+            if g is None or g.kind != "qemu":
+                return _no_such(host, [wanted[:20]])
+            changed = await api.set_clipboard(state.node, g, on)
+            try:
+                await self._read(api, host, all_of_it=True)
+            except Exception as exc:  # noqa: BLE001 - what was done still counts
+                self._failed(host, exc)
+        what = f"{g.name or 'Guest'} ({g.vmid})"
+        if not changed:
+            return ActionResult(message=f"{what}: nothing to change.")
+        message = f"{what}: {'shares' if on else 'no longer shares'} its clipboard"
+        if g.running:
+            message += (
+                " once it was restarted by Proxmox VE. Restarting from inside it is not enough"
+            )
+        return ActionResult(message=f"{message}.")
 
     def _guest_of(self, view: dict[str, str]) -> tuple[Host, NodeState, Guest]:
         """What a console is of."""
@@ -1009,13 +1051,13 @@ class ProxmoxPlugin(Plugin):
         return pages.guests(known, view, self._doing, busy, chosen, hosts_too)
 
     # ------------------------------------------------------------------ the drawer
-    def _boot_of(self, view: dict[str, str]) -> tuple[Host, Guest, Boot]:
+    def _setup_of(self, view: dict[str, str]) -> tuple[Host, Guest, Setup]:
         host = next((h for h in self._hosts() if h.id == view.get("host")), None)
         state = self._state(host) if host else None
         for g in state.guests if state else []:
             setup = state.setups.get(g.vmid) if state else None
             if host and setup and not g.template and str(g.vmid) == view.get("guest"):
-                return host, g, setup.boot
+                return host, g, setup
         raise ValueError("No such virtual machine or container. Reload the page.")
 
     async def drawer_view(self, drawer_id: str, view: dict[str, str]) -> DrawerContent:
@@ -1025,7 +1067,7 @@ class ProxmoxPlugin(Plugin):
                 raise ValueError("No such host. Reload the page.")
             now = (await self._host_settings()).get(host.id, HostSettings())
             return pages.host_settings(host, now, _usual_web(host))
-        return pages.edit_boot(*self._boot_of(view))
+        return pages.edit_guest(*self._setup_of(view))
 
     async def drawer_action(
         self, drawer_id: str, action: str, params: dict[str, str]
@@ -1043,12 +1085,21 @@ class ProxmoxPlugin(Plugin):
         if errors:
             return ActionResult(ok=False, message="", errors=errors)
         try:
-            host, g, _ = self._boot_of(params)
-            job = await self.ctx.start_job(action, [host], {**inputs, "guest": str(g.vmid)})
+            host, g, setup = self._setup_of(params)
+            guest = {"guest": str(g.vmid)}
+            share = params.get("clipboard", str(setup.clipboard).lower()) == "true"
+            doing, job = "start at boot", ""
+            new = Boot(on=inputs["on"], **{n: inputs.get(n) for n in BOOT_NUMBERS})
+            other = g.kind == "qemu" and share != setup.clipboard
+            if new != setup.boot or not other:
+                job = await self.ctx.start_job(action, [host], {**inputs, **guest})
+            if other:  # the toast is about this one: it says what is left to do
+                doing = "shared clipboard" if not job else "start at boot and shared clipboard"
+                job = await self.ctx.start_job("clipboard", [host], {**guest, "on": share})
         except ValueError as exc:
             return ActionResult(ok=False, message=str(exc))
         self._pressed = time.monotonic()
-        message = f"Changing the start at boot of {g.name or g.vmid}: started."
+        message = f"Changing the {doing} of {g.name or g.vmid}: started."
         return ActionResult(message=message, job_id=job)
 
     async def panel_action(

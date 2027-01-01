@@ -362,7 +362,14 @@ def _edit_boot(host: Host, setup: Setup | None, g: Guest) -> Button | None:
     if setup is None or g.template:
         return None
     about = {"host": host.id, "guest": str(g.vmid)}
-    return Button(drawer="boot", label="Edit the start at boot", icon="pencil", params=about)
+    return Button(
+        drawer="boot",
+        label="Edit the start at boot and clipboard"
+        if g.kind == "qemu"
+        else "Edit the start at boot",
+        icon="pencil",
+        params=about,
+    )
 
 
 def _details(itself: LinkedHost) -> Cell:
@@ -517,8 +524,9 @@ def host_settings(host: Host, now: HostSettings, web: str) -> DrawerContent:
     )
 
 
-def edit_boot(host: Host, g: Guest, boot: Boot) -> DrawerContent:
+def edit_guest(host: Host, g: Guest, setup: Setup) -> DrawerContent:
     """The drawer for one guest."""
+    boot = setup.boot
 
     def number(name: str, label: str, value: int | None, help: str) -> InputField:
         return InputField(
@@ -559,9 +567,21 @@ def edit_boot(host: Host, g: Guest, boot: Boot) -> DrawerContent:
             "How long it gets to shut down when the host does. Empty: what Proxmox VE uses.",
         ),
     ]
+    groups = [DrawerGroup(title="Start at boot", parts=[Fields(fields=fields)])]
+    if g.kind == "qemu" and (setup.can_share or setup.clipboard):
+        clipboard = InputField(
+            name="clipboard",
+            label="Share the clipboard with the console",
+            type=FieldType.BOOL,
+            default=setup.clipboard,
+            help="To copy and paste both ways. The virtual machine needs the SPICE guest tools, "
+            "such as the package spice-vdagent, and a restart by Proxmox VE after a change here. "
+            "It replaces the clipboard of SPICE viewers.",
+        )
+        groups.append(DrawerGroup(title="Console", parts=[Fields(fields=[clipboard])]))
     return DrawerContent(
         name=_what(g),
-        columns=[[DrawerGroup(title="Start at boot", parts=[Fields(fields=fields)])]],
+        columns=[groups],
         save=Button(
             action="boot",
             label="Save",

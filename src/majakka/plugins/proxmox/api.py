@@ -20,15 +20,15 @@ from majakka.core.plugins import Console
 
 USER = "majakka@pve"  # for the API only: it has no password
 ROLE = "Majakka"
-# See everything, start and stop guests, open their consoles, change the disc in their CD drives and
-# their options, and make and delete snapshots. It cannot roll back to one.
+# See everything, start and stop guests, open their consoles, change the disc in their CD drives,
+# their options and their display, and make and delete snapshots. It cannot roll back to one.
 # Without SDN.Audit, the API leaves out bridges, and does not say so.
 # VM.Config.Options is for the start at boot. Proxmox VE also wants Sys.Modify on / to change the
 # order and delays of a virtual machine. That one allows more, such as changing the network of the
 # host: Majakka uses it for nothing else.
 PRIVILEGES = (
-    "Datastore.Audit SDN.Audit Sys.Audit Sys.Modify VM.Audit VM.Config.CDROM VM.Config.Options "
-    "VM.Console VM.PowerMgmt VM.Snapshot"
+    "Datastore.Audit SDN.Audit Sys.Audit Sys.Modify VM.Audit VM.Config.CDROM VM.Config.HWType "
+    "VM.Config.Options VM.Console VM.PowerMgmt VM.Snapshot"
 )
 # To ask the QEMU guest agent for the addresses of a guest. Proxmox VE 9 has the first, and
 # Proxmox VE 8 only the second.
@@ -157,6 +157,9 @@ class Setup(BaseModel):
     os: str = ""  # as Proxmox VE names it, such as l26, win11 or debian
     addresses: list[str] = []  # that the guest has now, as the agent or Proxmox VE says
     boot: Boot = Field(default_factory=Boot)
+    clipboard: bool = False  # whether the screen shares the clipboard, if need be after a restart
+    # Whether it can, with the display that it has. A container has none.
+    can_share: bool = True
 
 
 class Image(BaseModel):
@@ -226,6 +229,10 @@ def setup_of(config: Mapping[str, Any]) -> Setup:
             for value in values:
                 if m := re.fullmatch(r"\s*(?:(order|up|down)=)?(\d+)\s*", value):
                     setattr(found.boot, m[1] or "order", int(m[2]))
+        elif key == "vga":  # such as "virtio,memory=64,clipboard=vnc"
+            display = parts.get("type") or ("" if "=" in first else first)
+            found.clipboard = parts.get("clipboard") == "vnc"
+            found.can_share = not display.startswith(("none", "serial"))
         elif key == "ostype":
             found.os = first
         elif key in ("sockets", "cores"):
@@ -535,10 +542,13 @@ class Api:
     async def screen(self, node: str, g: Guest, name: str) -> AsyncIterator[Screen]:
         """Over VNC. For a container, that is its terminal as a picture."""
         path = f"/nodes/{node}/{g.kind}/{g.vmid}"
+        clipboard = g.kind == "qemu" and await self._shares_clipboard(path)
         begun = await self._call("POST", f"{path}/vncproxy", data={"websocket": "1"})
         async with self._console(path, begun) as socket:
             # Older versions use the ticket itself as the password.
-            yield Screen(socket, name, str(begun.get("password") or begun["ticket"]))
+            screen = Screen(socket, name, str(begun.get("password") or begun["ticket"]))
+            screen.clipboard = clipboard
+            yield screen
 
     @asynccontextmanager
     async def terminal(self, node: str, g: Guest, name: str) -> AsyncIterator[Terminal]:
@@ -568,6 +578,30 @@ class Api:
             data |= {"startup": after.startup} if after.startup else {"delete": "startup"}
         if data:
             await self._call("PUT", f"/nodes/{node}/{g.kind}/{g.vmid}/config", data=data)
+
+    async def set_clipboard(self, node: str, g: Guest, on: bool) -> bool:
+        """Whether its screen shares the clipboard. What else is set for its display stays. Returns
+        whether that was different."""
+        path = f"/nodes/{node}/{g.kind}/{g.vmid}/config"
+        config = await self.get(path)
+        before = str(config.get("vga") or "")
+        kept = [p for p in before.split(",") if p and not p.startswith("clipboard=")]
+        after = ",".join([*kept, *(["clipboard=vnc"] if on else [])])
+        if setup_of(config).clipboard is on:
+            return False
+        data = {"vga": after} if after else {"delete": "vga"}
+        if digest := config.get("digest"):  # refused if someone else changed it meanwhile
+            data["digest"] = str(digest)
+        await self._call("PUT", path, data=data)
+        return True
+
+    async def _shares_clipboard(self, path: str) -> bool:
+        """Whether a virtual machine does now: the setting only counts after a restart."""
+        try:
+            now = await self.get(f"{path}/status/current")
+            return bool(now.get("clipboard") == "vnc")
+        except (ApiError, AttributeError):  # the console works without
+            return False
 
     async def _read(self, address: str, now: datetime) -> NodeState:
         node = await self._node()

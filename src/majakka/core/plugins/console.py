@@ -27,6 +27,9 @@ class Console(ABC):
     name: str = ""  # what it is of, such as "web-01 (101)": for the title, and the activity log
     # Of a screen: what VNC asks for. The browser gets it, so it has to be for this one connection.
     password: str = ""
+    # Of a screen: whether the system shares its clipboard over VNC. Without it, users can only
+    # have a text typed for them. Since plugin API 9.16.
+    clipboard: bool = False
 
     @abstractmethod
     async def send(self, data: bytes) -> None:

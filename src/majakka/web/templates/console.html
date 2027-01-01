@@ -15,11 +15,28 @@
   <header>
     <h1>Console › <span class="name" id="console-name">{{ host.name }}</span></h1>
     <span class="console-tools">
+      <button type="button" class="secondary" id="console-copy" title="Copy to your clipboard what was copied or selected in the console" hidden>Copy</button>
+      <button type="button" class="secondary" id="console-paste" hidden>Paste</button>
       <button type="button" class="secondary" id="console-keys" hidden>Ctrl+Alt+Del</button>
       <button type="button" class="secondary" id="console-full">Full screen</button>
     </span>
   </header>
   <main id="console-view"></main>
+  <form class="console-text" id="console-text" aria-label="Paste" hidden>
+    <label for="console-pasted">Text</label>
+    <textarea id="console-pasted" rows="6" maxlength="10000" spellcheck="false" autocomplete="off"></textarea>
+    <div id="console-typing">
+      <label for="console-layout">Keyboard layout that is set in the console</label>
+      <select id="console-layout"></select>
+      <p class="help">Majakka types the text, key by key. Each line break presses Enter.</p>
+    </div>
+    <p role="alert" id="console-wrong" hidden></p>
+    <p class="actions">
+      <button type="submit" id="console-type">Type it</button>
+      <button type="button" class="secondary" id="console-share" hidden>Put on its clipboard</button>
+      <button type="button" class="secondary" id="console-cancel">Close</button>
+    </p>
+  </form>
   <div class="console-said" id="console-said" role="status">
     <p>Connecting...</p>
     <button type="button" id="console-again" hidden>Connect again</button>
