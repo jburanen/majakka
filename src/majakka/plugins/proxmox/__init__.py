@@ -32,6 +32,7 @@ from majakka.core.plugins import (
     InputField,
     LinkedInterface,
     LinkedItem,
+    NativeConsole,
     OSTypeSpec,
     PanelContent,
     PanelSpec,
@@ -54,6 +55,7 @@ from .api import (
     ApiError,
     Boot,
     Guest,
+    HostSettings,
     Image,
     Interface,
     NodeState,
@@ -61,10 +63,12 @@ from .api import (
     Setup,
     TokenRefusedError,
     check_token,
+    console_address,
     create_token,
     read_certificate,
     setup_of,
     snapshot_name,
+    web_address,
 )
 
 # The symbol of Proxmox, from Simple Icons (CC0). Its black part has the colour of the text.
@@ -97,6 +101,8 @@ JUST = 5  # seconds in which a job that a button started should have begun
 ASK_TIMEOUT = 25  # someone waits for a list to choose from, and core stops that after 30 s
 READ_TIMEOUT = 60
 AT_ONCE = 4  # guests of a host that start or stop at the same time
+# Proxmox VE ends a session after two hours, unless its web interface stays open.
+SIGN_IN_LASTS = 110 * 60  # seconds
 IMAGES_FRESH = 30  # seconds that the ISO images that were read are recent enough
 # Its /etc/os-release is that of Debian.
 READ_OS = """v=$(dpkg-query -W -f='${Version}' pve-manager) &&
@@ -165,7 +171,7 @@ class ProxmoxPlugin(Plugin):
         long_name="Proxmox VE",
         icon='<path d="M4 6l5.5 6L4 18M20 6l-5.5 6L20 18M8.5 5L12 8.8 15.5 5M8.5 19l3.5-3.8 '
         '3.5 3.8"/>',
-        version="0.1.25",
+        version="0.1.26",
         author="Majakka contributors",
         capabilities=[Capability.VIRTUALIZATION, Capability.CONTAINERS, Capability.BACKUP],
         homepage="https://www.proxmox.com/en/products/proxmox-virtual-environment/overview",
@@ -174,7 +180,7 @@ class ProxmoxPlugin(Plugin):
         "start, stop, restart and snapshot guests, open their consoles, and change their ISO "
         "images and whether they start at boot.",
         tier=PluginTier.CORE,
-        api_version="9.14",
+        api_version="9.15",
         uses_hosts=True,
         enriches=[DataPoint.BACKUPS],  # of its guests, for the hosts that they are
         refresh=RefreshSpec(action="list"),
@@ -362,6 +368,11 @@ class ProxmoxPlugin(Plugin):
                 timeout_seconds=300,
             ),
             ActionSpec(
+                short_name="host_settings",
+                name="Change the Proxmox VE settings of a host",
+                description="Choose where the consoles of its guests open.",
+            ),
+            ActionSpec(
                 short_name="images",
                 name="Choose an ISO image",
                 description="Choose one of the ISO images that a virtual machine can use.",
@@ -369,7 +380,17 @@ class ProxmoxPlugin(Plugin):
             ),
         ],
         console_action="console",
-        drawers=[DrawerSpec(id="boot", title="Start at boot", actions=["boot"])],
+        drawers=[
+            DrawerSpec(id="boot", title="Start at boot", actions=["boot"]),
+            # For administrators: it decides with whose rights everyone uses the consoles.
+            DrawerSpec(
+                id="host",
+                title="Proxmox VE settings",
+                actions=["host_settings"],
+                host_settings=True,
+                admin_only=True,
+            ),
+        ],
         panels=[
             _panel(
                 "vms",
@@ -830,14 +851,92 @@ class ProxmoxPlugin(Plugin):
             message=f"{what}: {starts}" + (f" ({after.startup})." if after.startup else ".")
         )
 
-    @asynccontextmanager
-    async def open_console(self, view: dict[str, str]) -> AsyncIterator[Console]:
+    def _guest_of(self, view: dict[str, str]) -> tuple[Host, NodeState, Guest]:
+        """What a console is of."""
         host = next((h for h in self._hosts() if h.id == view.get("host")), None)
         state = self._state(host) if host else None
         guests = state.guests if state else []
         g = next((g for g in guests if str(g.vmid) == view.get("guest") and not g.template), None)
         if host is None or state is None or g is None:
             raise ValueError("There is no such virtual machine or container any more.")
+        return host, state, g
+
+    async def native_console(self, view: dict[str, str]) -> NativeConsole | None:
+        host, state, g = self._guest_of(view)
+        settings = (await self._host_settings()).get(host.id, HostSettings())
+        if not settings.native:
+            return None
+        return NativeConsole(
+            name=f"{g.name or 'Guest'} ({g.vmid})",
+            url=console_address(settings.web or _usual_web(host), state.node, g),
+            sign_in_lasts=SIGN_IN_LASTS,
+        )
+
+    async def console_sign_in(self, view: dict[str, str]) -> str:
+        host, _, _ = self._guest_of(view)
+        settings = (await self._host_settings()).get(host.id, HostSettings())
+        try:
+            async with self._known_api(host) as api:
+                return await api.sign_in_address(settings.realm, settings.web or _usual_web(host))
+        except Exception as exc:
+            raise ValueError(_text(exc)) from exc
+
+    @asynccontextmanager
+    async def _known_api(self, host: Host) -> AsyncIterator[Api]:
+        """The API as it was set up before, without SSH: for someone who waits."""
+        if "api_token" not in host.secret_refs:
+            raise ApiError("Majakka has no API token for this host yet. Refresh it first.")
+        certificate = await self._known_certificate(host)
+        if certificate is None:
+            raise ApiError("Majakka has not read this host yet. Refresh it first.")
+        async with self._open(host, certificate) as http, asyncio.timeout(ASK_TIMEOUT):
+            yield Api(http)
+
+    # ------------------------------------------------------------------ the settings of a host
+    async def _host_settings(self) -> dict[str, HostSettings]:
+        entry = await self.ctx.store.get("hosts")
+        value = entry.value if entry and isinstance(entry.value, dict) else {}
+        return {str(k): HostSettings.model_validate(v) for k, v in value.items()}
+
+    async def _save_host(self, params: dict[str, str]) -> ActionResult:
+        host = next((h for h in self._hosts() if h.id == params.get("host")), None)
+        if host is None:
+            return ActionResult(ok=False, message="No such host. Reload the page.")
+        saved = await self._host_settings()
+        now = saved.get(host.id, HostSettings())
+        new = now.model_copy(update={"native": params.get("consoles") == "native"})
+        if new.native:
+            web = params.get("web", "").strip()
+            try:
+                new.web = web_address(web) if web else ""
+            except ValueError as exc:
+                return ActionResult(ok=False, message="", errors={"web": str(exc)})
+            try:
+                async with self._known_api(host) as api:
+                    realms = await api.openid_realms()
+            except Exception as exc:  # noqa: BLE001 - shown to the user
+                text = f"The realms of {host.name} could not be read: {_text(exc)}"
+                return ActionResult(ok=False, message=text)
+            new.realm = params.get("realm", "").strip()
+            if not new.realm and len(realms) == 1:
+                new.realm = realms[0]
+            if new.realm not in realms:
+                problem = (
+                    f"Enter one of these: {', '.join(realms)}."
+                    if realms
+                    else "Proxmox VE has no realm with OpenID Connect. Add one there first."
+                )
+                return ActionResult(ok=False, message="", errors={"realm": problem})
+        if new == now:
+            return ActionResult(message="Nothing was changed.", changed=False)
+        known = {h.id for h in self._hosts()}
+        kept = {k: v for k, v in saved.items() if k in known} | {host.id: new}
+        await self.ctx.store.set("hosts", {k: v.model_dump() for k, v in kept.items()})
+        return ActionResult(message="Saved.")
+
+    @asynccontextmanager
+    async def open_console(self, view: dict[str, str]) -> AsyncIterator[Console]:
+        host, state, g = self._guest_of(view)
         async with AsyncExitStack() as stack:
             try:
                 console = await self._connect_console(stack, host, state.node, g)
@@ -920,11 +1019,19 @@ class ProxmoxPlugin(Plugin):
         raise ValueError("No such virtual machine or container. Reload the page.")
 
     async def drawer_view(self, drawer_id: str, view: dict[str, str]) -> DrawerContent:
+        if drawer_id == "host":
+            host = next((h for h in self._hosts() if h.id == view.get("host")), None)
+            if host is None:
+                raise ValueError("No such host. Reload the page.")
+            now = (await self._host_settings()).get(host.id, HostSettings())
+            return pages.host_settings(host, now, _usual_web(host))
         return pages.edit_boot(*self._boot_of(view))
 
     async def drawer_action(
         self, drawer_id: str, action: str, params: dict[str, str]
     ) -> ActionResult:
+        if action == "host_settings":
+            return await self._save_host(params)
         inputs: dict[str, Any] = {"on": params.get("on") == "true"}
         errors = {}
         for name in BOOT_NUMBERS:
@@ -1088,6 +1195,13 @@ async def _snapshot(api: Api, node: str, g: Guest, *, automatic: bool) -> tuple[
 def _place(host: Host) -> str:
     """Where the API is. The certificate that is known is only for there."""
     return f"{host.connection.address}:{host.settings.get('api_port', PORT)}"
+
+
+def _usual_web(host: Host) -> str:
+    """The web interface is where the API is."""
+    address = host.connection.address
+    where = f"[{address}]" if ":" in address else address
+    return web_address(f"https://{where}:{host.settings.get('api_port', PORT)}")
 
 
 async def _change(api: Api, node: str, g: Guest, action: str, verb: str) -> tuple[bool, str]:

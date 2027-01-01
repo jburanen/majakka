@@ -1559,3 +1559,4 @@ body.console h1 { margin: 0; overflow: hidden; font-size: 1rem; text-overflow: e
 .console-said { position: fixed; inset: auto 0 1.5rem; display: flex; align-items: center; justify-content: center; gap: .75rem; width: fit-content; max-width: 90vw; margin: auto; padding: .6rem 1rem; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; }
 .console-said[hidden] { display: none; }
 .console-said p { margin: 0; }
+.console-choice { max-width: 40rem; margin: auto; padding: 1rem; }

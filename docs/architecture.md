@@ -85,6 +85,10 @@ connects to the host, and Majakka passes the bytes on over a WebSocket, to noVNC
 `static/vendor`, unchanged). Only operators and administrators can open one, never a page of another site. It is in the
 activity log, and what goes over it is not. Every 20 seconds, Majakka checks that the user may still use it.
 
+A plugin can also say that the web interface of the host shows a console itself (`NativeConsole`). Majakka then only sends the
+window there, first to a sign-in if the last one in this browser is too long ago, and the WebSocket refuses that console. The
+page of Majakka that opened the window asks when to go on, as it cannot see what happens on a page of another site.
+
 ## Web UI
 
 Pages are server-rendered Jinja templates that extend `web/templates/base.html`.

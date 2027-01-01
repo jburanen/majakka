@@ -119,6 +119,36 @@ the activity log of Majakka, as `pve.console`. What is typed or shown is not kep
 Tokens that Majakka created before version 0.1.25 of this plugin lack the privilege `VM.Console`. The key in the row of the
 host creates a new one.
 
+#### In Proxmox VE, with the user's own account
+
+An administrator can choose for each host that consoles open in Proxmox VE itself, in the **Host details** under
+**Proxmox VE settings**. The button then opens the window of Proxmox VE, noVNC or xterm.js, in which users are signed in
+with single sign-on. So Proxmox VE decides who may open which console, and has their own account in its log. Majakka's own
+console is off for that host.
+
+What it needs:
+
+- A realm of the type OpenID Connect in Proxmox VE, under **Datacenter → Permissions → Realms**, that works on its sign-in page.
+- The identity provider has the address of the web interface as a redirect URI, such as `https://pve.example.lan:8006`. If
+  that is not the address of the host in Majakka, enter it in the settings. It has to lead to this host itself, and not to
+  another node of the cluster.
+- Users, or their groups, have a role in Proxmox VE with `VM.Console` on the guests.
+- Their browser reaches Proxmox VE, and trusts its certificate.
+
+How it goes:
+
+1. The first time, the window goes to the identity provider, and from there to the main page of Proxmox VE. Majakka asks
+   meanwhile to go on: press **Open the console** once you see that you are signed in. It opens in
+   a window of its own, and you can close the first one.
+2. For almost two hours after that, or until you close the browser, consoles of the same host open at once. Proxmox VE ends a
+   session after two hours.
+3. If a console does not open, for example because you signed out in Proxmox VE, press its button again within a minute. Majakka then
+   lets you choose to sign in again.
+
+Proxmox VE uses the account that is signed in in this browser, also if that is another one than in Majakka. A console stays open
+when your session in Majakka ends. In the activity log, `pve.console` means that Majakka sent you there, not that Proxmox VE
+let you in.
+
 ### Starting guests at boot
 
 The pencil in the row of a guest opens a drawer to choose whether it starts with its host, its order, its startup delay,
@@ -172,7 +202,7 @@ In a cluster, each host only shows its own node. Add every node as a host to see
 
 ## Actions
 
-They run as jobs, and wait until Proxmox VE is done. All but `pve.connect`, `pve.images`, `pve.add_host`, `pve.boot`, `pve.console` and `pve.backup` can be steps in workflows.
+They run as jobs, and wait until Proxmox VE is done. All but `pve.connect`, `pve.images`, `pve.add_host`, `pve.boot`, `pve.console`, `pve.host_settings` and `pve.backup` can be steps in workflows.
 Their fields suggest the guests of the chosen hosts.
 
 | Action | What it does |
@@ -185,6 +215,7 @@ Their fields suggest the guests of the chosen hosts.
 | `pve.snapshot` | Take snapshots of guests. They are called `majakka-manual-` and the time, and Majakka does not delete them |
 | `pve.iso` | Put an ISO image in the CD drive of a virtual machine, such as `local:iso/debian-13.iso`, or eject it |
 | `pve.console` | In the activity log: someone opened the console of a guest |
+| `pve.host_settings` | Choose where the consoles of a host open. Only for the Host details |
 | `pve.boot` | Change whether a guest starts with its host, and when. Only for the drawer |
 | `pve.images` | Choose one of the ISO images that a virtual machine can use. Only for the button in the table |
 | `pve.add_host` | Go to the form for a new host, filled in for a guest. Only for the button in the table |

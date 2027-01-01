@@ -36,7 +36,7 @@ from majakka.core.plugins import (
     host_href,
 )
 
-from .api import Boot, Guest, Image, NodeState, Setup, Storage
+from .api import Boot, Guest, HostSettings, Image, NodeState, Setup, Storage
 
 OK, WARNING, CRITICAL = HealthStatus.OK, HealthStatus.WARNING, HealthStatus.CRITICAL
 UNKNOWN = HealthStatus.UNKNOWN
@@ -474,6 +474,49 @@ def choose_image(g: Guest, found: Sequence[Image]) -> Question:
 
 
 # ------------------------------------------------------------------ start at boot
+def host_settings(host: Host, now: HostSettings, web: str) -> DrawerContent:
+    """What is set for one host, in its Host details. ``web``: the usual address."""
+    native = {"consoles": "native"}
+    fields = [
+        InputField(
+            name="consoles",
+            label="Open consoles",
+            type=FieldType.SELECT,
+            choices={
+                "majakka": "In Majakka, with its API token",
+                "native": "In Proxmox VE, with the user's own account",
+            },
+            default="native" if now.native else "majakka",
+            help="In Proxmox VE, users sign in with single sign-on, and what they may do and the "
+            "log there are about their own account. Their browser has to reach Proxmox VE.",
+        ),
+        InputField(
+            name="realm",
+            label="Realm with OpenID Connect",
+            default=now.realm,
+            max_length=32,
+            when=native,
+            help="As it is called in Proxmox VE, under Datacenter, Permissions, Realms. Empty: "
+            "the only one there is.",
+        ),
+        InputField(
+            name="web",
+            label="Address of the web interface",
+            default=now.web,
+            placeholder=web,
+            max_length=200,
+            when=native,
+            help="Of this host itself, and exactly as the identity provider has it as the "
+            f"redirect URI for Proxmox VE. Empty: {web}.",
+        ),
+    ]
+    return DrawerContent(
+        name=host.name,
+        columns=[[DrawerGroup(title="Consoles", parts=[Fields(fields=fields)])]],
+        save=Button(action="host_settings", label="Save", params={"host": host.id}),
+    )
+
+
 def edit_boot(host: Host, g: Guest, boot: Boot) -> DrawerContent:
     """The drawer for one guest."""
 

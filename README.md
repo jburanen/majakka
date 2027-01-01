@@ -201,7 +201,6 @@ items are complete. Until then, changes are released as 0.5.x.
 - 💡 `core` Plugin marketplace / registry listing
 - 💡 `core` Topology: show the switch ports that interfaces are connected to
 - 📋 `core` Proxmox VE: implement and test handling of PVE clusters and Ceph filesystems
-- 💡 `core` Proxmox VE: open consoles as the signed-in user with single sign-on (OpenID Connect), as an option per host, so that Proxmox VE applies and logs their own account
 - 💡 `core` Proxmox VE: investigate adding copy/paste support
 
 - 💡 `core` Linux: interfaces, dns, ntp, bash aliases, ssh keys, etc

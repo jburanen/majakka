@@ -1537,6 +1537,27 @@ async def open_console(self, view: dict[str, str]) -> AsyncIterator[Console]:
 gets it, so use one that is only for this connection. Everyone who may use the plugin gets the console with the rights of the
 plugin's login. Say so in the README.
 
+If the web interface of the host has consoles of its own, it can show one to the user's own account there (since plugin API
+9.15). The button stays the same:
+
+```python
+async def native_console(self, view: dict[str, str]) -> NativeConsole | None:
+    if not self._in_web_interface(view):
+        return None  # open_console() does it
+    return NativeConsole(
+        name="web (101)", url="https://web.example.lan/console", sign_in_lasts=3600
+    )
+
+
+async def console_sign_in(self, view: dict[str, str]) -> str:
+    return await self._begin_sign_in(view)  # such as the address of an identity provider
+```
+
+Core sends the window to `console_sign_in()` first, if the user did not do that in the last `sign_in_lasts` seconds, and then
+asks them to go on to the console. Without `sign_in_lasts`, it goes there at once. Majakka cannot see whether the sign-in
+worked, or what is done in the console: only that it was opened is in the activity log. For such a console, core never calls
+`open_console()`.
+
 ## Widgets
 
 A widget is a number in the title bar of a page, to the left of its buttons: a short title, and an integer below it,

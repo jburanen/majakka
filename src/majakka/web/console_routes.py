@@ -3,23 +3,32 @@
 First the server says what it opened, as JSON: the kind of the console, or an error. The browser
 answers with JSON once its viewer is there, for a terminal with the size. From then on, messages in
 bytes are the console itself, in both directions, and text from the browser is a new size.
+
+A console that the web interface of the host shows itself (NativeConsole) has no WebSocket here. Its
+page goes on to that by way of /open, or first to /sign-in. Majakka cannot see whether the user is
+signed in there, so a cookie has when they last went from one to the other.
 """
 
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
+import re
+import time
 from collections.abc import Awaitable, Callable
 from contextlib import AsyncExitStack
 from typing import Annotated, Any
+from urllib.parse import quote, urlencode
 
 from fastapi import APIRouter, Depends, HTTPException, Request, WebSocket
-from fastapi.responses import HTMLResponse, Response
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from starlette.requests import HTTPConnection
 
 from majakka.core.auth.models import Principal, Role
 from majakka.core.models import Host
-from majakka.core.plugins import Console
+from majakka.core.plugins import Console, NativeConsole
+from majakka.core.plugins.console import check_web_address
 from majakka.core.plugins.manager import LoadedPlugin
 from majakka.core.runtime import Runtime
 from majakka.log import get_logger
@@ -36,6 +45,7 @@ CHECK_SECONDS = 20.0  # between looks at whether the user may still use it
 MAX_REASON = 120  # bytes: a WebSocket allows 123
 MAX_SIZE = 1000  # columns or rows of a terminal
 MAX_VIEW_TEXT = 1000
+AGAIN_SECONDS = 60  # opening the same console again so soon: the user was not signed in there
 
 
 def _rt(connection: HTTPConnection) -> Runtime:
@@ -60,13 +70,167 @@ def _find(
 
 @router.get("/consoles/{plugin}", response_class=HTMLResponse)
 async def console_page(request: Request, plugin: str, principal: Reader) -> Response:
-    _, host = _find(request, principal, plugin)
+    loaded, host = _find(request, principal, plugin)
+    try:
+        native = await _native(loaded, _view(request))
+    except ValueError as exc:
+        return await _native_page(request, loaded, host, problem=str(exc))
+    if native is None:
+        return await render(
+            request,
+            "console.html",
+            host=host,
+            socket=f"/consoles/{plugin}/socket?{request.url.query}",
+        )
+    signed_in, opened, what = _last(request, _cookie(principal, plugin, host))
+    now = time.time()
+    if not native.sign_in_lasts:
+        then = "open"
+    elif not 0 <= now - signed_in < native.sign_in_lasts:
+        then = "sign-in"
+    elif what == _what(request) and now - opened < AGAIN_SECONDS:
+        then = ""  # it did not work, it seems: let the user choose
+    else:
+        then = "open"
+    return await _native_page(request, loaded, host, native, then=then)
+
+
+@router.get("/consoles/{plugin}/open")
+async def open_native(request: Request, plugin: str, principal: Reader) -> Response:
+    """To a console in the web interface of its host."""
+    loaded, host = _find(request, principal, plugin)
+    _own_pages_only(request)
+    rt, manifest = _rt(request), loaded.instance.manifest
+    action = manifest.log_name(manifest.console_action or "")
+    try:
+        native = await _native(loaded, _view(request))
+    except ValueError as exc:
+        await rt.activity.record(
+            action,
+            host,
+            actor=principal.username,
+            success=False,
+            detail={"reason": str(exc)[:300]},
+        )
+        return await _native_page(request, loaded, host, problem=str(exc))
+    if native is None:  # that was changed meanwhile
+        return RedirectResponse(f"/consoles/{plugin}?{request.url.query}", 303)
+    await rt.activity.record(
+        action,
+        host,
+        actor=principal.username,
+        success=True,
+        detail={"console": native.name, "where": manifest.long_name},
+    )
+    response = RedirectResponse(native.url, 303)
+    if native.sign_in_lasts:
+        cookie, now = _cookie(principal, plugin, host), int(time.time())
+        # /sign-in removed it, so what is there is from a sign-in before that.
+        signed_in = _last(request, cookie)[0] or now
+        # Until the browser closes, as with a sign-in at most web interfaces.
+        response.set_cookie(
+            cookie,
+            f"{signed_in}.{now}.{_what(request)}",
+            path=f"/consoles/{plugin}",
+            httponly=True,
+            secure=rt.auth.base_url.startswith("https://"),
+            samesite="lax",
+        )
+    return response
+
+
+@router.get("/consoles/{plugin}/sign-in")
+async def sign_in_native(request: Request, plugin: str, principal: Reader) -> Response:
+    """To where the user signs in to the web interface of the host."""
+    loaded, host = _find(request, principal, plugin)
+    _own_pages_only(request)
+    view = _view(request)
+    native = None
+    try:
+        native = await _native(loaded, view)
+        if native is None or not native.sign_in_lasts:
+            return RedirectResponse(f"/consoles/{plugin}?{request.url.query}", 303)
+        address = check_web_address(await _ask(loaded, loaded.instance.console_sign_in(view)))
+    except ValueError as exc:
+        return await _native_page(request, loaded, host, native, problem=str(exc))
+    response = RedirectResponse(address, 303)
+    response.delete_cookie(_cookie(principal, plugin, host), path=f"/consoles/{plugin}")
+    return response
+
+
+def _own_pages_only(request: Request) -> None:
+    if from_elsewhere(request, _rt(request).auth.base_url):
+        raise HTTPException(403, "Open the console from Majakka.")
+
+
+def _view(connection: HTTPConnection) -> dict[str, str]:
+    view = dict(connection.query_params)
+    if any(len(k) + len(v) > MAX_VIEW_TEXT for k, v in view.items()):
+        raise HTTPException(404, "There is no such console.")
+    return view
+
+
+async def _ask[T](loaded: LoadedPlugin, answer: Awaitable[T]) -> T:
+    """What the plugin says. Raises ValueError with a message for the user."""
+    try:
+        async with asyncio.timeout(OPEN_SECONDS):
+            return await answer
+    except ValueError:
+        raise
+    except TimeoutError as exc:
+        raise ValueError("The host did not answer in time.") from exc
+    except Exception as exc:  # not its text: a library could put a secret in it
+        plugin = loaded.instance.manifest.id
+        log.warning("console.failed", plugin=plugin, error=type(exc).__name__)
+        raise ValueError("The console could not be opened.") from exc
+
+
+async def _native(loaded: LoadedPlugin, view: dict[str, str]) -> NativeConsole | None:
+    return await _ask(loaded, loaded.instance.native_console(view))
+
+
+async def _native_page(
+    request: Request,
+    loaded: LoadedPlugin,
+    host: Host,
+    native: NativeConsole | None = None,
+    *,
+    then: str = "",
+    problem: str = "",
+) -> Response:
+    """``then``: where its script goes on to by itself, "open" or "sign-in"."""
+    base = f"/consoles/{loaded.instance.manifest.id}"
     return await render(
         request,
-        "console.html",
+        "native_console.html",
         host=host,
-        socket=f"/consoles/{plugin}/socket?{request.url.query}",
+        native=native,
+        where=loaded.instance.manifest.long_name,
+        open_href=f"{base}/open?{request.url.query}",
+        sign_in_href=f"{base}/sign-in?{request.url.query}",
+        then=then,
+        problem=problem,
     )
+
+
+def _cookie(principal: Principal, plugin: str, host: Host) -> str:
+    """Its name. Another user of the same browser has another one."""
+    who = json.dumps([principal.key, plugin, host.id])
+    return f"majakka_console_{hashlib.sha256(who.encode()).hexdigest()[:16]}"
+
+
+def _what(request: Request) -> str:
+    about = urlencode(sorted(request.query_params.items()), quote_via=quote)
+    return hashlib.sha256(about.encode()).hexdigest()[:16]
+
+
+def _last(request: Request, cookie: str) -> tuple[int, int, str]:
+    """When the user signed in, and when they opened which console. Zeros if that is not known."""
+    signed_in, _, rest = request.cookies.get(cookie, "").partition(".")
+    opened, _, what = rest.partition(".")
+    if not all(re.fullmatch(r"[0-9]{1,12}", n) for n in (signed_in, opened)):
+        return 0, 0, ""
+    return int(signed_in), int(opened), what
 
 
 @router.websocket("/consoles/{plugin}/socket")
@@ -89,9 +253,19 @@ async def console_socket(socket: WebSocket, plugin: str) -> None:
     except Forbidden:
         await _refuse(socket, "Your role does not allow consoles.")
         return
-    view = dict(socket.query_params)
-    if any(len(k) + len(v) > MAX_VIEW_TEXT for k, v in view.items()):
-        await _refuse(socket, "There is no such console.")
+    try:
+        view = _view(socket)
+        # Otherwise it would go around what the user's own account there may do.
+        if await _native(loaded, view) is not None:
+            await _refuse(
+                socket, "This console is in the web interface of the host. Open it again."
+            )
+            return
+    except HTTPException as exc:
+        await _refuse(socket, str(exc.detail))
+        return
+    except ValueError as exc:
+        await _refuse(socket, str(exc))
         return
 
     manifest = loaded.instance.manifest
