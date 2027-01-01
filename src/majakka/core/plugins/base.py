@@ -51,6 +51,7 @@ from majakka.core.plugins.panels import (
     WidgetValue,
 )
 from majakka.core.plugins.ping import PingReply
+from majakka.core.plugins.uploads import DirectUpload, UploadProblem, UploadTicket
 from majakka.core.schedule import check_cron
 
 if TYPE_CHECKING:
@@ -63,7 +64,7 @@ if TYPE_CHECKING:
 # Bump the major number on any breaking change to the plugin-facing API
 # (this package except manager.py, core/models.py, and PluginContext),
 # and the minor number when something is added.
-PLUGIN_API_VERSION = "9.17"
+PLUGIN_API_VERSION = "9.18"
 _WEB = r"^https?://[^\s/]+(/\S*)?$"
 
 
@@ -172,6 +173,8 @@ class PluginManifest(BaseModel):
             raise ValueError("settings cannot be SSH keys: use the credentials of the host")
         if any(f.when for f in self.settings):
             raise ValueError("settings cannot use 'when'")
+        if sum(f.browser_address for f in self.settings) > 1:
+            raise ValueError("a plugin has one setting with browser_address")
         groups = {f.group or f.category or "General" for f in self.settings}
         if unknown := set(self.group_help) - groups:
             raise ValueError(f"group_help has groups that no setting is in: {sorted(unknown)}")
@@ -542,6 +545,24 @@ class Plugin:
         """Like drawer_action(), for a drawer with a FILES field, if the user chose files. As for
         panel_upload(), check everything. Since plugin API 9.1."""
         raise NotImplementedError
+
+    async def upload_ticket(self, upload: DirectUpload) -> UploadTicket:
+        """For a FILES field with ``direct``: where the browser sends this one file, and the ticket
+        for it, which the plugin got from its server. Called for each file, after core checked that
+        the user may use the panel or drawer. Check ``upload.place`` and ``upload.action`` too.
+        Raise ValueError with a message for the user to refuse the file. Since plugin API 9.18."""
+        raise NotImplementedError
+
+    async def upload_done(self, upload: DirectUpload) -> ActionResult:
+        """The browser says that the server took the file. That is only what it says: ask the
+        server whether the file is there and complete. What follows is as for panel_action() or
+        drawer_action(), without a question. Since plugin API 9.18."""
+        raise NotImplementedError
+
+    async def upload_failed(self, upload: DirectUpload, problem: UploadProblem) -> None:
+        """The browser did not send the file, or not all of it: clean up on the server if that is
+        needed. The user was told why. Neither this nor upload_done() is called if the browser
+        crashed or Majakka restarted, so a ticket has to expire too. Since plugin API 9.18."""
 
     def open_console(self, view: dict[str, str]) -> AbstractAsyncContextManager[Console]:
         """For a plugin with PluginManifest.console_action: connect to a console, and close it at

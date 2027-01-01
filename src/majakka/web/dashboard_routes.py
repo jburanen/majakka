@@ -51,6 +51,7 @@ from majakka.core.workflows import BackupChoice
 from majakka.web import column_choices, render, templates
 from majakka.web.diagram import layout as diagram_layout
 from majakka.web.diff import diff_rows
+from majakka.web.direct_uploads import end_upload, start_upload
 from majakka.web.drawers import fragment, go, over, wanted
 from majakka.web.request_checks import allow_body
 from majakka.web.security import Forbidden, flash, require_page, verify_csrf
@@ -355,6 +356,26 @@ async def panel_action(
     toast = result_toast(rt, principal, source, action, result)
     answer = {"ok": result.ok, "toast": toast}
     return JSONResponse(answer | {"view": result.view, "href": result.href})
+
+
+@router.post("/dashboard/panels/{source}/{panel}/actions/{action}/uploads")
+async def panel_upload_ticket(
+    request: Request, source: str, panel: str, action: str, principal: Reader
+) -> Response:
+    found = _panel(request, principal, source, panel)
+    if not _can_use(principal, source, found):
+        raise Forbidden
+    return await start_upload(request, principal, found, action)
+
+
+@router.post("/dashboard/panels/{source}/{panel}/actions/{action}/uploads/{upload}")
+async def panel_upload_ended(
+    request: Request, source: str, panel: str, action: str, upload: str, principal: Reader
+) -> Response:
+    found = _panel(request, principal, source, panel)
+    if not _can_use(principal, source, found):
+        raise Forbidden
+    return await end_upload(request, principal, found, action, upload)
 
 
 @router.post("/dashboard/add")

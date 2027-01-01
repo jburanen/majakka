@@ -1000,6 +1000,7 @@
 
   // ---------------------------------------------------------------- contents
   const timers = new WeakMap();
+  const missed = new WeakSet(); // panels that did not load again because of an upload in them
   const newest = new WeakMap(); // panel -> number of the last request: older answers are dropped
   const schedule = (panel) => {
     clearTimeout(timers.get(panel));
@@ -1084,6 +1085,7 @@
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const contents = await response.text(); // rendered and escaped by the server
       if (outdated()) return;
+      if (window.majakka.uploads.running(panel)) return void missed.add(panel); // see press()
       const open = [...body.querySelectorAll("details")].map((d) => d.open);
       const unfolded = [...body.querySelectorAll("[data-clamp]")].map((b) => b.dataset.open);
       const scroll = body.scrollTop;
@@ -1161,7 +1163,8 @@
   };
   document.addEventListener("majakka:drawer", () => startIn(drawer));
 
-  const press = async (button, extra = {}, files = []) => {
+  // ``files``: the field with the files to send too.
+  const press = async (button, extra = {}, files = null) => {
     const panel = button.closest(".panel");
     const params = { ...JSON.parse(button.dataset.params), ...extra };
     const number = button.dataset.selection;
@@ -1194,14 +1197,17 @@
       if (chosen !== usual) form.set("backup", chosen);
     } else if (question && (await window.majakka.ask(question, [], [], look)) === null) return;
     form.set("csrf", csrf);
-    for (const file of files) form.append("files", file, file.name);
+    const address = `${url(panel)}/actions/${button.dataset.action}`;
+    const around = { start: () => wait(panel, button), stop: () => stopWaiting(panel), left: leftTheApp };
     // The panel may load again meanwhile, so nothing below relies on the button being in it.
-    const result = await window.majakka.sendAction(`${url(panel)}/actions/${button.dataset.action}`, form, params, {
-      start: () => wait(panel, button),
-      stop: () => stopWaiting(panel),
-      left: leftTheApp,
-      ...look,
-    });
+    let result;
+    if (files?.files.length && "direct" in files.dataset) {
+      result = await window.majakka.sendDirect(address, files, csrf, params, around);
+      if (missed.delete(panel) && !result?.ok) load(panel);
+    } else {
+      for (const file of files?.files ?? []) form.append("files", file, file.name);
+      result = await window.majakka.sendAction(address, form, params, { ...around, ...look });
+    }
     if (!result) return;
     if (result.ok && result.href) {
       if (window.majakka.openDrawer(result.href, button)) return void stopWaiting(panel);
@@ -1275,8 +1281,7 @@
     const button = e.submitter?.dataset.action ? e.submitter : e.target.querySelector("[data-action]");
     if (editing || !button || button.disabled) return;
     const fields = [...e.target.querySelectorAll("[data-field]:enabled")].filter(counts);
-    const files = [...(e.target.querySelector("[data-files]:enabled")?.files ?? [])];
-    press(button, Object.fromEntries(fields.map((f) => [f.dataset.field, valueOf(f)])), files);
+    press(button, Object.fromEntries(fields.map((f) => [f.dataset.field, valueOf(f)])), e.target.querySelector("[data-files]:enabled"));
   });
 
   // Enter in a field next to the buttons for the selected rows presses the first of them.

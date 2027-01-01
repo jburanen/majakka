@@ -10,6 +10,17 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.5.11] - 2027-01-01
+
+### Added
+
+- **[core]** Plugin API 9.18: direct uploads. Files of any size can go from the browser straight to the server of a plugin, and not
+  through Majakka, with progress, a button to cancel, and a question before the page is left. If it fails, Majakka says why in plain words. A `FILES` field asks for it with
+  `direct`, and the plugin makes a ticket for each file in `upload_ticket()`, and hears how it ended in `upload_done()` or `upload_failed()`.
+- **[core]** Plugin API 9.18: a setting with `browser_address` is where browsers reach the server of a plugin. While the plugin
+  is enabled, pages may connect to exactly the origin that an administrator saved there.
+- **[core]** An example of both, a plugin and a small server, is in `examples/direct-upload`.
+
 ## [0.5.10] - 2027-01-01
 
 ### Added

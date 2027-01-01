@@ -242,14 +242,21 @@
     if (back) history.back();
     else history.replaceState(null, "", pageWith(null));
   };
-  const mayLeave = async () =>
-    !now || !form() || !changes() ||
-    (await window.majakka.ask("Discard your changes? They are not saved yet.", [], [], "Discard")) !== null;
+  const mayLeave = async () => {
+    if (now && window.majakka.uploads.running(drawer)) {
+      const question = "Stop the upload? It is not complete yet.";
+      if ((await window.majakka.ask(question, [], [], { ok: "Stop the upload" })) === null) return false;
+      window.majakka.uploads.cancel(drawer);
+      return true;
+    }
+    return !now || !form() || !changes() ||
+      (await window.majakka.ask("Discard your changes? They are not saved yet.", [], [], "Discard")) !== null;
+  };
   let asking = false;
   const tryClose = async () => {
     if (asking) return;
     asking = true;
-    if (await mayLeave()) close();
+    if ((await mayLeave()) && now) close(); // what was sent meanwhile may have closed it
     asking = false;
   };
 
@@ -460,8 +467,8 @@
     if (response.redirected) location.reload();
     return response.redirected;
   };
-  // A button of a plugin's drawer.
-  const act = async (button, fields, files = []) => {
+  // A button of a plugin's drawer. ``files``: the field with the files to send too.
+  const act = async (button, fields, files = null) => {
     const { action, confirm: question } = button.dataset;
     const look = { danger: button.classList.contains("danger") };
     if (question && (await window.majakka.ask(question, [], [], look)) === null) return;
@@ -469,15 +476,17 @@
     const address = now;
     const data = new FormData();
     data.set("csrf", csrf);
-    for (const file of files) data.append("files", file, file.name);
     clearErrors();
     say("");
     const params = { ...JSON.parse(button.dataset.params), ...fields };
-    const result = await window.majakka.sendAction(post + action, data, params, {
-      start: () => busy(button, true),
-      stop: () => busy(button, false),
-      left: signedOut,
-    });
+    const around = { start: () => busy(button, true), stop: () => busy(button, false), left: signedOut };
+    let result;
+    if (files?.files.length && "direct" in files.dataset) {
+      result = await window.majakka.sendDirect(post + action, files, csrf, params, around);
+    } else {
+      for (const file of files?.files ?? []) data.append("files", file, file.name);
+      result = await window.majakka.sendAction(post + action, data, params, around);
+    }
     busy(button, false);
     if (!result) return;
     if (now !== address) return void (result.toast && window.majakka.toast(result.toast)); // closed meanwhile
@@ -566,7 +575,7 @@
     for (const list of sent.querySelectorAll("[data-rows]")) {
       fields[list.dataset.rows] = JSON.stringify(rowsOf(list).filter((r) => r.some((v) => v !== "")));
     }
-    act(button, fields, [...(sent.querySelector("[data-files]:enabled")?.files ?? [])]);
+    act(button, fields, sent.querySelector("[data-files]:enabled"));
   });
 
   const asked = new URL(location.href).searchParams.get("drawer") && addressIn(location.href);

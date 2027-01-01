@@ -16,6 +16,7 @@ from majakka.core.os_types import check
 from majakka.core.plugins.base import PluginManifest
 from majakka.core.plugins.fields import FieldType, InputField
 from majakka.core.plugins.manager import PluginManager
+from majakka.core.plugins.uploads import browser_origin
 from majakka.core.secrets import PluginSecrets, SecretValue
 
 SETTING = "plugin_settings"  # plugin id -> name -> value
@@ -67,6 +68,21 @@ class PluginOptions:
         if not any(f.name == name and f.type is FieldType.HOST for f in fields):
             raise ValueError(f"{name[:40]} is not a setting of this plugin that names a host")
         return str(self.values(plugin_id).get(name, ""))
+
+    def browser_field(self, plugin_id: str) -> InputField | None:
+        """The setting with the address at which browsers reach the plugin's server."""
+        manifest = self._manifest(plugin_id)
+        return next((f for f in manifest.settings if f.browser_address), None) if manifest else None
+
+    def browser_origin(self, plugin_id: str) -> str:
+        """The origin that an administrator saved there, or "". Also for a plugin that is disabled:
+        see DirectUploads.origins()."""
+        field = self.browser_field(plugin_id)
+        saved = self._saved.get(plugin_id, {}).get(field.name) if field else None
+        try:
+            return browser_origin(saved) if isinstance(saved, str) else ""
+        except ValueError:  # saved for an older version, where the setting was something else
+            return ""
 
     # ------------------------------------------------------------------ secrets
     def _secret_field(self, plugin_id: str, name: str) -> InputField:
@@ -167,5 +183,10 @@ class PluginOptions:
             )
 
     async def update(self, plugin_id: str, given: Mapping[str, Any]) -> None:
-        """Change only these, such as from a form of the plugin itself. Raises ValueError."""
-        await self.save(plugin_id, {**self.values(plugin_id), **given})
+        """Change only these, such as from a form of the plugin itself. Raises ValueError. Not the
+        browser address: pages send files there, which only an administrator can allow."""
+        field = self.browser_field(plugin_id)
+        was = self.values(plugin_id)
+        if field and field.name in given and given[field.name] != was.get(field.name, ""):
+            raise ValueError(f"{field.label}: change this on the settings page of the plugin.")
+        await self.save(plugin_id, {**was, **given})

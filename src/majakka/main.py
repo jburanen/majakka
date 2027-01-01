@@ -54,7 +54,7 @@ from majakka.web import (
     workflow_routes,
 )
 from majakka.web.https import HttpsListener, HttpsRedirect
-from majakka.web.request_checks import SECURITY_HEADERS, BodyLimit
+from majakka.web.request_checks import SECURITY_HEADERS, BodyLimit, content_policy
 from majakka.web.security import (
     SESSION_COOKIE,
     BackgroundRequests,
@@ -132,6 +132,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             response = await call_next(request)
         for name, value in SECURITY_HEADERS.items():
             response.headers.setdefault(name, value)
+        # Pages may send files to the servers of some plugins. Only the users who can do that are
+        # told where those are, so not anyone at the sign-in page.
+        principal = getattr(request.state, "principal", None)
+        send_to = runtime.direct_uploads.origins(principal.can_write) if principal else []
+        response.headers.setdefault("Content-Security-Policy", content_policy(send_to))
         return response
 
     app.add_middleware(BodyLimit)  # added first = innermost, which it has to be

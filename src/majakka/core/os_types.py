@@ -13,6 +13,7 @@ from majakka.core.os_logos import logo_for
 from majakka.core.plugins.fields import FieldType, InputField
 from majakka.core.plugins.manager import PluginManager
 from majakka.core.plugins.os_types import CORE_OS_TYPES, OSTypeSpec
+from majakka.core.plugins.uploads import browser_origin
 
 MAX_SECRET = 64_000
 
@@ -128,7 +129,7 @@ def check_value(f: InputField, value: Any) -> str | int | bool:
     allowed = (c.isprintable() or (c == "\n" and f.lines > 1) for c in text)
     if len(text) > f.max_length or not all(allowed):
         raise ValueError("is too long or has characters that are not allowed")
-    return text
+    return browser_origin(text) if f.browser_address else text
 
 
 def _secret(f: InputField, value: Any) -> str:

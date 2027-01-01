@@ -17,6 +17,9 @@ pytest -q -n 8                  # on 8 processor cores at once; without -n, one 
 Without it, commits are not checked for secrets, private names or ruff problems, and CI is the
 first to notice.
 
+`tests/test_direct_uploads_browser.py` runs in a real browser, without a window. It uses the Chrome or Edge that is
+installed, and is skipped if there is none, except in CI.
+
 ### Checks that run by themselves
 
 - **On every commit**, with the pre-commit hooks: secret scanning, the private-string guard

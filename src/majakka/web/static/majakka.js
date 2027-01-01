@@ -667,7 +667,7 @@
     for (const field of form.querySelectorAll("[data-when]")) {
       const when = Object.entries(JSON.parse(field.dataset.when));
       field.hidden = !when.every(([name, value]) => chosen(name) === value);
-      for (const el of field.querySelectorAll("[data-field], [data-files]")) el.disabled = field.hidden;
+      for (const el of field.querySelectorAll("[data-field], [data-files]")) el.disabled = field.hidden || Boolean(el.closest("[data-uploading]"));
     }
     for (const el of form.querySelectorAll("[data-placeholders]")) {
       el.dataset.usualPlaceholder ??= el.placeholder;

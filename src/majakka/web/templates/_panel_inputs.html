@@ -4,7 +4,7 @@
 {% if f.type.value == 'files' %}
 {# Not a label around it, as the control has one of its own. The script sends the files next to the parameters. #}
 <div class="field files" data-drop{% if f.when %} data-when="{{ f.when | tojson | forceescape }}"{% endif %}><span>{{ f.label }}</span>
-  {{ upload('files-' ~ f.name, '', f.label, many=True) }}
+  {{ upload('files-' ~ f.name, '', f.label, many=True, direct=f.direct) }}
   {% if f.help %}<p class="help">{{ f.help }}</p>{% endif %}</div>
 {% elif f.type.value == 'select' and f.buttons and kind == 'field' %}
 {# Radios that look like buttons. Not a label around them, as each has one of its own. #}
