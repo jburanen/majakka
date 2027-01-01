@@ -71,6 +71,8 @@ class Switch(_Strict):
 
 
 class Fields(_Strict):
+    # SECRET and, since plugin API 9.17, SECRET_TEXT fields are empty each time, and their values
+    # are never logged. Never put one in a message, an exception, or the inputs of a job.
     type: Literal["fields"] = "fields"
     fields: list[InputField] = Field(min_length=1)
     shown_for: str = ""  # a choice of the Switch
@@ -144,8 +146,8 @@ class DrawerContent(_Strict):
     def _consistent(self) -> DrawerContent:
         fields = [f for p in self.parts if isinstance(p, Fields) for f in p.fields]
         check_fields(fields, files=True)
-        if any(f.is_secret and f.type is not FieldType.SECRET for f in fields):
-            raise ValueError("a drawer cannot ask for secrets, except one-line ones")
+        if any(f.type is FieldType.SSH_KEY for f in fields):
+            raise ValueError("a drawer cannot ask for SSH_KEY: use SECRET_TEXT, and check the key")
         rows = [p.name for p in self.parts if isinstance(p, Rows)]
         names = [f.name for f in fields] + rows
         if len(set(names)) != len(names):

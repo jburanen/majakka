@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Any
 
 from majakka.core.events import PluginEvents
-from majakka.core.logbook import CORE_AREAS
+from majakka.core.logbook import CORE_AREAS, SYSTEM, acting_as
 from majakka.core.plugins.base import (
     PLUGIN_API_VERSION,
     Plugin,
@@ -386,8 +386,10 @@ class PluginManager:
             ctx = self._context_factory(manifest.id, self._plugin_config.get(manifest.id, {}))
             if isinstance(ctx.events, PluginEvents):
                 ctx.events.declare(e.type for e in manifest.events)
-            instance = cls(ctx)
-            await instance.setup()
+            # Not the administrator who enables it: what it starts here goes on by itself.
+            with acting_as(SYSTEM):
+                instance = cls(ctx)
+                await instance.setup()
             loaded = LoadedPlugin(instance, source)
             self.on_load(loaded)
             self.plugins[manifest.id] = loaded

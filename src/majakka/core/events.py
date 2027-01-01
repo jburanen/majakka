@@ -10,6 +10,7 @@ import asyncio
 from collections import defaultdict
 from collections.abc import Awaitable, Callable, Iterable
 
+from majakka.core.logbook import SYSTEM, set_actor
 from majakka.core.models import Event
 from majakka.log import get_logger
 
@@ -47,15 +48,26 @@ class PluginEvents(EventBus):
         self._bus = bus
         self._plugin_id = plugin_id
         self._declared: frozenset[str] = frozenset()
-        self._mine: list[tuple[str, Handler]] = []
+        # The prefix, the handler of the plugin, and what the bus calls for it.
+        self._mine: list[tuple[str, Handler, Handler]] = []
 
     def subscribe(self, prefix: str, handler: Handler) -> None:
-        self._bus.subscribe(prefix, handler)
-        self._mine.append((prefix, handler))
+        async def handle(event: Event) -> None:
+            # Each handler has a context of its own. The user whose request or job published the
+            # event did not ask the plugin for anything.
+            set_actor(SYSTEM)
+            await handler(event)
+
+        self._bus.subscribe(prefix, handle)
+        self._mine.append((prefix, handler, handle))
 
     def unsubscribe(self, prefix: str, handler: Handler) -> None:
-        self._mine.remove((prefix, handler))
-        self._bus.unsubscribe(prefix, handler)
+        # Compared with ==, as each use of a method makes a new object.
+        found = next((m for m in self._mine if m[:2] == (prefix, handler)), None)
+        if found is None:
+            raise ValueError("this handler is not subscribed")
+        self._mine.remove(found)
+        self._bus.unsubscribe(prefix, found[2])
 
     def declare(self, types: Iterable[str]) -> None:
         """The types in PluginManifest.events: called by the loader, before setup()."""
@@ -71,5 +83,5 @@ class PluginEvents(EventBus):
         await self._bus.publish(own)
 
     def close(self) -> None:
-        for prefix, handler in list(self._mine):
+        for prefix, handler, _ in list(self._mine):
             self.unsubscribe(prefix, handler)

@@ -10,6 +10,19 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.5.10] - 2027-01-01
+
+### Added
+
+- **[core]** Plugin API 9.17: `ctx.current_user()` is the name of the user who pressed the button, or started the job or workflow,
+  for the logs of other systems. It is `system` for schedules, events and what a plugin does by itself.
+- **[core]** Plugin API 9.17: drawers can have `SECRET_TEXT` fields, for a secret of more than one line, such as an SSH private key.
+
+### Changed
+
+- **[core]** What a plugin does because of an event, or by itself after an administrator enabled it, is logged as done by `system`, and
+  no longer by the user whose job or click came before it.
+
 ## [0.5.9] - 2026-12-31
 
 ### Added
