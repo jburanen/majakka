@@ -355,7 +355,31 @@ in the colour of the text, like its own icons. Allowed are the shapes `path`, `c
 | `ctx.linked_host` | `await linked_host(item)` is the same host as a `LinkedHost` with its `id` and `name`, such as for `Button(reboot=...)`, or `None`. Since plugin API 9.6 |
 | `ctx.host_setting` | `host_setting(name)` is the host that an administrator chose in a setting of the type `HOST`, or `None`. The plugin may connect to it, also if it uses no hosts. Since plugin API 8.11 |
 | `ctx.logger` | structlog logger bound to the plugin id |
+| `ctx.current_user()` | The username of who asked for what runs now, see [Who asked for it](#who-asked-for-it). Since plugin API 9.17 |
 | `ctx.time_zone()` | Majakka's time zone, such as `"Europe/Helsinki"`. For a schedule of the plugin's own, check the crontab expression that a user gives with `check_cron(value)`, which raises `ValueError` with a message for the user, and find when it next runs with `next_run(cron, ctx.time_zone(), after)`. Since plugin API 7.17 |
+
+### Who asked for it
+
+If your plugin works with a tool that has a log of its own, that log only knows the account of Majakka. Tell it who it was
+with `ctx.current_user()` (since plugin API 9.17):
+
+```python
+async def run_action(self, action, host, inputs):
+    reason = f"Majakka, for {self.ctx.current_user()}"
+```
+
+| Called in | Returns |
+|---|---|
+| `panel_action()`, `drawer_action()`, and the two for uploads | The username of who pressed the button |
+| `run_action()`, and the methods of a patch provider, in a job or a step of a workflow | The username of who started it |
+| The same, started by a schedule or an event | `"system"` |
+| A handler of `ctx.events`, `deliver()` of a notifier for an event, `setup()`, and background work started in those | `"system"` |
+
+Call it when you need the name, and do not keep it: the next call can be for someone else.
+
+**The name is only for logs. Never use it to decide what someone may do.** It is text, not proof: a user can have the same name in
+two login methods, or be called `system`. Core checks the roles before it calls the plugin. For what only administrators may
+do, set `admin_only=True` on the panel or drawer.
 
 ## Using hosts
 
@@ -724,7 +748,7 @@ async def panel_action(self, panel_id, action, params):
 
 Core checks the inputs against the action's fields, calls `run_action()` for each host with
 the usual limits, and keeps the results on the Jobs page. The job is in the name of the user
-who pressed the button. The action needs no `workflow=True`. Mistakes raise `ValueError`.
+who pressed the button, and `ctx.current_user()` in it is that name. The action needs no `workflow=True`. Mistakes raise `ValueError`.
 Never start a job from `panel()` or `panel_view()`: read-only users can load those.
 
 ## Cache
@@ -1472,7 +1496,7 @@ To open one:
 | Part of a group | Shows |
 |---|---|
 | `Text` | As in a panel. With a `label`, it is one line of facts |
-| `Fields` | `InputField`s, as in a form |
+| `Fields` | `InputField`s, as in a form, and also `SECRET_TEXT`, see [below](#secrets-in-a-drawer) |
 | `Rows` | Rows of one or more text fields that users add, change and remove, such as ports. A column can be a `SECRET`: give `None` as its values. `rows_of(params, rows)` reads what they sent. A value of `None` is not shown, such as a password, and comes back as `None` if it stays as it is |
 | `Switch` | Chooses which `Fields` and `Rows` are shown: those with this `shown_for`, such as those of one service. The others are still sent. A group with nothing to show for the choice is hidden. All groups with a `shown_for` are drawn in one frame with the switch, whichever column they are in, and those with rows of several fields get its full width |
 
@@ -1484,6 +1508,25 @@ another drawer. `ask` and `job_id` work as for `panel_action()`.
 
 A `FILES` field works as in a form. If the user chose files, `drawer_upload(drawer_id, action, params, files)` is called in place
 of `drawer_action()`, and again with the same files after a question.
+
+#### Secrets in a drawer
+
+A drawer can ask for a `SECRET` (one line) and, since plugin API 9.17, for a `SECRET_TEXT`, such as an SSH private key to pass on to
+another system. A `Form` in a panel can only have a `SECRET`.
+
+```python
+Fields(fields=[InputField(name="private_key", label="Private key", type=FieldType.SECRET_TEXT)])
+```
+
+- The field is empty each time the drawer opens. Show in a `Text` or the `help` whether there is a key already, and read an empty
+  value as "keep it".
+- `params["private_key"]` has the text as it was entered, with its line breaks as `\n`, also the last one. Majakka does not trim,
+  check or store it, and the browser does not enforce `max_length`, as it would cut off a key without a word. Check it yourself.
+- Core logs the names of the fields, never their values, and does not send them back. That is then up to the plugin: never put the value
+  in an `ActionResult`, a toast, a log, `ctx.cache` or `ctx.store`. Keep it out of exceptions too, as core logs and shows those.
+- Never give it to `ctx.start_job()`: the inputs of jobs are in the database and the logs. Use it in `drawer_action()`, or save it
+  with `ctx.save_setting_secret()` and read it in the job with `ctx.secret()`. That leaves out the line break at the end, which
+  some tools want after a key.
 
 Check in `drawer_action()` that what the user saw is still so, if a change made elsewhere meanwhile would be lost.
 

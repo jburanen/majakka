@@ -63,7 +63,7 @@ if TYPE_CHECKING:
 # Bump the major number on any breaking change to the plugin-facing API
 # (this package except manager.py, core/models.py, and PluginContext),
 # and the minor number when something is added.
-PLUGIN_API_VERSION = "9.16"
+PLUGIN_API_VERSION = "9.17"
 _WEB = r"^https?://[^\s/]+(/\S*)?$"
 
 
@@ -443,6 +443,11 @@ class PluginContext:
     # The host, and the item on it, such as a container, that something runs in, or None if that is
     # not certain. For what the plugin gives as LinkedItem.at. Since plugin API 9.12.
     place_of: Callable[[Place], Awaitable[Placed | None]] = _no_place
+    # The username of who asked for what runs now: who pressed the button or Save, or started the
+    # job or workflow. "system" if no user did, such as for a schedule, an event or setup(). Only
+    # to name them in the logs of other systems: never decide by it what someone may do. Since
+    # plugin API 9.17.
+    current_user: Callable[[], str] = lambda: "system"
 
 
 class Plugin:

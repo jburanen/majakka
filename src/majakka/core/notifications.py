@@ -40,7 +40,7 @@ from sqlalchemy import select
 from majakka.core.auth.models import Principal, Role
 from majakka.core.db import Database, LocalUserRecord, PreferenceRecord, ProfileRecord
 from majakka.core.events import EventBus
-from majakka.core.logbook import AuditLog, current_client
+from majakka.core.logbook import SYSTEM, AuditLog, current_client, set_actor
 from majakka.core.models import Event, Notification, Urgency
 from majakka.core.organization import Organization
 from majakka.core.plugins.capabilities import Capability, Notifier
@@ -589,6 +589,7 @@ class Notifications:
         return role >= _audience(spec)
 
     async def _deliver(self, plugin_id: str, notification: Notification, to: list[str]) -> None:
+        set_actor(SYSTEM)  # in a task of its own: an event is the reason, and not a user
         now = time.monotonic()
         self._sent = [t for t in self._sent if now - t < 60]
         if len(self._sent) >= RATE:
