@@ -729,15 +729,13 @@ class Buttons(_Strict):
     hint: str = ""
 
 
-def _check_inputs(fields: list[InputField], *, form: bool = False, table: bool = False) -> None:
-    check_fields(fields, files=form)
-    if not (table or form) and any(f.buttons for f in fields):
-        raise ValueError("only a form and the filters of a table can have buttons for a select")
-    # A form may ask for a one-line secret, for a secret setting of the plugin: see
-    # ctx.save_setting_secret. It is never shown again, so it cannot have a default.
-    allowed = (FieldType.SECRET,) if form else ()
+def _check_inputs(fields: list[InputField], *, form: bool = False) -> None:
+    check_fields(fields, form=form)
+    # A form may ask for a secret, for a secret setting of the plugin (ctx.save_setting_secret) or to
+    # send it on to a host. It is never shown again, so it cannot have a default.
+    allowed = (FieldType.SECRET, FieldType.SECRET_TEXT) if form else ()
     if any(f.is_secret and f.type not in allowed for f in fields):
-        raise ValueError("a panel cannot ask for secrets, except a one-line one in a form")
+        raise ValueError("a panel cannot ask for secrets, except in a form, and never for SSH keys")
     if not form and any(f.when or f.placeholders for f in fields):
         raise ValueError("in a panel, only fields in a form can use 'when' and 'placeholders'")
 
@@ -763,10 +761,9 @@ class Filters(_Strict):
 class Form(_Strict):
     """Fields with a button. panel_action() gets the values as text, with "true" or
     "false" for BOOL, next to ``params``. Those that are hidden by ``when`` are left out. BOOL
-    fields at the end are next to the button. Only operators and administrators see it. A SECRET
-    field is empty each time, and its value is never logged: save it with
-    ctx.save_setting_secret, and never put it in a message. With a FILES field (since plugin API
-    8.12), panel_upload() is called in place of panel_action() if the user chose any."""
+    fields at the end are next to the button. Only read-write users see it. A SECRET or
+    SECRET_TEXT field is empty each time, and its value is never logged: save it with
+    ctx.save_setting_secret or send it on, and never put it in a message or the inputs of a job."""
 
     type: Literal["form"] = "form"
     fields: list[InputField] = Field(min_length=1)
