@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import re
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from urllib.parse import quote, unquote, urlsplit
 
@@ -44,6 +46,12 @@ class Download:
     commit: str
     ref: str  # the branch, tag or commit of the link, or "" for the default branch
     folder: str  # in the repository, or ""
+
+
+@dataclass(frozen=True)
+class Newest:
+    ref: str  # the branch or release, or "" for the default branch
+    commit: str
 
 
 def parse_link(link: str) -> GitHubLink:
@@ -102,12 +110,24 @@ def _refused(status: int) -> GitHubError:
     return GitHubError(f"GitHub answered with an error ({status}). Try again later.")
 
 
+def _tag(release: httpx.Response) -> str:
+    try:
+        tag = release.json()["tag_name"]
+    except (ValueError, KeyError, TypeError):
+        tag = None
+    if not isinstance(tag, str) or not all(
+        _PART.fullmatch(p) and p not in (".", "..") for p in tag.split("/")
+    ):
+        raise GitHubError("GitHub gave an answer that Majakka does not understand.")
+    return tag
+
+
 class GitHub:
     def __init__(self, transport: httpx.AsyncBaseTransport | None = None) -> None:
         self._transport = transport  # for tests
 
-    async def download(self, link: GitHubLink, limit: int) -> Download:
-        """Raises GitHubError. ``limit``: bytes."""
+    @asynccontextmanager
+    async def _http(self) -> AsyncIterator[httpx.AsyncClient]:
         try:
             async with httpx.AsyncClient(
                 timeout=TIMEOUT,
@@ -115,10 +135,46 @@ class GitHub:
                 transport=self._transport,
                 event_hooks={"request": [_only_github]},
             ) as http:
-                commit, used = await self._commit(http, link)
-                data = await self._archive(http, link, commit, limit)
+                yield http
         except httpx.HTTPError as exc:
             raise GitHubError(f"Majakka cannot reach GitHub ({type(exc).__name__}).") from None
+
+    async def newest(self, link: GitHubLink, ref: str, commit: str) -> Newest | None:
+        """What there is now for something that was downloaded before, from this ``ref`` and
+        ``commit``: the last commit of the same branch, or the latest release if it was a tag.
+        None: it was one commit, or a tag in a repository without releases, which stay as they
+        are. Raises GitHubError."""
+        if len(ref) >= 7 and commit.startswith(ref.lower()):
+            return None
+        repo = f"{API}/repos/{link.owner}/{link.repo}"
+        async with self._http() as http:
+            if ref:
+                branch = await http.get(f"{repo}/git/ref/heads/{quote(ref)}")
+                if branch.status_code == 404:
+                    latest = await http.get(f"{repo}/releases/latest")
+                    if latest.status_code == 404:
+                        return None
+                    if latest.status_code != 200:
+                        raise _refused(latest.status_code)
+                    ref = _tag(latest)
+                elif branch.status_code != 200:
+                    raise _refused(branch.status_code)
+            rest = tuple(ref.split("/")) if ref else ()
+            found, _ = await self._commit(
+                http, GitHubLink(link.owner, link.repo, rest, whole=bool(rest))
+            )
+        return Newest(ref, found)
+
+    async def at(self, link: GitHubLink, commit: str, limit: int) -> bytes:
+        """The archive of one commit, as in Download.data. Raises GitHubError."""
+        async with self._http() as http:
+            return await self._archive(http, link, commit, limit)
+
+    async def download(self, link: GitHubLink, limit: int) -> Download:
+        """Raises GitHubError. ``limit``: bytes."""
+        async with self._http() as http:
+            commit, used = await self._commit(http, link)
+            data = await self._archive(http, link, commit, limit)
         return Download(data, commit, "/".join(link.rest[:used]), "/".join(link.rest[used:]))
 
     async def _commit(self, http: httpx.AsyncClient, link: GitHubLink) -> tuple[str, int]:

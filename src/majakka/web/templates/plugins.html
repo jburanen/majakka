@@ -23,7 +23,8 @@
 {% block title %}Plugins · Majakka{% endblock %}
 {% block content %}
 <div class="page-head"><h1>Plugins</h1>
-  <div class="actions">{% if principal.can_administer() %}{{ icon_link('upload', 'Import a plugin', '/plugins/import') }}{% endif %}{% include "_bell.html" %}</div></div>
+  <div class="actions">{% if principal.can_administer() %}{% if followed %}<form method="post" action="/plugins/import/updates">
+    <input type="hidden" name="csrf" value="{{ csrf }}">{{ icon_button('refresh', 'Look for updates of the plugins from GitHub') }}</form>{% endif %}{{ icon_link('upload', 'Import a plugin', '/plugins/import') }}{% endif %}{% include "_bell.html" %}</div></div>
 {% if plugin_errors %}
 <section class="card">
   <h2>Failed to load</h2>
@@ -48,13 +49,13 @@
       sort='+Name' if rows | selectattr(2) | list | length in (0, rows | length) else '+Enabled') }}
     <tbody>
     {% for pid, p, loaded in rows %}
-      {% set m = p.manifest %}
+      {% set m = p.manifest %}{% set new = update(pid) %}
       <tr>
         <td class="fixed"><span class="plugin-name">{{ plugin_icon(m) }}<span>{% if loaded and m.sidebar %}<a href="/plugins/{{ pid }}">{{ m.long_name }}</a>{% else %}{{ m.long_name }}{% endif %}<br><small class="muted">{{ m.short_name }}</small></span></span></td>
         <td class="mark">{{ enabled(pid, m.long_name, pid not in disabled, loaded) }}</td>
         <td class="mark">{% if m.sidebar %}{{ sidebar(pid, m.long_name, in_sidebar(pid)) }}{% else %}<span class="muted" title="This plugin has no page.">-</span>{% endif %}</td>
         <td class="fill">{{ m.description }}</td>
-        <td class="fixed">{{ m.version }}</td>
+        <td class="fixed">{{ m.version }}{% if new %}<br><span{% if new.problem %} class="muted"{% endif %} title="{{ new.problem or 'An update is available' }}">&#8627; {{ new.version }}</span>{% endif %}</td>
         <td class="fixed">{{ 'core' if p.tier.value == 'core' else m.author }}</td>
         <td class="fixed">{% for c in m.capabilities | sort %}<button type="button" class="tag" data-tag="{{ c.value }}" aria-pressed="false" title="{{ meanings[c] }}. Show only the plugins with {{ c.value }}">{{ c.value }}</button>{% endfor %}</td>
         <td>{% for a in m.actions %}<span class="tag" title="{{ a.name }}">{{ m.log_name(a.short_name) }}</span>{% else %}-{% endfor %}</td>
@@ -62,7 +63,7 @@
         {% set size = sizes[pid] %}
         <td class="fixed" data-sort="{{ size.total }}" title="{{ size.files | size }} of files, {{ size.data | size }} in the database">{{ size.total | size }}</td>
         <td class="mark">{% if m.source_url %}{% set site = source_site(m.source_url) %}<a class="source" href="{{ m.source_url }}" target="_blank" rel="noopener" title="Source on {{ site[1] }}" aria-label="Source of {{ m.long_name }} on {{ site[1] }}">{{ icon(site[0]) }}</a>{% else %}-{% endif %}</td>
-        <td class="row-actions">{{ icon_link('settings', 'Settings of ' ~ m.long_name, '/plugins/' ~ pid ~ '/settings') }}
+        <td class="row-actions">{% if new and principal.can_administer() %}{{ icon_link('upgrade', ('Why ' ~ m.long_name ~ ' cannot be updated to ' if new.problem else 'Update ' ~ m.long_name ~ ' to ') ~ new.version, '/plugins/import/updates/' ~ pid) }}{% endif %}{{ icon_link('settings', 'Settings of ' ~ m.long_name, '/plugins/' ~ pid ~ '/settings') }}
           {%- if is_imported(pid) and principal.can_administer() %}{% set from = origin(pid) %}
           <form method="post" action="/plugins/{{ pid }}/remove" data-confirm="Remove {{ m.long_name }}? Its files, settings, secrets and what it keeps are deleted. Workflows that use it will fail.">
             <input type="hidden" name="csrf" value="{{ csrf }}">

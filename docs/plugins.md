@@ -1896,6 +1896,21 @@ The checks find mistakes. They do not make a plugin safe: once it is confirmed, 
 Importing another version of an imported plugin replaces it, and keeps its settings and data. If the new one does not load, the
 one from before is put back. Removing an imported plugin deletes its files, settings, secrets, cache and store.
 
+### Publishing an update
+
+Raise the `version` in the manifest, make `manifest.json` again, and push both. Majakka looks once a day, and when an administrator
+presses the button on the **Plugins** page, at where a plugin from GitHub came from:
+
+| Imported from | Gets |
+|---|---|
+| The repository | The last commit of the default branch |
+| A branch | The last commit of that branch |
+| A release or tag | The latest release of the repository, but no pre-releases. Nothing if it has no releases |
+| A commit, or a file | Nothing: import the new version |
+
+It is an update only if its version is higher, so commits without a new version are not offered. If a version has more in it than numbers and
+dots, any other version counts as higher. An administrator sees the same review as for an import before the update is installed.
+
 ## Host prerequisites (SSH-based providers)
 
 Let Majakka [create its account](secrets.md#service-accounts) on the host, or create one

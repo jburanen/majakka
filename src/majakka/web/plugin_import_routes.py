@@ -72,7 +72,11 @@ async def check(request: Request, who: Admin) -> Response:
 
 
 async def _review(
-    request: Request, pending: Pending | None, problems: list[Problem], status: int = 200
+    request: Request,
+    pending: Pending | None,
+    problems: list[Problem],
+    status: int = 200,
+    updating: str = "",
 ) -> Response:
     rt = _rt(request)
     m = pending.package.manifest if pending else None
@@ -84,6 +88,7 @@ async def _review(
         "plugin_import_review.html",
         status,
         pending=pending,
+        updating=updating,
         m=m,
         problems=problems,
         old=rt.plugin_import.installed(m.id) if m else None,
@@ -100,6 +105,44 @@ async def _review(
         data_points=DATA_POINTS,
         names={i: f.manifest.long_name for i, f in rt.plugins.found.items()},
     )
+
+
+# Below /plugins/import, as no plugin can have that id: these are never the page of one.
+@router.post("/plugins/import/updates")
+async def look_for_updates(request: Request, _: Admin) -> Response:
+    await verify_csrf(request)
+    found = await _rt(request).plugin_updates.check()
+    for one in found:
+        if one.failed:
+            flash(request, f"{one.name} could not be checked: {one.note}", "warn")
+        elif one.update and one.update.problem:
+            text = f"{one.name} {one.update.version} cannot be installed yet: {one.update.problem}"
+            flash(request, text, "warn")
+        elif one.update:
+            flash(request, f"{one.name} {one.update.version} is available. You have {one.old}.")
+        elif one.note:
+            flash(request, f"No update for {one.name}: {one.note}.".replace("..", "."))
+    if not any(one.update or one.note for one in found):
+        flash(request, "The plugins from GitHub are up to date.")
+    return RedirectResponse("/plugins", 303)
+
+
+@router.get("/plugins/import/updates/{plugin_id}", response_class=HTMLResponse)
+async def update(request: Request, plugin_id: str, who: Admin) -> Response:
+    """The first step of an update: the same as that of an import, from where the plugin came."""
+    if not wanted(request):
+        return over("/plugins", request)
+    service = _rt(request).plugin_import
+    old = service.installed(plugin_id)
+    if old is None:
+        raise HTTPException(404, "plugin not found")
+    try:
+        pending = await service.from_origin(plugin_id, who.key)
+    except PackageError as exc:
+        return await _review(request, None, exc.problems, updating=old.long_name)
+    except GitHubError as exc:
+        return await _review(request, None, [Problem(str(exc))], updating=old.long_name)
+    return await _review(request, pending, [])
 
 
 @router.get("/plugins/import/{token}", response_class=HTMLResponse)

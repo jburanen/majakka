@@ -43,6 +43,7 @@ from majakka.core.plugin_import import IMPORT_DIR, PluginImport
 from majakka.core.plugin_options import PluginOptions
 from majakka.core.plugin_refresh import PluginRefresh
 from majakka.core.plugin_switch import PluginSwitch
+from majakka.core.plugin_updates import PluginUpdates
 from majakka.core.plugins.base import PluginContext
 from majakka.core.plugins.data import DataPoint
 from majakka.core.plugins.manager import PluginManager
@@ -120,6 +121,7 @@ class Runtime:
     plugin_import: PluginImport
     refresh_after: RefreshAfter
     direct_uploads: DirectUploads
+    plugin_updates: PluginUpdates
 
     def overall_status(self, host: Host, trusted: bool) -> HostStatus:
         """``trusted``: there is a trusted key for the host's address."""
@@ -369,6 +371,9 @@ class Runtime:
             host_use.plugins_for,
         )
         switch = PluginSwitch(db, audit, plugins, inventory, jobs, settings.plugins)
+        imports = PluginImport(
+            settings.data_dir / IMPORT_DIR, db, audit, plugins, switch, options, inventory, jobs
+        )
         return cls(
             settings,
             db,
@@ -419,11 +424,10 @@ class Runtime:
             reboots,
             workflow_triggers,
             MaintenanceWatch(inventory.all, lambda: system.time_zone, events),
-            PluginImport(
-                settings.data_dir / IMPORT_DIR, db, audit, plugins, switch, options, inventory, jobs
-            ),
+            imports,
             refresh_after,
             DirectUploads(plugins, options, activity),
+            PluginUpdates(imports, plugins, lambda: system.plugin_updates),
         )
 
     async def start(self) -> None:
@@ -464,9 +468,11 @@ class Runtime:
         self.maintenance_watch.start()  # after those that it starts
         self.tls.start()
         self.os_releases.start()
+        self.plugin_updates.start()
 
     async def stop(self) -> None:
         self.live.close()
+        await self.plugin_updates.stop()
         await self.os_releases.stop()
         await self.tls.stop()
         await self.maintenance_watch.stop()

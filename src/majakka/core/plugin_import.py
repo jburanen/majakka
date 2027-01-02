@@ -10,6 +10,7 @@ same access as Majakka itself. If it does not load, everything is as it was befo
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import secrets
 import shutil
@@ -20,12 +21,13 @@ from pathlib import Path, PurePosixPath
 
 from majakka.core import plugin_cache
 from majakka.core.db import Database
-from majakka.core.github import GitHub, parse_link
+from majakka.core.github import GitHub, GitHubError, Newest, parse_link
 from majakka.core.inventory import InventoryService
 from majakka.core.jobs import JobEngine
 from majakka.core.logbook import AuditLog
 from majakka.core.plugin_options import PluginOptions
 from majakka.core.plugin_package import (
+    MANIFEST,
     MAX_ARCHIVE,
     Archive,
     PackageError,
@@ -66,6 +68,7 @@ class Pending:
     origin: Origin
     user: str  # only who sent it can confirm it
     until: float  # by the monotonic clock
+    update: bool = False  # from where the one that is here came from
 
 
 def _source(repository: str) -> str:
@@ -161,13 +164,38 @@ class PluginImport:
         origin = Origin(_source(parsed.name), found.commit, found.ref, found.folder)
         return await self._read(found.data, origin, user)
 
-    async def _read(self, data: bytes, origin: Origin, user: str) -> Pending:
-        package = await asyncio.to_thread(_open, data, origin)
+    async def newest(self, plugin_id: str) -> Newest | None:
+        """What there is now where an imported plugin came from. None: nothing newer can come, as
+        it was a file, one commit, or a tag without releases. Raises GitHubError."""
+        origin = self.origin(plugin_id)
+        if origin is None or not origin.commit:
+            return None
+        return await self.github.newest(parse_link(origin.source), origin.ref, origin.commit)
+
+    async def fetch(self, plugin_id: str, newest: Newest) -> tuple[bytes, Origin]:
+        """Raises GitHubError."""
+        origin = self._origins[plugin_id]
+        data = await self.github.at(parse_link(origin.source), newest.commit, MAX_ARCHIVE)
+        return data, Origin(origin.source, newest.commit, newest.ref, origin.folder)
+
+    async def from_origin(self, plugin_id: str, user: str) -> Pending:
+        """The first step of an update. Raises PackageError, or GitHubError."""
+        origin, newest = self.origin(plugin_id), await self.newest(plugin_id)
+        if origin is None or newest is None or newest.commit == origin.commit:
+            raise GitHubError("There is no update for this plugin.")
+        return await self._read(*await self.fetch(plugin_id, newest), user, plugin_id)
+
+    async def _read(self, data: bytes, origin: Origin, user: str, update_of: str = "") -> Pending:
+        package = await asyncio.to_thread(open_package, data, origin)
+        if update_of and package.manifest.id != update_of:
+            raise PackageError(other_plugin(package.manifest.id, update_of))
         if problems := self.problems(package.manifest):
             raise PackageError(*problems)
         now = time.monotonic()
         kept = [p for p in self._pending.values() if p.until > now][-(MAX_WAITING - 1) :]
-        pending = Pending(secrets.token_urlsafe(24), package, origin, user, now + MAX_AGE)
+        pending = Pending(
+            secrets.token_urlsafe(24), package, origin, user, now + MAX_AGE, bool(update_of)
+        )
         self._pending = {p.token: p for p in (*kept, pending)}
         return pending
 
@@ -357,15 +385,36 @@ class PluginImport:
         return old
 
 
-def _open(data: bytes, origin: Origin) -> PluginPackage:
+def other_plugin(found: str, wanted: str) -> Problem:
+    return Problem(
+        f"The repository now has the plugin {found!r} there, and not {wanted!r}.",
+        "Import it from a link if you want it.",
+    )
+
+
+def _files(data: bytes, origin: Origin) -> tuple[str, dict[str, bytes]]:
     archive = read_archive(data)
     if origin.commit:  # GitHub puts everything in one folder, named after the commit
         archive = Archive(
             {p.partition("/")[2]: d for p, d in archive.files.items() if "/" in p},
             {p.partition("/")[2] for p in archive.links if "/" in p},
         )
-    name, files = find_package(archive, origin.folder)
+    return find_package(archive, origin.folder)
+
+
+def open_package(data: bytes, origin: Origin) -> PluginPackage:
+    """Raises PackageError."""
+    name, files = _files(data, origin)
     return check_package(files, name)
+
+
+def claimed_version(data: bytes, origin: Origin) -> str:
+    """The version that a package says it has, also if it cannot be imported. Empty: unknown."""
+    try:
+        version = json.loads(_files(data, origin)[1][MANIFEST])["version"]
+    except (PackageError, ValueError, KeyError, TypeError, RecursionError):
+        return ""
+    return version[:50] if isinstance(version, str) else ""
 
 
 def _reason(exc: BaseException) -> str:

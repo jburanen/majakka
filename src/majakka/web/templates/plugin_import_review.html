@@ -5,12 +5,16 @@
 {% macro fact(name) %}<div class="fact"><span>{{ name }}</span><span>{{ caller() }}</span></div>{% endmacro %}
 {% macro web(url) %}<a href="{{ url }}" target="_blank" rel="noopener">{{ url }}</a>{% endmacro %}
 {% macro came_from(o) %}{{ o.source }}{% if o.folder %}, folder {{ o.folder }}{% endif %}{% if o.ref %}, {{ o.ref }}{% endif %}{% if o.commit %}, commit <code title="{{ o.commit }}">{{ o.commit[:12] }}</code>{% endif %}{% endmacro %}
-{% if not m %}
+{% if not m and updating %}
+{% call head('plugin-review', 1, 'Update plugin', updating) %}{{ icon('upgrade') }}{% endcall %}
+<div class="drawer-body"><div data-answer>{{ problem_list(problems, 'This update cannot be installed') }}</div></div>
+<footer class="drawer-foot">{{ cancel('Close') }}</footer>
+{% elif not m %}
 {% call head('plugin-review', 1, 'Import a plugin') %}{{ icon('upload') }}{% endcall %}
 <div class="drawer-body"><div data-answer><p class="status failed">{{ icon('x') }}Majakka no longer has this plugin: it keeps one for half an hour, until it is confirmed. Import it again.</p></div></div>
 <footer class="drawer-foot"><a class="button" href="/plugins/import">Import again</a>{{ cancel('Close') }}</footer>
 {% else %}
-{% call head('plugin-review', 2, 'Import plugin', m.long_name, m.short_name) %}<svg class="icon" width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">{{ m.icon | safe }}</svg>{% endcall %}
+{% call head('plugin-review', 2, 'Update plugin' if pending.update else 'Import plugin', m.long_name, m.short_name) %}<svg class="icon" width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">{{ m.icon | safe }}</svg>{% endcall %}
 <div class="drawer-body">
 <div data-answer>{{ problem_list(problems, 'This plugin was not imported') }}</div>
 <div class="flash warn">Its code runs inside Majakka, with access to everything that Majakka has: your hosts, their logins and all secrets.
@@ -71,6 +75,6 @@
 </div>
 <form method="post" id="drawer-form" action="/plugins/import/{{ pending.token }}"><input type="hidden" name="csrf" value="{{ csrf }}"></form>
 </div>
-<footer class="drawer-foot"><button type="submit" form="drawer-form">{{ 'Replace ' ~ old.version if old else 'Import' }}</button>
+<footer class="drawer-foot"><button type="submit" form="drawer-form">{{ 'Update to ' ~ m.version if old and pending.update else 'Replace ' ~ old.version if old else 'Import' }}</button>
   {{ cancel() }}</footer>
 {% endif %}

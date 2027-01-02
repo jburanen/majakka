@@ -10,6 +10,15 @@ Cosmetic changes (looks, wording, docs) do not.
 
 Each entry is tagged **[core]** or **[modular:&lt;plugin-id&gt;]**.
 
+## [0.5.12] - 2027-01-02
+
+### Added
+
+- **[core]** Updates of plugins that were imported from GitHub. Majakka looks once a day for a newer version on the same branch, or for
+  a newer release if the plugin was imported from a tag or release, and marks it on the **Plugins** page. A button there looks at once, and one in the
+  row installs the update, after the same checks and the same review as an import. Nothing is installed by itself. An update
+  that needs a newer Majakka says so. The daily look can be switched off in the general settings.
+
 ## [0.5.11] - 2027-01-01
 
 ### Added
