@@ -195,6 +195,8 @@ async def plugins(request: Request, _: Reader) -> Response:
         plugin_tag=rt.host_use.tag,
         in_sidebar=rt.plugin_switch.in_sidebar,
         origin=rt.plugin_import.origin,
+        update=rt.plugin_updates.update,
+        followed=rt.plugin_updates.followed(),
         is_imported=manager.is_imported,
     )
 

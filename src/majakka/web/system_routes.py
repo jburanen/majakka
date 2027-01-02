@@ -100,6 +100,7 @@ async def _save_system(rt: Runtime, **changes: Any) -> None:
         "map_tiles": system.map_tiles,
         "map_style": system.map_style,
         "os_releases": "on" if system.os_releases else "off",
+        "plugin_updates": "on" if system.plugin_updates else "off",
     }
     await system.save(**(now | changes))
 
@@ -144,6 +145,7 @@ GENERAL = (
     "map_tiles",
     "map_style",
     "os_releases",
+    "plugin_updates",
 )
 
 
@@ -161,6 +163,7 @@ async def general(request: Request, _: Admin) -> Response:
             "map_tiles": system.map_tiles,
             "map_style": system.map_style,
             "os_releases": "on" if system.os_releases else "off",
+            "plugin_updates": "on" if system.plugin_updates else "off",
         },
     )
 
@@ -175,6 +178,8 @@ async def save_general(request: Request, _: Admin) -> Response:
     values["map_style"] = values["map_style"] or _rt(request).system.map_style
     now = "on" if _rt(request).system.os_releases else "off"
     values["os_releases"] = values["os_releases"] or now
+    now = "on" if _rt(request).system.plugin_updates else "off"
+    values["plugin_updates"] = values["plugin_updates"] or now
     try:
         await _save_system(_rt(request), **values)
     except ValueError as exc:

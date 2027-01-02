@@ -45,6 +45,7 @@ src/majakka/
 │   ├── job_results.py   What finished jobs updated, and what failed in them
 │   ├── plugin_switch.py Enabling and disabling plugins
 │   ├── plugin_import.py Importing plugins from a file or GitHub, and removing them
+│   ├── plugin_updates.py Newer versions of the plugins that came from GitHub
 │   ├── plugin_package.py Checks the package of a plugin without running its code
 │   ├── github.py        Downloads public repositories, for that
 │   ├── plugin_cache.py  The caches and stores of plugins, in the database

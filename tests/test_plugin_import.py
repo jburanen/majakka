@@ -5,6 +5,7 @@ from __future__ import annotations
 import gzip
 import io
 import json
+import re
 import sys
 import tarfile
 from collections.abc import Callable
@@ -28,6 +29,7 @@ from majakka.core.plugin_package import (
     read_manifest,
     write_manifest,
 )
+from majakka.core.plugin_updates import is_newer
 from majakka.core.plugins import PLUGIN_API_VERSION, DataPoint, PluginManifest
 from majakka.core.plugins.manager import PluginManager
 from majakka.main import create_app
@@ -570,3 +572,169 @@ def test_the_csrf_helper_follows_the_drawer(client: TestClient) -> None:
     assert "Import plugin" in page.text and isinstance(
         runtime(client).plugin_import.problems(PluginManifest(**manifest())), list
     )
+
+
+# ------------------------------------------------------------------ updates
+class Repo:
+    """A repository on GitHub that changes. ``heads`` and ``tags``: name -> commit."""
+
+    def __init__(self) -> None:
+        self.heads: dict[str, str] = {}
+        self.tags: dict[str, str] = {}
+        self.latest = ""  # release
+        self.archives: dict[str, bytes] = {}
+        self.down = False
+        self.asked: list[str] = []
+        self.github = GitHub(httpx.MockTransport(self._answer))
+
+    def push(self, commit: str, files: dict[str, bytes], branch: str = "main") -> None:
+        self.heads[branch] = commit * 40
+        self.archives[commit * 40] = pack(files, f"r-{commit}/demo/")
+
+    def _answer(self, request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        self.asked.append(path)
+        if self.down:
+            return httpx.Response(403)
+        if request.url.host == "codeload.github.com":
+            data = self.archives[path.rsplit("/", 1)[1]]
+            return httpx.Response(200, stream=httpx.ByteStream(data))
+        path = path.removeprefix("/repos/o/r/")
+        if path == "releases/latest" and self.latest:
+            return httpx.Response(200, json={"tag_name": self.latest})
+        if path.startswith("git/ref/heads/"):
+            known = path.removeprefix("git/ref/heads/") in self.heads
+            return httpx.Response(200 if known else 404, json={})
+        ref = path.removeprefix("commits/")
+        every = {"HEAD": self.heads.get("main", ""), **self.heads, **self.tags}
+        every |= {c: c for c in self.archives}
+        return httpx.Response(200, text=every[ref]) if ref in every else httpx.Response(404)
+
+
+@pytest.fixture
+def repo(client: TestClient) -> Repo:
+    found = Repo()
+    found.push("a", package())
+    runtime(client).plugin_import.github = found.github
+    return found
+
+
+def import_link(client: TestClient, rest: str = "") -> None:
+    address = send(client, link=f"https://github.com/o/r{rest}").json()["drawer"]
+    assert confirm(client, address).json() == {"done": True}
+
+
+def look(client: TestClient) -> str:
+    data = {"csrf": csrf_from(client, "/plugins")}
+    return client.post("/plugins/import/updates", data=data).text
+
+
+UPDATE = "/plugins/import/updates/demo"
+
+
+@pytest.mark.parametrize(
+    ("new", "old", "newer"),
+    [
+        ("1.10", "1.9", True),
+        ("1.0", "1", False),
+        ("v2", "1.5", True),
+        ("1.0", "1.1", False),
+        ("1.0-b2", "1.0-b1", True),
+        ("1.0-b1", "1.0-b1", False),
+    ],
+)
+def test_which_version_is_newer(new: str, old: str, newer: bool) -> None:
+    assert is_newer(new, old) is newer
+
+
+def test_an_update_from_the_default_branch(client: TestClient, repo: Repo) -> None:
+    assert "/plugins/import/updates" not in client.get("/plugins").text  # nothing to look at
+    import_link(client)
+    assert "up to date" in look(client) and UPDATE not in client.get("/plugins").text
+    repo.push("b", package())
+    assert "the version is still 1.0" in look(client)
+    repo.push("c", package("1.1"))
+    page = look(client)
+    assert "Demo 1.1 is available" in page and "&#8627; 1.1" in page and UPDATE in page
+    asked = len(repo.asked)
+    look(client)
+    assert len(repo.asked) == asked + 1  # the same commit is not downloaded again
+
+    review = drawer_get(client, UPDATE).text
+    assert "Update to 1.1" in review and "1.0 &#8627; <strong>1.1</strong>" in review
+    rt = runtime(client)
+    assert rt.plugins.found["demo"].manifest.version == "1.0"  # until it is confirmed
+    address = re.search(r'action="(/plugins/import/[^"]+)"', review)
+    assert address and confirm(client, address[1]).json() == {"done": True}
+    assert rt.plugins.found["demo"].manifest.version == "1.1"
+    assert rt.plugin_import.origin("demo").commit == "c" * 40
+    assert UPDATE not in client.get("/plugins").text
+    assert "no update" in drawer_get(client, UPDATE).text
+
+
+def test_an_update_that_does_not_fit(client: TestClient, repo: Repo) -> None:
+    import_link(client, "/tree/main/demo")
+    repo.push("b", package("2.0", api_version=f"{MAJOR}.{int(MINOR) + 1}"))
+    page = look(client)
+    assert "Demo 2.0 cannot be installed yet" in page and "Update Majakka first" in page
+    review = drawer_get(client, UPDATE)
+    assert "Update Majakka first" in review.text and "Update to" not in review.text
+    repo.push("c", package("2.0", id="other"))
+    assert "&#39;other&#39;" in look(client)
+    assert "&#39;other&#39;" in drawer_get(client, UPDATE).text
+    repo.push("d", {"__init__.py": b"", "manifest.json": b"["})
+    assert "cannot be imported" in look(client)
+
+
+def test_releases_tags_and_commits(client: TestClient, repo: Repo) -> None:
+    repo.tags["v1"] = "a" * 40
+    import_link(client, "/releases/tag/v1")
+    repo.push("b", package("1.1"))
+    assert "stays at v1" in look(client)  # the branch is not what was asked for
+    repo.tags["v1.1"], repo.latest = "b" * 40, "v1.1"
+    assert "Demo 1.1 is available" in look(client)
+    assert "v1.1, commit" in drawer_get(client, UPDATE).text
+
+    import_link(client, f"/commit/{'a' * 40}")
+    assert "No update for Demo" in look(client)
+
+
+def test_github_that_does_not_answer(client: TestClient, repo: Repo) -> None:
+    import_link(client)
+    repo.push("b", package("1.1"))
+    look(client)
+    repo.down = True
+    page = look(client)
+    assert "could not be checked" in page and UPDATE in page  # what was known stays
+    assert "60 an hour" in drawer_get(client, UPDATE).text
+
+
+def test_looking_by_itself(client: TestClient, repo: Repo) -> None:
+    import_link(client)
+    updates, call = runtime(client).plugin_updates, client.portal.call  # type: ignore[union-attr]
+
+    def due() -> int:
+        async def check() -> int:
+            return len(await updates.check(only_due=True))
+
+        return call(check)  # type: ignore[no-any-return]
+
+    assert due() == 1 and due() == 0  # once a day
+    system = runtime(client).system
+    for value, on in (("off", False), ("", False), ("on", True)):  # "": not sent, as it is
+        data = {"plugin_updates": value, "csrf": csrf_from(client, "/settings/general")}
+        assert client.post("/settings/general", data=data).status_code == 200
+        assert system.plugin_updates is on and updates._enabled() is on
+
+
+def test_a_plugin_from_a_file_has_no_updates(client: TestClient) -> None:
+    install(client, package())
+    assert "/plugins/import/updates" not in client.get("/plugins").text
+    assert "no update" in drawer_get(client, UPDATE).text
+    assert drawer_get(client, "/plugins/import/updates/apt").status_code == 404
+
+
+def test_only_administrators_update(operator_client: TestClient) -> None:
+    assert drawer_get(operator_client, UPDATE).status_code == 403
+    data = {"csrf": csrf_from(operator_client, "/plugins")}
+    assert operator_client.post("/plugins/import/updates", data=data).status_code == 403

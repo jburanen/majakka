@@ -47,6 +47,15 @@
     </div>
   </div>
   <div class="setting">
+    <div><span class="label" id="l-plugin-updates">Look for plugin updates</span>
+      <p class="help" id="h-plugin-updates">Marks imported plugins with a newer version on the Plugins page. Majakka looks once a day at the repositories on GitHub that they came from, and never installs anything by itself.</p></div>
+    <div class="segmented" role="radiogroup" aria-labelledby="l-plugin-updates" aria-describedby="h-plugin-updates">
+      {%- for value, label in switch.items() %}
+      <label><input type="radio" name="plugin_updates" value="{{ value }}"{% if value == plugin_updates %} checked{% endif %}>{{ label }}</label>
+      {%- endfor %}
+    </div>
+  </div>
+  <div class="setting">
     <div><label for="f-zone">Server time zone</label>
       <p class="help" id="h-zone">Times displayed on pages are in your browser's time zone.</p></div>
     <select id="f-zone" name="time_zone" aria-describedby="h-zone">

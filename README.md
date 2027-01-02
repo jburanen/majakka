@@ -95,7 +95,8 @@ These come with Majakka. You can disable those that you do not need on the **Plu
 
 **Add others:** administrators can import a plugin on the Plugins page, from a `.tgz` file or a link to a public repository on
 GitHub. Majakka checks it without running it, and shows what it does before you confirm. After that it runs inside Majakka with
-full access to your hosts and secrets, so only import plugins from authors you trust.
+full access to your hosts and secrets, so only import plugins from authors you trust. Majakka looks for updates of plugins from GitHub once
+a day, and installs one when you confirm it.
 
 **Write your own:** start with [docs/plugins.md](docs/plugins.md) and the [plugin template](examples/plugin-template/).
 
